@@ -572,6 +572,24 @@ describe("disposable restore safety gate", () => {
 });
 
 describe("workflow mutation boundary", () => {
+  it("keeps only the safety-only unit and syntax checks while retaining the shell regression", async () => {
+    const safetyWorkflow = (await readFile(new URL("../.github/workflows/production-migration-safety-ci.yml", import.meta.url), "utf8"))
+      .replace(/\r\n/g, "\n");
+    const safetyRegressionJob = safetyWorkflow.split("\n  safety-unit-regressions:\n")[1]
+      ?.split("\n  migrator-image-and-compose:\n")[0] ?? "";
+    const unitRuns = safetyRegressionJob.match(/^[ \t]*run: npm run test:unit --.*$/gm) ?? [];
+    expect(unitRuns.map((line) => line.trim())).toEqual([
+      "run: npm run test:unit -- tests/postgres-storage-peak-sampler.container.test.mjs",
+    ]);
+    expect(safetyRegressionJob).toContain('BODYCAST_REQUIRE_POSTGRES_STORAGE_CONTAINER_TEST: "1"');
+
+    const migrationChecksumJob = safetyWorkflow.split("\n  postgres-migration-checksum:\n")[1]
+      ?.split("\n  postgres-backup-restore-smoke:\n")[0] ?? "";
+    expect(migrationChecksumJob).not.toBe("");
+    expect(migrationChecksumJob).not.toContain("bash -n");
+    expect(migrationChecksumJob).toContain("bash tests/production-migration-release-tooling.sh");
+  });
+
   it("keeps production inspection read-only and runs migrate deploy only on the restored disposable database", async () => {
     const workflow = await readFile(new URL("../.github/workflows/production-migration-preflight.yml", import.meta.url), "utf8");
     const safetyWorkflow = await readFile(new URL("../.github/workflows/production-migration-safety-ci.yml", import.meta.url), "utf8");

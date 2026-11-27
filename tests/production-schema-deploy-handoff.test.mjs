@@ -868,6 +868,9 @@ describe("schema deploy compatibility handoff", () => {
     expect(compatibility.changedPaths).toContain("scripts/unified-v4-activate-replay.ts");
     expect(compatibility.changedPaths).toContain("src/modules/model-episodes/unified-rollout-v4.service.ts");
     expect(compatibility.changedPaths).not.toContain(".github/workflows/activate-unified-v4-production.yml");
+    const safetyWorkflowPath = ".github/workflows/production-migration-safety-ci.yml";
+    expect(compatibility.changedPaths).toContain(safetyWorkflowPath);
+    expect(compatibility.changedPathObjects).not.toHaveProperty(safetyWorkflowPath);
     const expectedV4Bindings = {
       "src/modules/activity/active-energy-materialization.ts": {
         migrationOriginBlob: "ec066afe744ec0de47f8c5503266764eff311608",
@@ -884,10 +887,6 @@ describe("schema deploy compatibility handoff", () => {
       ".github/workflows/production-migration-preflight.yml": {
         migrationOriginBlob: "02a0a107c004dfd169363a1ac98abceb9e1674d0",
         deployBlob: "b66ed02fae2efb86dc540ff7a3809bc93ee85a6b",
-      },
-      ".github/workflows/production-migration-safety-ci.yml": {
-        migrationOriginBlob: "38c58d25e8cb3a0aa389b4003c252a64481e584d",
-        deployBlob: "c07c2785d8f60993f63d7b779135d9d628834077",
       },
       "src/app/api/forecast/action/route.ts": {
         migrationOriginBlob: "f50deac8061cff227dba477182472e44ddff4090",
@@ -985,6 +984,19 @@ describe("schema deploy compatibility handoff", () => {
         ...compatibility, changedPathObjects: tampered,
       })).toThrow(/exact reviewed content binding/);
     }
+    const productionWorkflowPath = ".github/workflows/deploy-production.yml";
+    expect(compatibility.changedPathObjects[productionWorkflowPath]).toEqual(expectedV4Bindings[productionWorkflowPath]);
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: v4AppReadyMarkerText(), deploySha: candidateSha,
+      ...compatibility,
+      changedPathObjects: {
+        ...compatibility.changedPathObjects,
+        [productionWorkflowPath]: {
+          ...compatibility.changedPathObjects[productionWorkflowPath],
+          deployBlob: "f".repeat(40),
+        },
+      },
+    })).toThrow(/exact reviewed content binding/);
     const plan = evaluateSchemaDeployHandoff({
       markerText: v4AppReadyMarkerText(), deploySha: candidateSha, ...compatibility,
     });

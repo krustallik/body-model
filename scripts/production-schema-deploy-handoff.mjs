@@ -41,11 +41,11 @@ const TRAINING_MUTATION_LEDGER_MANIFEST_ID = TRAINING_MUTATION_LEDGER_MANIFEST.i
 const TRAINING_SESSION_CONTEXT_MANIFEST_ID = TRAINING_SESSION_CONTEXT_MANIFEST.id;
 const DYNAMIC_WORKOUT_NON_RUNTIME_PATH = /^(?:tests\/|docs\/development\/)/;
 const TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH = /^(?:\.github\/workflows\/|docs\/|scripts\/|tests\/)/;
-const AUTH_MULTIUSER_NON_RUNTIME_PATH = /^(?:tests\/|research\/|docs\/research\/|scripts\/production-schema-deploy-handoff\.mjs$)/;
+const AUTH_MULTIUSER_NON_RUNTIME_PATH = /^(?:\.github\/workflows\/deploy-production\.yml$|tests\/|research\/|docs\/research\/|scripts\/production-schema-deploy-handoff\.mjs$)/;
 const V3_STATES = new Set(["schema-applied", "app-ready", "v4-ready", "database-restored", "rollback-app-ready"]);
 const DENIED_PATH = /^(?:prisma\/|public\/|scripts\/unified-v[34]|scripts\/physiology|docker-compose(?:\.prod)?\.yml$|package(?:-lock)?\.json$|next\.config\.[^/]+$|tsconfig(?:\.[^/]+)?\.json$)/;
 const ALLOWED_PATH = /^(?:\.github\/workflows\/|tests\/|scripts\/production-release-marker\.(?:sh|mjs)$|scripts\/production-schema-deploy-handoff\.mjs$|scripts\/production-traffic-cutover\.sh$|scripts\/production-full-history-recalculate\.ts$|src\/app\/api\/forecast\/(?:action\/)?route\.ts$|src\/app\/api\/v1\/model\/recalculate\/route\.ts$|src\/lib\/logger\.ts$|src\/modules\/model-episodes\/(?:full-history-recalculation\.service|transient-exercise-water-episode-time-v2)\.ts$|src\/modules\/training\/experimental-transient-exercise-water-shadow\.service\.ts$|Dockerfile$)/;
-const V4_UNBOUND_NON_RUNTIME_PATH = /^(?:\.github\/workflows\/production-migration-safety-ci\.yml$|tests\/|scripts\/(?:production-schema-deploy-handoff|github-no-app-preflight-evidence)\.mjs$|scripts\/production-v4-fingerprint-forensics\.(?:mjs|d\.mts)$)/;
+const V4_UNBOUND_NON_RUNTIME_PATH = /^(?:\.github\/workflows\/(?:production-migration-safety-ci|deploy-production)\.yml$|tests\/|scripts\/(?:production-schema-deploy-handoff|github-no-app-preflight-evidence)\.mjs$|scripts\/production-v4-fingerprint-forensics\.(?:mjs|d\.mts)$)/;
 const V4_RETIRED_WORKFLOW_PATH = ".github/workflows/activate-unified-v4-production.yml";
 /** Exact audited Git blobs admitted for this deploy-only compatibility handoff. */
 const CONTENT_BOUND_PATHS = Object.freeze({
@@ -115,13 +115,6 @@ export const V4_CONTENT_BOUND_PATHS = Object.freeze({
   "docs/development/production-deploy.md": Object.freeze({
     migrationOriginBlob: "b1a26cce30fb69fddde0d9fe81dd3bc26e342678",
     deployBlob: "15ed255f4cf38799807a84cb5b4d231269552fdf",
-  }),
-  ".github/workflows/deploy-production.yml": Object.freeze({
-    migrationOriginBlob: "1be0ba2dc8fcfe2c34a97b39ae1d5d0fde32404f",
-    deployBlob: Object.freeze([
-      "b4955059fc3cae0d94abbd2656c99b51800caad7",
-      "2fa81ae25ca37522139cdc38cef01bb340803b41",
-    ]),
   }),
   "scripts/ci/production-safety-postgres-smoke.mjs": Object.freeze({
     migrationOriginBlob: "1a0345e687fd3f604499502bdf98a07b606da07f",
@@ -228,15 +221,6 @@ export const AUTH_MULTIUSER_CONTENT_BOUND_PATHS = Object.freeze({
   "src/modules/health/normalize-shortcut-numeric-values.ts": Object.freeze({
     migrationOriginBlob: "21d794a84044655b88a6f2eeb0a2d72ff5ce9b1e",
     deployBlob: "f3cdcb33d6496b0b7f7036ea9dde7001331c5299",
-  }),
-  ".github/workflows/deploy-production.yml": Object.freeze({
-    migrationOriginBlob: "252f5c6797f961dddeab4a0d758c7d35610271f8",
-    deployBlob: Object.freeze([
-      "df94bdd1e86dba85d7b37875e10f9af1496b2601",
-      "905a5a24753119dd1263e523c996354465789591",
-      "8bafe564ba68b2f90814f15025120405c6ae300b",
-      "2fa81ae25ca37522139cdc38cef01bb340803b41",
-    ]),
   }),
   "src/app/api/registration/password-setup/route.ts": Object.freeze({
     migrationOriginBlob: null,

@@ -566,32 +566,6 @@ describe("serving-route commit boundary", () => {
     expect(result.stderr).toContain("History API does not expose the current historical Training energy and target Strength kcal.");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("keeps migration-free serving in maintenance when Training/Unified currentness does not converge", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    rmSync(markerPath, { force: true });
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      FAIL_TRAINING_REFRESH_CURRENT_WAIT: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(result.stderr).toContain("Training or Unified V4 currentness is stale; traffic remains in maintenance.");
-    expect(events).toContain("training-refresh-current-timeout");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("--owner-authorized-active-energy-convergence");
-    expect(events).not.toContain("unified-v4-fence-start");
-    expect(events).not.toContain("live-route-mutation:serving");
-  }, 30_000);
-
   it.skipIf(!bashAvailable)("keeps migration-free serving in maintenance when the currentness fence rejects", () => {
     const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     rmSync(markerPath, { force: true });

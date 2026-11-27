@@ -13,6 +13,20 @@ keeps maintenance active until the PostgreSQL currentness fence commits the
 route. Manual deployment verifies the GitHub triggering actor against owner ID
 126446430.
 
+Two other owner-confirmed serving dispatches remain available:
+
+- `migration_free_serving=true` with `non_serving_deploy=false` and confirmation
+  `serve-migration-free` replaces the existing app without running Prisma
+  migrations. It verifies the unchanged database identity, schema compatibility,
+  raw-input identity, and Training/Unified currentness before serving. This app
+  path does not run historical replay or recalculation; stale currentness blocks
+  the serving transition, and any required data recovery is a separate operation.
+- `serve_schema_ready_release=true` with `non_serving_deploy=false` and
+  confirmation `serve-schema-ready` serves the exact current-main app already
+  staged behind maintenance with its app-ready schema marker. The migration is
+  a separate, previously authorized operation; this serving dispatch does not
+  rerun it and still checks currentness before opening traffic.
+
 ## Release components
 
 - `.github/workflows/production-migration-preflight.yml` enters maintenance, stops the old app,

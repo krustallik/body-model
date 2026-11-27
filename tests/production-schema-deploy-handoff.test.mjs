@@ -308,25 +308,31 @@ describe("schema deploy compatibility handoff", () => {
     expect(parseSchemaDeployMarker(markerText.replace(/\n$/, "")).digest).not.toBe(expectedDigest);
   });
 
-  it("pins runtime deploy and traffic-cutover blobs for Auth and V4 handoffs", () => {
-    for (const [filePath, migrationOriginBlob] of [
-      ["scripts/production-traffic-cutover.sh", "3fd321d857e2aa024e4875a2689a588dc07078ee"],
-      ["scripts/unified-v4-traffic-check.ts", "109395c697f53934123e73c75920be6cd58ea447"],
-    ]) {
-      const binding = AUTH_MULTIUSER_CONTENT_BOUND_PATHS[filePath];
+  it("pins the blue-green runtime blobs for Auth and V4 handoffs without changing the production Compose identity", () => {
+    const changedBindings = [
+      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "docker-compose.candidate.prod.yml", null],
+      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "src/instrumentation.ts", "82f191f465684f68c600a3b89b28a3719b092dcc"],
+      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "scripts/deploy.sh", "557dafb14f1b68e3cd0d904a8668a1f1073bd025"],
+      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "scripts/production-route-primitives.sh", "5c9c2fa46e69fe9ed54b254d66cac67152de5961"],
+      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "scripts/production-traffic-cutover.sh", "3fd321d857e2aa024e4875a2689a588dc07078ee"],
+      [V4_CONTENT_BOUND_PATHS, "docker-compose.candidate.prod.yml", null],
+      [V4_CONTENT_BOUND_PATHS, "src/instrumentation.ts", "4204206573da3b724147d5157ea5d13180d83049"],
+      [V4_CONTENT_BOUND_PATHS, "scripts/deploy.sh", "4844bdc0b586f29dbc3b60952717e249a04bbbbc"],
+      [V4_CONTENT_BOUND_PATHS, "scripts/production-route-primitives.sh", "001b5a5de48a17db06ab7e61731b184a3c82dc83"],
+      [V4_CONTENT_BOUND_PATHS, "scripts/production-traffic-cutover.sh", "baeb3ff34c52c606a653d9e0c027c79d7b7c72da"],
+      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "scripts/unified-v4-traffic-check.ts", "109395c697f53934123e73c75920be6cd58ea447"],
+    ];
+    for (const [bindings, filePath, migrationOriginBlob] of changedBindings) {
+      const binding = bindings[filePath];
       const workingBlob = execFileSync("git", ["hash-object", filePath], { encoding: "utf8" }).trim();
       expect(binding?.migrationOriginBlob).toBe(migrationOriginBlob);
       expect(allowedDeployBlobs(binding)).toContain(workingBlob);
     }
-    const cutoverBlob = execFileSync("git", ["hash-object", "scripts/production-traffic-cutover.sh"], { encoding: "utf8" }).trim();
-    const v4Binding = V4_CONTENT_BOUND_PATHS["scripts/production-traffic-cutover.sh"];
-    expect(v4Binding?.migrationOriginBlob).toBe("baeb3ff34c52c606a653d9e0c027c79d7b7c72da");
-    expect(allowedDeployBlobs(v4Binding)).toContain(cutoverBlob);
 
-    const deployBlob = execFileSync("git", ["hash-object", "scripts/deploy.sh"], { encoding: "utf8" }).trim();
-    const v4DeployBinding = V4_CONTENT_BOUND_PATHS["scripts/deploy.sh"];
-    expect(v4DeployBinding?.migrationOriginBlob).toBe("4844bdc0b586f29dbc3b60952717e249a04bbbbc");
-    expect(allowedDeployBlobs(v4DeployBinding)).toContain(deployBlob);
+    const productionComposeOriginBlob = execFileSync("git", ["rev-parse", `${AUTH_MULTIUSER_MIGRATION_APP_SHA}:docker-compose.prod.yml`], { encoding: "utf8" }).trim();
+    expect(productionComposeOriginBlob).toBe("c18c5357a756715ea452ee8ef4c3275bb82050fb");
+    expect(execFileSync("git", ["hash-object", "docker-compose.prod.yml"], { encoding: "utf8" }).trim())
+      .toBe(productionComposeOriginBlob);
   });
   it("keeps the new Training analytics schema and runtime blobs outside migration-free Auth deployment", () => {
     const currentSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();

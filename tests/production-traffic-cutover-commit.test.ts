@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { bashAvailable, maintenanceRoute, createFixture, runFixture, stagedCandidatePath, assertStageOutsideLiveRoutes, assertNoWatcherServingBeforeAtomicPublish, PRODUCTION_DB_ENDPOINT_IDENTITY, PRODUCTION_DB_IDENTITY } from "./helpers/production-release-cutover-fixture";
+import { bashAvailable, maintenanceRoute, createFixture, runFixture, stagedCandidatePath, assertStageOutsideLiveRoutes, assertNoWatcherServingBeforeAtomicPublish, CANDIDATE_CONTAINER_ID, PREVIOUS_CONTAINER_ID, PREVIOUS_IMAGE_ID, PREVIOUS_SHA, PRODUCTION_DB_ENDPOINT_IDENTITY, PRODUCTION_DB_IDENTITY, servingRoute } from "./helpers/production-release-cutover-fixture";
 
 const AUDIT_RETENTION_BASELINE = JSON.stringify({ schemaVersion: 1, capturedAt: "2026-10-22T20:00:00.000Z",
   rowCount: 0, maxId: 0, rowXor: "0".repeat(64) });
@@ -69,7 +69,171 @@ function prepareTrainingServeFixture() {
   return { fixture, trainingReleaseSha, advancedMainSha, markerPath };
 }
 
+function prepareBlueGreenServingFixture() {
+  const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
+  const previousAppSha = fixture.candidateSha;
+  rmSync(markerPath, { force: true });
+  writeFileSync(path.join(fixture.routes, "bodycast.caddy"), servingRoute());
+  writeFileSync(path.join(fixture.root, "active-route"), "serving\n");
+  writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
+  writeFileSync(path.join(fixture.root, "app-image-id"), `${PREVIOUS_IMAGE_ID}\n`);
+  writeFileSync(path.join(fixture.root, "candidate-app-present"), "true\n");
+  writeFileSync(path.join(fixture.root, "candidate-app-sha"), `${trainingReleaseSha}\n`);
+  writeFileSync(path.join(fixture.root, "candidate-app-image-id"), `${fixture.env.CANDIDATE_IMAGE_ID}\n`);
+  writeFileSync(path.join(fixture.root, "candidate-app-container-id"), `${CANDIDATE_CONTAINER_ID}\n`);
+  writeFileSync(path.join(fixture.root, "candidate-app-status"), "healthy\n");
+  writeFileSync(path.join(fixture.root, "candidate-app-restart"), "always\n");
+  fixture.env.CANDIDATE_SHA = trainingReleaseSha;
+  fixture.env.ADVANCE_SHA = trainingReleaseSha;
+  fixture.env.PREVIOUS_APP_RELEASE_SHA = previousAppSha;
+  fixture.candidateSha = trainingReleaseSha;
+  fixture.env.CANDIDATE_CONTAINER_ID = CANDIDATE_CONTAINER_ID;
+  return fixture;
+}
+
+function blueGreenServeOverrides(fixture: ReturnType<typeof createFixture>, overrides: Record<string, string> = {}) {
+  return {
+    BODYCAST_DEPLOY_SHA: fixture.candidateSha,
+    DEPLOY_SHA: fixture.candidateSha,
+    CANDIDATE_SHA: fixture.candidateSha,
+    BODYCAST_MIGRATION_FREE_SERVE: "1",
+    BODYCAST_BLUE_GREEN_SERVING: "1",
+    BODYCAST_MIGRATION_FREE_MARKER_MODE: "none",
+    BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
+    BODYCAST_EXPECTED_PRISMA_DB_IDENTITY: PRODUCTION_DB_ENDPOINT_IDENTITY,
+    BODYCAST_EXPECTED_PREVIOUS_APP_SHA: fixture.env.PREVIOUS_APP_RELEASE_SHA ?? fixture.candidateSha,
+    BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID: PREVIOUS_IMAGE_ID,
+    BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID: PREVIOUS_CONTAINER_ID,
+    ...overrides,
+  };
+}
+
 describe("serving-route commit boundary", () => {
+  it.skipIf(!bashAvailable)("advances the exact handoff only after candidate health and restores the prior marker bytes on release failure", () => {
+    const deploy = readFileSync(path.join(process.cwd(), "scripts", "deploy.sh"), "utf8");
+    const cutover = readFileSync(path.join(process.cwd(), "scripts", "production-traffic-cutover.sh"), "utf8");
+    const candidateCompose = readFileSync(path.join(process.cwd(), "docker-compose.candidate.prod.yml"), "utf8");
+    const instrumentation = readFileSync(path.join(process.cwd(), "src", "instrumentation.ts"), "utf8");
+    const health = deploy.indexOf('[[ "$candidate_healthy" == "true" ]]');
+    const candidateSha = deploy.indexOf('[[ "$deployed_container_sha" == "$DEPLOY_SHA" ]]', health);
+    const candidateImage = deploy.indexOf('[[ "$deployed_container_image_id" == "$candidate_image_id" ]]', candidateSha);
+    const markerCapture = deploy.indexOf("capture_migration_free_marker_for_rollback", candidateImage);
+    const markerApply = deploy.indexOf('production-schema-deploy-handoff.mjs" --apply', markerCapture);
+    const markerReady = deploy.indexOf('write_bodycast_release_marker "$DEPLOY_SHA" app-ready', markerApply);
+    const servingCutover = deploy.indexOf('bash "$ROOT_DIR/scripts/production-traffic-cutover.sh" migration-free-serving', markerReady);
+    const routePublish = cutover.indexOf('bodycast_publish_staged_route "$candidate_route_stage"');
+    const routeReload = cutover.indexOf('docker exec gymbeam-caddy caddy reload', routePublish);
+    const candidateRouteVerify = cutover.indexOf('bodycast_verify_exact_serving_route bodycast-app-candidate', routeReload);
+    const candidatePublicProbe = cutover.indexOf('bodycast_probe_public_current_app', candidateRouteVerify);
+
+    expect(candidateSha).toBeGreaterThan(health);
+    expect(candidateImage).toBeGreaterThan(candidateSha);
+    expect(markerCapture).toBeGreaterThan(candidateImage);
+    expect(markerApply).toBeGreaterThan(markerCapture);
+    expect(markerReady).toBeGreaterThan(markerApply);
+    expect(servingCutover).toBeGreaterThan(markerReady);
+    expect(routePublish).toBeGreaterThan(-1);
+    expect(routeReload).toBeGreaterThan(routePublish);
+    expect(candidateRouteVerify).toBeGreaterThan(routeReload);
+    expect(candidatePublicProbe).toBeGreaterThan(candidateRouteVerify);
+    expect(deploy).toContain("restore_migration_free_marker_after_failed_release");
+    expect(deploy).toContain('bodycast_verify_exact_serving_route bodycast-app-prod');
+    expect(deploy).toContain('bodycast_probe_public_current_app; then');
+    expect(deploy).toContain('docker compose -f "$COMPOSE_FILE" -f "$CANDIDATE_COMPOSE_FILE" --profile candidate');
+    expect(candidateCompose).toContain("file: docker-compose.prod.yml\n      service: app");
+    expect(candidateCompose).toContain('BODYCAST_DISABLE_BACKGROUND_WORKERS: "1"');
+    expect(instrumentation).toContain('environment.NODE_ENV === "production" && process.env.BODYCAST_DISABLE_BACKGROUND_WORKERS !== "1"');
+    expect(deploy).toContain("http://127.0.0.1:3000/api/readiness");
+    expect(cutover).toContain('if [[ "$blue_green_publish_status" -eq 75 ]]; then');
+  });
+
+  it.skipIf(!bashAvailable)("restores a changed marker to its captured exact bytes after an interrupted handoff retry", () => {
+    const fixture = createFixture();
+    const deploy = readFileSync(path.join(process.cwd(), "scripts", "deploy.sh"), "utf8");
+    const captureStart = deploy.indexOf("capture_migration_free_marker_for_rollback() {");
+    const failureStart = deploy.indexOf("release_failure() {", captureStart);
+    expect(captureStart).toBeGreaterThan(-1);
+    expect(failureStart).toBeGreaterThan(captureStart);
+    const markerHelpers = deploy.slice(captureStart, failureStart);
+    const harness = [
+      'source "scripts/production-release-marker.sh"',
+      markerHelpers,
+      'BODYCAST_MARKER_FILE_PATH="$BODYCAST_RELEASE_MARKER_PATH"',
+      'mkdir -p "$(dirname "$BODYCAST_MARKER_FILE_PATH")"',
+      'printf "schemaVersion=1\\nmanifestId=active-energy-unified-v2\\nreleaseSha=%s\\nstate=app-ready\\n" "$PREVIOUS_SHA" > "$BODYCAST_MARKER_FILE_PATH"',
+      'BODYCAST_MARKER_RELEASE_SHA="$PREVIOUS_SHA"',
+      'BODYCAST_MARKER_STATE=app-ready',
+      'blue_green_serving=true',
+      'migration_free_marker_mode=auth',
+      'DEPLOY_SHA="$CANDIDATE_SHA"',
+      'capture_migration_free_marker_for_rollback',
+      'printf "schemaVersion=1\\nmanifestId=active-energy-unified-v2\\nreleaseSha=%s\\nstate=app-ready\\n" "$CANDIDATE_SHA" > "$BODYCAST_MARKER_FILE_PATH"',
+      'restore_migration_free_marker_after_failed_release',
+      'grep -Fqx "releaseSha=$PREVIOUS_SHA" "$BODYCAST_MARKER_FILE_PATH"',
+      'grep -Fqx "state=app-ready" "$BODYCAST_MARKER_FILE_PATH"',
+      '[[ -z "$migration_free_marker_backup" ]]',
+    ].join("\n");
+    writeFileSync(path.join(fixture.repo, "scripts", "marker-rollback-harness.sh"), harness);
+    const result = runFixture(fixture, "bash scripts/marker-rollback-harness.sh", { PREVIOUS_SHA });
+
+    expect(result.status).toBe(0);
+    expect(result.stdout + result.stderr).toContain("Prior migration-free handoff marker SHA/state/digest was restored exactly.");
+  });
+
+  it.skipIf(!bashAvailable)("keeps a real prior serving app and route untouched when pre-cutover currentness is stale", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const priorRoute = readFileSync(routePath, "utf8");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, { FAIL_TRAINING_REFRESH_CURRENT_WAIT: "1" }));
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("the previous app and serving route remain active");
+    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
+    expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("true");
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
+    expect(events).toContain("training-refresh-current-timeout");
+    expect(events).not.toContain("unified-v4-fence-start");
+    expect(events).not.toContain("caddy-reload:serving");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).toContain("--wait-training-refresh-current");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("switches to a healthy candidate while retaining the old app as the rollback and worker owner", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture));
+
+    expect(result.status).toBe(0);
+    expect(readFileSync(routePath, "utf8")).toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
+    expect(readFileSync(path.join(fixture.root, "candidate-app-status"), "utf8").trim()).toBe("healthy");
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
+    expect(events).toContain("training-refresh-current");
+    expect(events).toContain("unified-v4-fence-committed");
+    expect(events).not.toContain("compose-stop-app");
+    expect(events).not.toContain("compose-remove-app");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("restores the prior serving route after candidate public readiness fails", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const priorRoute = readFileSync(routePath, "utf8");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, { FAIL_BLUE_GREEN_CANDIDATE_PUBLIC_PROBE: "1" }));
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Candidate route/reload/health postcondition failed; restoring the previous app route.");
+    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
+    expect(events.filter((event) => event === "caddy-reload:serving")).toHaveLength(2);
+    expect(events).toContain("unified-v4-fence-aborted");
+  }, 30_000);
+
   it.skipIf(!bashAvailable || process.platform === "win32")("keeps the release shell alive when a failed fence closes its input pipe", () => {
     const source = readFileSync(path.join(process.cwd(), "scripts", "production-traffic-cutover.sh"), "utf8");
     expect(source).toContain("(printf 'abort\\n' >&\"$fence_input_fd\") 2>/dev/null || true");

@@ -72,6 +72,14 @@ const CONTENT_BOUND_PATHS = Object.freeze({
 });
 /** Exact executable blobs reviewed for the V4 app-ready migration-origin handoff. */
 export const V4_CONTENT_BOUND_PATHS = Object.freeze({
+  "docker-compose.candidate.prod.yml": Object.freeze({
+    migrationOriginBlob: null,
+    deployBlob: "5a3b917b8ba5c524c626da235ab0a69213c397ff",
+  }),
+  "src/instrumentation.ts": Object.freeze({
+    migrationOriginBlob: "4204206573da3b724147d5157ea5d13180d83049",
+    deployBlob: "35b248a75cd33ae5a64c7332f579639386a2ed46",
+  }),
   "src/modules/activity/active-energy-materialization.ts": Object.freeze({
     migrationOriginBlob: "ec066afe744ec0de47f8c5503266764eff311608",
     deployBlob: "f163d3116638e44a6e42e10fac261f57acd11579",
@@ -122,6 +130,7 @@ export const V4_CONTENT_BOUND_PATHS = Object.freeze({
       "b3c119c2442d11361612228122718351d36beff4",
       "e77fd7b1f65640a3cb956c9077fbfc99e517a990",
       "145be246ad01a51c563225dfdffbfd6483f4da35",
+      "0f3c8ad4ea8ed74a4b000083b08509f2e0e25a68",
     ]),
   }),
   "src/modules/health/health.service.ts": Object.freeze({
@@ -186,7 +195,12 @@ export const V4_CONTENT_BOUND_PATHS = Object.freeze({
       TRAINING_AUTH_PROBE_CUTOVER_BLOB,
       "b20d9be428c7af2b5316adbe14bcbbfa5bd0dbd6",
       "c0dd413da7c244cc1a6cdc0b03d38232f2bb819b",
+      "905445a644d8ec7d3bf51b2ffa9eaf27fa8da8ef",
     ]),
+  }),
+  "scripts/production-route-primitives.sh": Object.freeze({
+    migrationOriginBlob: "001b5a5de48a17db06ab7e61731b184a3c82dc83",
+    deployBlob: "90cd44c7deb89eccd1cbd363518e29fb46e1e07f",
   }),
   "scripts/unified-v4-activate-replay.ts": Object.freeze({
     migrationOriginBlob: "2bb3f1130241dcc0e354e70a60f5284452849a12",
@@ -211,6 +225,14 @@ const CRITICAL_FILES = ["docker-compose.prod.yml", "package.json", "package-lock
 const AUTH_MULTIUSER_CRITICAL_TREES = Object.freeze(["prisma"]);
 const AUTH_MULTIUSER_CRITICAL_FILES = Object.freeze([...CRITICAL_FILES, "Dockerfile"]);
 export const AUTH_MULTIUSER_CONTENT_BOUND_PATHS = Object.freeze({
+  "docker-compose.candidate.prod.yml": Object.freeze({
+    migrationOriginBlob: null,
+    deployBlob: "5a3b917b8ba5c524c626da235ab0a69213c397ff",
+  }),
+  "src/instrumentation.ts": Object.freeze({
+    migrationOriginBlob: "82f191f465684f68c600a3b89b28a3719b092dcc",
+    deployBlob: "35b248a75cd33ae5a64c7332f579639386a2ed46",
+  }),
   Dockerfile: Object.freeze({
     migrationOriginBlob: "2dc903fcaff366e932064b7f52f26773fd942b38",
     deployBlob: "e4b835ff3a2de07219941c4c57e7c43aa63edf7c",
@@ -467,6 +489,7 @@ export const AUTH_MULTIUSER_CONTENT_BOUND_PATHS = Object.freeze({
       "9154d32837e29499c481532e5745e0619e5958fb",
       "e77fd7b1f65640a3cb956c9077fbfc99e517a990",
       "145be246ad01a51c563225dfdffbfd6483f4da35",
+      "0f3c8ad4ea8ed74a4b000083b08509f2e0e25a68",
     ]),
   }),
   "scripts/production-db-target.sh": Object.freeze({
@@ -497,11 +520,15 @@ export const AUTH_MULTIUSER_CONTENT_BOUND_PATHS = Object.freeze({
       TRAINING_AUTH_PROBE_CUTOVER_BLOB,
       "b20d9be428c7af2b5316adbe14bcbbfa5bd0dbd6",
       "c0dd413da7c244cc1a6cdc0b03d38232f2bb819b",
+      "905445a644d8ec7d3bf51b2ffa9eaf27fa8da8ef",
     ]),
   }),
   "scripts/production-route-primitives.sh": Object.freeze({
     migrationOriginBlob: "5c9c2fa46e69fe9ed54b254d66cac67152de5961",
-    deployBlob: "d9ef6b3bb01d1d36288a62873fba685846029ddd",
+    deployBlob: Object.freeze([
+      "d9ef6b3bb01d1d36288a62873fba685846029ddd",
+      "90cd44c7deb89eccd1cbd363518e29fb46e1e07f",
+    ]),
   }),
   "scripts/production-release-marker.sh": Object.freeze({
     migrationOriginBlob: "3aea7779d5a3b5e8438367be7e372a224672fb8d",

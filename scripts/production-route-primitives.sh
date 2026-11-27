@@ -88,14 +88,18 @@ EOF
 }
 
 bodycast_stage_serving_route_config() {
-  local route_parent temporary
+  local route_parent temporary upstream="${1:-bodycast-app-prod}"
+  [[ "$upstream" == "bodycast-app-prod" || "$upstream" == "bodycast-app-candidate" ]] || {
+    echo "Serving route upstream is not an approved BodyCast app slot." >&2
+    return 1
+  }
   bodycast_assert_safe_routes_location || return 1
   route_parent="$(dirname "$CADDY_ROUTES_PATH")"
   temporary="$(mktemp "${route_parent}/.bodycast-route-stage.XXXXXX")" || return 1
   {
     bodycast_render_route_header
     cat <<EOF
-    reverse_proxy bodycast-app-prod:3000
+    reverse_proxy $upstream:3000
 }
 EOF
   } > "$temporary"
@@ -145,11 +149,15 @@ bodycast_verify_exact_maintenance_route() {
 }
 
 bodycast_verify_exact_serving_route() {
-  local route_file="${CADDY_ROUTES_PATH%/}/bodycast.caddy"
+  local route_file="${CADDY_ROUTES_PATH%/}/bodycast.caddy" upstream="${1:-bodycast-app-prod}"
+  [[ "$upstream" == "bodycast-app-prod" || "$upstream" == "bodycast-app-candidate" ]] || {
+    echo "Serving route upstream is not an approved BodyCast app slot." >&2
+    return 1
+  }
   [[ -f "$route_file" && ! -L "$route_file" ]] || { echo "Serving route is missing or unsafe." >&2; return 1; }
   if ! cmp -s <(
     bodycast_render_route_header
-    printf '%s\n' '    reverse_proxy bodycast-app-prod:3000' '}'
+    printf '%s\n' "    reverse_proxy $upstream:3000" '}'
   ) "$route_file"; then
     echo "Live Caddy route is not the exact fixed serving route." >&2
     return 1
@@ -331,4 +339,20 @@ NODE
     fi
     rm -f -- "$headers" "$body"
   fi
+}
+
+bodycast_probe_public_current_app() {
+  local endpoint headers body status
+  for endpoint in /api/health /api/readiness; do
+    headers="$(mktemp)"
+    body="$(mktemp)"
+    if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 15 \
+      --dump-header "$headers" --output "$body" --write-out '%{http_code}' "https://${APP_HOST}${endpoint}")" \
+        || [[ "$status" != "200" ]] || ! grep -Fq '"status":"ok"' "$body"; then
+      rm -f -- "$headers" "$body"
+      echo "Public serving probe failed for ${endpoint}." >&2
+      return 1
+    fi
+    rm -f -- "$headers" "$body"
+  done
 }

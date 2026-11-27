@@ -21,6 +21,7 @@ const temporaryRoots: string[] = [];
 const activeFixtureChildren = new Set<ChildProcess>();
 export const PREVIOUS_SHA = "1".repeat(40);
 export const PREVIOUS_CONTAINER_ID = "e".repeat(64);
+export const CANDIDATE_CONTAINER_ID = "f".repeat(64);
 export const PREVIOUS_IMAGE_ID = `sha256:${"a".repeat(64)}`;
 export const LATEST_IMAGE_ID = `sha256:${"b".repeat(64)}`;
 export const CANDIDATE_IMAGE_ID = `sha256:${"c".repeat(64)}`;
@@ -101,7 +102,7 @@ bodycast.example.test {
 `;
 }
 
-function servingRoute(): string {
+export function servingRoute(): string {
   return `http://bodycast.example.test {
     redir https://bodycast.example.test{uri} permanent
 }
@@ -173,6 +174,7 @@ if [[ "$1" == "image" && "$2" == "inspect" ]]; then
   if [[ "$3" == "--format" ]]; then format="$4"; image="$5"; else format=""; image="$3"; fi
   case "$image" in
     bodycast-app:latest) image_file="$IMAGE_LATEST" ;;
+    bodycast-app-candidate:latest) image_file="$CANDIDATE_APP_IMAGE_FILE" ;;
     bodycast-app:rollback) image_file="$IMAGE_ROLLBACK" ;;
     bodycast-app:deploy-rollback) image_file="$IMAGE_DEPLOY_ROLLBACK" ;;
     bodycast-app:rollback-preflight-*)
@@ -405,6 +407,21 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$IMAGE_LATEST"
     exit 0
   fi
+  if [[ "$joined" == *" build app-candidate "* ]]; then
+    event "compose-build-app-candidate"
+    printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE"
+    exit 0
+  fi
+  if [[ "$joined" == *" up -d --no-deps --force-recreate app-candidate "* ]]; then
+    event "compose-up-app-candidate"
+    printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE"
+    printf '%s\n' "\${BODYCAST_DEPLOY_SHA:?}" > "$CANDIDATE_APP_SHA_FILE"
+    printf '%s\n' "$CANDIDATE_CONTAINER_ID" > "$CANDIDATE_APP_CONTAINER_ID_FILE"
+    printf '%s\n' healthy > "$CANDIDATE_APP_STATUS_FILE"
+    printf '%s\n' true > "$CANDIDATE_APP_PRESENT_FILE"
+    printf '%s\n' always > "$CANDIDATE_APP_RESTART_FILE"
+    exit 0
+  fi
   if [[ "$joined" == *" up -d --no-deps --force-recreate app "* || "$joined" == *" up -d --no-deps --no-build app "* ]]; then
     event "compose-up-app"
     if [[ "\${FAIL_CANDIDATE_UP:-0}" == "1" \
@@ -449,6 +466,11 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     fi
     exit 0
   fi
+  if [[ "$joined" == *" stop app-candidate"* ]]; then
+    printf '%s\n' exited > "$CANDIDATE_APP_STATUS_FILE"
+    event "compose-stop-app-candidate"
+    exit 0
+  fi
   if [[ "$4" == "stop" && "$5" == "app" ]]; then
     if [[ "\${ASSERT_CAPTURE_BEFORE_STOP:-0}" == "1" ]]; then
       git_dir="$("$REAL_GIT" -C "$FIXTURE_REPO" rev-parse --absolute-git-dir)"
@@ -468,6 +490,11 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
       exit 56
     fi
     printf '%s\n' exited > "$APP_STATUS_FILE"
+    exit 0
+  fi
+  if [[ "$joined" == *" rm --force app-candidate"* ]]; then
+    event "compose-remove-app-candidate"
+    printf '%s\n' false > "$CANDIDATE_APP_PRESENT_FILE"
     exit 0
   fi
   if [[ "$joined" == *" rm --force app "* ]]; then
@@ -510,6 +537,18 @@ if [[ "$1" == "inspect" ]]; then
     printf '%s\n' "sha256:$(printf 'b%.0s' {1..64})"
     exit 0
   fi
+  if [[ "$target" == "bodycast-app-candidate" && "$format" == *"{{.Id}}|{{.Image}}|"* ]]; then
+    [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]] || exit 1
+    printf '%s|%s|%s|running|%s\n' \
+      "$(cat "$CANDIDATE_APP_CONTAINER_ID_FILE")" "$(cat "$CANDIDATE_APP_IMAGE_FILE")" \
+      "$(cat "$CANDIDATE_APP_SHA_FILE")" "$(cat "$CANDIDATE_APP_STATUS_FILE")"
+    exit 0
+  fi
+  if [[ "$target" == "bodycast-app-candidate" && "$format" == *"{{.Id}}"* ]]; then
+    [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]] || exit 1
+    cat "$CANDIDATE_APP_CONTAINER_ID_FILE"
+    exit 0
+  fi
   if [[ "$target" == "bodycast-app-prod" && "\${FAIL_DOCKER_APP_INSPECT:-0}" == "1" ]]; then
     event "docker-app-inspect-failed:$format"
     exit 58
@@ -536,6 +575,12 @@ if [[ "$1" == "inspect" ]]; then
     bodycast-app-prod:*org.bodycast.release-sha*) cat "$APP_SHA_FILE" ;;
     bodycast-app-prod:*HostConfig.RestartPolicy.Name*) cat "$APP_RESTART_FILE" ;;
     bodycast-app-prod:*State.Status*) cat "$APP_STATUS_FILE" ;;
+    bodycast-app-candidate:*State.Status*Health.Status*) printf '%s\n' "running|$(cat "$CANDIDATE_APP_STATUS_FILE")" ;;
+    bodycast-app-candidate:*Image*) cat "$CANDIDATE_APP_IMAGE_FILE" ;;
+    bodycast-app-candidate:*Health.Status*|bodycast-app-candidate:*State.Health*) cat "$CANDIDATE_APP_STATUS_FILE" ;;
+    bodycast-app-candidate:*org.bodycast.release-sha*) cat "$CANDIDATE_APP_SHA_FILE" ;;
+    bodycast-app-candidate:*HostConfig.RestartPolicy.Name*) cat "$CANDIDATE_APP_RESTART_FILE" ;;
+    bodycast-app-candidate:*State.Status*) cat "$CANDIDATE_APP_STATUS_FILE" ;;
     gymbeam-caddy:*State.Status*) printf '%s\n' running ;;
     *) echo "unhandled docker inspect fixture target/format: $target $format" >&2; exit 91 ;;
   esac
@@ -576,10 +621,24 @@ if [[ "$1" == "ps" ]]; then
     event "docker-ps-failed"
     exit 59
   fi
+  if [[ "$joined" == *"name=^/bodycast-app-candidate$"* ]]; then
+    if [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-candidate; fi
+    exit 0
+  fi
+  if [[ "$joined" == *"name=^/bodycast-app-prod$"* ]]; then
+    if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-prod; fi
+    exit 0
+  fi
   if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-prod; fi
+  if [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-candidate; fi
   exit 0
 fi
 if [[ "$1" == "update" ]]; then
+  if [[ "\${3:-}" == "bodycast-app-candidate" ]]; then
+    printf '%s\n' no > "$CANDIDATE_APP_RESTART_FILE"
+    event "candidate-restart-disabled"
+    exit 0
+  fi
   printf '%s\n' no > "$APP_RESTART_FILE"
   event "restart-disabled"
   exit 0
@@ -591,6 +650,11 @@ if [[ "$1" == "stop" && "$2" == "--time" && "$4" == "bodycast-app-prod" ]]; then
   fi
   printf '%s\n' exited > "$APP_STATUS_FILE"
   event "direct-app-stop"
+  exit 0
+fi
+if [[ "$1" == "stop" && "$2" == "--time" && "$4" == "bodycast-app-candidate" ]]; then
+  printf '%s\n' exited > "$CANDIDATE_APP_STATUS_FILE"
+  event "direct-candidate-stop"
   exit 0
 fi
 if [[ "$1" == "info" || "$1" == "port" ]]; then exit 0; fi
@@ -685,6 +749,15 @@ if [[ "$1" == "exec" && ( "$2" == "bodycast-app-prod" || "$2" == "$(cat "$APP_CO
     event "candidate-local-health-failed"
     exit 22
   fi
+  if [[ "$1" == "exec" && ( "$2" == "bodycast-app-candidate" || "$2" == "$(cat "$CANDIDATE_APP_CONTAINER_ID_FILE" 2>/dev/null || true)" ) ]]; then
+    if [[ "\${FAIL_CANDIDATE_LOCAL_HEALTH:-0}" == "1" ]]; then
+      event "candidate-local-health-failed"
+      exit 22
+    fi
+    event "candidate-health-endpoint"
+    printf '%s\n' '{"status":"ok"}'
+    exit 0
+  fi
   event "candidate-health-endpoint"
   printf '%s\n' '{"status":"ok"}'
   exit 0
@@ -718,11 +791,21 @@ if [[ "$(cat "$ACTIVE_ROUTE_FILE" 2>/dev/null || true)" == "maintenance" ]]; the
   route_marker="$(sed -n 's/^[[:space:]]*X-BodyCast-Deploy-Maintenance "\([A-Za-z0-9][A-Za-z0-9._-]*\)"[[:space:]]*$/\1/p' "$ROUTE_FILE" | head -n 1)"
   response_headers+="X-BodyCast-Deploy-Maintenance: $route_marker"$'\r\n'
 elif [[ "$(cat "$ACTIVE_ROUTE_FILE" 2>/dev/null || true)" == "serving" \
-    && "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" \
-    && "$(cat "$APP_STATUS_FILE" 2>/dev/null || true)" == "healthy" ]]; then
+    && ( ( "$(grep -E 'reverse_proxy bodycast-app-candidate:3000' "$ROUTE_FILE" 2>/dev/null || true)" != "" \
+      && "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" \
+      && "$(cat "$CANDIDATE_APP_STATUS_FILE" 2>/dev/null || true)" == "healthy" ) \
+      || ( "$(grep -E 'reverse_proxy bodycast-app-prod:3000' "$ROUTE_FILE" 2>/dev/null || true)" != "" \
+        && "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" \
+        && "$(cat "$APP_STATUS_FILE" 2>/dev/null || true)" == "healthy" ) ) ]]; then
   status=200
   response_body='{"status":"ok"}'
   response_headers=$'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+  if [[ "\${FAIL_BLUE_GREEN_CANDIDATE_PUBLIC_PROBE:-0}" == "1" \
+      && "$(grep -E 'reverse_proxy bodycast-app-candidate:3000' "$ROUTE_FILE" 2>/dev/null || true)" != "" ]]; then
+    status=502
+    response_body='candidate unavailable'
+    response_headers=$'HTTP/1.1 502 Bad Gateway\r\n'
+  fi
   if [[ "$url" == *"/api/v1/days?"* ]]; then
     history_events=""
     for event_id in $(seq 1 "\${CANDIDATE_HISTORY_EVENT_COUNT:-33}"); do
@@ -942,6 +1025,7 @@ export function createFixture(): Fixture {
   ]) {
     copyFileSync(path.resolve("scripts", file), path.join(repo, "scripts", file));
   }
+  copyFileSync(path.resolve("docker-compose.candidate.prod.yml"), path.join(repo, "docker-compose.candidate.prod.yml"));
   writeFileSync(path.join(repo, "scripts", "production-v4-post-ddl-backup-host.sh"), shellScript`#!/usr/bin/env bash
 set -Eeuo pipefail
 [[ "\${1:-}" == "snapshot-only" ]] || exit 2
@@ -991,7 +1075,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   runGit(repo, "config", "user.name", "Cutover fixture");
   runGit(repo, "config", "user.email", "cutover@example.invalid");
   runGit(repo, "remote", "add", "origin", remote);
-  runGit(repo, "add", "scripts", "docker-compose.prod.yml");
+  runGit(repo, "add", "scripts", "docker-compose.prod.yml", "docker-compose.candidate.prod.yml");
   runGit(repo, "commit", "-m", "release fixture candidate");
   const candidateSha = runGit(repo, "rev-parse", "HEAD");
   runGit(repo, "push", "--set-upstream", "origin", "main");
@@ -1007,6 +1091,12 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     APP_IMAGE_ID_FILE: path.join(root, "app-image-id"),
     APP_CONTAINER_ID_FILE: path.join(root, "app-container-id"),
     APP_STATUS_FILE: path.join(root, "app-status"),
+    CANDIDATE_APP_IMAGE_FILE: path.join(root, "candidate-app-image-id"),
+    CANDIDATE_APP_SHA_FILE: path.join(root, "candidate-app-sha"),
+    CANDIDATE_APP_CONTAINER_ID_FILE: path.join(root, "candidate-app-container-id"),
+    CANDIDATE_APP_STATUS_FILE: path.join(root, "candidate-app-status"),
+    CANDIDATE_APP_PRESENT_FILE: path.join(root, "candidate-app-present"),
+    CANDIDATE_APP_RESTART_FILE: path.join(root, "candidate-app-restart"),
     APP_HEALTH_SAMPLE_COUNT_FILE: path.join(root, "app-health-sample-count"),
     APP_PRESENT_FILE: path.join(root, "app-present"),
     APP_RESTART_FILE: path.join(root, "app-restart"),
@@ -1034,6 +1124,12 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   writeFileSync(paths.APP_IMAGE_ID_FILE, `${PREVIOUS_IMAGE_ID}\n`);
   writeFileSync(paths.APP_CONTAINER_ID_FILE, `${PREVIOUS_CONTAINER_ID}\n`);
   writeFileSync(paths.APP_STATUS_FILE, "healthy\n");
+  writeFileSync(paths.CANDIDATE_APP_IMAGE_FILE, `${CANDIDATE_IMAGE_ID}\n`);
+  writeFileSync(paths.CANDIDATE_APP_SHA_FILE, `${candidateSha}\n`);
+  writeFileSync(paths.CANDIDATE_APP_CONTAINER_ID_FILE, `${CANDIDATE_CONTAINER_ID}\n`);
+  writeFileSync(paths.CANDIDATE_APP_STATUS_FILE, "healthy\n");
+  writeFileSync(paths.CANDIDATE_APP_PRESENT_FILE, "false\n");
+  writeFileSync(paths.CANDIDATE_APP_RESTART_FILE, "always\n");
   writeFileSync(paths.APP_INSPECT_JSON_FILE, JSON.stringify([{
     Id: PREVIOUS_CONTAINER_ID,
     Image: PREVIOUS_IMAGE_ID,
@@ -1075,6 +1171,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     PREVIOUS_IMAGE_ID,
     LATEST_IMAGE_ID,
     CANDIDATE_IMAGE_ID,
+    CANDIDATE_CONTAINER_ID,
     PRODUCTION_DB_CONTAINER_ID,
     PRODUCTION_DB_IMAGE_ID,
     PRODUCTION_DB_ENDPOINT_IDENTITY,

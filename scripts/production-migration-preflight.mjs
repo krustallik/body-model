@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
+import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
 import { verifyManifestBlob, verifyExecutionFileMatchesBlob, readCommittedMigrationTree } from "./production-migration-integrity.mjs";
 import { canonicalSha256, verifyAuthorizationEnvelope } from "./production-migration-authorization.mjs";
 import { evaluateProductionPreMaintenanceReadiness, evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
@@ -169,7 +169,6 @@ export function safeBlockerCategories(blockers) {
 
 function safePreMaintenanceCheckIds(report, now) {
   const failed = new Set();
-  if (report?.profileOneExists !== true) failed.add("profile-one-baseline");
   if (report?.identity?.database !== "bodycast") failed.add("database-name");
   if (report?.identity?.role !== "bodycast") failed.add("database-role");
   if (!String(report?.identity?.serverVersion ?? "").startsWith("17.")) failed.add("postgres-major-version");
@@ -635,7 +634,9 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   for (const tableName of manifest.requiredTablesBefore) {
     if (report?.tables?.[tableName]?.exists !== true) blockers.push(`Required production baseline table ${tableName} is missing.`);
   }
-  if (report?.profileOneExists !== true) blockers.push("The preserved Profile 1 baseline is missing or could not be verified.");
+  if (manifest.id === AUTH_MULTIUSER_MANIFEST.id && report?.profileOneExists !== true) {
+    blockers.push("The preserved Profile 1 baseline is missing or could not be verified.");
+  }
   const expectedDatabase = options.expectedDatabase ?? "bodycast";
   const expectedRole = options.expectedRole ?? "bodycast";
   if (report?.identity?.database !== expectedDatabase || report?.identity?.role !== expectedRole) blockers.push("Connected database/role identity differs from the reviewed production target.");

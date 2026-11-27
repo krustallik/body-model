@@ -1103,8 +1103,9 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(currentRelease.pending).toEqual([...names, ...V4_REPUBLICATION_MANIFEST.migrations.map(({ name }) => name)].sort());
   });
 
-  it("requires a fresh, non-authorizing pre-maintenance snapshot and preserves Profile 1", () => {
+  it("requires a fresh, non-authorizing pre-maintenance snapshot without a Profile 1 prerequisite", () => {
     const report = validPreflightReport();
+    delete report.profileOneExists;
     report.writerDrain.observedAt = new Date(now).toISOString();
     report.writerDrain.topology = {
       schemaVersion: 1, contract: PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT, ready: true, blockers: [],
@@ -1123,10 +1124,6 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(result.readyForOwnerAuthorization).toBe(false);
     expect(result.writerDrainReady).toBe(false);
 
-    const missingProfileOne = { ...report, profileOneExists: false };
-    expect(evaluateProductionPreflight(missingProfileOne, dirs, ACTIVE_ENERGY_UNIFIED_MANIFEST.id,
-      { preMaintenance: true, now }).blockers.join(" ")).toContain("Profile 1 baseline is missing");
-
     const wrongDatabase = { ...report, identity: { ...report.identity, database: "wrong_target" } };
     expect(evaluateProductionPreflight(wrongDatabase, dirs, ACTIVE_ENERGY_UNIFIED_MANIFEST.id,
       { preMaintenance: true, now }).blockers.join(" ")).toContain("database/role identity differs");
@@ -1138,6 +1135,7 @@ describe("V5 closed migration manifest and full pending set", () => {
 
   it("accepts only the exact PostgreSQL 17 restored Training checks in the Auth baseline", () => {
     const report = validTrainingMutationLedgerPreflightReport({ applied: true });
+    report.profileOneExists = true;
     const authDirs = [...trainingMutationLedgerDirs, ...AUTH_MULTIUSER_MANIFEST.migrations.map(({ name }) => name)];
     report.objects = schemaObjects("v4-after");
     for (const name of AUTH_MULTIUSER_MANIFEST.requiredObjectsBefore) {
@@ -1163,6 +1161,10 @@ describe("V5 closed migration manifest and full pending set", () => {
 
     const accepted = evaluateProductionPreflight(report, authDirs, AUTH_MULTIUSER_MANIFEST.id);
     expect(accepted.readyForOwnerAuthorization, accepted.blockers.join(" | ")).toBe(true);
+
+    const missingProfileOne = { ...report, profileOneExists: false };
+    expect(evaluateProductionPreflight(missingProfileOne, authDirs, AUTH_MULTIUSER_MANIFEST.id)
+      .blockers.join(" ")).toContain("Profile 1 baseline is missing");
 
     const altered = { ...report, objects: report.objects.map((object) => ({ ...object })) };
     altered.objects.find((object) => object.name === "StepperCreateOperation_state_check").signature =

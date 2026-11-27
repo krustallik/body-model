@@ -418,7 +418,7 @@ jobs:
             --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" \
             --report "$RUNNER_TEMP/pre-maintenance-report.json" "${SOURCE_MARKER_ARGS[@]}" \
             > "$RUNNER_TEMP/pre-maintenance-result.json"
-          echo "Read-only database identity, schema, migration set, locks, and Profile 1 baseline passed before maintenance." \
+          echo "Read-only database identity, schema, migration set, and lock checks passed before maintenance." \
             >> "$GITHUB_STEP_SUMMARY"
       - name: Enter maintenance and drain the old app before backup
         id: maintenance

@@ -1,5 +1,5 @@
 name: Production app deploy
-run-name: Deploy ${{ github.event.workflow_run.head_sha || inputs.commit_sha }}
+run-name: Deploy ${{ inputs.commit_sha }}
 
 on:
   workflow_dispatch:
@@ -71,7 +71,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Verify triggering CI or owner dispatch and current main
+      - name: Verify owner dispatch and current main
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
@@ -88,8 +88,6 @@ jobs:
           MIGRATION_FREE_SERVING: ${{ inputs.migration_free_serving }}
           SERVE_SCHEMA_READY: ${{ inputs.serve_schema_ready_release }}
           AUTH_HANDOFF_REATTEST: ${{ inputs.reattest_auth_handoff }}
-          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
-          SOURCE_EVENT_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -Eeuo pipefail
           [[ "$REPOSITORY" == "krustallik/body-model" && "$REF" == "refs/heads/main" ]] || {
@@ -169,43 +167,6 @@ jobs:
           NODE
             )"
             [[ -n "$CI_RUN_URL" ]] || { echo "::error::Exact current main SHA has no successful BodyCast CI/CD push run."; exit 1; }
-          elif [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            [[ "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Completed CI run ID is missing or invalid."; exit 1; }
-            gh api "repos/krustallik/body-model/actions/runs/$SOURCE_RUN_ID" > "$RUNNER_TEMP/source-ci-run.json"
-            gh api repos/krustallik/body-model/actions/workflows/ci.yml > "$RUNNER_TEMP/ci-workflow.json"
-            SOURCE_RUN_JSON="$RUNNER_TEMP/source-ci-run.json" CI_WORKFLOW_JSON="$RUNNER_TEMP/ci-workflow.json" \
-              CURRENT_RUN_JSON="$RUNNER_TEMP/current-deploy-run.json" REPO="$REPOSITORY" MAIN_TIP="$MAIN_TIP" \
-              EVENT_RUN_ID="$SOURCE_RUN_ID" EVENT_RUN_ATTEMPT="$SOURCE_EVENT_ATTEMPT" RUN_SHA="$RUN_SHA" \
-              CURRENT_RUN_ID="$GITHUB_RUN_ID" CURRENT_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
-              node --experimental-strip-types --input-type=module <<'NODE'
-          import { readFileSync, appendFileSync } from "node:fs";
-          import { evaluateProductionDeployGate } from "./scripts/ci/production-deploy-gate.ts";
-          const read = (name) => JSON.parse(readFileSync(process.env[name], "utf8"));
-          const source = read("SOURCE_RUN_JSON");
-          const current = read("CURRENT_RUN_JSON");
-          const ciWorkflow = read("CI_WORKFLOW_JSON");
-          if (ciWorkflow.path !== ".github/workflows/ci.yml") throw new Error("Canonical CI workflow path changed.");
-          const result = evaluateProductionDeployGate({
-            eventName: process.env.EVENT_NAME,
-            repositoryFullName: process.env.REPO,
-            mainTipSha: process.env.MAIN_TIP,
-            candidateSha: "",
-            currentWorkflowRun: current,
-            currentWorkflowRunId: process.env.CURRENT_RUN_ID,
-            currentWorkflowRunAttempt: process.env.CURRENT_RUN_ATTEMPT,
-            currentWorkflowRunSha: process.env.RUN_SHA,
-            workflowRunEventId: process.env.EVENT_RUN_ID,
-            workflowRunEventAttempt: process.env.EVENT_RUN_ATTEMPT || null,
-            sourceWorkflowRun: source,
-            expectedCiWorkflowId: ciWorkflow.id,
-          });
-          if (result.decision === "block") throw new Error(result.reason);
-          appendFileSync(process.env.GITHUB_OUTPUT, `decision=${result.decision}\ncandidate_sha=${result.candidateSha ?? ""}\nreason=${result.reason}\n`);
-          console.log(JSON.stringify(result, null, 2));
-          NODE
-            CANDIDATE="$(node -e 'const run=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(run.head_sha)' "$RUNNER_TEMP/source-ci-run.json")"
-            CI_RUN_URL="$(node -e 'const run=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); process.stdout.write(run.html_url)' "$RUNNER_TEMP/source-ci-run.json")"
-            MODE="serving"
           else
             echo "::error::Unsupported production deploy trigger."; exit 1
           fi
@@ -251,7 +212,7 @@ jobs:
           fi
           DECISION="$(grep '^decision=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
           if [[ "$DECISION" == "skip" ]]; then
-            echo "A newer main SHA superseded this completed CI run; no production job will start." >> "$GITHUB_STEP_SUMMARY"
+            echo "The requested SHA is no longer current main; no production job will start." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           echo "deploy_mode=$MODE" >> "$GITHUB_OUTPUT"
@@ -259,9 +220,7 @@ jobs:
           echo "## Production app deploy authorization" >> "$GITHUB_STEP_SUMMARY"
           echo "- exact SHA: `$CANDIDATE`" >> "$GITHUB_STEP_SUMMARY"
           echo "- current-main CI: $CI_RUN_URL" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$MODE" == "serving" ]]; then
-            echo "- mode: automatic ordinary migration-free deploy after successful current-main CI" >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "$MODE" == "fresh-empty-install" ]]; then
+          if [[ "$MODE" == "fresh-empty-install" ]]; then
             echo "- mode: owner-authorized one-time empty-host bootstrap; applies the exact release migration tree only after proving the new VPS has no BodyCast DB container, volume, marker, or runtime environment" >> "$GITHUB_STEP_SUMMARY"
             echo "- V4: remains not initialized until real profile/source inputs exist; no currentness claim is made" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "recovered-v4-serving" ]]; then
@@ -313,16 +272,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE: ${{ needs.authorize.outputs.candidate_sha }}
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
-          EVENT_NAME: ${{ github.event_name }}
-          SOURCE_RUN_ID: ${{ github.event.workflow_run.id }}
-          SOURCE_EVENT_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
           set -Eeuo pipefail
           gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-deploy-run.json"
           gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" > "$RUNNER_TEMP/current-deploy-jobs.json"
           TIP="$(gh api repos/krustallik/body-model/commits/main --jq .sha)"
           [[ "$TIP" == "$CANDIDATE" ]] || { echo "::error::Canonical main advanced before production credentials."; exit 1; }
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
           node --input-type=module - "$RUNNER_TEMP/current-deploy-run.json" "$RUNNER_TEMP/current-deploy-jobs.json" <<'NODE'
           import { readFileSync } from "node:fs";
           import { assertTrustedOwnerWorkflowRun } from "./scripts/github-owner-identity.mjs";
@@ -339,41 +294,6 @@ jobs:
             authorizedJobName: "Authorize exact current-main app deploy",
           });
           NODE
-          else
-            [[ "$EVENT_NAME" == "workflow_run" && "$SOURCE_RUN_ID" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Unsupported production deploy trigger."; exit 1; }
-            gh api "repos/krustallik/body-model/actions/runs/$SOURCE_RUN_ID" > "$RUNNER_TEMP/source-ci-run.json"
-            gh api repos/krustallik/body-model/actions/workflows/ci.yml > "$RUNNER_TEMP/ci-workflow.json"
-            SOURCE_RUN_JSON="$RUNNER_TEMP/source-ci-run.json" CI_WORKFLOW_JSON="$RUNNER_TEMP/ci-workflow.json" \
-              CURRENT_RUN_JSON="$RUNNER_TEMP/current-deploy-run.json" CANDIDATE="$CANDIDATE" \
-              EVENT_RUN_ID="$SOURCE_RUN_ID" EVENT_RUN_ATTEMPT="$SOURCE_EVENT_ATTEMPT" \
-              CURRENT_RUN_ID="$GITHUB_RUN_ID" CURRENT_RUN_ATTEMPT="$GITHUB_RUN_ATTEMPT" \
-              node --experimental-strip-types --input-type=module <<'NODE'
-          import { readFileSync } from "node:fs";
-          import { evaluateProductionDeployGate } from "./scripts/ci/production-deploy-gate.ts";
-          const read = (name) => JSON.parse(readFileSync(process.env[name], "utf8"));
-          const source = read("SOURCE_RUN_JSON");
-          const current = read("CURRENT_RUN_JSON");
-          const workflow = read("CI_WORKFLOW_JSON");
-          if (workflow.path !== ".github/workflows/ci.yml") throw new Error("Canonical CI workflow path changed.");
-          const result = evaluateProductionDeployGate({
-            eventName: "workflow_run",
-            repositoryFullName: "krustallik/body-model",
-            mainTipSha: process.env.CANDIDATE,
-            candidateSha: "",
-            currentWorkflowRun: current,
-            currentWorkflowRunId: process.env.CURRENT_RUN_ID,
-            currentWorkflowRunAttempt: process.env.CURRENT_RUN_ATTEMPT,
-            currentWorkflowRunSha: process.env.CANDIDATE,
-            workflowRunEventId: process.env.EVENT_RUN_ID,
-            workflowRunEventAttempt: process.env.EVENT_RUN_ATTEMPT || null,
-            sourceWorkflowRun: source,
-            expectedCiWorkflowId: workflow.id,
-          });
-          if (result.decision !== "deploy" || result.mode !== "serving" || result.candidateSha !== process.env.CANDIDATE) {
-            throw new Error(result.reason);
-          }
-          NODE
-          fi
 
       - name: Validate SSH inputs and pin the production host
         env:
@@ -432,7 +352,7 @@ jobs:
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
-          [[ "$DEPLOY_MODE" == "serving" || "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "fresh-empty-install" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]] || { echo "::error::Invalid authorized deploy mode."; exit 1; }
+          [[ "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "fresh-empty-install" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]] || { echo "::error::Invalid authorized deploy mode."; exit 1; }
           REMOTE_SCRIPT="$(cat <<'REMOTE'
           set -Eeuo pipefail
           DEPLOY_SHA="$1"
@@ -460,7 +380,7 @@ jobs:
             trap 'rm -f -- "$OIDC_TOKEN_FILE" "/run/bodycast-migration-free-receipt.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"; rm -rf -- "/run/bodycast-migration-free-verify.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"' EXIT
           fi
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_PATH" == /* && "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* \
-            && ( "$DEPLOY_MODE" == "serving" || "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "fresh-empty-install" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ) ]] || exit 2
+            && ( "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "fresh-empty-install" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ) ]] || exit 2
           cd -- "$DEPLOY_PATH"
           [[ "$(git rev-parse --show-toplevel)" == "$DEPLOY_PATH" ]] || { echo "Unexpected production checkout." >&2; exit 1; }
           [[ -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || { echo "Production checkout is dirty; refusing to overwrite files." >&2; exit 1; }
@@ -491,7 +411,6 @@ jobs:
           git checkout --detach "$DEPLOY_SHA"
           [[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || exit 1
           case "$DEPLOY_MODE" in
-            serving) NON_SERVING="0" ;;
             non-serving) NON_SERVING="1" ;;
             fresh-empty-install)
               [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2

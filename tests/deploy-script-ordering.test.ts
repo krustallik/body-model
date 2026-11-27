@@ -18,17 +18,20 @@ const composeYaml = readFileSync(resolve("docker-compose.prod.yml"), "utf8");
 const modelForecastService = readFileSync(resolve("src/modules/model-forecast/model-forecast.service.ts"), "utf8");
 
 describe("production maintenance-first deploy safety contracts", () => {
-  it("pauses automatic serving deploys and keeps manual non-serving deploy owner-gated", () => {
+  it("keeps production deploy manual and owner-gated", () => {
     expect(deployWorkflow).toContain("workflow_dispatch:");
     expect(deployWorkflow).not.toMatch(/^  workflow_run:\s*$/m);
     expect(deployWorkflow).toContain('github.actor_id }}');
     expect(deployWorkflow).toContain('"126446430"');
     expect(deployWorkflow).toContain("assertTrustedOwnerWorkflowRun");
+    expect(deployWorkflow).toContain('[[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" == "$MAIN_TIP" && "$RUN_SHA" == "$MAIN_TIP" ]]');
+    expect(deployWorkflow).toContain('run.head_sha === candidate && run.head_branch === "main" && run.event === "push"');
+    expect(deployWorkflow).toContain('latest.status !== "completed" || latest.conclusion !== "success"');
+    expect(deployWorkflow).toContain('Latest BodyCast CI/CD run for the exact current main SHA is not successful.');
     expect(deployWorkflow).toContain('DEPLOY_MODE: ${{ needs.authorize.outputs.deploy_mode }}');
     expect(deployWorkflow).toContain('DEPLOY_MODE="${5:-}"');
     expect(deployWorkflow).toContain("'$ROUTES_PATH_B64' '$DEPLOY_MODE'");
     expect(deployWorkflow).toContain('BODYCAST_NON_SERVING_DEPLOY="$NON_SERVING"');
-    expect(deployWorkflow).toContain('workflowRunEventAttempt: process.env.EVENT_RUN_ATTEMPT || null');
     expect(deployWorkflow).not.toContain("git checkout --detach --force");
     expect(deployWorkflow).toContain('git checkout --detach "$DEPLOY_SHA"');
     expect(deployWorkflow).toContain("migration_free_serving:");
@@ -45,7 +48,7 @@ describe("production maintenance-first deploy safety contracts", () => {
 
     const modeBlock = remoteScript!.match(/case "\$DEPLOY_MODE" in[\s\S]*?esac/)?.[0];
     expect(modeBlock).toBeTruthy();
-    for (const [mode, expected] of [["serving", "0"], ["non-serving", "1"]] as const) {
+    for (const [mode, expected] of [["non-serving", "1"]] as const) {
       const result = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", `${modeBlock}; printf '%s' "$NON_SERVING"`], {
         encoding: "utf8",
         env: { ...process.env, DEPLOY_MODE: mode },

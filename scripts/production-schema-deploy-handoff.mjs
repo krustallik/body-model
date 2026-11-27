@@ -78,7 +78,7 @@ export const V4_CONTENT_BOUND_PATHS = Object.freeze({
   }),
   "src/instrumentation.ts": Object.freeze({
     migrationOriginBlob: "4204206573da3b724147d5157ea5d13180d83049",
-    deployBlob: "35b248a75cd33ae5a64c7332f579639386a2ed46",
+    deployBlob: "2e3fc30c9ff71d72a162eb2ec3c5691e6b061b37",
   }),
   "src/modules/activity/active-energy-materialization.ts": Object.freeze({
     migrationOriginBlob: "ec066afe744ec0de47f8c5503266764eff311608",
@@ -231,7 +231,7 @@ export const AUTH_MULTIUSER_CONTENT_BOUND_PATHS = Object.freeze({
   }),
   "src/instrumentation.ts": Object.freeze({
     migrationOriginBlob: "82f191f465684f68c600a3b89b28a3719b092dcc",
-    deployBlob: "35b248a75cd33ae5a64c7332f579639386a2ed46",
+    deployBlob: "2e3fc30c9ff71d72a162eb2ec3c5691e6b061b37",
   }),
   Dockerfile: Object.freeze({
     migrationOriginBlob: "2dc903fcaff366e932064b7f52f26773fd942b38",

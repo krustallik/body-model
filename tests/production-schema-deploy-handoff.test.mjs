@@ -324,14 +324,14 @@ describe("schema deploy compatibility handoff", () => {
     ];
     for (const [bindings, filePath, migrationOriginBlob] of changedBindings) {
       const binding = bindings[filePath];
-      const workingBlob = execFileSync("git", ["hash-object", filePath], { encoding: "utf8" }).trim();
+      const candidateBlob = execFileSync("git", ["rev-parse", `:${filePath}`], { encoding: "utf8" }).trim();
       expect(binding?.migrationOriginBlob).toBe(migrationOriginBlob);
-      expect(allowedDeployBlobs(binding)).toContain(workingBlob);
+      expect(allowedDeployBlobs(binding)).toContain(candidateBlob);
     }
 
     const productionComposeOriginBlob = execFileSync("git", ["rev-parse", `${AUTH_MULTIUSER_MIGRATION_APP_SHA}:docker-compose.prod.yml`], { encoding: "utf8" }).trim();
     expect(productionComposeOriginBlob).toBe("c18c5357a756715ea452ee8ef4c3275bb82050fb");
-    expect(execFileSync("git", ["hash-object", "docker-compose.prod.yml"], { encoding: "utf8" }).trim())
+    expect(execFileSync("git", ["rev-parse", ":docker-compose.prod.yml"], { encoding: "utf8" }).trim())
       .toBe(productionComposeOriginBlob);
   });
   it("keeps the new Training analytics schema and runtime blobs outside migration-free Auth deployment", () => {

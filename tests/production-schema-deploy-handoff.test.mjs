@@ -429,6 +429,17 @@ describe("schema deploy compatibility handoff", () => {
     expect(v4Binding?.migrationOriginBlob).toBe("baeb3ff34c52c606a653d9e0c027c79d7b7c72da");
     expect(allowedDeployBlobs(v4Binding)).toContain(cutoverBlob);
 
+    const deployWorkflowPath = ".github/workflows/deploy-production.yml";
+    const deployWorkflowBlob = execFileSync("git", ["hash-object", deployWorkflowPath], { encoding: "utf8" }).trim();
+    for (const [bindings, migrationOriginBlob] of [
+      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "252f5c6797f961dddeab4a0d758c7d35610271f8"],
+      [V4_CONTENT_BOUND_PATHS, "1be0ba2dc8fcfe2c34a97b39ae1d5d0fde32404f"],
+    ]) {
+      const binding = bindings[deployWorkflowPath];
+      expect(binding?.migrationOriginBlob).toBe(migrationOriginBlob);
+      expect(allowedDeployBlobs(binding)).toContain(deployWorkflowBlob);
+    }
+
     const deployBlob = execFileSync("git", ["hash-object", "scripts/deploy.sh"], { encoding: "utf8" }).trim();
     const v4DeployBinding = V4_CONTENT_BOUND_PATHS["scripts/deploy.sh"];
     expect(v4DeployBinding?.migrationOriginBlob).toBe("4844bdc0b586f29dbc3b60952717e249a04bbbbc");

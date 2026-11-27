@@ -414,7 +414,7 @@ describe("schema deploy compatibility handoff", () => {
     await expect(applyAuthSchemaReattestation(options)).rejects.toThrow(/existing release marker/);
   }, 30_000);
 
-  it("pins the current deploy and traffic-cutover blobs for Auth and V4 handoffs", () => {
+  it("pins runtime deploy and traffic-cutover blobs for Auth and V4 handoffs", () => {
     for (const [filePath, migrationOriginBlob] of [
       ["scripts/production-traffic-cutover.sh", "3fd321d857e2aa024e4875a2689a588dc07078ee"],
       ["scripts/unified-v4-traffic-check.ts", "109395c697f53934123e73c75920be6cd58ea447"],
@@ -428,17 +428,6 @@ describe("schema deploy compatibility handoff", () => {
     const v4Binding = V4_CONTENT_BOUND_PATHS["scripts/production-traffic-cutover.sh"];
     expect(v4Binding?.migrationOriginBlob).toBe("baeb3ff34c52c606a653d9e0c027c79d7b7c72da");
     expect(allowedDeployBlobs(v4Binding)).toContain(cutoverBlob);
-
-    const deployWorkflowPath = ".github/workflows/deploy-production.yml";
-    const deployWorkflowBlob = execFileSync("git", ["hash-object", deployWorkflowPath], { encoding: "utf8" }).trim();
-    for (const [bindings, migrationOriginBlob] of [
-      [AUTH_MULTIUSER_CONTENT_BOUND_PATHS, "252f5c6797f961dddeab4a0d758c7d35610271f8"],
-      [V4_CONTENT_BOUND_PATHS, "1be0ba2dc8fcfe2c34a97b39ae1d5d0fde32404f"],
-    ]) {
-      const binding = bindings[deployWorkflowPath];
-      expect(binding?.migrationOriginBlob).toBe(migrationOriginBlob);
-      expect(allowedDeployBlobs(binding)).toContain(deployWorkflowBlob);
-    }
 
     const deployBlob = execFileSync("git", ["hash-object", "scripts/deploy.sh"], { encoding: "utf8" }).trim();
     const v4DeployBinding = V4_CONTENT_BOUND_PATHS["scripts/deploy.sh"];
@@ -583,6 +572,10 @@ describe("schema deploy compatibility handoff", () => {
     const currentCompatibility = readGitCompatibility(process.cwd(), currentDeploySha,
       AUTH_MULTIUSER_MIGRATION_APP_SHA, AUTH_MULTIUSER_MANIFEST.id);
     expect(currentCompatibility.changedPaths).toContain("README.md");
+    const productionWorkflowPath = ".github/workflows/deploy-production.yml";
+    expect(currentCompatibility.changedPaths).toContain(productionWorkflowPath);
+    expect(currentCompatibility.changedPathObjects).not.toHaveProperty(productionWorkflowPath);
+    expect(AUTH_MULTIUSER_CONTENT_BOUND_PATHS).not.toHaveProperty(productionWorkflowPath);
     for (const exerciseReleasePath of [
       "src/app/training/exercise-images.ts",
       "src/app/training/exercise-info.ts",
@@ -669,7 +662,6 @@ describe("schema deploy compatibility handoff", () => {
       });
     }
     for (const candidatePath of [
-      ".github/workflows/deploy-production.yml",
       "src/app/auth.module.css",
       "src/app/login/page.tsx",
       "src/app/settings/profile/page.tsx",
@@ -882,6 +874,10 @@ describe("schema deploy compatibility handoff", () => {
     const safetyWorkflowPath = ".github/workflows/production-migration-safety-ci.yml";
     expect(compatibility.changedPaths).toContain(safetyWorkflowPath);
     expect(compatibility.changedPathObjects).not.toHaveProperty(safetyWorkflowPath);
+    const productionWorkflowPath = ".github/workflows/deploy-production.yml";
+    expect(compatibility.changedPaths).toContain(productionWorkflowPath);
+    expect(compatibility.changedPathObjects).not.toHaveProperty(productionWorkflowPath);
+    expect(V4_CONTENT_BOUND_PATHS).not.toHaveProperty(productionWorkflowPath);
     const expectedV4Bindings = {
       "src/modules/activity/active-energy-materialization.ts": {
         migrationOriginBlob: "ec066afe744ec0de47f8c5503266764eff311608",
@@ -922,10 +918,6 @@ describe("schema deploy compatibility handoff", () => {
       "docs/development/production-deploy.md": {
         migrationOriginBlob: "b1a26cce30fb69fddde0d9fe81dd3bc26e342678",
         deployBlob: "15ed255f4cf38799807a84cb5b4d231269552fdf",
-      },
-      ".github/workflows/deploy-production.yml": {
-        migrationOriginBlob: "1be0ba2dc8fcfe2c34a97b39ae1d5d0fde32404f",
-        deployBlob: "b4955059fc3cae0d94abbd2656c99b51800caad7",
       },
       "scripts/deploy.sh": {
         migrationOriginBlob: "4844bdc0b586f29dbc3b60952717e249a04bbbbc",
@@ -995,19 +987,6 @@ describe("schema deploy compatibility handoff", () => {
         ...compatibility, changedPathObjects: tampered,
       })).toThrow(/exact reviewed content binding/);
     }
-    const productionWorkflowPath = ".github/workflows/deploy-production.yml";
-    expect(compatibility.changedPathObjects[productionWorkflowPath]).toEqual(expectedV4Bindings[productionWorkflowPath]);
-    expect(() => evaluateSchemaDeployHandoff({
-      markerText: v4AppReadyMarkerText(), deploySha: candidateSha,
-      ...compatibility,
-      changedPathObjects: {
-        ...compatibility.changedPathObjects,
-        [productionWorkflowPath]: {
-          ...compatibility.changedPathObjects[productionWorkflowPath],
-          deployBlob: "f".repeat(40),
-        },
-      },
-    })).toThrow(/exact reviewed content binding/);
     const plan = evaluateSchemaDeployHandoff({
       markerText: v4AppReadyMarkerText(), deploySha: candidateSha, ...compatibility,
     });

@@ -397,15 +397,12 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(cutoverSh).toContain("SERVING_COMMIT_OCCURRED=true");
   });
 
-  it("reattests an Auth schema only after maintenance drains and removes the prior app", () => {
+  it("checks and advances compatible Auth markers only on the ordinary migration-free path", () => {
     const authCheck = deploySh.indexOf('BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1"');
     const schemaPreflight = deploySh.indexOf("run_schema_preflight", authCheck);
     const maintenance = deploySh.indexOf("publish_and_confirm_maintenance", schemaPreflight);
     const previousReleaseCapture = deploySh.indexOf("capture_previous_release", maintenance);
     const appStop = deploySh.indexOf('stop_exact_app_container "$previous_app_sha"', previousReleaseCapture);
-    const schemaReportCapture = deploySh.indexOf("capture_auth_handoff_schema_report", appStop);
-    const schemaReportValidation = deploySh.indexOf("validate_auth_handoff_schema_report", schemaReportCapture);
-    const authReattest = deploySh.indexOf('production-schema-deploy-handoff.mjs" --reattest-auth', schemaReportValidation);
     const authAdvance = deploySh.indexOf("# Advance only the audited app-ready handoff", maintenance);
     const handoffApply = deploySh.indexOf('production-schema-deploy-handoff.mjs" --apply', authAdvance);
 
@@ -415,13 +412,9 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(maintenance).toBeGreaterThan(schemaPreflight);
     expect(previousReleaseCapture).toBeGreaterThan(maintenance);
     expect(appStop).toBeGreaterThan(previousReleaseCapture);
-    expect(schemaReportCapture).toBeGreaterThan(schemaPreflight);
-    expect(schemaReportCapture).toBeGreaterThan(appStop);
-    expect(schemaReportValidation).toBeGreaterThan(schemaReportCapture);
-    expect(authReattest).toBeGreaterThan(schemaReportValidation);
     expect(authAdvance).toBeGreaterThan(maintenance);
     expect(handoffApply).toBeGreaterThan(authAdvance);
-    expect(deploySh).toContain("migration_free_marker_mode=reauth");
+    expect(deploySh).toContain("migration_free_marker_mode=auth");
   });
 
   it("serves compatible Training handoff markers through migration-free checks without applying migrations", () => {

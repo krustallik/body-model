@@ -118,7 +118,10 @@ export const V4_CONTENT_BOUND_PATHS = Object.freeze({
   }),
   ".github/workflows/deploy-production.yml": Object.freeze({
     migrationOriginBlob: "1be0ba2dc8fcfe2c34a97b39ae1d5d0fde32404f",
-    deployBlob: "b4955059fc3cae0d94abbd2656c99b51800caad7",
+    deployBlob: Object.freeze([
+      "b4955059fc3cae0d94abbd2656c99b51800caad7",
+      "2fa81ae25ca37522139cdc38cef01bb340803b41",
+    ]),
   }),
   "scripts/ci/production-safety-postgres-smoke.mjs": Object.freeze({
     migrationOriginBlob: "1a0345e687fd3f604499502bdf98a07b606da07f",
@@ -192,6 +195,7 @@ export const V4_CONTENT_BOUND_PATHS = Object.freeze({
       TRAINING_CURRENTNESS_CUTOVER_BLOB,
       TRAINING_AUTH_PROBE_CUTOVER_BLOB,
       "b20d9be428c7af2b5316adbe14bcbbfa5bd0dbd6",
+      "c0dd413da7c244cc1a6cdc0b03d38232f2bb819b",
     ]),
   }),
   "scripts/unified-v4-activate-replay.ts": Object.freeze({
@@ -231,6 +235,7 @@ export const AUTH_MULTIUSER_CONTENT_BOUND_PATHS = Object.freeze({
       "df94bdd1e86dba85d7b37875e10f9af1496b2601",
       "905a5a24753119dd1263e523c996354465789591",
       "8bafe564ba68b2f90814f15025120405c6ae300b",
+      "2fa81ae25ca37522139cdc38cef01bb340803b41",
     ]),
   }),
   "src/app/api/registration/password-setup/route.ts": Object.freeze({
@@ -509,6 +514,7 @@ export const AUTH_MULTIUSER_CONTENT_BOUND_PATHS = Object.freeze({
       TRAINING_CURRENTNESS_CUTOVER_BLOB,
       TRAINING_AUTH_PROBE_CUTOVER_BLOB,
       "b20d9be428c7af2b5316adbe14bcbbfa5bd0dbd6",
+      "c0dd413da7c244cc1a6cdc0b03d38232f2bb819b",
     ]),
   }),
   "scripts/production-route-primitives.sh": Object.freeze({

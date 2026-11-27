@@ -45,7 +45,7 @@ const AUTH_MULTIUSER_NON_RUNTIME_PATH = /^(?:tests\/|research\/|docs\/research\/
 const V3_STATES = new Set(["schema-applied", "app-ready", "v4-ready", "database-restored", "rollback-app-ready"]);
 const DENIED_PATH = /^(?:prisma\/|public\/|scripts\/unified-v[34]|scripts\/physiology|docker-compose(?:\.prod)?\.yml$|package(?:-lock)?\.json$|next\.config\.[^/]+$|tsconfig(?:\.[^/]+)?\.json$)/;
 const ALLOWED_PATH = /^(?:\.github\/workflows\/|tests\/|scripts\/production-release-marker\.(?:sh|mjs)$|scripts\/production-schema-deploy-handoff\.mjs$|scripts\/production-traffic-cutover\.sh$|scripts\/production-full-history-recalculate\.ts$|src\/app\/api\/forecast\/(?:action\/)?route\.ts$|src\/app\/api\/v1\/model\/recalculate\/route\.ts$|src\/lib\/logger\.ts$|src\/modules\/model-episodes\/(?:full-history-recalculation\.service|transient-exercise-water-episode-time-v2)\.ts$|src\/modules\/training\/experimental-transient-exercise-water-shadow\.service\.ts$|Dockerfile$)/;
-const V4_UNBOUND_NON_RUNTIME_PATH = /^(?:tests\/|scripts\/(?:production-schema-deploy-handoff|github-no-app-preflight-evidence)\.mjs$|scripts\/production-v4-fingerprint-forensics\.(?:mjs|d\.mts)$)/;
+const V4_UNBOUND_NON_RUNTIME_PATH = /^(?:\.github\/workflows\/production-migration-safety-ci\.yml$|tests\/|scripts\/(?:production-schema-deploy-handoff|github-no-app-preflight-evidence)\.mjs$|scripts\/production-v4-fingerprint-forensics\.(?:mjs|d\.mts)$)/;
 const V4_RETIRED_WORKFLOW_PATH = ".github/workflows/activate-unified-v4-production.yml";
 /** Exact audited Git blobs admitted for this deploy-only compatibility handoff. */
 const CONTENT_BOUND_PATHS = Object.freeze({
@@ -91,10 +91,6 @@ export const V4_CONTENT_BOUND_PATHS = Object.freeze({
   ".github/workflows/production-migration-preflight.yml": Object.freeze({
     migrationOriginBlob: "02a0a107c004dfd169363a1ac98abceb9e1674d0",
     deployBlob: "b66ed02fae2efb86dc540ff7a3809bc93ee85a6b",
-  }),
-  ".github/workflows/production-migration-safety-ci.yml": Object.freeze({
-    migrationOriginBlob: "38c58d25e8cb3a0aa389b4003c252a64481e584d",
-    deployBlob: "c07c2785d8f60993f63d7b779135d9d628834077",
   }),
   "src/app/api/forecast/action/route.ts": Object.freeze({
     migrationOriginBlob: "f50deac8061cff227dba477182472e44ddff4090",

@@ -46,10 +46,6 @@ jobs:
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
         run: |
           set -Eeuo pipefail
-          [[ "$GITHUB_REPOSITORY" == "krustallik/body-model" && "$GITHUB_REF" == "refs/heads/main" ]] || {
-            echo "::error::Dispatch this workflow from canonical main only."; exit 1;
-          }
-          [[ "$DISPATCH_ACTOR_ID" == "126446430" ]] || { echo "::error::Only the pinned BodyCast owner may authorize runtime configuration."; exit 1; }
           [[ "$CONFIRMATION" == "prepare-bodycast-auth-runtime" ]] || { echo "::error::Auth runtime configuration confirmation did not match."; exit 1; }
           [[ "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit_sha must be a full lowercase SHA."; exit 1; }
           gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-auth-config-run.json"

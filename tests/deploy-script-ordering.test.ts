@@ -257,11 +257,17 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deploySh).toContain("BODYCAST_HEALTH_SYNC_AUDIT_PRUNE_V1");
     expect(deploySh).not.toContain("--hold-currentness-fence");
     expect(deploySh).toContain('bash "$ROOT_DIR/scripts/production-traffic-cutover.sh" migration-free-serving');
-    const trainingCurrentWaitAt = cutoverSh.indexOf("--wait-training-refresh-generations");
-    const activeEnergyConvergenceAt = cutoverSh.indexOf("--owner-authorized-active-energy-convergence");
+    const migrationFreeStart = cutoverSh.indexOf('  if [[ "$migration_free_serving" == "true" ]]; then', cutoverSh.indexOf("compose --profile tools build migrate"));
+    const migrationFreeEnd = cutoverSh.indexOf('  if [[ "$recovered_v4_release" == "true" ]]; then', migrationFreeStart);
+    const migrationFreeBlock = cutoverSh.slice(migrationFreeStart, migrationFreeEnd);
+    const trainingCurrentWaitAt = migrationFreeBlock.indexOf("--wait-training-refresh-current");
     const currentnessFenceAt = cutoverSh.indexOf("--hold-currentness-fence --expected-raw-input-fingerprint");
     expect(cutoverSh).toContain('if [[ "$migration_free_serving" == "true" ]]; then');
-    expect(cutoverSh).toContain("Owner-authorized Active Energy convergence did not complete; traffic remains in maintenance.");
+    expect(migrationFreeStart).toBeGreaterThan(-1);
+    expect(migrationFreeEnd).toBeGreaterThan(migrationFreeStart);
+    expect(migrationFreeBlock).toContain("--wait-training-refresh-current");
+    expect(migrationFreeBlock).not.toContain("--owner-authorized-active-energy-convergence");
+    expect(migrationFreeBlock).not.toContain("production-full-history-recalculate.mjs");
     expect(trafficCheck).toContain("--owner-authorized-active-energy-convergence");
     expect(trafficCheck).toContain("--wait-training-refresh-generations");
     expect(trafficCheck).toContain("exact Prisma database identity");
@@ -275,8 +281,7 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(trafficCheck.indexOf("recalculateModelEpisode({ profileId, requireDependentStages: true })"))
       .toBeLessThan(trafficCheck.indexOf("rebuildUnifiedExperimentalPhysiologyStateV1({"));
     expect(trainingCurrentWaitAt).toBeGreaterThan(-1);
-    expect(activeEnergyConvergenceAt).toBeGreaterThan(trainingCurrentWaitAt);
-    expect(currentnessFenceAt).toBeGreaterThan(activeEnergyConvergenceAt);
+    expect(currentnessFenceAt).toBeGreaterThan(migrationFreeStart + trainingCurrentWaitAt);
     expect(trafficCheck).toContain("generationsCurrent && (!waitTrainingRefreshCurrent || unifiedCurrent)");
     expect(trafficCheck).toContain("BODYCAST_TRAINING_REFRESH_WAITING");
     expect(trafficCheck).toMatch(/throw new Error\(waitTrainingRefreshCurrent\s*\?\s*"Timed out waiting for standard Health\/Training refresh and Unified currentness; no queue or source rows were changed\."/);

@@ -241,7 +241,7 @@ describe("serving-route commit boundary", () => {
     expect(existsSync(markerPath)).toBe(false);
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("serves a migration-free Training candidate only after 74/74 schema, raw identity, and held currentness gates", () => {
+  it.skipIf(!bashAvailable)("serves a migration-free Training candidate only after schema, raw identity, and held currentness gates", () => {
     const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     rmSync(markerPath, { force: true });
     const expectedDatabaseIdentity = PRODUCTION_DB_IDENTITY;
@@ -262,7 +262,7 @@ describe("serving-route commit boundary", () => {
     expect(events).toContain("unified-v4-raw-fingerprint-assertion");
     expect(events).toContain("unified-v4-fence-committed");
     expect(events).toContain("schema-preflight-no-deps");
-    const refreshWait = events.indexOf("training-refresh-generations-current");
+    const refreshWait = events.indexOf("training-refresh-current");
     const fenceReady = events.indexOf("unified-v4-fence-ready");
     const schemaPreflight = events.lastIndexOf("schema-preflight-no-deps");
     const prismaIdentityChecks = events.flatMap((event, index) => event === "prisma-db-identity" ? [index] : []);
@@ -273,6 +273,7 @@ describe("serving-route commit boundary", () => {
     expect(prismaIdentityChecks.at(-1)).toBeGreaterThan(schemaPreflight);
     expect(prismaIdentityChecks.at(-1)).toBeLessThan(refreshWait);
     expect(refreshWait).toBeGreaterThan(schemaPreflight);
+    expect(events).not.toContain("training-refresh-generations-current");
     expect(refreshWait).toBeLessThan(fenceReady);
     expect(fenceReady).toBeGreaterThan(schemaPreflight);
     expect(fenceReady).toBeLessThan(routeCommit);
@@ -287,6 +288,35 @@ describe("serving-route commit boundary", () => {
     const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
     expect(dockerLog).toContain("--assert-prisma-database-identity");
     expect(dockerLog).toContain('-e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY=bodycast|16384|7419276301947620311|bodycast|17.5|172.20.0.2|5432');
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("keeps migration-free serving blocked on stale Training/Unified state without replay or route change", () => {
+    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
+    rmSync(markerPath, { force: true });
+    const beforeRoute = readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
+      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
+      DEPLOY_SHA: trainingReleaseSha,
+      CANDIDATE_SHA: trainingReleaseSha,
+      BODYCAST_MIGRATION_FREE_SERVE: "1",
+      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
+      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
+      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
+      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
+      FAIL_TRAINING_REFRESH_CURRENT_WAIT: "1",
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Training or Unified V4 currentness is stale; traffic remains in maintenance.");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(beforeRoute);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
+    expect(events).toContain("training-refresh-current-timeout");
+    expect(events).not.toContain("unified-v4-fence-start");
+    expect(events).not.toContain("live-route-mutation:serving");
+    const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
+    expect(dockerLog).toContain("--wait-training-refresh-current");
+    expect(dockerLog).not.toContain("--owner-authorized-active-energy-convergence");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("serves the exact app-ready Auth release on 77/77 schema through the same raw-integrity and held-currentness gates", () => {
@@ -335,14 +365,14 @@ describe("serving-route commit boundary", () => {
     expect(result.stdout).toContain("Exact Auth app-ready SHA is serving");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
     expect(events).toContain("unified-v4-raw-fingerprint-assertion");
-    expect(events).toContain("training-refresh-generations-current");
+    expect(events).toContain("training-refresh-current");
     expect(events).toContain("unified-v4-fence-committed");
     expect(events).toContain("public-probe:200:https://bodycast.example.test/login");
     expect(events).toContain("public-probe:401:https://bodycast.example.test/api/v1/days?to=2026-10-22&limit=100&offset=0");
     expect(events).toContain("public-probe:401:https://bodycast.example.test/api/v1/workouts/1/stepper-diagnostic");
     expect(result.stdout).toContain("BODYCAST_AUTH_HISTORY_ANONYMOUS=unauthorized");
     expect(result.stdout).toContain("BODYCAST_AUTH_STEPPER_DIAGNOSTIC_ANONYMOUS=unauthorized");
-    expect(events.indexOf("training-refresh-generations-current")).toBeLessThan(events.indexOf("live-route-mutation:serving"));
+    expect(events.indexOf("training-refresh-current")).toBeLessThan(events.indexOf("live-route-mutation:serving"));
     expect(events.indexOf("live-route-mutation:serving")).toBeLessThan(events.indexOf("unified-v4-fence-committed"));
     expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toMatch(/prisma\s+migrate\s+deploy|prisma\s+migrate\s+reset/);
   }, 30_000);
@@ -536,7 +566,7 @@ describe("serving-route commit boundary", () => {
     expect(result.stderr).toContain("History API does not expose the current historical Training energy and target Strength kcal.");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("keeps migration-free serving in maintenance when Training refresh generations do not converge", () => {
+  it.skipIf(!bashAvailable)("keeps migration-free serving in maintenance when Training/Unified currentness does not converge", () => {
     const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     rmSync(markerPath, { force: true });
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
@@ -548,14 +578,16 @@ describe("serving-route commit boundary", () => {
       BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
       BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
       BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      FAIL_TRAINING_REFRESH_WAIT: "1",
+      FAIL_TRAINING_REFRESH_CURRENT_WAIT: "1",
     });
 
     expect(result.status).not.toBe(0);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("training-refresh-generations-timeout");
+    expect(result.stderr).toContain("Training or Unified V4 currentness is stale; traffic remains in maintenance.");
+    expect(events).toContain("training-refresh-current-timeout");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("--owner-authorized-active-energy-convergence");
     expect(events).not.toContain("unified-v4-fence-start");
     expect(events).not.toContain("live-route-mutation:serving");
   }, 30_000);

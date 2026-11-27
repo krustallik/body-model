@@ -814,7 +814,7 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
   release_state="COMMITTED"
   trap - ERR
   set +e
-  echo "Exact SHA ${DEPLOY_SHA} passed database identity, Prisma schema compatibility, profile-1 Training/Unified currentness, and blue-green serving-route fences."
+  echo "Exact SHA ${DEPLOY_SHA} passed database identity, Prisma schema compatibility, healthy candidate readiness, and blue-green serving-route checks."
   exit 0
 fi
 if [[ "$BODYCAST_NON_SERVING_DEPLOY" == "1" ]]; then

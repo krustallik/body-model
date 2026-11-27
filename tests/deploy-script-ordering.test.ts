@@ -247,7 +247,7 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(preflightSh).not.toMatch(/^\s*(?:compose.*run|npx|prisma)\s+.*prisma\s+migrate\s+deploy/m);
   });
 
-  it("prepares and validates a fixed serving route off-live before the final main fence", () => {
+  it("serves a blue-green app-only candidate on DB identity and health without Profile 1 gates", () => {
     expect(routePathSh).toContain('realpath -e -- "$requested_path"');
     expect(routePathSh).toContain('CADDY_ROUTES_PATH="$canonical_path"');
     expect(routePrimitivesSh).toContain('mktemp "${route_parent}/.bodycast-route-stage.XXXXXX"');
@@ -260,25 +260,36 @@ describe("production maintenance-first deploy safety contracts", () => {
     const routeStageCheckAt = deploySh.indexOf('[[ -f "$route_stage"', mainFenceAt);
     const commitAt = deploySh.indexOf("release_state=\"SERVING_COMMIT\"", routeStageCheckAt);
     expect(deploySh).not.toContain("run_v4_traffic_check");
-    expect(deploySh).toContain("--capture-raw-input-fingerprint");
-    expect(deploySh).toContain("BODYCAST_HEALTH_SYNC_AUDIT_RETENTION_BASELINE");
-    expect(deploySh).toContain("BODYCAST_HEALTH_SYNC_AUDIT_PRUNE_V1");
     expect(deploySh).not.toContain("--hold-currentness-fence");
     expect(deploySh).toContain('bash "$ROOT_DIR/scripts/production-traffic-cutover.sh" migration-free-serving');
-    const migrationFreeStart = cutoverSh.indexOf('  if [[ "$migration_free_serving" == "true" ]]; then', cutoverSh.indexOf("compose --profile tools build migrate"));
-    const migrationFreeEnd = cutoverSh.indexOf('  if [[ "$recovered_v4_release" == "true" ]]; then', migrationFreeStart);
-    const migrationFreeBlock = cutoverSh.slice(migrationFreeStart, migrationFreeEnd);
-    const trainingCurrentWaitAt = migrationFreeBlock.indexOf("--wait-training-refresh-current");
-    const currentnessFenceAt = cutoverSh.indexOf("--hold-currentness-fence --expected-raw-input-fingerprint");
-    expect(cutoverSh).toContain('if [[ "$migration_free_serving" == "true" ]]; then');
-    expect(migrationFreeStart).toBeGreaterThan(-1);
-    expect(migrationFreeEnd).toBeGreaterThan(migrationFreeStart);
-    expect(migrationFreeBlock).toContain("--wait-training-refresh-current");
-    expect(migrationFreeBlock).not.toContain("--owner-authorized-active-energy-convergence");
-    expect(migrationFreeBlock).not.toContain("production-full-history-recalculate.mjs");
+    const appOnlyCutoverStart = cutoverSh.indexOf('  if [[ "$migration_free_serving" == "true" && "$blue_green_serving" == "1" ]]; then');
+    const currentnessPathStart = cutoverSh.indexOf("  # Hold the same profile advisory transaction lock", appOnlyCutoverStart);
+    const appOnlyCutoverBlock = cutoverSh.slice(appOnlyCutoverStart, currentnessPathStart);
+    const routePublishStart = cutoverSh.indexOf("publish_blue_green_candidate_route() {");
+    const routePublishEnd = cutoverSh.indexOf("remove_staged_route_files() {", routePublishStart);
+    const routePublishBlock = cutoverSh.slice(routePublishStart, routePublishEnd);
+    expect(appOnlyCutoverStart).toBeGreaterThan(-1);
+    expect(currentnessPathStart).toBeGreaterThan(appOnlyCutoverStart);
+    expect(appOnlyCutoverBlock).toContain("bodycast_assert_production_db_identity_unchanged");
+    expect(appOnlyCutoverBlock).toContain("bodycast_assert_prisma_database_identity_matches");
+    expect(appOnlyCutoverBlock).toContain("bodycast_assert_migration_free_attestation_receipt");
+    expect(appOnlyCutoverBlock).toContain('publish_blue_green_candidate_route "$staged_route" "$previous_route_stage" ""');
+    expect(appOnlyCutoverBlock).not.toContain("--profile-id 1");
+    expect(appOnlyCutoverBlock).not.toContain("--wait-training-refresh-current");
+    expect(appOnlyCutoverBlock).not.toContain("--hold-currentness-fence");
+    expect(appOnlyCutoverBlock).not.toContain("--capture-raw-input-fingerprint");
+    expect(routePublishBlock).toContain("bodycast_verify_exact_serving_route bodycast-app-candidate");
+    expect(routePublishBlock).toContain("bodycast_probe_public_current_app");
     expect(trafficCheck).toContain("--owner-authorized-active-energy-convergence");
     expect(trafficCheck).toContain("--wait-training-refresh-generations");
     expect(trafficCheck).toContain("exact Prisma database identity");
+    expect(trafficCheck).toContain("if (holdCurrentnessFence && preTrainingMigration)");
+    expect(trafficCheck).toContain("if (profileId !== 1) throw new Error(\"The held production currentness fence is restricted to profile 1.\")");
+    const identityAssertionStart = trafficCheck.indexOf("if (assertPrismaDatabaseIdentity");
+    const identityAssertionEnd = trafficCheck.indexOf("if ((waitTrainingRefreshCurrent", identityAssertionStart);
+    expect(identityAssertionStart).toBeGreaterThan(-1);
+    expect(identityAssertionEnd).toBeGreaterThan(identityAssertionStart);
+    expect(trafficCheck.slice(identityAssertionStart, identityAssertionEnd)).not.toContain("profileId !== 1");
     expect(trafficCheck).toContain('where: { profileId, hiddenFromHistory: false }');
     expect(trafficCheck).toContain('where: { profileId, metric: "weight-kg", source: "apple-health-shortcut" }');
     expect(trafficCheck).toContain('where: { profileId, weightKg: { not: null } }');
@@ -288,8 +299,6 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(trafficCheck).toContain("targetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION");
     expect(trafficCheck.indexOf("recalculateModelEpisode({ profileId, requireDependentStages: true })"))
       .toBeLessThan(trafficCheck.indexOf("rebuildUnifiedExperimentalPhysiologyStateV1({"));
-    expect(trainingCurrentWaitAt).toBeGreaterThan(-1);
-    expect(currentnessFenceAt).toBeGreaterThan(migrationFreeStart + trainingCurrentWaitAt);
     expect(trafficCheck).toContain("generationsCurrent && (!waitTrainingRefreshCurrent || unifiedCurrent)");
     expect(trafficCheck).toContain("BODYCAST_TRAINING_REFRESH_WAITING");
     expect(trafficCheck).toMatch(/throw new Error\(waitTrainingRefreshCurrent\s*\?\s*"Timed out waiting for standard Health\/Training refresh and Unified currentness; no queue or source rows were changed\."/);

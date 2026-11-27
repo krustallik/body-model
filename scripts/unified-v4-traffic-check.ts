@@ -64,8 +64,8 @@ if (captureRawInputFingerprint && (holdCurrentnessFence || preTrainingMigration 
 }
 if (assertPrismaDatabaseIdentity
   && (holdCurrentnessFence || captureRawInputFingerprint || waitTrainingRefreshCurrent
-    || waitTrainingRefreshGenerations || preTrainingMigration || profileId !== 1)) {
-  throw new Error("Prisma database identity assertion is restricted to standalone production profile 1 evidence.");
+    || waitTrainingRefreshGenerations || preTrainingMigration)) {
+  throw new Error("Prisma database identity assertion must run as a standalone read-only check.");
 }
 if ((waitTrainingRefreshCurrent || waitTrainingRefreshGenerations)
   && (holdCurrentnessFence || captureRawInputFingerprint || preTrainingMigration || profileId !== 1)) {

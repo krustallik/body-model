@@ -760,17 +760,15 @@ serve_training_release() {
     BODYCAST_EXPECTED_PRODUCTION_DB_IDENTITY="${BODYCAST_EXPECTED_DB_IDENTITY:-}" \
       bash "$ROOT_DIR/scripts/deploy-preflight-schema.sh"
     bodycast_assert_prisma_database_identity_matches "${BODYCAST_EXPECTED_DB_IDENTITY:-}"
-    if ! timeout 20m docker compose -f "$COMPOSE_FILE" --profile tools run --rm --no-deps \
-      -e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity" --entrypoint node migrate \
-      /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --wait-training-refresh-current; then
-      if [[ "$blue_green_serving" == "1" ]]; then
-        echo "Training or Unified V4 currentness is stale; the previous app and serving route remain active. Run the separately authorized data operation before serving." >&2
-      else
+    if [[ "$blue_green_serving" != "1" ]]; then
+      if ! timeout 20m docker compose -f "$COMPOSE_FILE" --profile tools run --rm --no-deps \
+        -e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity" --entrypoint node migrate \
+        /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --wait-training-refresh-current; then
         echo "Training or Unified V4 currentness is stale; traffic remains in maintenance. Run the separately authorized data operation before serving." >&2
+        return 1
       fi
-      return 1
+      bodycast_assert_production_db_identity_unchanged "${BODYCAST_EXPECTED_DB_IDENTITY:-}" || return 1
     fi
-    bodycast_assert_production_db_identity_unchanged "${BODYCAST_EXPECTED_DB_IDENTITY:-}" || return 1
   fi
   if [[ "$recovered_v4_release" == "true" ]]; then
     bodycast_assert_completed_v4_recovery_for_release "$expected_release_sha"
@@ -795,6 +793,41 @@ serve_training_release() {
     bodycast_stage_serving_route_config
     staged_route="$BODYCAST_ROUTE_STAGE_PATH"
   fi
+  # Ordinary blue-green app-only releases use schema/DB identity and health
+  # gates. Profile-scoped currentness and its write fence remain for explicit
+  # serving/data operations below.
+  if [[ "$migration_free_serving" == "true" && "$blue_green_serving" == "1" ]]; then
+    bodycast_assert_current_main_sha "$expected_release_sha" || {
+      remove_staged_route_files "$staged_route" "$previous_route_stage"
+      return 1
+    }
+    bodycast_assert_production_db_identity_unchanged "${BODYCAST_EXPECTED_DB_IDENTITY:-}" || {
+      remove_staged_route_files "$staged_route" "$previous_route_stage"
+      return 1
+    }
+    bodycast_assert_prisma_database_identity_matches "${BODYCAST_EXPECTED_DB_IDENTITY:-}" || {
+      remove_staged_route_files "$staged_route" "$previous_route_stage"
+      echo "Prisma database identity changed before the blue-green route publication." >&2
+      return 1
+    }
+    bodycast_assert_migration_free_attestation_receipt "$expected_release_sha" \
+      "${BODYCAST_RELEASE_WORKFLOW_RUN_ID:-}" "${BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT:-}" || {
+        remove_staged_route_files "$staged_route" "$previous_route_stage"
+        return 1
+      }
+    blue_green_publish_status=0
+    if publish_blue_green_candidate_route "$staged_route" "$previous_route_stage" ""; then
+      :
+    else
+      blue_green_publish_status=$?
+      if [[ "$blue_green_publish_status" -eq 75 ]]; then
+        remove_staged_route_files "$staged_route"
+      else
+        remove_staged_route_files "$staged_route" "$previous_route_stage"
+      fi
+      return "$blue_green_publish_status"
+    fi
+  else
   # Hold the same profile advisory transaction lock used by Training/Health
   # mutations until the route and its health postcondition pass.
   # Keep the outer runner bounds above the Prisma fence timeout so the reserved
@@ -1026,9 +1059,10 @@ serve_training_release() {
     restore_training_maintenance_after_fence_failure || true
     return 1
   }
+  fi
   if [[ "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ]] \
     && ! assert_bodycast_release_marker_matches "$expected_release_sha" "app-ready" "$marker_digest"; then
-    echo "App-ready schema handoff changed during the held currentness fence." >&2
+    echo "App-ready schema handoff changed during route publication." >&2
     if [[ "$blue_green_serving" == "1" ]]; then
       if restore_blue_green_prior_route "$previous_route_stage"; then
         remove_staged_route_files "$previous_route_stage"
@@ -1076,7 +1110,7 @@ serve_training_release() {
   if [[ "$migration_free_serving" == "true" && "$migration_free_marker_mode" == "none" ]]; then
     if [[ "$blue_green_serving" == "1" ]]; then
       remove_staged_route_files "$previous_route_stage"
-      echo "Exact migration-free SHA is serving after profile-1 Training/Unified currentness and the held source-write fence."
+      echo "Exact migration-free SHA is serving after DB identity, candidate health, and blue-green route verification."
       return 0
     fi
     if [[ -n "${BODYCAST_TRAINING_MAINTENANCE_BACKUP:-}" ]]; then
@@ -1133,7 +1167,9 @@ serve_training_release() {
     BODYCAST_TRAINING_MAINTENANCE_BACKUP=""
   fi
   cleanup_pre_ddl_recovery_pin_after_serving_commit "$expected_release_sha"
-  if [[ "$migration_free_marker_mode" == "auth" ]]; then
+  if [[ "$migration_free_serving" == "true" && "$blue_green_serving" == "1" ]]; then
+    echo "Exact migration-free SHA is serving after DB identity, candidate health, and blue-green route verification."
+  elif [[ "$migration_free_marker_mode" == "auth" ]]; then
     echo "Exact Auth app-ready SHA is serving after unchanged DB/raw-input identity and the held Training/Unified currentness fence."
   elif [[ "$migration_free_serving" == "true" ]]; then
     echo "Exact migration-free SHA is serving under unchanged DB/raw-input identity and the held Training/Unified currentness fence."

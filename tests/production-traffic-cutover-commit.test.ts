@@ -180,24 +180,26 @@ describe("serving-route commit boundary", () => {
     expect(result.stdout + result.stderr).toContain("Prior migration-free handoff marker SHA/state/digest was restored exactly.");
   });
 
-  it.skipIf(!bashAvailable)("keeps a real prior serving app and route untouched when pre-cutover currentness is stale", () => {
+  it.skipIf(!bashAvailable)("does not block a healthy app-only candidate on Profile 1 currentness", () => {
     const fixture = prepareBlueGreenServingFixture();
     const routePath = path.join(fixture.routes, "bodycast.caddy");
-    const priorRoute = readFileSync(routePath, "utf8");
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
       blueGreenServeOverrides(fixture, { FAIL_TRAINING_REFRESH_CURRENT_WAIT: "1" }));
 
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("the previous app and serving route remain active");
-    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(readFileSync(routePath, "utf8")).toContain("reverse_proxy bodycast-app-candidate:3000");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
     expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("true");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("training-refresh-current-timeout");
+    expect(events).not.toContain("training-refresh-current-timeout");
+    expect(events).not.toContain("training-refresh-current");
     expect(events).not.toContain("unified-v4-fence-start");
-    expect(events).not.toContain("caddy-reload:serving");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).toContain("--wait-training-refresh-current");
+    expect(events).toContain("caddy-reload:serving");
+    const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
+    expect(dockerLog).toContain("--assert-prisma-database-identity");
+    expect(dockerLog).not.toContain("--wait-training-refresh-current");
+    expect(dockerLog).not.toContain("--hold-currentness-fence");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("switches to a healthy candidate while retaining the old app as the rollback and worker owner", () => {
@@ -212,10 +214,12 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
     expect(readFileSync(path.join(fixture.root, "candidate-app-status"), "utf8").trim()).toBe("healthy");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("training-refresh-current");
-    expect(events).toContain("unified-v4-fence-committed");
+    expect(events).not.toContain("training-refresh-current");
+    expect(events).not.toContain("unified-v4-fence-start");
+    expect(events).not.toContain("unified-v4-fence-committed");
     expect(events).not.toContain("compose-stop-app");
     expect(events).not.toContain("compose-remove-app");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).toContain("--assert-prisma-database-identity");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("restores the prior serving route after candidate public readiness fails", () => {
@@ -231,7 +235,7 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
     expect(events.filter((event) => event === "caddy-reload:serving")).toHaveLength(2);
-    expect(events).toContain("unified-v4-fence-aborted");
+    expect(events).not.toContain("unified-v4-fence-start");
   }, 30_000);
 
   it.skipIf(!bashAvailable || process.platform === "win32")("keeps the release shell alive when a failed fence closes its input pipe", () => {

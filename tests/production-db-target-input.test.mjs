@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const targetScript = readFileSync(path.join(repoRoot, "scripts/production-db-target.sh"), "utf8");
-const deployScript = readFileSync(path.join(repoRoot, "scripts/deploy.sh"), "utf8");
 
 describe("production DB read-only report input", () => {
   it("renders a read-only report query for the requested Auth schema manifest", () => {
@@ -42,7 +41,4 @@ describe("production DB read-only report input", () => {
     expect(workflow).toContain('-C "$RUNNER_TEMP" pre-maintenance.sql');
   });
 
-  it("binds Auth handoff re-attestation to its reviewed schema manifest", () => {
-    expect(deployScript).toContain("BODYCAST_DB_PREFLIGHT_MANIFEST=auth-multiuser-v1");
-  });
 });

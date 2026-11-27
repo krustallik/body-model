@@ -1,10 +1,17 @@
 # Production release operations
 
-Automatic serving deployment is paused while the imported-data V4 recovery is pending. The deploy
-workflow exposes exact-current-main owner dispatches for non-serving deploy, first install, and
-serving after a completed no-app V4 recovery. Recovered serving keeps maintenance active until the
-existing PostgreSQL currentness fence commits the exact route. Manual deployment checks GitHub's
-triggering actor against owner ID `126446430`.
+Production serving after the imported-data V4 recovery was accepted on
+2026-11-27 at exact main SHA ec204ed5ce6ac3a7c90cacb698577aa3f5fd9061.
+Treat this as dated evidence. Before a future operation, verify the current
+deployed SHA, route, health, and database migration state. The V4 replay was a
+one-time derived-data operation and is not part of an ordinary app release.
+
+The deploy workflow exposes owner-only, exact-current-main dispatches for
+non-serving deployment, first install, and (when specifically required)
+serving after V4 recovery. Recovered serving never runs Prisma migrations and
+keeps maintenance active until the PostgreSQL currentness fence commits the
+route. Manual deployment verifies the GitHub triggering actor against owner ID
+126446430.
 
 ## Release components
 
@@ -69,26 +76,21 @@ workflow still runs the schema/V4 checks (including building the local migrator 
 skips app replacement and route changes. This keeps repeated successful CI events idempotent without
 claiming the Docker image cache is read-only.
 
-## Owner-authorized release order
+## Imported-data V4 recovery status (historical)
 
-A. For the imported-data database, run the owner-authorized derived-only V4 recovery in
-   `maintenance-no-app-74` mode. It requires exact current-main CI, the approved recovery image,
-   encrypted backup, isolated restore/rehearsal, disk headroom, current source binding, and a
-   fresh root-only terminal marker. It does not run Prisma migrations or start an app.
-B. Verify the recovery marker, 74-row migration ledger, schema digest, raw-source fingerprint,
-   complete V4 coverage, synchronized generations, zero publication fences, and V4 epoch 1.
-C. Dispatch `deploy-production.yml` with `serve_recovered_v4=true`,
-   `non_serving_deploy=false`, `fresh_empty_install=false`, exact current-main `commit_sha`, and
-   confirmation `serve-after-current-v4-recovery`. The workflow first starts the exact app behind
-   confirmed maintenance, then calls `production-traffic-cutover.sh serve`. That path rechecks the
-   completed recovery marker and 74 successful migration rows, verifies current raw/schema evidence,
-   and holds the existing `(927001, profileId)` PostgreSQL currentness fence through route publication,
-   reload, and health probe.
-D. Run production health, API, UI, V4, Training, Health, and historical-integrity smoke checks.
+The profile 1 derived-data replay, Unified V4 rebuild and serving cutover were
+completed and accepted for exact main SHA
+ec204ed5ce6ac3a7c90cacb698577aa3f5fd9061 on 2026-11-27. Check current
+production state before any future operation.
 
-For a later schema change, use the separate migration preflight, encrypted backup and isolated
-restore/DDL rehearsal, exact signed DDL authorization, migration workflow, schema postflight, and
-non-serving app deploy. Do not rerun that path for an already-current 74-migration imported database.
+Do not repeat the historical replay/cutover sequence as part of an ordinary app
+release. The maintenance-no-app-74 mode and its 74-row ledger check belong to
+that one-time recovery; they are not generic current-state predicates. For a
+new schema change, derive the pending set from the exact candidate Prisma tree
+and the database's applied migration ledger. Use the separate migration
+preflight, encrypted backup, isolated restore/DDL rehearsal, and exact signed DDL
+authorization in [the V5 migration runbook](production-migration-v5-runbook.md).
+Do not infer the current migration count from this historical record.
 
 An unknown or partial Training DDL result stops the sequence: keep maintenance active and do not
 retry Prisma, apply manual SQL, or automatically roll back. Do not run Prisma commands or

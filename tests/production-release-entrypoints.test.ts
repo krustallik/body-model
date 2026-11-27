@@ -239,9 +239,10 @@ describe("active production release entrypoints", () => {
     const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8");
     const gate = readFileSync(resolve("scripts/ci/production-deploy-gate.ts"), "utf8");
     expect(workflow).toContain("serve_schema_ready_release:");
-    expect(workflow).toContain('CONFIRMATION" == "serve-schema-ready"');
-    expect(workflow).toContain('MODE="schema-ready-serving"');
+    expect(workflow).toContain('dispatchConfirm: process.env.CONFIRMATION');
     expect(workflow).toContain('schemaReadyServing: process.env.SERVE_SCHEMA_READY === "true"');
+    expect(workflow).toContain("deploy_mode=${result.mode}");
+    expect(workflow).toContain("deploy_mode: ${{ steps.gate.outputs.deploy_mode }}");
     expect(workflow).toContain('BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 APP_HOST="$APP_HOST"');
     expect(workflow).toContain('exec bash scripts/production-traffic-cutover.sh serve');
     expect(workflow.indexOf('source scripts/production-release-lock.sh'))
@@ -259,16 +260,18 @@ describe("active production release entrypoints", () => {
     const currentnessCheck = readFileSync(resolve("scripts/unified-v4-traffic-check.ts"), "utf8");
     const recoveryEvidence = readFileSync(resolve("scripts/production-v4-recovery-evidence.ts"), "utf8");
     const attestation = readFileSync(resolve("scripts/production-deploy-attestation.mjs"), "utf8");
+    const deployGate = readFileSync(resolve("scripts/ci/production-deploy-gate.ts"), "utf8");
     const dockerfile = readFileSync(resolve("Dockerfile"), "utf8");
     const routeProbes = readFileSync(resolve("scripts/production-route-primitives.sh"), "utf8");
 
     expect(workflow).toContain("migration_free_serving:");
-    expect(workflow).toContain('"serve-migration-free"');
-    expect(workflow).toContain('MODE="migration-free-serving"');
+    expect(workflow).toContain('migrationFreeServing: process.env.MIGRATION_FREE_SERVING === "true"');
+    expect(workflow).toContain("deploy_mode=${result.mode}");
     expect(workflow).toContain('[[ "$SSH_HOST" == "169.58.239.149" ]]');
     expect(workflow).toContain("assertTrustedOwnerWorkflowRun");
     expect(workflow).toContain("bodycast_acquire_production_release_lock");
     expect(workflow).toContain("id-token: write");
+    expect(deployGate).toContain('input.dispatchConfirm !== "serve-migration-free"');
     expect(workflow).toContain("bodycast-production-migration-free-serving");
     expect(workflow.indexOf("bodycast_acquire_production_release_lock"))
       .toBeLessThan(workflow.indexOf('git fetch --no-tags origin "$DEPLOY_SHA"'));

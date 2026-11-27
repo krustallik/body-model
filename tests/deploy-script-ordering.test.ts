@@ -35,8 +35,22 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deployWorkflow).not.toContain("git checkout --detach --force");
     expect(deployWorkflow).toContain('git checkout --detach "$DEPLOY_SHA"');
     expect(deployWorkflow).toContain("migration_free_serving:");
-    expect(deployWorkflow).toContain('"serve-migration-free"');
-    expect(deployWorkflow).toContain('MODE="migration-free-serving"');
+    expect(deployWorkflow).toContain("evaluateProductionDeployGate");
+    expect(deployWorkflow).toContain('migrationFreeServing: process.env.MIGRATION_FREE_SERVING === "true"');
+    expect(deployWorkflow).toContain("deploy_mode=${result.mode}");
+    expect(deployWorkflow).toContain("MODE=\"$(grep '^deploy_mode=' \"$GITHUB_OUTPUT\" | tail -n 1 | cut -d= -f2-)\"");
+    expect(deployWorkflow).not.toMatch(/MODE="(?:non-serving|fresh-empty-install|recovered-v4-serving|migration-free-serving|schema-ready-serving)"/);
+    expect(deployWorkflow).not.toContain("expectedMode");
+    const ownerIdentityAt = deployWorkflow.indexOf("assertTrustedOwnerWorkflowRun");
+    const exactCandidateAt = deployWorkflow.indexOf('[[ "$CANDIDATE" =~ ^[0-9a-f]{40}$');
+    const successfulCiAt = deployWorkflow.indexOf('latest.status !== "completed" || latest.conclusion !== "success"');
+    const currentWorkflowShaAt = deployWorkflow.indexOf('[[ "$RUN_SHA" == "$MAIN_TIP" ]]');
+    const typedGateAt = deployWorkflow.indexOf("const result = evaluateProductionDeployGate");
+    expect(ownerIdentityAt).toBeGreaterThan(-1);
+    expect(exactCandidateAt).toBeGreaterThan(ownerIdentityAt);
+    expect(successfulCiAt).toBeGreaterThan(exactCandidateAt);
+    expect(currentWorkflowShaAt).toBeGreaterThan(successfulCiAt);
+    expect(typedGateAt).toBeGreaterThan(currentWorkflowShaAt);
 
   });
 

@@ -93,36 +93,6 @@ jobs:
           CI_RUN_URL=""
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             [[ "$DISPATCH_ACTOR_ID" == "126446430" ]] || { echo "::error::Only the pinned BodyCast owner may use manual deploy."; exit 1; }
-            if [[ "$FRESH_EMPTY_INSTALL" == "true" && ( "$SERVE_RECOVERED_V4" == "true" || "$MIGRATION_FREE_SERVING" == "true" || "$SERVE_SCHEMA_READY" == "true" ) ]] \
-              || [[ "$SERVE_RECOVERED_V4" == "true" && ( "$MIGRATION_FREE_SERVING" == "true" || "$SERVE_SCHEMA_READY" == "true" ) ]] \
-              || [[ "$MIGRATION_FREE_SERVING" == "true" && "$SERVE_SCHEMA_READY" == "true" ]]; then
-              echo "::error::Serving modes and fresh install are mutually exclusive."; exit 1
-            elif [[ "$SERVE_SCHEMA_READY" == "true" ]]; then
-              [[ "$CONFIRMATION" == "serve-schema-ready" && "$NON_SERVING" == "false" ]] || {
-                echo "::error::Schema-ready serving requires its exact owner confirmation and serving mode."; exit 1;
-              }
-              MODE="schema-ready-serving"
-            elif [[ "$MIGRATION_FREE_SERVING" == "true" ]]; then
-              [[ "$CONFIRMATION" == "serve-migration-free" && "$NON_SERVING" == "false" ]] || {
-                echo "::error::Migration-free serving requires its distinct confirmation and serving mode."; exit 1;
-              }
-              MODE="migration-free-serving"
-            elif [[ "$SERVE_RECOVERED_V4" == "true" ]]; then
-              [[ "$CONFIRMATION" == "serve-after-current-v4-recovery" && "$NON_SERVING" == "false" ]] || {
-                echo "::error::Recovered-V4 serving requires its distinct confirmation and serving mode."; exit 1;
-              }
-              MODE="recovered-v4-serving"
-            elif [[ "$FRESH_EMPTY_INSTALL" == "true" ]]; then
-              [[ "$CONFIRMATION" == "initialize-empty-bodycast-db" && "$NON_SERVING" == "false" ]] || {
-                echo "::error::Fresh empty-host install requires its distinct confirmation and serving mode."; exit 1;
-              }
-              MODE="fresh-empty-install"
-            else
-              [[ "$CONFIRMATION" == "deploy" && "$NON_SERVING" == "true" ]] || {
-                echo "::error::Manual schema-cutover deploy requires confirmation and non-serving mode."; exit 1;
-              }
-              MODE="non-serving"
-            fi
             node --input-type=module - "$RUNNER_TEMP/current-deploy-run.json" <<'NODE'
           import { readFileSync } from "node:fs";
           import { assertTrustedOwnerWorkflowRun } from "./scripts/github-owner-identity.mjs";
@@ -176,12 +146,8 @@ jobs:
             recoveredV4Serve: process.env.SERVE_RECOVERED_V4 === "true",
             migrationFreeServing: process.env.MIGRATION_FREE_SERVING === "true",
             schemaReadyServing: process.env.SERVE_SCHEMA_READY === "true" });
-          const expectedMode = process.env.SERVE_RECOVERED_V4 === "true" ? "recovered-v4-serving"
-            : process.env.MIGRATION_FREE_SERVING === "true" ? "migration-free-serving"
-              : process.env.SERVE_SCHEMA_READY === "true" ? "schema-ready-serving"
-              : process.env.FRESH_EMPTY_INSTALL === "true" ? "fresh-empty-install" : "non-serving";
-          if (result.decision !== "deploy" || result.mode !== expectedMode) throw new Error(result.reason);
-          appendFileSync(process.env.GITHUB_OUTPUT, `decision=deploy\ncandidate_sha=${result.candidateSha}\nreason=${result.reason}\n`);
+          if (result.decision !== "deploy" || !result.mode) throw new Error(result.reason);
+          appendFileSync(process.env.GITHUB_OUTPUT, `decision=deploy\ncandidate_sha=${result.candidateSha}\nreason=${result.reason}\ndeploy_mode=${result.mode}\n`);
           console.log(JSON.stringify(result, null, 2));
           NODE
           fi
@@ -190,7 +156,7 @@ jobs:
             echo "The requested SHA is no longer current main; no production job will start." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          echo "deploy_mode=$MODE" >> "$GITHUB_OUTPUT"
+          MODE="$(grep '^deploy_mode=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
           echo "ci_run_url=$CI_RUN_URL" >> "$GITHUB_OUTPUT"
           echo "## Production app deploy authorization" >> "$GITHUB_STEP_SUMMARY"
           echo "- exact SHA: `$CANDIDATE`" >> "$GITHUB_STEP_SUMMARY"

@@ -23,9 +23,9 @@ Two other owner-confirmed serving dispatches remain available:
   then checks the loaded route and public readiness/auth boundaries immediately
   after publication, restoring the prior route if those probes fail. It does not
   gate app-only availability on Profile 1 model currentness or run replay/
-  recalculation. Auth/Training
-  handoff modes also probe that anonymous Training history access remains
-  unauthorized. Migration-free serving requires a healthy Blue-Green candidate
+  recalculation. Every migration-free candidate, whether or not its handoff
+  marker is present, must serve `/login` publicly and reject anonymous Training
+  history access with HTTP 401. Serving requires a healthy Blue-Green candidate
   and the verified prior serving slot; it fails before route mutation if those
   conditions are absent. The prior app remains available as the rollback target.
   Any required data recovery is a separately authorized operation.

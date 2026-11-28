@@ -531,8 +531,39 @@ restore_training_maintenance_after_fence_failure() {
 mark_blue_green_route_unknown() {
   bodycast_mark_route_state_unknown || echo "Automatic retry must remain blocked; unresolved route sentinel could not be confirmed." >&2
 }
+blue_green_route_transition_active=false
+blue_green_candidate_route_stage=""
+blue_green_previous_route_stage=""
+blue_green_route_state_verified=false
+interrupt_blue_green_route_transition() {
+  local exit_status="$1" route_parent
+  trap '' INT TERM
+  if [[ "$blue_green_route_transition_active" == "true" ]]; then
+    route_parent="$(dirname "$CADDY_ROUTES_PATH")"
+    if [[ "$blue_green_candidate_route_stage" == "$route_parent"/.bodycast-route-stage.* \
+      && -f "$blue_green_candidate_route_stage" && ! -L "$blue_green_candidate_route_stage" ]]; then
+      rm -f -- "$blue_green_candidate_route_stage" || \
+        echo "Interrupted candidate route staging file remains; exact prior-route recovery stays fail-closed." >&2
+    fi
+    if [[ "$blue_green_route_state_verified" == "true" \
+      && ! -e "$blue_green_previous_route_stage" && ! -L "$blue_green_previous_route_stage" ]]; then
+      echo "Signal arrived after the exact serving route was verified and its rollback stage was cleared." >&2
+    else
+      mark_blue_green_route_unknown || true
+    fi
+  fi
+  exit "$exit_status"
+}
+finish_blue_green_route_transition() {
+  blue_green_route_transition_active=false
+  trap - INT TERM
+  blue_green_candidate_route_stage=""
+  blue_green_previous_route_stage=""
+  blue_green_route_state_verified=false
+}
 restore_blue_green_prior_route() {
   local previous_route_stage="$1" route_parent
+  blue_green_route_state_verified=false
   route_parent="$(dirname "$CADDY_ROUTES_PATH")"
   [[ "$previous_route_stage" == "$route_parent"/.bodycast-route-stage.* \
     && -f "$previous_route_stage" && ! -L "$previous_route_stage" ]] || {
@@ -559,6 +590,7 @@ restore_blue_green_prior_route() {
     return 1
   fi
   SERVING_COMMIT_OCCURRED=false
+  blue_green_route_state_verified=true
   echo "Prior app route was restored and confirmed healthy after the candidate probe failed." >&2
 }
 
@@ -580,6 +612,12 @@ publish_blue_green_candidate_route() {
     echo "Unified V4 database fence exited before the blue-green route swap." >&2
     return 1
   fi
+  blue_green_candidate_route_stage="$candidate_route_stage"
+  blue_green_previous_route_stage="$previous_route_stage"
+  blue_green_route_state_verified=false
+  blue_green_route_transition_active=true
+  trap 'interrupt_blue_green_route_transition 130' INT
+  trap 'interrupt_blue_green_route_transition 143' TERM
   if ! bodycast_publish_staged_route "$candidate_route_stage"; then
     echo "Candidate route replacement failed before route publication." >&2
     return 1
@@ -598,6 +636,7 @@ publish_blue_green_candidate_route() {
     echo "Blue-green route state is UNKNOWN; both app slots remain running and candidate cleanup is blocked." >&2
     return 75
   fi
+  blue_green_route_state_verified=true
   echo "Exact candidate route and public readiness/authorization probes passed." >&2
 }
 
@@ -861,6 +900,7 @@ serve_training_release() {
         remove_staged_route_files "$staged_route"
       else
         remove_staged_route_files "$staged_route" "$previous_route_stage"
+        finish_blue_green_route_transition
       fi
       return "$blue_green_publish_status"
     fi
@@ -1037,6 +1077,7 @@ serve_training_release() {
         remove_staged_route_files "$staged_route"
       else
         remove_staged_route_files "$staged_route" "$previous_route_stage"
+        finish_blue_green_route_transition
       fi
       return "$blue_green_publish_status"
     fi
@@ -1150,6 +1191,7 @@ serve_training_release() {
         echo "Candidate is serving, but the prior Blue-Green route stage could not be removed; automatic slot rotation remains blocked." >&2
         return 1
       fi
+      finish_blue_green_route_transition
       echo "Exact migration-free SHA is serving after DB identity, candidate health, and blue-green route verification."
       return 0
     fi
@@ -1200,9 +1242,12 @@ serve_training_release() {
     fi
     rm -f -- "$marker_backup"
   fi
-  if [[ "$blue_green_serving" == "1" ]] && ! remove_staged_route_files "$previous_route_stage"; then
-    echo "Candidate is serving, but the prior Blue-Green route stage could not be removed; automatic slot rotation remains blocked." >&2
-    return 1
+  if [[ "$blue_green_serving" == "1" ]]; then
+    if ! remove_staged_route_files "$previous_route_stage"; then
+      echo "Candidate is serving, but the prior Blue-Green route stage could not be removed; automatic slot rotation remains blocked." >&2
+      return 1
+    fi
+    finish_blue_green_route_transition
   fi
   if [[ -n "${BODYCAST_TRAINING_MAINTENANCE_BACKUP:-}" ]]; then
     if ! rm -f -- "$BODYCAST_TRAINING_MAINTENANCE_BACKUP"; then

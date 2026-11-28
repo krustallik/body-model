@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { bashAvailable, maintenanceRoute, createFixture, runFixture, stagedCandidatePath, assertStageOutsideLiveRoutes, assertNoWatcherServingBeforeAtomicPublish, CANDIDATE_CONTAINER_ID, PREVIOUS_CONTAINER_ID, PREVIOUS_IMAGE_ID, PREVIOUS_SHA, PRODUCTION_DB_ENDPOINT_IDENTITY, PRODUCTION_DB_IDENTITY, servingRoute } from "./helpers/production-release-cutover-fixture";
+import { bashAvailable, maintenanceRoute, createFixture, runFixture, runFixtureAsync, stagedCandidatePath, assertStageOutsideLiveRoutes, assertNoWatcherServingBeforeAtomicPublish, CANDIDATE_CONTAINER_ID, PREVIOUS_CONTAINER_ID, PREVIOUS_IMAGE_ID, PREVIOUS_SHA, PRODUCTION_DB_ENDPOINT_IDENTITY, PRODUCTION_DB_IDENTITY, servingRoute } from "./helpers/production-release-cutover-fixture";
 
 const AUDIT_RETENTION_BASELINE = JSON.stringify({ schemaVersion: 1, capturedAt: "2026-10-22T20:00:00.000Z",
   rowCount: 0, maxId: 0, rowXor: "0".repeat(64) });
@@ -588,6 +588,51 @@ describe("serving-route commit boundary", () => {
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
     expect(events.filter((event) => event === "caddy-reload:serving")).toHaveLength(2);
     expect(events).not.toContain("unified-v4-fence-start");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable).each([
+    { signal: "INT", expectedStatus: 130 },
+    { signal: "TERM", expectedStatus: 143 },
+  ])("preserves exact prior-route recovery when SIG$signal interrupts blue-green publication", async ({ signal, expectedStatus }) => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const priorRoute = readFileSync(routePath, "utf8");
+    const signalPoint = path.join(fixture.root, "events.log.signal-point");
+    const interrupted = await runFixtureAsync(fixture, [
+      "timeout() {",
+      "  if [[ \"$*\" == *\"gymbeam-caddy caddy reload\"* ]] && grep -Fq 'reverse_proxy bodycast-app-candidate:3000' \"$ROUTE_FILE\"; then",
+      "    : > \"$EVENT_LOG.signal-point\"",
+      `    kill -${signal} "$$"`,
+      "  fi",
+      "  command timeout \"$@\"",
+      "}",
+      "export -f timeout",
+      "bash scripts/production-traffic-cutover.sh migration-free-serving",
+    ].join("\n"), blueGreenServeOverrides(fixture));
+    const routeParent = path.dirname(fixture.routes);
+    const unresolvedMarker = path.join(routeParent, ".bodycast-route-unknown");
+
+    expect(interrupted.status, `${interrupted.stdout}\n${interrupted.stderr}`).toBe(expectedStatus);
+    expect(existsSync(signalPoint)).toBe(true);
+    expect(readFileSync(routePath, "utf8")).toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim()).toBe("bodycast-app-prod");
+    expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("true");
+    expect(existsSync(unresolvedMarker)).toBe(true);
+    expect(readFileSync(unresolvedMarker, "utf8")).toBe("state=unknown\nreason=blue-green-route-rollback\n");
+    expect(readdirSync(routeParent).filter((name) => name.startsWith(".bodycast-route-stage."))).toHaveLength(1);
+
+    const recovered = runFixture(fixture,
+      "source scripts/production-route-primitives.sh; bodycast_reconcile_unknown_route",
+      { BODYCAST_BLUE_GREEN_SERVING: "1" });
+
+    expect(recovered.status, `${recovered.stdout}\n${recovered.stderr}`).toBe(0);
+    expect(recovered.stderr).toContain("Restored the sole exact staged prior route");
+    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim()).toBe("bodycast-app-prod");
+    expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("true");
+    expect(existsSync(unresolvedMarker)).toBe(false);
+    expect(readdirSync(routeParent).some((name) => name.startsWith(".bodycast-route-stage."))).toBe(false);
   }, 30_000);
 
   it.skipIf(!bashAvailable)("reconciles an unresolved route before allowing the next slot rotation", () => {

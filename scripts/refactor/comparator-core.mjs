@@ -3,6 +3,11 @@ import path from "node:path";
 
 const SHA_PATTERN = /^[a-f0-9]{40}$/i;
 const IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
+export const APPROVED_V7_SOURCE_INVALIDATION_MIGRATION = Object.freeze({
+  name: "20261128120000_scope_v7_source_invalidation_by_profile",
+  path: "prisma/migrations/20261128120000_scope_v7_source_invalidation_by_profile/migration.sql",
+  blob: "d629820932e61ae06129ce28141f95cadf15b9ac",
+});
 const REQUIRED_DATABASES = Object.freeze({
   before: {
     host: "127.0.0.1",
@@ -123,6 +128,141 @@ export function validateResolvedPostgresImage(image, repoDigests) {
     throw new Error("Comparator PostgreSQL image does not resolve to the pinned content digest.");
   }
   return `sha256:${requestedDigest}`;
+}
+
+/** Permit only the separately approved V7 source-invalidation migration. */
+export function assertApprovedMigrationInventory(baseMigrations, candidateMigrations, candidateBlob) {
+  const validInventory = (migrations) => Array.isArray(migrations)
+    && migrations.every((migration) => migration && typeof migration.name === "string"
+      && /^\d{14}_[a-z0-9_]+$/.test(migration.name)
+      && typeof migration.checksum === "string" && /^[a-f0-9]{64}$/.test(migration.checksum));
+  if (!validInventory(baseMigrations) || !validInventory(candidateMigrations)) {
+    throw new Error("Comparator migration inventory is malformed.");
+  }
+  if (stableJson(baseMigrations) === stableJson(candidateMigrations)) return null;
+  if (candidateBlob !== APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob) {
+    throw new Error("Comparator migration change is not the exact owner-approved V7 migration blob.");
+  }
+  if (candidateMigrations.length !== baseMigrations.length + 1) {
+    throw new Error("Comparator migration delta must add exactly one approved migration.");
+  }
+  for (let index = 0; index < baseMigrations.length; index += 1) {
+    if (stableJson(baseMigrations[index]) !== stableJson(candidateMigrations[index])) {
+      throw new Error("Comparator migration delta changed or reordered a frozen migration.");
+    }
+  }
+  const added = candidateMigrations.slice(baseMigrations.length);
+  if (added.length !== 1 || added[0].name !== APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.name) {
+    throw new Error("Comparator migration delta contains an unapproved or backdated migration.");
+  }
+  return {
+    ...APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
+    checksum: added[0].checksum,
+  };
+}
+
+/** Validate the one explicitly authorized V7 invalidation behavior delta. */
+export function assertApprovedV7DeltaEvidence(before, candidate) {
+  const expectedSources = [
+    { kind: "DailyHealthData", date: "2098-02-03" },
+    { kind: "HealthSyncSnapshot", date: "2098-02-04" },
+    { kind: "Workout", date: "2098-02-05" },
+  ];
+  for (const [label, evidence] of [["before", before], ["candidate", candidate]]) {
+    if (!Array.isArray(evidence) || evidence.length !== expectedSources.length) {
+      throw new Error(`Approved V7 delta ${label} evidence is missing or contains extra source cases.`);
+    }
+  }
+  const lifecycleAfter = (initial, date, changed) => {
+    const expected = structuredClone(initial.state);
+    expected.staleFromDate = date;
+    expected.invalidationGeneration += 1;
+    return { state: expected, updatedAtChanged: changed };
+  };
+  const lifecycleUnchanged = (initial) => ({
+    state: initial.state,
+    updatedAtChanged: false,
+  });
+
+  for (let index = 0; index < expectedSources.length; index += 1) {
+    const expected = expectedSources[index];
+    const oldBehavior = before[index];
+    const newBehavior = candidate[index];
+    requireExactKeys(oldBehavior, ["kind", "sourceDate", "rawSource", "rawFingerprint", "profileOne", "sourceProfile"], "Approved V7 before observation");
+    requireExactKeys(newBehavior, ["kind", "sourceDate", "rawSource", "rawFingerprint", "profileOne", "sourceProfile"], "Approved V7 candidate observation");
+    if (oldBehavior.kind !== expected.kind || newBehavior.kind !== expected.kind
+      || oldBehavior.sourceDate !== expected.date || newBehavior.sourceDate !== expected.date) {
+      throw new Error("Approved V7 delta source ordering or affected date differs from its exact contract.");
+    }
+    if (!oldBehavior.rawSource || !newBehavior.rawSource
+      || stableJson(oldBehavior.rawSource) !== stableJson(newBehavior.rawSource)) {
+      throw new Error(`Approved V7 delta changed raw ${expected.kind} source data.`);
+    }
+    const rawFingerprint = digestEvidence(oldBehavior.rawSource);
+    if (oldBehavior.rawFingerprint !== rawFingerprint || newBehavior.rawFingerprint !== rawFingerprint) {
+      throw new Error(`Approved V7 delta ${expected.kind} raw fingerprint is invalid or changed.`);
+    }
+    const expectedId = expected.kind === "DailyHealthData" ? 900001
+      : expected.kind === "HealthSyncSnapshot" ? 900002 : 900004;
+    if (oldBehavior.rawSource.id !== expectedId || oldBehavior.rawSource.profileId !== 2
+      || ((expected.kind === "DailyHealthData" || expected.kind === "HealthSyncSnapshot")
+        && oldBehavior.rawSource.date !== expected.date)
+      || (expected.kind === "Workout" && (oldBehavior.rawSource.dailyHealthDataId !== 900003
+        || oldBehavior.rawSource.sourceIdentity !== "refactor:v7-approved-delta:workout"
+        || oldBehavior.rawSource.type !== "Walk"))) {
+      throw new Error(`Approved V7 delta ${expected.kind} raw fixture identity differs from its exact contract.`);
+    }
+    for (const field of ["profileOne", "sourceProfile"]) {
+      requireExactKeys(oldBehavior[field], ["initial", "after"], `Approved V7 before ${field}`);
+      requireExactKeys(newBehavior[field], ["initial", "after"], `Approved V7 candidate ${field}`);
+      requireExactKeys(oldBehavior[field].initial, ["state", "updatedAt"], `Approved V7 before ${field} initial`);
+      requireExactKeys(oldBehavior[field].after, ["state", "updatedAtChanged"], `Approved V7 before ${field} after`);
+      requireExactKeys(newBehavior[field].initial, ["state", "updatedAt"], `Approved V7 candidate ${field} initial`);
+      requireExactKeys(newBehavior[field].after, ["state", "updatedAtChanged"], `Approved V7 candidate ${field} after`);
+      if (!oldBehavior[field]?.initial?.state || !oldBehavior[field]?.after?.state
+        || !newBehavior[field]?.initial?.state || !newBehavior[field]?.after?.state) {
+        throw new Error(`Approved V7 delta ${expected.kind} lifecycle evidence is incomplete.`);
+      }
+      if (stableJson(oldBehavior[field].initial) !== stableJson(newBehavior[field].initial)) {
+        throw new Error(`Approved V7 delta ${expected.kind} began with different lifecycle state.`);
+      }
+    }
+    if (oldBehavior.profileOne.initial.state.profileId !== 1
+      || oldBehavior.sourceProfile.initial.state.profileId !== 2
+      || oldBehavior.profileOne.initial.state.invalidationGeneration !== 0
+      || oldBehavior.sourceProfile.initial.state.invalidationGeneration !== 0
+      || oldBehavior.profileOne.initial.state.staleFromDate !== "2100-01-01"
+      || oldBehavior.sourceProfile.initial.state.staleFromDate !== "2100-01-01"
+      || Date.parse(oldBehavior.profileOne.initial.updatedAt) !== Date.parse("2026-01-01T00:00:00.000Z")
+      || Date.parse(oldBehavior.sourceProfile.initial.updatedAt) !== Date.parse("2026-01-01T00:00:00.000Z")
+      || stableJson({ ...oldBehavior.profileOne.initial.state, profileId: 2 })
+        !== stableJson(oldBehavior.sourceProfile.initial.state)) {
+      throw new Error(`Approved V7 delta ${expected.kind} initial lifecycle sentinel is invalid.`);
+    }
+    const expectedOldProfileOne = lifecycleAfter(oldBehavior.profileOne.initial, expected.date, true);
+    const expectedOldSource = lifecycleUnchanged(oldBehavior.sourceProfile.initial);
+    const expectedNewProfileOne = lifecycleUnchanged(newBehavior.profileOne.initial);
+    const expectedNewSource = lifecycleAfter(newBehavior.sourceProfile.initial, expected.date, true);
+    if (stableJson(oldBehavior.profileOne.after) !== stableJson(expectedOldProfileOne)
+      || stableJson(oldBehavior.sourceProfile.after) !== stableJson(expectedOldSource)
+      || stableJson(newBehavior.profileOne.after) !== stableJson(expectedNewProfileOne)
+      || stableJson(newBehavior.sourceProfile.after) !== stableJson(expectedNewSource)) {
+      throw new Error(`Approved V7 delta ${expected.kind} affected an unexpected profile or lifecycle field.`);
+    }
+  }
+  return {
+    status: "PASS",
+    migration: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
+    sourceCases: expectedSources.map(({ kind, date }) => ({ kind, date, rawUnchanged: true })),
+    expectedRouting: {
+      before: "Profile 1 receives invalidation for Profile 2 source rows.",
+      candidate: "Profile 2 receives invalidation; Profile 1 remains unchanged.",
+    },
+  };
+}
+
+function digestEvidence(value) {
+  return createHash("sha256").update(stableJson(value)).digest("hex");
 }
 
 export function validateManifest(value) {

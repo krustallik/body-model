@@ -4,6 +4,9 @@ import type { ComparatorClockFieldPolicy } from "../../scripts/refactor/comparat
 import {
   aggregateSuiteCases,
   assertAdditiveManifestExtension,
+  assertApprovedMigrationInventory,
+  assertApprovedV7DeltaEvidence,
+  APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
   canonicalizeJson,
   deriveDatabaseClockTransitions,
   diffJson,
@@ -48,6 +51,144 @@ function cloneManifestForMutation(): MutableComparatorManifest {
 }
 
 describe("refactor comparator core", () => {
+  it("allows only the exact appended V7 source-invalidation migration", () => {
+    const base = [
+      { name: "20261127120000_prior", checksum: "a".repeat(64) },
+    ];
+    const approved = {
+      name: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.name,
+      checksum: "b".repeat(64),
+    };
+    expect(assertApprovedMigrationInventory(base, base, undefined)).toBeNull();
+    expect(assertApprovedMigrationInventory(
+      base,
+      [...base, approved],
+      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
+    )).toMatchObject({
+      ...APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
+      checksum: approved.checksum,
+    });
+
+    expect(() => assertApprovedMigrationInventory(
+      base,
+      [{ ...base[0]!, checksum: "c".repeat(64) }, approved],
+      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
+    )).toThrow(/changed or reordered a frozen migration/);
+    expect(() => assertApprovedMigrationInventory(
+      base,
+      [...base, { name: "20261128120001_unapproved", checksum: "d".repeat(64) }],
+      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
+    )).toThrow(/unapproved or backdated/);
+    expect(() => assertApprovedMigrationInventory(
+      base,
+      [...base, approved, { name: "20261129120000_second", checksum: "e".repeat(64) }],
+      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
+    )).toThrow(/exactly one/);
+    expect(() => assertApprovedMigrationInventory(
+      base,
+      [...base, approved],
+      "0".repeat(40),
+    )).toThrow(/exact owner-approved/);
+  });
+
+  it("accepts only the exact profile-routing V7 delta and keeps source rows byte-equivalent", () => {
+    const kinds = [
+      ["DailyHealthData", "2098-02-03", 900001],
+      ["HealthSyncSnapshot", "2098-02-04", 900002],
+      ["Workout", "2098-02-05", 900004],
+    ] as const;
+    const initialState = (profileId: number) => ({
+      profileId,
+      staleFromDate: "2100-01-01",
+      invalidationGeneration: 0,
+      currentThroughDate: null,
+      stateVersion: "bodycast-physiology-v7-state-v3",
+      sourceNormalizationVersion: "bodycast-v7-source-normalization-1",
+      dailyRuntimeVersion: "bodycast-physiology-daily-runtime-v7-1",
+      rangeRebuildVersion: "bodycast-physiology-range-rebuild-v7-1",
+      rebuildServiceVersion: "bodycast-physiology-v7-rebuild-service-1",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    const observation = (kind: string, sourceDate: string, id: number, side: "before" | "candidate") => {
+      const rawSource = kind === "Workout"
+        ? {
+          id,
+          profileId: 2,
+          dailyHealthDataId: 900003,
+          sourceIdentity: "refactor:v7-approved-delta:workout",
+          type: "Walk",
+          rawPayload: { fixture: "v7-approved-delta", kind },
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        }
+        : {
+          id,
+          profileId: 2,
+          date: sourceDate,
+          rawPayload: { fixture: "v7-approved-delta", kind },
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        };
+      const profileOne = initialState(1);
+      const sourceProfile = initialState(2);
+      const changed = (state: ReturnType<typeof initialState>) => ({
+        state: { ...state, staleFromDate: sourceDate, invalidationGeneration: 1 },
+        updatedAtChanged: true,
+      });
+      const unchanged = (state: ReturnType<typeof initialState>) => ({ state, updatedAtChanged: false });
+      return {
+        kind,
+        sourceDate,
+        rawSource,
+        rawFingerprint: sha256(stableJson(rawSource)),
+        profileOne: {
+          initial: { state: profileOne, updatedAt: "2026-01-01T00:00:00.000Z" },
+          after: side === "before" ? changed(profileOne) : unchanged(profileOne),
+        },
+        sourceProfile: {
+          initial: { state: sourceProfile, updatedAt: "2026-01-01T00:00:00.000Z" },
+          after: side === "candidate" ? changed(sourceProfile) : unchanged(sourceProfile),
+        },
+      };
+    };
+    const before = kinds.map(([kind, date, id]) => observation(kind, date, id, "before"));
+    const candidate = kinds.map(([kind, date, id]) => observation(kind, date, id, "candidate"));
+    expect(assertApprovedV7DeltaEvidence(before, candidate)).toMatchObject({
+      status: "PASS",
+      migration: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
+      sourceCases: kinds.map(([kind, date]) => ({ kind, date, rawUnchanged: true })),
+    });
+
+    const changedRaw = structuredClone(candidate);
+    changedRaw[0]!.rawSource.rawPayload = { ...changedRaw[0]!.rawSource.rawPayload, marker: "changed" };
+    expect(() => assertApprovedV7DeltaEvidence(before, changedRaw)).toThrow(/changed raw DailyHealthData/);
+
+    const changedFingerprint = structuredClone(candidate);
+    changedFingerprint[0]!.rawFingerprint = "0".repeat(64);
+    expect(() => assertApprovedV7DeltaEvidence(before, changedFingerprint)).toThrow(/fingerprint is invalid or changed/);
+
+    const extraObservationField = structuredClone(candidate);
+    (extraObservationField[0] as Record<string, unknown>).approved = true;
+    expect(() => assertApprovedV7DeltaEvidence(before, extraObservationField)).toThrow(/unsupported fields/);
+
+    const wrongSourceDate = structuredClone(candidate);
+    wrongSourceDate[0]!.sourceDate = "2098-02-02";
+    expect(() => assertApprovedV7DeltaEvidence(before, wrongSourceDate)).toThrow(/source ordering or affected date/);
+
+    const wrongProfile = structuredClone(candidate);
+    wrongProfile[1]!.profileOne.after = {
+      state: { ...wrongProfile[1]!.profileOne.initial.state, staleFromDate: "2098-02-04", invalidationGeneration: 1 },
+      updatedAtChanged: true,
+    };
+    expect(() => assertApprovedV7DeltaEvidence(before, wrongProfile)).toThrow(/unexpected profile or lifecycle field/);
+
+    const collateralField = structuredClone(candidate);
+    collateralField[2]!.sourceProfile.after.state.currentThroughDate = "2098-02-05";
+    expect(() => assertApprovedV7DeltaEvidence(before, collateralField)).toThrow(/unexpected profile or lifecycle field/);
+
+    expect(() => assertApprovedV7DeltaEvidence(before, candidate.slice(0, 2))).toThrow(/missing or contains extra/);
+  });
+
   it("requires exact full source SHAs and all explicit arguments", () => {
     expect(parseComparatorArgs([
       "--base-sha", "A".repeat(40),

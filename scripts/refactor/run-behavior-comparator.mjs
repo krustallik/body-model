@@ -9,6 +9,9 @@ import { pathToFileURL } from "node:url";
 import {
   aggregateSuiteCases,
   assertAdditiveManifestExtension,
+  assertApprovedMigrationInventory,
+  assertApprovedV7DeltaEvidence,
+  APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
   compareDatabaseClockOperationWindows,
   diffJson,
   parseComparatorArgs,
@@ -347,6 +350,110 @@ async function stopDatabase(root, container, runId) {
     await runChecked("docker", ["stop", "--time", "10", container.containerId], { cwd: root, timeoutMs: 30_000 });
   }
   await runChecked("docker", ["rm", container.containerId], { cwd: root, timeoutMs: 30_000 });
+}
+
+function v7DeltaEvidenceSelect(kind, sourceDate, table, id) {
+  const lifecycle = (profileId) => `jsonb_build_object(
+    'initial', jsonb_build_object('state', baseline.state, 'updatedAt', baseline.updated_at),
+    'after', jsonb_build_object(
+      'state', to_jsonb(current) - 'updatedAt',
+      'updatedAtChanged', current."updatedAt" IS DISTINCT FROM baseline.updated_at
+    )
+  )`;
+  return `SELECT jsonb_build_object(
+    'kind', '${kind}',
+    'sourceDate', '${sourceDate}',
+    'rawSource', (SELECT to_jsonb(source) FROM public."${table}" AS source WHERE source."id" = ${id}),
+    'profileOne', (SELECT ${lifecycle(1)} FROM pg_temp.v7_lifecycle_baseline AS baseline
+      JOIN public."PhysiologyV7Lifecycle" AS current ON current."profileId" = baseline.profile_id
+      WHERE baseline.profile_id = 1),
+    'sourceProfile', (SELECT ${lifecycle(2)} FROM pg_temp.v7_lifecycle_baseline AS baseline
+      JOIN public."PhysiologyV7Lifecycle" AS current ON current."profileId" = baseline.profile_id
+      WHERE baseline.profile_id = 2)
+  )::text;`;
+}
+
+async function runApprovedV7DeltaProbe({ root, target, container }) {
+  const fixedTime = "2026-01-01 00:00:00+00";
+  const fixedTimestamp = "2026-01-01 00:00:00";
+  const lifecycleVersions = [
+    "bodycast-physiology-v7-state-v3",
+    "bodycast-v7-source-normalization-1",
+    "bodycast-physiology-daily-runtime-v7-1",
+    "bodycast-physiology-range-rebuild-v7-1",
+    "bodycast-physiology-v7-rebuild-service-1",
+  ];
+  const lifecycleValues = lifecycleVersions.map((value) => `'${value}'`).join(", ");
+  const resetLifecycle = `UPDATE public."PhysiologyV7Lifecycle"
+    SET "staleFromDate" = '2100-01-01', "invalidationGeneration" = 0,
+        "updatedAt" = TIMESTAMPTZ '${fixedTime}'
+    WHERE "profileId" IN (1, 2);
+    TRUNCATE pg_temp.v7_lifecycle_baseline;
+    INSERT INTO pg_temp.v7_lifecycle_baseline (profile_id, state, updated_at)
+    SELECT "profileId", to_jsonb(lifecycle) - 'updatedAt', "updatedAt"
+    FROM public."PhysiologyV7Lifecycle" AS lifecycle WHERE "profileId" IN (1, 2);`;
+  const sql = `
+BEGIN;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM public."Profile" WHERE "id" = 2)
+    OR EXISTS (SELECT 1 FROM public."DailyHealthData" WHERE "id" IN (900001, 900003))
+    OR EXISTS (SELECT 1 FROM public."HealthSyncSnapshot" WHERE "id" = 900002)
+    OR EXISTS (SELECT 1 FROM public."Workout" WHERE "id" = 900004) THEN
+    RAISE EXCEPTION 'V7 comparator fixture IDs are already present';
+  END IF;
+END $$;
+INSERT INTO public."Profile" ("id", "createdAt", "updatedAt")
+VALUES (2, TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
+INSERT INTO public."PhysiologyV7Lifecycle" (
+  "profileId", "staleFromDate", "invalidationGeneration", "stateVersion",
+  "sourceNormalizationVersion", "dailyRuntimeVersion", "rangeRebuildVersion",
+  "rebuildServiceVersion", "createdAt", "updatedAt"
+) VALUES
+  (1, '2100-01-01', 0, ${lifecycleValues}, TIMESTAMPTZ '${fixedTime}', TIMESTAMPTZ '${fixedTime}'),
+  (2, '2100-01-01', 0, ${lifecycleValues}, TIMESTAMPTZ '${fixedTime}', TIMESTAMPTZ '${fixedTime}');
+CREATE TEMP TABLE v7_lifecycle_baseline (
+  profile_id INTEGER PRIMARY KEY, state JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL
+) ON COMMIT DROP;
+
+${resetLifecycle}
+INSERT INTO public."DailyHealthData" (
+  "id", "profileId", "date", "rawPayload", "createdAt", "updatedAt"
+) VALUES (900001, 2, '2098-02-03', '{"fixture":"v7-approved-delta","kind":"daily"}'::jsonb,
+  TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
+${v7DeltaEvidenceSelect("DailyHealthData", "2098-02-03", "DailyHealthData", 900001)}
+
+${resetLifecycle}
+INSERT INTO public."HealthSyncSnapshot" (
+  "id", "profileId", "date", "receivedAt", "timezone", "rawPayload"
+) VALUES (900002, 2, '2098-02-04', TIMESTAMPTZ '${fixedTime}', 'UTC',
+  '{"fixture":"v7-approved-delta","kind":"snapshot"}'::jsonb);
+${v7DeltaEvidenceSelect("HealthSyncSnapshot", "2098-02-04", "HealthSyncSnapshot", 900002)}
+
+INSERT INTO public."DailyHealthData" (
+  "id", "profileId", "date", "rawPayload", "createdAt", "updatedAt"
+) VALUES (900003, 2, '2098-02-05', '{"fixture":"v7-approved-delta","kind":"workout-parent"}'::jsonb,
+  TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
+${resetLifecycle}
+INSERT INTO public."Workout" (
+  "id", "profileId", "dailyHealthDataId", "sourceIdentity", "type", "startAt", "endAt", "createdAt", "updatedAt"
+) VALUES (900004, 2, 900003, 'refactor:v7-approved-delta:workout', 'Walk',
+  TIMESTAMP '2098-02-05 10:00:00', TIMESTAMP '2098-02-05 10:20:00',
+  TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
+${v7DeltaEvidenceSelect("Workout", "2098-02-05", "Workout", 900004)}
+ROLLBACK;
+`;
+  const result = await runChecked("docker", [
+    "exec", "-i", container.containerId,
+    "psql", "--no-psqlrc", "--quiet", "--tuples-only", "--no-align", "--set=ON_ERROR_STOP=1",
+    "-U", target.role, "-d", target.database,
+  ], { cwd: root, input: sql, timeoutMs: 120_000 });
+  const records = result.stdout.toString("utf8").split(/\r?\n/).filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line));
+  if (records.length !== 3) fail(`Approved V7 invalidation probe expected 3 source records; found ${records.length}.`);
+  return records.map((record) => ({
+    ...record,
+    rawFingerprint: digestBytes(stableJson(record.rawSource)),
+  }));
 }
 
 async function attest(target, container) {
@@ -710,7 +817,7 @@ async function runComparatorSelfTests({ root, manifest, evidenceDir, shimPath })
   return combinedCases;
 }
 
-async function runIntegrationSuite({ root, repository, target, manifest, suite, evidenceDir, sideName, shimPath, dumpPath, imageId, runId, authFixedTime }) {
+async function runIntegrationSuite({ root, repository, target, manifest, suite, evidenceDir, sideName, shimPath, dumpPath, imageId, runId, authFixedTime, approvedMigration, runV7DeltaProbe }) {
   const sideRoot = path.join(evidenceDir, sideName, "integration", suite.id);
   await mkdir(sideRoot, { recursive: true });
   const reportPath = path.join(sideRoot, "vitest-report.json");
@@ -724,7 +831,7 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
     NODE_OPTIONS: `--import=${pathToFileURL(shimPath).href}`,
     ...(suite.authEnvironment ? { LEGACY_IOS_SHORTCUT_ENABLED: "true" } : {}),
   });
-  const { container, initial } = await createDatabaseFromTemplate({
+  const { container } = await createDatabaseFromTemplate({
     root,
     target,
     manifest,
@@ -734,9 +841,27 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
     dumpPath,
   });
   try {
+    if (approvedMigration && sideName === "after") {
+      await runLogged(process.execPath, [
+        path.join(repository, "node_modules", "prisma", "build", "index.js"),
+        "migrate", "deploy", "--schema", path.join(repository, "prisma", "schema.prisma"),
+      ], {
+        cwd: repository,
+        env: safeEnvironment(target),
+        logPath: path.join(sideRoot, "approved-migration-deploy.log"),
+        label: "Apply the exact owner-approved V7 invalidation migration to the isolated candidate database",
+      });
+    }
     const initialIdentity = await attest(target, container);
+    const initial = await captureDatabase(target, container, manifest);
     await writeJson(path.join(sideRoot, "database-identity-before-tests.json"), initialIdentity);
     await writeJson(path.join(sideRoot, "database-initial-state.json"), initial);
+    const approvedV7Delta = runV7DeltaProbe
+      ? await runApprovedV7DeltaProbe({ root, target, container })
+      : null;
+    if (approvedV7Delta) {
+      await writeJson(path.join(sideRoot, "approved-v7-invalidation-delta.json"), approvedV7Delta);
+    }
     const args = [
       path.join(repository, "node_modules", "vitest", "vitest.mjs"), "run",
       "--config", "vitest.integration.config.ts", "--reporter=verbose",
@@ -764,7 +889,7 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
     await writeJson(path.join(sideRoot, "case-summary.json"), cases);
     await writeJson(path.join(sideRoot, "observations.json"), observations);
     await writeJson(path.join(sideRoot, "database-final-state.json"), finalState);
-    return { cases, observations, initial, finalState, identity: initialIdentity };
+    return { cases, observations, initial, finalState, identity: initialIdentity, approvedV7Delta };
   } finally {
     await stopDatabase(root, container, runId);
   }
@@ -875,7 +1000,7 @@ async function sourceTreeEvidence(repository) {
   };
 }
 
-async function writeRunMetadata({ root, evidenceDir, args, manifest, manifestText, sourceEvidence, harnessRoot, shimPath, runId, authFixedTime, manifestEvolution }) {
+async function writeRunMetadata({ root, evidenceDir, args, manifest, manifestText, sourceEvidence, harnessRoot, shimPath, runId, authFixedTime, manifestEvolution, approvedMigration }) {
   const commitEvidence = {};
   for (const [label, sha] of [["base", args.baseSha], ["candidate", args.candidateSha]]) {
     commitEvidence[label] = {
@@ -900,6 +1025,7 @@ async function writeRunMetadata({ root, evidenceDir, args, manifest, manifestTex
       manifestSha256: digestBytes(manifestText),
       manifest,
       manifestEvolution,
+      approvedMigration,
     },
     frozenHarness: {
       sha: harnessRoot === root ? args.candidateSha : await git(harnessRoot, ["rev-parse", "HEAD"]),
@@ -925,6 +1051,59 @@ async function writeRunMetadata({ root, evidenceDir, args, manifest, manifestTex
 
 function stableTestResults(left, right) {
   return stableJson(left) === stableJson(right);
+}
+
+function migrationLedgerWithoutApprovedDelta(persisted, sideName, migration) {
+  if (!Array.isArray(persisted?.migrationLedger)) fail(`${sideName} persisted migration ledger is missing.`);
+  const matches = persisted.migrationLedger.filter(({ name }) => name === migration.name);
+  if (sideName === "before") {
+    if (matches.length !== 0) fail("Frozen base database unexpectedly contains the approved candidate migration.");
+    return persisted.migrationLedger;
+  }
+  if (matches.length !== 1) fail("Candidate database must contain exactly one applied approved migration.");
+  const [entry] = matches;
+  const startedAt = Date.parse(entry.started_at);
+  const finishedAt = Date.parse(entry.finished_at);
+  if (entry.checksum !== migration.checksum || !Number.isFinite(startedAt) || !Number.isFinite(finishedAt)
+    || finishedAt < startedAt || entry.rolled_back_at !== null
+    || !Number.isInteger(entry.applied_steps_count) || entry.applied_steps_count < 1) {
+    fail("Candidate migration ledger entry does not prove the exact approved migration was applied successfully.");
+  }
+  return persisted.migrationLedger.filter(({ name }) => name !== migration.name);
+}
+
+function compareMigrationLedgerEvidence(before, candidate, migration) {
+  for (const [sideName, run] of [["before", before], ["after", candidate]]) {
+    const initial = migrationLedgerWithoutApprovedDelta(run.initial.persisted, sideName, migration);
+    const final = migrationLedgerWithoutApprovedDelta(run.finalState.persisted, sideName, migration);
+    if (!stableTestResults(initial, final)) {
+      fail(`${sideName} migration ledger changed while its integration suite ran.`);
+    }
+  }
+  const beforeLedger = migrationLedgerWithoutApprovedDelta(before.initial.persisted, "before", migration);
+  const candidateLedger = migrationLedgerWithoutApprovedDelta(candidate.initial.persisted, "after", migration);
+  if (!stableTestResults(beforeLedger, candidateLedger)) {
+    fail("Beyond the one approved migration, frozen Prisma migration history differs between comparator sides.");
+  }
+  const applied = candidate.initial.persisted.migrationLedger.find(({ name }) => name === migration.name);
+  return {
+    frozenHistoryEqual: true,
+    approvedCandidateEntry: {
+      name: applied.name,
+      checksum: applied.checksum,
+      started_at: applied.started_at,
+      finished_at: applied.finished_at,
+      applied_steps_count: applied.applied_steps_count,
+    },
+  };
+}
+
+function persistedStateForComparison(persisted, sideName, migration) {
+  if (!migration) return persisted;
+  return {
+    ...persisted,
+    migrationLedger: migrationLedgerWithoutApprovedDelta(persisted, sideName, migration),
+  };
 }
 
 async function preflight(args, root) {
@@ -1017,17 +1196,28 @@ async function main() {
       || stableJson(baseEvidence.dependencyManifest) !== stableJson(candidateEvidence.dependencyManifest)) {
       fail("Comparator requires the exact same installed dependency manifest and lockfile on both sides.");
     }
-    if (baseEvidence.prismaSchemaSha256 !== candidateEvidence.prismaSchemaSha256
-      || baseEvidence.migrations.digest !== candidateEvidence.migrations.digest
-      || stableJson(baseEvidence.migrations.migrations) !== stableJson(candidateEvidence.migrations.migrations)) {
-      fail("Comparator refuses Prisma schema or migration-tree changes in an architecture-only stage.");
+    if (baseEvidence.prismaSchemaSha256 !== candidateEvidence.prismaSchemaSha256) {
+      fail("Comparator refuses Prisma schema changes in an architecture-only stage.");
     }
-    if (baseEvidence.migrations.migrations.length !== 79) {
-      fail(`Comparator currently requires the audited complete migration tree of 79 entries; found ${baseEvidence.migrations.migrations.length}.`);
+    let approvedMigration = null;
+    if (stableJson(baseEvidence.migrations.migrations) !== stableJson(candidateEvidence.migrations.migrations)) {
+      const candidateBlob = await git(root, [
+        "rev-parse", `${args.candidateSha}:${APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.path}`,
+      ]).catch(() => "");
+      approvedMigration = assertApprovedMigrationInventory(
+        baseEvidence.migrations.migrations,
+        candidateEvidence.migrations.migrations,
+        candidateBlob,
+      );
     }
     const harnessRoot = path.join(evidenceDir, "scratch", "frozen-harness-source");
+    const addsHarnessCases = manifestEvolution.addedUnitSuites.length > 0
+      || manifestEvolution.addedIntegrationSuites.length > 0
+      || manifestEvolution.addedUnitPaths.length > 0
+      || manifestEvolution.addedIntegrationArgs.length > 0
+      || manifestEvolution.addedObservations.length > 0;
     await git(root, ["worktree", "add", "--detach", harnessRoot,
-      preflightResult.manifestExistsAtBase && !manifestEvolution.additive ? args.baseSha : args.candidateSha]);
+      preflightResult.manifestExistsAtBase && !addsHarnessCases ? args.baseSha : args.candidateSha]);
     harnessAdded = true;
     const harnessSource = path.join(evidenceDir, "scratch", "frozen-tests-source");
     await mkdir(harnessSource, { recursive: true });
@@ -1046,7 +1236,7 @@ async function main() {
     const shimPath = path.join(root, "scripts", "refactor", "deterministic-runtime.mjs");
     const image = await verifyPinnedImage(root, manifest.postgres.image);
     const sourceEvidence = { before: baseEvidence, candidate: candidateEvidence };
-    await writeRunMetadata({ root, evidenceDir, args, manifest, manifestText, sourceEvidence, harnessRoot, shimPath, runId, authFixedTime, manifestEvolution });
+    await writeRunMetadata({ root, evidenceDir, args, manifest, manifestText, sourceEvidence, harnessRoot, shimPath, runId, authFixedTime, manifestEvolution, approvedMigration });
     const comparatorSelfTests = await runComparatorSelfTests({ root, manifest, evidenceDir, shimPath });
     await writeJson(path.join(evidenceDir, "comparator-self-tests", "accepted.json"), {
       status: "PASS",
@@ -1087,7 +1277,7 @@ async function main() {
     const integrationResults = [];
     const beforeIntegrationRuns = [];
     const afterIntegrationRuns = [];
-    for (const suite of manifest.integrationSuites) {
+    for (const [suiteIndex, suite] of manifest.integrationSuites.entries()) {
       const profile = suite.databaseProfile === "auth" ? manifest.postgres.auth : manifest.postgres;
       const before = await runIntegrationSuite({
         root,
@@ -1102,6 +1292,8 @@ async function main() {
         imageId: image.imageId,
         runId,
         authFixedTime,
+        approvedMigration,
+        runV7DeltaProbe: Boolean(approvedMigration && suiteIndex === 0),
       });
       const after = await runIntegrationSuite({
         root,
@@ -1116,25 +1308,40 @@ async function main() {
         imageId: image.imageId,
         runId,
         authFixedTime,
+        approvedMigration,
+        runV7DeltaProbe: Boolean(approvedMigration && suiteIndex === 0),
       });
       const caseEqual = stableTestResults(before.cases, after.cases);
       const integrationObservationDifferences = diffJson(before.observations, after.observations);
+      const migrationLedger = approvedMigration
+        ? compareMigrationLedgerEvidence(before, after, approvedMigration)
+        : null;
+      let approvedV7Delta = null;
+      if (approvedMigration && suiteIndex === 0) {
+        if (!before.approvedV7Delta || !after.approvedV7Delta) {
+          fail("Approved V7 migration is missing its isolated PostgreSQL behavior-delta probe.");
+        }
+        approvedV7Delta = assertApprovedV7DeltaEvidence(before.approvedV7Delta, after.approvedV7Delta);
+        await writeJson(path.join(evidenceDir, "approved-v7-invalidation-delta-comparison.json"), approvedV7Delta);
+      } else if (before.approvedV7Delta || after.approvedV7Delta) {
+        fail("V7 delta probe ran outside its single designated integration suite.");
+      }
       beforeIntegrationRuns.push({ suiteId: suite.id, cases: before.cases.tests });
       afterIntegrationRuns.push({ suiteId: suite.id, cases: after.cases.tests });
       const beforeInitialProjection = projectPersistedStateForComparison(
-        before.initial.persisted,
+        persistedStateForComparison(before.initial.persisted, "before", approvedMigration),
         manifest.postgres.databaseClockFields,
       );
       const afterInitialProjection = projectPersistedStateForComparison(
-        after.initial.persisted,
+        persistedStateForComparison(after.initial.persisted, "after", approvedMigration),
         manifest.postgres.databaseClockFields,
       );
       const beforeFinalProjection = projectPersistedStateForComparison(
-        before.finalState.persisted,
+        persistedStateForComparison(before.finalState.persisted, "before", approvedMigration),
         manifest.postgres.databaseClockFields,
       );
       const afterFinalProjection = projectPersistedStateForComparison(
-        after.finalState.persisted,
+        persistedStateForComparison(after.finalState.persisted, "after", approvedMigration),
         manifest.postgres.databaseClockFields,
       );
       const initialDifferences = diffJson(beforeInitialProjection.comparable, afterInitialProjection.comparable);
@@ -1180,7 +1387,9 @@ async function main() {
         databaseClockTransitionsEqual: clockTransitionDifferences.length === 0,
         databaseClockOperationWindowEqual: clockWindowComparison.equal,
         databaseClockColumnMetadataEqual: clockColumnMetadataDifferences.length === 0,
-        persistedStatePolicy: "All non-clock state is exact. Configured database-clock fields retain raw values, exact initial/unchanged history, column metadata and per-side operation-window offsets; created/updated values must fall inside each window and preserve transition status and cross-row order/ties. No generic ignore or tolerance is applied.",
+        approvedMigration: migrationLedger,
+        approvedV7BehaviorDelta: approvedV7Delta,
+        persistedStatePolicy: "All non-clock state is exact. Configured database-clock fields retain raw values, exact initial/unchanged history, column metadata and per-side operation-window offsets; created/updated values must fall inside each window and preserve transition status and cross-row order/ties. When present, only the exact owner-approved V7 migration ledger row is normalized after its checksum, successful state, and unchanged frozen ledger history are verified. The migration's behavior delta has a separate exact isolated-PostgreSQL probe. No generic ignore or tolerance is applied.",
         initialIdentityValid: true,
         finalIdentityValid: true,
         initialDifferences,

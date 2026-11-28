@@ -646,10 +646,9 @@ esac
     expect(host).not.toContain("docker compose");
   });
 
-  it("runs production migration safety CI when recovery service or tests change", () => {
+  it("runs production migration safety CI when the recovery service or workflow changes", () => {
     expect(safetyWorkflow).toContain('      - "src/modules/model-episodes/unified-v4-derived-recovery.service.ts"');
-    expect(safetyWorkflow).toContain('      - "tests/unified-v4-derived-recovery.test.ts"');
-    expect(safetyWorkflow).toContain('      - "tests/integration/unified-v4-derived-recovery.integration.test.ts"');
+    expect(safetyWorkflow).toContain('      - ".github/workflows/production-v4-derived-recovery.yml"');
   });
 
   it("fingerprints retention-managed audit rows for preservation without binding V4 currentness", () => {

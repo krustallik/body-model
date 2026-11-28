@@ -12,8 +12,10 @@ const recovery = readFileSync(resolve("scripts/production-v4-derived-recovery.mj
 describe("recovered V4 serving release contract", () => {
   it("requires a distinct owner dispatch and exact current-main CI before selecting recovered-V4 mode", () => {
     expect(workflow).toContain("serve_recovered_v4:");
-    expect(workflow).toContain('CONFIRMATION" == "serve-after-current-v4-recovery"');
-    expect(workflow).toContain('"$NON_SERVING" == "false"');
+    expect(workflow).toContain('CONFIRMATION: ${{ inputs.confirm_production_deploy }}');
+    expect(workflow).toContain('SERVE_RECOVERED_V4: ${{ inputs.serve_recovered_v4 }}');
+    expect(workflow).toContain('NON_SERVING: ${{ inputs.non_serving_deploy }}');
+    expect(workflow).toContain('nonServingDeploy: process.env.NON_SERVING === "true"');
     expect(workflow).toContain('recoveredV4Serve: process.env.SERVE_RECOVERED_V4 === "true"');
     expect(workflow).toContain("CI_RUN_URL=\"$(CANDIDATE=\"$CANDIDATE\"");
     expect(deployGate).toContain('input.dispatchConfirm !== "serve-after-current-v4-recovery"');

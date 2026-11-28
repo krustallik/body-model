@@ -16,6 +16,7 @@ import {
   diffJson,
   parseComparatorArgs,
   projectPersistedStateForComparison,
+  normalizeApprovedV7AuthSuiteLifecycleDelta,
   sortObservationsByCaseId,
   stableJson,
   validateManifest,
@@ -353,7 +354,7 @@ async function stopDatabase(root, container, runId) {
 }
 
 function v7DeltaEvidenceSelect(kind, sourceDate, table, id) {
-  const lifecycle = (profileId) => `jsonb_build_object(
+  const lifecycle = () => `jsonb_build_object(
     'initial', jsonb_build_object('state', baseline.state, 'updatedAt', baseline.updated_at),
     'after', jsonb_build_object(
       'state', to_jsonb(current) - 'updatedAt',
@@ -364,10 +365,10 @@ function v7DeltaEvidenceSelect(kind, sourceDate, table, id) {
     'kind', '${kind}',
     'sourceDate', '${sourceDate}',
     'rawSource', (SELECT to_jsonb(source) FROM public."${table}" AS source WHERE source."id" = ${id}),
-    'profileOne', (SELECT ${lifecycle(1)} FROM pg_temp.v7_lifecycle_baseline AS baseline
+    'profileOne', (SELECT ${lifecycle()} FROM pg_temp.v7_lifecycle_baseline AS baseline
       JOIN public."PhysiologyV7Lifecycle" AS current ON current."profileId" = baseline.profile_id
       WHERE baseline.profile_id = 1),
-    'sourceProfile', (SELECT ${lifecycle(2)} FROM pg_temp.v7_lifecycle_baseline AS baseline
+    'sourceProfile', (SELECT ${lifecycle()} FROM pg_temp.v7_lifecycle_baseline AS baseline
       JOIN public."PhysiologyV7Lifecycle" AS current ON current."profileId" = baseline.profile_id
       WHERE baseline.profile_id = 2)
   )::text;`;
@@ -1277,6 +1278,7 @@ async function main() {
     const integrationResults = [];
     const beforeIntegrationRuns = [];
     const afterIntegrationRuns = [];
+    let approvedV7ProbeResult = null;
     for (const [suiteIndex, suite] of manifest.integrationSuites.entries()) {
       const profile = suite.databaseProfile === "auth" ? manifest.postgres.auth : manifest.postgres;
       const before = await runIntegrationSuite({
@@ -1317,14 +1319,36 @@ async function main() {
         ? compareMigrationLedgerEvidence(before, after, approvedMigration)
         : null;
       let approvedV7Delta = null;
+      let approvedV7AuthSuiteDelta = null;
       if (approvedMigration && suiteIndex === 0) {
         if (!before.approvedV7Delta || !after.approvedV7Delta) {
           fail("Approved V7 migration is missing its isolated PostgreSQL behavior-delta probe.");
         }
         approvedV7Delta = assertApprovedV7DeltaEvidence(before.approvedV7Delta, after.approvedV7Delta);
+        approvedV7ProbeResult = approvedV7Delta;
         await writeJson(path.join(evidenceDir, "approved-v7-invalidation-delta-comparison.json"), approvedV7Delta);
       } else if (before.approvedV7Delta || after.approvedV7Delta) {
         fail("V7 delta probe ran outside its single designated integration suite.");
+      }
+      let beforeFinalPersistedForComparison = before.finalState.persisted;
+      let afterFinalPersistedForComparison = after.finalState.persisted;
+      if (approvedMigration && suite.id === "postgres-auth-multiuser") {
+        if (!approvedV7ProbeResult) fail("The V7 Auth-suite allowance requires the earlier isolated source-routing probe to pass.");
+        const normalized = normalizeApprovedV7AuthSuiteLifecycleDelta({
+          beforeInitial: before.initial.persisted,
+          candidateInitial: after.initial.persisted,
+          beforeFinal: before.finalState.persisted,
+          candidateFinal: after.finalState.persisted,
+          startAnchor: before.identity.operationAnchor,
+          endAnchor: before.finalState.identity.operationAnchor,
+        });
+        beforeFinalPersistedForComparison = normalized.before;
+        afterFinalPersistedForComparison = normalized.candidate;
+        approvedV7AuthSuiteDelta = normalized.evidence;
+        await writeJson(path.join(evidenceDir, "approved-v7-auth-suite-lifecycle-delta-comparison.json"), {
+          sourceRoutingProbe: approvedV7ProbeResult,
+          authSuiteCleanup: approvedV7AuthSuiteDelta,
+        });
       }
       beforeIntegrationRuns.push({ suiteId: suite.id, cases: before.cases.tests });
       afterIntegrationRuns.push({ suiteId: suite.id, cases: after.cases.tests });
@@ -1337,11 +1361,11 @@ async function main() {
         manifest.postgres.databaseClockFields,
       );
       const beforeFinalProjection = projectPersistedStateForComparison(
-        persistedStateForComparison(before.finalState.persisted, "before", approvedMigration),
+        persistedStateForComparison(beforeFinalPersistedForComparison, "before", approvedMigration),
         manifest.postgres.databaseClockFields,
       );
       const afterFinalProjection = projectPersistedStateForComparison(
-        persistedStateForComparison(after.finalState.persisted, "after", approvedMigration),
+        persistedStateForComparison(afterFinalPersistedForComparison, "after", approvedMigration),
         manifest.postgres.databaseClockFields,
       );
       const initialDifferences = diffJson(beforeInitialProjection.comparable, afterInitialProjection.comparable);
@@ -1388,8 +1412,12 @@ async function main() {
         databaseClockOperationWindowEqual: clockWindowComparison.equal,
         databaseClockColumnMetadataEqual: clockColumnMetadataDifferences.length === 0,
         approvedMigration: migrationLedger,
-        approvedV7BehaviorDelta: approvedV7Delta,
-        persistedStatePolicy: "All non-clock state is exact. Configured database-clock fields retain raw values, exact initial/unchanged history, column metadata and per-side operation-window offsets; created/updated values must fall inside each window and preserve transition status and cross-row order/ties. When present, only the exact owner-approved V7 migration ledger row is normalized after its checksum, successful state, and unchanged frozen ledger history are verified. The migration's behavior delta has a separate exact isolated-PostgreSQL probe. No generic ignore or tolerance is applied.",
+        approvedV7BehaviorDelta: approvedV7Delta ?? (approvedV7AuthSuiteDelta ? {
+          status: "PASS",
+          sourceRoutingProbe: approvedV7ProbeResult,
+          authSuiteCleanup: approvedV7AuthSuiteDelta,
+        } : null),
+        persistedStatePolicy: "All non-clock state is exact. Configured database-clock fields retain raw values, exact initial/unchanged history, column metadata and per-side operation-window offsets; created/updated values must fall inside each window and preserve transition status and cross-row order/ties. When present, only the exact owner-approved V7 migration ledger row is normalized after its checksum, successful state, and unchanged frozen ledger history are verified. The V7 Auth-suite comparison may normalize only the exact Profile 1 lifecycle artifact after the separate source-routing probe, exact lifecycle-state check, and operation-window timestamp check pass. No generic ignore or tolerance is applied.",
         initialIdentityValid: true,
         finalIdentityValid: true,
         initialDifferences,

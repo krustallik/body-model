@@ -42,6 +42,14 @@ export function assertApprovedMigrationInventory(
   candidateBlob: unknown,
 ): { name: string; path: string; blob: string; checksum: string } | null;
 export function assertApprovedV7DeltaEvidence(before: unknown, candidate: unknown): Record<string, unknown>;
+export function normalizeApprovedV7AuthSuiteLifecycleDelta(input: {
+  beforeInitial: unknown;
+  candidateInitial: unknown;
+  beforeFinal: unknown;
+  candidateFinal: unknown;
+  startAnchor: string;
+  endAnchor: string;
+}): { before: unknown; candidate: unknown; evidence: Record<string, unknown> };
 export function validateManifest(value: unknown): Record<string, unknown>;
 export function assertAdditiveManifestExtension(baseValue: unknown, candidateValue: unknown): {
   additive: boolean;

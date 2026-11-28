@@ -478,10 +478,10 @@
       "databaseStateSuiteIds": ["postgres-training-refresh-liveness"],
       "inputFiles": [
         { "path": "prisma/migrations/20261128120000_scope_v7_source_invalidation_by_profile/migration.sql", "sha256": "356476ee1f1056f21ca268815eb11b94189c1c1ab1d2c567ebb0900899a9013d" },
-        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "e82936270898e6e33c1b629bcc22817cd2a1fc98d625f73c780ce9116dd73412" },
-        { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "d959b968fb7265a63a58936456b2376c685903e9efdc8a515670cad88bea0749" },
-        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "1d65329b1c565fafd3bfff3cf727f32a0ab9dd636a828c4d16345c726768f092" },
-        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "4edc033d79dcdb9289f56f288f22fea147a176a7b52007029be1fa2efa451b8b" },
+        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5757f9a4d6f88228e5bd47ddb67bbedfb248a5bce21a7c18494e9bb47d512a31" },
+        { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "feb7d078001e1cfad9fcef8b661cea9609ae826626b0fd1fd3e424168ac4cfdc" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "f36806a1a08148a573ee676eeac16de4746bee687628ceb18671c5d204ce81b8" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "d0f75427612e5a8a080466ec7b025eee4fe9536442431deba137116aed3c3174" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "8970248e07cfbe93938f603f4aca8232dc4da8d1b456bcdccd628e7b6fb96a52" }
       ]
     }

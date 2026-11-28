@@ -162,7 +162,8 @@ describe("refactor comparator core", () => {
     });
 
     const changedRaw = structuredClone(candidate);
-    changedRaw[0]!.rawSource.rawPayload = { ...changedRaw[0]!.rawSource.rawPayload, marker: "changed" };
+    const changedRawSource = changedRaw[0]!.rawSource as { rawPayload: Record<string, unknown> };
+    changedRawSource.rawPayload = { ...changedRawSource.rawPayload, marker: "changed" };
     expect(() => assertApprovedV7DeltaEvidence(before, changedRaw)).toThrow(/changed raw DailyHealthData/);
 
     const changedFingerprint = structuredClone(candidate);
@@ -185,14 +186,15 @@ describe("refactor comparator core", () => {
     expect(() => assertApprovedV7DeltaEvidence(before, wrongProfile)).toThrow(/unexpected profile or lifecycle field/);
 
     const collateralField = structuredClone(candidate);
-    collateralField[2]!.sourceProfile.after.state.currentThroughDate = "2098-02-05";
+    const collateralState = collateralField[2]!.sourceProfile.after.state as Record<string, unknown>;
+    collateralState.currentThroughDate = "2098-02-05";
     expect(() => assertApprovedV7DeltaEvidence(before, collateralField)).toThrow(/unexpected profile or lifecycle field/);
 
     expect(() => assertApprovedV7DeltaEvidence(before, candidate.slice(0, 2))).toThrow(/missing or contains extra/);
   });
 
   it("normalizes only the exact legacy Profile 1 lifecycle artifact in the frozen Auth suite", () => {
-    const emptyLifecycle = () => ({
+    const emptyLifecycle = (): { tables: { PhysiologyV7Lifecycle: { count: number; primaryKey: string[]; rows: string[] } } } => ({
       tables: { PhysiologyV7Lifecycle: { count: 0, primaryKey: ["profileId"], rows: [] } },
     });
     const beforeFinal = emptyLifecycle();

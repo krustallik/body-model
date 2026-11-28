@@ -1192,10 +1192,12 @@ describe("auth and tenant registration integration", () => {
   it("scopes V7 invalidation to source profiles for daily and workout triggers", async () => {
     const userA = await startAndVerify(`v7-source-a-${nextFixtureUuid()}@example.invalid`, "V7 source A");
     const userB = await startAndVerify(`v7-source-b-${nextFixtureUuid()}@example.invalid`, "V7 source B");
-    if (!userA.profile || !userB.profile) throw new Error("Verified V7 source users are missing Profiles");
-    expect(userA.profile.id).not.toBe(1);
-    expect(userB.profile.id).not.toBe(1);
-    expect(userA.profile.id).not.toBe(userB.profile.id);
+    const userAProfile = userA.profile;
+    const userBProfile = userB.profile;
+    if (!userAProfile || !userBProfile) throw new Error("Verified V7 source users are missing Profiles");
+    expect(userAProfile.id).not.toBe(1);
+    expect(userBProfile.id).not.toBe(1);
+    expect(userAProfile.id).not.toBe(userBProfile.id);
 
     const { currentPhysiologyV7Versions } = await import("@/modules/model-episodes/physiology-v7-persistence");
     const readFence = (profileId: number) => prisma.physiologyV7Lifecycle.findUnique({
@@ -1204,7 +1206,7 @@ describe("auth and tenant registration integration", () => {
     });
     const snapshot = async () => {
       const [a, b, profileOne] = await Promise.all([
-        readFence(userA.profile.id), readFence(userB.profile.id), readFence(1),
+        readFence(userAProfile.id), readFence(userBProfile.id), readFence(1),
       ]);
       return { a, b, profileOne };
     };
@@ -1217,7 +1219,7 @@ describe("auth and tenant registration integration", () => {
       expect(current?.staleFromDate).toBe(date);
     };
     const futureWatermark = "2099-12-31";
-    for (const profileId of [userA.profile.id, userB.profile.id]) {
+    for (const profileId of [userAProfile.id, userBProfile.id]) {
       await prisma.physiologyV7Lifecycle.upsert({
         where: { profileId },
         create: { profileId, ...currentPhysiologyV7Versions },
@@ -1229,7 +1231,7 @@ describe("auth and tenant registration integration", () => {
 
     const insertDateA = "2098-01-10";
     const dailyA = await prisma.dailyHealthData.create({
-      data: { profileId: userA.profile.id, date: insertDateA, rawPayload: { marker: "v7-invalidation-a" } },
+      data: { profileId: userAProfile.id, date: insertDateA, rawPayload: { marker: "v7-invalidation-a" } },
     });
     dailyHealthDataIds.add(dailyA.id);
     const afterInsertA = await snapshot();
@@ -1239,7 +1241,7 @@ describe("auth and tenant registration integration", () => {
 
     const insertDateB = "2098-01-11";
     const dailyB = await prisma.dailyHealthData.create({
-      data: { profileId: userB.profile.id, date: insertDateB, rawPayload: { marker: "v7-invalidation-b" } },
+      data: { profileId: userBProfile.id, date: insertDateB, rawPayload: { marker: "v7-invalidation-b" } },
     });
     dailyHealthDataIds.add(dailyB.id);
     const afterInsertB = await snapshot();
@@ -1250,12 +1252,12 @@ describe("auth and tenant registration integration", () => {
     const movedOldDate = "2097-03-20";
     const movedNewDate = "2097-03-10";
     const moved = await prisma.dailyHealthData.create({
-      data: { profileId: userA.profile.id, date: movedOldDate, rawPayload: { marker: "v7-date-move" } },
+      data: { profileId: userAProfile.id, date: movedOldDate, rawPayload: { marker: "v7-date-move" } },
     });
     dailyHealthDataIds.add(moved.id);
     const beforeMove = await snapshot();
     await prisma.dailyHealthData.update({
-      where: { profileId_id: { profileId: userA.profile.id, id: moved.id } },
+      where: { profileId_id: { profileId: userAProfile.id, id: moved.id } },
       data: { date: movedNewDate },
     });
     const afterMove = await snapshot();
@@ -1265,12 +1267,12 @@ describe("auth and tenant registration integration", () => {
 
     const deleteDate = "2097-02-10";
     const deleted = await prisma.dailyHealthData.create({
-      data: { profileId: userB.profile.id, date: deleteDate, rawPayload: { marker: "v7-delete" } },
+      data: { profileId: userBProfile.id, date: deleteDate, rawPayload: { marker: "v7-delete" } },
     });
     dailyHealthDataIds.add(deleted.id);
-    await prisma.physiologyV7Lifecycle.update({ where: { profileId: userB.profile.id }, data: { staleFromDate: futureWatermark } });
+    await prisma.physiologyV7Lifecycle.update({ where: { profileId: userBProfile.id }, data: { staleFromDate: futureWatermark } });
     const beforeDelete = await snapshot();
-    await prisma.dailyHealthData.delete({ where: { profileId_id: { profileId: userB.profile.id, id: deleted.id } } });
+    await prisma.dailyHealthData.delete({ where: { profileId_id: { profileId: userBProfile.id, id: deleted.id } } });
     const afterDelete = await snapshot();
     expectAdvancedAt(afterDelete.b, beforeDelete.b, deleteDate);
     expect(afterDelete.a).toEqual(beforeDelete.a);
@@ -1279,16 +1281,16 @@ describe("auth and tenant registration integration", () => {
     const transferOldDate = "2097-04-10";
     const transferNewDate = "2097-04-15";
     const transferred = await prisma.dailyHealthData.create({
-      data: { profileId: userA.profile.id, date: transferOldDate, rawPayload: { marker: "v7-profile-transfer" } },
+      data: { profileId: userAProfile.id, date: transferOldDate, rawPayload: { marker: "v7-profile-transfer" } },
     });
     dailyHealthDataIds.add(transferred.id);
-    await Promise.all([userA.profile.id, userB.profile.id].map((profileId) => prisma.physiologyV7Lifecycle.update({
+    await Promise.all([userAProfile.id, userBProfile.id].map((profileId) => prisma.physiologyV7Lifecycle.update({
       where: { profileId }, data: { staleFromDate: futureWatermark },
     })));
     const beforeTransfer = await snapshot();
     await prisma.dailyHealthData.update({
-      where: { profileId_id: { profileId: userA.profile.id, id: transferred.id } },
-      data: { profileId: userB.profile.id, date: transferNewDate },
+      where: { profileId_id: { profileId: userAProfile.id, id: transferred.id } },
+      data: { profileId: userBProfile.id, date: transferNewDate },
     });
     const afterTransfer = await snapshot();
     expectAdvancedAt(afterTransfer.a, beforeTransfer.a, transferOldDate);
@@ -1297,13 +1299,13 @@ describe("auth and tenant registration integration", () => {
 
     const workoutDate = "2097-05-10";
     const workoutHealth = await prisma.dailyHealthData.create({
-      data: { profileId: userA.profile.id, date: workoutDate, rawPayload: { marker: "v7-workout-delete" } },
+      data: { profileId: userAProfile.id, date: workoutDate, rawPayload: { marker: "v7-workout-delete" } },
     });
     dailyHealthDataIds.add(workoutHealth.id);
     const workoutStart = new Date(`${workoutDate}T10:00:00.000Z`);
     const workout = await prisma.workout.create({
       data: {
-        profileId: userA.profile.id,
+        profileId: userAProfile.id,
         dailyHealthDataId: workoutHealth.id,
         sourceIdentity: `v7-invalidation-delete:${nextFixtureUuid()}`,
         type: "Stair Climbing",
@@ -1313,9 +1315,9 @@ describe("auth and tenant registration integration", () => {
       },
     });
     workoutIds.add(workout.id);
-    await prisma.physiologyV7Lifecycle.update({ where: { profileId: userA.profile.id }, data: { staleFromDate: futureWatermark } });
+    await prisma.physiologyV7Lifecycle.update({ where: { profileId: userAProfile.id }, data: { staleFromDate: futureWatermark } });
     const beforeWorkoutDelete = await snapshot();
-    await prisma.workout.delete({ where: { profileId_id: { profileId: userA.profile.id, id: workout.id } } });
+    await prisma.workout.delete({ where: { profileId_id: { profileId: userAProfile.id, id: workout.id } } });
     const afterWorkoutDelete = await snapshot();
     expectAdvancedAt(afterWorkoutDelete.a, beforeWorkoutDelete.a, workoutDate);
     expect(afterWorkoutDelete.b).toEqual(beforeWorkoutDelete.b);

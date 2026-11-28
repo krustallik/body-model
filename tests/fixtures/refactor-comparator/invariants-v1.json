@@ -497,7 +497,9 @@
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "acaa12ed35ae18c6b178f6ef08070d1c890704a7994f9ff1ca22e51fdd21b98b" },
         { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5d40fa8fb9b3338c88269640c322ac9ee06011d86e4f0604f489f92ac6f24ef5" },
-        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "bd4cb7110cf380b3d264f714c1b0182dc13033f98aa02f778431a97266f72949" }
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "f40355be49940311044a4e1846a7d3a246f29e9bdbfbc6f939c0dab34b52dfaf" },
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "98843715003fd123340aa7224b9e8625b2d7bebf26c16d06b325550759470307" },
+        { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "2f3278b169d3b424e0512e370647509dcb24e8a0d68b6ba5f103b965b36ec757" }
       ]
     }
   ]

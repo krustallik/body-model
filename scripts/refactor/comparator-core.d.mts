@@ -60,6 +60,9 @@ export function assertAdditiveManifestExtension(baseValue: unknown, candidateVal
   addedObservations: string[];
   addedCaseGroups: string[];
 };
+export function hasAddedComparatorHarnessCases(
+  manifestEvolution: Omit<ReturnType<typeof assertAdditiveManifestExtension>, "additive">,
+): boolean;
 export function validateComparatorDatabaseUrl(
   databaseUrl: string,
   expected: DatabaseTarget,

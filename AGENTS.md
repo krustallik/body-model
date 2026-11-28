@@ -64,7 +64,10 @@ Shared project instructions for Cursor, Codex, and other coding agents. Keep thi
 
 ## Production operations (separate authorization required)
 
-- Before any release-related task, read `docs/development/production-deploy.md` and its linked migration runbook. Treat them as the deployment source of truth; do not start by rediscovering scripts across the repository. Do not execute a release path documented as blocked or unsupported.
+- Before release-related work, read `docs/development/production-deploy.md` and its linked migration
+  runbook. Treat them as the release source of truth; verify dated evidence against the exact source
+  and live release state. Do not start by rediscovering operational procedures or execute a path the
+  runbook marks unavailable or unsupported.
 
 The following require an explicit user order beyond ordinary code changes:
 

@@ -6,15 +6,35 @@ Treat this as dated evidence. Before a future operation, verify the current
 deployed SHA, route, health, and database migration state. The V4 replay was a
 one-time derived-data operation and is not part of an ordinary app release.
 
-The deploy workflow exposes owner-only, exact-current-main dispatches for
+The production app workflow is manual-only (`workflow_dispatch`). It exposes
+owner-only, exact-current-main dispatches for
 non-serving deployment and the explicitly selected serving/recovery modes below.
-The `fresh_empty_install` input is currently blocked by the Auth migration
-precondition described below; do not select it. Recovered serving never runs
-Prisma migrations and keeps maintenance active until the PostgreSQL currentness
-fence commits the route. Manual deployment verifies the GitHub triggering
-actor against owner ID 126446430.
+Fresh empty-host bootstrap is unavailable pending an owner-approved bootstrap
+contract and a successful isolated PostgreSQL rehearsal. Recovered serving never
+runs Prisma migrations and keeps maintenance active until the PostgreSQL
+currentness fence commits the route. Manual deployment verifies the GitHub
+triggering actor against owner ID 126446430.
 
-Two other owner-confirmed serving dispatches remain available:
+The reviewed root candidate is commit
+`2648cd13a119e368e7c764a742256e4afd08ddf5` (tree
+`20ce7cee974087806860dd9672b6e7d963a1775a`). At that source revision, the
+fresh-empty-install dispatch mode and host bootstrap script have been removed;
+the mode remains unavailable pending an owner-approved bootstrap contract and
+a successful isolated PostgreSQL rehearsal. The shared
+`scripts/production-empty-install-ledger.mjs` remains for CI and recovered-V4
+schema-postflight checks. This is source evidence only; it does not claim a
+production deployment or Phase 1 acceptance. Before any production action,
+verify current `main`, its exact successful CI run, and live app, route, and
+database state.
+
+Use the manual workflow entrypoints rather than invoking host scripts directly.
+For non-serving app staging, use `confirm_production_deploy=deploy` with
+`non_serving_deploy=true`. Every app deploy requires the full exact current-main
+SHA and successful CI for that SHA. Preflight and DDL use their separate manual
+workflows; see the V5 migration runbook for their exact confirmation inputs and
+authorization sequence.
+
+Owner-confirmed serving modes:
 
 - `migration_free_serving=true` with `non_serving_deploy=false` and confirmation
   `serve-migration-free` replaces the existing app without running Prisma
@@ -38,15 +58,27 @@ Two other owner-confirmed serving dispatches remain available:
   staged behind maintenance with its app-ready schema marker. The migration is
   a separate, previously authorized operation; this serving dispatch does not
   rerun it and still checks currentness before opening traffic.
+- `serve_recovered_v4=true` with `non_serving_deploy=false` and confirmation
+  `serve-after-current-v4-recovery` is reserved for an already completed,
+  separately authorized no-app V4 recovery. It does not run Prisma migrations;
+  it requires the recovery evidence and the currentness fence before traffic.
 
 ## Release components
 
-- `.github/workflows/production-migration-preflight.yml` enters maintenance, stops the old app,
+- `.github/workflows/production-migration-preflight.yml` is manually dispatched with `release_sha`,
+  `manifest_id`, and `confirm_production_preflight=maintenance-backup-restore`. It enters
+  maintenance, stops the old app,
   inspects production read-only, encrypts a database backup, and rehearses its restore and the
-  reviewed migration set on disposable PostgreSQL.
-- `.github/workflows/production-migrate.yml` verifies the exact signed owner authorization,
-  current SHA, selected exact migration manifest and hashes, database identity, backup/restore evidence, and
-  writer drain before invoking `scripts/deploy-migrate.sh` over SSH.
+  reviewed migration set on disposable PostgreSQL. A manifest selects a reviewed schema contract;
+  dynamic manifests derive the pending migration names and digest from the exact release tree and
+  applied database history.
+- `.github/workflows/production-migrate.yml` is manually dispatched with `release_sha`,
+  `manifest_id`, and `confirmation=MIGRATE_PRODUCTION:<sha>:<pending-set-digest>`. It verifies
+  the exact signed owner authorization, current SHA, selected exact migration manifest and hashes,
+  database identity, backup/restore evidence, and writer drain before invoking
+  `scripts/deploy-migrate.sh` over SSH. The pending-set digest must
+  match the exact preflight result; set `confirm_profile_one_ownership_backfill=true` only for an
+  explicitly authorized Auth manifest ownership backfill.
 - `.github/workflows/deploy-production.yml` has no CI-completion trigger. Manual dispatches require
   successful CI for the exact current-main SHA; recovered-V4 serving has a distinct confirmation
   and never applies Prisma migrations.
@@ -74,35 +106,42 @@ approved schema cutover, the separate migration flow runs first; its exact-SHA m
 app non-serving until V3/V4 readiness. Keep traffic on maintenance from before backup/preflight
 through V3 and V4 readiness.
 
-## Fresh empty install: currently blocked
+## Fresh empty install: unavailable
 
-Do not use the `fresh_empty_install` dispatch as a supported installation path. The host script
-expects to apply the full migration tree to an empty schema and finish with zero profiles, but the
-immutable `20261027120000_auth_multiuser` migration requires the historical `Profile 1` row before
-performing ownership backfills. The CI rehearsal seeds a synthetic Profile 1 after its legacy
-migration baseline, so it does not prove the empty-schema path. An exact rerun on candidate SHA
+Fresh empty-host bootstrap is unsupported and unavailable pending an owner-approved
+bootstrap contract and a successful isolated PostgreSQL rehearsal. The prior host
+implementation attempted the full migration tree on an empty schema, but the
+immutable `20261027120000_auth_multiuser` migration requires the historical `Profile 1`
+row before performing ownership backfills. The CI rehearsal seeds a synthetic Profile 1
+after its legacy migration baseline, so it does not prove the empty-schema path. An
+isolated rerun on candidate SHA
 `5d658407cccedee5df3668669963d117000750fb` used `npm run prisma:migrate:deploy` against a tmpfs-only
 PostgreSQL container using the CI-pinned image, database `bodycast_phase1_auth_empty_install_test`,
 role `bodycast_test_runner`, and host port `55448`. It found 79 migrations and stopped at this
 migration with Prisma `P3018` / PostgreSQL `P0001` before applying this migration's DDL. This is
 failure evidence, not acceptance evidence.
 
-The path remains blocked until an owner-approved bootstrap contract and a newly captured isolated
-PostgreSQL rehearsal prove the complete migration and cleanup behavior. Do not invent demographics,
+Candidate `2648cd13a119e368e7c764a742256e4afd08ddf5` commits removal of the
+empty-install workflow input and deploy-gate path and deletion of the old host
+bootstrap script. The shared ledger utility remains for CI tests and recovered-V4
+schema postflight. Do not use any stale dispatch input or host entrypoint from an
+older source revision. The path remains unavailable until an owner-approved
+bootstrap contract and a newly captured
+isolated PostgreSQL rehearsal prove the complete migration and cleanup behavior. Do not invent demographics,
 edit applied migration history, use a real user's profile as a placeholder, mark migrations applied,
 or retry a partially failed database. Preserve any future failed isolated database and its evidence
 for diagnosis; use the documented owner-approved recovery procedure. No production empty-install
 success is claimed.
 
-If the exact candidate SHA is already healthy and serving with the fixed route and current V4, the
-workflow still runs the schema/V4 checks (including building the local migrator tooling image), then
-skips app replacement and route changes. This keeps repeated successful CI events idempotent without
+For an exact candidate SHA already healthy and serving, deployment still runs the database/schema
+preflight and confirms the exact app image, route, public probes, and current-main SHA. It then skips
+app replacement and route changes. This keeps repeated successful CI events idempotent without
 claiming the Docker image cache is read-only.
 
 ## Blue-Green candidate worker ownership (Phase 1 candidate)
 
-As of candidate commit `4d8a9b2cda369b1daf41924b4fb4f092b51eb0cd`, the Phase 1 source is not pushed or
-accepted for production use. Its supported direction starts `bodycast-app-candidate` with
+In the reviewed candidate source, the supported direction starts
+`bodycast-app-candidate` with
 `BODYCAST_DISABLE_BACKGROUND_WORKERS=1` while the existing `bodycast-app-prod` remains on the verified
 route and owns both background workers. After route cutover the candidate serves web requests, but the
 old app remains running and continues to own the workers and rollback target. Do not stop or remove
@@ -117,8 +156,12 @@ establish and verify that separate worker owner before enabling reverse rotation
 cleanup. After a pre-route candidate failure, the current source rechecks old-app health,
 the exact old Caddy route, and public health before restoring the migration-free marker or removing
 the candidate. If any check or cleanup fails, it retains the uncertain candidate/route evidence and
-does not stop the old app. This section describes candidate source behavior only; it is not a
-production deployment record.
+does not stop the old app. The candidate `app-ready` marker and Caddy route are separate writes: a
+marker alone does not prove the route changed. If an interruption leaves an uncertain combination,
+preserve both slots and the exact evidence; do not rewrite the marker or retry blindly. The Auth
+predecessor check for a subsequent Training DDL handoff requires the app-ready marker SHA to match
+the live app SHA. This section describes
+candidate source behavior only; it is not a production deployment record.
 
 ## Imported-data V4 recovery status (historical)
 

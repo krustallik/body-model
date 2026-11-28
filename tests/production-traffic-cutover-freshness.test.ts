@@ -71,7 +71,8 @@ describe("fallback production traffic cutover freshness and recovery", () => {
     expect(events).not.toContain("direct-app-stop");
     expect(events).not.toContain("compose-remove-app");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
-    expect(runFixture(fixture, "curl --fail https://bodycast.example.test/api/health").status).toBe(0);
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim()).toBe("bodycast-app-prod");
+    expect(appState(fixture)).toMatchObject({ status: "healthy", present: "true" });
   }, 30_000);
 
   it.skipIf(!bashAvailable)("refuses public rollback mode even with caller-selected historical SHA and image", () => {

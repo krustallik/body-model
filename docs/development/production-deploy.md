@@ -88,6 +88,13 @@ Owner-confirmed serving modes:
   their fixed helpers implement the host operations. The SSH workflow sends fixed script
   invocations and validated values; it does not expose a general remote command interface.
 
+The release host must provide the dedicated `CADDY_ROUTES_PATH` directory mounted for the live
+`gymbeam-caddy` route. Before release, inspect the container mounts and verify that `/run/caddy-admin`
+resolves to a host path containing the `admin.sock` Unix socket. The route helper reads the loaded
+upstream through that socket and fails closed if the mount is missing. The on-disk route alone is not
+proof of the route currently serving traffic. Missing/ambiguous route or admin mounts block release;
+this is a host prerequisite, not evidence that a particular production host currently satisfies it.
+
 Docker socket access is root-equivalent. Keep the SSH private key and production secrets only in
 the protected GitHub `production` environment, pin the host's verified SSH fingerprint, and
 restrict the release SSH account to the reviewed host. The workflows do not install services,

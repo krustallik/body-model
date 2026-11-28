@@ -14,6 +14,7 @@ import {
   APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
   compareDatabaseClockOperationWindows,
   diffJson,
+  hasAddedComparatorHarnessCases,
   parseComparatorArgs,
   projectPersistedStateForComparison,
   normalizeApprovedV7AuthSuiteLifecycleDelta,
@@ -1212,11 +1213,7 @@ async function main() {
       );
     }
     const harnessRoot = path.join(evidenceDir, "scratch", "frozen-harness-source");
-    const addsHarnessCases = manifestEvolution.addedUnitSuites.length > 0
-      || manifestEvolution.addedIntegrationSuites.length > 0
-      || manifestEvolution.addedUnitPaths.length > 0
-      || manifestEvolution.addedIntegrationArgs.length > 0
-      || manifestEvolution.addedObservations.length > 0;
+    const addsHarnessCases = hasAddedComparatorHarnessCases(manifestEvolution);
     await git(root, ["worktree", "add", "--detach", harnessRoot,
       preflightResult.manifestExistsAtBase && !addsHarnessCases ? args.baseSha : args.candidateSha]);
     harnessAdded = true;

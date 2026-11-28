@@ -494,7 +494,10 @@
       "inputFiles": [
         { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "6563298451f04f2dd55ab435fbd0271e0ed615a8fc24e4e13c8c472cdd14b263" },
         { "path": "tests/helpers/legacy-shortcut-owner.ts", "sha256": "d959e9033d0cc4cc612d515121fef6564277cf07737932c82600480b6af7cc63" },
-        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" }
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "acaa12ed35ae18c6b178f6ef08070d1c890704a7994f9ff1ca22e51fdd21b98b" },
+        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5d40fa8fb9b3338c88269640c322ac9ee06011d86e4f0604f489f92ac6f24ef5" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "bd4cb7110cf380b3d264f714c1b0182dc13033f98aa02f778431a97266f72949" }
       ]
     }
   ]

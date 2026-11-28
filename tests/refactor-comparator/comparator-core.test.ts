@@ -11,6 +11,7 @@ import {
   canonicalizeJson,
   deriveDatabaseClockTransitions,
   diffJson,
+  hasAddedComparatorHarnessCases,
   parseComparatorArgs,
   sha256,
   sortObservationsByCaseId,
@@ -430,6 +431,20 @@ describe("refactor comparator core", () => {
 
     expect(() => assertAdditiveManifestExtension(manifest, previousClockPolicy))
       .toThrow(/exact reviewed database clock-field policy/);
+  });
+
+  it("selects the candidate test harness when an additive case group is added", () => {
+    const noAdditions = {
+      addedUnitSuites: [],
+      addedIntegrationSuites: [],
+      addedUnitPaths: [],
+      addedIntegrationArgs: [],
+      addedObservations: [],
+      addedCaseGroups: [],
+    };
+
+    expect(hasAddedComparatorHarnessCases(noAdditions)).toBe(false);
+    expect(hasAddedComparatorHarnessCases({ ...noAdditions, addedCaseGroups: ["COMPARATOR-TEST-FIXTURES-AUTH-01"] })).toBe(true);
   });
 
   it("accepts only the exact isolated before and after PostgreSQL identities", () => {

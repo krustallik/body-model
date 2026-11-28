@@ -659,6 +659,15 @@ export function assertAdditiveManifestExtension(baseValue, candidateValue) {
   };
 }
 
+export function hasAddedComparatorHarnessCases(manifestEvolution) {
+  return manifestEvolution.addedUnitSuites.length > 0
+    || manifestEvolution.addedIntegrationSuites.length > 0
+    || manifestEvolution.addedUnitPaths.length > 0
+    || manifestEvolution.addedIntegrationArgs.length > 0
+    || manifestEvolution.addedObservations.length > 0
+    || manifestEvolution.addedCaseGroups.length > 0;
+}
+
 export function validateComparatorDatabaseUrl(databaseUrl, expected, mode) {
   if (mode !== "test") throw new Error("Comparator database mode must be test.");
   const isAllowlistedTarget = ALLOWLISTED_DATABASES.some((target) =>

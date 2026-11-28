@@ -103,7 +103,14 @@ export async function getProfilePrincipal(request: Request): Promise<ProfilePrin
     if (env.LEGACY_IOS_SHORTCUT_ENABLED === "true"
       && env.IOS_SHORTCUT_API_KEY
       && isValidApiKey(providedKey, env.IOS_SHORTCUT_API_KEY)) {
-      return { profileId: 1, userId: null, method: "legacy-shortcut" };
+      const ownerEmail = env.AUTH_PROFILE_ONE_OWNER_EMAIL?.trim().toLowerCase();
+      if (!ownerEmail) return null;
+      const owner = await prisma.user.findUnique({
+        where: { email: ownerEmail },
+        select: { emailVerified: true, profile: { select: { id: true } } },
+      });
+      if (!owner?.emailVerified || !owner.profile) return null;
+      return { profileId: owner.profile.id, userId: null, method: "legacy-shortcut" };
     }
     return null;
   }

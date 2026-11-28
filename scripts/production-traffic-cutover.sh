@@ -4,6 +4,15 @@ set -Eeuo pipefail
 
 MODE="${1:-}"
 bodycast_v4_cutover_phase="arguments"
+CHECK_PROFILE_ID=""
+if [[ "$MODE" == "check" ]]; then
+  [[ "$#" -eq 3 && "${2:-}" == "--profile-id" \
+    && "${3:-}" =~ ^[0-9]+$ && "${3:-}" =~ [1-9] ]] || {
+    echo "Usage: bash scripts/production-traffic-cutover.sh check --profile-id <positive integer>" >&2
+    exit 1
+  }
+  CHECK_PROFILE_ID="$3"
+fi
 report_bodycast_v4_cutover_failure() {
   local status=$?
   if [[ "$MODE" == "v4-post-ddl-backup" ]] && (( status != 0 )); then
@@ -36,7 +45,7 @@ bodycast_v4_cutover_phase="app-host-validation"
 [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "APP_HOST is invalid." >&2; exit 1; }
 bodycast_v4_cutover_phase="mode-validation"
 [[ "$MODE" == "maintenance" || "$MODE" == "check" || "$MODE" == "v3-postflight" || "$MODE" == "full-history-recalculate" || "$MODE" == "serve" || "$MODE" == "migration-free-serving" || "$MODE" == "activate-v4-and-serve" || "$MODE" == "v4-post-ddl-backup" ]] || {
-  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-traffic-cutover.sh maintenance|check|v3-postflight|full-history-recalculate|serve|migration-free-serving|activate-v4-and-serve|v4-post-ddl-backup" >&2
+  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-traffic-cutover.sh maintenance|check --profile-id <positive integer>|v3-postflight|full-history-recalculate|serve|migration-free-serving|activate-v4-and-serve|v4-post-ddl-backup" >&2
   exit 1
 }
 
@@ -1284,7 +1293,7 @@ fi
 if [[ "$MODE" == "check" ]]; then
   compose --profile tools build migrate
   compose --profile tools run --rm --no-deps --entrypoint node migrate \
-    /app/scripts/unified-v4-traffic-check.mjs --profile-id 1
+    /app/scripts/unified-v4-traffic-check.mjs --profile-id "$CHECK_PROFILE_ID"
   exit 0
 fi
 

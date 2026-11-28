@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
+  AUTH_MULTIUSER_MIGRATION_ORIGIN_SHA,
   SCHEMA_DEPLOY_HANDOFF_PROVENANCE, SCHEMA_DEPLOY_MIGRATION_ORIGIN_SHA,
   V4_REPUBLICATION_HANDOFF_PROVENANCE, V4_REPUBLICATION_MIGRATION_ORIGIN_SHA,
   applySchemaDeployHandoff, evaluateSchemaDeployHandoff, parseSchemaDeployMarker,
@@ -385,6 +386,14 @@ describe("schema deploy compatibility handoff", () => {
     })).toThrow(/differs from successful Training/);
     expect(() => validateAuthMarkerForTrainingMigrationHandoff(appReadyMarker, {
       liveAppSha: "f".repeat(40),
+      repositoryPath: process.cwd(),
+    })).toThrow(/not the exact live Auth app-ready handoff/);
+    const alteredAuthOrigin = appReadyMarker.toString("utf8").replace(
+      `migrationOriginSha=${AUTH_MULTIUSER_MIGRATION_ORIGIN_SHA}`,
+      `migrationOriginSha=${"f".repeat(40)}`,
+    );
+    expect(() => validateAuthMarkerForTrainingMigrationHandoff(alteredAuthOrigin, {
+      liveAppSha: previousDeploySha,
       repositoryPath: process.cwd(),
     })).toThrow(/not the exact live Auth app-ready handoff/);
     for (const invalidPreflight of [

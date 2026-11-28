@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST } from "./production-migration-manifests.mjs";
 import { PROGRAMLESS_STRENGTH_SESSIONS_CAPABILITY, readProductionAppCapabilitiesAtSha } from "./production-app-capabilities.mjs";
 
+export const AUTH_MULTIUSER_MIGRATION_ORIGIN_SHA = "18e67d53856af1f4742bbe9626abbd005b70e8bf";
 export const SCHEMA_DEPLOY_MIGRATION_ORIGIN_SHA = "62b6961dde7036100c8af7281e7bfab75bb662db";
 export const V4_REPUBLICATION_MIGRATION_ORIGIN_SHA = "8b4a195e8afb67c0a913d0175a030e01cc665732";
 export const SCHEMA_DEPLOY_HANDOFF_PROVENANCE = Object.freeze({
@@ -658,6 +659,7 @@ export function validateAuthMarkerForTrainingMigrationHandoff(markerText, { live
   const marker = parsed.marker;
   if (marker.schemaVersion !== 3 || marker.manifestId !== AUTH_MULTIUSER_MANIFEST_ID
     || marker.state !== "app-ready" || marker.deploySha !== liveAppSha
+    || marker.migrationOriginSha !== AUTH_MULTIUSER_MIGRATION_ORIGIN_SHA
     || !admittedV3Marker(marker)) {
     reject("Training migration predecessor is not the exact live Auth app-ready handoff");
   }

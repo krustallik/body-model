@@ -34,6 +34,7 @@ const { getModelStatus, initializeNewModelEpisode, recalculateModelEpisode } = a
 const { currentPhysiologyV7Versions } = await import("@/modules/model-episodes/physiology-v7-persistence");
 const { PHYSIOLOGY_V7_PROFILE_LOCK_NAMESPACE, PhysiologyV7PersistenceRepository } = await import("@/modules/model-episodes/physiology-v7-persistence.repository");
 const { deleteDailyHealthRows } = await import("../helpers/delete-daily-health");
+const { configureLegacyShortcutOwner } = await import("../helpers/legacy-shortcut-owner");
 const { processNextTrainingRefreshJob, reconcileLegacyStepperPublicationBlocksForRecovery } = await import("@/modules/training/training-refresh-worker");
 const { trainingRepository } = await import("@/modules/training/training.repository");
 const { trainingService } = await import("@/modules/training/training.service");
@@ -41,6 +42,7 @@ const { ENTRY_MODE, RESISTANCE, SESSION_STATUS } = await import("@/modules/train
 const apiKey = process.env.IOS_SHORTCUT_API_KEY ?? "integration-test-secret";
 let syncRequestIpSequence = 0;
 let initialTrainingRefreshState: Awaited<ReturnType<typeof saveTrainingRefreshState>> | null = null;
+let restoreLegacyShortcutOwner: (() => Promise<void>) | null = null;
 const testDates = ["2040-01-01", "2040-01-02", "2040-01-03", "2040-01-04", "2040-01-05", "2040-01-06", "2040-01-07", "2040-01-08", "2040-01-09", "2040-01-10", "2040-01-11", "2040-01-12", "2043-01-07"];
 
 function deferred<T = void>() {
@@ -425,6 +427,7 @@ describe("Apple Health sync with PostgreSQL", () => {
       create: { id: 1, sex: "male", dateOfBirth: new Date("1990-01-01T00:00:00.000Z"), heightCm: 180 },
       update: {},
     });
+    restoreLegacyShortcutOwner = await configureLegacyShortcutOwner(prisma);
     // This suite asserts Health publication both with and without pending
     // Training work. Preserve any rows left in a reused isolated test DB, but
     // run the suite itself from an unblocked baseline.
@@ -438,9 +441,13 @@ describe("Apple Health sync with PostgreSQL", () => {
       await cleanTestRows();
     } finally {
       try {
-        if (initialTrainingRefreshState) await restoreTrainingRefreshState(initialTrainingRefreshState);
+        if (restoreLegacyShortcutOwner) await restoreLegacyShortcutOwner();
       } finally {
-        await Promise.all([prisma.$disconnect(), applicationPrisma.$disconnect()]);
+        try {
+          if (initialTrainingRefreshState) await restoreTrainingRefreshState(initialTrainingRefreshState);
+        } finally {
+          await Promise.all([prisma.$disconnect(), applicationPrisma.$disconnect()]);
+        }
       }
     }
   });
@@ -2378,6 +2385,7 @@ describe("Apple Health sync with PostgreSQL", () => {
       if (manualWorkoutId !== null) await prisma.workout.deleteMany({ where: { id: manualWorkoutId } });
       if (profileId !== null) await prisma.workout.deleteMany({ where: { profileId } });
       if (dailyHealthDataId !== null) await prisma.dailyHealthData.deleteMany({ where: { id: dailyHealthDataId } });
+      if (profileId !== null) await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
       if (profileId !== null) await prisma.profile.deleteMany({ where: { id: profileId, userId } });
       await prisma.user.deleteMany({ where: { id: userId } });
     }

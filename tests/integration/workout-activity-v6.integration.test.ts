@@ -14,6 +14,7 @@ import {
 import { workoutSourceIdentity } from "@/modules/health/workout-source-identity";
 import { resolveExplicitWorkoutActivityKcal } from "@/model/activity/workout-energy";
 import { deleteDailyHealthRows } from "../helpers/delete-daily-health";
+import { configureLegacyShortcutOwner } from "../helpers/legacy-shortcut-owner";
 
 const prisma = new PrismaClient();
 const apiKey = process.env.IOS_SHORTCUT_API_KEY ?? "integration-test-secret";
@@ -24,6 +25,7 @@ const crossMidnightEndDate = "2042-06-18";
 const timezone = "Europe/Bratislava";
 const clientIp = `198.51.100.${1 + (crypto.getRandomValues(new Uint8Array(1))[0]! % 254)}`;
 const originalLegacyShortcutSetting = process.env.LEGACY_IOS_SHORTCUT_ENABLED;
+let restoreLegacyShortcutOwner: (() => Promise<void>) | null = null;
 
 function syncRequest(body: unknown): Request {
   return new Request("http://localhost/api/v1/health/sync", {
@@ -58,6 +60,7 @@ async function cleanCrossMidnightStepper(): Promise<void> {
 describe("v6 workout activity PostgreSQL integration", () => {
   beforeAll(async () => {
     process.env.LEGACY_IOS_SHORTCUT_ENABLED = "true";
+    restoreLegacyShortcutOwner = await configureLegacyShortcutOwner(prisma);
     await clean();
   });
   afterAll(async () => {
@@ -66,9 +69,13 @@ describe("v6 workout activity PostgreSQL integration", () => {
       await cleanStepperV7();
       await cleanCrossMidnightStepper();
     } finally {
-      if (originalLegacyShortcutSetting === undefined) delete process.env.LEGACY_IOS_SHORTCUT_ENABLED;
-      else process.env.LEGACY_IOS_SHORTCUT_ENABLED = originalLegacyShortcutSetting;
-      await prisma.$disconnect();
+      try {
+        if (restoreLegacyShortcutOwner) await restoreLegacyShortcutOwner();
+      } finally {
+        if (originalLegacyShortcutSetting === undefined) delete process.env.LEGACY_IOS_SHORTCUT_ENABLED;
+        else process.env.LEGACY_IOS_SHORTCUT_ENABLED = originalLegacyShortcutSetting;
+        await prisma.$disconnect();
+      }
     }
   });
 

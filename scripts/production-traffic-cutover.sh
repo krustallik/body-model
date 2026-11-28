@@ -655,10 +655,8 @@ remove_staged_route_files() {
 serve_training_release() {
   local expected_release_sha="$1" migration_free_serving="${2:-false}" marker_digest="" app_image_id latest_image_id maintenance_marker staged_route
   local fence_output_fd fence_input_fd fence_pid fence_deadline fence_remaining fence_line fence_ready=false
-  local fence_status fence_route_budget_ms app_release_sha app_health expected_raw_source_fingerprint expected_health_sync_audit_retention_baseline expected_health_sync_audit_prune_events expected_prisma_database_identity serving_db_identity stepper_diagnostic_workout_id target_strength_session_id require_absent_marker=false route_marker_sha migration_free_marker_mode=none blue_green_publish_status
+  local fence_status fence_route_budget_ms app_release_sha app_health expected_prisma_database_identity serving_db_identity require_absent_marker=false route_marker_sha migration_free_marker_mode=none blue_green_publish_status
   local blue_green_serving="${BODYCAST_BLUE_GREEN_SERVING:-0}" previous_route_stage expected_previous_identity previous_app_identity
-  stepper_diagnostic_workout_id=""
-  target_strength_session_id=""
   local recovered_v4_release=false recovery_marker_path recovery_marker_digest
   previous_route_stage=""
 
@@ -667,15 +665,12 @@ serve_training_release() {
   }
   route_marker_sha="$expected_release_sha"
   bodycast_assert_current_main_sha "$expected_release_sha"
-  git cat-file -e "$expected_release_sha:prisma/migrations/20261016120000_training_mutation_ledger_queue/migration.sql" 2>/dev/null || {
-    echo "The exact requested SHA does not contain the Training queue migration." >&2; return 1;
-  }
   if [[ "$migration_free_serving" != "true" && "${BODYCAST_RECOVERED_V4_SERVE:-0}" != "1" ]]; then
     require_ready_release_marker || return 1
   fi
   if [[ "$migration_free_serving" == "true" ]]; then
-    [[ "$blue_green_serving" == "0" || "$blue_green_serving" == "1" ]] || {
-      echo "Blue-green serving mode must be 0 or 1." >&2; return 1;
+    [[ "$blue_green_serving" == "1" ]] || {
+      echo "Migration-free serving requires the Blue-Green candidate path." >&2; return 1;
     }
     [[ "${BODYCAST_MIGRATION_FREE_SERVE:-0}" == "1" ]] || {
       echo "Migration-free serving requires the owner-authorized release runner context." >&2; return 1;
@@ -730,18 +725,6 @@ serve_training_release() {
         "$BODYCAST_MARKER_FILE_PATH" "$expected_release_sha" "$ROOT_DIR"
       marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
       [[ "$marker_digest" =~ ^[a-f0-9]{64}$ ]] || { echo "Schema handoff marker digest is invalid." >&2; return 1; }
-    fi
-    if [[ "$blue_green_serving" != "1" ]]; then
-      expected_raw_source_fingerprint="${BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT:-}"
-      [[ "$expected_raw_source_fingerprint" =~ ^[a-f0-9]{64}$ ]] || {
-        echo "Legacy migration-free serving requires the exact pre-deploy raw-source fingerprint." >&2; return 1;
-      }
-      expected_health_sync_audit_retention_baseline="${BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE:-}"
-      expected_health_sync_audit_prune_events="${BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS:-}"
-      [[ "$expected_health_sync_audit_retention_baseline" == \{*\} \
-        && "$expected_health_sync_audit_prune_events" == \[*\] ]] || {
-        echo "Legacy migration-free serving requires the captured HealthSyncAudit retention baseline and candidate cleanup evidence." >&2; return 1;
-      }
     fi
     bodycast_assert_production_db_identity_unchanged "${BODYCAST_EXPECTED_DB_IDENTITY:-}"
     expected_prisma_database_identity="$(bodycast_production_db_endpoint_from_identity "${BODYCAST_EXPECTED_DB_IDENTITY:-}")" || return 1
@@ -836,15 +819,6 @@ serve_training_release() {
     BODYCAST_EXPECTED_PRODUCTION_DB_IDENTITY="${BODYCAST_EXPECTED_DB_IDENTITY:-}" \
       bash "$ROOT_DIR/scripts/deploy-preflight-schema.sh"
     bodycast_assert_prisma_database_identity_matches "${BODYCAST_EXPECTED_DB_IDENTITY:-}"
-    if [[ "$blue_green_serving" != "1" ]]; then
-      if ! timeout 20m docker compose -f "$COMPOSE_FILE" --profile tools run --rm --no-deps \
-        -e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity" --entrypoint node migrate \
-        /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --wait-training-refresh-current; then
-        echo "Training or Unified V4 currentness is stale; traffic remains in maintenance. Run the separately authorized data operation before serving." >&2
-        return 1
-      fi
-      bodycast_assert_production_db_identity_unchanged "${BODYCAST_EXPECTED_DB_IDENTITY:-}" || return 1
-    fi
   fi
   if [[ "$recovered_v4_release" == "true" ]]; then
     bodycast_assert_completed_v4_recovery_for_release "$expected_release_sha"
@@ -914,13 +888,6 @@ serve_training_release() {
       timeout 425s docker compose -f "$COMPOSE_FILE" --profile tools run --rm --no-deps --interactive --no-TTY \
         -e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity" --entrypoint node migrate \
         /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --hold-currentness-fence
-    elif [[ "$migration_free_serving" == "true" ]]; then
-      timeout 425s docker compose -f "$COMPOSE_FILE" --profile tools run --rm --no-deps --interactive --no-TTY \
-        -e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity" \
-        -e BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE="$expected_health_sync_audit_retention_baseline" \
-        -e BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS="$expected_health_sync_audit_prune_events" --entrypoint node migrate \
-        /app/scripts/unified-v4-traffic-check.mjs \
-        --profile-id 1 --hold-currentness-fence --expected-raw-input-fingerprint "$expected_raw_source_fingerprint"
     else
       timeout 425s docker compose -f "$COMPOSE_FILE" --profile tools run --rm --no-deps --interactive --no-TTY \
         --entrypoint node migrate /app/scripts/unified-v4-traffic-check.mjs \
@@ -934,30 +901,6 @@ serve_training_release() {
   while (( SECONDS < fence_deadline )); do
     fence_remaining=$((fence_deadline - SECONDS))
     if IFS= read -r -t "$fence_remaining" -u "$fence_output_fd" fence_line; then
-      if [[ "$fence_line" == BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID\ * ]]; then
-        stepper_diagnostic_workout_id="${fence_line#BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID }"
-        [[ "$stepper_diagnostic_workout_id" =~ ^[1-9][0-9]*$ ]] || {
-          (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
-          exec {fence_input_fd}>&-
-          if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
-          exec {fence_output_fd}<&-
-          echo "Held currentness fence returned an invalid Stepper diagnostic target." >&2
-          return 1
-        }
-        continue
-      fi
-      if [[ "$fence_line" == BODYCAST_TARGET_STRENGTH_SESSION_ID\ * ]]; then
-        target_strength_session_id="${fence_line#BODYCAST_TARGET_STRENGTH_SESSION_ID }"
-        [[ "$target_strength_session_id" =~ ^[1-9][0-9]*$ ]] || {
-          (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
-          exec {fence_input_fd}>&-
-          if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
-          exec {fence_output_fd}<&-
-          echo "Held currentness fence returned an invalid Strength session target." >&2
-          return 1
-        }
-        continue
-      fi
       if [[ "$fence_line" == BODYCAST_UNIFIED_V4_FENCE_READY\ * ]]; then
         fence_route_budget_ms="${fence_line#BODYCAST_UNIFIED_V4_FENCE_READY }"
         [[ "$fence_route_budget_ms" =~ ^[0-9]+$ && "$fence_route_budget_ms" -ge 120000 ]] || {
@@ -986,27 +929,6 @@ serve_training_release() {
     echo "Training serve blocked: Unified V4 did not establish a currentness fence." >&2
     return 1
   fi
-  if [[ "$migration_free_serving" == "true" && "$blue_green_serving" != "1" \
-    && ! "$stepper_diagnostic_workout_id" =~ ^[1-9][0-9]*$ ]]; then
-    (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
-    exec {fence_input_fd}>&-
-    if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
-    exec {fence_output_fd}<&-
-    remove_staged_route_files "$staged_route" "$previous_route_stage"
-    echo "Migration-free serving is blocked because the held fence did not select a Stepper diagnostic target." >&2
-    return 1
-  fi
-  if [[ "$migration_free_serving" == "true" && "$blue_green_serving" != "1" \
-    && ! "$target_strength_session_id" =~ ^[1-9][0-9]*$ ]]; then
-    (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
-    exec {fence_input_fd}>&-
-    if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
-    exec {fence_output_fd}<&-
-    remove_staged_route_files "$staged_route" "$previous_route_stage"
-    echo "Migration-free serving is blocked because the held fence did not select the accepted Strength session." >&2
-    return 1
-  fi
-
   SERVING_COMMIT_OCCURRED=false
   if ! bodycast_assert_current_main_sha "$expected_release_sha"; then
     (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
@@ -1032,36 +954,6 @@ serve_training_release() {
       echo "Completed V4 recovery evidence changed during the currentness fence." >&2
       return 1
     }
-  fi
-  if [[ "$migration_free_serving" == "true" ]]; then
-    bodycast_assert_production_db_identity_unchanged "${BODYCAST_EXPECTED_DB_IDENTITY:-}" || {
-      (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
-      exec {fence_input_fd}>&-
-      if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
-      exec {fence_output_fd}<&-
-      remove_staged_route_files "$staged_route" "$previous_route_stage"
-      return 1
-    }
-    if [[ "$blue_green_serving" == "1" ]]; then
-      bodycast_assert_prisma_database_identity_matches "${BODYCAST_EXPECTED_DB_IDENTITY:-}" || {
-        (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
-        exec {fence_input_fd}>&-
-        if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
-        exec {fence_output_fd}<&-
-        remove_staged_route_files "$staged_route" "$previous_route_stage"
-        echo "Prisma database identity changed before the blue-green route publication." >&2
-        return 1
-      }
-    fi
-    bodycast_assert_migration_free_attestation_receipt "$expected_release_sha" \
-      "${BODYCAST_RELEASE_WORKFLOW_RUN_ID:-}" "${BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT:-}" || {
-        (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
-        exec {fence_input_fd}>&-
-        if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
-        exec {fence_output_fd}<&-
-        remove_staged_route_files "$staged_route" "$previous_route_stage"
-        return 1
-      }
   fi
   if [[ "$blue_green_serving" == "1" ]]; then
     blue_green_publish_status=0
@@ -1089,9 +981,7 @@ serve_training_release() {
       exec {fence_output_fd}<&-
       return 1
     fi
-  elif ! BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID="$stepper_diagnostic_workout_id" \
-      BODYCAST_TARGET_STRENGTH_SESSION_ID="$target_strength_session_id" \
-      publish_candidate_route "$expected_release_sha" "$marker_digest" "app-ready" "$staged_route" true "$fence_pid" true "$require_absent_marker"; then
+  elif ! publish_candidate_route "$expected_release_sha" "$marker_digest" "app-ready" "$staged_route" true "$fence_pid" true "$require_absent_marker"; then
     (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
     exec {fence_input_fd}>&-
     if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi
@@ -1164,45 +1054,25 @@ serve_training_release() {
   fi
   if ! bodycast_verify_exact_serving_route "$expected_serving_upstream"; then
     if [[ "$migration_free_serving" == "true" ]]; then
-      if [[ "$blue_green_serving" == "1" ]]; then
-        echo "Migration-free candidate route verification failed after the currentness fence; restoring the prior app route." >&2
-        if restore_blue_green_prior_route "$previous_route_stage"; then
-          remove_staged_route_files "$previous_route_stage"
-          return 1
-        fi
-        echo "Blue-green route state is UNKNOWN; both app slots remain running." >&2
-        return 75
-      else
-        echo "Migration-free route verification failed after the currentness fence; restoring and confirming maintenance before returning failure." >&2
-        if restore_training_maintenance_after_fence_failure; then
-          echo "Maintenance is confirmed after the post-fence route verification failure; the candidate remains available for diagnosis." >&2
-        else
-          echo "Maintenance is UNKNOWN after the post-fence route verification failure; the candidate and route backup remain in place for recovery." >&2
-        fi
+      echo "Migration-free candidate route verification failed; restoring the prior app route." >&2
+      if restore_blue_green_prior_route "$previous_route_stage"; then
+        remove_staged_route_files "$previous_route_stage"
+        return 1
       fi
+      echo "Blue-green route state is UNKNOWN; both app slots remain running." >&2
+      return 75
     else
       echo "Training serving was committed by the PostgreSQL fence, but final route verification failed; the serving route and recovery evidence are retained for operator inspection." >&2
     fi
     return 1
   fi
   if [[ "$migration_free_serving" == "true" && "$migration_free_marker_mode" == "none" ]]; then
-    if [[ "$blue_green_serving" == "1" ]]; then
-      if ! remove_staged_route_files "$previous_route_stage"; then
-        echo "Candidate is serving, but the prior Blue-Green route stage could not be removed; automatic slot rotation remains blocked." >&2
-        return 1
-      fi
-      finish_blue_green_route_transition
-      echo "Exact migration-free SHA is serving after DB identity, candidate health, and blue-green route verification."
-      return 0
+    if ! remove_staged_route_files "$previous_route_stage"; then
+      echo "Candidate is serving, but the prior Blue-Green route stage could not be removed; automatic slot rotation remains blocked." >&2
+      return 1
     fi
-    if [[ -n "${BODYCAST_TRAINING_MAINTENANCE_BACKUP:-}" ]]; then
-      if ! rm -f -- "$BODYCAST_TRAINING_MAINTENANCE_BACKUP"; then
-        echo "POST-COMMIT CLEANUP WARNING: migration-free serving is committed; the prior maintenance route backup remains at $BODYCAST_TRAINING_MAINTENANCE_BACKUP." >&2
-      else
-        BODYCAST_TRAINING_MAINTENANCE_BACKUP=""
-      fi
-    fi
-    echo "Exact migration-free SHA is serving under unchanged DB/raw-input identity and the held Training/Unified currentness fence."
+    finish_blue_green_route_transition
+    echo "Exact migration-free SHA is serving after DB identity, candidate health, and blue-green route verification."
     return 0
   fi
   if [[ "$recovered_v4_release" == "true" ]]; then
@@ -1256,12 +1126,8 @@ serve_training_release() {
     BODYCAST_TRAINING_MAINTENANCE_BACKUP=""
   fi
   cleanup_pre_ddl_recovery_pin_after_serving_commit "$expected_release_sha"
-  if [[ "$migration_free_serving" == "true" && "$blue_green_serving" == "1" ]]; then
+  if [[ "$migration_free_serving" == "true" ]]; then
     echo "Exact migration-free SHA is serving after DB identity, candidate health, and blue-green route verification."
-  elif [[ "$migration_free_marker_mode" == "auth" ]]; then
-    echo "Exact Auth app-ready SHA is serving after unchanged DB/raw-input identity and the held Training/Unified currentness fence."
-  elif [[ "$migration_free_serving" == "true" ]]; then
-    echo "Exact migration-free SHA is serving under unchanged DB/raw-input identity and the held Training/Unified currentness fence."
   else
     echo "Training exact-SHA route is serving after V3 marker, immutable image, and fenced Unified V4 currentness checks."
   fi
@@ -1724,9 +1590,6 @@ if [[ "$MODE" == "migration-free-serving" ]]; then
   requested_release_sha="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}"
   [[ "$requested_release_sha" =~ ^[a-f0-9]{40}$ ]] || {
     echo "Migration-free serving requires an exact requested release SHA." >&2; exit 1;
-  }
-  git cat-file -e "$requested_release_sha:prisma/migrations/20261016120000_training_mutation_ledger_queue/migration.sql" 2>/dev/null || {
-    echo "Migration-free serving is restricted to the exact Training mutation-ledger release lineage." >&2; exit 1;
   }
   serve_training_release "$requested_release_sha" true
   exit 0

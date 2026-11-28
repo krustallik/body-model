@@ -328,9 +328,10 @@ describe("active production release entrypoints", () => {
     expect(appOnlyCutover).not.toContain("--hold-currentness-fence");
     expect(appOnlyCutover).not.toContain("--capture-raw-input-fingerprint");
     expect(cutover).toContain("restore_blue_green_prior_route");
-    expect(cutover).toContain("--hold-currentness-fence --expected-raw-input-fingerprint");
-    expect(cutover).toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE");
-    expect(cutover).toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS");
+    expect(cutover).not.toContain("--expected-raw-input-fingerprint");
+    expect(cutover).not.toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE");
+    expect(cutover).not.toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS");
+    expect(currentnessCheck).toContain("expectedRawInputFingerprint");
     expect(currentnessCheck).toContain('requestedGeneration !== trainingRefresh.completedGeneration');
     expect(currentnessCheck).toContain("expectedRawInputFingerprint");
     expect(currentnessCheck).toContain("expectedHealthSyncAuditRetentionBaseline");

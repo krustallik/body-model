@@ -25,9 +25,10 @@ Two other owner-confirmed serving dispatches remain available:
   require Profile 1 raw-input fingerprints or Training/
   Unified currentness and does not run replay or recalculation. Auth/Training
   handoff modes also probe that anonymous Training history access remains
-  unauthorized. The legacy non-Blue-Green serving path retains its raw-input
-  and currentness checks. Any required data recovery is a separately authorized
-  operation.
+  unauthorized. Migration-free serving requires a healthy Blue-Green candidate
+  and the verified prior serving slot; it fails before route mutation if those
+  conditions are absent. The prior app remains available as the rollback target.
+  Any required data recovery is a separately authorized operation.
 - `serve_schema_ready_release=true` with `non_serving_deploy=false` and
   confirmation `serve-schema-ready` serves the exact current-main app already
   staged behind maintenance with its app-ready schema marker. The migration is

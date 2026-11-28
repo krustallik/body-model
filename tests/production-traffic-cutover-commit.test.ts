@@ -4,20 +4,16 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { bashAvailable, maintenanceRoute, createFixture, runFixture, runFixtureAsync, stagedCandidatePath, assertStageOutsideLiveRoutes, assertNoWatcherServingBeforeAtomicPublish, CANDIDATE_CONTAINER_ID, PREVIOUS_CONTAINER_ID, PREVIOUS_IMAGE_ID, PREVIOUS_SHA, PRODUCTION_DB_ENDPOINT_IDENTITY, PRODUCTION_DB_IDENTITY, servingRoute } from "./helpers/production-release-cutover-fixture";
 
-const AUDIT_RETENTION_BASELINE = JSON.stringify({ schemaVersion: 1, capturedAt: "2026-10-22T20:00:00.000Z",
-  rowCount: 0, maxId: 0, rowXor: "0".repeat(64) });
-const AUDIT_PRUNE_EVENTS = JSON.stringify([{ schemaVersion: 1, referenceAt: "2026-10-22T20:01:00.000Z",
-  cutoffAt: "2026-09-22T20:01:00.000Z", deletedRowCount: 0, deletedRowXor: "0".repeat(64),
-  newestDeletedReceivedAt: null }]);
-
-function prepareTrainingServeFixture() {
+function prepareTrainingServeFixture(options: { includeTrainingMigration?: boolean } = {}) {
   const fixture = createFixture();
   execFileSync(fixture.realGit, ["-C", fixture.repo, "config", "core.autocrlf", "false"]);
   const migrationPath = "prisma/migrations/20261016120000_training_mutation_ledger_queue/migration.sql";
   const absoluteMigrationPath = path.join(fixture.repo, migrationPath);
-  mkdirSync(path.dirname(absoluteMigrationPath), { recursive: true });
   execFileSync(fixture.realGit, ["-C", fixture.repo, "checkout", "-B", "main", fixture.candidateSha], { stdio: "ignore" });
-  writeFileSync(absoluteMigrationPath, "-- Training release identity fixture\n");
+  if (options.includeTrainingMigration !== false) {
+    mkdirSync(path.dirname(absoluteMigrationPath), { recursive: true });
+    writeFileSync(absoluteMigrationPath, "-- Training release identity fixture\n");
+  }
   for (let index = 1; index < 74; index += 1) {
     const name = `20250000000000_fixture_${String(index).padStart(3, "0")}`;
     const fixtureMigration = path.join(fixture.repo, "prisma", "migrations", name, "migration.sql");
@@ -69,8 +65,8 @@ function prepareTrainingServeFixture() {
   return { fixture, trainingReleaseSha, advancedMainSha, markerPath };
 }
 
-function prepareBlueGreenServingFixture() {
-  const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
+function prepareBlueGreenServingFixture(options: { includeTrainingMigration?: boolean } = {}) {
+  const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture(options);
   const previousAppSha = fixture.candidateSha;
   rmSync(markerPath, { force: true });
   writeFileSync(path.join(fixture.routes, "bodycast.caddy"), servingRoute());
@@ -89,6 +85,27 @@ function prepareBlueGreenServingFixture() {
   fixture.candidateSha = trainingReleaseSha;
   fixture.env.CANDIDATE_CONTAINER_ID = CANDIDATE_CONTAINER_ID;
   return fixture;
+}
+
+function writeV3AppReadyMarker(fixture: ReturnType<typeof createFixture>, manifestId: string): string {
+  const markerPath = path.join(fixture.repo, ".git", "bodycast-production-release-marker", "marker");
+  mkdirSync(path.dirname(markerPath), { recursive: true });
+  writeFileSync(markerPath, [
+    "schemaVersion=3",
+    `manifestId=${manifestId}`,
+    `migrationOriginSha=${fixture.candidateSha}`,
+    `deploySha=${fixture.candidateSha}`,
+    "state=app-ready",
+    "workflowRunId=40123456792",
+    "workflowRunAttempt=1",
+    `authorizationId=${manifestId}-authorization`,
+    `lineageDigest=${"d".repeat(64)}`,
+    "spawnState=started",
+    `sourceMarkerDigest=${"e".repeat(64)}`,
+    `compatibilityDigest=${"f".repeat(64)}`,
+    "",
+  ].join("\n"));
+  return markerPath;
 }
 
 function prepareBlueGreenAuthServingFixture() {
@@ -235,6 +252,37 @@ describe("serving-route commit boundary", () => {
     expect(dockerLog).not.toContain("--hold-currentness-fence");
   }, 30_000);
 
+  it.skipIf(!bashAvailable)("serves an app-only candidate without a historical Training migration file", () => {
+    const fixture = prepareBlueGreenServingFixture({ includeTrainingMigration: false });
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture));
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
+      .toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8"))
+      .not.toContain("--wait-training-refresh-current");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("rejects migration-free serving without a Blue-Green candidate", () => {
+    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const routeBefore = readFileSync(routePath, "utf8");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
+      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
+      DEPLOY_SHA: trainingReleaseSha,
+      CANDIDATE_SHA: trainingReleaseSha,
+      BODYCAST_MIGRATION_FREE_SERVE: "1",
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Migration-free serving requires the Blue-Green candidate path.");
+    expect(readFileSync(routePath, "utf8")).toBe(routeBefore);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
+  }, 30_000);
+
   it.skipIf(!bashAvailable)("switches to a healthy candidate while retaining the old app as a rollback target", () => {
     const fixture = prepareBlueGreenServingFixture();
     const routePath = path.join(fixture.routes, "bodycast.caddy");
@@ -293,6 +341,39 @@ describe("serving-route commit boundary", () => {
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
     expect(events).toContain("public-probe:200:https://bodycast.example.test/api/v1/days?limit=1");
     expect(events.match(/caddy-reload:serving/g)).toHaveLength(2);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("serves a compatible Training handoff on the Blue-Green app-only path", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const markerPath = writeV3AppReadyMarker(fixture, "training-session-context-v1");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, { BODYCAST_MIGRATION_FREE_MARKER_MODE: "training" }));
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
+      .toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(existsSync(markerPath)).toBe(false);
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
+    expect(events).not.toContain("unified-v4-fence-start");
+    expect(events).not.toContain("training-refresh-current");
+    expect(events).toContain("public-probe:200:https://bodycast.example.test/login");
+    expect(events).toContain("public-probe:401:https://bodycast.example.test/api/v1/days?limit=1");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("keeps the prior route when an Auth handoff marker has the wrong manifest", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const routeBefore = readFileSync(routePath, "utf8");
+    writeV3AppReadyMarker(fixture, "training-session-context-v1");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, { BODYCAST_MIGRATION_FREE_MARKER_MODE: "auth" }));
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Auth migration-free serving requires the Auth V3 handoff marker.");
+    expect(readFileSync(routePath, "utf8")).toBe(routeBefore);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("caddy reload");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("recovers the saved prior route when an Auth rollback route replacement fails", () => {
@@ -865,341 +946,6 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toContain("reverse_proxy bodycast-app-prod:3000");
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("unified-v4-fence-ready");
     expect(existsSync(markerPath)).toBe(false);
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("serves a migration-free Training candidate only after schema, raw identity, and held currentness gates", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    rmSync(markerPath, { force: true });
-    const expectedDatabaseIdentity = PRODUCTION_DB_IDENTITY;
-    const expectedRawFingerprint = "e".repeat(64);
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_EXPECTED_DB_IDENTITY: expectedDatabaseIdentity,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: expectedRawFingerprint,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-    });
-    expect(result.status).toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
-    expect(events).toContain("unified-v4-raw-fingerprint-assertion");
-    expect(events).toContain("unified-v4-fence-committed");
-    expect(events).toContain("schema-preflight-no-deps");
-    const refreshWait = events.indexOf("training-refresh-current");
-    const fenceReady = events.indexOf("unified-v4-fence-ready");
-    const schemaPreflight = events.lastIndexOf("schema-preflight-no-deps");
-    const prismaIdentityChecks = events.flatMap((event, index) => event === "prisma-db-identity" ? [index] : []);
-    const routeCommit = events.indexOf("live-route-mutation:serving");
-    const fenceCommit = events.indexOf("unified-v4-fence-committed");
-    expect(schemaPreflight).toBeGreaterThanOrEqual(0);
-    expect(prismaIdentityChecks.length).toBeGreaterThanOrEqual(2);
-    expect(prismaIdentityChecks.at(-1)).toBeGreaterThan(schemaPreflight);
-    expect(prismaIdentityChecks.at(-1)).toBeLessThan(refreshWait);
-    expect(refreshWait).toBeGreaterThan(schemaPreflight);
-    expect(events).not.toContain("training-refresh-generations-current");
-    expect(refreshWait).toBeLessThan(fenceReady);
-    expect(fenceReady).toBeGreaterThan(schemaPreflight);
-    expect(fenceReady).toBeLessThan(routeCommit);
-    expect(routeCommit).toBeLessThan(fenceCommit);
-    expect(events).toContain("public-probe:200:https://bodycast.example.test/api/readiness");
-    expect(existsSync(markerPath)).toBe(false);
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("prisma migrate deploy");
-    const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
-    expect(dockerLog).toContain("--assert-prisma-database-identity");
-    expect(dockerLog).toContain('-e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY=bodycast|16384|7419276301947620311|bodycast|17.5|172.20.0.2|5432');
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("keeps migration-free serving blocked on stale Training/Unified state without replay or route change", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    rmSync(markerPath, { force: true });
-    const beforeRoute = readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8");
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      FAIL_TRAINING_REFRESH_CURRENT_WAIT: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Training or Unified V4 currentness is stale; traffic remains in maintenance.");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(beforeRoute);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("training-refresh-current-timeout");
-    expect(events).not.toContain("unified-v4-fence-start");
-    expect(events).not.toContain("live-route-mutation:serving");
-    const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
-    expect(dockerLog).toContain("--wait-training-refresh-current");
-    expect(dockerLog).not.toContain("--owner-authorized-active-energy-convergence");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("serves the exact app-ready Auth release on 77/77 schema through the same raw-integrity and held-currentness gates", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    for (const migration of ["20261025000000_auth_test_001", "20261025000001_auth_test_002", "20261025000002_auth_test_003"]) {
-      const migrationFile = path.join(fixture.repo, "prisma", "migrations", migration, "migration.sql");
-      mkdirSync(path.dirname(migrationFile), { recursive: true });
-      writeFileSync(migrationFile, `-- ${migration}\n`);
-    }
-    writeFileSync(markerPath, [
-      "schemaVersion=3",
-      "manifestId=auth-multiuser-v1",
-      "migrationOriginSha=18e67d53856af1f4742bbe9626abbd005b70e8bf",
-      `deploySha=${trainingReleaseSha}`,
-      "state=app-ready",
-      "workflowRunId=40123456790",
-      "workflowRunAttempt=1",
-      "authorizationId=auth-migration-authorization-01",
-      `lineageDigest=${"b".repeat(64)}`,
-      "spawnState=started",
-      `sourceMarkerDigest=${"c".repeat(64)}`,
-      `compatibilityDigest=${"d".repeat(64)}`,
-      "",
-    ].join("\n"));
-
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_MIGRATION_FREE_MARKER_MODE: "auth",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      PRODUCTION_MIGRATION_LEDGER_STATE: "77|0",
-    });
-
-    expect(result.status).toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
-    expect(existsSync(markerPath)).toBe(true);
-    const retainedMarker = readFileSync(markerPath, "utf8");
-    expect(retainedMarker).toContain(`deploySha=${trainingReleaseSha}`);
-    expect(retainedMarker).toContain("state=app-ready");
-    expect(result.stdout).toContain("Auth schema handoff retained at app-ready");
-    expect(result.stdout).toContain("Exact Auth app-ready SHA is serving");
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
-    expect(events).toContain("unified-v4-raw-fingerprint-assertion");
-    expect(events).toContain("training-refresh-current");
-    expect(events).toContain("unified-v4-fence-committed");
-    expect(events).toContain("public-probe:200:https://bodycast.example.test/login");
-    expect(events).toContain("public-probe:401:https://bodycast.example.test/api/v1/days?limit=1");
-    expect(result.stdout).toContain("BODYCAST_AUTH_HISTORY_ANONYMOUS=unauthorized");
-    expect(events.indexOf("training-refresh-current")).toBeLessThan(events.indexOf("live-route-mutation:serving"));
-    expect(events.indexOf("live-route-mutation:serving")).toBeLessThan(events.indexOf("unified-v4-fence-committed"));
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toMatch(/prisma\s+migrate\s+deploy|prisma\s+migrate\s+reset/);
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("keeps Auth migration-free traffic in maintenance if anonymous history access is exposed", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    for (const migration of ["20261025000000_auth_test_001", "20261025000001_auth_test_002", "20261025000002_auth_test_003"]) {
-      const migrationFile = path.join(fixture.repo, "prisma", "migrations", migration, "migration.sql");
-      mkdirSync(path.dirname(migrationFile), { recursive: true });
-      writeFileSync(migrationFile, `-- ${migration}\n`);
-    }
-    writeFileSync(markerPath, [
-      "schemaVersion=3",
-      "manifestId=auth-multiuser-v1",
-      "migrationOriginSha=18e67d53856af1f4742bbe9626abbd005b70e8bf",
-      `deploySha=${trainingReleaseSha}`,
-      "state=app-ready",
-      "workflowRunId=40123456790",
-      "workflowRunAttempt=1",
-      "authorizationId=auth-migration-authorization-01",
-      `lineageDigest=${"b".repeat(64)}`,
-      "spawnState=started",
-      `sourceMarkerDigest=${"c".repeat(64)}`,
-      `compatibilityDigest=${"d".repeat(64)}`,
-      "",
-    ].join("\n"));
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_MIGRATION_FREE_MARKER_MODE: "auth",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      PRODUCTION_MIGRATION_LEDGER_STATE: "77|0",
-      AUTH_PRIVATE_API_UNEXPECTED_200: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    expect(result.stderr).toContain("Auth candidate did not keep anonymous Training history access protected.");
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("unified-v4-fence-aborted");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("keeps Auth serving in maintenance when the app-ready marker belongs to another schema manifest", () => {
-    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_MIGRATION_FREE_MARKER_MODE: "auth",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(result.stderr).toContain("Auth migration-free serving requires the Auth V3 handoff marker.");
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("live-route-mutation:serving");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("serves a compatible exact-SHA Training session-context handoff through migration-free currentness checks", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    writeFileSync(markerPath, [
-      "schemaVersion=3",
-      "manifestId=training-session-context-v1",
-      `migrationOriginSha=${trainingReleaseSha}`,
-      `deploySha=${trainingReleaseSha}`,
-      "state=app-ready",
-      "workflowRunId=40123456792",
-      "workflowRunAttempt=1",
-      "authorizationId=training-context-authorization",
-      `lineageDigest=${"d".repeat(64)}`,
-      "spawnState=started",
-      `sourceMarkerDigest=${"e".repeat(64)}`,
-      `compatibilityDigest=${"f".repeat(64)}`,
-      "",
-    ].join("\n"));
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_MIGRATION_FREE_MARKER_MODE: "training",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      PRODUCTION_MIGRATION_LEDGER_STATE: "79|0",
-    });
-
-    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
-    expect(existsSync(markerPath)).toBe(false);
-    expect(readdirSync(path.dirname(fixture.routes)).filter((name) => name.startsWith(".bodycast-route-stage."))).toHaveLength(0);
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("unified-v4-fence-ready");
-    expect(events).toContain("public-probe:200:https://bodycast.example.test/login");
-    expect(events).toContain("public-probe:401:https://bodycast.example.test/api/v1/days?limit=1");
-    expect(events).toContain("live-route-mutation:serving");
-    expect(result.stdout).toContain("BODYCAST_AUTH_HISTORY_ANONYMOUS=unauthorized");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("prisma migrate deploy");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("keeps migration-free serving closed for an unsupported Training marker", () => {
-    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_MIGRATION_FREE_MARKER_MODE: "training",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      PRODUCTION_MIGRATION_LEDGER_STATE: "79|0",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(result.stderr).toContain("Training migration-free serving requires a Training V3 handoff marker.");
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("live-route-mutation:serving");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("keeps migration-free serving in maintenance when the currentness fence rejects", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    rmSync(markerPath, { force: true });
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      FAIL_TRAINING_V4_CHECK: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("unified-v4-fence-rejected");
-    expect(events).not.toContain("live-route-mutation:serving");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("restores and confirms migration-free maintenance when exact serving-route verification fails after fence commit", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    rmSync(markerPath, { force: true });
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      CORRUPT_ROUTE_AFTER_SERVING_RELOAD: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    expect(existsSync(markerPath)).toBe(false);
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("unified-v4-fence-committed");
-    expect(events).toContain("route-corrupted-after-serving-reload");
-    expect(events).toContain("caddy-active-config:maintenance");
-    expect(events).toContain("public-probe:503:https://bodycast.example.test/");
-    expect(result.stderr).toContain("Maintenance is confirmed after the post-fence route verification failure");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("stop --time 0 bodycast-app-prod");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable).each([
-    ["readiness", { FAIL_CANDIDATE_READINESS_PROBE: "1" }],
-  ])("restores migration-free maintenance when the public readiness probe fails under the held fence", (_name, failureEnv) => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    rmSync(markerPath, { force: true });
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      BODYCAST_MIGRATION_FREE_SERVE: "1",
-      BODYCAST_EXPECTED_DB_IDENTITY: PRODUCTION_DB_IDENTITY,
-      BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT: "e".repeat(64),
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE: AUDIT_RETENTION_BASELINE,
-      BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS: AUDIT_PRUNE_EVENTS,
-      ...failureEnv,
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("caddy-active-config:maintenance");
-    expect(events).toContain("unified-v4-fence-aborted");
-    expect(events).not.toContain("unified-v4-fence-committed");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("stop --time 0 bodycast-app-prod");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("does not publish the route when the final maintenance 503 probe fails", () => {

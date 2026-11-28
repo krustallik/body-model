@@ -81,8 +81,8 @@ APP_SHA_CHECK_LINE="$(grep -nF 'deployed_container_sha=' "$ROOT/scripts/deploy.s
 [[ "$FINAL_IDENTITY_LINE" -lt "$MARKER_WRITE_LINE" && "$MARKER_WRITE_LINE" -lt "$PRISMA_SPAWN_LINE" && "$PRISMA_SPAWN_LINE" -lt "$SPAWN_ACK_LINE" ]]
 [[ -n "$APP_READY_LINE" && -n "$APP_SHA_CHECK_LINE" && "$APP_SHA_CHECK_LINE" -lt "$APP_READY_LINE" ]]
 REMOTE_MIGRATE_LINE="$(grep -nF 'bash scripts/deploy-migrate.sh' "$MIGRATE" | cut -d: -f1)"
-PRE_DDL_V4_LINE="$(grep -nF 'unified-v4-traffic-check.mjs --profile-id 1 --pre-training-migration' "$DEPLOY" | cut -d: -f1)"
-[[ -n "$REMOTE_MIGRATE_LINE" && -n "$PRE_DDL_V4_LINE" && "$PRE_DDL_V4_LINE" -lt "$FINAL_GUARD_LINE" ]]
+[[ -n "$REMOTE_MIGRATE_LINE" ]]
+! grep -Fq -- '--pre-training-migration' "$DEPLOY"
 ! grep -Eq 'trap .*clear_bodycast_release_marker|clear_bodycast_release_marker' "$DEPLOY" "$DEPLOY_SCRIPT"
 
 TMP="$(mktemp -d)"

@@ -90,11 +90,6 @@ BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
 # Complete slow read-only checks before taking the final freshness-bound writer
 # drain; otherwise these fingerprints can age out its 30-second evidence window.
 GUARD_RECEIPT="$CONTEXT_DIR/final-guard-receipt.json"
-if [[ "$MANIFEST_ID" == "training-mutation-ledger-refresh-queue-v1" ]]; then
-  compose --profile tools run --rm --no-deps --entrypoint node migrate \
-    /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --pre-training-migration \
-    || fail "Unified V4 must already be current before Training DDL; no Training replay is authorized by this manifest."
-fi
 AUTH_SOURCE_DATA_FINGERPRINT=""
 AUTH_SOURCE_GUARD_ARGS=()
 if [[ "$MANIFEST_ID" == "auth-multiuser-v1" ]]; then

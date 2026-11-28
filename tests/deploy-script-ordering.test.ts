@@ -247,7 +247,7 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(trafficCheck).toContain("--owner-authorized-active-energy-convergence");
     expect(trafficCheck).toContain("--wait-training-refresh-generations");
     expect(trafficCheck).toContain("exact Prisma database identity");
-    expect(trafficCheck).toContain("if (holdCurrentnessFence && preTrainingMigration)");
+    expect(trafficCheck).not.toContain("preTrainingMigration");
     expect(trafficCheck).toContain("if (profileId !== 1) throw new Error(\"The held production currentness fence is restricted to profile 1.\")");
     const identityAssertionStart = trafficCheck.indexOf("if (assertPrismaDatabaseIdentity");
     const identityAssertionEnd = trafficCheck.indexOf("if ((waitTrainingRefreshCurrent", identityAssertionStart);

@@ -13,7 +13,6 @@ function profileIdArg(): number | null {
 }
 
 const holdCurrentnessFence = process.argv.includes("--hold-currentness-fence");
-const preTrainingMigration = process.argv.includes("--pre-training-migration");
 const assertPrismaDatabaseIdentity = process.argv.includes("--assert-prisma-database-identity");
 const requestedProfileId = profileIdArg();
 if (!assertPrismaDatabaseIdentity && requestedProfileId === null) {
@@ -24,7 +23,7 @@ const waitTrainingRefreshGenerations = process.argv.includes("--wait-training-re
 const ownerAuthorizedActiveEnergyConvergence = process.argv.includes("--owner-authorized-active-energy-convergence");
 const expectedPrismaDatabaseIdentity = process.env.BODYCAST_EXPECTED_PRISMA_DB_IDENTITY ?? null;
 if (ownerAuthorizedActiveEnergyConvergence
-  && (requestedProfileId !== 1 || holdCurrentnessFence || preTrainingMigration || assertPrismaDatabaseIdentity
+  && (requestedProfileId !== 1 || holdCurrentnessFence || assertPrismaDatabaseIdentity
     || waitTrainingRefreshCurrent || waitTrainingRefreshGenerations
     || !expectedPrismaDatabaseIdentity)) {
   throw new Error("Owner-authorized Active Energy convergence is restricted to a standalone migration-free profile 1 refresh with an exact Prisma database identity.");
@@ -34,11 +33,11 @@ if (waitTrainingRefreshCurrent && waitTrainingRefreshGenerations) {
 }
 if (assertPrismaDatabaseIdentity
   && (holdCurrentnessFence || waitTrainingRefreshCurrent
-    || waitTrainingRefreshGenerations || preTrainingMigration)) {
+    || waitTrainingRefreshGenerations)) {
   throw new Error("Prisma database identity assertion must run as a standalone read-only check.");
 }
 if ((waitTrainingRefreshCurrent || waitTrainingRefreshGenerations)
-  && (holdCurrentnessFence || preTrainingMigration || requestedProfileId !== 1)) {
+  && (holdCurrentnessFence || requestedProfileId !== 1)) {
   throw new Error("Training refresh generation wait is restricted to standalone production profile 1 evidence.");
 }
 if ((assertPrismaDatabaseIdentity || waitTrainingRefreshCurrent
@@ -46,10 +45,6 @@ if ((assertPrismaDatabaseIdentity || waitTrainingRefreshCurrent
   && !expectedPrismaDatabaseIdentity) {
   throw new Error("Migration-free production checks require the exact Prisma database identity captured from bodycast-db-prod.");
 }
-if (holdCurrentnessFence && preTrainingMigration) {
-  throw new Error("A held serve fence cannot skip the durable Training refresh queue.");
-}
-
 async function readPrismaDatabaseIdentity(client: typeof prisma): Promise<string> {
   const rows = await client.$queryRaw<Array<{
     database: string;
@@ -183,12 +178,8 @@ const verify = async () => {
       : "Timed out waiting for standard Health/Training refresh generations; no queue or source rows were changed.");
   }
   if (!holdCurrentnessFence) {
-    if (preTrainingMigration && profileId !== 1) {
-      throw new Error("Pre-Training-migration readiness is restricted to production profile 1.");
-    }
     const result = await verifyUnifiedV4ReadyForTraffic({
       profileId,
-      checkTrainingRefreshQueue: !preTrainingMigration,
     });
     process.stdout.write(JSON.stringify({ command: "unified-v4-traffic-check", ...result, ready: true }) + "\n");
     return;

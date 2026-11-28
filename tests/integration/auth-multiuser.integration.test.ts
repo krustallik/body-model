@@ -1104,6 +1104,54 @@ describe("auth and tenant registration integration", () => {
     expect(ownerLogin.status).toBe(200);
   });
 
+  it("resolves the shared shortcut key only through the configured verified owner's Profile", async () => {
+    const ownerEmail = `shared-shortcut-owner-${nextFixtureUuid()}@example.invalid`;
+    const pendingEmail = `shared-shortcut-pending-${nextFixtureUuid()}@example.invalid`;
+    const owner = await startAndVerify(ownerEmail, "Shortcut owner");
+    if (!owner.profile) throw new Error("Verified shortcut owner is missing Profile");
+    expect(owner.profile.id).not.toBe(1);
+
+    emails.add(pendingEmail);
+    const pendingStart = await registrationStart(request({ email: pendingEmail, name: "Pending shortcut owner" }));
+    expect(pendingStart.status).toBe(202);
+    const pending = await prisma.user.findUniqueOrThrow({
+      where: { email: pendingEmail },
+      select: { id: true, emailVerified: true, profile: { select: { id: true } } },
+    });
+    userIds.add(pending.id);
+    expect(pending).toMatchObject({ emailVerified: false, profile: null });
+
+    const priorOwnerEmail = process.env.AUTH_PROFILE_ONE_OWNER_EMAIL;
+    const priorLegacyShortcutEnabled = process.env.LEGACY_IOS_SHORTCUT_ENABLED;
+    const shortcutKey = process.env.IOS_SHORTCUT_API_KEY;
+    if (!shortcutKey) throw new Error("Auth integration shortcut key is not configured");
+    const { getProfilePrincipal } = await import("@/modules/auth/access");
+    const sharedKeyRequest = () => new Request(`${origin}/api/v1/health/sync`, {
+      headers: { "x-api-key": shortcutKey },
+    });
+
+    try {
+      process.env.LEGACY_IOS_SHORTCUT_ENABLED = "true";
+      process.env.AUTH_PROFILE_ONE_OWNER_EMAIL = ownerEmail;
+      await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toEqual({
+        profileId: owner.profile.id,
+        userId: null,
+        method: "legacy-shortcut",
+      });
+
+      process.env.AUTH_PROFILE_ONE_OWNER_EMAIL = pendingEmail;
+      await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toBeNull();
+
+      delete process.env.AUTH_PROFILE_ONE_OWNER_EMAIL;
+      await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toBeNull();
+    } finally {
+      if (priorOwnerEmail === undefined) delete process.env.AUTH_PROFILE_ONE_OWNER_EMAIL;
+      else process.env.AUTH_PROFILE_ONE_OWNER_EMAIL = priorOwnerEmail;
+      if (priorLegacyShortcutEnabled === undefined) delete process.env.LEGACY_IOS_SHORTCUT_ENABLED;
+      else process.env.LEGACY_IOS_SHORTCUT_ENABLED = priorLegacyShortcutEnabled;
+    }
+  });
+
   it("binds Profile 1 only through the exact, separately enabled owner OTP bootstrap", async () => {
     const original = await prisma.profile.findUniqueOrThrow({
       where: { id: 1 },

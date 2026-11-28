@@ -64,6 +64,8 @@ Shared project instructions for Cursor, Codex, and other coding agents. Keep thi
 
 ## Production operations (separate authorization required)
 
+- Before any release-related task, read `docs/development/production-deploy.md` and its linked migration runbook. Treat them as the deployment source of truth; do not start by rediscovering scripts across the repository. Do not execute a release path documented as blocked or unsupported.
+
 The following require an explicit user order beyond ordinary code changes:
 
 - production Prisma migrations;

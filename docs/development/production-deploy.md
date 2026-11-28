@@ -7,11 +7,12 @@ deployed SHA, route, health, and database migration state. The V4 replay was a
 one-time derived-data operation and is not part of an ordinary app release.
 
 The deploy workflow exposes owner-only, exact-current-main dispatches for
-non-serving deployment, first install, and (when specifically required)
-serving after V4 recovery. Recovered serving never runs Prisma migrations and
-keeps maintenance active until the PostgreSQL currentness fence commits the
-route. Manual deployment verifies the GitHub triggering actor against owner ID
-126446430.
+non-serving deployment and the explicitly selected serving/recovery modes below.
+The `fresh_empty_install` input is currently blocked by the Auth migration
+precondition described below; do not select it. Recovered serving never runs
+Prisma migrations and keeps maintenance active until the PostgreSQL currentness
+fence commits the route. Manual deployment verifies the GitHub triggering
+actor against owner ID 126446430.
 
 Two other owner-confirmed serving dispatches remain available:
 
@@ -68,33 +69,51 @@ approved schema cutover, the separate migration flow runs first; its exact-SHA m
 app non-serving until V3/V4 readiness. Keep traffic on maintenance from before backup/preflight
 through V3 and V4 readiness.
 
-## First install on the verified empty VPS
+## Fresh empty install: currently blocked
 
-The owner-only `fresh_empty_install` mode in `.github/workflows/deploy-production.yml` is a separate,
-one-time path for `bodycast.ihorhub.eu` on the new VPS at `169.58.239.149`. It requires the exact
-current-main SHA and its successful CI, confirmation `initialize-empty-bodycast-db`, that exact app
-hostname resolving to the VPS, a clean checkout, no prior `.env`, no BodyCast app/database container or Compose
-container, no PostgreSQL volume, no install marker, and a healthy existing Caddy on
-`gymbeam-internal`. It does not change Gymbeam services or the old server.
+Do not use the `fresh_empty_install` dispatch as a supported installation path. The host script
+expects to apply the full migration tree to an empty schema and finish with zero profiles, but the
+immutable `20261027120000_auth_multiuser` migration requires the historical `Profile 1` row before
+performing ownership backfills. The CI rehearsal seeds a synthetic Profile 1 after its legacy
+migration baseline, so it does not prove the empty-schema path. An exact rerun on candidate SHA
+`5d658407cccedee5df3668669963d117000750fb` used `npm run prisma:migrate:deploy` against a tmpfs-only
+PostgreSQL container using the CI-pinned image, database `bodycast_phase1_auth_empty_install_test`,
+role `bodycast_test_runner`, and host port `55448`. It found 79 migrations and stopped at this
+migration with Prisma `P3018` / PostgreSQL `P0001` before applying this migration's DDL. This is
+failure evidence, not acceptance evidence.
 
-The fixed host script creates a root-only runtime `.env`, starts only PostgreSQL, confirms the
-public schema has no tables, applies the exact checked-out Prisma migration tree once, and verifies
-every migration name/checksum/state plus empty Profile, Health, Workout, Training, Work, and model
-source tables. Only then does it call the existing exact-SHA deploy script to start the app and
-publish its route. The ordinary deploy path remains migration-free. A durable one-shot marker blocks
-reruns after any attempt; failures preserve the database and marker for read-only diagnosis. Do not
-reset the database or retry blindly.
-
-This first launch has no profile or model history, so Unified V4 is **not initialized** and is not
-reported as current. The app shell and profile setup are served; V4-dependent outputs remain
-unavailable until real profile/source inputs are entered and the normal model initialization and
-currentness checks pass. This path is not a replacement for migration/recovery of an existing
-database.
+The path remains blocked until an owner-approved bootstrap contract and a newly captured isolated
+PostgreSQL rehearsal prove the complete migration and cleanup behavior. Do not invent demographics,
+edit applied migration history, use a real user's profile as a placeholder, mark migrations applied,
+or retry a partially failed database. Preserve any future failed isolated database and its evidence
+for diagnosis; use the documented owner-approved recovery procedure. No production empty-install
+success is claimed.
 
 If the exact candidate SHA is already healthy and serving with the fixed route and current V4, the
 workflow still runs the schema/V4 checks (including building the local migrator tooling image), then
 skips app replacement and route changes. This keeps repeated successful CI events idempotent without
 claiming the Docker image cache is read-only.
+
+## Blue-Green candidate worker ownership (Phase 1 candidate)
+
+As of candidate commit `4d8a9b2cda369b1daf41924b4fb4f092b51eb0cd`, the Phase 1 source is not pushed or
+accepted for production use. Its supported direction starts `bodycast-app-candidate` with
+`BODYCAST_DISABLE_BACKGROUND_WORKERS=1` while the existing `bodycast-app-prod` remains on the verified
+route and owns both background workers. After route cutover the candidate serves web requests, but the
+old app remains running and continues to own the workers and rollback target. Do not stop or remove
+the old app as routine cleanup.
+
+Reverse rotation back to the old web slot is currently rejected before app-slot replacement or a new
+route cutover, because there is not yet a dedicated worker owner independent of the web slots. Before
+that guard, the script may reconcile a previously recorded unknown route from saved evidence; that
+recovery can publish the saved route and clear the recovery marker. Per-job/profile queue leases
+protect individual jobs; they do not prove that only one worker process is designated. Stage 1E must
+establish and verify that separate worker owner before enabling reverse rotation or old web-slot
+cleanup. After a pre-route candidate failure, the current source rechecks old-app health,
+the exact old Caddy route, and public health before restoring the migration-free marker or removing
+the candidate. If any check or cleanup fails, it retains the uncertain candidate/route evidence and
+does not stop the old app. This section describes candidate source behavior only; it is not a
+production deployment record.
 
 ## Imported-data V4 recovery status (historical)
 

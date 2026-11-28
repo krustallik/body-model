@@ -298,13 +298,6 @@ if [[ "$1" == "compose" ]]; then
     advance_main migrator-build
     exit 0
   fi
-  if [[ "$joined" == *"--capture-raw-input-fingerprint"* ]]; then
-    event "raw-input-fingerprint-capture"
-    printf '%s\n' "BODYCAST_RAW_SOURCE_FINGERPRINT=ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
-    printf '%s\n' "BODYCAST_HEALTH_SYNC_AUDIT_FINGERPRINT=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
-    printf '%s\n' 'BODYCAST_HEALTH_SYNC_AUDIT_RETENTION_BASELINE={"schemaVersion":1,"capturedAt":"2026-10-22T20:00:00.000Z","rowCount":0,"maxId":0,"rowXor":"0000000000000000000000000000000000000000000000000000000000000000"}'
-    exit 0
-  fi
   if [[ "$joined" == *" run --rm --no-deps --entrypoint npx migrate prisma migrate status "* ]]; then
     event "schema-preflight-no-deps"
     schema_count="$(cat "$SCHEMA_PREFLIGHT_COUNT_FILE" 2>/dev/null || printf '0')"
@@ -380,12 +373,7 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     fi
     if [[ "$joined" == *"unified-v4-traffic-check.mjs"* && "$joined" == *"--hold-currentness-fence"* ]]; then
       event "unified-v4-fence-start"
-      if [[ "$joined" == *"--expected-raw-input-fingerprint"* ]]; then event "unified-v4-raw-fingerprint-assertion"; fi
       if [[ "\${FAIL_TRAINING_V4_CHECK:-0}" == "1" ]]; then event "unified-v4-fence-rejected"; exit 42; fi
-      if [[ "$joined" == *"--expected-raw-input-fingerprint"* ]]; then
-        printf '%s\n' 'BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID 1'
-        printf '%s\n' 'BODYCAST_TARGET_STRENGTH_SESSION_ID 900'
-      fi
       event "unified-v4-fence-ready"
       printf '%s\n' 'BODYCAST_UNIFIED_V4_FENCE_READY 160000'
       if [[ "\${FAIL_TRAINING_FENCE_AFTER_READY:-0}" == "1" ]]; then event "unified-v4-fence-exited-after-ready"; exit 43; fi

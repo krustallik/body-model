@@ -22,8 +22,8 @@ Two other owner-confirmed serving dispatches remain available:
   schema compatibility and candidate readiness before changing the route; it
   then checks the loaded route and public readiness/auth boundaries immediately
   after publication, restoring the prior route if those probes fail. It does not
-  require Profile 1 raw-input fingerprints or Training/
-  Unified currentness and does not run replay or recalculation. Auth/Training
+  gate app-only availability on Profile 1 model currentness or run replay/
+  recalculation. Auth/Training
   handoff modes also probe that anonymous Training history access remains
   unauthorized. Migration-free serving requires a healthy Blue-Green candidate
   and the verified prior serving slot; it fails before route mutation if those

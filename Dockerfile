@@ -30,7 +30,7 @@ FROM dependencies AS unified-rollout-tooling
 WORKDIR /app
 COPY src ./src
 COPY scripts/unified-v3-postflight.ts scripts/unified-v4-activate-replay.ts scripts/unified-v4-traffic-check.ts scripts/production-full-history-recalculate.ts ./scripts/
-COPY scripts/production-v4-recovery-evidence.ts scripts/production-migration-free-acceptance.ts ./scripts/
+COPY scripts/production-v4-recovery-evidence.ts ./scripts/
 COPY tsconfig.json ./tsconfig.json
 RUN mkdir -p /app/dist && \
     ./node_modules/.bin/esbuild scripts/unified-v3-postflight.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.json --outfile=/app/dist/unified-v3-postflight.mjs && \

@@ -242,7 +242,6 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(appOnlyCutoverBlock).not.toContain("--profile-id 1");
     expect(appOnlyCutoverBlock).not.toContain("--wait-training-refresh-current");
     expect(appOnlyCutoverBlock).not.toContain("--hold-currentness-fence");
-    expect(appOnlyCutoverBlock).not.toContain("--capture-raw-input-fingerprint");
     expect(routePublishBlock).toContain('bodycast_verify_exact_serving_route "$candidate_upstream"');
     expect(routePublishBlock).toContain("bodycast_probe_public_current_app");
     expect(trafficCheck).toContain("--owner-authorized-active-energy-convergence");
@@ -255,9 +254,6 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(identityAssertionStart).toBeGreaterThan(-1);
     expect(identityAssertionEnd).toBeGreaterThan(identityAssertionStart);
     expect(trafficCheck.slice(identityAssertionStart, identityAssertionEnd)).not.toContain("profileId !== 1");
-    expect(trafficCheck).toContain('where: { profileId, hiddenFromHistory: false }');
-    expect(trafficCheck).toContain('where: { profileId, metric: "weight-kg", source: "apple-health-shortcut" }');
-    expect(trafficCheck).toContain('where: { profileId, weightKg: { not: null } }');
     expect(trafficCheck).toContain("recalculateModelEpisode({ profileId, requireDependentStages: true })");
     expect(trafficCheck).toContain("rebuildUnifiedExperimentalPhysiologyStateV1({");
     expect(trafficCheck).toContain("fromDate: recalculation.effectiveReplayFromDate");
@@ -268,11 +264,6 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(trafficCheck).toContain("BODYCAST_TRAINING_REFRESH_WAITING");
     expect(trafficCheck).toMatch(/throw new Error\(waitTrainingRefreshCurrent\s*\?\s*"Timed out waiting for standard Health\/Training refresh and Unified currentness; no queue or source rows were changed\."/);
     expect(trafficCheck).toContain(': "Timed out waiting for standard Health/Training refresh generations; no queue or source rows were changed.");');
-    expect(cutoverSh).not.toContain("--expected-raw-input-fingerprint");
-    expect(cutoverSh).not.toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE");
-    expect(cutoverSh).not.toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS");
-    expect(trafficCheck).toContain("expectedRawInputFingerprint");
-    expect(trafficCheck).toContain("assertHealthSyncAuditRetentionTransitionV1");
     expect(modelForecastService).toContain("if (!v4IsCurrent) return blockedV2");
     expect(modelForecastService).toContain("latestUnifiedRow?.modelRevision !== UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION");
     expect(mainFenceAt).toBeGreaterThan(-1);

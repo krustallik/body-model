@@ -1189,6 +1189,139 @@ describe("auth and tenant registration integration", () => {
     expect(ownerLogin.status).toBe(200);
   });
 
+  it("scopes V7 invalidation to source profiles for daily and workout triggers", async () => {
+    const userA = await startAndVerify(`v7-source-a-${nextFixtureUuid()}@example.invalid`, "V7 source A");
+    const userB = await startAndVerify(`v7-source-b-${nextFixtureUuid()}@example.invalid`, "V7 source B");
+    if (!userA.profile || !userB.profile) throw new Error("Verified V7 source users are missing Profiles");
+    expect(userA.profile.id).not.toBe(1);
+    expect(userB.profile.id).not.toBe(1);
+    expect(userA.profile.id).not.toBe(userB.profile.id);
+
+    const { currentPhysiologyV7Versions } = await import("@/modules/model-episodes/physiology-v7-persistence");
+    const readFence = (profileId: number) => prisma.physiologyV7Lifecycle.findUnique({
+      where: { profileId },
+      select: { invalidationGeneration: true, staleFromDate: true },
+    });
+    const snapshot = async () => {
+      const [a, b, profileOne] = await Promise.all([
+        readFence(userA.profile.id), readFence(userB.profile.id), readFence(1),
+      ]);
+      return { a, b, profileOne };
+    };
+    const expectAdvancedAt = (
+      current: Awaited<ReturnType<typeof readFence>>,
+      previous: Awaited<ReturnType<typeof readFence>>,
+      date: string,
+    ) => {
+      expect(current?.invalidationGeneration).toBe((previous?.invalidationGeneration ?? 0) + 1);
+      expect(current?.staleFromDate).toBe(date);
+    };
+    const futureWatermark = "2099-12-31";
+    for (const profileId of [userA.profile.id, userB.profile.id]) {
+      await prisma.physiologyV7Lifecycle.upsert({
+        where: { profileId },
+        create: { profileId, ...currentPhysiologyV7Versions },
+        update: { ...currentPhysiologyV7Versions },
+      });
+      await prisma.physiologyV7Lifecycle.update({ where: { profileId }, data: { staleFromDate: futureWatermark } });
+    }
+    const initial = await snapshot();
+
+    const insertDateA = "2098-01-10";
+    const dailyA = await prisma.dailyHealthData.create({
+      data: { profileId: userA.profile.id, date: insertDateA, rawPayload: { marker: "v7-invalidation-a" } },
+    });
+    dailyHealthDataIds.add(dailyA.id);
+    const afterInsertA = await snapshot();
+    expectAdvancedAt(afterInsertA.a, initial.a, insertDateA);
+    expect(afterInsertA.b).toEqual(initial.b);
+    expect(afterInsertA.profileOne).toEqual(initial.profileOne);
+
+    const insertDateB = "2098-01-11";
+    const dailyB = await prisma.dailyHealthData.create({
+      data: { profileId: userB.profile.id, date: insertDateB, rawPayload: { marker: "v7-invalidation-b" } },
+    });
+    dailyHealthDataIds.add(dailyB.id);
+    const afterInsertB = await snapshot();
+    expectAdvancedAt(afterInsertB.b, afterInsertA.b, insertDateB);
+    expect(afterInsertB.a).toEqual(afterInsertA.a);
+    expect(afterInsertB.profileOne).toEqual(initial.profileOne);
+
+    const movedOldDate = "2097-03-20";
+    const movedNewDate = "2097-03-10";
+    const moved = await prisma.dailyHealthData.create({
+      data: { profileId: userA.profile.id, date: movedOldDate, rawPayload: { marker: "v7-date-move" } },
+    });
+    dailyHealthDataIds.add(moved.id);
+    const beforeMove = await snapshot();
+    await prisma.dailyHealthData.update({
+      where: { profileId_id: { profileId: userA.profile.id, id: moved.id } },
+      data: { date: movedNewDate },
+    });
+    const afterMove = await snapshot();
+    expectAdvancedAt(afterMove.a, beforeMove.a, movedNewDate);
+    expect(afterMove.b).toEqual(beforeMove.b);
+    expect(afterMove.profileOne).toEqual(initial.profileOne);
+
+    const deleteDate = "2097-02-10";
+    const deleted = await prisma.dailyHealthData.create({
+      data: { profileId: userB.profile.id, date: deleteDate, rawPayload: { marker: "v7-delete" } },
+    });
+    dailyHealthDataIds.add(deleted.id);
+    await prisma.physiologyV7Lifecycle.update({ where: { profileId: userB.profile.id }, data: { staleFromDate: futureWatermark } });
+    const beforeDelete = await snapshot();
+    await prisma.dailyHealthData.delete({ where: { profileId_id: { profileId: userB.profile.id, id: deleted.id } } });
+    const afterDelete = await snapshot();
+    expectAdvancedAt(afterDelete.b, beforeDelete.b, deleteDate);
+    expect(afterDelete.a).toEqual(beforeDelete.a);
+    expect(afterDelete.profileOne).toEqual(initial.profileOne);
+
+    const transferOldDate = "2097-04-10";
+    const transferNewDate = "2097-04-15";
+    const transferred = await prisma.dailyHealthData.create({
+      data: { profileId: userA.profile.id, date: transferOldDate, rawPayload: { marker: "v7-profile-transfer" } },
+    });
+    dailyHealthDataIds.add(transferred.id);
+    await Promise.all([userA.profile.id, userB.profile.id].map((profileId) => prisma.physiologyV7Lifecycle.update({
+      where: { profileId }, data: { staleFromDate: futureWatermark },
+    })));
+    const beforeTransfer = await snapshot();
+    await prisma.dailyHealthData.update({
+      where: { profileId_id: { profileId: userA.profile.id, id: transferred.id } },
+      data: { profileId: userB.profile.id, date: transferNewDate },
+    });
+    const afterTransfer = await snapshot();
+    expectAdvancedAt(afterTransfer.a, beforeTransfer.a, transferOldDate);
+    expectAdvancedAt(afterTransfer.b, beforeTransfer.b, transferNewDate);
+    expect(afterTransfer.profileOne).toEqual(initial.profileOne);
+
+    const workoutDate = "2097-05-10";
+    const workoutHealth = await prisma.dailyHealthData.create({
+      data: { profileId: userA.profile.id, date: workoutDate, rawPayload: { marker: "v7-workout-delete" } },
+    });
+    dailyHealthDataIds.add(workoutHealth.id);
+    const workoutStart = new Date(`${workoutDate}T10:00:00.000Z`);
+    const workout = await prisma.workout.create({
+      data: {
+        profileId: userA.profile.id,
+        dailyHealthDataId: workoutHealth.id,
+        sourceIdentity: `v7-invalidation-delete:${nextFixtureUuid()}`,
+        type: "Stair Climbing",
+        startAt: workoutStart,
+        endAt: new Date(workoutStart.getTime() + 20 * 60_000),
+        durationMinutes: 20,
+      },
+    });
+    workoutIds.add(workout.id);
+    await prisma.physiologyV7Lifecycle.update({ where: { profileId: userA.profile.id }, data: { staleFromDate: futureWatermark } });
+    const beforeWorkoutDelete = await snapshot();
+    await prisma.workout.delete({ where: { profileId_id: { profileId: userA.profile.id, id: workout.id } } });
+    const afterWorkoutDelete = await snapshot();
+    expectAdvancedAt(afterWorkoutDelete.a, beforeWorkoutDelete.a, workoutDate);
+    expect(afterWorkoutDelete.b).toEqual(beforeWorkoutDelete.b);
+    expect(afterWorkoutDelete.profileOne).toEqual(initial.profileOne);
+  });
+
   it("resolves the shared shortcut key only through the configured verified owner's Profile", async () => {
     const ownerEmail = `shared-shortcut-owner-${nextFixtureUuid()}@example.invalid`;
     const pendingEmail = `shared-shortcut-pending-${nextFixtureUuid()}@example.invalid`;

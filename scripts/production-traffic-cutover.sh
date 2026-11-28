@@ -306,7 +306,7 @@ publish_candidate_route() {
     temporary="$BODYCAST_ROUTE_STAGE_PATH"
   fi
   bodycast_probe_public_maintenance "$marker" || { rm -f -- "$temporary"; return 1; }
-  # Staged bytes are validated before the final canonical-main fence. No route
+  # Staged bytes are validated before the final canonical-main check. No route
   # mutation occurs unless this mode's required exact SHA remains current.
   if [[ "$main_sha_already_refreshed" == "true" ]]; then
     local cached_main_sha
@@ -317,7 +317,7 @@ publish_candidate_route() {
     }
     if [[ "$cached_main_sha" != "$expected_release_sha" ]]; then
       rm -f -- "$temporary"
-      echo "Refusing stale release SHA after the fenced currentness check." >&2
+      echo "Refusing stale release SHA before route publication." >&2
       return 1
     fi
   elif ! bodycast_assert_current_main_sha "$expected_release_sha"; then
@@ -395,7 +395,7 @@ publish_candidate_route() {
     echo "Serving route rename could not be durably synchronized." >&2
   fi
   # The live rename is the first possible serving effect. Training keeps a
-  # durable maintenance-route backup until the database fence commits.
+  # durable maintenance-route backup until its route and marker postconditions pass.
   SERVING_COMMIT_OCCURRED=true
   set +e
   if [[ "$reload_failed" == "false" ]]; then
@@ -835,8 +835,8 @@ serve_training_release() {
     expected_prisma_database_identity="$(bodycast_production_db_endpoint_from_identity "$serving_db_identity")" || return 1
     if ! timeout 20m docker compose -f "$COMPOSE_FILE" --profile tools run --rm --no-deps \
       -e "BODYCAST_EXPECTED_PRISMA_DB_IDENTITY=$expected_prisma_database_identity" --entrypoint node migrate \
-      /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --wait-training-refresh-current; then
-      echo "Training refresh and Unified V4 did not converge; traffic remains in maintenance." >&2
+      /app/scripts/unified-v4-traffic-check.mjs --assert-prisma-database-identity; then
+      echo "Prisma database identity could not be confirmed; traffic remains in maintenance." >&2
       return 1
     fi
     bodycast_assert_production_db_identity_unchanged "$serving_db_identity" || return 1
@@ -850,9 +850,8 @@ serve_training_release() {
     bodycast_stage_serving_route_config
     staged_route="$BODYCAST_ROUTE_STAGE_PATH"
   fi
-  # Ordinary blue-green app-only releases use schema/DB identity and health
-  # gates. Profile-scoped currentness and its write fence remain for explicit
-  # serving/data operations below.
+  # App route activation uses exact app/schema/DB evidence. Profile-scoped
+  # currentness and its write fence are reserved for the recovered-V4 data path.
   if [[ "$migration_free_serving" == "true" && "$blue_green_serving" == "1" ]]; then
     bodycast_assert_current_main_sha "$expected_release_sha" || {
       remove_staged_route_files "$staged_route" "$previous_route_stage"
@@ -884,6 +883,34 @@ serve_training_release() {
         finish_blue_green_route_transition
       fi
       return "$blue_green_publish_status"
+    fi
+  elif [[ "$recovered_v4_release" != "true" ]]; then
+    # A schema-ready dispatch only opens traffic for the already staged app;
+    # it is not a data-currentness operation and must not use Profile 1 as a
+    # proxy for every profile served by the global route.
+    SERVING_COMMIT_OCCURRED=false
+    if ! bodycast_assert_current_main_sha "$expected_release_sha" \
+      || ! bodycast_assert_production_db_identity_unchanged "$serving_db_identity"; then
+      remove_staged_route_files "$staged_route" "$previous_route_stage"
+      return 1
+    fi
+    if [[ "$blue_green_serving" == "1" ]]; then
+      blue_green_publish_status=0
+      if publish_blue_green_candidate_route "$staged_route" "$previous_route_stage" ""; then
+        :
+      else
+        blue_green_publish_status=$?
+        if [[ "$blue_green_publish_status" -eq 75 ]]; then
+          remove_staged_route_files "$staged_route"
+        else
+          remove_staged_route_files "$staged_route" "$previous_route_stage"
+          finish_blue_green_route_transition
+        fi
+        return "$blue_green_publish_status"
+      fi
+    elif ! publish_candidate_route "$expected_release_sha" "$marker_digest" "app-ready" \
+      "$staged_route" true "" true "$require_absent_marker"; then
+      return 1
     fi
   else
   # Hold the same profile advisory transaction lock used by Training/Health
@@ -1051,7 +1078,7 @@ serve_training_release() {
   fi
   if [[ "$recovered_v4_release" != "true" && "$migration_free_serving" != "true" ]] \
     && ! assert_bodycast_release_marker_matches "$expected_release_sha" "app-ready" "$marker_digest"; then
-    echo "Training serving was committed by the PostgreSQL fence, but final marker/route verification failed; the serving route and recovery evidence are retained for operator inspection." >&2
+    echo "Training serving completed, but final marker/route verification failed; the serving route and recovery evidence are retained for operator inspection." >&2
     return 1
   fi
   if [[ "$blue_green_serving" == "1" ]]; then
@@ -1069,7 +1096,7 @@ serve_training_release() {
       echo "Blue-green route state is UNKNOWN; both app slots remain running." >&2
       return 75
     else
-      echo "Training serving was committed by the PostgreSQL fence, but final route verification failed; the serving route and recovery evidence are retained for operator inspection." >&2
+      echo "Training serving completed, but final route verification failed; the serving route and recovery evidence are retained for operator inspection." >&2
     fi
     return 1
   fi
@@ -1102,7 +1129,7 @@ serve_training_release() {
     chmod 0600 "$marker_backup"
     if ! cp -- "$BODYCAST_MARKER_FILE_PATH" "$marker_backup" || ! sync -f "$marker_backup"; then
       rm -f -- "$marker_backup"
-      echo "Training serving was committed by the PostgreSQL fence, but marker cleanup could not be prepared; the serving route and release marker are retained for operator inspection." >&2
+      echo "Training serving is active, but marker cleanup could not be prepared; the serving route and release marker are retained for operator inspection." >&2
       return 1
     fi
     if ! clear_bodycast_release_marker "$expected_release_sha" "app-ready" "$marker_digest"; then
@@ -1114,7 +1141,7 @@ serve_training_release() {
         sync -f "$marker_directory"
       fi
       rm -f -- "$marker_backup"
-      echo "Training serving was committed by the PostgreSQL fence, but release marker cleanup failed; the serving route and recovery evidence are retained for operator inspection." >&2
+      echo "Training serving is active, but release marker cleanup failed; the serving route and recovery evidence are retained for operator inspection." >&2
       return 1
     fi
     rm -f -- "$marker_backup"
@@ -1136,7 +1163,7 @@ serve_training_release() {
   if [[ "$migration_free_serving" == "true" ]]; then
     echo "Exact migration-free SHA is serving after DB identity, candidate health, and blue-green route verification."
   else
-    echo "Training exact-SHA route is serving after V3 marker, immutable image, and fenced Unified V4 currentness checks."
+    echo "Training exact-SHA route is serving after V3 marker, immutable image, database identity, and route verification."
   fi
 }
 

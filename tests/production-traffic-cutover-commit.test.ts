@@ -872,7 +872,7 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("stop --time 0 bodycast-app-prod");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("serves Training only after exact V3 marker, immutable image, and held V4 fence", () => {
+  it.skipIf(!bashAvailable)("serves the exact schema-ready Training release without a Profile 1 currentness fence", () => {
     const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
       BODYCAST_DEPLOY_SHA: trainingReleaseSha,
@@ -888,51 +888,61 @@ describe("serving-route commit boundary", () => {
     expect(existsSync(path.join(fixture.root, "image-rollback"))).toBe(false);
     expect(readdirSync(fixture.routes).some((name) => name.startsWith(".bodycast-maintenance-backup."))).toBe(false);
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
-    const currentWait = events.indexOf("training-refresh-current-wait");
+    const databaseIdentity = events.indexOf("prisma-db-identity");
     const fenceStart = events.indexOf("unified-v4-fence-start");
-    const fenceReady = events.indexOf("unified-v4-fence-ready");
     const finalMainFetch = events.lastIndexOf("canonical-main-fetch");
     const finalMaintenanceProbe = events.lastIndexOf("public-probe:503:https://bodycast.example.test/");
     const routeCommit = events.indexOf("live-route-mutation:serving");
     const reload = events.indexOf("caddy-reload:serving");
     const healthProbe = events.indexOf("public-probe:200:https://bodycast.example.test/api/health");
-    const fenceCommit = events.indexOf("unified-v4-fence-committed");
     const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
-    expect(currentWait).toBeGreaterThanOrEqual(0);
-    expect(currentWait).toBeLessThan(fenceStart);
+    expect(databaseIdentity).toBeGreaterThanOrEqual(0);
+    expect(databaseIdentity).toBeLessThan(finalMainFetch);
     expect(dockerLog).toContain(`BODYCAST_EXPECTED_PRISMA_DB_IDENTITY=${PRODUCTION_DB_ENDPOINT_IDENTITY}`);
-    expect(events).not.toContain("training-refresh-current-identity-missing");
-    expect(fenceReady).toBeGreaterThanOrEqual(0);
-    expect(fenceReady).toBeLessThan(finalMainFetch);
+    expect(dockerLog).toContain("--assert-prisma-database-identity");
+    expect(dockerLog).not.toContain("--profile-id 1");
+    expect(dockerLog).not.toContain("--wait-training-refresh-current");
+    expect(dockerLog).not.toContain("--hold-currentness-fence");
+    expect(events).not.toContain("training-refresh-current-wait");
+    expect(events).not.toContain("unified-v4-fence-ready");
+    expect(fenceStart).toBe(-1);
     expect(finalMainFetch).toBeLessThan(routeCommit);
     expect(finalMainFetch).toBeLessThan(finalMaintenanceProbe);
     expect(finalMaintenanceProbe).toBeLessThan(routeCommit);
     expect(routeCommit).toBeLessThan(reload);
     expect(reload).toBeLessThan(healthProbe);
-    expect(healthProbe).toBeLessThan(fenceCommit);
     expect(events).not.toContain("public-probe:200:https://bodycast.example.test/api/readiness");
     expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("migration-context-pin");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("keeps schema-ready Training traffic in maintenance when refresh currentness does not converge", () => {
-    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
+  it.skipIf(!bashAvailable)("opens schema-ready Training traffic even when Profile 1 currentness is stale", () => {
+    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
       BODYCAST_DEPLOY_SHA: trainingReleaseSha,
       DEPLOY_SHA: trainingReleaseSha,
       CANDIDATE_SHA: trainingReleaseSha,
       FAIL_TRAINING_REFRESH_CURRENT_WAIT: "1",
+      FAIL_TRAINING_V4_CHECK: "1",
     });
 
-    expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Training refresh and Unified V4 did not converge; traffic remains in maintenance.");
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("training-refresh-current-timeout");
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
+      .toContain("reverse_proxy bodycast-app-prod:3000");
+    expect(existsSync(markerPath)).toBe(false);
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
+    expect(events).toContain("prisma-db-identity");
+    expect(events).toContain("live-route-mutation:serving");
+    expect(events).not.toContain("training-refresh-current-wait");
+    expect(events).not.toContain("training-refresh-current-timeout");
     expect(events).not.toContain("unified-v4-fence-start");
-    expect(events).not.toContain("live-route-mutation:serving");
+    const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
+    expect(dockerLog).toContain("--assert-prisma-database-identity");
+    expect(dockerLog).not.toContain("--wait-training-refresh-current");
+    expect(dockerLog).not.toContain("--hold-currentness-fence");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("serves the exact Training session-context V3 app-ready release under the existing fence", () => {
+  it.skipIf(!bashAvailable)("serves the exact Training session-context V3 app-ready release", () => {
     const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     writeFileSync(markerPath, [
       "schemaVersion=3",
@@ -963,7 +973,11 @@ describe("serving-route commit boundary", () => {
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toContain("reverse_proxy bodycast-app-prod:3000");
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("unified-v4-fence-ready");
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
+    expect(events).toContain("prisma-db-identity");
+    expect(events).not.toContain("unified-v4-fence-start");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8"))
+      .toContain("--assert-prisma-database-identity");
     expect(existsSync(markerPath)).toBe(false);
   }, 30_000);
 
@@ -1082,7 +1096,7 @@ describe("serving-route commit boundary", () => {
     expect(dockerLog).not.toContain("stop --time 5 bodycast-app-prod");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("reconciles a failed Training serving reload before the V4 fence commits", () => {
+  it.skipIf(!bashAvailable)("reconciles a failed schema-ready Training serving reload", () => {
     const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
       BODYCAST_DEPLOY_SHA: trainingReleaseSha,
@@ -1100,14 +1114,15 @@ describe("serving-route commit boundary", () => {
     expect(events).toContain("caddy-reload-failed:serving");
     expect(events).toContain("caddy-active-config:maintenance");
     expect(events).toContain("public-probe:503:https://bodycast.example.test/");
-    expect(events).toContain("unified-v4-fence-aborted");
+    expect(events).toContain("prisma-db-identity");
+    expect(events).not.toContain("unified-v4-fence-start");
     const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
     expect(dockerLog).not.toContain("update --restart=no bodycast-app-prod");
     expect(dockerLog).not.toContain("stop --time 5 bodycast-app-prod");
     expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("keeps the serving route terminal after the Training V4 fence commits", () => {
+  it.skipIf(!bashAvailable)("keeps the serving route terminal when final Training route verification fails", () => {
     const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
       BODYCAST_DEPLOY_SHA: trainingReleaseSha,
@@ -1117,72 +1132,20 @@ describe("serving-route commit boundary", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Training serving was committed by the PostgreSQL fence");
+    expect(result.stderr).toContain("Training serving completed, but final route verification failed");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toContain("fixture route changed");
     expect(existsSync(markerPath)).toBe(true);
     expect(readdirSync(fixture.routes).filter((name) => name.startsWith(".bodycast-maintenance-backup."))).toHaveLength(1);
     expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
-    const fenceCommit = events.indexOf("unified-v4-fence-committed");
-    expect(fenceCommit).toBeGreaterThanOrEqual(0);
-    expect(events.slice(fenceCommit + 1)).not.toContain("caddy-reload:maintenance");
+    expect(events).toContain("prisma-db-identity");
+    expect(events).not.toContain("unified-v4-fence-start");
+    expect(events).not.toContain("caddy-reload:maintenance");
     expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("stop --time 5 bodycast-app-prod");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("keeps maintenance when the V4 fence exits after READY and before route publication", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      FAIL_TRAINING_FENCE_AFTER_READY: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("live-route-mutation:serving");
-    expect(existsSync(markerPath)).toBe(true);
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("restores maintenance and retains marker when the Training V4 fence fails after route health", () => {
-    const { fixture, trainingReleaseSha, markerPath } = prepareTrainingServeFixture();
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      FAIL_TRAINING_FENCE_COMMIT: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    expect(existsSync(markerPath)).toBe(true);
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("unified-v4-fence-commit-failed");
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("public-probe:503:https://bodycast.example.test/");
-    expect(existsSync(path.join(fixture.repo, ".git", "bodycast-production-pre-ddl-release"))).toBe(true);
-    expect(existsSync(path.join(fixture.root, "image-rollback"))).toBe(true);
-    expect(readdirSync(fixture.routes).some((name) => name.startsWith(".bodycast-maintenance-backup."))).toBe(false);
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("keeps maintenance active when Training V4 currentness is stale", () => {
-    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
-    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
-      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
-      DEPLOY_SHA: trainingReleaseSha,
-      CANDIDATE_SHA: trainingReleaseSha,
-      FAIL_TRAINING_V4_CHECK: "1",
-    });
-
-    expect(result.status).not.toBe(0);
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
-    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("unified-v4-fence-rejected");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("caddy reload");
-  }, 30_000);
-
-  it.skipIf(!bashAvailable)("rejects main movement after Training currentness and before route publication", () => {
+  it.skipIf(!bashAvailable)("rejects main movement before schema-ready Training route publication", () => {
     const { fixture, trainingReleaseSha, advancedMainSha } = prepareTrainingServeFixture();
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
       BODYCAST_DEPLOY_SHA: trainingReleaseSha,
@@ -1197,12 +1160,13 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("unified-v4-fence-ready");
     expect(events).toContain("main-advanced");
+    expect(events).toContain("prisma-db-identity");
+    expect(events).not.toContain("unified-v4-fence-start");
     expect(events).not.toContain("live-route-mutation:serving");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("restores maintenance if Training route health fails under the V4 fence", () => {
+  it.skipIf(!bashAvailable)("restores maintenance if schema-ready Training route health fails", () => {
     const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
       BODYCAST_DEPLOY_SHA: trainingReleaseSha,
@@ -1215,9 +1179,9 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("unified-v4-fence-ready");
+    expect(events).toContain("prisma-db-identity");
+    expect(events).not.toContain("unified-v4-fence-start");
     expect(events).toContain("caddy-reload:maintenance");
-    expect(events).toContain("unified-v4-fence-aborted");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("fails closed instead of markerless V4 serving for a Training release tree", () => {

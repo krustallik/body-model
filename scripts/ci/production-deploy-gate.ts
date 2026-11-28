@@ -81,7 +81,7 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
         : recoveredV4Serve
           ? "Owner-authorized recovered-V4 serving is bound to the exact current main SHA and requires the completed production recovery marker plus the atomic currentness fence."
           : schemaReadyServing
-            ? "Owner-authorized serving is bound to the exact current main SHA and requires the staged app-ready schema marker plus the existing Training/Unified currentness fence."
+            ? "Owner-authorized serving is bound to the exact current main SHA and requires the staged app-ready schema marker, exact database identity, and application readiness."
         : "Owner-authorized non-serving deploy is bound to the exact current main SHA.",
       candidateSha: input.candidateSha,
       mode: migrationFreeServing ? "migration-free-serving"

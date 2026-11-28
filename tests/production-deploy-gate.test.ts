@@ -71,7 +71,7 @@ describe("evaluateProductionDeployGate", () => {
     expect(manualGate({ dispatchConfirm: "serve-schema-ready", nonServingDeploy: false, schemaReadyServing: true }))
       .toEqual({
         decision: "deploy",
-        reason: "Owner-authorized serving is bound to the exact current main SHA and requires the staged app-ready schema marker plus the existing Training/Unified currentness fence.",
+        reason: "Owner-authorized serving is bound to the exact current main SHA and requires the staged app-ready schema marker, exact database identity, and application readiness.",
         candidateSha: tip,
         mode: "schema-ready-serving",
       });

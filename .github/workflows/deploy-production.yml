@@ -159,7 +159,7 @@ jobs:
           elif [[ "$MODE" == "migration-free-serving" ]]; then
             echo "- mode: owner-confirmed migration-free exact-SHA blue-green app replacement; DB identity, schema preflight, and candidate health/readiness gate route publication while the prior app remains serving; loaded-route and public readiness/auth probes run immediately after publication and restore the prior route on failure" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "schema-ready-serving" ]]; then
-            echo "- mode: owner-confirmed route cutover for the already staged exact-SHA schema-ready app; existing Training/Unified currentness fence must pass" >> "$GITHUB_STEP_SUMMARY"
+            echo "- mode: owner-confirmed route cutover for the already staged exact-SHA schema-ready app; app-ready marker, database identity, and application readiness are checked without a Profile 1 currentness wait/fence" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "- mode: owner-authorized non-serving schema-cutover deploy; traffic remains in maintenance" >> "$GITHUB_STEP_SUMMARY"
           fi

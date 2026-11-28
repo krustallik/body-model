@@ -62,7 +62,9 @@ Owner-confirmed serving modes:
   confirmation `serve-schema-ready` serves the exact current-main app already
   staged behind maintenance with its app-ready schema marker. The migration is
   a separate, previously authorized operation; this serving dispatch does not
-  rerun it and still checks currentness before opening traffic.
+  rerun it or wait for Profile 1 Training/Unified currentness. It verifies the
+  app-ready marker, exact database identity, current-main SHA, application
+  readiness, and route publication before clearing the marker.
 - `serve_recovered_v4=true` with `non_serving_deploy=false` and confirmation
   `serve-after-current-v4-recovery` is reserved for an already completed,
   separately authorized no-app V4 recovery. It does not run Prisma migrations;

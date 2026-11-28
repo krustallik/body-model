@@ -682,11 +682,9 @@ serve_training_release() {
       || "$migration_free_marker_mode" == "training" ]] || {
       echo "Migration-free release marker mode is malformed." >&2; return 1;
     }
-    if [[ "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ]]; then
-      BODYCAST_AUTH_MULTIUSER_SERVE=1
-    else
-      BODYCAST_AUTH_MULTIUSER_SERVE=0
-    fi
+    # Marker cleanup does not change the app's Auth boundary. Probe it for every
+    # migration-free candidate, including later releases with no handoff marker.
+    BODYCAST_AUTH_MULTIUSER_SERVE=1
     export BODYCAST_AUTH_MULTIUSER_SERVE
     if [[ "$migration_free_marker_mode" == "none" ]]; then
       if read_bodycast_release_marker; then

@@ -300,6 +300,8 @@ describe("serving-route commit boundary", () => {
     expect(events).not.toContain("unified-v4-fence-committed");
     expect(events).not.toContain("compose-stop-app");
     expect(events).not.toContain("compose-remove-app");
+    expect(events).toContain("public-probe:200:https://bodycast.example.test/login");
+    expect(events).toContain("public-probe:401:https://bodycast.example.test/api/v1/days?limit=1");
     expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).toContain("--assert-prisma-database-identity");
   }, 30_000);
 
@@ -338,6 +340,23 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("true");
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
+    expect(events).toContain("public-probe:200:https://bodycast.example.test/api/v1/days?limit=1");
+    expect(events.match(/caddy-reload:serving/g)).toHaveLength(2);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("restores the prior route when a markerless candidate exposes anonymous history", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const priorRoute = readFileSync(routePath, "utf8");
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, { AUTH_CANDIDATE_PRIVATE_API_UNEXPECTED_200: "1" }));
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Auth candidate did not keep anonymous Training history access protected.");
+    expect(result.stderr).toContain("Prior app route was restored and confirmed healthy after the candidate probe failed.");
+    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
     expect(events).toContain("public-probe:200:https://bodycast.example.test/api/v1/days?limit=1");
     expect(events.match(/caddy-reload:serving/g)).toHaveLength(2);

@@ -809,8 +809,7 @@ elif [[ "$(cat "$ACTIVE_ROUTE_FILE" 2>/dev/null || true)" == "serving" \
     response_body='candidate unavailable'
     response_headers=$'HTTP/1.1 502 Bad Gateway\r\n'
   fi
-  if [[ ( "\${BODYCAST_MIGRATION_FREE_MARKER_MODE:-none}" == "auth" || "\${BODYCAST_MIGRATION_FREE_MARKER_MODE:-none}" == "training" ) \
-      && "$url" == *"/api/v1/days?"* ]]; then
+  if [[ "\${BODYCAST_AUTH_MULTIUSER_SERVE:-0}" == "1" && "$url" == *"/api/v1/days?"* ]]; then
     candidate_private_api_exposed=false
     if [[ "\${AUTH_PRIVATE_API_UNEXPECTED_200:-0}" == "1" \
         || ( "\${AUTH_CANDIDATE_PRIVATE_API_UNEXPECTED_200:-0}" == "1" \

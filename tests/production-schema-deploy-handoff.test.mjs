@@ -425,13 +425,11 @@ describe("schema deploy compatibility handoff", () => {
     const appReadyMarker = renderSchemaDeployTransition(handoff.bytes, "app-ready");
     expect(validateAuthMarkerForTrainingMigrationHandoff(appReadyMarker, {
       liveAppSha: previousDeploySha,
-      repositoryPath: process.cwd(),
     })).toMatchObject({ deploySha: previousDeploySha, state: "app-ready" });
 
     const sourceMarkerWitness = {
       ...validateAuthMarkerForTrainingMigrationHandoff(appReadyMarker, {
         liveAppSha: previousDeploySha,
-        repositoryPath: process.cwd(),
       }),
       liveAppSha: previousDeploySha,
     };
@@ -449,18 +447,15 @@ describe("schema deploy compatibility handoff", () => {
       preflightResult: capturePreflight,
       expectedReleaseSha: currentTestSha(),
       liveAppSha: previousDeploySha,
-      repositoryPath: process.cwd(),
     })).toMatchObject({ digest: sourceMarkerWitness.digest, deploySha: previousDeploySha, state: "app-ready" });
     expect(() => validateTrainingCaptureMarkerWitness({
       markerText: appReadyMarker,
       preflightResult: { ...capturePreflight, sourceReleaseMarker: { ...sourceMarkerWitness, digest: "0".repeat(64) } },
       expectedReleaseSha: currentTestSha(),
       liveAppSha: previousDeploySha,
-      repositoryPath: process.cwd(),
     })).toThrow(/differs from successful Training/);
     expect(() => validateAuthMarkerForTrainingMigrationHandoff(appReadyMarker, {
       liveAppSha: "f".repeat(40),
-      repositoryPath: process.cwd(),
     })).toThrow(/not the exact live Auth app-ready handoff/);
     const alteredAuthOrigin = appReadyMarker.toString("utf8").replace(
       `migrationOriginSha=${AUTH_MULTIUSER_MIGRATION_ORIGIN_SHA}`,
@@ -468,7 +463,6 @@ describe("schema deploy compatibility handoff", () => {
     );
     expect(() => validateAuthMarkerForTrainingMigrationHandoff(alteredAuthOrigin, {
       liveAppSha: previousDeploySha,
-      repositoryPath: process.cwd(),
     })).toThrow(/not the exact live Auth app-ready handoff/);
     for (const invalidPreflight of [
       { ...capturePreflight, manifestId: "unified-v4-republication-v1" },
@@ -482,7 +476,6 @@ describe("schema deploy compatibility handoff", () => {
         preflightResult: invalidPreflight,
         expectedReleaseSha: currentTestSha(),
         liveAppSha: previousDeploySha,
-        repositoryPath: process.cwd(),
       })).toThrow(/successful exact-SHA Training pre-maintenance evidence/);
     }
     expect(() => validateTrainingCaptureMarkerWitness({
@@ -490,7 +483,6 @@ describe("schema deploy compatibility handoff", () => {
       preflightResult: capturePreflight,
       expectedReleaseSha: TRAINING_MIGRATION_SHA,
       liveAppSha: previousDeploySha,
-      repositoryPath: process.cwd(),
     })).toThrow(/successful exact-SHA Training pre-maintenance evidence/);
   });
   it("hands off the Auth app-ready marker while retaining migration provenance", async () => {

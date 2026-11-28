@@ -652,7 +652,7 @@ export function validateSchemaDeployHandoffMarker(markerText) {
   return marker;
 }
 
-export function validateAuthMarkerForTrainingMigrationHandoff(markerText, { liveAppSha, repositoryPath }) {
+export function validateAuthMarkerForTrainingMigrationHandoff(markerText, { liveAppSha }) {
   const parsed = parseSchemaDeployMarker(markerText);
   const marker = parsed.marker;
   if (marker.schemaVersion !== 3 || marker.manifestId !== AUTH_MULTIUSER_MANIFEST_ID
@@ -668,7 +668,7 @@ export function validateAuthMarkerForTrainingMigrationHandoff(markerText, { live
 }
 
 export function validateTrainingCaptureMarkerWitness({
-  markerText, preflightResult, expectedReleaseSha, liveAppSha, repositoryPath,
+  markerText, preflightResult, expectedReleaseSha, liveAppSha,
 }) {
   if (!preflightResult || typeof preflightResult !== "object" || Array.isArray(preflightResult)
     || preflightResult.manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST_ID
@@ -687,7 +687,7 @@ export function validateTrainingCaptureMarkerWitness({
     || JSON.stringify(Object.keys(witness).sort()) !== JSON.stringify([...fields].sort())) {
     reject("Training capture lacks the exact retained Auth marker witness");
   }
-  const marker = validateAuthMarkerForTrainingMigrationHandoff(markerText, { liveAppSha, repositoryPath });
+  const marker = validateAuthMarkerForTrainingMigrationHandoff(markerText, { liveAppSha });
   const currentWitness = { ...marker, liveAppSha };
   if (JSON.stringify(Object.fromEntries(fields.map((field) => [field, currentWitness[field]])))
     !== JSON.stringify(Object.fromEntries(fields.map((field) => [field, witness[field]])))) {

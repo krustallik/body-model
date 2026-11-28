@@ -67,7 +67,7 @@ export function sourceReleaseMarkerDigest(preflightResult, manifestId) {
   if (!witness || typeof witness !== "object" || Array.isArray(witness)
     || JSON.stringify(Object.keys(witness).sort()) !== JSON.stringify(fields)
     || witness.schemaVersion !== 3 || witness.manifestId !== "auth-multiuser-v1"
-    || witness.migrationOriginSha !== "18e67d53856af1f4742bbe9626abbd005b70e8bf"
+    || !/^[a-f0-9]{40}$/.test(String(witness.migrationOriginSha ?? ""))
     || witness.state !== "app-ready" || witness.deploySha !== witness.liveAppSha
     || !/^[a-f0-9]{40}$/.test(String(witness.deploySha ?? ""))
     || !/^[a-f0-9]{64}$/.test(String(witness.digest ?? ""))

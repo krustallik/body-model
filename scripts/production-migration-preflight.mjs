@@ -949,7 +949,7 @@ async function main() {
         if (!sourceReleaseMarker || typeof sourceReleaseMarker !== "object" || Array.isArray(sourceReleaseMarker)
           || JSON.stringify(Object.keys(sourceReleaseMarker).sort()) !== JSON.stringify(fields.sort())
           || sourceReleaseMarker.schemaVersion !== 3 || sourceReleaseMarker.manifestId !== "auth-multiuser-v1"
-          || sourceReleaseMarker.migrationOriginSha !== "18e67d53856af1f4742bbe9626abbd005b70e8bf"
+          || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.migrationOriginSha ?? ""))
           || sourceReleaseMarker.state !== "app-ready" || sourceReleaseMarker.deploySha !== sourceReleaseMarker.liveAppSha
           || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))
           || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.digest ?? ""))

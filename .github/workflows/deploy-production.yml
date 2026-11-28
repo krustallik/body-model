@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_production_deploy:
-        description: Type deploy for schema cutover, serve-migration-free for owner-confirmed serving, or initialize-empty-bodycast-db for a clean new VPS
+        description: Type deploy for a non-serving schema cutover, serve-migration-free for Blue-Green serving, serve-after-current-v4-recovery for recovered-V4 serving, serve-schema-ready for staged schema serving, or initialize-empty-bodycast-db for a clean new VPS
         required: true
         type: string
       commit_sha:
@@ -13,7 +13,7 @@ on:
         required: true
         type: string
       non_serving_deploy:
-        description: Keep traffic in maintenance for a schema cutover; select false only with fresh_empty_install
+        description: Keep the app behind maintenance; select false only for an explicitly selected supported serving mode
         required: true
         default: true
         type: boolean
@@ -28,7 +28,7 @@ on:
         default: false
         type: boolean
       migration_free_serving:
-        description: Replace the existing app without migrations; traffic stays in maintenance until exact DB/raw-input checks and the held Training/Unified currentness fence pass
+        description: Build and readiness-check the alternate app slot; after database identity and schema compatibility checks, switch Caddy to the exact current-main app without migrations or derived-data replay
         required: true
         default: false
         type: boolean
@@ -167,7 +167,7 @@ jobs:
           elif [[ "$MODE" == "recovered-v4-serving" ]]; then
             echo "- mode: separately confirmed exact-SHA serving after a completed no-app V4 recovery; candidate starts behind verified maintenance and traffic commits only under the PostgreSQL currentness fence" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "migration-free-serving" ]]; then
-            echo "- mode: owner-confirmed migration-free exact-SHA app replacement; maintenance remains active until DB/raw-input identity, exact schema, healthy candidate, and held Training/Unified currentness fence pass" >> "$GITHUB_STEP_SUMMARY"
+            echo "- mode: owner-confirmed migration-free exact-SHA blue-green app replacement; DB identity, schema preflight, and candidate health/readiness gate route publication while the prior app remains serving; loaded-route and public readiness/auth probes run immediately after publication and restore the prior route on failure" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "schema-ready-serving" ]]; then
             echo "- mode: owner-confirmed route cutover for the already staged exact-SHA schema-ready app; existing Training/Unified currentness fence must pass" >> "$GITHUB_STEP_SUMMARY"
           else

@@ -8,8 +8,6 @@ import { canonicalSha256 } from "./production-migration-authorization.mjs";
 import { isCanonicalPostgresDatabaseIdentity, matchesPostgresDatabaseIdentityDigest, normalizePostgresDatabaseIdentityRow } from "./postgres-database-identity.mjs";
 import { acknowledgePrismaSpawn, readAuthPredecessorMarker, writeDdlStartingMarker } from "./production-release-marker.mjs";
 
-const AUTH_MULTIUSER_MIGRATION_ORIGIN_SHA = "18e67d53856af1f4742bbe9626abbd005b70e8bf";
-
 function reject(message) {
   throw new Error("Refusing Prisma DDL: " + message);
 }
@@ -132,7 +130,6 @@ export async function assertPrismaMigrationAuthorized(environment = process.env,
     if (verified.receipt.manifestId !== "training-session-context-v1"
       || verified.receipt.sourceReleaseMarkerDigest !== sourceReleaseMarker.digest
       || sourceReleaseMarker.schemaVersion !== 3 || sourceReleaseMarker.manifestId !== "auth-multiuser-v1"
-      || sourceReleaseMarker.migrationOriginSha !== AUTH_MULTIUSER_MIGRATION_ORIGIN_SHA
       || sourceReleaseMarker.state !== "app-ready" || sourceReleaseMarker.deploySha !== sourceReleaseMarker.liveAppSha
       || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))
       || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.digest ?? ""))) {

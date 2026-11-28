@@ -251,7 +251,7 @@ describe("active production release entrypoints", () => {
     expect(gate).toContain('input.dispatchConfirm !== "serve-schema-ready"');
   });
 
-  it("limits migration-free serving to exact owner confirmation and fenced existing-host replacement", () => {
+  it("limits app-only serving to DB identity and health while preserving scoped currentness operations", () => {
     const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8");
     const deploy = readFileSync(resolve("scripts/deploy.sh"), "utf8");
     const cutover = readFileSync(resolve("scripts/production-traffic-cutover.sh"), "utf8");
@@ -279,25 +279,55 @@ describe("active production release entrypoints", () => {
     expect(deploy).toContain("BODYCAST_MIGRATION_FREE_CANDIDATE");
     expect(deploy).not.toContain("migration_free_expected_migration_count");
     expect(deploy).not.toContain("BODYCAST_EXPECTED_MIGRATION_COUNT");
-    expect(deploy).toContain("--capture-raw-input-fingerprint");
-    expect(deploy).toContain("production-writer-drain.sh\" --assert");
+    expect(deploy).toContain("run_schema_preflight");
+    expect(deploy).toContain("bodycast_capture_production_db_identity");
+    expect(deploy).toContain("BODYCAST_BLUE_GREEN_SERVING=1");
+    expect(deploy).not.toContain("--capture-raw-input-fingerprint");
+    expect(deploy).not.toContain("--hold-currentness-fence");
     expect(deploy).toContain('production-traffic-cutover.sh" migration-free-serving');
     expect(deploy).toContain('docker compose');
-    expect(deploy).toContain('--no-deps --force-recreate "$APP_SERVICE"');
+    expect(deploy).toContain('compose_app_slot up -d --no-deps --force-recreate "$candidate_service"');
     expect(deploy).not.toMatch(/prisma\s+migrate\s+deploy|prisma\s+migrate\s+reset/);
 
     expect(schemaPreflight).toContain("prisma migrate status");
+    const statusCheckAt = schemaPreflight.indexOf("prisma migrate status");
+    const schemaDiffAt = schemaPreflight.indexOf("prisma migrate diff");
+    expect(schemaDiffAt).toBeGreaterThan(statusCheckAt);
+    expect(schemaPreflight).toContain("--from-schema-datasource prisma/schema.prisma");
+    expect(schemaPreflight).toContain("--to-schema-datamodel prisma/schema.prisma");
+    expect(schemaPreflight).toContain("--exit-code");
+    expect(schemaPreflight).toContain('if [[ "$schema_diff_code" -ne 0 ]]; then');
     expect(schemaPreflight).not.toContain("EXPECTED_MIGRATION_COUNT");
     expect(schemaPreflight).not.toContain('"_prisma_migrations"');
     expect(schemaPreflight).toContain("Database schema is up to date");
     expect(dbIdentity).toContain("current_database()");
     expect(dbIdentity).toContain("pg_is_in_recovery()");
     expect(dbIdentity).toContain("bodycast_assert_prisma_database_identity_matches");
+    expect(dbIdentity).toContain("--assert-prisma-database-identity");
+    expect(dbIdentity).not.toContain("--profile-id 1");
+    expect(currentnessCheck).toContain("if (!assertPrismaDatabaseIdentity && requestedProfileId === null)");
     expect(attestation).toContain("verifyProductionDeployAttestation");
     expect(attestation).toContain("consumeProductionDeployAttestationJti");
     expect(dockerfile).toContain("scripts/production-v4-recovery-evidence.ts scripts/production-migration-free-acceptance.ts ./scripts/");
-    expect(routeProbes).toContain("/api/v1/days?to=2026-10-22&limit=100&offset=0");
-    expect(routeProbes).toContain("BODYCAST_TRAINING_HISTORY_ENERGY_CURRENT");
+    expect(routeProbes).toContain("bodycast_probe_public_current_app || return 1");
+    expect(routeProbes).toContain("/api/v1/days?limit=1");
+    expect(routeProbes).not.toContain("BODYCAST_TARGET_STRENGTH_SESSION_ID");
+    expect(routeProbes).not.toContain("BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID");
+    expect(routeProbes).not.toContain("2026-10-22");
+    const appOnlyCutoverStart = cutover.indexOf('if [[ "$migration_free_serving" == "true" && "$blue_green_serving" == "1" ]]; then');
+    const currentnessPathStart = cutover.indexOf("# Hold the same profile advisory transaction lock", appOnlyCutoverStart);
+    const appOnlyCutover = cutover.slice(appOnlyCutoverStart, currentnessPathStart);
+    expect(appOnlyCutoverStart).toBeGreaterThan(-1);
+    expect(currentnessPathStart).toBeGreaterThan(appOnlyCutoverStart);
+    expect(appOnlyCutover).toContain("bodycast_assert_production_db_identity_unchanged");
+    expect(appOnlyCutover).toContain("bodycast_assert_prisma_database_identity_matches");
+    expect(appOnlyCutover).toContain("bodycast_assert_migration_free_attestation_receipt");
+    expect(appOnlyCutover).toContain('publish_blue_green_candidate_route "$staged_route" "$previous_route_stage" ""');
+    expect(appOnlyCutover).not.toContain("--profile-id 1");
+    expect(appOnlyCutover).not.toContain("--wait-training-refresh-current");
+    expect(appOnlyCutover).not.toContain("--hold-currentness-fence");
+    expect(appOnlyCutover).not.toContain("--capture-raw-input-fingerprint");
+    expect(cutover).toContain("restore_blue_green_prior_route");
     expect(cutover).toContain("--hold-currentness-fence --expected-raw-input-fingerprint");
     expect(cutover).toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE");
     expect(cutover).toContain("BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS");
@@ -311,7 +341,7 @@ describe("active production release entrypoints", () => {
     expect(currentnessCheck).not.toContain("HealthSyncAudit retention could delete raw audit rows");
     expect(recoveryEvidence).not.toContain("import.meta.url");
     expect(cutover).toContain('-e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity"');
-    expect(deploy).toContain('-e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity"');
+    expect(deploy).toContain('BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity"');
     expect(cutover).toContain('require_absent_marker=true');
     expect(currentnessCheck).toContain("Health/Training raw-input integrity differs from the pre-deploy baseline.");
   });

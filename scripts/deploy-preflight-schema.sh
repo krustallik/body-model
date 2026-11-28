@@ -60,5 +60,21 @@ if ! grep -Eqi 'Database schema is up to date' "$status_log"; then
   exit 2
 fi
 
+: >"$status_log"
+set +e
+compose --profile tools run --rm --no-deps --entrypoint npx migrate prisma migrate diff \
+  --from-schema-datasource prisma/schema.prisma \
+  --to-schema-datamodel prisma/schema.prisma \
+  --exit-code >"$status_log" 2>&1
+schema_diff_code=$?
+set -e
+cat "$status_log"
+
+if [[ "$schema_diff_code" -ne 0 ]]; then
+  echo "BLOCKED: the live PostgreSQL schema differs from this checkout's Prisma data model, or schema compatibility could not be verified (prisma migrate diff exited ${schema_diff_code})." >&2
+  rm -f "$status_log"
+  exit 2
+fi
+
 rm -f "$status_log"
-echo "Schema preflight OK: production database schema matches applied migrations for this checkout."
+echo "Schema preflight OK: migration history is current and the live PostgreSQL schema matches this checkout's Prisma data model."

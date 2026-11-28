@@ -135,7 +135,7 @@ function parseAuthPredecessorMarker(text) {
     sourceMarkerDigest: values.sourceMarkerDigest,
     compatibilityDigest: values.compatibilityDigest,
   };
-  if (marker.manifestId !== "auth-multiuser-v1" || marker.migrationOriginSha !== "18e67d53856af1f4742bbe9626abbd005b70e8bf"
+  if (marker.manifestId !== "auth-multiuser-v1" || !SHA.test(marker.migrationOriginSha)
     || !SHA.test(marker.deploySha) || marker.state !== "app-ready" || !RUN_ID.test(marker.workflowRunId)
     || !Number.isSafeInteger(marker.workflowRunAttempt) || marker.workflowRunAttempt < 1
     || !/^[A-Za-z0-9-]{16,80}$/.test(marker.authorizationId) || !DIGEST.test(marker.lineageDigest)
@@ -158,7 +158,7 @@ function assertAuthPredecessorMarker(existing, expectedPriorDigest, expected, re
   const markerKeys = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
     "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest", "compatibilityDigest"];
   if (!existing || existing.digest !== expectedPriorDigest || marker?.schemaVersion !== 3
-    || marker.manifestId !== "auth-multiuser-v1" || marker.migrationOriginSha !== "18e67d53856af1f4742bbe9626abbd005b70e8bf"
+    || marker.manifestId !== "auth-multiuser-v1" || !SHA.test(String(marker.migrationOriginSha ?? ""))
     || marker.state !== "app-ready" || marker.deploySha !== expected.liveAppSha || expected.liveAppSha !== expected.deploySha
     || !/^[a-f0-9]{40}$/.test(String(releaseSha ?? ""))
     || markerKeys.some((key) => marker[key] !== expected[key])) {

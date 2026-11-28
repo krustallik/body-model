@@ -14,17 +14,21 @@ import {
   persistedPayloadFromUnknown,
 } from "@/modules/training/persisted-load-accounting-v1";
 
-function profileIdArg(): number {
+function profileIdArg(): number | null {
   const index = process.argv.indexOf("--profile-id");
-  const value = index < 0 ? undefined : Number(process.argv[index + 1]);
-  if (!Number.isInteger(value) || value! <= 0) throw new Error("Usage: node unified-v4-traffic-check.mjs --profile-id <positive integer>");
+  if (index < 0) return null;
+  const value = Number(process.argv[index + 1]);
+  if (!Number.isInteger(value) || value! <= 0) throw new Error("--profile-id must be a positive integer.");
   return value!;
 }
 
-const profileId = profileIdArg();
 const holdCurrentnessFence = process.argv.includes("--hold-currentness-fence");
 const preTrainingMigration = process.argv.includes("--pre-training-migration");
 const assertPrismaDatabaseIdentity = process.argv.includes("--assert-prisma-database-identity");
+const requestedProfileId = profileIdArg();
+if (!assertPrismaDatabaseIdentity && requestedProfileId === null) {
+  throw new Error("Usage: node unified-v4-traffic-check.mjs --profile-id <positive integer>");
+}
 const captureRawInputFingerprint = process.argv.includes("--capture-raw-input-fingerprint");
 const waitTrainingRefreshCurrent = process.argv.includes("--wait-training-refresh-current");
 const waitTrainingRefreshGenerations = process.argv.includes("--wait-training-refresh-generations");
@@ -50,7 +54,7 @@ const expectedHealthSyncAuditPruneEvents = parseJsonEvidence(
 );
 const expectedPrismaDatabaseIdentity = process.env.BODYCAST_EXPECTED_PRISMA_DB_IDENTITY ?? null;
 if (ownerAuthorizedActiveEnergyConvergence
-  && (profileId !== 1 || holdCurrentnessFence || preTrainingMigration || assertPrismaDatabaseIdentity
+  && (requestedProfileId !== 1 || holdCurrentnessFence || preTrainingMigration || assertPrismaDatabaseIdentity
     || captureRawInputFingerprint || waitTrainingRefreshCurrent || waitTrainingRefreshGenerations || expectedRawInputFingerprint !== null
     || expectedHealthSyncAuditRetentionBaselineText !== null || expectedHealthSyncAuditPruneEventsText !== null
     || !expectedPrismaDatabaseIdentity)) {
@@ -59,16 +63,16 @@ if (ownerAuthorizedActiveEnergyConvergence
 if (waitTrainingRefreshCurrent && waitTrainingRefreshGenerations) {
   throw new Error("Choose either the strict currentness wait or the generation-only Training/Health wait.");
 }
-if (captureRawInputFingerprint && (holdCurrentnessFence || preTrainingMigration || profileId !== 1)) {
+if (captureRawInputFingerprint && (holdCurrentnessFence || preTrainingMigration || requestedProfileId !== 1)) {
   throw new Error("Raw-input fingerprint capture is restricted to standalone production profile 1 evidence.");
 }
 if (assertPrismaDatabaseIdentity
   && (holdCurrentnessFence || captureRawInputFingerprint || waitTrainingRefreshCurrent
-    || waitTrainingRefreshGenerations || preTrainingMigration || profileId !== 1)) {
-  throw new Error("Prisma database identity assertion is restricted to standalone production profile 1 evidence.");
+    || waitTrainingRefreshGenerations || preTrainingMigration)) {
+  throw new Error("Prisma database identity assertion must run as a standalone read-only check.");
 }
 if ((waitTrainingRefreshCurrent || waitTrainingRefreshGenerations)
-  && (holdCurrentnessFence || captureRawInputFingerprint || preTrainingMigration || profileId !== 1)) {
+  && (holdCurrentnessFence || captureRawInputFingerprint || preTrainingMigration || requestedProfileId !== 1)) {
   throw new Error("Training refresh generation wait is restricted to standalone production profile 1 evidence.");
 }
 if (expectedRawInputFingerprintIndex >= 0
@@ -130,7 +134,7 @@ async function assertPrismaDatabaseIdentityV1(client: typeof prisma) {
   return actual;
 }
 
-async function assertMigrationFreeEnergyAcceptanceV1(client: typeof prisma) {
+async function assertMigrationFreeEnergyAcceptanceV1(client: typeof prisma, profileId: number) {
   const { evaluateMigrationFreeEnergyAcceptanceV1 } = await import("./production-migration-free-acceptance");
   const [workoutAliases, workouts] = await Promise.all([
     client.activeEnergyEventAlias.findMany({
@@ -319,6 +323,16 @@ async function waitForRouteCommit(timeoutMs: number): Promise<string> {
 }
 
 const verify = async () => {
+  if (assertPrismaDatabaseIdentity) {
+    const identity = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+      return assertPrismaDatabaseIdentityV1(tx as unknown as typeof prisma);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 5_000, timeout: 15_000 });
+    process.stdout.write(`BODYCAST_PRISMA_DB_IDENTITY=${identity}\n`);
+    return;
+  }
+  if (requestedProfileId === null) throw new Error("A positive --profile-id is required for profile-scoped checks.");
+  const profileId = requestedProfileId;
   if (ownerAuthorizedActiveEnergyConvergence) {
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
@@ -333,14 +347,6 @@ const verify = async () => {
       targetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
     });
     process.stdout.write("BODYCAST_ACTIVE_ENERGY_CONVERGENCE_COMPLETE\n");
-    return;
-  }
-  if (assertPrismaDatabaseIdentity) {
-    const identity = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-      return assertPrismaDatabaseIdentityV1(tx as unknown as typeof prisma);
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, maxWait: 5_000, timeout: 15_000 });
-    process.stdout.write(`BODYCAST_PRISMA_DB_IDENTITY=${identity}\n`);
     return;
   }
   if (waitTrainingRefreshCurrent || waitTrainingRefreshGenerations) {
@@ -447,7 +453,7 @@ const verify = async () => {
       throw new Error("Training serving is blocked until requestedGeneration equals completedGeneration.");
     }
     const p1EnergyAcceptance = expectedRawInputFingerprint === null
-      ? null : await assertMigrationFreeEnergyAcceptanceV1(tx as unknown as typeof prisma);
+      ? null : await assertMigrationFreeEnergyAcceptanceV1(tx as unknown as typeof prisma, profileId);
     if (p1EnergyAcceptance !== null) {
       process.stdout.write(`BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID ${p1EnergyAcceptance.diagnosticWorkoutId}\n`);
       process.stdout.write(`BODYCAST_TARGET_STRENGTH_SESSION_ID ${p1EnergyAcceptance.targetStrengthSessionId}\n`);

@@ -1,0 +1,12 @@
+services:
+  app-candidate:
+    extends:
+      file: docker-compose.prod.yml
+      service: app
+    image: bodycast-app-candidate:latest
+    container_name: bodycast-app-candidate
+    profiles: ["candidate"]
+    labels:
+      org.bodycast.release-sha: ${BODYCAST_DEPLOY_SHA:-unknown}
+    environment:
+      BODYCAST_DISABLE_BACKGROUND_WORKERS: "1"

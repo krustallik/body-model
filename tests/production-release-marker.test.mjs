@@ -33,7 +33,7 @@ describe("durable Prisma DDL marker handoff", () => {
   it("parses only the closed Auth app-ready predecessor marker shape", async () => {
     const fixture = await markerFixture();
     const text = [
-      "schemaVersion=3", "manifestId=auth-multiuser-v1", `migrationOriginSha=${AUTH_MULTIUSER_MIGRATION_APP_SHA}`,
+      "schemaVersion=3", "manifestId=auth-multiuser-v1", `migrationOriginSha=${"f".repeat(40)}`,
       `deploySha=${AUTH_PREVIOUS_DEPLOY_SHA}`, "state=app-ready", "workflowRunId=41545707543", "workflowRunAttempt=1",
       "authorizationId=auth-marker-predecessor-test", `lineageDigest=${"a".repeat(64)}`, "spawnState=started",
       `sourceMarkerDigest=${"b".repeat(64)}`, `compatibilityDigest=${"c".repeat(64)}`, "",
@@ -43,9 +43,11 @@ describe("durable Prisma DDL marker handoff", () => {
     const parsed = await readAuthPredecessorMarker(fixture.markerPath);
     expect(parsed.marker).toMatchObject({
       schemaVersion: 3, manifestId: "auth-multiuser-v1", state: "app-ready",
-      deploySha: AUTH_PREVIOUS_DEPLOY_SHA, migrationOriginSha: AUTH_MULTIUSER_MIGRATION_APP_SHA,
+      deploySha: AUTH_PREVIOUS_DEPLOY_SHA, migrationOriginSha: "f".repeat(40),
     });
     expect(parsed.digest).toMatch(/^[a-f0-9]{64}$/);
+    await writeFile(fixture.markerPath, text.replace(`migrationOriginSha=${"f".repeat(40)}`, "migrationOriginSha=not-a-sha"));
+    await expect(readAuthPredecessorMarker(fixture.markerPath)).rejects.toThrow(/values are invalid/);
     await writeFile(fixture.markerPath, text.replace("state=app-ready", "state=ddl-started"));
     await expect(readAuthPredecessorMarker(fixture.markerPath)).rejects.toThrow(/values are invalid/);
   });

@@ -21,6 +21,7 @@ const temporaryRoots: string[] = [];
 const activeFixtureChildren = new Set<ChildProcess>();
 export const PREVIOUS_SHA = "1".repeat(40);
 export const PREVIOUS_CONTAINER_ID = "e".repeat(64);
+export const CANDIDATE_CONTAINER_ID = "f".repeat(64);
 export const PREVIOUS_IMAGE_ID = `sha256:${"a".repeat(64)}`;
 export const LATEST_IMAGE_ID = `sha256:${"b".repeat(64)}`;
 export const CANDIDATE_IMAGE_ID = `sha256:${"c".repeat(64)}`;
@@ -101,7 +102,7 @@ bodycast.example.test {
 `;
 }
 
-function servingRoute(): string {
+export function servingRoute(upstream = "bodycast-app-prod"): string {
   return `http://bodycast.example.test {
     redir https://bodycast.example.test{uri} permanent
 }
@@ -114,7 +115,7 @@ bodycast.example.test {
         Referrer-Policy "no-referrer"
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
     }
-    reverse_proxy bodycast-app-prod:3000
+    reverse_proxy ${upstream}:3000
 }
 `;
 }
@@ -173,6 +174,7 @@ if [[ "$1" == "image" && "$2" == "inspect" ]]; then
   if [[ "$3" == "--format" ]]; then format="$4"; image="$5"; else format=""; image="$3"; fi
   case "$image" in
     bodycast-app:latest) image_file="$IMAGE_LATEST" ;;
+    bodycast-app-candidate:latest) image_file="$CANDIDATE_APP_IMAGE_FILE" ;;
     bodycast-app:rollback) image_file="$IMAGE_ROLLBACK" ;;
     bodycast-app:deploy-rollback) image_file="$IMAGE_DEPLOY_ROLLBACK" ;;
     bodycast-app:rollback-preflight-*)
@@ -314,6 +316,15 @@ if [[ "$1" == "compose" ]]; then
     if [[ "$schema_count" -ge 2 ]]; then advance_main final-schema; fi
     exit 0
   fi
+  if [[ "$joined" == *" run --rm --no-deps --entrypoint npx migrate prisma migrate diff "* ]]; then
+    event "schema-model-diff"
+    if [[ "\${FAIL_SCHEMA_MODEL_DIFF:-0}" == "1" ]]; then
+      printf '%s\n' 'Synthetic Prisma schema drift detected.' >&2
+      exit 2
+    fi
+    printf '%s\n' 'No difference detected.'
+    exit 0
+  fi
 if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node migrate "* ]]; then
     if [[ "$joined" == *"production-full-history-recalculate.mjs"* ]]; then
       event "full-history-recalculate"
@@ -405,6 +416,21 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$IMAGE_LATEST"
     exit 0
   fi
+  if [[ "$joined" == *" build app-candidate "* ]]; then
+    event "compose-build-app-candidate"
+    printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE"
+    exit 0
+  fi
+  if [[ "$joined" == *" up -d --no-deps --force-recreate app-candidate "* ]]; then
+    event "compose-up-app-candidate"
+    printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE"
+    printf '%s\n' "\${BODYCAST_DEPLOY_SHA:?}" > "$CANDIDATE_APP_SHA_FILE"
+    printf '%s\n' "$CANDIDATE_CONTAINER_ID" > "$CANDIDATE_APP_CONTAINER_ID_FILE"
+    printf '%s\n' healthy > "$CANDIDATE_APP_STATUS_FILE"
+    printf '%s\n' true > "$CANDIDATE_APP_PRESENT_FILE"
+    printf '%s\n' always > "$CANDIDATE_APP_RESTART_FILE"
+    exit 0
+  fi
   if [[ "$joined" == *" up -d --no-deps --force-recreate app "* || "$joined" == *" up -d --no-deps --no-build app "* ]]; then
     event "compose-up-app"
     if [[ "\${FAIL_CANDIDATE_UP:-0}" == "1" \
@@ -449,6 +475,11 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     fi
     exit 0
   fi
+  if [[ "$joined" == *" stop app-candidate"* ]]; then
+    printf '%s\n' exited > "$CANDIDATE_APP_STATUS_FILE"
+    event "compose-stop-app-candidate"
+    exit 0
+  fi
   if [[ "$4" == "stop" && "$5" == "app" ]]; then
     if [[ "\${ASSERT_CAPTURE_BEFORE_STOP:-0}" == "1" ]]; then
       git_dir="$("$REAL_GIT" -C "$FIXTURE_REPO" rev-parse --absolute-git-dir)"
@@ -470,6 +501,11 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     printf '%s\n' exited > "$APP_STATUS_FILE"
     exit 0
   fi
+  if [[ "$joined" == *" rm --force app-candidate"* ]]; then
+    event "compose-remove-app-candidate"
+    printf '%s\n' false > "$CANDIDATE_APP_PRESENT_FILE"
+    exit 0
+  fi
   if [[ "$joined" == *" rm --force app "* ]]; then
     event "compose-remove-app"
     if [[ "\${FAIL_COMPOSE_RM:-0}" == "1" ]]; then
@@ -483,6 +519,10 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
   exit 90
 fi
 if [[ "$1" == "inspect" ]]; then
+  if [[ "$4" == "gymbeam-caddy" && "$3" == *"{{range .Mounts}}"* ]]; then
+    printf '%s\n' "$CADDY_ADMIN_SOURCE"
+    exit 0
+  fi
   if [[ "$2" == "bodycast-app-prod" && "$#" -eq 2 ]]; then
     if [[ "\${FAIL_DOCKER_APP_INSPECT:-0}" == "1" ]]; then
       event "docker-app-inspect-json-failed"
@@ -508,6 +548,18 @@ if [[ "$1" == "inspect" ]]; then
   fi
   if [[ "$target" == "bodycast-db-prod" && "$format" == *"{{.Image}}"* ]]; then
     printf '%s\n' "sha256:$(printf 'b%.0s' {1..64})"
+    exit 0
+  fi
+  if [[ "$target" == "bodycast-app-candidate" && "$format" == *"{{.Id}}|{{.Image}}|"* ]]; then
+    [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]] || exit 1
+    printf '%s|%s|%s|running|%s\n' \
+      "$(cat "$CANDIDATE_APP_CONTAINER_ID_FILE")" "$(cat "$CANDIDATE_APP_IMAGE_FILE")" \
+      "$(cat "$CANDIDATE_APP_SHA_FILE")" "$(cat "$CANDIDATE_APP_STATUS_FILE")"
+    exit 0
+  fi
+  if [[ "$target" == "bodycast-app-candidate" && "$format" == *"{{.Id}}"* ]]; then
+    [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]] || exit 1
+    cat "$CANDIDATE_APP_CONTAINER_ID_FILE"
     exit 0
   fi
   if [[ "$target" == "bodycast-app-prod" && "\${FAIL_DOCKER_APP_INSPECT:-0}" == "1" ]]; then
@@ -536,6 +588,12 @@ if [[ "$1" == "inspect" ]]; then
     bodycast-app-prod:*org.bodycast.release-sha*) cat "$APP_SHA_FILE" ;;
     bodycast-app-prod:*HostConfig.RestartPolicy.Name*) cat "$APP_RESTART_FILE" ;;
     bodycast-app-prod:*State.Status*) cat "$APP_STATUS_FILE" ;;
+    bodycast-app-candidate:*State.Status*Health.Status*) printf '%s\n' "running|$(cat "$CANDIDATE_APP_STATUS_FILE")" ;;
+    bodycast-app-candidate:*Image*) cat "$CANDIDATE_APP_IMAGE_FILE" ;;
+    bodycast-app-candidate:*Health.Status*|bodycast-app-candidate:*State.Health*) cat "$CANDIDATE_APP_STATUS_FILE" ;;
+    bodycast-app-candidate:*org.bodycast.release-sha*) cat "$CANDIDATE_APP_SHA_FILE" ;;
+    bodycast-app-candidate:*HostConfig.RestartPolicy.Name*) cat "$CANDIDATE_APP_RESTART_FILE" ;;
+    bodycast-app-candidate:*State.Status*) cat "$CANDIDATE_APP_STATUS_FILE" ;;
     gymbeam-caddy:*State.Status*) printf '%s\n' running ;;
     *) echo "unhandled docker inspect fixture target/format: $target $format" >&2; exit 91 ;;
   esac
@@ -576,10 +634,24 @@ if [[ "$1" == "ps" ]]; then
     event "docker-ps-failed"
     exit 59
   fi
+  if [[ "$joined" == *"name=^/bodycast-app-candidate$"* ]]; then
+    if [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-candidate; fi
+    exit 0
+  fi
+  if [[ "$joined" == *"name=^/bodycast-app-prod$"* ]]; then
+    if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-prod; fi
+    exit 0
+  fi
   if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-prod; fi
+  if [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-candidate; fi
   exit 0
 fi
 if [[ "$1" == "update" ]]; then
+  if [[ "\${3:-}" == "bodycast-app-candidate" ]]; then
+    printf '%s\n' no > "$CANDIDATE_APP_RESTART_FILE"
+    event "candidate-restart-disabled"
+    exit 0
+  fi
   printf '%s\n' no > "$APP_RESTART_FILE"
   event "restart-disabled"
   exit 0
@@ -591,6 +663,11 @@ if [[ "$1" == "stop" && "$2" == "--time" && "$4" == "bodycast-app-prod" ]]; then
   fi
   printf '%s\n' exited > "$APP_STATUS_FILE"
   event "direct-app-stop"
+  exit 0
+fi
+if [[ "$1" == "stop" && "$2" == "--time" && "$4" == "bodycast-app-candidate" ]]; then
+  printf '%s\n' exited > "$CANDIDATE_APP_STATUS_FILE"
+  event "direct-candidate-stop"
   exit 0
 fi
 if [[ "$1" == "info" || "$1" == "port" ]]; then exit 0; fi
@@ -667,6 +744,7 @@ if [[ "$1" == "exec" && ( "$2" == "gymbeam-caddy" || ( "$2" == "-i" && "$3" == "
     fi
     if [[ "$route_kind" == "serving" ]]; then
       printf '%s\n' serving > "$ACTIVE_ROUTE_FILE"
+      sed -n 's/^[[:space:]]*reverse_proxy \(bodycast-app-prod\|bodycast-app-candidate\):3000[[:space:]]*$/\1/p' "$ROUTE_FILE" > "$CADDY_LOADED_UPSTREAM_FILE"
       event "caddy-serving-sha:$(cat "$APP_SHA_FILE")"
       if [[ "\${CORRUPT_ROUTE_AFTER_SERVING_RELOAD:-0}" == "1" ]]; then
         printf '%s\n' '# fixture route changed after Caddy loaded serving config' >> "$ROUTE_FILE"
@@ -674,10 +752,20 @@ if [[ "$1" == "exec" && ( "$2" == "gymbeam-caddy" || ( "$2" == "-i" && "$3" == "
       fi
     else
       printf '%s\n' maintenance > "$ACTIVE_ROUTE_FILE"
+      printf '%s\n' maintenance > "$CADDY_LOADED_UPSTREAM_FILE"
     fi
     event "caddy-active-config:$route_kind"
     exit 0
   fi
+fi
+if [[ "$1" == "exec" && ( "$2" == "bodycast-app-candidate" || "$2" == "$(cat "$CANDIDATE_APP_CONTAINER_ID_FILE" 2>/dev/null || true)" ) ]]; then
+  if [[ "\${FAIL_CANDIDATE_LOCAL_HEALTH:-0}" == "1" ]]; then
+    event "candidate-local-health-failed"
+    exit 22
+  fi
+  event "candidate-health-endpoint"
+  printf '%s\n' '{"status":"ok"}'
+  exit 0
 fi
 if [[ "$1" == "exec" && ( "$2" == "bodycast-app-prod" || "$2" == "$(cat "$APP_CONTAINER_ID_FILE" 2>/dev/null || true)" ) ]]; then
   if [[ "\${FAIL_CANDIDATE_LOCAL_HEALTH:-0}" == "1" \
@@ -718,38 +806,34 @@ if [[ "$(cat "$ACTIVE_ROUTE_FILE" 2>/dev/null || true)" == "maintenance" ]]; the
   route_marker="$(sed -n 's/^[[:space:]]*X-BodyCast-Deploy-Maintenance "\([A-Za-z0-9][A-Za-z0-9._-]*\)"[[:space:]]*$/\1/p' "$ROUTE_FILE" | head -n 1)"
   response_headers+="X-BodyCast-Deploy-Maintenance: $route_marker"$'\r\n'
 elif [[ "$(cat "$ACTIVE_ROUTE_FILE" 2>/dev/null || true)" == "serving" \
-    && "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" \
-    && "$(cat "$APP_STATUS_FILE" 2>/dev/null || true)" == "healthy" ]]; then
+    && ( ( "$(grep -E 'reverse_proxy bodycast-app-candidate:3000' "$ROUTE_FILE" 2>/dev/null || true)" != "" \
+      && "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" \
+      && "$(cat "$CANDIDATE_APP_STATUS_FILE" 2>/dev/null || true)" == "healthy" ) \
+      || ( "$(grep -E 'reverse_proxy bodycast-app-prod:3000' "$ROUTE_FILE" 2>/dev/null || true)" != "" \
+        && "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" \
+        && "$(cat "$APP_STATUS_FILE" 2>/dev/null || true)" == "healthy" ) ) ]]; then
   status=200
   response_body='{"status":"ok"}'
   response_headers=$'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
-  if [[ "$url" == *"/api/v1/days?"* ]]; then
-    history_events=""
-    for event_id in $(seq 1 "\${CANDIDATE_HISTORY_EVENT_COUNT:-33}"); do
-      [[ -z "$history_events" ]] || history_events+=','
-      history_events+="{\"eventId\":\"workout-$event_id\",\"source\":\"workout\",\"type\":\"Running\",\"occurrenceAt\":\"2026-10-21T12:00:00.000Z\",\"activeEnergyKcal\":100,\"energySource\":\"garmin-active-kcal\"}"
-    done
-    strength_session_id=900
-    if [[ "\${FAIL_CANDIDATE_STRENGTH_SESSION_MATCH:-0}" == "1" ]]; then strength_session_id=901; fi
-    strength_event="{\"eventId\":\"workout-34\",\"source\":\"matched\",\"type\":\"Traditional Strength Training\",\"occurrenceAt\":\"2026-10-22T12:30:00.000Z\",\"activeEnergyKcal\":245.5,\"energySource\":\"bodycast-strength-estimate\",\"diarySessionId\":$strength_session_id}"
-    response_body="{\"trainingDays\":[{\"date\":\"2026-10-21\",\"events\":[$history_events]},{\"date\":\"2026-10-22\",\"events\":[$strength_event]}]}"
+  if [[ "\${FAIL_BLUE_GREEN_CANDIDATE_PUBLIC_PROBE:-0}" == "1" \
+      && "$(grep -E 'reverse_proxy bodycast-app-candidate:3000' "$ROUTE_FILE" 2>/dev/null || true)" != "" ]]; then
+    status=502
+    response_body='candidate unavailable'
+    response_headers=$'HTTP/1.1 502 Bad Gateway\r\n'
   fi
   if [[ ( "\${BODYCAST_MIGRATION_FREE_MARKER_MODE:-none}" == "auth" || "\${BODYCAST_MIGRATION_FREE_MARKER_MODE:-none}" == "training" ) \
-      && "$url" == *"/api/v1/days?"* \
-      && "\${AUTH_PRIVATE_API_UNEXPECTED_200:-0}" != "1" ]]; then
-    status=401
-    response_body='{"error":"unauthorized"}'
-    response_headers=$'HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n'
-  fi
-  if [[ "$url" == */api/v1/workouts/*/stepper-diagnostic ]]; then
-    response_body='{"diagnostic":{"activeEnergyResolution":{},"programEnergy":{}}}'
-  fi
-  if [[ ( "\${BODYCAST_MIGRATION_FREE_MARKER_MODE:-none}" == "auth" || "\${BODYCAST_MIGRATION_FREE_MARKER_MODE:-none}" == "training" ) \
-      && "$url" == */api/v1/workouts/*/stepper-diagnostic \
-      && "\${AUTH_PRIVATE_API_UNEXPECTED_200:-0}" != "1" ]]; then
-    status=401
-    response_body='{"error":"unauthorized"}'
-    response_headers=$'HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n'
+      && "$url" == *"/api/v1/days?"* ]]; then
+    candidate_private_api_exposed=false
+    if [[ "\${AUTH_PRIVATE_API_UNEXPECTED_200:-0}" == "1" \
+        || ( "\${AUTH_CANDIDATE_PRIVATE_API_UNEXPECTED_200:-0}" == "1" \
+          && "$(grep -E 'reverse_proxy bodycast-app-candidate:3000' "$ROUTE_FILE" 2>/dev/null || true)" != "" ) ]]; then
+      candidate_private_api_exposed=true
+    fi
+    if [[ "$candidate_private_api_exposed" == "false" ]]; then
+      status=401
+      response_body='{"error":"unauthorized"}'
+      response_headers=$'HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\n'
+    fi
   fi
 else
   status=502
@@ -770,16 +854,6 @@ if [[ "\${FAIL_CANDIDATE_READINESS_PROBE:-0}" == "1" && "$url" == *"/api/readine
   status=503
   response_body='{"status":"unavailable"}'
   response_headers=$'HTTP/1.1 503 Service Unavailable\r\n'
-fi
-if [[ "\${FAIL_CANDIDATE_UI_PROBE:-0}" == "1" && "$url" == *"/settings/profile" ]]; then
-  status=502
-  response_body='unavailable'
-  response_headers=$'HTTP/1.1 502 Bad Gateway\r\n'
-fi
-if [[ "\${FAIL_CANDIDATE_TRAINING_HISTORY_PROBE:-0}" == "1" && "$url" == *"/api/v1/days?"* ]]; then
-  status=502
-  response_body='unavailable'
-  response_headers=$'HTTP/1.1 502 Bad Gateway\r\n'
 fi
 if [[ "\${FAIL_THIRD_MAINTENANCE_PROBE:-0}" == "1" && "$url" == *"/" ]] \
     && [[ "$(grep -Fc 'public-probe:503:https://bodycast.example.test/' "$EVENT_LOG" 2>/dev/null || true)" -ge 2 ]]; then
@@ -843,6 +917,12 @@ const fakeMv = shellScript`mv() {
     printf '%s\n' serving-route-publish-failed >> "$EVENT_LOG"
     return 1
   fi
+  if [[ "\${FAIL_BLUE_GREEN_PRIOR_ROUTE_PUBLISH:-0}" == "1" \
+    && "$destination" == "$CADDY_ROUTES_PATH/bodycast.caddy" \
+    && -n "$source" && -f "$source" ]] && grep -Fq 'reverse_proxy bodycast-app-prod:3000' "$source"; then
+    printf '%s\n' blue-green-prior-route-publish-failed >> "$EVENT_LOG"
+    return 1
+  fi
   command mv "$@"
   case "$destination" in
     "$CADDY_ROUTES_PATH"/*)
@@ -869,6 +949,10 @@ export -f mv`;
 
 const fakeMktemp = shellScript`mktemp() {
   local template="\${1:-}" created
+  if [[ "$template" == */.bodycast-route-unknown.XXXXXX && "\${FAIL_UNKNOWN_ROUTE_SENTINEL:-0}" == "1" ]]; then
+    printf '%s\n' "unknown-route-sentinel-write-failed" >> "$EVENT_LOG"
+    return 1
+  fi
   created="$(command mktemp "$@")"
   case "$template" in
     *.bodycast-route-stage.*)
@@ -882,6 +966,15 @@ const fakeMktemp = shellScript`mktemp() {
   printf '%s\n' "$created"
 }
 export -f mktemp`;
+
+const fakeRm = shellScript`rm() {
+  if [[ "\${FAIL_BLUE_GREEN_ROUTE_STAGE_CLEANUP:-0}" == "1" && "$*" == *".bodycast-route-stage."* ]]; then
+    printf '%s\n' "blue-green-route-stage-cleanup-failed" >> "$EVENT_LOG"
+    return 67
+  fi
+  command rm "$@"
+}
+export -f rm`;
 
 export type Fixture = {
   root: string;
@@ -920,6 +1013,7 @@ export function createFixture(): Fixture {
     "production-db-identity.sh",
     "production-deploy-attestation.sh",
     "production-traffic-cutover.sh",
+    "production-caddy-upstream.mjs",
     "production-app-container-health-wait.sh",
     "production-writer-drain.sh",
     "production-previous-app-provenance.mjs",
@@ -942,6 +1036,16 @@ export function createFixture(): Fixture {
   ]) {
     copyFileSync(path.resolve("scripts", file), path.join(repo, "scripts", file));
   }
+  writeFileSync(path.join(repo, "scripts", "production-schema-deploy-handoff.mjs"), [
+    'import { readFileSync, writeFileSync } from "node:fs";',
+    'const [mode, markerPath, deploySha] = process.argv.slice(2);',
+    'if (mode === "--check" || mode === "--validate-marker") process.exit(process.env.FAIL_TRAINING_MARKER_CHECK === "1" ? 1 : 0);',
+    'if (mode !== "--apply" || !markerPath || !deploySha) process.exit(1);',
+    'const marker = readFileSync(markerPath, "utf8");',
+    'const next = marker.replace(/^deploySha=.*/m, `deploySha=${deploySha}`).replace(/^state=.*/m, "state=schema-applied");',
+    'writeFileSync(markerPath, next, { mode: 0o600 });',
+  ].join("\n"));
+  copyFileSync(path.resolve("docker-compose.candidate.prod.yml"), path.join(repo, "docker-compose.candidate.prod.yml"));
   writeFileSync(path.join(repo, "scripts", "production-v4-post-ddl-backup-host.sh"), shellScript`#!/usr/bin/env bash
 set -Eeuo pipefail
 [[ "\${1:-}" == "snapshot-only" ]] || exit 2
@@ -991,7 +1095,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   runGit(repo, "config", "user.name", "Cutover fixture");
   runGit(repo, "config", "user.email", "cutover@example.invalid");
   runGit(repo, "remote", "add", "origin", remote);
-  runGit(repo, "add", "scripts", "docker-compose.prod.yml");
+  runGit(repo, "add", "scripts", "docker-compose.prod.yml", "docker-compose.candidate.prod.yml");
   runGit(repo, "commit", "-m", "release fixture candidate");
   const candidateSha = runGit(repo, "rev-parse", "HEAD");
   runGit(repo, "push", "--set-upstream", "origin", "main");
@@ -1007,6 +1111,12 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     APP_IMAGE_ID_FILE: path.join(root, "app-image-id"),
     APP_CONTAINER_ID_FILE: path.join(root, "app-container-id"),
     APP_STATUS_FILE: path.join(root, "app-status"),
+    CANDIDATE_APP_IMAGE_FILE: path.join(root, "candidate-app-image-id"),
+    CANDIDATE_APP_SHA_FILE: path.join(root, "candidate-app-sha"),
+    CANDIDATE_APP_CONTAINER_ID_FILE: path.join(root, "candidate-app-container-id"),
+    CANDIDATE_APP_STATUS_FILE: path.join(root, "candidate-app-status"),
+    CANDIDATE_APP_PRESENT_FILE: path.join(root, "candidate-app-present"),
+    CANDIDATE_APP_RESTART_FILE: path.join(root, "candidate-app-restart"),
     APP_HEALTH_SAMPLE_COUNT_FILE: path.join(root, "app-health-sample-count"),
     APP_PRESENT_FILE: path.join(root, "app-present"),
     APP_RESTART_FILE: path.join(root, "app-restart"),
@@ -1016,6 +1126,8 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     IMAGE_DEPLOY_ROLLBACK: path.join(root, "image-deploy-rollback"),
     ACTIVE_ROUTE_FILE: path.join(root, "active-route"),
     CADDY_PENDING_RELOAD_FILE: path.join(root, "caddy-pending-reload"),
+    CADDY_ADMIN_SOURCE: path.join(root, "caddy-admin"),
+    CADDY_LOADED_UPSTREAM_FILE: path.join(root, "caddy-loaded-upstream"),
     DOCKER_LOG: path.join(root, "docker.log"),
     EVENT_LOG: path.join(root, "events.log"),
     STAGE_PATH_LOG: path.join(root, "stage-paths.log"),
@@ -1034,6 +1146,12 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   writeFileSync(paths.APP_IMAGE_ID_FILE, `${PREVIOUS_IMAGE_ID}\n`);
   writeFileSync(paths.APP_CONTAINER_ID_FILE, `${PREVIOUS_CONTAINER_ID}\n`);
   writeFileSync(paths.APP_STATUS_FILE, "healthy\n");
+  writeFileSync(paths.CANDIDATE_APP_IMAGE_FILE, `${CANDIDATE_IMAGE_ID}\n`);
+  writeFileSync(paths.CANDIDATE_APP_SHA_FILE, `${candidateSha}\n`);
+  writeFileSync(paths.CANDIDATE_APP_CONTAINER_ID_FILE, `${CANDIDATE_CONTAINER_ID}\n`);
+  writeFileSync(paths.CANDIDATE_APP_STATUS_FILE, "healthy\n");
+  writeFileSync(paths.CANDIDATE_APP_PRESENT_FILE, "false\n");
+  writeFileSync(paths.CANDIDATE_APP_RESTART_FILE, "always\n");
   writeFileSync(paths.APP_INSPECT_JSON_FILE, JSON.stringify([{
     Id: PREVIOUS_CONTAINER_ID,
     Image: PREVIOUS_IMAGE_ID,
@@ -1057,6 +1175,8 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   writeFileSync(paths.APP_RESTART_FILE, "always\n");
   writeFileSync(paths.IMAGE_LATEST, `${LATEST_IMAGE_ID}\n`);
   writeFileSync(paths.ACTIVE_ROUTE_FILE, "serving\n");
+  mkdirSync(paths.CADDY_ADMIN_SOURCE, { recursive: true });
+  writeFileSync(paths.CADDY_LOADED_UPSTREAM_FILE, "bodycast-app-prod\n");
 
   const fixtureEnv: NodeJS.ProcessEnv = {
     ...process.env,
@@ -1075,6 +1195,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     PREVIOUS_IMAGE_ID,
     LATEST_IMAGE_ID,
     CANDIDATE_IMAGE_ID,
+    CANDIDATE_CONTAINER_ID,
     PRODUCTION_DB_CONTAINER_ID,
     PRODUCTION_DB_IMAGE_ID,
     PRODUCTION_DB_ENDPOINT_IDENTITY,
@@ -1152,7 +1273,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
 
 export function runFixture(fixture: Fixture, command: string, overrides: Record<string, string | undefined> = {}) {
   return spawnSync(fixture.bash, ["--noprofile", "--norc", "-c",
-    `export PATH="$FIXTURE_BIN:$PATH"; curl() { "$FIXTURE_BIN/curl" "$@"; }; export -f curl; node() { if [[ "\${1:-}" == */production-schema-deploy-handoff.mjs && ( "\${2:-}" == "--check" || "\${2:-}" == "--validate-marker" ) ]]; then [[ "\${FAIL_TRAINING_MARKER_CHECK:-0}" != "1" ]]; else command node "$@"; fi; }; export -f node; ${fakeMv}; ${fakeMktemp}; ${command}`], {
+    `export PATH="$FIXTURE_BIN:$PATH"; curl() { "$FIXTURE_BIN/curl" "$@"; }; export -f curl; node() { if [[ "\${1:-}" == *production-schema-deploy-handoff.mjs && ( "\${2:-}" == "--check" || "\${2:-}" == "--validate-marker" ) ]]; then [[ "\${FAIL_TRAINING_MARKER_CHECK:-0}" != "1" ]]; elif [[ "\${1:-}" == *production-schema-deploy-handoff.mjs && "\${2:-}" == "--render-transition" ]]; then sed "s/^state=.*/state=\${4:-}/" "\${3:?}"; elif [[ "\${1:-}" == *production-caddy-upstream.mjs ]]; then cat "$CADDY_LOADED_UPSTREAM_FILE"; else command node "$@"; fi; }; export -f node; ${fakeMv}; ${fakeMktemp}; ${fakeRm}; ${command}`], {
     cwd: fixture.repo,
     encoding: "utf8",
     env: { ...fixture.env, ...overrides },
@@ -1171,7 +1292,7 @@ export function runFixtureAsync(
       ? `${completionPrefix}fixture_command_status=$?; exit "$fixture_command_status"`
       : `${completionPrefix}fixture_command_status=$?; wait; exit "$fixture_command_status"`;
     const child = spawn(fixture.bash, ["--noprofile", "--norc", "-c",
-      `export PATH="$FIXTURE_BIN:$PATH"; curl() { "$FIXTURE_BIN/curl" "$@"; }; export -f curl; node() { if [[ "\${1:-}" == */production-schema-deploy-handoff.mjs && ( "\${2:-}" == "--check" || "\${2:-}" == "--validate-marker" ) ]]; then [[ "\${FAIL_TRAINING_MARKER_CHECK:-0}" != "1" ]]; else command node "$@"; fi; }; export -f node; ${fakeMv}; ${fakeMktemp}; ${command}${completion}`], {
+      `export PATH="$FIXTURE_BIN:$PATH"; curl() { "$FIXTURE_BIN/curl" "$@"; }; export -f curl; node() { if [[ "\${1:-}" == *production-schema-deploy-handoff.mjs && ( "\${2:-}" == "--check" || "\${2:-}" == "--validate-marker" ) ]]; then [[ "\${FAIL_TRAINING_MARKER_CHECK:-0}" != "1" ]]; elif [[ "\${1:-}" == *production-caddy-upstream.mjs ]]; then cat "$CADDY_LOADED_UPSTREAM_FILE"; else command node "$@"; fi; }; export -f node; ${fakeMv}; ${fakeMktemp}; ${fakeRm}; ${command}${completion}`], {
       cwd: fixture.repo,
       detached: process.platform !== "win32",
       env: { ...fixture.env, ...overrides },

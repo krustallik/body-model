@@ -52,7 +52,7 @@ const fullDirs = [...dirs, ...V4_REPUBLICATION_MANIFEST.migrations.map((migratio
 describe("Auth migration data projection and pre-maintenance headroom", () => {
   it("binds the exact retained Auth marker digest only to the Training session-context manifest", () => {
     const witness = {
-      schemaVersion: 3, manifestId: "auth-multiuser-v1", migrationOriginSha: "18e67d53856af1f4742bbe9626abbd005b70e8bf",
+      schemaVersion: 3, manifestId: "auth-multiuser-v1", migrationOriginSha: "f".repeat(40),
       deploySha: "c616eba0f874c8c481cb889fade149b68f9ba590", state: "app-ready", workflowRunId: "41545707543",
       workflowRunAttempt: 1, authorizationId: "auth-marker-predecessor-test", lineageDigest: "a".repeat(64),
       spawnState: "started", sourceMarkerDigest: "b".repeat(64), compatibilityDigest: "c".repeat(64),
@@ -60,6 +60,8 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
     };
     expect(sourceReleaseMarkerDigest({}, "training-session-context-v1")).toBeNull();
     expect(sourceReleaseMarkerDigest({ sourceReleaseMarker: witness }, "training-session-context-v1")).toBe(witness.digest);
+    expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, migrationOriginSha: "invalid" } }, "training-session-context-v1"))
+      .toThrow(/exact retained Auth/);
     expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: witness }, ACTIVE_ENERGY_UNIFIED_MANIFEST.id)).toThrow(/not valid for this manifest/);
     expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, extra: true } }, "training-session-context-v1")).toThrow(/exact retained Auth/);
   });

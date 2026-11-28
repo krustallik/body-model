@@ -6,7 +6,7 @@ export async function register(): Promise<void> {
   ]);
   const environment = getEnv();
   logEvent("info", "application_startup", { environment: environment.NODE_ENV });
-  if (environment.NODE_ENV === "production") {
+  if (environment.NODE_ENV === "production" && process.env.BODYCAST_DISABLE_BACKGROUND_WORKERS !== "1") {
     const [
       { startHealthSyncRefreshWorker },
       { startTrainingRefreshWorker },

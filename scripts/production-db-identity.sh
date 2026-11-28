@@ -79,7 +79,7 @@ bodycast_assert_prisma_database_identity_matches() {
   expected_endpoint_identity="$(bodycast_production_db_endpoint_from_identity "$expected_container_identity")" || return 1
   actual_output="$(docker compose --project-directory "$ROOT_DIR" -f "$ROOT_DIR/docker-compose.prod.yml" \
     --profile tools run --rm --no-deps -e "BODYCAST_EXPECTED_PRISMA_DB_IDENTITY=$expected_endpoint_identity" \
-    --entrypoint node migrate /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --assert-prisma-database-identity)" || return 1
+    --entrypoint node migrate /app/scripts/unified-v4-traffic-check.mjs --assert-prisma-database-identity)" || return 1
   actual_identity="$(printf '%s\n' "$actual_output" | sed -n 's/^BODYCAST_PRISMA_DB_IDENTITY=//p')"
   [[ "$actual_identity" == "$expected_endpoint_identity" ]] || {
     echo "Prisma DATABASE_URL does not resolve to the exact bodycast-db-prod cluster/database endpoint." >&2

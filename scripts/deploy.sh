@@ -6,10 +6,11 @@ ROOT_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 cd "$ROOT_DIR"
 
 readonly COMPOSE_FILE="docker-compose.prod.yml"
-readonly APP_SERVICE="app"
-readonly APP_CONTAINER="bodycast-app-prod"
+readonly CANDIDATE_COMPOSE_FILE="docker-compose.candidate.prod.yml"
+APP_SERVICE="app"
+APP_CONTAINER="bodycast-app-prod"
 readonly DB_CONTAINER="bodycast-db-prod"
-readonly CURRENT_IMAGE="bodycast-app:latest"
+CURRENT_IMAGE="bodycast-app:latest"
 # Keep the per-deploy app image separate from the immutable pre-DDL image pin
 # consumed by production-database-cutback.sh.
 readonly DEPLOY_ROLLBACK_IMAGE="bodycast-app:deploy-rollback"
@@ -25,6 +26,7 @@ source "$ROOT_DIR/scripts/production-release-lock.sh"
 source "$ROOT_DIR/scripts/production-v4-recovered-release.sh"
 source "$ROOT_DIR/scripts/production-db-identity.sh"
 source "$ROOT_DIR/scripts/production-deploy-attestation.sh"
+source "$ROOT_DIR/scripts/production-route-primitives.sh"
 bodycast_acquire_production_release_lock
 readonly DEPLOY_SHA="${DEPLOY_SHA:?DEPLOY_SHA is required}"
 readonly BODYCAST_NON_SERVING_DEPLOY="${BODYCAST_NON_SERVING_DEPLOY:-0}"
@@ -70,6 +72,47 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \
   echo "Migration-free candidates must be staged as ordinary non-serving apps without a recovery override." >&2
   exit 1
 fi
+blue_green_serving=false
+if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
+  blue_green_serving=true
+fi
+previous_upstream="bodycast-app-prod"
+candidate_upstream="bodycast-app-prod"
+candidate_service="$APP_SERVICE"
+candidate_container="$APP_CONTAINER"
+candidate_image="$CURRENT_IMAGE"
+if [[ "$blue_green_serving" == "true" ]]; then
+  bodycast_reconcile_unknown_route
+  previous_upstream="$(bodycast_current_serving_upstream)"
+  case "$previous_upstream" in
+    bodycast-app-prod)
+      APP_SERVICE="app"
+      APP_CONTAINER="bodycast-app-prod"
+      CURRENT_IMAGE="bodycast-app:latest"
+      candidate_service="app-candidate"
+      candidate_container="bodycast-app-candidate"
+      candidate_image="bodycast-app-candidate:latest"
+      candidate_upstream="bodycast-app-candidate"
+      ;;
+    bodycast-app-candidate)
+      APP_SERVICE="app-candidate"
+      APP_CONTAINER="bodycast-app-candidate"
+      CURRENT_IMAGE="bodycast-app-candidate:latest"
+      candidate_service="app"
+      candidate_container="bodycast-app-prod"
+      candidate_image="bodycast-app:latest"
+      candidate_upstream="bodycast-app-prod"
+      ;;
+    *)
+      echo "The active Caddy route did not resolve to a BodyCast app slot." >&2
+      exit 1
+      ;;
+  esac
+  BODYCAST_PREVIOUS_APP_UPSTREAM="$previous_upstream"
+  BODYCAST_CANDIDATE_APP_UPSTREAM="$candidate_upstream"
+  export BODYCAST_PREVIOUS_APP_UPSTREAM BODYCAST_CANDIDATE_APP_UPSTREAM
+  bodycast_assert_blue_green_rotation_supported
+fi
 [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "APP_HOST is invalid." >&2; exit 1; }
 
 assert_current_main_sha() {
@@ -77,10 +120,15 @@ assert_current_main_sha() {
 }
 assert_current_main_sha
 
-source "$ROOT_DIR/scripts/production-route-primitives.sh"
 export BODYCAST_DEPLOY_SHA="$DEPLOY_SHA"
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
+compose_candidate() {
+  docker compose -f "$COMPOSE_FILE" -f "$CANDIDATE_COMPOSE_FILE" --profile candidate "$@"
+}
+compose_app_slot() {
+  if [[ "$candidate_service" == "app-candidate" ]]; then compose_candidate "$@"; else compose "$@"; fi
+}
 
 run_schema_preflight() {
   if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
@@ -112,37 +160,42 @@ active_schema_cutover=false
 active_recovered_v4_release=false
 migration_free_marker_mode=none
 post_commit_probe_failed=false
+migration_free_marker_backup=""
+migration_free_marker_original_digest=""
+migration_free_marker_original_sha=""
+migration_free_marker_original_state=""
 
 stop_exact_app_container() {
-  local expected_sha="$1" expected_image_id="$2" expected_container_id="${3:-}" existing_app app_sha app_image_id app_container_id app_state restart_policy remaining_app
-  if ! existing_app="$(docker ps --all --filter "name=^/${APP_CONTAINER}$" --format '{{.Names}}')"; then
+  local expected_sha="$1" expected_image_id="$2" expected_container_id="${3:-}" target_container="${4:-$APP_CONTAINER}" target_service="${5:-$APP_SERVICE}"
+  local existing_app app_sha app_image_id app_container_id app_state restart_policy remaining_app
+  if ! existing_app="$(docker ps --all --filter "name=^/${target_container}$" --format '{{.Names}}')"; then
     echo "Docker app listing failed; app presence is UNKNOWN, not absent." >&2
     return 1
   fi
-  [[ "$existing_app" == "$APP_CONTAINER" ]] || {
+  [[ "$existing_app" == "$target_container" ]] || {
     echo "Expected exact app container is absent or its identity is ambiguous." >&2
     return 1
   }
-  app_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")"
-  app_image_id="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER")"
-  app_container_id="$(docker inspect --format '{{.Id}}' "$APP_CONTAINER")"
+  app_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$target_container")"
+  app_image_id="$(docker inspect --format '{{.Image}}' "$target_container")"
+  app_container_id="$(docker inspect --format '{{.Id}}' "$target_container")"
   [[ "$app_sha" == "$expected_sha" && "$app_image_id" == "$expected_image_id" \
     && ( -z "$expected_container_id" || "$app_container_id" == "$expected_container_id" ) ]] || {
     echo "App SHA/image/container identity changed; refusing to stop an unverified container." >&2
     return 1
   }
-  docker update --restart=no "$APP_CONTAINER" >/dev/null
-  if ! compose stop "$APP_SERVICE" >/dev/null 2>&1; then
-    docker stop --time 0 "$APP_CONTAINER" >/dev/null
+  docker update --restart=no "$target_container" >/dev/null
+  if ! compose_app_slot stop "$target_service" >/dev/null 2>&1; then
+    docker stop --time 0 "$target_container" >/dev/null
   fi
-  app_state="$(docker inspect --format '{{.State.Status}}' "$APP_CONTAINER")"
-  restart_policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")"
+  app_state="$(docker inspect --format '{{.State.Status}}' "$target_container")"
+  restart_policy="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$target_container")"
   [[ "$app_state" == "exited" && "$restart_policy" == "no" ]] || {
     echo "Exact app container did not stop with automatic restart disabled." >&2
     return 1
   }
-  compose rm --force "$APP_SERVICE" >/dev/null
-  if ! remaining_app="$(docker ps --all --filter "name=^/${APP_CONTAINER}$" --format '{{.Names}}')"; then
+  compose_app_slot rm --force "$target_service" >/dev/null
+  if ! remaining_app="$(docker ps --all --filter "name=^/${target_container}$" --format '{{.Names}}')"; then
     echo "Final Docker app listing failed; app presence is UNKNOWN, not absent." >&2
     return 1
   fi
@@ -167,7 +220,155 @@ stop_candidate_fail_closed() {
     echo "Candidate cleanup blocked: the present app is not the exact candidate; maintenance remains active." >&2
     return 1
   fi
-  stop_exact_app_container "$DEPLOY_SHA" "$candidate_image_id" "$candidate_container_id"
+  stop_exact_app_container "$DEPLOY_SHA" "$candidate_image_id" "$candidate_container_id" "$candidate_container" "$candidate_service"
+}
+
+assert_previous_app_still_serving() {
+  local existing_app app_identity app_id app_image app_sha app_state app_health
+  [[ "$previous_app_present" == "true" ]] || {
+    echo "Migration-free blue-green release requires an existing serving app rollback target." >&2
+    return 1
+  }
+  existing_app="$(docker ps --all --filter "name=^/${APP_CONTAINER}$" --format '{{.Names}}')"
+  [[ "$existing_app" == "$APP_CONTAINER" ]] || {
+    echo "The prior app is absent or ambiguous during migration-free candidate preparation." >&2
+    return 1
+  }
+  app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER")"
+  IFS='|' read -r app_id app_image app_sha app_state app_health <<< "$app_identity"
+  [[ "$app_id" == "$previous_app_container_id" && "$app_image" == "$previous_app_image_id" \
+    && "$app_sha" == "$previous_app_sha" && "$app_state" == "running" && "$app_health" == "healthy" ]] || {
+    echo "The previous app identity or health changed during migration-free candidate preparation." >&2
+    return 1
+  }
+}
+
+stop_blue_green_candidate_fail_closed() {
+  local existing_candidate candidate_identity candidate_id candidate_observed_image_id candidate_sha candidate_state candidate_restart remaining_candidate
+  if ! existing_candidate="$(docker ps --all --filter "name=^/${candidate_container}$" --format '{{.Names}}')"; then
+    echo "Candidate cleanup blocked: candidate app presence is UNKNOWN." >&2
+    return 1
+  fi
+  [[ -n "$existing_candidate" ]] || return 0
+  [[ "$existing_candidate" == "$candidate_container" ]] || {
+    echo "Candidate cleanup blocked: candidate identity is ambiguous." >&2
+    return 1
+  }
+  [[ "$candidate_container_id" =~ ^[a-f0-9]{64}$ \
+    && "$candidate_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+    echo "Candidate cleanup blocked: same-attempt image/container identity is unavailable." >&2
+    return 1
+  }
+  if ! candidate_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}' "$candidate_container")"; then
+    echo "Candidate cleanup blocked: candidate identity is UNKNOWN." >&2
+    return 1
+  fi
+  IFS='|' read -r candidate_id candidate_observed_image_id candidate_sha candidate_state <<< "$candidate_identity"
+  [[ "$candidate_id" == "$candidate_container_id" && "$candidate_observed_image_id" == "$candidate_image_id" \
+    && "$candidate_sha" == "$DEPLOY_SHA" ]] || {
+    echo "Candidate cleanup blocked: the present candidate is not the exact attempt; the prior route stays active." >&2
+    return 1
+  }
+  docker update --restart=no "$candidate_container" >/dev/null || return 1
+  if ! compose_app_slot stop "$candidate_service" >/dev/null 2>&1; then
+    docker stop --time 0 "$candidate_container" >/dev/null || return 1
+  fi
+  candidate_state="$(docker inspect --format '{{.State.Status}}' "$candidate_container")"
+  candidate_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$candidate_container")"
+  [[ "$candidate_state" == "exited" && "$candidate_restart" == "no" ]] || {
+    echo "Exact candidate did not stop with automatic restart disabled." >&2
+    return 1
+  }
+  compose_app_slot rm --force "$candidate_service" >/dev/null || return 1
+  remaining_candidate="$(docker ps --all --filter "name=^/${candidate_container}$" --format '{{.Names}}')"
+  [[ -z "$remaining_candidate" ]] || { echo "Candidate container remains after removal." >&2; return 1; }
+}
+
+capture_migration_free_marker_for_rollback() {
+  [[ "$blue_green_serving" == "true" \
+    && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ) ]] || return 0
+  [[ -n "$BODYCAST_MARKER_FILE_PATH" && -f "$BODYCAST_MARKER_FILE_PATH" && ! -L "$BODYCAST_MARKER_FILE_PATH" ]] || {
+    echo "Migration-free handoff marker is unavailable for exact rollback capture." >&2
+    return 1
+  }
+  migration_free_marker_original_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
+  [[ "$migration_free_marker_original_digest" =~ ^[a-f0-9]{64}$ ]] || return 1
+  migration_free_marker_original_sha="$BODYCAST_MARKER_RELEASE_SHA"
+  migration_free_marker_original_state="$BODYCAST_MARKER_STATE"
+  migration_free_marker_backup="$(mktemp "${BODYCAST_MARKER_FILE_PATH}.blue-green-backup.XXXXXX")" || return 1
+  chmod 0600 "$migration_free_marker_backup"
+  if ! cp -- "$BODYCAST_MARKER_FILE_PATH" "$migration_free_marker_backup" \
+    || ! sync -f "$migration_free_marker_backup" \
+    || [[ "$(sha256sum "$migration_free_marker_backup" | awk '{print $1}')" != "$migration_free_marker_original_digest" ]]; then
+    rm -f -- "$migration_free_marker_backup"
+    migration_free_marker_backup=""
+    echo "Exact prior migration-free handoff marker backup could not be verified." >&2
+    return 1
+  fi
+}
+
+restore_migration_free_marker_after_failed_release() {
+  local current_digest current_sha current_state restore_stage marker_directory
+  [[ -n "$migration_free_marker_backup" ]] || return 0
+  [[ -f "$migration_free_marker_backup" && ! -L "$migration_free_marker_backup" ]] || {
+    echo "Prior migration-free handoff marker backup is unavailable." >&2
+    return 1
+  }
+  if [[ ! -e "$BODYCAST_MARKER_FILE_PATH" ]]; then
+    echo "Migration-free handoff marker disappeared; refusing to restore over unknown state." >&2
+    return 1
+  fi
+  current_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')" || return 1
+  if [[ "$current_digest" == "$migration_free_marker_original_digest" ]]; then
+    rm -f -- "$migration_free_marker_backup"
+    migration_free_marker_backup=""
+    return 0
+  fi
+  if ! read_bodycast_release_marker; then
+    echo "Changed migration-free handoff marker cannot be parsed for exact rollback." >&2
+    return 1
+  fi
+  current_sha="$BODYCAST_MARKER_RELEASE_SHA"
+  current_state="$BODYCAST_MARKER_STATE"
+  [[ "$current_sha" == "$DEPLOY_SHA" \
+    && ( "$current_state" == "schema-applied" || "$current_state" == "app-ready" ) ]] || {
+    echo "Migration-free marker changed to an unexpected SHA/state; exact rollback is refused." >&2
+    return 1
+  }
+  marker_directory="$(dirname "$BODYCAST_MARKER_FILE_PATH")"
+  restore_stage="$(mktemp "${BODYCAST_MARKER_FILE_PATH}.restore.XXXXXX")" || return 1
+  if ! cp -- "$migration_free_marker_backup" "$restore_stage" \
+    || ! chmod 0600 "$restore_stage" \
+    || ! sync -f "$restore_stage" \
+    || [[ "$(sha256sum "$restore_stage" | awk '{print $1}')" != "$migration_free_marker_original_digest" ]]; then
+    rm -f -- "$restore_stage"
+    echo "Prior migration-free marker bytes could not be staged for exact restoration." >&2
+    return 1
+  fi
+  if [[ ! -f "$BODYCAST_MARKER_FILE_PATH" || -L "$BODYCAST_MARKER_FILE_PATH" \
+    || "$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')" != "$current_digest" ]]; then
+    rm -f -- "$restore_stage"
+    echo "Migration-free marker changed during rollback compare; refusing to overwrite it." >&2
+    return 1
+  fi
+  if ! mv -f -- "$restore_stage" "$BODYCAST_MARKER_FILE_PATH" \
+    || ! sync -f "$marker_directory"; then
+    echo "Prior migration-free marker restoration did not confirm." >&2
+    return 1
+  fi
+  [[ "$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')" == "$migration_free_marker_original_digest" ]] || {
+    echo "Restored migration-free marker digest does not match the captured prior state." >&2
+    return 1
+  }
+  read_bodycast_release_marker || return 1
+  [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$migration_free_marker_original_sha" \
+    && "$BODYCAST_MARKER_STATE" == "$migration_free_marker_original_state" ]] || {
+    echo "Restored migration-free marker SHA/state differs from the captured prior state." >&2
+    return 1
+  }
+  rm -f -- "$migration_free_marker_backup"
+  migration_free_marker_backup=""
+  echo "Prior migration-free handoff marker SHA/state/digest was restored exactly." >&2
 }
 
 release_failure() {
@@ -184,6 +385,30 @@ release_failure() {
   if [[ -n "$maintenance_route_stage" && -f "$maintenance_route_stage" ]]; then rm -f -- "$maintenance_route_stage"; fi
   if [[ "$release_state" == "PREPARE" ]]; then
     echo "Deploy failed before maintenance was confirmed; the previous app was not stopped or replaced." >&2
+  elif [[ "$blue_green_serving" == "true" ]]; then
+    echo "Migration-free candidate deploy failed; verifying the effective serving route before recovery." >&2
+    if bodycast_verify_exact_serving_route "$candidate_upstream"; then
+      if bodycast_probe_public_candidate_observational; then
+        echo "Candidate route is committed and publicly healthy; preserving its handoff marker, both app slots, and recovery evidence after the post-cutover failure." >&2
+      else
+        echo "Candidate route remains loaded but a public probe failed; preserving its handoff marker, both app slots, and recovery evidence for recovery." >&2
+      fi
+      exit "$exit_code"
+    fi
+    if [[ "$candidate_start_attempted" == "true" ]]; then
+      if [[ "$exit_code" -eq 75 ]]; then
+        echo "Caddy route rollback is not confirmed; leaving the marker unchanged, both app slots running, and exact recovery evidence retained for operator inspection." >&2
+      elif restore_migration_free_marker_after_failed_release \
+        && assert_previous_app_still_serving \
+        && bodycast_verify_exact_serving_route "$previous_upstream" \
+        && bodycast_probe_public_current_app; then
+        if ! stop_blue_green_candidate_fail_closed; then
+          echo "Candidate could not be safely removed; the prior route/app remain serving for operator inspection." >&2
+        fi
+      else
+        echo "Prior marker/app/route state is not fully verified; candidate cleanup is paused and exact recovery evidence is retained." >&2
+      fi
+    fi
   elif [[ "$release_state" == "MAINTENANCE_PUBLISHED_UNCONFIRMED" ]]; then
     echo "Deploy failed after the maintenance route file was published, but external maintenance is unconfirmed; the previous app has not been stopped. Keep the release paused and inspect traffic read-only." >&2
   else
@@ -245,7 +470,11 @@ is_current_release_already_serving() {
       || [[ "$pinned_image_id" != "$app_image_id" ]]; then
     return 1
   fi
-  bodycast_verify_exact_serving_route || return 1
+  if [[ "$blue_green_serving" == "true" ]]; then
+    bodycast_verify_exact_serving_route "$previous_upstream" || return 1
+  else
+    bodycast_verify_exact_serving_route || return 1
+  fi
   bodycast_probe_public_candidate_observational || return 1
   assert_current_main_sha || return 1
   echo "Exact SHA ${DEPLOY_SHA} is already healthy and serving; schema checks passed, so app, database, and route changes are skipped."
@@ -455,6 +684,7 @@ chmod -R a+rX -- "$ROOT_DIR/public" || {
 assert_existing_db_healthy
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
   database_identity_before="$(bodycast_capture_production_db_identity "$DB_CONTAINER")"
+  expected_prisma_database_identity="$(bodycast_production_db_endpoint_from_identity "$database_identity_before")"
 fi
 run_schema_preflight
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
@@ -468,30 +698,43 @@ if [[ "$BODYCAST_NON_SERVING_DEPLOY" == "0" && "$marker_status" -eq 1 ]] \
 fi
 
 if [[ "$BODYCAST_NON_SERVING_DEPLOY" == "0" ]]; then
-  bodycast_stage_serving_route_config
+  if [[ "$blue_green_serving" == "true" ]]; then
+    bodycast_stage_serving_route_config "$candidate_upstream"
+  else
+    bodycast_stage_serving_route_config
+  fi
   route_stage="$BODYCAST_ROUTE_STAGE_PATH"
 fi
 
-# Maintenance is externally proven before prior-release capture or any app stop.
-publish_and_confirm_maintenance
-if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \
-  && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ) ]]; then
-  # Advance only the audited app-ready handoff after compatibility, schema,
-  # and maintenance checks pass; this app-only path never runs migrations.
-  node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --apply \
-    "$BODYCAST_MARKER_FILE_PATH" "$DEPLOY_SHA" "$ROOT_DIR"
-  read_release_marker || release_failure 1
-  [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$DEPLOY_SHA" \
-    && ( "$BODYCAST_MARKER_STATE" == "schema-applied" || "$BODYCAST_MARKER_STATE" == "app-ready" ) ]] || {
-    echo "Schema handoff did not advance to the exact candidate SHA after maintenance." >&2
-    release_failure 1
-  }
-  marker_status=0
+if [[ "$blue_green_serving" == "true" ]]; then
+  # Keep the old app on its route while the app-only candidate is prepared.
+  bodycast_verify_exact_serving_route "$previous_upstream"
+  bodycast_probe_public_current_app
+else
+  # Maintenance is externally proven before prior-release capture or any app stop.
+  publish_and_confirm_maintenance
+  if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \
+    && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ) ]]; then
+    # Advance only the audited app-ready handoff after compatibility, schema,
+    # and maintenance checks pass; this app-only path never runs migrations.
+    node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --apply \
+      "$BODYCAST_MARKER_FILE_PATH" "$DEPLOY_SHA" "$ROOT_DIR"
+    read_release_marker || release_failure 1
+    [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$DEPLOY_SHA" \
+      && ( "$BODYCAST_MARKER_STATE" == "schema-applied" || "$BODYCAST_MARKER_STATE" == "app-ready" ) ]] || {
+      echo "Schema handoff did not advance to the exact candidate SHA after maintenance." >&2
+      release_failure 1
+    }
+    marker_status=0
+  fi
 fi
 if [[ "$active_recovered_v4_release" == "true" ]]; then
   bodycast_assert_completed_v4_recovery_for_release "$DEPLOY_SHA"
 fi
 capture_previous_release
+if [[ "$blue_green_serving" == "true" ]]; then
+  assert_previous_app_still_serving
+fi
 
 # Pin the exact running image when one exists before building a candidate that
 # can alter the local Docker image store. A failed pin leaves the old app running
@@ -501,64 +744,33 @@ compose --profile tools build migrate
 if [[ "$active_recovered_v4_release" == "true" ]]; then
   bodycast_assert_completed_v4_recovery_for_release "$DEPLOY_SHA"
 fi
-compose build "$APP_SERVICE"
-candidate_image_id="$(docker image inspect --format '{{.Id}}' "$CURRENT_IMAGE")"
+compose_app_slot build "$candidate_service"
+candidate_image_id="$(docker image inspect --format '{{.Id}}' "$candidate_image")"
 [[ "$candidate_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || {
   echo "Built candidate image does not have an immutable image ID." >&2
   release_failure 1
 }
 
-if [[ "$previous_app_present" == "true" ]]; then
+if [[ "$previous_app_present" == "true" && "$blue_green_serving" != "true" ]]; then
   # Building can outlive a main update. Keep the prior app intact unless this
   # exact candidate is still the canonical main tip immediately before stop.
   assert_current_main_sha
   stop_exact_app_container "$previous_app_sha" "$previous_app_image_id" "$previous_app_container_id"
 fi
 
-if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
-  # With an old app, the container is stopped above. With no app, confirmed
-  # maintenance is already the rollback state. In either case, prove there are
-  # no DB clients before capturing the immutable-input and retention baselines.
-  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
-  bodycast_assert_production_db_identity_unchanged "$database_identity_before"
-  expected_prisma_database_identity="$(bodycast_production_db_endpoint_from_identity "$database_identity_before")"
-  raw_fingerprint_output="$(compose --profile tools run --rm --no-deps \
-    -e BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity" --entrypoint node migrate \
-    /app/scripts/unified-v4-traffic-check.mjs --profile-id 1 --capture-raw-input-fingerprint)"
-  expected_raw_source_fingerprint="$(printf '%s\n' "$raw_fingerprint_output" \
-    | sed -n 's/^BODYCAST_RAW_SOURCE_FINGERPRINT=//p')"
-  expected_health_sync_audit_retention_baseline="$(printf '%s\n' "$raw_fingerprint_output" \
-    | sed -n 's/^BODYCAST_HEALTH_SYNC_AUDIT_RETENTION_BASELINE=//p')"
-  [[ "$expected_raw_source_fingerprint" =~ ^[a-f0-9]{64}$ ]] || {
-    echo "Read-only Health/Training raw-input baseline is unavailable or malformed." >&2
-    release_failure 1
-  }
-  if ! node --input-type=module -e '
-    const value = JSON.parse(process.argv[1]);
-    if (value?.schemaVersion !== 1 || typeof value.capturedAt !== "string"
-      || !Number.isSafeInteger(value.rowCount) || value.rowCount < 0
-      || !Number.isSafeInteger(value.maxId) || value.maxId < 0
-      || !/^[a-f0-9]{64}$/.test(value.rowXor ?? "")) process.exit(1);
-  ' "$expected_health_sync_audit_retention_baseline"; then
-    echo "Read-only HealthSyncAudit retention baseline is unavailable or malformed." >&2
-    release_failure 1
-  fi
-  echo "Captured strict Health/Training raw fingerprint and HealthSyncAudit retention baseline after maintenance and writer drain."
-fi
-
 # DB is deliberately excluded from this exact-SHA app-only replacement.
 candidate_start_attempted=true
 assert_current_main_sha
-BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose up -d --no-deps --force-recreate "$APP_SERVICE"
-candidate_container_id="$(docker inspect --format '{{.Id}}' "$APP_CONTAINER")"
+BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up -d --no-deps --force-recreate "$candidate_service"
+candidate_container_id="$(docker inspect --format '{{.Id}}' "$candidate_container")"
 [[ "$candidate_container_id" =~ ^[a-f0-9]{64}$ ]] || { echo "Candidate container identity is unavailable." >&2; release_failure 1; }
 
 candidate_healthy=false
 for attempt in $(seq 1 30); do
-  app_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$APP_CONTAINER")"
+  app_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$candidate_container")"
   if [[ "$app_status" == "healthy" ]]; then candidate_healthy=true; break; fi
   if [[ "$app_status" == "unhealthy" || "$app_status" == "exited" ]]; then
-    compose logs --tail=100 "$APP_SERVICE"
+    compose_app_slot logs --tail=100 "$candidate_service"
     release_failure 1
   fi
   [[ "$attempt" == "30" ]] && { echo "Application healthcheck timed out." >&2; release_failure 1; }
@@ -566,54 +778,39 @@ for attempt in $(seq 1 30); do
 done
 [[ "$candidate_healthy" == "true" ]] || { echo "Candidate app did not become healthy." >&2; release_failure 1; }
 
-docker exec "$APP_CONTAINER" wget --quiet --tries=1 --output-document=- \
+docker exec "$candidate_container" wget --quiet --tries=1 --output-document=- \
   http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'
+if [[ "$blue_green_serving" == "true" ]]; then
+  docker exec "$candidate_container" wget --quiet --tries=1 --output-document=- \
+    http://127.0.0.1:3000/api/readiness | grep -q '"status":"ok"'
+fi
 
-deployed_container_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")"
+deployed_container_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$candidate_container")"
 [[ "$deployed_container_sha" == "$DEPLOY_SHA" ]] || {
   echo "Running app container release label does not match the authorized exact SHA." >&2
   release_failure 1
 }
-deployed_container_image_id="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER")"
+deployed_container_image_id="$(docker inspect --format '{{.Image}}' "$candidate_container")"
 [[ "$deployed_container_image_id" == "$candidate_image_id" ]] || {
   echo "Running app container image ID does not match the immutable built candidate image." >&2
   release_failure 1
 }
 
-if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
-  [[ "$(docker inspect --format '{{.Id}}' "$APP_CONTAINER")" == "$candidate_container_id" ]] || {
-    echo "Candidate container identity changed before HealthSyncAudit cleanup evidence capture." >&2
-    release_failure 1
-  }
-  prune_event_lines=""
-  # Account for Prisma's 10s transaction-acquisition wait plus its 120s
-  # transaction timeout, with a small margin for log delivery.
-  for attempt in $(seq 1 135); do
-    prune_event_lines="$(docker logs "$APP_CONTAINER" 2>&1 | grep -F 'BODYCAST_HEALTH_SYNC_AUDIT_PRUNE_V1 ' || true)"
-    if [[ -n "$prune_event_lines" ]]; then
-      expected_health_sync_audit_prune_events="$(printf '%s\n' "$prune_event_lines" | node --input-type=module -e '
-        let input = "";
-        for await (const chunk of process.stdin) input += chunk;
-        const prefix = "BODYCAST_HEALTH_SYNC_AUDIT_PRUNE_V1 ";
-        const events = input.split(/\r?\n/).filter(Boolean).map((line) => {
-          if (!line.startsWith(prefix)) throw new Error("HealthSyncAudit cleanup log prefix is invalid.");
-          return JSON.parse(line.slice(prefix.length));
-        });
-        if (events.length === 0) throw new Error("Candidate has no HealthSyncAudit cleanup event.");
-        process.stdout.write(JSON.stringify(events));
-      ' 2>/dev/null)" || expected_health_sync_audit_prune_events=""
-      [[ -n "$expected_health_sync_audit_prune_events" ]] && break
-    fi
-    [[ "$attempt" == "135" ]] && {
-      echo "Candidate HealthSyncAudit 30-day cleanup evidence did not appear before currentness verification." >&2
-      release_failure 1
-    }
-    sleep 1
-  done
-fi
-
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \
   && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ) ]]; then
+  if [[ "$blue_green_serving" == "true" ]]; then
+    capture_migration_free_marker_for_rollback
+  fi
+  # App-ready is written only after the exact candidate is healthy above. In
+  # blue-green mode the old route/app keep serving until the fenced cutover.
+  node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --apply \
+    "$BODYCAST_MARKER_FILE_PATH" "$DEPLOY_SHA" "$ROOT_DIR"
+  read_release_marker || release_failure 1
+  [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$DEPLOY_SHA" \
+    && ( "$BODYCAST_MARKER_STATE" == "schema-applied" || "$BODYCAST_MARKER_STATE" == "app-ready" ) ]] || {
+    echo "Schema handoff did not advance to the exact healthy candidate SHA." >&2
+    release_failure 1
+  }
   write_bodycast_release_marker "$DEPLOY_SHA" app-ready
   read_release_marker || release_failure 1
   [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$DEPLOY_SHA" \
@@ -641,18 +838,26 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
   assert_current_main_sha
   assert_existing_db_healthy
   BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 BODYCAST_MIGRATION_FREE_SERVE=1 \
+    BODYCAST_BLUE_GREEN_SERVING=1 \
     BODYCAST_EXPECTED_DB_IDENTITY="$database_identity_before" \
     BODYCAST_EXPECTED_PRISMA_DB_IDENTITY="$expected_prisma_database_identity" \
-    BODYCAST_EXPECTED_RAW_SOURCE_FINGERPRINT="$expected_raw_source_fingerprint" \
-    BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_RETENTION_BASELINE="$expected_health_sync_audit_retention_baseline" \
-    BODYCAST_EXPECTED_HEALTH_SYNC_AUDIT_PRUNE_EVENTS="$expected_health_sync_audit_prune_events" \
+    BODYCAST_EXPECTED_PREVIOUS_APP_SHA="$previous_app_sha" \
+    BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID="$previous_app_image_id" \
+    BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID="$previous_app_container_id" \
     BODYCAST_MIGRATION_FREE_MARKER_MODE="$migration_free_marker_mode" \
     BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" \
     bash "$ROOT_DIR/scripts/production-traffic-cutover.sh" migration-free-serving
+  if [[ -n "$migration_free_marker_backup" ]]; then
+    if ! rm -f -- "$migration_free_marker_backup"; then
+      echo "POST-COMMIT CLEANUP WARNING: the exact prior marker backup remains at $migration_free_marker_backup." >&2
+    else
+      migration_free_marker_backup=""
+    fi
+  fi
   release_state="COMMITTED"
   trap - ERR
   set +e
-  echo "Exact SHA ${DEPLOY_SHA} passed database identity, raw-input integrity, Prisma schema compatibility, Training generation, Unified V4, and atomic serving-route fences."
+  echo "Exact SHA ${DEPLOY_SHA} passed database identity, Prisma schema compatibility, healthy candidate readiness, and blue-green serving-route checks."
   exit 0
 fi
 if [[ "$BODYCAST_NON_SERVING_DEPLOY" == "1" ]]; then

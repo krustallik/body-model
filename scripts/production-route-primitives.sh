@@ -36,6 +36,58 @@ bodycast_assert_safe_routes_location() {
   }
 }
 
+bodycast_has_staged_route() {
+  local route_parent staged
+  route_parent="$(dirname "$CADDY_ROUTES_PATH")"
+  for staged in "$route_parent"/.bodycast-route-stage.*; do
+    [[ -e "$staged" || -L "$staged" ]] || continue
+    return 0
+  done
+  return 1
+}
+
+bodycast_route_state_known() {
+  local marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"
+  if [[ -e "$marker" || -L "$marker" ]] || bodycast_has_staged_route; then
+    echo "Automatic blue-green rotation is blocked because Caddy route state is unresolved. Reconcile the loaded route before clearing its recovery evidence." >&2
+    return 1
+  fi
+}
+
+bodycast_assert_blue_green_rotation_supported() {
+  case "${BODYCAST_PREVIOUS_APP_UPSTREAM:-}:${BODYCAST_CANDIDATE_APP_UPSTREAM:-}" in
+    bodycast-app-prod:bodycast-app-candidate) return 0 ;;
+    bodycast-app-candidate:bodycast-app-prod)
+      echo "Reverse slot rotation is blocked until Stage 1E installs and verifies the dedicated worker owner." >&2
+      return 1
+      ;;
+    *)
+      echo "Blue-green rotation requires two distinct approved BodyCast app slots." >&2
+      return 1
+      ;;
+  esac
+}
+
+bodycast_mark_route_state_unknown() {
+  local marker_dir="$(dirname "$CADDY_ROUTES_PATH")" marker temporary
+  bodycast_assert_safe_routes_location || return 1
+  marker="$marker_dir/.bodycast-route-unknown"
+  if [[ -e "$marker" || -L "$marker" ]]; then
+    [[ -f "$marker" && ! -L "$marker" ]] || return 1
+    return 0
+  fi
+  temporary="$(mktemp "$marker_dir/.bodycast-route-unknown.XXXXXX")" || return 1
+  if ! { printf 'state=unknown\nreason=blue-green-route-rollback\n' > "$temporary"; } \
+      || ! chmod 0600 "$temporary" \
+      || ! sync -f "$temporary" \
+      || ! mv -f -- "$temporary" "$marker" \
+      || ! sync -f "$marker_dir" \
+      || [[ ! -f "$marker" || -L "$marker" ]]; then
+    rm -f -- "$temporary"
+    echo "Could not persist the unresolved Caddy route sentinel." >&2
+    return 1
+  fi
+}
 bodycast_new_maintenance_marker() {
   local release_prefix="${DEPLOY_SHA:-${RELEASE_SHA:-manual}}"
   printf '%s-%s-%s-%s\n' "${release_prefix:0:12}" "$(date -u +%Y%m%dT%H%M%SZ)" "$$" "$RANDOM$RANDOM"
@@ -88,14 +140,18 @@ EOF
 }
 
 bodycast_stage_serving_route_config() {
-  local route_parent temporary
+  local route_parent temporary upstream="${1:-bodycast-app-prod}"
+  [[ "$upstream" == "bodycast-app-prod" || "$upstream" == "bodycast-app-candidate" ]] || {
+    echo "Serving route upstream is not an approved BodyCast app slot." >&2
+    return 1
+  }
   bodycast_assert_safe_routes_location || return 1
   route_parent="$(dirname "$CADDY_ROUTES_PATH")"
   temporary="$(mktemp "${route_parent}/.bodycast-route-stage.XXXXXX")" || return 1
   {
     bodycast_render_route_header
     cat <<EOF
-    reverse_proxy bodycast-app-prod:3000
+    reverse_proxy $upstream:3000
 }
 EOF
   } > "$temporary"
@@ -103,6 +159,11 @@ EOF
   if ! docker exec -i gymbeam-caddy caddy validate --adapter caddyfile --config - < "$temporary"; then
     rm -f -- "$temporary"
     echo "Caddy rejected the staged serving route." >&2
+    return 1
+  fi
+  if ! sync -f "$temporary" || ! sync -f "$route_parent"; then
+    rm -f -- "$temporary"
+    echo "Could not durably stage the serving route before publication." >&2
     return 1
   fi
   BODYCAST_ROUTE_STAGE_PATH="$temporary"
@@ -144,17 +205,149 @@ bodycast_verify_exact_maintenance_route() {
   timeout 8s docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null
 }
 
+bodycast_serving_upstream_from_route_file() {
+  local route_parent route_file="${1:-${CADDY_ROUTES_PATH%/}/bodycast.caddy}" upstream
+  bodycast_assert_safe_routes_location || return 1
+  route_parent="$(dirname "$CADDY_ROUTES_PATH")"
+  [[ "$route_file" == "${CADDY_ROUTES_PATH%/}/bodycast.caddy" \
+    || "$route_file" == "$route_parent"/.bodycast-route-stage.* ]] || {
+    echo "Serving upstream can only be read from the live route or a staged route in its fixed directory." >&2
+    return 1
+  }
+  [[ -f "$route_file" && ! -L "$route_file" ]] || { echo "Serving route is missing or unsafe." >&2; return 1; }
+  for upstream in bodycast-app-prod bodycast-app-candidate; do
+    if cmp -s <(
+      bodycast_render_route_header
+      printf '%s\n' "    reverse_proxy $upstream:3000" '}'
+    ) "$route_file"; then
+      printf '%s\n' "$upstream"
+      return 0
+    fi
+  done
+  echo "No exact active BodyCast app slot could be derived from the live Caddy route." >&2
+  return 1
+}
+
+bodycast_loaded_serving_upstream() {
+  local admin_source script_dir
+  if ! admin_source="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/caddy-admin"}}{{.Source}}{{end}}{{end}}' gymbeam-caddy)" \
+      || [[ -z "$admin_source" ]]; then
+    echo "The permissioned Caddy admin socket is not available through a host-mounted path." >&2
+    return 1
+  fi
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  node "$script_dir/production-caddy-upstream.mjs" "${admin_source%/}/admin.sock" "$APP_HOST"
+}
+
+bodycast_reconcile_unknown_route() {
+  local marker_dir marker upstream staged recovery_stage="" staged_count=0 marker_present=false staged_route=false
+  marker_dir="$(dirname "$CADDY_ROUTES_PATH")"
+  marker="$marker_dir/.bodycast-route-unknown"
+  if [[ -e "$marker" || -L "$marker" ]]; then marker_present=true; fi
+  if bodycast_has_staged_route; then staged_route=true; fi
+  [[ "$marker_present" == true || "$staged_route" == true ]] || return 0
+  bodycast_assert_safe_routes_location || return 1
+  if [[ "$marker_present" == true ]]; then
+    [[ -f "$marker" && ! -L "$marker" ]] || {
+      echo "The unresolved route marker is malformed; automatic reconciliation is blocked." >&2
+      return 1
+    }
+    if ! cmp -s <(printf 'state=unknown\nreason=blue-green-route-rollback\n') "$marker"; then
+      echo "The unresolved route marker is malformed; automatic reconciliation is blocked." >&2
+      return 1
+    fi
+  fi
+  for staged in "$marker_dir"/.bodycast-route-stage.*; do
+    [[ -e "$staged" || -L "$staged" ]] || continue
+    [[ -f "$staged" && ! -L "$staged" ]] || {
+      echo "A staged route recovery file is malformed; automatic reconciliation is blocked." >&2
+      return 1
+    }
+    staged_count=$((staged_count + 1))
+    recovery_stage="$staged"
+  done
+  if [[ "$marker_present" != true && "$staged_count" -gt 0 ]]; then
+    echo "A staged route exists without its unresolved marker; route ownership is ambiguous and automatic reconciliation is blocked." >&2
+    return 1
+  fi
+  if [[ "$marker_present" == true && "$staged_count" -gt 0 ]]; then
+    [[ "$staged_count" -eq 1 ]] || {
+      echo "Multiple staged routes remain with an unresolved marker; prior route recovery is ambiguous and blocked." >&2
+      return 1
+    }
+    upstream="$(bodycast_serving_upstream_from_route_file "$recovery_stage")" || return 1
+    if ! bodycast_publish_staged_route "$recovery_stage" || ! sync -f "$marker_dir"; then
+      echo "Could not restore the sole exact staged prior route; recovery evidence is retained." >&2
+      return 1
+    fi
+    echo "Restored the sole exact staged prior route before reconciling the loaded Caddy route." >&2
+  else
+    upstream="$(bodycast_serving_upstream_from_route_file)" || return 1
+    if [[ "$marker_present" == true && "$upstream" == "bodycast-app-candidate" ]]; then
+      echo "The unresolved route marker has no saved prior route; refusing to accept the candidate slot during recovery." >&2
+      return 1
+    fi
+  fi
+  if ! timeout 8s docker exec gymbeam-caddy caddy reload \
+    --address unix//run/caddy-admin/admin.sock \
+    --config /etc/caddy/Caddyfile \
+      || ! bodycast_verify_exact_serving_route "$upstream" \
+      || ! BODYCAST_BLUE_GREEN_SERVING=1 bodycast_probe_public_current_app; then
+    echo "Caddy route reconciliation did not confirm the exact healthy app; route recovery evidence is retained." >&2
+    return 1
+  fi
+  if [[ "$marker_present" == true ]] && ! rm -f -- "$marker"; then
+    echo "The serving route was confirmed, but its unresolved marker could not be cleared." >&2
+    return 1
+  fi
+  for staged in "$marker_dir"/.bodycast-route-stage.*; do
+    [[ -e "$staged" || -L "$staged" ]] || continue
+    rm -f -- "$staged" || {
+      echo "The serving route was confirmed, but staged recovery evidence could not be cleared." >&2
+      return 1
+    }
+  done
+  sync -f "$marker_dir" || {
+    echo "The serving route was confirmed, but recovery cleanup was not durable." >&2
+    return 1
+  }
+  bodycast_route_state_known || return 1
+  printf 'Reconciled the loaded Caddy route to the healthy %s app slot and cleared stale route evidence.\n' "$upstream" >&2
+}
+
+bodycast_current_serving_upstream() {
+  local route_upstream
+  bodycast_route_state_known || return 1
+  route_upstream="$(bodycast_serving_upstream_from_route_file)" || return 1
+  if ! bodycast_verify_exact_serving_route "$route_upstream"; then
+    bodycast_mark_route_state_unknown || echo "Loaded and on-disk Caddy route state remains unresolved." >&2
+    echo "Could not confirm that the loaded Caddy upstream matches the exact on-disk BodyCast route; deployment is blocked before Docker mutation." >&2
+    return 1
+  fi
+  printf '%s\n' "$route_upstream"
+}
+
 bodycast_verify_exact_serving_route() {
-  local route_file="${CADDY_ROUTES_PATH%/}/bodycast.caddy"
+  local route_file="${CADDY_ROUTES_PATH%/}/bodycast.caddy" upstream="${1:-bodycast-app-prod}"
+  local loaded_upstream
+  [[ "$upstream" == "bodycast-app-prod" || "$upstream" == "bodycast-app-candidate" ]] || {
+    echo "Serving route upstream is not an approved BodyCast app slot." >&2
+    return 1
+  }
   [[ -f "$route_file" && ! -L "$route_file" ]] || { echo "Serving route is missing or unsafe." >&2; return 1; }
   if ! cmp -s <(
     bodycast_render_route_header
-    printf '%s\n' '    reverse_proxy bodycast-app-prod:3000' '}'
+    printf '%s\n' "    reverse_proxy $upstream:3000" '}'
   ) "$route_file"; then
     echo "Live Caddy route is not the exact fixed serving route." >&2
     return 1
   fi
-  timeout 8s docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null
+  timeout 8s docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1
+  loaded_upstream="$(bodycast_loaded_serving_upstream)" || return 1
+  [[ "$loaded_upstream" == "$upstream" ]] || {
+    echo "Loaded Caddy upstream $loaded_upstream does not match the expected $upstream route." >&2
+    return 1
+  }
 }
 
 bodycast_probe_public_maintenance() {
@@ -179,156 +372,55 @@ bodycast_probe_public_maintenance() {
 }
 
 bodycast_probe_public_candidate_observational() {
-  local headers body status diagnostic_id endpoint target_strength_session_id
-  local api_endpoints=(/api/health)
-  if [[ "${BODYCAST_MIGRATION_FREE_SERVE:-0}" == "1" ]]; then api_endpoints+=(/api/readiness); fi
-  for endpoint in "${api_endpoints[@]}"; do
+  local headers body status
+  bodycast_probe_public_current_app || return 1
+  [[ "${BODYCAST_AUTH_MULTIUSER_SERVE:-0}" == "1" ]] || return 0
+
+  # Check the public Auth boundary without depending on any user's history.
+  headers="$(mktemp)"
+  body="$(mktemp)"
+  if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
+    --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
+    "https://${APP_HOST}/login")" \
+      || [[ "$status" != "200" ]]; then
+    rm -f -- "$headers" "$body"
+    echo "Public BodyCast login page probe failed for /login." >&2
+    return 1
+  fi
+  rm -f -- "$headers" "$body"
+
+  headers="$(mktemp)"
+  body="$(mktemp)"
+  if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
+    --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
+    "https://${APP_HOST}/api/v1/days?limit=1")" \
+      || [[ "$status" != "401" ]] \
+      || ! grep -Eq '"error"[[:space:]]*:[[:space:]]*"unauthorized"' "$body"; then
+    rm -f -- "$headers" "$body"
+    echo "Auth candidate did not keep anonymous Training history access protected." >&2
+    return 1
+  fi
+  rm -f -- "$headers" "$body"
+
+  printf '%s\n' "BODYCAST_AUTH_LOGIN_PUBLIC=yes" "BODYCAST_AUTH_HISTORY_ANONYMOUS=unauthorized"
+}
+
+bodycast_probe_public_current_app() {
+  local endpoint headers body status
+  local endpoints=(/api/health)
+  if [[ "${BODYCAST_MIGRATION_FREE_SERVE:-0}" == "1" || "${BODYCAST_BLUE_GREEN_SERVING:-0}" == "1" ]]; then
+    endpoints+=(/api/readiness)
+  fi
+  for endpoint in "${endpoints[@]}"; do
     headers="$(mktemp)"
     body="$(mktemp)"
     if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 15 \
       --dump-header "$headers" --output "$body" --write-out '%{http_code}' "https://${APP_HOST}${endpoint}")" \
         || [[ "$status" != "200" ]] || ! grep -Fq '"status":"ok"' "$body"; then
       rm -f -- "$headers" "$body"
-      echo "Public candidate API probe failed for ${endpoint}." >&2
+      echo "Public serving probe failed for ${endpoint}." >&2
       return 1
     fi
     rm -f -- "$headers" "$body"
   done
-
-  # These P1 acceptance checks are specific to the migration-free app-only
-  # release. Ordinary serving continues to use the existing public health gate.
-  [[ "${BODYCAST_MIGRATION_FREE_SERVE:-0}" == "1" ]] || return 0
-  headers="$(mktemp)"
-  body="$(mktemp)"
-  if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 15 \
-    --dump-header "$headers" --output "$body" --write-out '%{http_code}' "https://${APP_HOST}/api/readiness")" \
-      || [[ "$status" != "200" ]] || ! grep -Fq '"status":"ok"' "$body"; then
-    rm -f -- "$headers" "$body"
-    echo "Public candidate API probe failed for /api/readiness." >&2
-    return 1
-  fi
-  rm -f -- "$headers" "$body"
-
-  # Auth releases correctly require a session for personal history APIs. The
-  # currentness fence above already verifies the selected Training data and
-  # provenance directly against the production database; an unauthenticated
-  # public probe must therefore verify the auth boundary, not expect user data.
-  if [[ "${BODYCAST_AUTH_MULTIUSER_SERVE:-0}" == "1" ]]; then
-    headers="$(mktemp)"
-    body="$(mktemp)"
-    if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
-      --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
-      "https://${APP_HOST}/login")" \
-        || [[ "$status" != "200" ]]; then
-      rm -f -- "$headers" "$body"
-      echo "Public BodyCast login page probe failed for /login." >&2
-      return 1
-    fi
-    rm -f -- "$headers" "$body"
-
-    headers="$(mktemp)"
-    body="$(mktemp)"
-    if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
-      --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
-      "https://${APP_HOST}/api/v1/days?to=2026-10-22&limit=100&offset=0")" \
-        || [[ "$status" != "401" ]] \
-        || ! grep -Eq '"error"[[:space:]]*:[[:space:]]*"unauthorized"' "$body"; then
-      rm -f -- "$headers" "$body"
-      echo "Auth candidate did not keep anonymous Training history access protected." >&2
-      return 1
-    fi
-    rm -f -- "$headers" "$body"
-
-    diagnostic_id="${BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID:-}"
-    [[ "$diagnostic_id" =~ ^[1-9][0-9]*$ ]] || {
-      echo "Auth candidate probe has no accepted Stepper diagnostic target." >&2
-      return 1
-    }
-    headers="$(mktemp)"
-    body="$(mktemp)"
-    if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
-      --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
-      "https://${APP_HOST}/api/v1/workouts/${diagnostic_id}/stepper-diagnostic")" \
-        || [[ "$status" != "401" ]] \
-        || ! grep -Eq '"error"[[:space:]]*:[[:space:]]*"unauthorized"' "$body"; then
-      rm -f -- "$headers" "$body"
-      echo "Auth candidate did not keep anonymous Stepper diagnostics protected." >&2
-      return 1
-    fi
-    rm -f -- "$headers" "$body"
-    printf '%s\n' "BODYCAST_AUTH_LOGIN_PUBLIC=yes" "BODYCAST_AUTH_HISTORY_ANONYMOUS=unauthorized"
-    printf '%s\n' "BODYCAST_AUTH_STEPPER_DIAGNOSTIC_ANONYMOUS=unauthorized"
-    return 0
-  fi
-
-  headers="$(mktemp)"
-  body="$(mktemp)"
-  if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 15 \
-    --dump-header "$headers" --output "$body" --write-out '%{http_code}' "https://${APP_HOST}/settings/profile")" \
-      || [[ ! "$status" =~ ^(200|301|302|307|308)$ ]]; then
-    rm -f -- "$headers" "$body"
-    echo "Public BodyCast UI route probe failed for /settings/profile." >&2
-    return 1
-  fi
-  rm -f -- "$headers" "$body"
-
-  headers="$(mktemp)"
-  body="$(mktemp)"
-  target_strength_session_id="${BODYCAST_TARGET_STRENGTH_SESSION_ID:-}"
-  [[ "$target_strength_session_id" =~ ^[1-9][0-9]*$ ]] || {
-    rm -f -- "$headers" "$body"
-    echo "Migration-free candidate probe has no accepted Strength session target." >&2
-    return 1
-  }
-  if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
-    --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
-    "https://${APP_HOST}/api/v1/days?to=2026-10-22&limit=100&offset=0")" \
-      || [[ "$status" != "200" ]] \
-      || ! BODYCAST_TARGET_STRENGTH_SESSION_ID="$target_strength_session_id" node --input-type=module - "$body" <<'NODE'
-import { readFileSync } from "node:fs";
-const response = JSON.parse(readFileSync(process.argv[2], "utf8"));
-if (!Array.isArray(response?.trainingDays)) throw new Error("History API omitted Training facts.");
-const events = response.trainingDays.flatMap((day) => Array.isArray(day?.events) ? day.events : []);
-const available = (event) => Number.isFinite(event?.activeEnergyKcal)
-  && event.activeEnergyKcal >= 0 && event.energySource !== "unavailable";
-const targetStrengthSessionId = Number(process.env.BODYCAST_TARGET_STRENGTH_SESSION_ID);
-if (!Number.isSafeInteger(targetStrengthSessionId) || targetStrengthSessionId < 1) {
-  throw new Error("History API probe has no valid accepted Strength session target.");
-}
-const targetStrength = events.find((event) => event.diarySessionId === targetStrengthSessionId
-  && (event.source === "diary" || event.source === "matched")
-  && available(event) && event.energySource === "bodycast-strength-estimate");
-const workoutEnergy = events.filter((event) => available(event)
-  && (event.source === "workout" || event.source === "matched")
-  && event.diarySessionId !== targetStrengthSessionId);
-if (workoutEnergy.length < 33 || !targetStrength) {
-  throw new Error("History API does not expose the current historical Training energy and target Strength kcal.");
-}
-process.stdout.write(`BODYCAST_TRAINING_HISTORY_ENERGY_CURRENT workouts=${workoutEnergy.length} minimum=33 strength=visible\n`);
-NODE
-  then
-    rm -f -- "$headers" "$body"
-    echo "Public historical Training energy probe failed for /api/v1/days." >&2
-    return 1
-  fi
-  rm -f -- "$headers" "$body"
-
-  diagnostic_id="${BODYCAST_STEPPER_DIAGNOSTIC_WORKOUT_ID:-}"
-  if [[ -n "$diagnostic_id" ]]; then
-    [[ "$diagnostic_id" =~ ^[1-9][0-9]*$ ]] || return 1
-    headers="$(mktemp)"
-    body="$(mktemp)"
-    if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
-      --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
-      "https://${APP_HOST}/api/v1/workouts/${diagnostic_id}/stepper-diagnostic")" \
-        || [[ "$status" != "200" ]] \
-        || ! grep -Eq '"diagnostic"[[:space:]]*:' "$body" \
-        || ! grep -Eq '"activeEnergyResolution"[[:space:]]*:' "$body" \
-        || ! grep -Eq '"programEnergy"[[:space:]]*:' "$body"; then
-      rm -f -- "$headers" "$body"
-      echo "Public Stepper diagnostic API probe failed for the current accepted Stepper event." >&2
-      return 1
-    fi
-    rm -f -- "$headers" "$body"
-  fi
 }

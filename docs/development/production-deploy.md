@@ -17,10 +17,16 @@ Two other owner-confirmed serving dispatches remain available:
 
 - `migration_free_serving=true` with `non_serving_deploy=false` and confirmation
   `serve-migration-free` replaces the existing app without running Prisma
-  migrations. It verifies the unchanged database identity, schema compatibility,
-  raw-input identity, and Training/Unified currentness before serving. This app
-  path does not run historical replay or recalculation; stale currentness blocks
-  the serving transition, and any required data recovery is a separate operation.
+  migrations. In the Blue-Green app-only path it verifies database identity,
+  schema compatibility and candidate readiness before changing the route; it
+  then checks the loaded route and public readiness/auth boundaries immediately
+  after publication, restoring the prior route if those probes fail. It does not
+  require Profile 1 raw-input fingerprints or Training/
+  Unified currentness and does not run replay or recalculation. Auth/Training
+  handoff modes also probe that anonymous Training history access remains
+  unauthorized. The legacy non-Blue-Green serving path retains its raw-input
+  and currentness checks. Any required data recovery is a separately authorized
+  operation.
 - `serve_schema_ready_release=true` with `non_serving_deploy=false` and
   confirmation `serve-schema-ready` serves the exact current-main app already
   staged behind maintenance with its app-ready schema marker. The migration is
@@ -133,6 +139,12 @@ unknown writer, stale SHA, failed signature, partial migration, unhealthy app, o
 currentness/coverage fails closed. Preserve the exact run evidence and stop for an owner-reviewed
 recovery decision. Production operations remain separately authorized and are never performed by
 CI or ordinary app startup.
+
+For a Blue-Green app-only failure, inspect the disk route, loaded Caddy upstream, and public
+readiness before restoring a handoff marker. If the candidate route is confirmed loaded and its
+public probes pass, keep the candidate marker and both app slots; a post-cutover cleanup failure
+must not roll the marker back to the prior app. A leftover prior-route stage blocks the next slot
+rotation until its route state is reviewed and the exact recovery artifact is reconciled.
 
 See [the V5 migration runbook](production-migration-v5-runbook.md) for the exact SQL hashes for each
 supported manifest (including the current nine-migration Training set),

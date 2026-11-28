@@ -55,7 +55,7 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
         return { decision: "block", reason: "Migration-free serving requires its distinct owner confirmation.", candidateSha: null };
       }
       if (input.nonServingDeploy !== false) {
-        return { decision: "block", reason: "Migration-free serving must explicitly select serving mode; the runner keeps traffic in maintenance until its currentness fence commits.", candidateSha: null };
+        return { decision: "block", reason: "Migration-free serving must explicitly select serving mode.", candidateSha: null };
       }
     } else if (recoveredV4Serve) {
       if (input.dispatchConfirm !== "serve-after-current-v4-recovery") {
@@ -88,7 +88,7 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
       reason: freshEmptyInstall
         ? "Owner-authorized fresh empty-host install is bound to the exact current main SHA."
         : migrationFreeServing
-          ? "Owner-authorized migration-free serving is bound to the exact current main SHA and requires unchanged database/raw-input identity plus the held Training/Unified currentness fence before route commit."
+          ? "Owner-authorized migration-free serving is bound to the exact current main SHA and requires DB identity, schema preflight, healthy candidate readiness, and serving-route checks before route commit."
         : recoveredV4Serve
           ? "Owner-authorized recovered-V4 serving is bound to the exact current main SHA and requires the completed production recovery marker plus the atomic currentness fence."
           : schemaReadyServing

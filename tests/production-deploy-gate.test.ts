@@ -68,7 +68,7 @@ describe("evaluateProductionDeployGate", () => {
     expect(manualGate({ dispatchConfirm: "serve-migration-free", nonServingDeploy: false, migrationFreeServing: true }))
       .toEqual({
         decision: "deploy",
-        reason: "Owner-authorized migration-free serving is bound to the exact current main SHA and requires unchanged database/raw-input identity plus the held Training/Unified currentness fence before route commit.",
+        reason: "Owner-authorized migration-free serving is bound to the exact current main SHA and requires DB identity, schema preflight, healthy candidate readiness, and serving-route checks before route commit.",
         candidateSha: tip,
         mode: "migration-free-serving",
       });

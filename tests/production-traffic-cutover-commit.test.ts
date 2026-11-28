@@ -150,6 +150,8 @@ describe("serving-route commit boundary", () => {
     const markerApply = deploy.indexOf('production-schema-deploy-handoff.mjs" --apply', markerCapture);
     const markerReady = deploy.indexOf('write_bodycast_release_marker "$DEPLOY_SHA" app-ready', markerApply);
     const servingCutover = deploy.indexOf('bash "$ROOT_DIR/scripts/production-traffic-cutover.sh" migration-free-serving', markerReady);
+    const priorRouteHealth = deploy.indexOf('&& bodycast_probe_public_current_app');
+    const markerRestoreAfterFailure = deploy.indexOf('&& restore_migration_free_marker_after_failed_release', priorRouteHealth);
     const routePublish = cutover.indexOf('bodycast_publish_staged_route "$candidate_route_stage"');
     const routeReload = cutover.indexOf('docker exec gymbeam-caddy caddy reload', routePublish);
     const candidateRouteVerify = cutover.indexOf('bodycast_verify_exact_serving_route "$candidate_upstream"', routeReload);
@@ -161,13 +163,14 @@ describe("serving-route commit boundary", () => {
     expect(markerApply).toBeGreaterThan(markerCapture);
     expect(markerReady).toBeGreaterThan(markerApply);
     expect(servingCutover).toBeGreaterThan(markerReady);
+    expect(priorRouteHealth).toBeGreaterThan(-1);
+    expect(markerRestoreAfterFailure).toBeGreaterThan(priorRouteHealth);
     expect(routePublish).toBeGreaterThan(-1);
     expect(routeReload).toBeGreaterThan(routePublish);
     expect(candidateRouteVerify).toBeGreaterThan(routeReload);
     expect(candidatePublicProbe).toBeGreaterThan(candidateRouteVerify);
     expect(deploy).toContain("restore_migration_free_marker_after_failed_release");
     expect(deploy).toContain('bodycast_verify_exact_serving_route "$previous_upstream"');
-    expect(deploy).toContain('bodycast_probe_public_current_app; then');
     expect(deploy).toContain('docker compose -f "$COMPOSE_FILE" -f "$CANDIDATE_COMPOSE_FILE" --profile candidate');
     expect(candidateCompose).toContain("file: docker-compose.prod.yml\n      service: app");
     expect(candidateCompose).toContain('BODYCAST_DISABLE_BACKGROUND_WORKERS: "1"');

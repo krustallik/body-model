@@ -56,6 +56,20 @@ describe("Auth access principal resolution", () => {
     });
   });
 
+  it("preserves the shared key for the configured owner when their Profile is Profile 1", async () => {
+    findUserMock.mockResolvedValue({ emailVerified: true, profile: { id: 1 } });
+
+    await expect(getProfilePrincipal(request(shortcutKey))).resolves.toEqual({
+      profileId: 1,
+      userId: null,
+      method: "legacy-shortcut",
+    });
+    expect(findUserMock).toHaveBeenCalledWith({
+      where: { email: ownerEmail },
+      select: { emailVerified: true, profile: { select: { id: true } } },
+    });
+  });
+
   it("normalizes configured owner email before resolving the shared key", async () => {
     getEnvMock.mockReturnValue({ ...env, AUTH_PROFILE_ONE_OWNER_EMAIL: " Owner@Example.Invalid " });
     findUserMock.mockResolvedValue({ emailVerified: true, profile: { id: 23 } });

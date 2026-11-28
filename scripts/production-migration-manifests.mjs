@@ -110,6 +110,12 @@ const V7_BASELINE_WORKOUT_SOURCE_TRIGGERS = Object.freeze([
   "trigger:Workout.Workout_v7_invalidate_insert_delete",
   "trigger:Workout.Workout_v7_invalidate_update",
 ]);
+const V7_BASELINE_DAILY_SOURCE_TRIGGERS = Object.freeze([
+  "trigger:DailyHealthData.DailyHealthData_v7_invalidate_insert_delete",
+  "trigger:DailyHealthData.DailyHealthData_v7_invalidate_update",
+  "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_insert_delete",
+  "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_update",
+]);
 const V7_REPUBLICATION_SOURCE_TRIGGERS = Object.freeze([
   "trigger:Workout.Workout_v7_invalidate",
   "trigger:Workout.Workout_v7_invalidate_matched_delete",
@@ -137,6 +143,37 @@ const V7_REPUBLICATION_SCHEMA_OBJECTS = Object.freeze([
 ]);
 
 const functionDefinitionSignature = (header, body) => `definition=${header} AS $function$ ${body.replace(/\s+/g, " ").trim()} $function$`;
+const V7_DAILY_SOURCE_TRIGGER_BASELINE_SIGNATURE = functionDefinitionSignature(
+  "CREATE OR REPLACE FUNCTION public.physiology_v7_daily_source_trigger() RETURNS trigger LANGUAGE plpgsql",
+  `
+  DECLARE affected VARCHAR(10);
+  BEGIN
+    affected := CASE
+      WHEN TG_OP = 'INSERT' THEN NEW."date"
+      WHEN TG_OP = 'DELETE' THEN OLD."date"
+      ELSE LEAST(NEW."date", OLD."date")
+    END;
+    PERFORM physiology_v7_invalidate(1, affected);
+    RETURN COALESCE(NEW, OLD);
+  END;`,
+);
+const V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE = functionDefinitionSignature(
+  "CREATE OR REPLACE FUNCTION public.physiology_v7_daily_source_trigger() RETURNS trigger LANGUAGE plpgsql",
+  `
+  BEGIN
+    IF TG_OP = 'INSERT' THEN
+      PERFORM physiology_v7_invalidate(NEW."profileId", NEW."date");
+    ELSIF TG_OP = 'DELETE' THEN
+      PERFORM physiology_v7_invalidate(OLD."profileId", OLD."date");
+    ELSIF OLD."profileId" IS DISTINCT FROM NEW."profileId" THEN
+      PERFORM physiology_v7_invalidate(OLD."profileId", OLD."date");
+      PERFORM physiology_v7_invalidate(NEW."profileId", NEW."date");
+    ELSE
+      PERFORM physiology_v7_invalidate(NEW."profileId", LEAST(NEW."date", OLD."date"));
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+  END;`,
+);
 const V7_WORKOUT_SOURCE_TRIGGER_BODY = `
   DECLARE old_date VARCHAR(10); new_date VARCHAR(10); affected VARCHAR(10);
   BEGIN
@@ -153,6 +190,31 @@ const V7_WORKOUT_SOURCE_TRIGGER_BODY = `
 const V7_WORKOUT_SOURCE_TRIGGER_SIGNATURE = functionDefinitionSignature(
   "CREATE OR REPLACE FUNCTION public.physiology_v7_workout_source_trigger() RETURNS trigger LANGUAGE plpgsql",
   V7_WORKOUT_SOURCE_TRIGGER_BODY,
+);
+const V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE = functionDefinitionSignature(
+  "CREATE OR REPLACE FUNCTION public.physiology_v7_workout_source_trigger() RETURNS trigger LANGUAGE plpgsql",
+  `
+  DECLARE old_date VARCHAR(10); new_date VARCHAR(10); affected VARCHAR(10);
+  BEGIN
+    IF TG_OP <> 'INSERT' THEN
+      SELECT "date" INTO old_date FROM "DailyHealthData" WHERE "id" = OLD."dailyHealthDataId";
+    END IF;
+    IF TG_OP <> 'DELETE' THEN
+      SELECT "date" INTO new_date FROM "DailyHealthData" WHERE "id" = NEW."dailyHealthDataId";
+    END IF;
+    IF TG_OP = 'INSERT' THEN
+      PERFORM physiology_v7_invalidate(NEW."profileId", new_date);
+    ELSIF TG_OP = 'DELETE' THEN
+      PERFORM physiology_v7_invalidate(OLD."profileId", old_date);
+    ELSIF OLD."profileId" IS DISTINCT FROM NEW."profileId" THEN
+      PERFORM physiology_v7_invalidate(OLD."profileId", old_date);
+      PERFORM physiology_v7_invalidate(NEW."profileId", new_date);
+    ELSE
+      affected := CASE WHEN old_date IS NULL THEN new_date WHEN new_date IS NULL THEN old_date ELSE LEAST(old_date, new_date) END;
+      PERFORM physiology_v7_invalidate(NEW."profileId", affected);
+    END IF;
+    RETURN COALESCE(NEW, OLD);
+  END;`,
 );
 const V7_SESSION_SOURCE_TRIGGER_BODY = `
   DECLARE old_date VARCHAR(10); new_date VARCHAR(10); affected VARCHAR(10); pid INTEGER;
@@ -172,6 +234,17 @@ const V7_SESSION_SOURCE_TRIGGER_SIGNATURE = functionDefinitionSignature(
 );
 const V7_WORKOUT_INSERT_DELETE_TRIGGER_SIGNATURE = `enabled=O|function=physiology_v7_workout_source_trigger|definition=CREATE TRIGGER "Workout_v7_invalidate_insert_delete" AFTER INSERT OR DELETE ON "Workout" FOR EACH ROW EXECUTE FUNCTION physiology_v7_workout_source_trigger()`;
 const V7_WORKOUT_UPDATE_TRIGGER_SIGNATURE = `enabled=O|function=physiology_v7_workout_source_trigger|definition=CREATE TRIGGER "Workout_v7_invalidate_update" AFTER UPDATE OF "dailyHealthDataId", type, "startAt", "endAt", "durationMinutes" ON "Workout" FOR EACH ROW EXECUTE FUNCTION physiology_v7_workout_source_trigger()`;
+const V7_PROFILE_SCOPED_WORKOUT_UPDATE_TRIGGER_SIGNATURE = `enabled=O|function=physiology_v7_workout_source_trigger|definition=CREATE TRIGGER "Workout_v7_invalidate_update" AFTER UPDATE OF "dailyHealthDataId", type, "startAt", "endAt", "durationMinutes", "profileId" ON "Workout" FOR EACH ROW EXECUTE FUNCTION physiology_v7_workout_source_trigger()`;
+const V7_DAILY_SOURCE_TRIGGER_SIGNATURES = Object.freeze({
+  "trigger:DailyHealthData.DailyHealthData_v7_invalidate_insert_delete": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "DailyHealthData_v7_invalidate_insert_delete" AFTER INSERT OR DELETE ON "DailyHealthData" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+  "trigger:DailyHealthData.DailyHealthData_v7_invalidate_update": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "DailyHealthData_v7_invalidate_update" AFTER UPDATE OF date, "weightKg", "bodyFatPercent", "caloriesKcal", "proteinG", "fatG", "carbsG", steps, "walkingDistanceKm", "workoutFeedObserved" ON "DailyHealthData" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+  "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_insert_delete": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "HealthSyncSnapshot_v7_invalidate_insert_delete" AFTER INSERT OR DELETE ON "HealthSyncSnapshot" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+  "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_update": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "HealthSyncSnapshot_v7_invalidate_update" AFTER UPDATE OF date, "receivedAt", "syncedAt", steps ON "HealthSyncSnapshot" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+});
+const V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES = Object.freeze({
+  "trigger:DailyHealthData.DailyHealthData_v7_invalidate_update": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "DailyHealthData_v7_invalidate_update" AFTER UPDATE OF date, "weightKg", "bodyFatPercent", "caloriesKcal", "proteinG", "fatG", "carbsG", steps, "walkingDistanceKm", "workoutFeedObserved", "profileId" ON "DailyHealthData" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+  "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_update": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "HealthSyncSnapshot_v7_invalidate_update" AFTER UPDATE OF date, "receivedAt", "syncedAt", steps, "profileId" ON "HealthSyncSnapshot" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+});
 const V4_TRAINING_MODEL_DATE_BODY = `
   DECLARE
     event_at TIMESTAMPTZ;
@@ -1878,17 +1951,28 @@ const TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES = Object.freeze({
   "StrengthSet_rest_before_seconds_check": "c|validated=true|table=\"StrengthSet\"|definition=CHECK (\"restBeforeSeconds\" IS NULL OR \"restBeforeSeconds\" >= 0 AND \"restBeforeSeconds\" <= 86400)",
 });
 const TRAINING_SESSION_CONTEXT_OBJECTS = Object.freeze(Object.keys(TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES).sort());
+const V7_DAILY_SOURCE_OBJECTS = Object.freeze([
+  "function:physiology_v7_daily_source_trigger()",
+  ...V7_BASELINE_DAILY_SOURCE_TRIGGERS,
+].sort());
+const V7_DAILY_SOURCE_BASELINE_SIGNATURES = Object.freeze({
+  "function:physiology_v7_daily_source_trigger()": V7_DAILY_SOURCE_TRIGGER_BASELINE_SIGNATURE,
+  ...V7_DAILY_SOURCE_TRIGGER_SIGNATURES,
+});
 const TRAINING_SESSION_CONTEXT_BASELINE_ABSENT = new Set(AUTH_MULTIUSER_MANIFEST.postflightAbsentObjects);
 const TRAINING_SESSION_CONTEXT_BASELINE_OBJECTS = Object.freeze(
-  AUTH_MULTIUSER_MANIFEST.postflightObjects.filter((name) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
+  [...AUTH_MULTIUSER_MANIFEST.postflightObjects.filter((name) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)), ...V7_DAILY_SOURCE_OBJECTS].sort(),
 );
 const TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_INCLUDES = Object.freeze(Object.fromEntries(
   Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureIncludes)
     .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
 ));
 const TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_EQUALS = Object.freeze(Object.fromEntries(
-  Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureEquals)
-    .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
+  [
+    ...Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureEquals)
+      .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
+    ...Object.entries(V7_DAILY_SOURCE_BASELINE_SIGNATURES),
+  ],
 ));
 
 export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
@@ -1917,18 +2001,29 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
   postflightAbsentObjects: AUTH_MULTIUSER_MANIFEST.postflightAbsentObjects,
   postflightSignatureIncludes: Object.freeze({
     ...AUTH_MULTIUSER_MANIFEST.postflightSignatureIncludes,
+    ...TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_INCLUDES,
     ...TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES,
+    "function:physiology_v7_daily_source_trigger()": V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE,
+    ...V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES,
+    "function:physiology_v7_workout_source_trigger()": V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE,
+    "trigger:Workout.Workout_v7_invalidate_update": V7_PROFILE_SCOPED_WORKOUT_UPDATE_TRIGGER_SIGNATURE,
   }),
   postflightSignatureEquals: Object.freeze({
     ...AUTH_MULTIUSER_MANIFEST.postflightSignatureEquals,
+    ...TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_EQUALS,
     ...TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES,
+    "function:physiology_v7_daily_source_trigger()": V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE,
+    ...V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES,
+    "function:physiology_v7_workout_source_trigger()": V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE,
+    "trigger:Workout.Workout_v7_invalidate_update": V7_PROFILE_SCOPED_WORKOUT_UPDATE_TRIGGER_SIGNATURE,
   }),
   postflightObjects: Object.freeze([
     ...AUTH_MULTIUSER_MANIFEST.postflightObjects,
     ...TRAINING_SESSION_CONTEXT_OBJECTS,
+    ...V7_DAILY_SOURCE_OBJECTS,
   ]),
   ddlLockTargets: Object.freeze([
-    "ProgramExercise", "StrengthDiarySession", "StrengthSessionExercise", "StrengthSet",
+    "DailyHealthData", "HealthSyncSnapshot", "ProgramExercise", "StrengthDiarySession", "StrengthSessionExercise", "StrengthSet", "Workout",
   ].map((tableName) => Object.freeze({ tableName, requiredLockMode: "AccessExclusiveLock" }))),
 });
 

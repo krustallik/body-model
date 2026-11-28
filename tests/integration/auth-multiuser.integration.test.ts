@@ -34,6 +34,7 @@ const userIds = new Set<string>();
 const profileIds = new Set<number>();
 const emails = new Set<string>();
 const healthAuditIds = new Set<number>();
+const healthSyncSnapshotIds = new Set<number>();
 const dailyHealthDataIds = new Set<number>();
 const workoutIds = new Set<number>();
 const strengthSessionIds = new Set<number>();
@@ -44,6 +45,8 @@ let fixtureIpSequence = 0;
 const fixtureIpBlocks = ["198.51.100", "203.0.113", "192.0.2"] as const;
 let providerAccepts = true;
 let initialProfileOneTrainingState: Awaited<ReturnType<typeof saveProfileOneTrainingState>> | null = null;
+let initialProfileOneV7Lifecycle: Awaited<ReturnType<typeof prisma.physiologyV7Lifecycle.findUnique>> | null = null;
+let initialProfileOneV7LifecycleCaptured = false;
 let auth: typeof import("@/lib/auth")["auth"];
 let registrationStart: typeof import("@/app/api/registration/start/route").POST;
 let registrationResend: typeof import("@/app/api/registration/resend/route").POST;
@@ -201,6 +204,8 @@ describe("auth and tenant registration integration", () => {
     // Keep legacy Profile 1's unrelated queue from affecting the tenant
     // worker assertions, while restoring its exact prior state after the suite.
     initialProfileOneTrainingState = await saveProfileOneTrainingState();
+    initialProfileOneV7Lifecycle = await prisma.physiologyV7Lifecycle.findUnique({ where: { profileId: 1 } });
+    initialProfileOneV7LifecycleCaptured = true;
     await prisma.trainingSourceChange.deleteMany({ where: { profileId: 1 } });
     await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
 
@@ -230,6 +235,7 @@ describe("auth and tenant registration integration", () => {
     }
     if (healthAuditIds.size) await prisma.healthSyncAudit.deleteMany({ where: { id: { in: [...healthAuditIds] } } });
     if (strengthSessionIds.size) await prisma.strengthDiarySession.deleteMany({ where: { id: { in: [...strengthSessionIds] } } });
+    if (healthSyncSnapshotIds.size) await prisma.healthSyncSnapshot.deleteMany({ where: { id: { in: [...healthSyncSnapshotIds] } } });
     if (workoutIds.size) await prisma.workout.deleteMany({ where: { id: { in: [...workoutIds] } } });
     if (dailyHealthDataIds.size) await prisma.dailyHealthData.deleteMany({ where: { id: { in: [...dailyHealthDataIds] } } });
     if (profileIds.size) {
@@ -243,6 +249,12 @@ describe("auth and tenant registration integration", () => {
       await prisma.profileApiKey.deleteMany({ where: { profileId: { in: ids } } });
       await prisma.exerciseCatalog.deleteMany({ where: { profileId: { in: ids } } });
       await prisma.profile.deleteMany({ where: { id: { in: ids } } });
+    }
+    if (initialProfileOneV7LifecycleCaptured) {
+      await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId: 1 } });
+      if (initialProfileOneV7Lifecycle) {
+        await prisma.physiologyV7Lifecycle.create({ data: initialProfileOneV7Lifecycle });
+      }
     }
     for (const email of emails) {
       await prisma.verification.deleteMany({ where: { identifier: { contains: email } } });
@@ -707,6 +719,20 @@ describe("auth and tenant registration integration", () => {
     expect(await prisma.user.findUnique({ where: { email: unknownEmail }, select: { id: true } })).toBeNull();
 
     const sourceDate = "2046-06-17";
+    const readV7Fence = (profileId: number) => prisma.physiologyV7Lifecycle.findUnique({
+      where: { profileId },
+      select: { invalidationGeneration: true, staleFromDate: true },
+    });
+    const assertV7FenceAdvanced = (
+      current: Awaited<ReturnType<typeof readV7Fence>>,
+      previous: Awaited<ReturnType<typeof readV7Fence>>,
+    ) => {
+      expect(current?.invalidationGeneration ?? 0).toBeGreaterThan(previous?.invalidationGeneration ?? 0);
+      expect(current?.staleFromDate).toBe(sourceDate);
+    };
+    const [initialV7A, initialV7B, initialV7ProfileOne] = await Promise.all([
+      readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
+    ]);
     const healthA = await prisma.dailyHealthData.create({
       data: { profileId: userA.profile.id, date: sourceDate, weightKg: 71.4, rawPayload: { marker: "profile-a" } },
     });
@@ -715,6 +741,23 @@ describe("auth and tenant registration integration", () => {
     });
     dailyHealthDataIds.add(healthA.id);
     dailyHealthDataIds.add(healthB.id);
+    const [afterDailyA, afterDailyB, afterDailyProfileOne] = await Promise.all([
+      readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
+    ]);
+    assertV7FenceAdvanced(afterDailyA, initialV7A);
+    assertV7FenceAdvanced(afterDailyB, initialV7B);
+    expect(afterDailyProfileOne).toEqual(initialV7ProfileOne);
+
+    await prisma.dailyHealthData.update({
+      where: { profileId_id: { profileId: userA.profile.id, id: healthA.id } },
+      data: { steps: 100 },
+    });
+    const [afterDailyUpdateA, afterDailyUpdateB, afterDailyUpdateProfileOne] = await Promise.all([
+      readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
+    ]);
+    assertV7FenceAdvanced(afterDailyUpdateA, afterDailyA);
+    expect(afterDailyUpdateB).toEqual(afterDailyB);
+    expect(afterDailyUpdateProfileOne).toEqual(initialV7ProfileOne);
     await expect(prisma.healthSyncSnapshot.create({
       data: {
         profileId: userA.profile.id,
@@ -724,6 +767,31 @@ describe("auth and tenant registration integration", () => {
         rawPayload: { marker: "cross-profile-snapshot" },
       },
     })).rejects.toMatchObject({ code: "P2003" });
+    const [snapshotA, snapshotB] = await Promise.all([
+      prisma.healthSyncSnapshot.create({
+        data: { profileId: userA.profile.id, dailyHealthDataId: healthA.id, date: sourceDate, timezone: "UTC", steps: 100, rawPayload: { marker: "profile-a-snapshot" } },
+      }),
+      prisma.healthSyncSnapshot.create({
+        data: { profileId: userB.profile.id, dailyHealthDataId: healthB.id, date: sourceDate, timezone: "UTC", steps: 200, rawPayload: { marker: "profile-b-snapshot" } },
+      }),
+    ]);
+    healthSyncSnapshotIds.add(snapshotA.id);
+    healthSyncSnapshotIds.add(snapshotB.id);
+    const [afterSnapshotA, afterSnapshotB, afterSnapshotProfileOne] = await Promise.all([
+      readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
+    ]);
+    assertV7FenceAdvanced(afterSnapshotA, afterDailyUpdateA);
+    assertV7FenceAdvanced(afterSnapshotB, afterDailyB);
+    expect(afterSnapshotProfileOne).toEqual(initialV7ProfileOne);
+
+    await prisma.healthSyncSnapshot.update({ where: { id: snapshotB.id }, data: { steps: 201 } });
+    const [afterSnapshotUpdateA, afterSnapshotUpdateB, afterSnapshotUpdateProfileOne] = await Promise.all([
+      readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
+    ]);
+    expect(afterSnapshotUpdateA).toEqual(afterSnapshotA);
+    assertV7FenceAdvanced(afterSnapshotUpdateB, afterSnapshotB);
+    expect(afterSnapshotUpdateProfileOne).toEqual(initialV7ProfileOne);
+
     const startAt = new Date("2046-06-17T10:00:00.000Z");
     const workoutA = await prisma.workout.create({
       data: { profileId: userA.profile.id, dailyHealthDataId: healthA.id, sourceIdentity: "tenant-test:a", type: "Stair Climbing", startAt, endAt: new Date(startAt.getTime() + 20 * 60_000), durationMinutes: 20, activeEnergyKcal: 110 },
@@ -733,6 +801,23 @@ describe("auth and tenant registration integration", () => {
     });
     workoutIds.add(workoutA.id);
     workoutIds.add(workoutB.id);
+    const [afterWorkoutA, afterWorkoutB, afterWorkoutProfileOne] = await Promise.all([
+      readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
+    ]);
+    assertV7FenceAdvanced(afterWorkoutA, afterSnapshotUpdateA);
+    assertV7FenceAdvanced(afterWorkoutB, afterSnapshotUpdateB);
+    expect(afterWorkoutProfileOne).toEqual(initialV7ProfileOne);
+
+    await prisma.workout.update({
+      where: { profileId_id: { profileId: userA.profile.id, id: workoutA.id } },
+      data: { durationMinutes: 21 },
+    });
+    const [afterWorkoutUpdateA, afterWorkoutUpdateB, afterWorkoutUpdateProfileOne] = await Promise.all([
+      readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
+    ]);
+    assertV7FenceAdvanced(afterWorkoutUpdateA, afterWorkoutA);
+    expect(afterWorkoutUpdateB).toEqual(afterWorkoutB);
+    expect(afterWorkoutUpdateProfileOne).toEqual(initialV7ProfileOne);
     const sessionA = await prisma.strengthDiarySession.create({ data: { profileId: userA.profile.id, status: "CANCELLED", entryMode: "LIVE", matchStatus: "UNMATCHED", webStartedAt: startAt } });
     const sessionB = await prisma.strengthDiarySession.create({ data: { profileId: userB.profile.id, status: "CANCELLED", entryMode: "LIVE", matchStatus: "UNMATCHED", webStartedAt: startAt } });
     strengthSessionIds.add(sessionA.id);

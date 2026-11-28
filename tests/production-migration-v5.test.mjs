@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -307,6 +307,94 @@ describe("production schema signature normalization", () => {
         .toBe(normalizeObjectSignature(sourceBody));
     }
   });
+
+  it("binds profile-scoped V7 source invalidation to the current migration postflight", async () => {
+    const migration = await readFile(new URL("../prisma/migrations/20261128120000_scope_v7_source_invalidation_by_profile/migration.sql", import.meta.url), "utf8");
+    const baselineMigration = await readFile(new URL("../prisma/migrations/20260918120000_add_v7_physiology_persistence/migration.sql", import.meta.url), "utf8");
+    for (const functionName of ["physiology_v7_daily_source_trigger", "physiology_v7_workout_source_trigger"]) {
+      const body = migrationFunctionBody(migration, functionName);
+      const baselineBody = migrationFunctionBody(baselineMigration, functionName);
+      const objectName = `function:${functionName}()`;
+      const preflightSignature = TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[objectName]
+        ?? TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureIncludes[objectName];
+      const preflightBody = preflightSignature
+        ?.match(/AS \$function\$([\s\S]*?)\$function\$/)?.[1];
+      const postflightSignature = TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[objectName]
+        ?.match(/AS \$function\$([\s\S]*?)\$function\$/)?.[1];
+      expect(body, `${functionName} forward migration body`).toBeTruthy();
+      expect(baselineBody, `${functionName} historical baseline body`).toBeTruthy();
+      expect(preflightBody, `${functionName} exact preflight baseline`).toBeTruthy();
+      expect(postflightSignature, `${functionName} exact postflight signature`).toBeTruthy();
+      expect(normalizeObjectSignature(preflightBody)).toBe(normalizeObjectSignature(baselineBody));
+      expect(normalizeObjectSignature(postflightSignature)).toBe(normalizeObjectSignature(body));
+      expect(body).toContain('NEW."profileId"');
+      expect(body).toContain('OLD."profileId"');
+      expect(body).not.toMatch(/physiology_v7_invalidate\(\s*1\s*,/);
+    }
+
+    const dailyTriggerNames = [
+      "trigger:DailyHealthData.DailyHealthData_v7_invalidate_insert_delete",
+      "trigger:DailyHealthData.DailyHealthData_v7_invalidate_update",
+      "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_insert_delete",
+      "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_update",
+    ];
+    const triggerDefinition = (source, name) => source.match(new RegExp(`CREATE TRIGGER "${name}"[\\s\\S]*?;`))?.[0]
+      ?.replace(/;$/, "")
+      ?.replaceAll('"date"', "date")
+      .replaceAll('"steps"', "steps");
+    const signatureDefinition = (signature) => signature?.slice(signature.indexOf("|definition=") + "|definition=".length);
+    const schemaInventory = getProductionSchemaInventoryObjectNames(TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    for (const name of dailyTriggerNames) {
+      expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectsBefore).toContain(name);
+      expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects).toContain(name);
+      expect(schemaInventory).toContain(name);
+      expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[name]).toBeTruthy();
+      expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name]).toBeTruthy();
+      const trigger = name.slice(name.indexOf(".") + 1);
+      const baselineDefinition = triggerDefinition(baselineMigration, trigger);
+      const currentDefinition = triggerDefinition(migration, trigger) ?? baselineDefinition;
+      expect(baselineDefinition, `${trigger} historical trigger`).toBeTruthy();
+      expect(currentDefinition, `${trigger} current trigger`).toBeTruthy();
+      expect(normalizeObjectSignature(signatureDefinition(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[name])))
+        .toBe(normalizeObjectSignature(baselineDefinition));
+      expect(normalizeObjectSignature(signatureDefinition(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name])))
+        .toBe(normalizeObjectSignature(currentDefinition));
+    }
+    for (const name of [dailyTriggerNames[0], dailyTriggerNames[2]]) {
+      expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name])
+        .toBe(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[name]);
+    }
+
+    const dailyUpdateName = dailyTriggerNames[1];
+    const snapshotUpdateName = dailyTriggerNames[3];
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[dailyUpdateName])
+      .not.toContain('"profileId"');
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[dailyUpdateName])
+      .toContain('"workoutFeedObserved", "profileId"');
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[snapshotUpdateName])
+      .not.toContain('"profileId"');
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[snapshotUpdateName])
+      .toContain('steps, "profileId"');
+
+    const workoutUpdateName = "trigger:Workout.Workout_v7_invalidate_update";
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[workoutUpdateName])
+      .toContain('"durationMinutes", "profileId"');
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureIncludes[workoutUpdateName])
+      .not.toContain('"durationMinutes", "profileId"');
+
+    const preflightTemplate = await readFile(new URL("../scripts/production-db-preflight.sql", import.meta.url), "utf8");
+    const renderedPreflight = renderProductionDbPreflightSql(
+      preflightTemplate,
+      getExpectedSchemaObjectNames(TRAINING_SESSION_CONTEXT_MANIFEST.id),
+      TRAINING_SESSION_CONTEXT_MANIFEST.id,
+    );
+    for (const tableName of ["DailyHealthData", "HealthSyncSnapshot", "Workout"]) {
+      expect(TRAINING_SESSION_CONTEXT_MANIFEST.ddlLockTargets)
+        .toContainEqual({ tableName, requiredLockMode: "AccessExclusiveLock" });
+      expect(renderedPreflight)
+        .toContain(`{"tableName":"${tableName}","requiredLockMode":"AccessExclusiveLock"}`);
+    }
+  });
 });
 
 function schemaObjects(state = "old-before") {
@@ -536,8 +624,11 @@ function validTrainingSessionContextPreflightReport({ applied = false } = {}) {
     if (!object) throw new Error(`Missing postflight schema object fixture: ${name}`);
     object.present = true;
     object.kind = name.includes(".") ? "column" : "reviewed";
-    object.signature = TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name]
-      ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes[name]
+    object.signature = (applied
+      ? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name]
+        ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes[name]
+      : TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[name]
+        ?? TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureIncludes[name])
       ?? "reviewed-signature";
   }
   for (const name of TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects) {

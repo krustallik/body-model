@@ -507,7 +507,7 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
   exit 90
 fi
 if [[ "$1" == "inspect" ]]; then
-  if [[ "$4" == "gymbeam-caddy" && "$3" == *"{{range .Mounts}}"* ]]; then
+  if [[ "\${4:-}" == "gymbeam-caddy" && "\${3:-}" == *"{{range .Mounts}}"* ]]; then
     printf '%s\n' "$CADDY_ADMIN_SOURCE"
     exit 0
   fi
@@ -520,8 +520,8 @@ if [[ "$1" == "inspect" ]]; then
     cat "$APP_INSPECT_JSON_FILE"
     exit 0
   fi
-  format="$3"
-  target="$4"
+  format="\${3:-}"
+  target="\${4:-}"
   if [[ "$target" == "bodycast-db-prod" && "\${FAIL_DB_INSPECT:-0}" == "1" ]]; then
     event "docker-db-inspect-failed"
     exit 62

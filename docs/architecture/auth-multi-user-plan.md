@@ -204,7 +204,7 @@ Set values only in the protected runtime secret/config store; never put them in 
 
 ### Apple Shortcut key transition
 
-The UI creates, lists, rotates, and revokes per-Profile keys; only a digest is stored and a newly created secret is shown once. After the owner is authenticated to Profile 1, create one personal key in Profile settings, replace only the existing Shortcut’s `x-api-key` value, run one owner-authorized sync, and confirm it resolves to Profile 1 without changing the payload contract. Keep the legacy key enabled until that sync and ownership/integrity checks pass. Then disable `LEGACY_IOS_SHORTCUT_ENABLED` through the separately authorized config change and revoke the personal key only through its Profile-scoped UI. Do not create a production key as part of readiness work.
+The UI creates, lists, rotates, and revokes per-Profile keys; only a digest is stored and a newly created secret is shown once. While the legacy key is enabled, runtime resolves it through the configured owner’s verified User → Profile relation and fails closed if that owner is missing, unverified, or has no Profile; the current owner remains bound to Profile 1. After the owner is authenticated to Profile 1, create one personal key in Profile settings, replace only the existing Shortcut’s `x-api-key` value, run one owner-authorized sync, and confirm it resolves to Profile 1 without changing the payload contract. Keep the legacy key enabled until that sync and ownership/integrity checks pass. Then disable `LEGACY_IOS_SHORTCUT_ENABLED` through the separately authorized config change and revoke the personal key only through its Profile-scoped UI. Do not create a production key as part of readiness work.
 
 ## 8. Implementation and activation status
 

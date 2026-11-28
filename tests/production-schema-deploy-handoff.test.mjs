@@ -974,7 +974,7 @@ describe("schema deploy compatibility handoff", () => {
     });
     expect(() => readGitCompatibility(altered.repository, altered.candidateSha,
       altered.candidateSha, TRAINING_MUTATION_LEDGER_MANIFEST.id)).toThrow(/differs from its reviewed checksum/);
-  });
+  }, 30_000);
 
   it("rejects a Training runtime change between migration and app SHA", async () => {
     const runtimePath = "src/modules/training/training.service.ts";

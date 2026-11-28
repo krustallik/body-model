@@ -398,10 +398,10 @@ release_failure() {
     if [[ "$candidate_start_attempted" == "true" ]]; then
       if [[ "$exit_code" -eq 75 ]]; then
         echo "Caddy route rollback is not confirmed; leaving the marker unchanged, both app slots running, and exact recovery evidence retained for operator inspection." >&2
-      elif restore_migration_free_marker_after_failed_release \
-        && assert_previous_app_still_serving \
+      elif assert_previous_app_still_serving \
         && bodycast_verify_exact_serving_route "$previous_upstream" \
-        && bodycast_probe_public_current_app; then
+        && bodycast_probe_public_current_app \
+        && restore_migration_free_marker_after_failed_release; then
         if ! stop_blue_green_candidate_fail_closed; then
           echo "Candidate could not be safely removed; the prior route/app remain serving for operator inspection." >&2
         fi

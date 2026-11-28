@@ -5,7 +5,6 @@ export type DeployGateInput = {
   candidateSha: string;
   dispatchConfirm?: string | null;
   nonServingDeploy?: boolean;
-  freshEmptyInstall?: boolean;
   recoveredV4Serve?: boolean;
   migrationFreeServing?: boolean;
   schemaReadyServing?: boolean;
@@ -15,7 +14,7 @@ export type DeployGateResult = {
   decision: "deploy" | "block" | "skip";
   reason: string;
   candidateSha: string | null;
-  mode?: "non-serving" | "fresh-empty-install" | "recovered-v4-serving" | "migration-free-serving" | "schema-ready-serving";
+  mode?: "non-serving" | "recovered-v4-serving" | "migration-free-serving" | "schema-ready-serving";
 };
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -27,8 +26,8 @@ export function isCurrentMainSha(candidateSha: string, observedMainSha: string):
 }
 
 /**
- * Manual deployment supports non-serving schema cutover and the serving modes
- * required for empty-host, recovered-V4, migration-free, and staged schema-ready releases.
+ * Manual deployment supports non-serving schema cutover and the owner-confirmed
+ * recovered-V4, migration-free, and staged schema-ready serving modes.
  */
 export function evaluateProductionDeployGate(input: DeployGateInput): DeployGateResult {
   if (input.repositoryFullName !== REPOSITORY) {
@@ -36,12 +35,11 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
   }
 
   if (input.eventName === "workflow_dispatch") {
-    const freshEmptyInstall = input.freshEmptyInstall === true;
     const recoveredV4Serve = input.recoveredV4Serve === true;
     const migrationFreeServing = input.migrationFreeServing === true;
     const schemaReadyServing = input.schemaReadyServing === true;
-    if ([freshEmptyInstall, recoveredV4Serve, migrationFreeServing, schemaReadyServing].filter(Boolean).length > 1) {
-      return { decision: "block", reason: "Fresh install and serving release paths are mutually exclusive.", candidateSha: null };
+    if ([recoveredV4Serve, migrationFreeServing, schemaReadyServing].filter(Boolean).length > 1) {
+      return { decision: "block", reason: "Serving release paths are mutually exclusive.", candidateSha: null };
     }
     if (schemaReadyServing) {
       if (input.dispatchConfirm !== "serve-schema-ready") {
@@ -64,17 +62,10 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
       if (input.nonServingDeploy !== false) {
         return { decision: "block", reason: "Recovered-V4 serving must explicitly select serving mode.", candidateSha: null };
       }
-    } else if (freshEmptyInstall) {
-      if (input.dispatchConfirm !== "initialize-empty-bodycast-db") {
-        return { decision: "block", reason: "Fresh install requires the exact empty-database confirmation.", candidateSha: null };
-      }
-      if (input.nonServingDeploy !== false) {
-        return { decision: "block", reason: "Fresh empty-host install is an explicit serving operation and must select serving mode.", candidateSha: null };
-      }
     } else if (input.dispatchConfirm !== "deploy") {
       return { decision: "block", reason: "Manual deploy requires confirm_production_deploy=deploy.", candidateSha: null };
     }
-    if (!freshEmptyInstall && !recoveredV4Serve && !migrationFreeServing && !schemaReadyServing && input.nonServingDeploy !== true) {
+    if (!recoveredV4Serve && !migrationFreeServing && !schemaReadyServing && input.nonServingDeploy !== true) {
       return { decision: "block", reason: "Manual deploy is reserved for the owner-authorized non-serving schema-cutover path.", candidateSha: null };
     }
     if (!FULL_SHA.test(input.candidateSha)) {
@@ -85,9 +76,7 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
     }
     return {
       decision: "deploy",
-      reason: freshEmptyInstall
-        ? "Owner-authorized fresh empty-host install is bound to the exact current main SHA."
-        : migrationFreeServing
+      reason: migrationFreeServing
           ? "Owner-authorized migration-free serving is bound to the exact current main SHA and requires DB identity, schema preflight, healthy candidate readiness, and serving-route checks before route commit."
         : recoveredV4Serve
           ? "Owner-authorized recovered-V4 serving is bound to the exact current main SHA and requires the completed production recovery marker plus the atomic currentness fence."
@@ -95,7 +84,7 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
             ? "Owner-authorized serving is bound to the exact current main SHA and requires the staged app-ready schema marker plus the existing Training/Unified currentness fence."
         : "Owner-authorized non-serving deploy is bound to the exact current main SHA.",
       candidateSha: input.candidateSha,
-      mode: freshEmptyInstall ? "fresh-empty-install" : migrationFreeServing ? "migration-free-serving"
+      mode: migrationFreeServing ? "migration-free-serving"
         : schemaReadyServing ? "schema-ready-serving"
         : recoveredV4Serve ? "recovered-v4-serving" : "non-serving",
     };

@@ -33,20 +33,6 @@ describe("evaluateProductionDeployGate", () => {
     expect(manualGate({ candidateSha: stale })).toMatchObject({ decision: "skip" });
   });
 
-  it("allows a fresh empty-host install only with its distinct confirmation and exact current-main SHA", () => {
-    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: false, freshEmptyInstall: true }))
-      .toEqual({
-        decision: "deploy",
-        reason: "Owner-authorized fresh empty-host install is bound to the exact current main SHA.",
-        candidateSha: tip,
-        mode: "fresh-empty-install",
-      });
-    expect(manualGate({ dispatchConfirm: "deploy", nonServingDeploy: false, freshEmptyInstall: true })).toMatchObject({ decision: "block" });
-    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: true, freshEmptyInstall: true })).toMatchObject({ decision: "block" });
-    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: false, freshEmptyInstall: true, candidateSha: stale })).toMatchObject({ decision: "skip" });
-    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: false })).toMatchObject({ decision: "block" });
-  });
-
   it("allows recovered V4 serving only with its distinct confirmation and explicit serving mode", () => {
     expect(manualGate({ dispatchConfirm: "serve-after-current-v4-recovery", nonServingDeploy: false, recoveredV4Serve: true }))
       .toEqual({
@@ -60,8 +46,6 @@ describe("evaluateProductionDeployGate", () => {
     expect(manualGate({ dispatchConfirm: "serve-after-current-v4-recovery", nonServingDeploy: true, recoveredV4Serve: true })).toMatchObject({ decision: "block" });
     expect(manualGate({ dispatchConfirm: "serve-after-current-v4-recovery", nonServingDeploy: false, recoveredV4Serve: true, candidateSha: stale }))
       .toMatchObject({ decision: "skip" });
-    expect(manualGate({ dispatchConfirm: "serve-after-current-v4-recovery", nonServingDeploy: false,
-      freshEmptyInstall: true, recoveredV4Serve: true })).toMatchObject({ decision: "block" });
   });
 
   it("allows migration-free serving only with its distinct owner confirmation and exact current-main SHA", () => {
@@ -77,8 +61,6 @@ describe("evaluateProductionDeployGate", () => {
       .toMatchObject({ decision: "block" });
     expect(manualGate({ dispatchConfirm: "serve-migration-free", nonServingDeploy: true, migrationFreeServing: true }))
       .toMatchObject({ decision: "block" });
-    expect(manualGate({ dispatchConfirm: "serve-migration-free", nonServingDeploy: false, migrationFreeServing: true,
-      freshEmptyInstall: true })).toMatchObject({ decision: "block" });
     expect(manualGate({ dispatchConfirm: "serve-migration-free", nonServingDeploy: false, migrationFreeServing: true,
       recoveredV4Serve: true })).toMatchObject({ decision: "block" });
     expect(manualGate({ dispatchConfirm: "serve-migration-free", nonServingDeploy: false, migrationFreeServing: true,

@@ -50,7 +50,7 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deployWorkflow).toContain('migrationFreeServing: process.env.MIGRATION_FREE_SERVING === "true"');
     expect(deployWorkflow).toContain("deploy_mode=${result.mode}");
     expect(deployWorkflow).toContain("MODE=\"$(grep '^deploy_mode=' \"$GITHUB_OUTPUT\" | tail -n 1 | cut -d= -f2-)\"");
-    expect(deployWorkflow).not.toMatch(/MODE="(?:non-serving|fresh-empty-install|recovered-v4-serving|migration-free-serving|schema-ready-serving)"/);
+    expect(deployWorkflow).not.toMatch(/MODE="(?:non-serving|recovered-v4-serving|migration-free-serving|schema-ready-serving)"/);
     expect(deployWorkflow).not.toContain("expectedMode");
     const ownerIdentityAt = deployWorkflow.indexOf("assertTrustedOwnerWorkflowRun");
     const exactCandidateAt = deployWorkflow.indexOf('[[ "$CANDIDATE" =~ ^[0-9a-f]{40}$');

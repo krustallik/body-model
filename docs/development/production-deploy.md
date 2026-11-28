@@ -34,6 +34,11 @@ SHA and successful CI for that SHA. Preflight and DDL use their separate manual
 workflows; see the V5 migration runbook for their exact confirmation inputs and
 authorization sequence.
 
+In the **Production app deploy** workflow, enter the full 40-character current
+`main` SHA in the required `commit_sha` input. Authorization checks that it
+matches both the dispatch SHA and the fetched current `main` tip; a short SHA or
+non-main revision is rejected.
+
 Owner-confirmed serving modes:
 
 - `migration_free_serving=true` with `non_serving_deploy=false` and confirmation

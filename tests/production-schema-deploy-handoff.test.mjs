@@ -339,6 +339,28 @@ describe("schema deploy compatibility handoff", () => {
       marker: { migrationOriginSha: V4_MIGRATION_SHA, deploySha: "e".repeat(40) },
     });
   });
+
+  it("allows the production Compose file in the reviewed schema handoff path", () => {
+    const handoff = evaluateSchemaDeployHandoff({
+      markerText: markerText(),
+      deploySha: currentTestSha(),
+      changedPaths: ["docker-compose.prod.yml"],
+      changedPathObjects: {},
+      isAncestor: true,
+      criticalObjects: { prisma: "a".repeat(40) },
+    });
+
+    expect(handoff.action).toBe("write");
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: markerText(),
+      deploySha: currentTestSha(),
+      changedPaths: ["prisma/migrations/example/migration.sql"],
+      changedPathObjects: {},
+      isAncestor: true,
+      criticalObjects: { prisma: "a".repeat(40) },
+    })).toThrow(/outside the reviewed deploy compatibility allowlist/);
+  });
+
   it("keeps Auth provenance and Training capture witness integrity", () => {
     const previousDeploySha = currentTestSha();
     const previousCompatibility = readGitCompatibility(process.cwd(), previousDeploySha,

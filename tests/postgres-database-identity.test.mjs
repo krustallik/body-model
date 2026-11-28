@@ -216,7 +216,7 @@ node() {
       expect(backupStep).not.toContain("continue-on-error:");
       expect(backupStep).not.toContain("if: always()");
       try {
-        execFileSync(bash[0], ["-c", runScript], {
+        execFileSync(bash[0], ["-c", 'source "$BASH_ENV"\n' + runScript], {
           cwd: temporaryDirectory,
           env: {
             ...process.env,

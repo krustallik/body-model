@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -251,6 +251,37 @@ async function createTrainingSessionContextHandoffRepository({ file, contents })
   return { repository, originSha, candidateSha };
 }
 
+async function createAppOnlyAuthMarkerRepository() {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "bodycast-auth-app-only-handoff-"));
+  directories.push(directory);
+  const repository = path.join(directory, "repo");
+  await mkdir(path.join(repository, "prisma", "migrations", "fixture"), { recursive: true });
+  execFileSync("git", ["-C", repository, "init", "--quiet"]);
+  await writeFile(path.join(repository, "prisma", "migrations", "fixture", "migration.sql"), "-- current schema fixture\n");
+  execFileSync("git", ["-C", repository, "add", "prisma"]);
+  execFileSync("git", ["-C", repository, "-c", "user.name=BodyCast tests", "-c", "user.email=test@example.invalid",
+    "commit", "--quiet", "-m", "current app schema"]);
+  const deploySha = execFileSync("git", ["-C", repository, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const markerPath = path.join(directory, "marker");
+  const markerText = [
+    "schemaVersion=3",
+    `manifestId=${AUTH_MULTIUSER_MANIFEST.id}`,
+    `migrationOriginSha=${"f".repeat(40)}`,
+    `deploySha=${"e".repeat(40)}`,
+    "state=app-ready",
+    "workflowRunId=40123456791",
+    "workflowRunAttempt=1",
+    `authorizationId=${"a".repeat(32)}`,
+    `lineageDigest=${"b".repeat(64)}`,
+    "spawnState=started",
+    `sourceMarkerDigest=${"c".repeat(64)}`,
+    `compatibilityDigest=${"d".repeat(64)}`,
+    "",
+  ].join("\n");
+  await writeFile(markerPath, markerText);
+  return { repository, deploySha, markerPath };
+}
+
 const compatible = {
   changedPaths: [".github/workflows/deploy-production.yml", "tests/deploy-script-ordering.test.ts"],
   isAncestor: true,
@@ -360,6 +391,27 @@ describe("schema deploy compatibility handoff", () => {
       criticalObjects: { prisma: "a".repeat(40) },
     })).toThrow(/outside the reviewed deploy compatibility allowlist/);
   });
+
+  it("checks an app-ready Auth marker without its historical Git origin", async () => {
+    const { repository, deploySha, markerPath } = await createAppOnlyAuthMarkerRepository();
+    const script = path.resolve("scripts/production-schema-deploy-handoff.mjs");
+
+    execFileSync(process.execPath, [script, "--check", markerPath, deploySha, repository], { cwd: process.cwd() });
+  });
+
+  it.skipIf(process.platform === "win32")("advances an app-ready Auth marker without its historical Git origin", async () => {
+    const { repository, deploySha, markerPath } = await createAppOnlyAuthMarkerRepository();
+    const script = path.resolve("scripts/production-schema-deploy-handoff.mjs");
+
+    execFileSync(process.execPath, [script, "--apply", markerPath, deploySha, repository], { cwd: process.cwd() });
+
+    expect(parseSchemaDeployMarker(await readFile(markerPath, "utf8")).marker).toMatchObject({
+      manifestId: AUTH_MULTIUSER_MANIFEST.id,
+      migrationOriginSha: "f".repeat(40),
+      deploySha,
+      state: "schema-applied",
+    });
+  }, 15_000);
 
   it("keeps Auth provenance and Training capture witness integrity", () => {
     const previousDeploySha = currentTestSha();

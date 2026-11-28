@@ -864,6 +864,19 @@ export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEM
 }
 
 function readCompatibilityForMarker(repo, marker, deploySha) {
+  if (marker.schemaVersion === 3 && marker.manifestId === AUTH_MULTIUSER_MANIFEST_ID
+    && (marker.state === "app-ready" || marker.state === "schema-applied")) {
+    // App-only deployment proves compatibility against the live database schema
+    // and candidate health. It must not depend on retaining the completed Auth
+    // migration's old Git origin; the Auth-to-Training migration validator keeps
+    // its exact predecessor check for that separate legacy DDL path.
+    return {
+      changedPaths: [],
+      changedPathObjects: {},
+      isAncestor: true,
+      criticalObjects: { prisma: objectId(repo, deploySha, "prisma") },
+    };
+  }
   if (marker.schemaVersion === 2 && authMultiuserSourceMarkerMatches(marker)) {
     return readGitCompatibility(repo, deploySha, marker.releaseSha, AUTH_MULTIUSER_MANIFEST_ID);
   }

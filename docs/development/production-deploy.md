@@ -27,8 +27,12 @@ Two other owner-confirmed serving dispatches remain available:
   marker is present, must serve `/login` publicly and reject anonymous Training
   history access with HTTP 401. Serving requires a healthy Blue-Green candidate
   and the verified prior serving slot; it fails before route mutation if those
-  conditions are absent. The prior app remains available as the rollback target.
-  Any required data recovery is a separately authorized operation.
+  conditions are absent. A completed Auth handoff marker does not require the old
+  migration-origin Git commit for app-only compatibility; the live schema and
+  candidate health checks provide that proof. The exact Auth predecessor check
+  remains limited to the separate legacy Training DDL handoff. The prior app
+  remains available as the rollback target. Any required data recovery is a
+  separately authorized operation.
 - `serve_schema_ready_release=true` with `non_serving_deploy=false` and
   confirmation `serve-schema-ready` serves the exact current-main app already
   staged behind maintenance with its app-ready schema marker. The migration is

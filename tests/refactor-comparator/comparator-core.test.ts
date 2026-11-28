@@ -7,7 +7,6 @@ import {
   assertApprovedMigrationInventory,
   assertApprovedV7DeltaEvidence,
   APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
-  normalizeApprovedV7AuthSuiteLifecycleDelta,
   canonicalizeJson,
   deriveDatabaseClockTransitions,
   diffJson,
@@ -191,86 +190,6 @@ describe("refactor comparator core", () => {
     expect(() => assertApprovedV7DeltaEvidence(before, collateralField)).toThrow(/unexpected profile or lifecycle field/);
 
     expect(() => assertApprovedV7DeltaEvidence(before, candidate.slice(0, 2))).toThrow(/missing or contains extra/);
-  });
-
-  it("normalizes only the exact legacy Profile 1 lifecycle artifact in the frozen Auth suite", () => {
-    const emptyLifecycle = (): { tables: { PhysiologyV7Lifecycle: { count: number; primaryKey: string[]; rows: string[] } } } => ({
-      tables: { PhysiologyV7Lifecycle: { count: 0, primaryKey: ["profileId"], rows: [] } },
-    });
-    const beforeFinal = emptyLifecycle();
-    beforeFinal.tables.PhysiologyV7Lifecycle = {
-      count: 1,
-      primaryKey: ["profileId"],
-      rows: [JSON.stringify({
-        profileId: 1,
-        staleFromDate: "2046-06-17",
-        invalidationGeneration: 8,
-        currentThroughDate: null,
-        stateVersion: "bodycast-physiology-v7-state-v3",
-        sourceNormalizationVersion: "bodycast-v7-source-normalization-1",
-        dailyRuntimeVersion: "bodycast-physiology-daily-runtime-v7-1",
-        rangeRebuildVersion: "bodycast-physiology-range-rebuild-v7-1",
-        rebuildServiceVersion: "bodycast-physiology-v7-rebuild-service-1",
-        createdAt: "2026-11-28T21:30:51.686+00:00",
-        updatedAt: "2026-11-28T21:30:53.889+00:00",
-        productionStaleFromDate: null,
-        productionPublishedGeneration: null,
-        unifiedPublishedGeneration: null,
-        unifiedTargetRevision: "unified-experimental-physiology-state-v3-relative-muscle-daily-cumulative-diagnostics",
-        unifiedRolloutEpoch: 0,
-        unifiedPublishedRolloutEpoch: null,
-        unifiedPublicationBlockedFromDate: null,
-        unifiedPublicationBlockedSource: null,
-      })],
-    };
-    const candidateFinal = emptyLifecycle();
-    const input = {
-      beforeInitial: emptyLifecycle(),
-      candidateInitial: emptyLifecycle(),
-      beforeFinal,
-      candidateFinal,
-      startAnchor: "2026-11-28T21:30:45.044052Z",
-      endAnchor: "2026-11-28T21:30:54.107358Z",
-    };
-    const normalized = normalizeApprovedV7AuthSuiteLifecycleDelta(input);
-    expect(normalized.evidence).toMatchObject({
-      status: "PASS",
-      suite: "postgres-auth-multiuser",
-      profileId: 1,
-      staleFromDate: "2046-06-17",
-      invalidationGeneration: 8,
-      candidateLifecycleRowsAfterTestCleanup: 0,
-    });
-    expect(normalized.before).toMatchObject({ tables: { PhysiologyV7Lifecycle: { count: 0, rows: [] } } });
-    expect(normalized.candidate).toEqual(candidateFinal);
-
-    const collateralCandidate = structuredClone(input);
-    collateralCandidate.candidateFinal.tables.PhysiologyV7Lifecycle = {
-      count: 1,
-      primaryKey: ["profileId"],
-      rows: [JSON.stringify({ profileId: 2 })],
-    };
-    expect(() => normalizeApprovedV7AuthSuiteLifecycleDelta(collateralCandidate))
-      .toThrow(/only the exact legacy Profile 1 artifact/);
-
-    const wrongState = structuredClone(input);
-    const row = JSON.parse(wrongState.beforeFinal.tables.PhysiologyV7Lifecycle.rows[0]!) as Record<string, unknown>;
-    row.invalidationGeneration = 9;
-    wrongState.beforeFinal.tables.PhysiologyV7Lifecycle.rows[0] = JSON.stringify(row);
-    expect(() => normalizeApprovedV7AuthSuiteLifecycleDelta(wrongState))
-      .toThrow(/exact legacy Profile 1 invalidation state/);
-
-    const initialArtifact = structuredClone(input);
-    initialArtifact.beforeInitial.tables.PhysiologyV7Lifecycle = beforeFinal.tables.PhysiologyV7Lifecycle;
-    expect(() => normalizeApprovedV7AuthSuiteLifecycleDelta(initialArtifact))
-      .toThrow(/empty initial lifecycle table/);
-
-    const timestampOutsideWindow = structuredClone(input);
-    const oldRow = JSON.parse(timestampOutsideWindow.beforeFinal.tables.PhysiologyV7Lifecycle.rows[0]!) as Record<string, unknown>;
-    oldRow.updatedAt = "2026-11-28T21:31:00.000Z";
-    timestampOutsideWindow.beforeFinal.tables.PhysiologyV7Lifecycle.rows[0] = JSON.stringify(oldRow);
-    expect(() => normalizeApprovedV7AuthSuiteLifecycleDelta(timestampOutsideWindow))
-      .toThrow(/timestamps fall outside/);
   });
 
   it("requires exact full source SHAs and all explicit arguments", () => {

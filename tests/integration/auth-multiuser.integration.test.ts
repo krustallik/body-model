@@ -105,6 +105,14 @@ function testClientIp(): string {
   return `${block}.${(zeroBasedIndex % 254) + 1}`;
 }
 
+function isComparatorBaselineSide(): boolean {
+  const side = process.env.BODYCAST_COMPARATOR_SIDE;
+  if (side !== undefined && side !== "before" && side !== "after") {
+    throw new Error(`Unknown comparator side: ${side}`);
+  }
+  return side === "before";
+}
+
 async function saveProfileOneTrainingState() {
   return {
     queue: await prisma.trainingRefreshJob.findUnique({ where: { profileId: 1 } }),
@@ -730,6 +738,35 @@ describe("auth and tenant registration integration", () => {
       expect(current?.invalidationGeneration ?? 0).toBeGreaterThan(previous?.invalidationGeneration ?? 0);
       expect(current?.staleFromDate).toBe(sourceDate);
     };
+    const isBefore = isComparatorBaselineSide();
+    type V7Fence = Awaited<ReturnType<typeof readV7Fence>>;
+    type V7FenceSnapshot = { a: V7Fence; b: V7Fence; profileOne: V7Fence };
+    const assertV7InvalidationRouting = (
+      current: V7FenceSnapshot,
+      previous: V7FenceSnapshot,
+      sourceProfiles: readonly ("a" | "b")[],
+    ) => {
+      if (isBefore) {
+        expect(current.a).toEqual(previous.a);
+        expect(current.b).toEqual(previous.b);
+        assertV7FenceAdvanced(current.profileOne, previous.profileOne);
+        return;
+      }
+      if (sourceProfiles.includes("a")) assertV7FenceAdvanced(current.a, previous.a);
+      else expect(current.a).toEqual(previous.a);
+      if (sourceProfiles.includes("b")) assertV7FenceAdvanced(current.b, previous.b);
+      else expect(current.b).toEqual(previous.b);
+      expect(current.profileOne).toEqual(previous.profileOne);
+    };
+    const { currentPhysiologyV7Versions } = await import("@/modules/model-episodes/physiology-v7-persistence");
+    const futureWatermark = "2099-12-31";
+    for (const profileId of [userA.profile.id, userB.profile.id, 1]) {
+      await prisma.physiologyV7Lifecycle.upsert({
+        where: { profileId },
+        create: { profileId, ...currentPhysiologyV7Versions, staleFromDate: futureWatermark },
+        update: { ...currentPhysiologyV7Versions, staleFromDate: futureWatermark },
+      });
+    }
     const [initialV7A, initialV7B, initialV7ProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
@@ -744,9 +781,11 @@ describe("auth and tenant registration integration", () => {
     const [afterDailyA, afterDailyB, afterDailyProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
-    assertV7FenceAdvanced(afterDailyA, initialV7A);
-    assertV7FenceAdvanced(afterDailyB, initialV7B);
-    expect(afterDailyProfileOne).toEqual(initialV7ProfileOne);
+    assertV7InvalidationRouting(
+      { a: afterDailyA, b: afterDailyB, profileOne: afterDailyProfileOne },
+      { a: initialV7A, b: initialV7B, profileOne: initialV7ProfileOne },
+      ["a", "b"],
+    );
 
     await prisma.dailyHealthData.update({
       where: { profileId_id: { profileId: userA.profile.id, id: healthA.id } },
@@ -755,9 +794,11 @@ describe("auth and tenant registration integration", () => {
     const [afterDailyUpdateA, afterDailyUpdateB, afterDailyUpdateProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
-    assertV7FenceAdvanced(afterDailyUpdateA, afterDailyA);
-    expect(afterDailyUpdateB).toEqual(afterDailyB);
-    expect(afterDailyUpdateProfileOne).toEqual(initialV7ProfileOne);
+    assertV7InvalidationRouting(
+      { a: afterDailyUpdateA, b: afterDailyUpdateB, profileOne: afterDailyUpdateProfileOne },
+      { a: afterDailyA, b: afterDailyB, profileOne: afterDailyProfileOne },
+      ["a"],
+    );
     await expect(prisma.healthSyncSnapshot.create({
       data: {
         profileId: userA.profile.id,
@@ -780,17 +821,21 @@ describe("auth and tenant registration integration", () => {
     const [afterSnapshotA, afterSnapshotB, afterSnapshotProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
-    assertV7FenceAdvanced(afterSnapshotA, afterDailyUpdateA);
-    assertV7FenceAdvanced(afterSnapshotB, afterDailyB);
-    expect(afterSnapshotProfileOne).toEqual(initialV7ProfileOne);
+    assertV7InvalidationRouting(
+      { a: afterSnapshotA, b: afterSnapshotB, profileOne: afterSnapshotProfileOne },
+      { a: afterDailyUpdateA, b: afterDailyB, profileOne: afterDailyUpdateProfileOne },
+      ["a", "b"],
+    );
 
     await prisma.healthSyncSnapshot.update({ where: { id: snapshotB.id }, data: { steps: 201 } });
     const [afterSnapshotUpdateA, afterSnapshotUpdateB, afterSnapshotUpdateProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
-    expect(afterSnapshotUpdateA).toEqual(afterSnapshotA);
-    assertV7FenceAdvanced(afterSnapshotUpdateB, afterSnapshotB);
-    expect(afterSnapshotUpdateProfileOne).toEqual(initialV7ProfileOne);
+    assertV7InvalidationRouting(
+      { a: afterSnapshotUpdateA, b: afterSnapshotUpdateB, profileOne: afterSnapshotUpdateProfileOne },
+      { a: afterSnapshotA, b: afterSnapshotB, profileOne: afterSnapshotProfileOne },
+      ["b"],
+    );
 
     const startAt = new Date("2046-06-17T10:00:00.000Z");
     const workoutA = await prisma.workout.create({
@@ -804,9 +849,11 @@ describe("auth and tenant registration integration", () => {
     const [afterWorkoutA, afterWorkoutB, afterWorkoutProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
-    assertV7FenceAdvanced(afterWorkoutA, afterSnapshotUpdateA);
-    assertV7FenceAdvanced(afterWorkoutB, afterSnapshotUpdateB);
-    expect(afterWorkoutProfileOne).toEqual(initialV7ProfileOne);
+    assertV7InvalidationRouting(
+      { a: afterWorkoutA, b: afterWorkoutB, profileOne: afterWorkoutProfileOne },
+      { a: afterSnapshotUpdateA, b: afterSnapshotUpdateB, profileOne: afterSnapshotUpdateProfileOne },
+      ["a", "b"],
+    );
 
     await prisma.workout.update({
       where: { profileId_id: { profileId: userA.profile.id, id: workoutA.id } },
@@ -815,9 +862,11 @@ describe("auth and tenant registration integration", () => {
     const [afterWorkoutUpdateA, afterWorkoutUpdateB, afterWorkoutUpdateProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
-    assertV7FenceAdvanced(afterWorkoutUpdateA, afterWorkoutA);
-    expect(afterWorkoutUpdateB).toEqual(afterWorkoutB);
-    expect(afterWorkoutUpdateProfileOne).toEqual(initialV7ProfileOne);
+    assertV7InvalidationRouting(
+      { a: afterWorkoutUpdateA, b: afterWorkoutUpdateB, profileOne: afterWorkoutUpdateProfileOne },
+      { a: afterWorkoutA, b: afterWorkoutB, profileOne: afterWorkoutProfileOne },
+      ["a"],
+    );
     const sessionA = await prisma.strengthDiarySession.create({ data: { profileId: userA.profile.id, status: "CANCELLED", entryMode: "LIVE", matchStatus: "UNMATCHED", webStartedAt: startAt } });
     const sessionB = await prisma.strengthDiarySession.create({ data: { profileId: userB.profile.id, status: "CANCELLED", entryMode: "LIVE", matchStatus: "UNMATCHED", webStartedAt: startAt } });
     strengthSessionIds.add(sessionA.id);
@@ -1190,11 +1239,7 @@ describe("auth and tenant registration integration", () => {
   });
 
   it("scopes V7 invalidation to source profiles for daily and workout triggers", async () => {
-    const comparatorSide = process.env.BODYCAST_COMPARATOR_SIDE;
-    if (comparatorSide !== undefined && comparatorSide !== "before" && comparatorSide !== "after") {
-      throw new Error(`Unknown comparator side: ${comparatorSide}`);
-    }
-    const isBefore = comparatorSide === "before";
+    const isBefore = isComparatorBaselineSide();
     const userA = await startAndVerify(`v7-source-a-${nextFixtureUuid()}@example.invalid`, "V7 source A");
     const userB = await startAndVerify(`v7-source-b-${nextFixtureUuid()}@example.invalid`, "V7 source B");
     const userAProfile = userA.profile;
@@ -1369,11 +1414,7 @@ describe("auth and tenant registration integration", () => {
   });
 
   it("resolves the shared shortcut key only through the configured verified owner's Profile", async () => {
-    const comparatorSide = process.env.BODYCAST_COMPARATOR_SIDE;
-    if (comparatorSide !== undefined && comparatorSide !== "before" && comparatorSide !== "after") {
-      throw new Error(`Unknown comparator side: ${comparatorSide}`);
-    }
-    const isBefore = comparatorSide === "before";
+    const isBefore = isComparatorBaselineSide();
     const ownerEmail = `shared-shortcut-owner-${nextFixtureUuid()}@example.invalid`;
     const pendingEmail = `shared-shortcut-pending-${nextFixtureUuid()}@example.invalid`;
     const owner = await startAndVerify(ownerEmail, "Shortcut owner");

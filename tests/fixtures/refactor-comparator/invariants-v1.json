@@ -473,16 +473,17 @@
     {
       "id": "COMPARATOR-V7-DELTA-01",
       "unitPaths": [],
-      "integrationSuiteIds": ["postgres-training-refresh-liveness"],
+      "integrationSuiteIds": ["postgres-training-refresh-liveness", "postgres-auth-multiuser"],
       "observationIds": [],
-      "databaseStateSuiteIds": ["postgres-training-refresh-liveness"],
+      "databaseStateSuiteIds": ["postgres-training-refresh-liveness", "postgres-auth-multiuser"],
       "inputFiles": [
         { "path": "prisma/migrations/20261128120000_scope_v7_source_invalidation_by_profile/migration.sql", "sha256": "356476ee1f1056f21ca268815eb11b94189c1c1ab1d2c567ebb0900899a9013d" },
-        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5757f9a4d6f88228e5bd47ddb67bbedfb248a5bce21a7c18494e9bb47d512a31" },
-        { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "feb7d078001e1cfad9fcef8b661cea9609ae826626b0fd1fd3e424168ac4cfdc" },
-        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "f36806a1a08148a573ee676eeac16de4746bee687628ceb18671c5d204ce81b8" },
-        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "d0f75427612e5a8a080466ec7b025eee4fe9536442431deba137116aed3c3174" },
-        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "8970248e07cfbe93938f603f4aca8232dc4da8d1b456bcdccd628e7b6fb96a52" }
+        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "38706e2fbb1975e0d23520fa38a9557a932c6a0a3798c8275c3d0dca4eab6f7a" },
+        { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "43469b7e5f4bccf4eb7c6a737ccba97ac8ee8754327cf57b826171f6ab4b4ab7" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "46196f4c74266e8e6785b43ecc6718008ab7818e6560a3999c628f5f1fec56c5" },
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "8970248e07cfbe93938f603f4aca8232dc4da8d1b456bcdccd628e7b6fb96a52" },
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "6aef78127ef41a3cb8278161d57a64691848827fe20eb0a72590c2e2a9317e7c" }
       ]
     },
     {
@@ -495,11 +496,11 @@
         { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "6563298451f04f2dd55ab435fbd0271e0ed615a8fc24e4e13c8c472cdd14b263" },
         { "path": "tests/helpers/legacy-shortcut-owner.ts", "sha256": "d959e9033d0cc4cc612d515121fef6564277cf07737932c82600480b6af7cc63" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
-        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "de75120456516dfcdbf8fb433b343dab8a9ef771232b7f648bcc9581e3a1d9ef" },
-        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5d40fa8fb9b3338c88269640c322ac9ee06011d86e4f0604f489f92ac6f24ef5" },
-        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "f40355be49940311044a4e1846a7d3a246f29e9bdbfbc6f939c0dab34b52dfaf" },
-        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "3574bfbe542d1be176c209454deb87e6404eb82f178fc0431f610d95fc3c8fce" },
-        { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "2f3278b169d3b424e0512e370647509dcb24e8a0d68b6ba5f103b965b36ec757" }
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },
+        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "38706e2fbb1975e0d23520fa38a9557a932c6a0a3798c8275c3d0dca4eab6f7a" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "46196f4c74266e8e6785b43ecc6718008ab7818e6560a3999c628f5f1fec56c5" },
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "6aef78127ef41a3cb8278161d57a64691848827fe20eb0a72590c2e2a9317e7c" },
+        { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "43469b7e5f4bccf4eb7c6a737ccba97ac8ee8754327cf57b826171f6ab4b4ab7" }
       ]
     }
   ]

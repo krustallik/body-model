@@ -733,8 +733,20 @@ describe("schema deploy compatibility handoff", () => {
     const compatibility = readGitCompatibility(process.cwd(), TRAINING_MIGRATION_SHA,
       TRAINING_MIGRATION_SHA, TRAINING_MUTATION_LEDGER_MANIFEST.id);
     expect(compatibility.changedPaths).toEqual([]);
-    expect(compatibility.criticalObjects).toHaveProperty("src");
-    expect(compatibility.criticalObjects).toHaveProperty(".github/workflows");
+    expect(compatibility.criticalObjects).toEqual({
+      prisma: execFileSync("git", ["rev-parse", `${TRAINING_MIGRATION_SHA}:prisma`], { encoding: "utf8" }).trim(),
+    });
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: trainingMutationMarkerText(),
+      deploySha: "f".repeat(40),
+      ...compatibility,
+    })).toThrow(/requires the app deploy SHA to equal the exact migration release SHA/);
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: trainingMutationMarkerText(),
+      deploySha: TRAINING_MIGRATION_SHA,
+      ...compatibility,
+      criticalObjects: {},
+    })).toThrow(/critical object proof for prisma is incomplete/);
 
     const plan = evaluateSchemaDeployHandoff({
       markerText: trainingMutationMarkerText(),
@@ -896,8 +908,14 @@ describe("schema deploy compatibility handoff", () => {
       file: runtimePath,
       contents: `${original}\n// compatibility fixture\n`,
     });
-    expect(() => readGitCompatibility(altered.repository, altered.candidateSha,
-      TRAINING_MIGRATION_SHA, TRAINING_MUTATION_LEDGER_MANIFEST.id)).toThrow(/src differs from the migration origin/);
+    const compatibility = readGitCompatibility(altered.repository, altered.candidateSha,
+      TRAINING_MIGRATION_SHA, TRAINING_MUTATION_LEDGER_MANIFEST.id);
+    expect(compatibility.changedPaths).toContain(runtimePath);
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: trainingMutationMarkerText(),
+      deploySha: altered.candidateSha,
+      ...compatibility,
+    })).toThrow(/requires the app deploy SHA to equal the exact migration release SHA/);
   }, 30_000);
 
   it("rejects a V3 Training marker whose deploy SHA was changed", () => {

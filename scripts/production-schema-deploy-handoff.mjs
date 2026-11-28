@@ -80,17 +80,6 @@ const DYNAMIC_WORKOUT_CRITICAL_FILES = Object.freeze([
   "scripts/production-app-capabilities.mjs",
   "scripts/production-app-capabilities.json",
 ]);
-const TRAINING_MUTATION_LEDGER_CRITICAL_TREES = Object.freeze(["prisma", "src", ".github/workflows"]);
-const TRAINING_MUTATION_LEDGER_CRITICAL_FILES = Object.freeze([
-  "docker-compose.prod.yml",
-  "package.json",
-  "package-lock.json",
-  "scripts/deploy.sh",
-  "scripts/production-release-marker.mjs",
-  "scripts/production-release-marker.sh",
-  "scripts/production-migration-manifests.mjs",
-  "scripts/production-schema-deploy-handoff.mjs",
-]);
 const TRAINING_SESSION_CONTEXT_CRITICAL_TREES = Object.freeze(["prisma", "src", "public"]);
 const TRAINING_SESSION_CONTEXT_CRITICAL_FILES = Object.freeze([
   ...CRITICAL_FILES,
@@ -522,7 +511,7 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
       reject("Training schema handoff requires the app deploy SHA to equal the exact migration release SHA");
     }
     assertCompatibleChangedPaths(changedPaths, changedPathObjects, Object.freeze({}));
-    assertCriticalObjects(criticalObjects, TRAINING_MUTATION_LEDGER_CRITICAL_TREES, TRAINING_MUTATION_LEDGER_CRITICAL_FILES);
+    assertCriticalObjects(criticalObjects);
     if (isAncestor !== true) reject("Training app deploy is not the exact migration release commit");
     return buildHandoffWrite({
       observed,
@@ -590,10 +579,10 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
     assertCriticalObjects(criticalObjects,
       dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_TREES
         : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES
-        : trainingRelease ? TRAINING_MUTATION_LEDGER_CRITICAL_TREES : CRITICAL_TREES,
+        : CRITICAL_TREES,
       dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_FILES
         : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES
-        : trainingRelease ? TRAINING_MUTATION_LEDGER_CRITICAL_FILES : CRITICAL_FILES);
+        : CRITICAL_FILES);
     if (isAncestor !== true && !authMultiuserRelease && !v4Release) reject("deploy candidate is not a descendant of the migration origin");
     if (trainingRelease && marker.migrationOriginSha !== deploySha) {
       reject("Training handoff replay requires the exact same migration and app deploy SHA");
@@ -811,9 +800,6 @@ function assertTrainingMutationOriginContract(repo, originSha) {
     catch { reject(`Training migration ${migration.name} is unavailable at the migration origin`); }
     if (sha256(bytes) !== migration.sha256) reject(`Training migration ${migration.name} differs from its reviewed checksum`);
   }
-  for (const objectPath of [...TRAINING_MUTATION_LEDGER_CRITICAL_TREES, ...TRAINING_MUTATION_LEDGER_CRITICAL_FILES]) {
-    objectId(repo, originSha, objectPath);
-  }
 }
 
 export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEMA_DEPLOY_MIGRATION_ORIGIN_SHA, manifestId = null) {
@@ -852,10 +838,10 @@ export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEM
   const criticalObjects = {};
   const criticalTrees = dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_TREES
     : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES
-    : trainingRelease ? TRAINING_MUTATION_LEDGER_CRITICAL_TREES : CRITICAL_TREES;
+    : CRITICAL_TREES;
   const criticalFiles = dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_FILES
     : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES
-    : trainingRelease ? TRAINING_MUTATION_LEDGER_CRITICAL_FILES : CRITICAL_FILES;
+    : CRITICAL_FILES;
   for (const objectPath of [...criticalTrees, ...criticalFiles]) {
     const deployId = objectId(repo, deploySha, objectPath);
     const originId = objectId(repo, origin, objectPath);

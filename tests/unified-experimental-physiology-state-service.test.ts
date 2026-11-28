@@ -242,6 +242,11 @@ describe("Unified V2 rebuild publication", () => {
       where: { profileId: 4 },
       orderBy: [{ startDate: "asc" }, { id: "asc" }],
     }));
+    expect(mocks.prisma.dailyHealthData.findFirst).toHaveBeenCalledWith({
+      where: { profileId: 4 },
+      orderBy: { date: "desc" },
+      select: { date: true },
+    });
     expect(mocks.rebuildTransient).toHaveBeenCalledWith(expect.objectContaining({ profileId: 4, client: mocks.prisma }));
     expect(mocks.loadRange).toHaveBeenCalledTimes(2);
     expect(mocks.tx.$executeRaw).toHaveBeenCalledOnce();

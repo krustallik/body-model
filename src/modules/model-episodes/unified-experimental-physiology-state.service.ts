@@ -582,7 +582,7 @@ export async function rebuildUnifiedExperimentalPhysiologyStateV1(input: {
   }
   const expectedLifecycleUpdatedAt = publicationState.updatedAt.toISOString();
   const [latestDurable, completedSessions] = await Promise.all([
-    client.dailyHealthData.findFirst({ orderBy: { date: "desc" }, select: { date: true } }),
+    client.dailyHealthData.findFirst({ where: { profileId }, orderBy: { date: "desc" }, select: { date: true } }),
     client.strengthDiarySession.findMany({
       where: { profileId, status: "COMPLETED" },
       select: {

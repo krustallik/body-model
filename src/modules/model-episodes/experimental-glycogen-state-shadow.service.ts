@@ -367,7 +367,7 @@ export async function recordExperimentalGlycogenStateShadow(input: {
 }): Promise<void> {
   const profileId = requireProfileId(input.profileId);
   const last = await prisma.dailyHealthData.findFirst({
-    where: { date: { gte: input.date } },
+    where: { profileId, date: { gte: input.date } },
     orderBy: { date: "desc" },
     select: { date: true },
   });

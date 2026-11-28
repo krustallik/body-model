@@ -488,17 +488,17 @@
     {
       "id": "COMPARATOR-TEST-FIXTURES-AUTH-01",
       "unitPaths": [],
-      "integrationSuiteIds": ["postgres-health-sync-contracts"],
+      "integrationSuiteIds": ["postgres-auth-multiuser", "postgres-health-sync-contracts"],
       "observationIds": [],
-      "databaseStateSuiteIds": ["postgres-health-sync-contracts"],
+      "databaseStateSuiteIds": ["postgres-auth-multiuser", "postgres-health-sync-contracts"],
       "inputFiles": [
         { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "6563298451f04f2dd55ab435fbd0271e0ed615a8fc24e4e13c8c472cdd14b263" },
         { "path": "tests/helpers/legacy-shortcut-owner.ts", "sha256": "d959e9033d0cc4cc612d515121fef6564277cf07737932c82600480b6af7cc63" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
-        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "acaa12ed35ae18c6b178f6ef08070d1c890704a7994f9ff1ca22e51fdd21b98b" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "de75120456516dfcdbf8fb433b343dab8a9ef771232b7f648bcc9581e3a1d9ef" },
         { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5d40fa8fb9b3338c88269640c322ac9ee06011d86e4f0604f489f92ac6f24ef5" },
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "f40355be49940311044a4e1846a7d3a246f29e9bdbfbc6f939c0dab34b52dfaf" },
-        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "98843715003fd123340aa7224b9e8625b2d7bebf26c16d06b325550759470307" },
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "3574bfbe542d1be176c209454deb87e6404eb82f178fc0431f610d95fc3c8fce" },
         { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "2f3278b169d3b424e0512e370647509dcb24e8a0d68b6ba5f103b965b36ec757" }
       ]
     }

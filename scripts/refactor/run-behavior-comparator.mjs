@@ -826,6 +826,7 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
   const capturePath = path.join(sideRoot, "observations.ndjson");
   await writeFile(capturePath, "", { encoding: "utf8", flag: "wx" });
   const env = safeEnvironment(target, {
+    BODYCAST_COMPARATOR_SIDE: sideName,
     BODYCAST_REFACTOR_FIXED_TIME: suite.databaseProfile === "auth" ? authFixedTime : manifest.determinism.clock,
     BODYCAST_REFACTOR_CLOCK_MODE: suite.clockMode ?? "native",
     BODYCAST_REFACTOR_RANDOM_SEED: manifest.determinism.randomSeed,

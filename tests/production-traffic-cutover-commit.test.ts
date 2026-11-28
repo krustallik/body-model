@@ -158,7 +158,7 @@ describe("serving-route commit boundary", () => {
   it.skipIf(!bashAvailable)("advances the exact handoff only after candidate health and restores the prior marker bytes on release failure", () => {
     const deploy = readFileSync(path.join(process.cwd(), "scripts", "deploy.sh"), "utf8");
     const cutover = readFileSync(path.join(process.cwd(), "scripts", "production-traffic-cutover.sh"), "utf8");
-    const candidateCompose = readFileSync(path.join(process.cwd(), "docker-compose.candidate.prod.yml"), "utf8");
+    const candidateCompose = readFileSync(path.join(process.cwd(), "docker-compose.candidate.prod.yml"), "utf8").replace(/\r\n/g, "\n");
     const instrumentation = readFileSync(path.join(process.cwd(), "src", "instrumentation.ts"), "utf8");
     const health = deploy.indexOf('[[ "$candidate_healthy" == "true" ]]');
     const candidateSha = deploy.indexOf('[[ "$deployed_container_sha" == "$DEPLOY_SHA" ]]', health);

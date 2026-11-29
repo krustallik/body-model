@@ -1060,37 +1060,7 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
 
 async function overlayFrozenTests(sourceRoot, destinationRoot, backupRoot) {
   const backup = [];
-  async function walk(sourceDirectory, relativeDirectory) {
-    const entries = await readdir(sourceDirectory, { withFileTypes: true });
-    for (const entry of entries) {
-      const relative = path.join(relativeDirectory, entry.name);
-      const source = path.join(sourceDirectory, entry.name);
-      const destination = path.join(destinationRoot, relative);
-      if (entry.isDirectory()) {
-        await walk(source, relative);
-        continue;
-      }
-      if (!entry.isFile()) fail(`Frozen test overlay refuses non-file entry: ${relative}`);
-      let previousExists = true;
-      try {
-        const previous = await lstat(destination);
-        if (!previous.isFile()) fail(`Frozen test overlay target is not a regular file: ${relative}`);
-      } catch (error) {
-        if (error?.code === "ENOENT") previousExists = false;
-        else throw error;
-      }
-      if (previousExists) {
-        const backupPath = path.join(backupRoot, relative);
-        await mkdir(path.dirname(backupPath), { recursive: true });
-        await copyFile(destination, backupPath);
-      }
-      await mkdir(path.dirname(destination), { recursive: true });
-      await copyFile(source, destination);
-      backup.push({ relative, previousExists });
-    }
-  }
-  await walk(path.join(sourceRoot, "tests"), "tests");
-  for (const relative of ["vitest.config.ts", "vitest.integration.config.ts", "tsconfig.json"]) {
+  async function overlayFile(relative) {
     const source = path.join(sourceRoot, relative);
     const destination = path.join(destinationRoot, relative);
     let previousExists = true;
@@ -1106,9 +1076,31 @@ async function overlayFrozenTests(sourceRoot, destinationRoot, backupRoot) {
       await mkdir(path.dirname(backupPath), { recursive: true });
       await copyFile(destination, backupPath);
     }
+    await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(source, destination);
     backup.push({ relative, previousExists });
   }
+  async function walk(sourceDirectory, relativeDirectory) {
+    const entries = await readdir(sourceDirectory, { withFileTypes: true });
+    for (const entry of entries) {
+      const relative = path.join(relativeDirectory, entry.name);
+      const source = path.join(sourceDirectory, entry.name);
+      const destination = path.join(destinationRoot, relative);
+      if (entry.isDirectory()) {
+        await walk(source, relative);
+        continue;
+      }
+      if (!entry.isFile()) fail(`Frozen test overlay refuses non-file entry: ${relative}`);
+      await overlayFile(relative);
+    }
+  }
+  await walk(path.join(sourceRoot, "tests"), "tests");
+  for (const relative of [
+    "vitest.config.ts",
+    "vitest.integration.config.ts",
+    "tsconfig.json",
+    "src/modules/training/testing/require-isolated-database.ts",
+  ]) await overlayFile(relative);
   return backup;
 }
 
@@ -1384,6 +1376,10 @@ async function main() {
     for (const relative of ["vitest.config.ts", "vitest.integration.config.ts", "tsconfig.json"]) {
       await copyFile(path.join(harnessRoot, relative), path.join(harnessSource, relative));
     }
+    const isolatedDatabaseGuard = "src/modules/training/testing/require-isolated-database.ts";
+    // Keep only this test-only guard current on both sides so the frozen base can use an attested dynamic port.
+    await mkdir(path.dirname(path.join(harnessSource, isolatedDatabaseGuard)), { recursive: true });
+    await copyFile(path.join(candidateWorktree, isolatedDatabaseGuard), path.join(harnessSource, isolatedDatabaseGuard));
     const baseBackup = path.join(backups, "base");
     const candidateBackup = path.join(backups, "candidate");
     baseOverlay = await overlayFrozenTests(harnessSource, baseWorktree, baseBackup);

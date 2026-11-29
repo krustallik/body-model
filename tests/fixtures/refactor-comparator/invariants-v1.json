@@ -605,6 +605,21 @@
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "5d49e41d4c34ea74780da5f80287adcb8197edb1c416c8874a8cfba289752e3c" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "3e148769dda605b2e5030b93b7fdc4a1c0b5db6c22bcfa1448212c2ef7f81e56" }
       ]
+    },
+    {
+      "id": "COMPARATOR-BASELINE-DB-GUARD-OVERLAY-01",
+      "unitPaths": [],
+      "integrationSuiteIds": ["postgres-auth-multiuser"],
+      "observationIds": [],
+      "databaseStateSuiteIds": ["postgres-auth-multiuser"],
+      "inputFiles": [
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "15888deabdb28a6c3b8b0afebf2550cdf93c182ec38309f25d083aaa76283630" },
+        { "path": "src/modules/training/testing/require-isolated-database.ts", "sha256": "6867ebcd15e2d003f649e75652cb5e7cac18a7f644c4bd651ffbb17c636949cd" },
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "6aef78127ef41a3cb8278161d57a64691848827fe20eb0a72590c2e2a9317e7c" },
+        { "path": "tests/integration/database-safety.test.ts", "sha256": "5d76531f70ea50974738d985931c08262c337df78214607329bdfc9c21672427" },
+        { "path": "tests/refactor-comparator/runner-preflight.test.ts", "sha256": "530da9891bb5e8b2f2820bf51d7e6de4e5e44a44dcb4a751223d3562af730f1b" },
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "2f7bb0dc54163f5d91adeda386eb6ae220b4d891604c931738bdd5c0cc31c852" }
+      ]
     }
   ]
 }

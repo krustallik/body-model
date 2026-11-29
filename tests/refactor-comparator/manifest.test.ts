@@ -72,6 +72,7 @@ describe("frozen refactor comparator manifest", () => {
       "COMPARATOR-V7-DELTA-MUTATION-MATRIX-01",
       "COMPARATOR-DYNAMIC-PORT-ISOLATION-01",
       "COMPARATOR-V7-PROBE-UNIQUE-PARENT-DATES-01",
+      "COMPARATOR-BASELINE-DB-GUARD-OVERLAY-01",
     ];
     expect(manifest.caseGroups.map(({ id }) => id)).toEqual(requiredGroups);
 
@@ -247,6 +248,18 @@ describe("frozen refactor comparator manifest", () => {
       "scripts/refactor/comparator-core.mjs",
       "scripts/refactor/run-behavior-comparator.mjs",
       "tests/refactor-comparator/comparator-core.test.ts",
+      "tests/refactor-comparator/manifest.test.ts",
+    ]));
+
+    const comparatorBaselineGuardOverlay = manifest.caseGroups.find(({ id }) => id === "COMPARATOR-BASELINE-DB-GUARD-OVERLAY-01");
+    expect(comparatorBaselineGuardOverlay?.integrationSuiteIds).toEqual(["postgres-auth-multiuser"]);
+    expect(comparatorBaselineGuardOverlay?.databaseStateSuiteIds).toEqual(["postgres-auth-multiuser"]);
+    expect(comparatorBaselineGuardOverlay?.inputFiles.map(({ path }) => path)).toEqual(expect.arrayContaining([
+      "scripts/refactor/run-behavior-comparator.mjs",
+      "src/modules/training/testing/require-isolated-database.ts",
+      "tests/integration/auth-multiuser.integration.test.ts",
+      "tests/integration/database-safety.test.ts",
+      "tests/refactor-comparator/runner-preflight.test.ts",
       "tests/refactor-comparator/manifest.test.ts",
     ]));
   });

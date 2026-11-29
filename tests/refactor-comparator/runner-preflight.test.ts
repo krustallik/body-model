@@ -102,6 +102,23 @@ describe("behavior comparator runner refusal paths", () => {
     expect(source.slice(selfTestStart, selfTestEnd)).toContain("safeEnvironment(runtimeTarget");
   });
 
+  it("overlays and restores the candidate's dynamic isolated-database guard on the frozen base", () => {
+    const source = readFileSync(runnerPath, "utf8");
+    const guardPath = "src/modules/training/testing/require-isolated-database.ts";
+    const materialization = source.slice(source.indexOf("const isolatedDatabaseGuard ="), source.indexOf("const baseBackup ="));
+    const overlayStart = source.indexOf("async function overlayFrozenTests");
+    const overlayEnd = source.indexOf("async function restoreOverlay", overlayStart);
+    const restoreStart = overlayEnd;
+    const restoreEnd = source.indexOf("async function ensureNodeModulesLink", restoreStart);
+    const cleanupStart = source.indexOf("async function cleanupWorktree", restoreEnd);
+    const cleanupEnd = source.indexOf("async function sourceTreeEvidence", cleanupStart);
+    expect(materialization).toContain("candidateWorktree, isolatedDatabaseGuard");
+    expect(source.slice(overlayStart, overlayEnd)).toContain(guardPath);
+    expect(source.slice(overlayStart, overlayEnd)).toContain("backup.push({ relative, previousExists })");
+    expect(source.slice(restoreStart, restoreEnd)).toContain("copyFile(path.join(backupRoot, entry.relative), destination)");
+    expect(source.slice(cleanupStart, cleanupEnd)).toContain("restoreOverlay(repository, backupRoot, overlayEntries)");
+  });
+
   it("rejects a candidate SHA that is not the current HEAD", () => {
     const result = invokeRunner({ candidateSha: "f".repeat(40) });
     expectFailClosed(result, "Candidate SHA must equal the exact current HEAD.");

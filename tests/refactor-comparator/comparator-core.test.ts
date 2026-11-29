@@ -559,12 +559,41 @@ describe("refactor comparator core", () => {
       ["postgresql://bodycast_refactor_before_test_runner@127.0.0.1:55436/bodycast_refactor_before_test", beforeTarget, "test"],
       ["postgresql://bodycast_refactor_before_test_runner%:test@127.0.0.1:55436/bodycast_refactor_before_test", beforeTarget, "test"],
       ["postgresql://bodycast_refactor_before_test_runner:test@127.0.0.1:55436/bodycast_refactor_before_test", { ...beforeTarget, port: 5432 }, "test"],
-      ["postgresql://bodycast_test_runner:test@127.0.0.1:55436/bodycast_training_postcommit_test", { host: "127.0.0.1", port: 55436, database: "bodycast_training_postcommit_test", role: "bodycast_test_runner" }, "test"],
       ["postgresql://bodycast_refactor_before_test_runner:test@127.0.0.1:55436/bodycast_refactor_before_test", beforeTarget, "production"],
     ] as const;
     for (const [url, expected, mode] of invalidUrls) {
       expect(() => validateComparatorDatabaseUrl(url, expected, mode)).toThrow();
     }
+  });
+
+  it("accepts an OS-assigned endpoint only for the exact comparator identity and loopback host", () => {
+    const before = { ...beforeTarget, port: 49_152 };
+    const after = { ...afterTarget, port: 49_153 };
+    expect(validateComparatorDatabaseUrl(
+      "postgresql://bodycast_refactor_before_test_runner:test-only@127.0.0.1:49152/bodycast_refactor_before_test",
+      before,
+      "test",
+    )).toEqual({ ...before, mode: "test" });
+    expect(validateComparatorDatabaseUrl(
+      "postgresql://bodycast_refactor_after_test_runner:test-only@127.0.0.1:49153/bodycast_refactor_after_test",
+      after,
+      "test",
+    )).toEqual({ ...after, mode: "test" });
+    expect(() => validateComparatorDatabaseUrl(
+      "postgresql://bodycast_refactor_before_test_runner:test-only@127.0.0.1:49153/bodycast_refactor_before_test",
+      before,
+      "test",
+    )).toThrow(/host or port/);
+    expect(() => validateComparatorDatabaseUrl(
+      "postgresql://bodycast_refactor_before_test_runner:test-only@0.0.0.0:49152/bodycast_refactor_before_test",
+      { ...before, host: "0.0.0.0" },
+      "test",
+    )).toThrow(/identity is not allowlisted/);
+    expect(() => validateComparatorDatabaseUrl(
+      "postgresql://bodycast_refactor_before_test_runner:test-only@127.0.0.1:49152/bodycast_refactor_after_test",
+      before,
+      "test",
+    )).toThrow(/role or database/);
   });
 
   it("attests the pinned PostgreSQL content digest through Docker canonical aliases", () => {

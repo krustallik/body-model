@@ -733,7 +733,13 @@ export function hasAddedComparatorHarnessCases(manifestEvolution) {
 export function validateComparatorDatabaseUrl(databaseUrl, expected, mode) {
   if (mode !== "test") throw new Error("Comparator database mode must be test.");
   const isAllowlistedTarget = ALLOWLISTED_DATABASES.some((target) =>
-    Object.keys(target).every((key) => expected?.[key] === target[key]),
+    Object.keys(target).length === Object.keys(expected ?? {}).length
+      && target.host === expected?.host
+      && target.database === expected?.database
+      && target.role === expected?.role
+      && Number.isSafeInteger(expected?.port)
+      && expected.port >= 1_024
+      && expected.port <= 65_535,
   );
   if (!isAllowlistedTarget) throw new Error("Expected comparator database identity is not allowlisted.");
   let parsed;

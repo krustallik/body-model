@@ -9,6 +9,8 @@ export interface PostgresReadinessOptions {
   retryDelayMs?: number;
 }
 
+export function allocateLoopbackPort(usedPorts?: Set<number>): Promise<number>;
+
 export function waitForLoopbackPort(
   host: string,
   port: number,

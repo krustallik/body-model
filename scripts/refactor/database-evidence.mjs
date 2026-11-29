@@ -3,6 +3,29 @@ import net from "node:net";
 import { performance } from "node:perf_hooks";
 import { validateComparatorDatabaseUrl, validateDatabaseClockColumnMetadata } from "./comparator-core.mjs";
 
+export async function allocateLoopbackPort(usedPorts = new Set()) {
+  if (!(usedPorts instanceof Set)) throw new Error("Comparator dynamic port allocation requires a run-scoped Set.");
+  for (let attempt = 0; attempt < 32; attempt += 1) {
+    const port = await new Promise((resolve, reject) => {
+      const server = net.createServer();
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        const address = server.address();
+        if (!address || typeof address === "string") {
+          server.close(() => reject(new Error("Comparator could not resolve its allocated loopback port.")));
+          return;
+        }
+        server.close((error) => error ? reject(error) : resolve(address.port));
+      });
+    });
+    if (!Number.isSafeInteger(port) || port < 1_024 || port > 65_535) continue;
+    if (usedPorts.has(port)) continue;
+    usedPorts.add(port);
+    return port;
+  }
+  throw new Error("Comparator could not allocate a unique ephemeral loopback port.");
+}
+
 export async function waitForLoopbackPort(host, port, { timeoutMs = 30_000 } = {}) {
   if (host !== "127.0.0.1" || !Number.isSafeInteger(port) || port < 1 || port > 65_535
     || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 90_000) {

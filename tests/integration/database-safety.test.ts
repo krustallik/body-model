@@ -108,12 +108,38 @@ describe("Stage 01 isolated database guard", () => {
     expect(() => requireIsolatedStage01Database(comparatorAfterSafeUrl, "cleanup", "cleanup")).toThrow();
   });
 
+  it("accepts OS-assigned loopback ports only for the exact comparator database identities", () => {
+    for (const [databaseName, role] of [
+      [REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME, REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE],
+      [REFACTOR_COMPARATOR_AFTER_DATABASE_NAME, REFACTOR_COMPARATOR_AFTER_DATABASE_ROLE],
+      [POSTCOMMIT_TEST_DATABASE_NAME, POSTCOMMIT_TEST_DATABASE_ROLE],
+    ]) {
+      const url = `postgresql://${role}:test-only@127.0.0.1:49152/${databaseName}`;
+      expect(requireIsolatedStage01Database(url, "test", "test")).toMatchObject({
+        databaseName,
+        role,
+        host: "127.0.0.1",
+        port: 49_152,
+        mode: "test",
+      });
+    }
+    expect(() => requireIsolatedStage01Database(
+      comparatorBeforeSafeUrl.replace(":55436/", ":49152/").replace("127.0.0.1", "0.0.0.0"),
+      "test",
+      "test",
+    )).toThrow();
+    expect(() => requireIsolatedStage01Database(
+      comparatorBeforeSafeUrl.replace(":55436/", ":49152/").replace(REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE, "wrong_role"),
+      "test",
+      "test",
+    )).toThrow();
+  });
+
   it.each([
     [undefined, "test", "test"],
     [safeUrl, undefined, "test"],
     [safeUrl, "seed", "test"],
     [comparatorBeforeSafeUrl.replace("127.0.0.1", "localhost"), "test", "test"],
-    [comparatorBeforeSafeUrl.replace(":55436/", ":55437/"), "test", "test"],
     [comparatorAfterSafeUrl.replace(REFACTOR_COMPARATOR_AFTER_DATABASE_NAME, REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME), "test", "test"],
     [comparatorBeforeSafeUrl + "?schema=public", "test", "test"],
     ["postgresql://user:pass@127.0.0.1:5432/production", "test", "test"],

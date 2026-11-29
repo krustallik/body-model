@@ -117,13 +117,28 @@ export function requireIsolatedStage01Database(
   }
   const role = decodeURIComponent(parsed.username);
   const databaseName = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
-  const allowedDatabase = ALLOWED_TEST_DATABASES.find((target) => (
+  const port = Number(parsed.port);
+  const exactDatabase = ALLOWED_TEST_DATABASES.find((target) => (
     target.role === role
     && target.databaseName === databaseName
     && String(target.port) === parsed.port
     && (!("host" in target) || target.host === host)
     && (!("modes" in target) || target.modes.some((allowedMode) => allowedMode === expectedMode))
   ));
+  const dynamicComparatorDatabase = expectedMode === "test"
+    && host === "127.0.0.1"
+    && Number.isSafeInteger(port)
+    && port >= 1_024
+    && port <= 65_535
+    ? ALLOWED_TEST_DATABASES.find((target) => (
+      target.role === role
+      && target.databaseName === databaseName
+      && (target.databaseName === POSTCOMMIT_TEST_DATABASE_NAME
+        || target.databaseName === REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME
+        || target.databaseName === REFACTOR_COMPARATOR_AFTER_DATABASE_NAME)
+    ))
+    : undefined;
+  const allowedDatabase = exactDatabase ?? dynamicComparatorDatabase;
   if (!allowedDatabase) throw new Error("Stage 01 database target is not allowlisted.");
   if (!parsed.password) throw new Error("Stage 01 database credentials are required.");
   if (parsed.search || parsed.hash) {
@@ -133,7 +148,7 @@ export function requireIsolatedStage01Database(
     databaseName: allowedDatabase.databaseName,
     role: allowedDatabase.role,
     host,
-    port: allowedDatabase.port,
+    port: dynamicComparatorDatabase ? port : allowedDatabase.port,
     mode: expectedMode,
   };
 }

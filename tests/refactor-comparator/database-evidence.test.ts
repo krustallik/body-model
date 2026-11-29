@@ -8,7 +8,7 @@ import {
   projectPersistedStateForComparison,
   validateDatabaseClockColumnMetadata,
 } from "../../scripts/refactor/comparator-core.mjs";
-import { waitForLoopbackPort, waitForPostgresConnection } from "../../scripts/refactor/database-evidence.mjs";
+import { allocateLoopbackPort, waitForLoopbackPort, waitForPostgresConnection } from "../../scripts/refactor/database-evidence.mjs";
 
 const servers: net.Server[] = [];
 
@@ -19,6 +19,18 @@ afterEach(async () => {
 });
 
 describe("comparator PostgreSQL TCP readiness", () => {
+  it("allocates unique ephemeral loopback ports for run-owned database endpoints", async () => {
+    const usedPorts = new Set<number>();
+    const before = await allocateLoopbackPort(usedPorts);
+    const after = await allocateLoopbackPort(usedPorts);
+
+    expect(before).toBeGreaterThanOrEqual(1024);
+    expect(before).toBeLessThanOrEqual(65_535);
+    expect(after).toBeGreaterThanOrEqual(1024);
+    expect(after).toBeLessThanOrEqual(65_535);
+    expect(after).not.toBe(before);
+  });
+
   it("waits for a published exact loopback endpoint", async () => {
     const server = net.createServer();
     servers.push(server);

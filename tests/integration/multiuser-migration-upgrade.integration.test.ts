@@ -13,7 +13,6 @@ import {
   POSTCOMMIT_TEST_DATABASE_PORT,
   POSTCOMMIT_TEST_DATABASE_ROLE,
   REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME,
-  REFACTOR_COMPARATOR_BEFORE_DATABASE_PORT,
   REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE,
   requireIsolatedStage01Database,
 } from "@/modules/training/testing/require-isolated-database";
@@ -31,7 +30,8 @@ const postcommitTestTarget = target.host === "127.0.0.1"
   && (target.databaseName === POSTCOMMIT_TEST_DATABASE_NAME
     || target.databaseName === POSTCOMMIT_FRESH_TEST_DATABASE_NAME);
 const localComparatorTestTarget = target.host === "127.0.0.1"
-  && target.port === REFACTOR_COMPARATOR_BEFORE_DATABASE_PORT
+  && target.port >= 1_024
+  && target.port <= 65_535
   && target.role === REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE
   && target.databaseName === REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME;
 if (!postcommitTestTarget && !localComparatorTestTarget) {

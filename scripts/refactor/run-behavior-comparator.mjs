@@ -24,11 +24,12 @@ import {
   validateManifest,
   validateResolvedPostgresImage,
 } from "./comparator-core.mjs";
-import { capturePersistedState, waitForLoopbackPort, waitForPostgresConnection, withAttestedDatabase } from "./database-evidence.mjs";
+import { allocateLoopbackPort, capturePersistedState, waitForLoopbackPort, waitForPostgresConnection, withAttestedDatabase } from "./database-evidence.mjs";
 
 const PASSWORD = "bodycast-refactor-test-only-password";
 const TEST_SECRET = "bodycast-comparator-only-secret-never-for-deployment";
 const PROCESS_TIMEOUT_MS = 45 * 60 * 1000;
+const allocatedComparatorPorts = new Set();
 
 function fail(message) {
   throw new Error(message);
@@ -295,18 +296,19 @@ async function inspectContainer(root, containerId, target, runId, image, imageId
 }
 
 async function startDatabase(root, target, image, imageId, runId, label) {
-  await assertPortAvailable(target.host, target.port);
+  const runtimeTarget = { ...target, port: await allocateLoopbackPort(allocatedComparatorPorts) };
+  await assertPortAvailable(runtimeTarget.host, runtimeTarget.port);
   const name = `bodycast-refactor-${runId.slice(0, 8)}-${label}`.toLowerCase();
   const args = [
     "run", "--detach", "--name", name, "--stop-timeout", "10",
     "--label", `org.bodycast.refactor.run=${runId}`,
     "--label", `org.bodycast.refactor.database=${target.database}`,
     "--label", `org.bodycast.refactor.role=${target.role}`,
-    "--publish", `${target.host}:${target.port}:5432`,
-    "--env", `POSTGRES_DB=${target.database}`,
-    "--env", `POSTGRES_USER=${target.role}`,
+    "--publish", `${runtimeTarget.host}:${runtimeTarget.port}:5432`,
+    "--env", `POSTGRES_DB=${runtimeTarget.database}`,
+    "--env", `POSTGRES_USER=${runtimeTarget.role}`,
     "--env", `POSTGRES_PASSWORD=${PASSWORD}`,
-    "--health-cmd", `pg_isready -U ${target.role} -d ${target.database}`,
+    "--health-cmd", `pg_isready -U ${runtimeTarget.role} -d ${runtimeTarget.database}`,
     "--health-interval", "2s", "--health-timeout", "2s", "--health-retries", "30",
     image, "postgres", "-c", "timezone=UTC", "-c", "log_timezone=UTC",
   ];
@@ -314,7 +316,7 @@ async function startDatabase(root, target, image, imageId, runId, label) {
   const containerId = result.stdout.toString("utf8").trim();
   if (!/^[a-f0-9]{64}$/.test(containerId)) fail("Docker did not return a full container ID.");
   try {
-    const inspected = await inspectContainer(root, containerId, target, runId, image, imageId);
+    const inspected = await inspectContainer(root, containerId, runtimeTarget, runId, image, imageId);
     const deadline = performance.now() + 90_000;
     while (performance.now() < deadline) {
       const ready = await runProcess("docker", ["exec", containerId, "pg_isready", "-U", target.role, "-d", target.database], {
@@ -322,8 +324,8 @@ async function startDatabase(root, target, image, imageId, runId, label) {
         timeoutMs: 10_000,
       });
       if (ready.code === 0) {
-        await waitForLoopbackPort(target.host, target.port);
-        return { ...inspected, readiness: "ready" };
+        await waitForLoopbackPort(runtimeTarget.host, runtimeTarget.port);
+        return { container: { ...inspected, readiness: "ready" }, target: runtimeTarget };
       }
       await new Promise((resolve) => setTimeout(resolve, 500));
     }
@@ -696,11 +698,13 @@ async function seedProfileOne(root, target, container) {
 }
 
 async function createDatabaseTemplate({ root, beforeRepository, manifest, evidenceDir, runId, imageId }) {
-  const target = manifest.postgres.before;
+  let target = manifest.postgres.before;
   let container;
   const legacy = await prepareLegacyTree(root, manifest.postgres.legacyMigrationBaselineSha, evidenceDir);
   try {
-    container = await startDatabase(root, target, manifest.postgres.image, imageId, runId, "template");
+    const started = await startDatabase(root, target, manifest.postgres.image, imageId, runId, "template");
+    container = started.container;
+    target = started.target;
     const identityBeforeWrites = await attest(target, container);
     await writeJson(path.join(evidenceDir, "bootstrap", "template-identity-before-writes.json"), identityBeforeWrites);
     await attest(target, container);
@@ -780,7 +784,9 @@ function safeEnvironment(target, extra = {}) {
 }
 
 async function createDatabaseFromTemplate({ root, target, manifest, imageId, runId, label, dumpPath }) {
-  const container = await startDatabase(root, target, manifest.postgres.image, imageId, runId, label);
+  const started = await startDatabase(root, target, manifest.postgres.image, imageId, runId, label);
+  const container = started.container;
+  target = started.target;
   try {
     const identityBeforeRestore = await attest(target, container);
     const targetDir = path.join(path.dirname(dumpPath), `${label}-identity-before-restore.json`);
@@ -790,7 +796,7 @@ async function createDatabaseFromTemplate({ root, target, manifest, imageId, run
       "--role", target.role, "--username", target.role, "--dbname", target.database,
     ], { cwd: root, inputPath: dumpPath });
     const initial = await captureDatabase(target, container, manifest);
-    return { container, initial };
+    return { container, initial, target };
   } catch (error) {
     await stopDatabase(root, container, runId).catch(() => undefined);
     throw error;
@@ -965,16 +971,7 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
   const reportPath = path.join(sideRoot, "vitest-report.json");
   const capturePath = path.join(sideRoot, "observations.ndjson");
   await writeFile(capturePath, "", { encoding: "utf8", flag: "wx" });
-  const env = safeEnvironment(target, {
-    BODYCAST_COMPARATOR_SIDE: sideName,
-    BODYCAST_REFACTOR_FIXED_TIME: suite.databaseProfile === "auth" ? authFixedTime : manifest.determinism.clock,
-    BODYCAST_REFACTOR_CLOCK_MODE: suite.clockMode ?? "native",
-    BODYCAST_REFACTOR_RANDOM_SEED: manifest.determinism.randomSeed,
-    BODYCAST_REFACTOR_CAPTURE_FILE: capturePath,
-    NODE_OPTIONS: `--import=${pathToFileURL(shimPath).href}`,
-    ...(suite.authEnvironment ? { LEGACY_IOS_SHORTCUT_ENABLED: "true" } : {}),
-  });
-  const { container } = await createDatabaseFromTemplate({
+  const { container, target: runtimeTarget } = await createDatabaseFromTemplate({
     root,
     target,
     manifest,
@@ -984,29 +981,38 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
     dumpPath,
   });
   try {
+    const env = safeEnvironment(runtimeTarget, {
+      BODYCAST_COMPARATOR_SIDE: sideName,
+      BODYCAST_REFACTOR_FIXED_TIME: suite.databaseProfile === "auth" ? authFixedTime : manifest.determinism.clock,
+      BODYCAST_REFACTOR_CLOCK_MODE: suite.clockMode ?? "native",
+      BODYCAST_REFACTOR_RANDOM_SEED: manifest.determinism.randomSeed,
+      BODYCAST_REFACTOR_CAPTURE_FILE: capturePath,
+      NODE_OPTIONS: `--import=${pathToFileURL(shimPath).href}`,
+      ...(suite.authEnvironment ? { LEGACY_IOS_SHORTCUT_ENABLED: "true" } : {}),
+    });
     if (approvedMigration && sideName === "after") {
       await runLogged(process.execPath, [
         path.join(repository, "node_modules", "prisma", "build", "index.js"),
         "migrate", "deploy", "--schema", path.join(repository, "prisma", "schema.prisma"),
       ], {
         cwd: repository,
-        env: safeEnvironment(target),
+        env: safeEnvironment(runtimeTarget),
         logPath: path.join(sideRoot, "approved-migration-deploy.log"),
         label: "Apply the exact owner-approved V7 invalidation migration to the isolated candidate database",
       });
     }
-    const initialIdentity = await attest(target, container);
-    const initial = await captureDatabase(target, container, manifest);
+    const initialIdentity = await attest(runtimeTarget, container);
+    const runtimeInitial = await captureDatabase(runtimeTarget, container, manifest);
     await writeJson(path.join(sideRoot, "database-identity-before-tests.json"), initialIdentity);
-    await writeJson(path.join(sideRoot, "database-initial-state.json"), initial);
+    await writeJson(path.join(sideRoot, "database-initial-state.json"), runtimeInitial);
     const approvedV7Delta = runV7DeltaProbe
-      ? await runApprovedV7DeltaProbe({ root, target, container })
+      ? await runApprovedV7DeltaProbe({ root, target: runtimeTarget, container })
       : null;
     if (approvedV7Delta) {
       await writeJson(path.join(sideRoot, "approved-v7-invalidation-delta.json"), approvedV7Delta);
     }
     const approvedV7Backfill = runV7BackfillProbe
-      ? await runApprovedV7BackfillProbe({ root, target, container, applyMigration: sideName === "after" })
+      ? await runApprovedV7BackfillProbe({ root, target: runtimeTarget, container, applyMigration: sideName === "after" })
       : null;
     if (approvedV7Backfill) {
       await writeJson(path.join(sideRoot, "approved-v7-invalidation-backfill.json"), approvedV7Backfill);
@@ -1034,11 +1040,11 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
     if (stableJson(expectedIds) !== stableJson(observedIds)) {
       fail(`${sideName} ${suite.id} integration observation set is missing, duplicated, or contains extra cases.`);
     }
-    const finalState = await captureDatabase(target, container, manifest);
+    const finalState = await captureDatabase(runtimeTarget, container, manifest);
     await writeJson(path.join(sideRoot, "case-summary.json"), cases);
     await writeJson(path.join(sideRoot, "observations.json"), observations);
     await writeJson(path.join(sideRoot, "database-final-state.json"), finalState);
-    return { cases, observations, initial, finalState, identity: initialIdentity, approvedV7Delta, approvedV7Backfill };
+    return { cases, observations, initial: runtimeInitial, finalState, identity: initialIdentity, approvedV7Delta, approvedV7Backfill };
   } finally {
     await stopDatabase(root, container, runId);
   }

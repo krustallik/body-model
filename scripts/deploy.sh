@@ -119,6 +119,33 @@ assert_current_main_sha() {
 }
 assert_current_main_sha
 
+readonly BODYCAST_CI_IMAGE_TAR="${BODYCAST_CI_IMAGE_TAR:?Exact-SHA CI image archive is required.}"
+[[ -f "$BODYCAST_CI_IMAGE_TAR" && ! -L "$BODYCAST_CI_IMAGE_TAR" && -s "$BODYCAST_CI_IMAGE_TAR" ]] || {
+  echo "Exact-SHA CI image archive is unavailable or invalid." >&2
+  exit 1
+}
+if [[ "${BODYCAST_CI_IMAGE_PRELOADED:-0}" != "1" ]]; then
+  docker load --input "$BODYCAST_CI_IMAGE_TAR"
+fi
+readonly CI_IMAGE="bodycast-app:$DEPLOY_SHA"
+readonly CI_IMAGE_RELEASE_SHA="$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "$CI_IMAGE")"
+[[ "$CI_IMAGE_RELEASE_SHA" == "$DEPLOY_SHA" ]] || {
+  echo "Loaded CI image is not labelled for the exact deployment SHA." >&2
+  exit 1
+}
+readonly CI_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")"
+[[ "$CI_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+  echo "Loaded CI image does not have an immutable image ID." >&2
+  exit 1
+}
+ci_image_alias_removed=false
+cleanup_ci_image_sha_alias() {
+  if [[ "$ci_image_alias_removed" != "true" ]] && ! docker image rm "$CI_IMAGE" >/dev/null 2>&1; then
+    echo "Could not remove the temporary exact-SHA Docker image tag; slot and rollback tags remain authoritative." >&2
+  fi
+}
+trap cleanup_ci_image_sha_alias EXIT
+
 export BODYCAST_DEPLOY_SHA="$DEPLOY_SHA"
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
@@ -669,14 +696,6 @@ if [[ "$BODYCAST_NON_SERVING_DEPLOY" == "1" && "$marker_status" -ne 0 \
 fi
 
 compose config --quiet
-[[ -d "$ROOT_DIR/public" && ! -L "$ROOT_DIR/public" ]] || {
-  echo "The public asset tree is unavailable or linked; refusing to build an unreadable runtime image." >&2
-  release_failure 1
-}
-chmod -R a+rX -- "$ROOT_DIR/public" || {
-  echo "Could not make public assets readable to the non-root app user." >&2
-  release_failure 1
-}
 assert_existing_db_healthy
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
   database_identity_before="$(bodycast_capture_production_db_identity "$DB_CONTAINER")"
@@ -732,20 +751,24 @@ if [[ "$blue_green_serving" == "true" ]]; then
   assert_previous_app_still_serving
 fi
 
-# Pin the exact running image when one exists before building a candidate that
-# can alter the local Docker image store. A failed pin leaves the old app running
-# in maintenance; an already-absent app remains the fail-closed rollback state.
+# Pin the exact running image before applying the already-built candidate tag.
+# The candidate image itself was built and retained by exact-SHA CI.
 assert_current_main_sha
 compose --profile tools build migrate
 if [[ "$active_recovered_v4_release" == "true" ]]; then
   bodycast_assert_completed_v4_recovery_for_release "$DEPLOY_SHA"
 fi
-compose_app_slot build "$candidate_service"
+docker image tag "$CI_IMAGE" "$candidate_image"
 candidate_image_id="$(docker image inspect --format '{{.Id}}' "$candidate_image")"
-[[ "$candidate_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-  echo "Built candidate image does not have an immutable image ID." >&2
+[[ "$candidate_image_id" == "$CI_IMAGE_ID" ]] || {
+  echo "Candidate image tag does not match the exact-SHA CI image." >&2
   release_failure 1
 }
+if docker image rm "$CI_IMAGE" >/dev/null 2>&1; then
+  ci_image_alias_removed=true
+else
+  echo "Could not remove the temporary exact-SHA Docker image tag; slot and rollback tags remain authoritative." >&2
+fi
 
 if [[ "$previous_app_present" == "true" && "$blue_green_serving" != "true" ]]; then
   # Building can outlive a main update. Keep the prior app intact unless this
@@ -759,9 +782,9 @@ candidate_start_attempted=true
 assert_current_main_sha
 if [[ "$blue_green_serving" == "true" ]]; then
   BODYCAST_DISABLE_BACKGROUND_WORKERS=1 \
-    BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up -d --no-deps --force-recreate "$candidate_service"
+    BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"
 else
-  BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up -d --no-deps --force-recreate "$candidate_service"
+  BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"
 fi
 candidate_container_id="$(docker inspect --format '{{.Id}}' "$candidate_container")"
 [[ "$candidate_container_id" =~ ^[a-f0-9]{64}$ ]] || { echo "Candidate container identity is unavailable." >&2; release_failure 1; }

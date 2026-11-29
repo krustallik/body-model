@@ -6,10 +6,6 @@ services:
     container_name: bodycast-app-prod
     labels:
       org.bodycast.release-sha: ${BODYCAST_DEPLOY_SHA:-unknown}
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: production
     restart: unless-stopped
     env_file:
       - .env

@@ -115,12 +115,12 @@ describe("maintenance-first deploy fail-closed checks", () => {
       BODYCAST_NON_SERVING_DEPLOY: "0",
     });
 
-    expect(result.status).toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
     const maintenanceProbeAt = events.findIndex((event) => event.startsWith("public-probe:503:https://bodycast.example.test/"));
     const captureAt = events.indexOf("capture-app-container-id");
     const pinAt = events.indexOf(`image-tag:${PREVIOUS_IMAGE_ID}:bodycast-app:deploy-rollback`);
-    const appBuildAt = events.indexOf("compose-build-app");
+    const appBuildAt = events.findIndex((event) => event.startsWith(`image-tag:bodycast-app:${fixture.candidateSha}:`));
     const stopAt = events.indexOf("compose-stop-app");
     expect(maintenanceProbeAt).toBeGreaterThan(-1);
     expect(captureAt).toBeGreaterThan(maintenanceProbeAt);
@@ -258,23 +258,36 @@ describe("maintenance-first deploy fail-closed checks", () => {
     expect(events).not.toContain("compose-remove-app");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("retains the verified prior image pin if candidate build fails", () => {
+  it.skipIf(!bashAvailable)("keeps the serving app and route intact if the exact-SHA CI image cannot load", () => {
     const fixture = createFixture();
     const result = runFixture(fixture, "bash scripts/deploy.sh", {
       DEPLOY_SHA: fixture.candidateSha,
       BODYCAST_NON_SERVING_DEPLOY: "0",
-      FAIL_APP_BUILD: "1",
+      FAIL_CI_IMAGE_LOAD: "1",
     });
 
     expect(result.status).not.toBe(0);
     expect(appState(fixture)).toEqual({ sha: PREVIOUS_SHA, imageId: PREVIOUS_IMAGE_ID, status: "healthy", present: "true" });
-    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.root, "image-deploy-rollback"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
-    expect(events).toContain("image-tag:" + PREVIOUS_IMAGE_ID + ":bodycast-app:deploy-rollback");
+    expect(events).not.toContain("ci-image-load");
     expect(events).not.toContain("compose-stop-app");
     expect(events).not.toContain("compose-remove-app");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("up -d --no-deps --force-recreate app");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("up --no-build -d --no-deps --force-recreate app");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("rejects a CI image labelled for a different SHA before serving-state changes", () => {
+    const fixture = createFixture();
+    const result = runFixture(fixture, "bash scripts/deploy.sh", {
+      DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_NON_SERVING_DEPLOY: "0",
+      CI_IMAGE_LABEL_SHA: PREVIOUS_SHA,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Loaded CI image is not labelled for the exact deployment SHA.");
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("compose-stop-app");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("keeps the prior serving app untouched when main advances during preflight tooling build", () => {

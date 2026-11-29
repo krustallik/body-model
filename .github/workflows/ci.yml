@@ -412,7 +412,30 @@ jobs:
           docker compose --env-file .env.production.example -f docker-compose.prod.yml config --quiet
 
       - name: Build production Docker image
-        run: docker build --target production --tag bodycast-app:ci .
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          docker build --target production --build-arg BODYCAST_RELEASE_SHA="$RELEASE_SHA" --tag "bodycast-app:$RELEASE_SHA" .
+
+      - name: Save exact-SHA production image
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          RELEASE_SHA: ${{ github.sha }}
+        run: docker save "bodycast-app:$RELEASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$RELEASE_SHA.tar"
+
+      - name: Retain exact-SHA production image
+        if: github.event_name == 'push'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bodycast-app-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bodycast-app-${{ github.sha }}.tar
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0
+          overwrite: true
 
   ci:
     name: Test and build

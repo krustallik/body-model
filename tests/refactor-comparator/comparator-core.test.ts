@@ -327,7 +327,7 @@ describe("refactor comparator core", () => {
     expect(() => assertApprovedV7DeltaEvidence(before, extraObservationField)).toThrow(/unsupported fields/);
 
     const wrongSourceDate = structuredClone(candidate);
-    wrongSourceDate[3]!.sourceDateAfter = "2098-02-11";
+    (wrongSourceDate[3] as { sourceDateAfter: string }).sourceDateAfter = "2098-02-11";
     expect(() => assertApprovedV7DeltaEvidence(before, wrongSourceDate)).toThrow(/actual source dates/);
 
     const wrongProfile = structuredClone(candidate);

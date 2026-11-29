@@ -98,6 +98,25 @@ if printf '%s\n' "$all_volumes" | grep -Fxq "$DB_VOLUME"; then
   echo "Fresh installation is blocked because the BodyCast PostgreSQL volume already exists." >&2; exit 2
 fi
 
+readonly CI_IMAGE_TAR="${BODYCAST_CI_IMAGE_TAR:?Exact-SHA CI image archive is required before initializing PostgreSQL.}"
+[[ -f "$CI_IMAGE_TAR" && ! -L "$CI_IMAGE_TAR" && -s "$CI_IMAGE_TAR" ]] || {
+  echo "Exact-SHA CI image archive is unavailable or invalid; no database initialization was started." >&2; exit 2;
+}
+docker load --input "$CI_IMAGE_TAR"
+readonly CI_IMAGE="bodycast-app:$RELEASE_SHA"
+[[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "$CI_IMAGE")" == "$RELEASE_SHA" ]] || {
+  echo "Loaded CI image is not labelled for the exact release SHA; no database initialization was started." >&2; exit 2;
+}
+[[ "$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+  echo "Loaded CI image does not have an immutable image ID; no database initialization was started." >&2; exit 2;
+}
+env_tmp=""
+cleanup_fresh_install() {
+  if [[ -n "$env_tmp" ]]; then rm -f -- "$env_tmp"; fi
+  docker image rm "$CI_IMAGE" >/dev/null 2>&1 || true
+}
+trap cleanup_fresh_install EXIT
+
 # Credentials are generated only after every pre-DDL host/topology check passes.
 postgres_password="$(openssl rand -hex 32)"
 shortcut_key="$(openssl rand -hex 32)"
@@ -112,13 +131,11 @@ brevo_api_key="$(cat -- "$FRESH_AUTH_BREVO_KEY_FILE")"
   echo "The protected Brevo credential is empty or malformed." >&2; exit 2;
 }
 env_tmp="$(mktemp "$ROOT_DIR/.env.new.XXXXXX")"
-trap 'rm -f -- "$env_tmp"' EXIT
 chmod 0600 "$env_tmp"
 printf 'POSTGRES_DB=bodycast\nPOSTGRES_USER=bodycast\nPOSTGRES_PASSWORD=%s\nDATABASE_URL=postgresql://bodycast:%s@db:5432/bodycast?schema=public\nIOS_SHORTCUT_API_KEY=%s\nBETTER_AUTH_SECRET=%s\nBETTER_AUTH_URL=https://%s\nAUTH_TRUSTED_ORIGINS=https://%s\nAUTH_TRUSTED_PROXIES=%s/32\nAUTH_PUBLIC_REGISTRATION_ENABLED=true\nAUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=false\nBREVO_API_KEY=%s\nBREVO_SENDER_EMAIL=no-reply@ihorhub.eu\nBREVO_SENDER_NAME=BodyCast\n' \
   "$postgres_password" "$postgres_password" "$shortcut_key" "$better_auth_secret" "$APP_HOST" "$APP_HOST" "$caddy_ip" "$brevo_api_key" > "$env_tmp"
 ln -- "$env_tmp" "$ROOT_DIR/.env" || { echo "Could not create the new root-only BodyCast runtime environment." >&2; exit 1; }
 rm -- "$env_tmp"
-trap - EXIT
 unset postgres_password shortcut_key better_auth_secret brevo_api_key
 chmod 0600 "$ROOT_DIR/.env"
 [[ "$(stat -c '%u:%a' "$ROOT_DIR/.env")" == "0:600" ]] || { echo "Generated BodyCast runtime environment permissions are invalid." >&2; exit 1; }
@@ -191,7 +208,8 @@ sync -f "$git_dir"
 # Unified V4 current. The app shell is served; V4 remains uninitialized until
 # real profile/source inputs are entered through the application.
 env BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
-  DEPLOY_SHA="$RELEASE_SHA" BODYCAST_NON_SERVING_DEPLOY=0 bash "$ROOT_DIR/scripts/deploy.sh"
+  DEPLOY_SHA="$RELEASE_SHA" BODYCAST_NON_SERVING_DEPLOY=0 BODYCAST_CI_IMAGE_PRELOADED=1 \
+  bash "$ROOT_DIR/scripts/deploy.sh"
 
 app_identity="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}|{{.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER")"
 IFS='|' read -r app_sha app_image_id app_health <<< "$app_identity"

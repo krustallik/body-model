@@ -63,8 +63,10 @@ USER node
 CMD ["node", "scripts/run-prisma-migrate-with-lock-timeout.mjs"]
 
 FROM docker.io/library/node:24-alpine@sha256:ebfe2f90462722a7a4de65e91990e97fe0d401c70e0e762c5b53302f905ec1c1 AS production
+ARG BODYCAST_RELEASE_SHA
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+LABEL org.bodycast.release-sha=${BODYCAST_RELEASE_SHA}
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./

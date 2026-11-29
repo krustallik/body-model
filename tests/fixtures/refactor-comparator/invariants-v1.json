@@ -570,7 +570,7 @@
         { "path": "scripts/refactor/comparator-core.mjs", "sha256": "da99d3613a82797d50d371c410c5dca65c7e5d550450a67e972c5be27e3b0ef4" },
         { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "68d922564b018ff4d8af5ab4de011d65abd264e9a70de0cdddeb911e90b94ff5" },
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "0dedc1b993d462baf8d1a76cb8159897adab34cdbe2c0027cc802ae5895007e7" },
-        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "1a5d6c5d3197fb7ad7b741b6571af37bbbabe2d61fa5a7ceb5d2c75c854fa82e" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "48a0c401c55c526d806236cc665744f2edca8a97e1a4daf632a9e3c6760a09d1" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "255319ea1cf1a0afe0ddadb18ab1f46d14f5a6fe97eb457498564fab8cd8af38" }
       ]
     }

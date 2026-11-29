@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
 import {
   EMPTY_INSTALL_TEST_DATABASE_NAME,
   POSTCOMMIT_TEST_DATABASE_ROLE,
@@ -134,10 +135,11 @@ describe("fresh empty PostgreSQL install and ordinary multi-user registration", 
     });
     const firstCatalog = catalog.filter(({ profileId }) => profileId === first.profile.id);
     const secondCatalog = catalog.filter(({ profileId }) => profileId === second.profile.id);
-    expect(firstCatalog.length).toBeGreaterThan(0);
-    expect(secondCatalog.length).toBe(firstCatalog.length);
-    expect(secondCatalog.map(({ stableKey, name }) => [stableKey, name]))
-      .toEqual(firstCatalog.map(({ stableKey, name }) => [stableKey, name]));
+    const canonicalCatalog = new Map(CANONICAL_EXERCISE_IDENTITIES.map(({ stableKey, displayName }) => [stableKey, displayName]));
+    expect(firstCatalog).toHaveLength(CANONICAL_EXERCISE_IDENTITIES.length);
+    expect(secondCatalog).toHaveLength(CANONICAL_EXERCISE_IDENTITIES.length);
+    expect(new Map(firstCatalog.map(({ stableKey, name }) => [stableKey, name]))).toEqual(canonicalCatalog);
+    expect(new Map(secondCatalog.map(({ stableKey, name }) => [stableKey, name]))).toEqual(canonicalCatalog);
     expect(firstCatalog.every(({ stableKey }) => Boolean(stableKey))).toBe(true);
     expect(catalog.every(({ profileId }) => [first.profile.id, second.profile.id].includes(profileId))).toBe(true);
 

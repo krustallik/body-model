@@ -20,6 +20,17 @@ describe("fresh empty install release mode", () => {
   });
 
   it("preflights before DDL and uses only the schema baseline plus standard Prisma migration commands", () => {
+    const imageLoadAt = hostBootstrap.indexOf('docker load --input "$CI_IMAGE_TAR"');
+    const imageShaCheckAt = hostBootstrap.indexOf('org.bodycast.release-sha');
+    const baselineDdlAt = hostBootstrap.indexOf('< "$ROOT_DIR/prisma/empty-install-baseline.sql"');
+    expect(imageLoadAt).toBeGreaterThan(-1);
+    expect(imageLoadAt).toBeLessThan(baselineDdlAt);
+    expect(imageShaCheckAt).toBeGreaterThan(imageLoadAt);
+    expect(imageShaCheckAt).toBeLessThan(baselineDdlAt);
+    expect(hostBootstrap).toContain('BODYCAST_CI_IMAGE_PRELOADED=1');
+    expect(hostBootstrap).toContain('trap cleanup_fresh_install EXIT');
+    expect(hostBootstrap.indexOf('trap cleanup_fresh_install EXIT')).toBeLessThan(baselineDdlAt);
+    expect(hostBootstrap).toContain('docker image rm "$CI_IMAGE"');
     expect(hostBootstrap.indexOf("--production-empty-install-preflight")).toBeLessThan(
       hostBootstrap.indexOf('< "$ROOT_DIR/prisma/empty-install-baseline.sql"'),
     );

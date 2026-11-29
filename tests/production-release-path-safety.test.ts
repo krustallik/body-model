@@ -29,7 +29,8 @@ describe("direct SSH-script production release path safety", () => {
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     expect(readFileSync(path.join(fixture.root, "app-sha"), "utf8").trim()).toBe(fixture.candidateSha);
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).toContain("build app");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).toContain("load --input");
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("build app");
     expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("up -d db");
   }, 30_000);
 

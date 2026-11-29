@@ -56,6 +56,8 @@ jobs:
       candidate_sha: ${{ steps.gate.outputs.candidate_sha }}
       reason: ${{ steps.gate.outputs.reason }}
       ci_run_url: ${{ steps.gate.outputs.ci_run_url }}
+      ci_run_id: ${{ steps.gate.outputs.ci_run_id }}
+      ci_run_attempt: ${{ steps.gate.outputs.ci_run_attempt }}
       migration_ci_run_url: ${{ steps.gate.outputs.migration_ci_run_url }}
       deploy_mode: ${{ steps.gate.outputs.deploy_mode }}
     steps:
@@ -114,21 +116,21 @@ jobs:
             }
             gh api --paginate --jq '.workflow_runs[] | @json' \
               "repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100" > "$RUNNER_TEMP/ci-runs.jsonl"
-            read -r CI_RUN_URL MIGRATION_CI_RUN_URL < <(CANDIDATE="$CANDIDATE" node --input-type=module - "$RUNNER_TEMP/ci-runs.jsonl" <<'NODE'
+            IFS=$'\t' read -r CI_RUN_ID CI_RUN_ATTEMPT CI_RUN_URL MIGRATION_CI_RUN_ID MIGRATION_CI_RUN_URL < <(CANDIDATE="$CANDIDATE" node --input-type=module - "$RUNNER_TEMP/ci-runs.jsonl" <<'NODE'
           import { readFileSync } from "node:fs";
           const candidate = process.env.CANDIDATE;
           const runs = readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse)
             .filter((run) => run.head_sha === candidate && run.head_branch === "main" && run.event === "push");
-          function latestSuccessful(path) {
+          function latestSuccessful(path, includeAttempt = false) {
             const matching = runs.filter((run) => run.path?.split("@")[0] === path);
             matching.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.run_attempt - a.run_attempt);
             const latest = matching[0];
             if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
               throw new Error(`Latest ${path} run for the exact current main SHA is not successful.`);
             }
-            return latest.html_url;
+            return includeAttempt ? `${latest.id}\t${latest.run_attempt}\t${latest.html_url}` : `${latest.id}\t${latest.html_url}`;
           }
-          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml")} ${latestSuccessful(".github/workflows/production-migration-safety-ci.yml")}`);
+          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml")}`);
           NODE
             )
           else
@@ -136,6 +138,9 @@ jobs:
           fi
           [[ "$RUN_SHA" == "$MAIN_TIP" ]] || { echo "::error::Deploy workflow source is not current main."; exit 1; }
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || {
+              echo "::error::The exact-SHA CI run attempt binding is malformed."; exit 1;
+            }
             REPO="$REPOSITORY" EVENT_NAME="$EVENT_NAME" MAIN_TIP="$MAIN_TIP" CANDIDATE="$CANDIDATE" \
               CONFIRMATION="$CONFIRMATION" NON_SERVING="$NON_SERVING" \
               SERVE_RECOVERED_V4="$SERVE_RECOVERED_V4" MIGRATION_FREE_SERVING="$MIGRATION_FREE_SERVING" \
@@ -162,6 +167,8 @@ jobs:
           fi
           MODE="$(grep '^deploy_mode=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
           echo "ci_run_url=$CI_RUN_URL" >> "$GITHUB_OUTPUT"
+          echo "ci_run_id=$CI_RUN_ID" >> "$GITHUB_OUTPUT"
+          echo "ci_run_attempt=$CI_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "migration_ci_run_url=$MIGRATION_CI_RUN_URL" >> "$GITHUB_OUTPUT"
           echo "## Production app deploy authorization" >> "$GITHUB_STEP_SUMMARY"
           echo "- exact SHA: `$CANDIDATE`" >> "$GITHUB_STEP_SUMMARY"
@@ -224,6 +231,27 @@ jobs:
             authorizedJobName: "Authorize exact current-main app deploy",
           });
           NODE
+
+      - name: Download exact-SHA CI image
+        if: needs.authorize.outputs.deploy_mode != 'schema-ready-serving'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bodycast-app-${{ needs.authorize.outputs.candidate_sha }}-${{ needs.authorize.outputs.ci_run_attempt }}
+          path: ${{ runner.temp }}/bodycast-ci-image
+          run-id: ${{ needs.authorize.outputs.ci_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify CI image artifact
+        if: needs.authorize.outputs.deploy_mode != 'schema-ready-serving'
+        env:
+          DEPLOY_SHA: ${{ needs.authorize.outputs.candidate_sha }}
+        run: |
+          set -Eeuo pipefail
+          image_tar="$RUNNER_TEMP/bodycast-ci-image/bodycast-app-$DEPLOY_SHA.tar"
+          [[ -f "$image_tar" && ! -L "$image_tar" && -s "$image_tar" ]] || {
+            echo "::error::The exact-SHA CI image artifact is missing or invalid."; exit 1;
+          }
+          echo "BODYCAST_CI_IMAGE_TAR=$image_tar" >> "$GITHUB_ENV"
 
       - name: Validate SSH inputs and pin the production host
         env:
@@ -291,6 +319,16 @@ jobs:
           DEPLOY_MODE="${5:-}"
           RELEASE_WORKFLOW_RUN_ID="${6:-}"
           RELEASE_WORKFLOW_RUN_ATTEMPT="${7:-}"
+          [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2
+          if [[ "$DEPLOY_MODE" != "schema-ready-serving" ]]; then
+            BODYCAST_CI_IMAGE_TAR="/run/bodycast-ci-image-${RELEASE_WORKFLOW_RUN_ID}-${RELEASE_WORKFLOW_RUN_ATTEMPT}.tar"
+            export BODYCAST_CI_IMAGE_TAR
+            trap 'rm -f -- "$BODYCAST_CI_IMAGE_TAR"' EXIT
+            [[ -f "$BODYCAST_CI_IMAGE_TAR" && ! -L "$BODYCAST_CI_IMAGE_TAR" ]] || {
+              echo "Exact-SHA CI image archive is unavailable on the release host." >&2; exit 1;
+            }
+            chmod 600 "$BODYCAST_CI_IMAGE_TAR"
+          fi
           OIDC_TOKEN_FILE=""
           if [[ "$DEPLOY_MODE" == "migration-free-serving" ]]; then
             [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]{0,19}$ \
@@ -304,7 +342,7 @@ jobs:
             printf '%s' "$BODYCAST_OIDC_TOKEN" > "$OIDC_TOKEN_FILE"
             chmod 600 "$OIDC_TOKEN_FILE"
             unset BODYCAST_OIDC_TOKEN
-            trap 'rm -f -- "$OIDC_TOKEN_FILE" "/run/bodycast-migration-free-receipt.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"; rm -rf -- "/run/bodycast-migration-free-verify.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"' EXIT
+            trap 'rm -f -- "$BODYCAST_CI_IMAGE_TAR" "$OIDC_TOKEN_FILE" "/run/bodycast-migration-free-receipt.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"; rm -rf -- "/run/bodycast-migration-free-verify.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"' EXIT
           fi
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_PATH" == /* && "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* \
             && ( "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ) ]] || exit 2
@@ -373,7 +411,8 @@ jobs:
                 echo "APP_HOST does not resolve to the authorized BodyCast VPS." >&2; exit 1;
               }
               BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" \
-                exec bash scripts/production-traffic-cutover.sh serve
+                bash scripts/production-traffic-cutover.sh serve
+              exit 0
               ;;
             fresh-empty-install)
               [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2
@@ -388,7 +427,7 @@ jobs:
               chmod 600 "$FRESH_BREVO_KEY_FILE"
               printf '%s' "$FRESH_INSTALL_BREVO_API_KEY" > "$FRESH_BREVO_KEY_FILE"
               unset FRESH_INSTALL_BREVO_API_KEY
-              trap 'rm -f -- "$FRESH_BREVO_KEY_FILE"' EXIT
+              trap 'rm -f -- "$BODYCAST_CI_IMAGE_TAR" "$FRESH_BREVO_KEY_FILE"' EXIT
               BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 \
                 BODYCAST_EMPTY_INSTALL_CONFIRMATION=initialize-empty-bodycast-db \
                 BODYCAST_EMPTY_INSTALL_TARGET_IP=169.58.239.149 \
@@ -400,13 +439,40 @@ jobs:
             *) echo "Invalid deploy mode." >&2; exit 1 ;;
           esac
           APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" DEPLOY_SHA="$DEPLOY_SHA" BODYCAST_NON_SERVING_DEPLOY="$NON_SERVING" \
-            exec bash scripts/deploy.sh
+            bash scripts/deploy.sh
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
           [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Workflow run binding is malformed."; exit 1; }
           REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$DEPLOY_SHA' '$DEPLOY_PATH_B64' '$APP_HOST_B64' '$ROUTES_PATH_B64' '$DEPLOY_MODE' '$RELEASE_WORKFLOW_RUN_ID' '$RELEASE_WORKFLOW_RUN_ATTEMPT'"
-          if [[ "$DEPLOY_MODE" == "migration-free-serving" ]]; then
+          REMOTE_IMAGE_TAR="/run/bodycast-ci-image-${RELEASE_WORKFLOW_RUN_ID}-${RELEASE_WORKFLOW_RUN_ATTEMPT}.tar"
+          CI_IMAGE_TRANSFER_ATTEMPTED=0
+          cleanup_remote_ci_image() {
+            if [[ "$CI_IMAGE_TRANSFER_ATTEMPTED" == "1" ]]; then
+              timeout 12s ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=5 "$SSH_USER@$SSH_HOST" \
+                "rm -f -- '$REMOTE_IMAGE_TAR'" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup_remote_ci_image EXIT
+          upload_ci_image() {
+            [[ -f "$BODYCAST_CI_IMAGE_TAR" && ! -L "$BODYCAST_CI_IMAGE_TAR" && -s "$BODYCAST_CI_IMAGE_TAR" ]] || {
+              echo "::error::Exact-SHA CI image archive is missing."; exit 1;
+            }
+            ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" \
+              "test ! -e '$REMOTE_IMAGE_TAR' && test ! -L '$REMOTE_IMAGE_TAR'" || {
+              echo "::error::A prior CI image transfer path already exists; inspect it before retrying."; exit 1;
+            }
+            CI_IMAGE_TRANSFER_ATTEMPTED=1
+            scp -P "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$BODYCAST_CI_IMAGE_TAR" \
+              "$SSH_USER@$SSH_HOST:$REMOTE_IMAGE_TAR"
+          }
+          if [[ "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
+            timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
+          elif [[ "$DEPLOY_MODE" == "migration-free-serving" ]]; then
             OIDC_TOKEN="$(node --input-type=module <<'NODE'
           const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
           const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
@@ -424,6 +490,7 @@ jobs:
           NODE
             )"
             [[ "$OIDC_TOKEN" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || { echo "::error::GitHub OIDC attestation is malformed."; exit 1; }
+            upload_ci_image
             printf '%s\n' "$OIDC_TOKEN" | timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
             unset OIDC_TOKEN
@@ -431,10 +498,12 @@ jobs:
             [[ -n "$FRESH_INSTALL_BREVO_API_KEY" && "$FRESH_INSTALL_BREVO_API_KEY" != *$'\n'* && "$FRESH_INSTALL_BREVO_API_KEY" != *$'\r'* ]] || {
               echo "::error::Fresh empty install requires the protected email-provider credential."; exit 1;
             }
+            upload_ci_image
             printf '%s\n' "$FRESH_INSTALL_BREVO_API_KEY" | timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
             unset FRESH_INSTALL_BREVO_API_KEY
           else
+            upload_ci_image
             timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
           fi

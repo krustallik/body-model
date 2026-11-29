@@ -6,6 +6,7 @@ import { bashExecutable } from "./helpers/production-release-cutover-fixture";
 
 const deploySh = readFileSync(resolve("scripts/deploy.sh"), "utf8").replace(/\r\n/g, "\n");
 const deployWorkflow = readFileSync(resolve(".github/workflows/deploy-production.yml"), "utf8").replace(/\r\n/g, "\n");
+const ciWorkflow = readFileSync(resolve(".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
 const preflightSh = readFileSync(resolve("scripts/deploy-preflight-schema.sh"), "utf8");
 const migrateSh = readFileSync(resolve("scripts/deploy-migrate.sh"), "utf8");
 const migrateGuard = readFileSync(resolve("scripts/run-prisma-migrate-with-lock-timeout.mjs"), "utf8");
@@ -58,7 +59,33 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deployWorkflow).toContain('[[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" == "$MAIN_TIP" && "$RUN_SHA" == "$MAIN_TIP" ]]');
     expect(deployWorkflow).toContain('run.head_sha === candidate && run.head_branch === "main" && run.event === "push"');
     expect(deployWorkflow).toContain('latest.status !== "completed" || latest.conclusion !== "success"');
-    expect(deployWorkflow).toContain('Latest BodyCast CI/CD run for the exact current main SHA is not successful.');
+    expect(deployWorkflow).toContain('Latest ${path} run for the exact current main SHA is not successful.');
+    expect(deployWorkflow).toContain('ci_run_id: ${{ steps.gate.outputs.ci_run_id }}');
+    expect(deployWorkflow).toContain('ci_run_attempt: ${{ steps.gate.outputs.ci_run_attempt }}');
+    expect(deployWorkflow).toContain('Download exact-SHA CI image');
+    expect(deployWorkflow).toContain('name: bodycast-app-${{ needs.authorize.outputs.candidate_sha }}-${{ needs.authorize.outputs.ci_run_attempt }}');
+    expect(deployWorkflow).toContain('run-id: ${{ needs.authorize.outputs.ci_run_id }}');
+    const uploadedArtifactName = ciWorkflow.match(/- name: Retain exact-SHA production image[\s\S]*?\n          name: (.+)/)?.[1];
+    const downloadedArtifactName = deployWorkflow.match(/- name: Download exact-SHA CI image[\s\S]*?\n          name: (.+)/)?.[1];
+    expect(uploadedArtifactName?.replaceAll("github.sha", "needs.authorize.outputs.candidate_sha")
+      .replaceAll("github.run_attempt", "needs.authorize.outputs.ci_run_attempt"))
+      .toBe(downloadedArtifactName);
+    expect(ciWorkflow).toContain('continue-on-error: true\n        uses: actions/upload-artifact');
+    expect(ciWorkflow).toContain("- name: Save exact-SHA production image\n        if: github.event_name == 'push'\n        continue-on-error: true");
+    const imageBuildStep = ciWorkflow.match(/- name: Build production Docker image[\s\S]*?\n      - name:/)?.[0] ?? "";
+    expect(imageBuildStep).toContain('docker build --target production');
+    expect(imageBuildStep).not.toContain('docker save');
+    expect(ciWorkflow).toContain('run: docker save "bodycast-app:$RELEASE_SHA"');
+    expect(deployWorkflow).toContain("if: needs.authorize.outputs.deploy_mode != 'schema-ready-serving'");
+    expect(deployWorkflow).toContain('scp -P "$SSH_PORT"');
+    expect(deployWorkflow).toContain('trap cleanup_remote_ci_image EXIT');
+    expect(deployWorkflow).toContain('"rm -f -- \'$REMOTE_IMAGE_TAR\'"');
+    expect(deployWorkflow.indexOf('CI_IMAGE_TRANSFER_ATTEMPTED=1'))
+      .toBeLessThan(deployWorkflow.indexOf('scp -P "$SSH_PORT"'));
+    expect(ciWorkflow).toContain('docker build --target production --build-arg BODYCAST_RELEASE_SHA="$RELEASE_SHA" --tag "bodycast-app:$RELEASE_SHA" .');
+    expect(ciWorkflow).toContain('if: github.event_name == \'push\'');
+    expect(ciWorkflow).toContain('name: bodycast-app-${{ github.sha }}-${{ github.run_attempt }}');
+    expect(ciWorkflow).toContain('retention-days: 90');
     expect(deployWorkflow).toContain('DEPLOY_MODE: ${{ needs.authorize.outputs.deploy_mode }}');
     expect(deployWorkflow).toContain('DEPLOY_MODE="${5:-}"');
     expect(deployWorkflow).toContain("'$ROUTES_PATH_B64' '$DEPLOY_MODE'");
@@ -180,7 +207,7 @@ describe("production maintenance-first deploy safety contracts", () => {
     const stopAt = deploySh.indexOf("stop_exact_app_container \"$previous_app_sha\"", confirmAt);
     const captureAt = deploySh.indexOf("capture_previous_release\n", confirmAt);
     const migrateBuildAt = deploySh.indexOf("compose --profile tools build migrate", captureAt);
-    const appBuildAt = deploySh.indexOf('compose_app_slot build "$candidate_service"', captureAt);
+    const appBuildAt = deploySh.indexOf('docker image tag "$CI_IMAGE" "$candidate_image"', captureAt);
     expect(confirmAt).toBeGreaterThan(-1);
     expect(captureAt).toBeGreaterThan(confirmAt);
     expect(migrateBuildAt).toBeGreaterThan(captureAt);
@@ -206,26 +233,33 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(captureBody).not.toContain("continuing with exact container-identity stop only");
   });
 
-  it("normalizes public asset traversal and read permissions before entering maintenance or building the runtime image", () => {
-    const publicTreeGuardAt = deploySh.indexOf('[[ -d "$ROOT_DIR/public" && ! -L "$ROOT_DIR/public" ]]');
-    const publicPermissionsAt = deploySh.indexOf('chmod -R a+rX -- "$ROOT_DIR/public"');
+  it("loads the exact-SHA CI image before any serving-state mutation and never builds the app on the host", () => {
+    const imageLoadAt = deploySh.indexOf('docker load --input "$BODYCAST_CI_IMAGE_TAR"');
     const maintenanceAt = deploySh.indexOf("publish_and_confirm_maintenance\n");
     const toolsBuildAt = deploySh.indexOf("compose --profile tools build migrate");
-    const appBuildAt = deploySh.indexOf('compose_app_slot build "$candidate_service"');
-
-    expect(publicTreeGuardAt).toBeGreaterThan(-1);
-    expect(publicPermissionsAt).toBeGreaterThan(publicTreeGuardAt);
-    expect(publicPermissionsAt).toBeLessThan(maintenanceAt);
-    expect(publicPermissionsAt).toBeLessThan(toolsBuildAt);
-    expect(publicPermissionsAt).toBeLessThan(appBuildAt);
-    expect(deploySh).toContain("refusing to build an unreadable runtime image");
+    expect(imageLoadAt).toBeGreaterThan(-1);
+    expect(imageLoadAt).toBeLessThan(maintenanceAt);
+    expect(deploySh).toContain('docker image inspect --format \'{{ index .Config.Labels "org.bodycast.release-sha" }}\' "$CI_IMAGE"');
+    expect(deploySh).toContain('docker image tag "$CI_IMAGE" "$candidate_image"');
+    expect(deploySh).toContain('trap cleanup_ci_image_sha_alias EXIT');
+    const slotTagAt = deploySh.indexOf('docker image tag "$CI_IMAGE" "$candidate_image"');
+    const slotImageCheckAt = deploySh.indexOf('[[ "$candidate_image_id" == "$CI_IMAGE_ID" ]]', slotTagAt);
+    const aliasRemovalAt = deploySh.indexOf('docker image rm "$CI_IMAGE"', slotImageCheckAt);
+    const candidateStartAt = deploySh.indexOf('candidate_start_attempted=true', aliasRemovalAt);
+    expect(slotTagAt).toBeGreaterThan(-1);
+    expect(slotImageCheckAt).toBeGreaterThan(slotTagAt);
+    expect(aliasRemovalAt).toBeGreaterThan(slotImageCheckAt);
+    expect(candidateStartAt).toBeGreaterThan(aliasRemovalAt);
+    expect(deploySh).not.toContain('compose_app_slot build "$candidate_service"');
+    expect(deploySh).toContain('compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"');
+    expect(toolsBuildAt).toBeGreaterThan(-1);
   });
 
   it("never starts the DB and prevents Compose dependency startup during read-only preflight", () => {
     expect(deploySh).not.toMatch(/compose\s+up\s+-d\s+db\b/);
     expect(deploySh).not.toMatch(/compose\s+up\s+-d\s+\"\$DB/);
     expect(preflightSh).not.toMatch(/compose\s+up\s+-d\s+db\b/);
-    expect(deploySh).toContain('compose_app_slot up -d --no-deps --force-recreate "$candidate_service"');
+    expect(deploySh).toContain('compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"');
     expect(deploySh).toContain("Existing production database is unavailable; deploy will not start it.");
     expect(preflightSh).toContain('docker inspect --format');
     expect(preflightSh).toContain('run --rm --no-deps --entrypoint npx migrate prisma migrate status');
@@ -393,8 +427,8 @@ describe("production maintenance-first deploy safety contracts", () => {
   it("checks and advances compatible Auth markers only on the ordinary migration-free path", () => {
     const authCheck = deploySh.indexOf('BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1"');
     const schemaPreflight = deploySh.indexOf("run_schema_preflight", authCheck);
-    const candidateBuild = deploySh.indexOf('compose_app_slot build "$candidate_service"', schemaPreflight);
-    const candidateHealthy = deploySh.indexOf('[[ "$candidate_healthy" == "true" ]]', candidateBuild);
+    const candidateImageTag = deploySh.indexOf('docker image tag "$CI_IMAGE" "$candidate_image"', schemaPreflight);
+    const candidateHealthy = deploySh.indexOf('[[ "$candidate_healthy" == "true" ]]', candidateImageTag);
     const handoffApply = deploySh.indexOf('production-schema-deploy-handoff.mjs" --apply', candidateHealthy);
     const appReady = deploySh.indexOf('write_bodycast_release_marker "$DEPLOY_SHA" app-ready', handoffApply);
     const cutover = deploySh.indexOf('production-traffic-cutover.sh" migration-free-serving', appReady);
@@ -402,8 +436,8 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(authCheck).toBeGreaterThan(-1);
     expect(deploySh).not.toContain("migration_free_expected_migration_count");
     expect(schemaPreflight).toBeGreaterThan(authCheck);
-    expect(candidateBuild).toBeGreaterThan(schemaPreflight);
-    expect(candidateHealthy).toBeGreaterThan(candidateBuild);
+    expect(candidateImageTag).toBeGreaterThan(schemaPreflight);
+    expect(candidateHealthy).toBeGreaterThan(candidateImageTag);
     expect(handoffApply).toBeGreaterThan(candidateHealthy);
     expect(appReady).toBeGreaterThan(handoffApply);
     expect(cutover).toBeGreaterThan(appReady);
@@ -414,8 +448,8 @@ describe("production maintenance-first deploy safety contracts", () => {
 
   it("serves compatible Training handoff markers through migration-free checks without applying migrations", () => {
     const markerCheck = deploySh.indexOf('production-schema-deploy-handoff.mjs" --check');
-    const candidateBuild = deploySh.indexOf('compose_app_slot build "$candidate_service"', markerCheck);
-    const candidateHealthy = deploySh.indexOf('[[ "$candidate_healthy" == "true" ]]', candidateBuild);
+    const candidateImageTag = deploySh.indexOf('docker image tag "$CI_IMAGE" "$candidate_image"', markerCheck);
+    const candidateHealthy = deploySh.indexOf('[[ "$candidate_healthy" == "true" ]]', candidateImageTag);
     const markerApply = deploySh.indexOf('production-schema-deploy-handoff.mjs" --apply', candidateHealthy);
     const migrationFreeCutover = deploySh.indexOf('bash "$ROOT_DIR/scripts/production-traffic-cutover.sh" migration-free-serving');
 
@@ -424,8 +458,8 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deploySh).toContain('BODYCAST_MIGRATION_FREE_MARKER_MODE="$migration_free_marker_mode"');
     expect(deploySh).not.toContain("auth_multiuser_migration_free");
     expect(markerCheck).toBeGreaterThan(-1);
-    expect(candidateBuild).toBeGreaterThan(markerCheck);
-    expect(candidateHealthy).toBeGreaterThan(candidateBuild);
+    expect(candidateImageTag).toBeGreaterThan(markerCheck);
+    expect(candidateHealthy).toBeGreaterThan(candidateImageTag);
     expect(markerApply).toBeGreaterThan(candidateHealthy);
     expect(migrationFreeCutover).toBeGreaterThan(markerApply);
     expect(deploySh).toContain("assert_previous_app_still_serving");

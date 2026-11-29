@@ -163,6 +163,11 @@ advance_main() {
   event "main-advanced"
 }
 joined=" $* "
+if [[ "$1" == "load" && "$2" == "--input" ]]; then
+  [[ -s "$3" && "\${FAIL_CI_IMAGE_LOAD:-0}" != "1" ]] || exit 54
+  event "ci-image-load"
+  exit 0
+fi
 if [[ "$1" == "inspect" && "$2" == "--format" && "$4" == "bodycast-db-prod" ]]; then
   case "$3" in
     "{{.Id}}") printf '%s\n' "$PRODUCTION_DB_CONTAINER_ID"; exit 0 ;;
@@ -184,6 +189,11 @@ if [[ "$1" == "exec" && "$joined" == *" bodycast-db-prod "* && "$joined" == *"pg
 fi
 if [[ "$1" == "image" && "$2" == "inspect" ]]; then
   if [[ "$3" == "--format" ]]; then format="$4"; image="$5"; else format=""; image="$3"; fi
+  if [[ "$format" == *".Config.Labels"* && "$image" == "bodycast-app:$CANDIDATE_SHA" ]]; then
+    printf '%s\n' "\${CI_IMAGE_LABEL_SHA:-$CANDIDATE_SHA}"
+    exit 0
+  fi
+  if [[ "$image" == "bodycast-app:$CANDIDATE_SHA" ]]; then printf '%s\n' "$CANDIDATE_IMAGE_ID"; exit 0; fi
   case "$image" in
     bodycast-app:latest) image_file="$IMAGE_LATEST" ;;
     bodycast-app-candidate:latest) image_file="$CANDIDATE_APP_IMAGE_FILE" ;;
@@ -249,6 +259,8 @@ if [[ "$1" == "image" && "$2" == "tag" ]]; then
     exit 0
   fi
   case "$3:$4" in
+    bodycast-app:*:bodycast-app:latest) printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$IMAGE_LATEST" ;;
+    bodycast-app:*:bodycast-app-candidate:latest) printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE" ;;
     bodycast-app:latest:bodycast-app:rollback) cp "$IMAGE_LATEST" "$IMAGE_ROLLBACK" ;;
     bodycast-app:rollback:bodycast-app:latest) cp "$IMAGE_ROLLBACK" "$IMAGE_LATEST" ;;
     sha256:*:bodycast-app:rollback)
@@ -280,6 +292,7 @@ if [[ "$1" == "image" && "$2" == "rm" ]]; then
       [[ "$pin_suffix" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]] || exit 2
       rm -f "\${APP_IMAGE_ID_FILE%/*}/image-rollback-preflight-$pin_suffix"
       ;;
+    bodycast-app:*) event "ci-image-alias-removed:$3" ;;
     *) exit 2 ;;
   esac
   exit 0
@@ -405,18 +418,7 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     fi
     exit 0
   fi
-  if [[ "$joined" == *" build app "* ]]; then
-    event "compose-build-app"
-    if [[ "\${FAIL_APP_BUILD:-0}" == "1" ]]; then exit 54; fi
-    printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$IMAGE_LATEST"
-    exit 0
-  fi
-  if [[ "$joined" == *" build app-candidate "* ]]; then
-    event "compose-build-app-candidate"
-    printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE"
-    exit 0
-  fi
-  if [[ "$joined" == *" up -d --no-deps --force-recreate app-candidate "* ]]; then
+  if [[ "$joined" == *" up --no-build -d --no-deps --force-recreate app-candidate "* ]]; then
     event "compose-up-app-candidate"
     printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE"
     printf '%s\n' "\${BODYCAST_DEPLOY_SHA:?}" > "$CANDIDATE_APP_SHA_FILE"
@@ -460,7 +462,7 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     record_worker_owner_count
     exit 0
   fi
-  if [[ "$joined" == *" up -d --no-deps "* && "$joined" == *"--force-recreate app "* ]]; then
+  if [[ "$joined" == *" up --no-build -d --no-deps "* && "$joined" == *"--force-recreate app "* ]]; then
     event "compose-up-app"
     if [[ "\${FAIL_CANDIDATE_UP:-0}" == "1" \
         && "\${BODYCAST_DEPLOY_SHA:-}" == "\${CANDIDATE_SHA:-}" \
@@ -1079,10 +1081,12 @@ export function createFixture(): Fixture {
   const remote = path.join(root, "origin.git");
   const bin = path.join(root, "bin");
   const routes = path.join(root, "routes");
+  const ciImageTar = path.join(root, "bodycast-ci-image.tar");
   mkdirSync(path.join(repo, "scripts"), { recursive: true });
   mkdirSync(path.join(repo, "public"), { recursive: true });
   mkdirSync(bin, { recursive: true });
   mkdirSync(routes, { recursive: true });
+  writeFileSync(ciImageTar, "synthetic exact-SHA CI image archive\n");
 
   for (const file of [
     "deploy.sh",
@@ -1277,6 +1281,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     APP_HOST: "bodycast.example.test",
     CADDY_ROUTES_PATH: toBashPath(routes),
     CANDIDATE_SHA: candidateSha,
+    BODYCAST_CI_IMAGE_TAR: toBashPath(ciImageTar),
     ADVANCE_SHA: advanceSha,
     PREVIOUS_SHA,
     PREVIOUS_CONTAINER_ID,

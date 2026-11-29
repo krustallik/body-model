@@ -252,7 +252,7 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("deploy_mode=${result.mode}");
     expect(workflow).toContain("deploy_mode: ${{ steps.gate.outputs.deploy_mode }}");
     expect(workflow).toContain('BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 APP_HOST="$APP_HOST"');
-    expect(workflow).toContain('exec bash scripts/production-traffic-cutover.sh serve');
+    expect(workflow).toContain('bash scripts/production-traffic-cutover.sh serve');
     expect(workflow.indexOf('source scripts/production-release-lock.sh'))
       .toBeLessThan(workflow.indexOf('git fetch --no-tags origin "$DEPLOY_SHA"'));
     expect(gate).toContain('"schema-ready-serving"');
@@ -293,7 +293,7 @@ describe("active production release entrypoints", () => {
     expect(deploy).not.toContain("--hold-currentness-fence");
     expect(deploy).toContain('production-traffic-cutover.sh" migration-free-serving');
     expect(deploy).toContain('docker compose');
-    expect(deploy).toContain('compose_app_slot up -d --no-deps --force-recreate "$candidate_service"');
+    expect(deploy).toContain('compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"');
     expect(deploy).not.toMatch(/prisma\s+migrate\s+deploy|prisma\s+migrate\s+reset/);
 
     expect(schemaPreflight).toContain("prisma migrate status");

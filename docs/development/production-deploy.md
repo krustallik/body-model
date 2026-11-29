@@ -269,9 +269,10 @@ CI or ordinary app startup.
 
 For a Blue-Green app-only failure, inspect the disk route, loaded Caddy upstream, and public
 readiness before restoring a handoff marker. If the candidate route is confirmed loaded and its
-public probes pass, keep the candidate marker and both app slots; a post-cutover cleanup failure
-must not roll the marker back to the prior app. A leftover prior-route stage blocks the next slot
-rotation until its route state is reviewed and the exact recovery artifact is reconciled.
+public probes pass, retain the candidate marker if present, any surviving app slots, and route
+evidence; a post-cutover cleanup failure must not roll the marker back to the prior app. Verify each
+slot's container identity before treating it as a rollback target. A leftover prior-route stage blocks
+the next slot rotation until its route state is reviewed and the exact recovery artifact is reconciled.
 
 See [the V5 migration runbook](production-migration-v5-runbook.md) for the exact SQL hashes for each
 supported manifest (including the current nine-migration Training set),

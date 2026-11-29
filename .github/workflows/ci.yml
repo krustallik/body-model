@@ -323,6 +323,15 @@ jobs:
       - name: Verify isolated migration tree and empty primary sources
         run: node scripts/production-empty-install-ledger.mjs --test
 
+      - name: Create isolated multi-user migration-upgrade test database
+        run: psql "$DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 -c 'CREATE DATABASE bodycast_training_postcommit_fresh_test OWNER bodycast_test_runner'
+
+      - name: Run existing multi-user migration-upgrade integration
+        env:
+          DATABASE_URL: postgresql://bodycast_test_runner:integration_test_password@127.0.0.1:55435/bodycast_training_postcommit_fresh_test
+          BODYCAST_STAGE01_MODE: test
+        run: npm run test:integration -- tests/integration/multiuser-migration-upgrade.integration.test.ts
+
       - name: Run Auth/multi-user PostgreSQL integration
         run: npm run test:integration -- tests/integration/auth-multiuser.integration.test.ts
 

@@ -97,6 +97,12 @@ describe("existing multi-user database migration upgrade", () => {
     if (identity[0]?.databaseName !== target.databaseName || identity[0]?.databaseUser !== target.role) {
       throw new Error("Migration rehearsal connected to an unexpected PostgreSQL identity");
     }
+    const existingPublicObjects = await prisma.$queryRawUnsafe<Array<{ count: number }>>(`SELECT count(*)::integer AS count
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public'`);
+    if (existingPublicObjects[0]?.count !== 0) {
+      throw new Error("Multi-user migration rehearsal database must have an empty public schema");
+    }
 
     const existingLedger = await prisma.$queryRawUnsafe<Array<{ tableName: string | null }>>(
       `SELECT to_regclass('public._prisma_migrations')::text AS "tableName"`,

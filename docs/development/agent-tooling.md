@@ -62,7 +62,7 @@ Context7 and Figma typically need user OAuth in Cursor Settings. Do not commit O
 
 See `docs/development/production-deploy.md`.
 
-- Automatic app deploy follows green **main push** CI only.
+- App deployment is manual (`workflow_dispatch`) after required CI succeeds for the exact current `main` SHA and the owner confirms the required deployment gates.
 - Ordinary deploy never runs production Prisma migrate, historical replay, or selection-v1 activation.
 - Pending production migrations **block** the release until separately authorized.
 

@@ -102,7 +102,7 @@ describe("fresh empty PostgreSQL install and ordinary multi-user registration", 
     const [sequence] = await prisma.$queryRaw<Array<{ lastValue: bigint; isCalled: boolean }>>`
       SELECT last_value AS "lastValue", is_called AS "isCalled" FROM public.profile_id_seq
     `;
-    expect(sequence).toMatchObject({ lastValue: 1n, isCalled: false });
+    expect(sequence).toMatchObject({ lastValue: BigInt(1), isCalled: false });
 
     ({ POST: registrationStart } = await import("@/app/api/registration/start/route"));
     ({ POST: registrationVerify } = await import("@/app/api/auth/[...all]/route"));

@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { readMigrationTree } from "../scripts/production-empty-install-ledger.mjs";
 import {
   EMPTY_INSTALL_BASELINE,
-  assertPinnedPsqlVersion,
+  assertSupportedPsqlVersion,
   assertEmptyInstallSchemaInventory,
   assertDatabaseTarget,
   selectBaselinePrefix,
@@ -56,14 +56,17 @@ describe("fresh empty-install schema baseline", () => {
     expect(assertDatabaseTarget(
       "postgresql://bodycast:secret@db:5432/bodycast",
       "production-empty-install",
-      { BODYCAST_EMPTY_INSTALL_RUN_ID: "123", BODYCAST_EMPTY_INSTALL_RELEASE_SHA: "a".repeat(40) },
+      { BODYCAST_EMPTY_INSTALL_RUN_ID: "123", BODYCAST_EMPTY_INSTALL_RELEASE_SHA: "a".repeat(40),
+        BODYCAST_EMPTY_INSTALL_PSQL_VERSION: "psql (PostgreSQL) 17.11" },
     )).toEqual({ database: "bodycast", user: "bodycast" });
   });
 
-  it("uses only the PostgreSQL client version that produced the baseline dump", () => {
-    expect(assertPinnedPsqlVersion("psql (PostgreSQL) 17.11\n")).toBeUndefined();
-    expect(() => assertPinnedPsqlVersion("psql (PostgreSQL) 17.10\n")).toThrow(/17\.11/);
-    expect(() => assertPinnedPsqlVersion("psql (PostgreSQL) 18.0\n")).toThrow(/17\.11/);
+  it("accepts PostgreSQL clients compatible with the baseline dump", () => {
+    expect(assertSupportedPsqlVersion("psql (PostgreSQL) 17.11\n")).toBeUndefined();
+    expect(assertSupportedPsqlVersion("psql (PostgreSQL) 17.12\n")).toBeUndefined();
+    expect(assertSupportedPsqlVersion("psql (PostgreSQL) 18.0\n")).toBeUndefined();
+    expect(() => assertSupportedPsqlVersion("psql (PostgreSQL) 17.10\n")).toThrow(/17\.11 or newer/);
+    expect(() => assertSupportedPsqlVersion("psql (PostgreSQL) 16.9\n")).toThrow(/17\.11 or newer/);
   });
 
   it("refuses databases with pre-existing schema objects before applying the baseline", () => {

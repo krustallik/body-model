@@ -34,14 +34,15 @@ describe("active production release entrypoints", () => {
 
   it("requires successful exact-main runs for both required CI workflows before deployment", () => {
     const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8").replace(/\r\n/g, "\n");
-    expect(workflow).toContain("actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100");
-    expect(workflow).toContain("actions/workflows/production-migration-safety-ci.yml/runs?branch=main&event=push&per_page=100");
-    expect(workflow).toContain('run.path?.split("@")[0] === workflowPath');
+    expect(workflow).toContain("repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100");
+    expect(workflow).toContain('latestSuccessful(".github/workflows/ci.yml")');
+    expect(workflow).toContain('latestSuccessful(".github/workflows/production-migration-safety-ci.yml")');
+    expect(workflow).toContain('run.path?.split("@")[0] === path');
     expect(workflow).toContain('run.head_sha === candidate && run.head_branch === "main" && run.event === "push"');
     expect(workflow).toContain('latest.status !== "completed" || latest.conclusion !== "success"');
-    expect(workflow).toContain("safety_ci_run_url: ${{ steps.gate.outputs.safety_ci_run_url }}");
-    expect(workflow).toContain('echo "- BodyCast CI/CD: $CI_RUN_URL"');
-    expect(workflow).toContain('echo "- Production migration safety CI: $SAFETY_CI_RUN_URL"');
+    expect(workflow).toContain("migration_ci_run_url: ${{ steps.gate.outputs.migration_ci_run_url }}");
+    expect(workflow).toContain('echo "- current-main CI: $CI_RUN_URL"');
+    expect(workflow).toContain('echo "- migration safety CI: $MIGRATION_CI_RUN_URL"');
   });
 
   it("keeps Auth runtime configuration owner-gated, exact-main, and non-restarting", () => {

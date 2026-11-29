@@ -37,13 +37,6 @@ const ALLOWED_TEST_DATABASES = [
     port: POSTCOMMIT_TEST_DATABASE_PORT,
   },
   {
-    databaseName: EMPTY_INSTALL_TEST_DATABASE_NAME,
-    role: POSTCOMMIT_TEST_DATABASE_ROLE,
-    port: 55583,
-    host: "127.0.0.1",
-    modes: ["test"],
-  },
-  {
     databaseName: REAUDIT_TEST_DATABASE_NAME,
     role: POSTCOMMIT_TEST_DATABASE_ROLE,
     port: POSTCOMMIT_TEST_DATABASE_PORT,

@@ -86,6 +86,23 @@ describe("evaluateProductionDeployGate", () => {
       schemaReadyServing: true, candidateSha: stale })).toMatchObject({ decision: "skip" });
   });
 
+  it("allows a fresh empty install only with its distinct confirmation and explicit serving mode", () => {
+    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: false, freshEmptyInstall: true }))
+      .toEqual({
+        decision: "deploy",
+        reason: "Owner-authorized fresh empty-PostgreSQL installation is bound to exact current main and requires a read-only empty-host/schema preflight before DDL.",
+        candidateSha: tip,
+        mode: "fresh-empty-install",
+      });
+    expect(manualGate({ freshEmptyInstall: true })).toMatchObject({ decision: "block" });
+    expect(manualGate({ dispatchConfirm: "deploy", nonServingDeploy: false, freshEmptyInstall: true })).toMatchObject({ decision: "block" });
+    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: true, freshEmptyInstall: true })).toMatchObject({ decision: "block" });
+    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: false, freshEmptyInstall: true,
+      recoveredV4Serve: true })).toMatchObject({ decision: "block" });
+    expect(manualGate({ dispatchConfirm: "initialize-empty-bodycast-db", nonServingDeploy: false, freshEmptyInstall: true,
+      candidateSha: stale })).toMatchObject({ decision: "skip" });
+  });
+
   it("rejects foreign repositories, malformed SHAs, and unsupported events", () => {
     expect(manualGate({ repositoryFullName: "evil/body-model" })).toMatchObject({ decision: "block" });
     expect(manualGate({ candidateSha: "abc" })).toMatchObject({ decision: "block" });

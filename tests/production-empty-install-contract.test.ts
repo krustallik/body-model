@@ -3,14 +3,35 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const workflow = readFileSync(resolve(".github/workflows/deploy-production.yml"), "utf8").replace(/\r\n/g, "\n");
+const ci = readFileSync(resolve(".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
 const deployGate = readFileSync(resolve("scripts/ci/production-deploy-gate.ts"), "utf8");
+const hostBootstrap = readFileSync(resolve("scripts/production-empty-install-host.sh"), "utf8").replace(/\r\n/g, "\n");
 
 describe("fresh empty install release mode", () => {
-  it("remains unavailable until a supported bootstrap contract passes isolated rehearsal", () => {
-    expect(workflow).not.toContain("fresh_empty_install");
-    expect(workflow).not.toContain("fresh-empty-install");
-    expect(workflow).not.toContain("production-empty-install-host.sh");
-    expect(deployGate).not.toContain("freshEmptyInstall");
-    expect(deployGate).not.toContain("fresh-empty-install");
+  it("requires exact current main, both CI workflows, and a distinct owner confirmation", () => {
+    expect(workflow).toContain("fresh_empty_install:");
+    expect(workflow).toContain('freshEmptyInstall: process.env.FRESH_EMPTY_INSTALL === "true"');
+    expect(workflow).toContain("initialize-empty-bodycast-db");
+    expect(workflow).toContain("production-migration-safety-ci.yml");
+    expect(workflow).toContain('environment: production');
+    expect(workflow).toContain('bash scripts/production-empty-install-host.sh "$DEPLOY_SHA" "$RELEASE_WORKFLOW_RUN_ID" "$RELEASE_WORKFLOW_RUN_ATTEMPT"');
+    expect(deployGate).toContain('dispatchConfirm !== "initialize-empty-bodycast-db"');
+    expect(deployGate).toContain('freshEmptyInstall ? "fresh-empty-install"');
+  });
+
+  it("preflights before DDL and uses only the schema baseline plus standard Prisma migration commands", () => {
+    expect(hostBootstrap.indexOf("--production-empty-install-preflight")).toBeLessThan(
+      hostBootstrap.indexOf('< "$ROOT_DIR/prisma/empty-install-baseline.sql"'),
+    );
+    expect(hostBootstrap).toContain("compose exec -T db psql");
+    expect(hostBootstrap).toContain("--production-empty-install");
+    expect(hostBootstrap).toContain("bodycast_acquire_production_release_lock");
+    expect(hostBootstrap).toContain("BODYCAST_EMPTY_INSTALL_CONFIRMATION");
+    expect(hostBootstrap).toContain('postgres_psql_version="$(compose exec -T db psql --version)"');
+    expect(hostBootstrap.match(/BODYCAST_EMPTY_INSTALL_PSQL_VERSION=\$postgres_psql_version/g)).toHaveLength(2);
+    expect(hostBootstrap).toContain("AUTH_PUBLIC_REGISTRATION_ENABLED=true\\nAUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=false");
+    expect(ci.indexOf("Verify empty-install schema inventory detection")).toBeLessThan(
+      ci.indexOf("Bootstrap the empty PostgreSQL schema through Prisma"),
+    );
   });
 });

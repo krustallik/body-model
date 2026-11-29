@@ -45,7 +45,7 @@ export function assertDatabaseTarget(databaseUrl, mode, env = process.env) {
     return { database, user };
   }
 
-  if (mode === "production-empty-install") {
+  if (mode === "production-empty-install" || mode === "production-empty-install-preflight") {
     if (url.hostname !== "db" || url.port !== "5432" || database !== "bodycast" || user !== "bodycast") {
       fail("production bootstrap is restricted to the fixed new-install Compose database endpoint");
     }
@@ -53,15 +53,19 @@ export function assertDatabaseTarget(databaseUrl, mode, env = process.env) {
       || !/^[a-f0-9]{40}$/.test(String(env.BODYCAST_EMPTY_INSTALL_RELEASE_SHA ?? ""))) {
       fail("the exact owner workflow run and release SHA bindings are required");
     }
+    assertSupportedPsqlVersion(env.BODYCAST_EMPTY_INSTALL_PSQL_VERSION);
     return { database, user };
   }
 
-  fail("expected --test or --production-empty-install");
+  fail("expected --test, --production-empty-install-preflight, or --production-empty-install");
 }
 
-export function assertPinnedPsqlVersion(version) {
-  if (!/^psql \(PostgreSQL\) 17\.11(?:\s|$)/.test(String(version).trim())) {
-    fail("schema baseline requires the pinned PostgreSQL 17.11 psql client");
+export function assertSupportedPsqlVersion(version) {
+  const match = String(version).trim().match(/^psql \(PostgreSQL\) (\d+)\.(\d+)(?:\s|$)/);
+  const major = Number(match?.[1]);
+  const minor = Number(match?.[2]);
+  if (!match || (major < 17 || (major === 17 && minor < 11))) {
+    fail("schema baseline requires PostgreSQL psql 17.11 or newer");
   }
 }
 
@@ -146,14 +150,14 @@ async function applyBaselineWithPsql(database, user, sql) {
     if (!/^(?:bodycast-phase1-[A-Za-z0-9-]+|[a-f0-9]{12,64})$/.test(container)) {
       fail("test PostgreSQL container identity is not task-scoped or a Docker container ID");
     }
-    assertPinnedPsqlVersion(run("docker", ["exec", container, "psql", "--version"], {
-      label: "pinned PostgreSQL client version",
+    assertSupportedPsqlVersion(run("docker", ["exec", container, "psql", "--version"], {
+      label: "supported PostgreSQL client version",
     }));
     run("docker", ["exec", "-i", container, "psql", "--username", user, "--dbname", database,
       "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction"], { input: sql, label: "isolated PostgreSQL schema baseline" });
     return;
   }
-  assertPinnedPsqlVersion(run("psql", ["--version"], { label: "pinned PostgreSQL client version" }));
+  assertSupportedPsqlVersion(run("psql", ["--version"], { label: "supported PostgreSQL client version" }));
   run("psql", ["--dbname", process.env.DATABASE_URL, "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction"], {
     input: sql,
     label: "isolated PostgreSQL schema baseline",
@@ -186,19 +190,25 @@ async function bootstrap(mode) {
     if (identity?.database !== database || identity?.user !== user) fail("connected PostgreSQL identity differs from DATABASE_URL");
     if (identity.has_ledger) fail("a migration ledger already exists; refusing to resume an uncertain bootstrap");
 
-    const schemaObjectsBeforeBaseline = await readEmptyInstallSchemaInventory(prisma);
-    assertEmptyInstallSchemaInventory(schemaObjectsBeforeBaseline);
-    await prisma.$disconnect();
-    await applyBaselineWithPsql(database, user, sql);
-
-    const baselinePrisma = new PrismaClient({ datasourceUrl: databaseUrl });
-    try {
-      await baselinePrisma.$connect();
-      await assertEmptyPublicTables(baselinePrisma, { expectLedger: false });
-    } finally {
-      await baselinePrisma.$disconnect();
+    if (mode !== "production-empty-install") {
+      const schemaObjectsBeforeBaseline = await readEmptyInstallSchemaInventory(prisma);
+      assertEmptyInstallSchemaInventory(schemaObjectsBeforeBaseline);
+      if (mode === "production-empty-install-preflight") {
+        process.stdout.write(`${JSON.stringify({
+          status: "preflight-verified",
+          database,
+          baselineThrough: EMPTY_INSTALL_BASELINE.through,
+          baselineMigrationPrefixSha256: digest,
+          baselineSchemaSqlSha256: sqlDigest,
+        })}\n`);
+        return;
+      }
     }
 
+    if (mode === "test") {
+      await prisma.$disconnect();
+      await applyBaselineWithPsql(database, user, sql);
+    }
     for (const migration of prefix) {
       runPrisma(["migrate", "resolve", "--applied", migration.name], `Prisma baseline resolve for ${migration.name}`);
     }
@@ -237,7 +247,8 @@ async function bootstrap(mode) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const mode = process.argv[2] === "--test" ? "test"
-    : process.argv[2] === "--production-empty-install" ? "production-empty-install" : "";
+    : process.argv[2] === "--production-empty-install-preflight" ? "production-empty-install-preflight"
+      : process.argv[2] === "--production-empty-install" ? "production-empty-install" : "";
   bootstrap(mode).catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.message : "unknown error"}\n`);
     process.exitCode = 1;

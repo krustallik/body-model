@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       confirm_production_deploy:
-        description: Type deploy for a non-serving schema cutover, serve-migration-free for Blue-Green serving, serve-after-current-v4-recovery for recovered-V4 serving, or serve-schema-ready for staged schema serving
+        description: Type deploy, serve-migration-free, serve-after-current-v4-recovery, serve-schema-ready, or initialize-empty-bodycast-db for a blank installation
         required: true
         type: string
       commit_sha:
@@ -32,6 +32,11 @@ on:
         required: true
         default: false
         type: boolean
+      fresh_empty_install:
+        description: Initialize a verified new BodyCast host and empty PostgreSQL database
+        required: true
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -51,6 +56,7 @@ jobs:
       candidate_sha: ${{ steps.gate.outputs.candidate_sha }}
       reason: ${{ steps.gate.outputs.reason }}
       ci_run_url: ${{ steps.gate.outputs.ci_run_url }}
+      migration_ci_run_url: ${{ steps.gate.outputs.migration_ci_run_url }}
       deploy_mode: ${{ steps.gate.outputs.deploy_mode }}
     steps:
       - name: Checkout main gate helpers
@@ -75,6 +81,7 @@ jobs:
           SERVE_RECOVERED_V4: ${{ inputs.serve_recovered_v4 }}
           MIGRATION_FREE_SERVING: ${{ inputs.migration_free_serving }}
           SERVE_SCHEMA_READY: ${{ inputs.serve_schema_ready_release }}
+          FRESH_EMPTY_INSTALL: ${{ inputs.fresh_empty_install }}
         run: |
           set -Eeuo pipefail
           [[ "$REPOSITORY" == "krustallik/body-model" && "$REF" == "refs/heads/main" ]] || {
@@ -85,6 +92,7 @@ jobs:
           MAIN_TIP="$(gh api repos/krustallik/body-model/commits/main --jq .sha)"
           [[ "$MAIN_TIP" == "$(git rev-parse refs/remotes/origin/main)" ]] || { echo "::error::GitHub and fetched canonical main tips disagree."; exit 1; }
           CI_RUN_URL=""
+          MIGRATION_CI_RUN_URL=""
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
             [[ "$DISPATCH_ACTOR_ID" == "126446430" ]] || { echo "::error::Only the pinned BodyCast owner may use manual deploy."; exit 1; }
             node --input-type=module - "$RUNNER_TEMP/current-deploy-run.json" <<'NODE'
@@ -105,22 +113,24 @@ jobs:
               echo "::error::Manual deploy candidate, workflow checkout, and canonical main must be the same exact SHA."; exit 1;
             }
             gh api --paginate --jq '.workflow_runs[] | @json' \
-              "repos/krustallik/body-model/actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100" > "$RUNNER_TEMP/ci-runs.jsonl"
-            CI_RUN_URL="$(CANDIDATE="$CANDIDATE" node --input-type=module - "$RUNNER_TEMP/ci-runs.jsonl" <<'NODE'
+              "repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100" > "$RUNNER_TEMP/ci-runs.jsonl"
+            read -r CI_RUN_URL MIGRATION_CI_RUN_URL < <(CANDIDATE="$CANDIDATE" node --input-type=module - "$RUNNER_TEMP/ci-runs.jsonl" <<'NODE'
           import { readFileSync } from "node:fs";
           const candidate = process.env.CANDIDATE;
           const runs = readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse)
-            .filter((run) => run.head_sha === candidate && run.head_branch === "main" && run.event === "push"
-              && run.path?.split("@")[0] === ".github/workflows/ci.yml");
-          runs.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.run_attempt - a.run_attempt);
-          const latest = runs[0];
-          if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
-            throw new Error("Latest BodyCast CI/CD run for the exact current main SHA is not successful.");
+            .filter((run) => run.head_sha === candidate && run.head_branch === "main" && run.event === "push");
+          function latestSuccessful(path) {
+            const matching = runs.filter((run) => run.path?.split("@")[0] === path);
+            matching.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.run_attempt - a.run_attempt);
+            const latest = matching[0];
+            if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+              throw new Error(`Latest ${path} run for the exact current main SHA is not successful.`);
+            }
+            return latest.html_url;
           }
-          process.stdout.write(latest.html_url);
+          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml")} ${latestSuccessful(".github/workflows/production-migration-safety-ci.yml")}`);
           NODE
-            )"
-            [[ -n "$CI_RUN_URL" ]] || { echo "::error::Exact current main SHA has no successful BodyCast CI/CD push run."; exit 1; }
+            )
           else
             echo "::error::Unsupported production deploy trigger."; exit 1
           fi
@@ -129,7 +139,7 @@ jobs:
             REPO="$REPOSITORY" EVENT_NAME="$EVENT_NAME" MAIN_TIP="$MAIN_TIP" CANDIDATE="$CANDIDATE" \
               CONFIRMATION="$CONFIRMATION" NON_SERVING="$NON_SERVING" \
               SERVE_RECOVERED_V4="$SERVE_RECOVERED_V4" MIGRATION_FREE_SERVING="$MIGRATION_FREE_SERVING" \
-              SERVE_SCHEMA_READY="$SERVE_SCHEMA_READY" \
+              SERVE_SCHEMA_READY="$SERVE_SCHEMA_READY" FRESH_EMPTY_INSTALL="$FRESH_EMPTY_INSTALL" \
               node --experimental-strip-types --input-type=module <<'NODE'
           import { appendFileSync } from "node:fs";
           import { evaluateProductionDeployGate } from "./scripts/ci/production-deploy-gate.ts";
@@ -138,7 +148,8 @@ jobs:
             dispatchConfirm: process.env.CONFIRMATION, nonServingDeploy: process.env.NON_SERVING === "true",
             recoveredV4Serve: process.env.SERVE_RECOVERED_V4 === "true",
             migrationFreeServing: process.env.MIGRATION_FREE_SERVING === "true",
-            schemaReadyServing: process.env.SERVE_SCHEMA_READY === "true" });
+            schemaReadyServing: process.env.SERVE_SCHEMA_READY === "true",
+            freshEmptyInstall: process.env.FRESH_EMPTY_INSTALL === "true" });
           if (result.decision !== "deploy" || !result.mode) throw new Error(result.reason);
           appendFileSync(process.env.GITHUB_OUTPUT, `decision=deploy\ncandidate_sha=${result.candidateSha}\nreason=${result.reason}\ndeploy_mode=${result.mode}\n`);
           console.log(JSON.stringify(result, null, 2));
@@ -151,15 +162,19 @@ jobs:
           fi
           MODE="$(grep '^deploy_mode=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
           echo "ci_run_url=$CI_RUN_URL" >> "$GITHUB_OUTPUT"
+          echo "migration_ci_run_url=$MIGRATION_CI_RUN_URL" >> "$GITHUB_OUTPUT"
           echo "## Production app deploy authorization" >> "$GITHUB_STEP_SUMMARY"
           echo "- exact SHA: `$CANDIDATE`" >> "$GITHUB_STEP_SUMMARY"
           echo "- current-main CI: $CI_RUN_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "- migration safety CI: $MIGRATION_CI_RUN_URL" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$MODE" == "recovered-v4-serving" ]]; then
             echo "- mode: separately confirmed exact-SHA serving after a completed no-app V4 recovery; candidate starts behind verified maintenance and traffic commits only under the PostgreSQL currentness fence" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "migration-free-serving" ]]; then
             echo "- mode: owner-confirmed migration-free exact-SHA blue-green app replacement; DB identity, schema preflight, and candidate health/readiness gate route publication while the prior app remains serving; loaded-route and public readiness/auth probes run immediately after publication and restore the prior route on failure" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "schema-ready-serving" ]]; then
             echo "- mode: owner-confirmed route cutover for the already staged exact-SHA schema-ready app; app-ready marker, database identity, and application readiness are checked without a Profile 1 currentness wait/fence" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$MODE" == "fresh-empty-install" ]]; then
+            echo "- mode: owner-confirmed fresh empty PostgreSQL installation after read-only Caddy/host/schema preflight; no synthetic Profile 1 is created" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "- mode: owner-authorized non-serving schema-cutover deploy; traffic remains in maintenance" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -229,7 +244,7 @@ jobs:
           [[ "$SSH_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || { echo "::error::Invalid pinned production SSH fingerprint."; exit 1; }
           [[ "$DEPLOY_PATH" == /* && "$DEPLOY_PATH" != *$'\n'* ]] || { echo "::error::DEPLOY_PATH must be an absolute single-line path."; exit 1; }
           [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* && "$CADDY_ROUTES_PATH" != *$'\n'* ]] || { echo "::error::Production traffic topology inputs are invalid."; exit 1; }
-          if [[ "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
+          if [[ "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
             [[ "$SSH_HOST" == "169.58.239.149" ]] || { echo "::error::Serving release is restricted to the verified BodyCast VPS address."; exit 1; }
             [[ "$APP_HOST" == "bodycast.ihorhub.eu" ]] || { echo "::error::Serving release is restricted to bodycast.ihorhub.eu."; exit 1; }
             getent ahostsv4 "$APP_HOST" | awk '$1 == "169.58.239.149" { found = 1 } END { exit !found }' || {
@@ -254,6 +269,7 @@ jobs:
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           APP_HOST: ${{ secrets.APP_HOST }}
           CADDY_ROUTES_PATH: ${{ secrets.CADDY_ROUTES_PATH }}
+          FRESH_INSTALL_BREVO_API_KEY: ${{ inputs.fresh_empty_install && secrets.BREVO_API_KEY || '' }}
           DEPLOY_SHA: ${{ needs.authorize.outputs.candidate_sha }}
           DEPLOY_MODE: ${{ needs.authorize.outputs.deploy_mode }}
           RELEASE_WORKFLOW_RUN_ID: ${{ github.run_id }}
@@ -265,7 +281,7 @@ jobs:
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
-          [[ "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]] || { echo "::error::Invalid authorized deploy mode."; exit 1; }
+          [[ "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]] || { echo "::error::Invalid authorized deploy mode."; exit 1; }
           REMOTE_SCRIPT="$(cat <<'REMOTE'
           set -Eeuo pipefail
           DEPLOY_SHA="$1"
@@ -291,7 +307,7 @@ jobs:
             trap 'rm -f -- "$OIDC_TOKEN_FILE" "/run/bodycast-migration-free-receipt.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"; rm -rf -- "/run/bodycast-migration-free-verify.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"' EXIT
           fi
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_PATH" == /* && "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* \
-            && ( "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ) ]] || exit 2
+            && ( "$DEPLOY_MODE" == "non-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ) ]] || exit 2
           cd -- "$DEPLOY_PATH"
           [[ "$(git rev-parse --show-toplevel)" == "$DEPLOY_PATH" ]] || { echo "Unexpected production checkout." >&2; exit 1; }
           [[ -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || { echo "Production checkout is dirty; refusing to overwrite files." >&2; exit 1; }
@@ -312,7 +328,7 @@ jobs:
               echo "The configured read-only GitHub deploy key cannot read the canonical BodyCast repository." >&2; exit 1;
             }
           fi
-          if [[ "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
+          if [[ "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
             source scripts/production-release-lock.sh
             bodycast_acquire_production_release_lock
           fi
@@ -359,6 +375,28 @@ jobs:
               BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" \
                 exec bash scripts/production-traffic-cutover.sh serve
               ;;
+            fresh-empty-install)
+              [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2
+              [[ "$APP_HOST" == "bodycast.ihorhub.eu" ]] || { echo "Fresh installation requires the exact BodyCast hostname." >&2; exit 1; }
+              getent ahostsv4 "$APP_HOST" | awk '$1 == "169.58.239.149" { found = 1 } END { exit !found }' || {
+                echo "Fresh installation requires the verified BodyCast VPS address." >&2; exit 1;
+              }
+              IFS= read -r -t 15 FRESH_INSTALL_BREVO_API_KEY || { echo "Fresh-install email credential was not received." >&2; exit 1; }
+              [[ -n "$FRESH_INSTALL_BREVO_API_KEY" && "$FRESH_INSTALL_BREVO_API_KEY" != *$'\r'* ]] || { echo "Fresh-install email credential is malformed." >&2; exit 1; }
+              umask 077
+              FRESH_BREVO_KEY_FILE="$(mktemp /run/bodycast-empty-install-brevo.XXXXXX)"
+              chmod 600 "$FRESH_BREVO_KEY_FILE"
+              printf '%s' "$FRESH_INSTALL_BREVO_API_KEY" > "$FRESH_BREVO_KEY_FILE"
+              unset FRESH_INSTALL_BREVO_API_KEY
+              trap 'rm -f -- "$FRESH_BREVO_KEY_FILE"' EXIT
+              BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 \
+                BODYCAST_EMPTY_INSTALL_CONFIRMATION=initialize-empty-bodycast-db \
+                BODYCAST_EMPTY_INSTALL_TARGET_IP=169.58.239.149 \
+                BODYCAST_FRESH_INSTALL_BREVO_API_KEY_FILE="$FRESH_BREVO_KEY_FILE" \
+                APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
+                bash scripts/production-empty-install-host.sh "$DEPLOY_SHA" "$RELEASE_WORKFLOW_RUN_ID" "$RELEASE_WORKFLOW_RUN_ATTEMPT"
+              exit 0
+              ;;
             *) echo "Invalid deploy mode." >&2; exit 1 ;;
           esac
           APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" DEPLOY_SHA="$DEPLOY_SHA" BODYCAST_NON_SERVING_DEPLOY="$NON_SERVING" \
@@ -389,11 +427,18 @@ jobs:
             printf '%s\n' "$OIDC_TOKEN" | timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
             unset OIDC_TOKEN
+          elif [[ "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
+            [[ -n "$FRESH_INSTALL_BREVO_API_KEY" && "$FRESH_INSTALL_BREVO_API_KEY" != *$'\n'* && "$FRESH_INSTALL_BREVO_API_KEY" != *$'\r'* ]] || {
+              echo "::error::Fresh empty install requires the protected email-provider credential."; exit 1;
+            }
+            printf '%s\n' "$FRESH_INSTALL_BREVO_API_KEY" | timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
+            unset FRESH_INSTALL_BREVO_API_KEY
           else
             timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
           fi
-          if [[ "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
+          if [[ "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
             curl --fail --silent --show-error --max-time 20 "https://$APP_HOST/api/health" | grep -Fq '"status":"ok"'
             curl --fail --silent --show-error --output /dev/null --max-time 20 "https://$APP_HOST/settings/profile"
           fi

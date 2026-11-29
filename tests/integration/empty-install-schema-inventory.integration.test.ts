@@ -3,7 +3,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readEmptyInstallSchemaInventory } from "../../scripts/production-empty-install-bootstrap.mjs";
 import {
   EMPTY_INSTALL_TEST_DATABASE_NAME,
-  POSTCOMMIT_TEST_DATABASE_PORT,
   POSTCOMMIT_TEST_DATABASE_ROLE,
   requireIsolatedStage01Database,
 } from "@/modules/training/testing/require-isolated-database";
@@ -11,8 +10,7 @@ import {
 const databaseUrl = process.env.DATABASE_URL;
 const target = requireIsolatedStage01Database(databaseUrl, process.env.BODYCAST_STAGE01_MODE, "test");
 if (target.databaseName !== EMPTY_INSTALL_TEST_DATABASE_NAME
-  || target.role !== POSTCOMMIT_TEST_DATABASE_ROLE
-  || target.port !== POSTCOMMIT_TEST_DATABASE_PORT && target.port !== 55583) {
+  || target.role !== POSTCOMMIT_TEST_DATABASE_ROLE) {
   throw new Error("Schema inventory integration requires the isolated empty-install PostgreSQL database");
 }
 

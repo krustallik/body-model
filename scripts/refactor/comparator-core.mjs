@@ -177,13 +177,19 @@ export function assertApprovedMigrationInventory(baseMigrations, candidateMigrat
 /** Validate the exact owner-approved V7 invalidation behavior delta. */
 export function assertApprovedV7DeltaEvidence(before, candidate) {
   const expectedSources = [
-    ...["DailyHealthData", "HealthSyncSnapshot", "Workout"].flatMap((kind) => [
-      { caseId: `${kind}.insert`, kind, operation: "insert", oldProfileId: null, newProfileId: 2, oldDate: null, newDate: "2098-02-03" },
-      { caseId: `${kind}.update`, kind, operation: "update", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-04", newDate: "2098-02-04" },
-      { caseId: `${kind}.delete`, kind, operation: "delete", oldProfileId: 2, newProfileId: null, oldDate: "2098-02-05", newDate: null },
-      { caseId: `${kind}.date-change`, kind, operation: "date-change", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-10", newDate: "2098-02-08" },
-      { caseId: `${kind}.profile-reassignment`, kind, operation: "profile-reassignment", oldProfileId: 2, newProfileId: 3, oldDate: "2098-02-10", newDate: "2098-02-10" },
-    ]),
+    ...["DailyHealthData", "HealthSyncSnapshot", "Workout"].flatMap((kind) => {
+      const dates = kind === "DailyHealthData"
+        ? { insert: [null, "2098-02-03"], update: ["2098-02-04", "2098-02-04"], delete: ["2098-02-05", null], "date-change": ["2098-02-10", "2098-02-08"], "profile-reassignment": ["2098-02-11", "2098-02-11"] }
+        : kind === "Workout"
+          ? { insert: [null, "2098-02-06"], update: ["2098-02-07", "2098-02-07"], delete: ["2098-02-09", null], "date-change": ["2098-02-12", "2098-02-13"], "profile-reassignment": ["2098-02-14", "2098-02-14"] }
+          : { insert: [null, "2098-02-03"], update: ["2098-02-04", "2098-02-04"], delete: ["2098-02-05", null], "date-change": ["2098-02-10", "2098-02-08"], "profile-reassignment": ["2098-02-10", "2098-02-10"] };
+      return Object.entries(dates).map(([operation, [oldDate, newDate]]) => ({
+        caseId: `${kind}.${operation}`, kind, operation,
+        oldProfileId: operation === "insert" ? null : 2,
+        newProfileId: operation === "delete" ? null : operation === "profile-reassignment" ? 3 : 2,
+        oldDate, newDate,
+      }));
+    }),
   ];
   for (const [label, evidence] of [["before", before], ["candidate", candidate]]) {
     if (!Array.isArray(evidence) || evidence.length !== expectedSources.length) {

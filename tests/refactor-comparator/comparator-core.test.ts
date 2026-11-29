@@ -231,13 +231,19 @@ describe("refactor comparator core", () => {
   });
 
   it("accepts the exact V7 source mutation matrix and preserves raw rows between comparator sides", () => {
-    const expected = ["DailyHealthData", "HealthSyncSnapshot", "Workout"].flatMap((kind) => [
-      { caseId: `${kind}.insert`, kind, operation: "insert", oldProfileId: null, newProfileId: 2, oldDate: null, newDate: "2098-02-03" },
-      { caseId: `${kind}.update`, kind, operation: "update", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-04", newDate: "2098-02-04" },
-      { caseId: `${kind}.delete`, kind, operation: "delete", oldProfileId: 2, newProfileId: null, oldDate: "2098-02-05", newDate: null },
-      { caseId: `${kind}.date-change`, kind, operation: "date-change", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-10", newDate: "2098-02-08" },
-      { caseId: `${kind}.profile-reassignment`, kind, operation: "profile-reassignment", oldProfileId: 2, newProfileId: 3, oldDate: "2098-02-10", newDate: "2098-02-10" },
-    ] as const);
+    const expected = ["DailyHealthData", "HealthSyncSnapshot", "Workout"].flatMap((kind) => {
+      const dates = kind === "DailyHealthData"
+        ? { insert: [null, "2098-02-03"], update: ["2098-02-04", "2098-02-04"], delete: ["2098-02-05", null], "date-change": ["2098-02-10", "2098-02-08"], "profile-reassignment": ["2098-02-11", "2098-02-11"] }
+        : kind === "Workout"
+          ? { insert: [null, "2098-02-06"], update: ["2098-02-07", "2098-02-07"], delete: ["2098-02-09", null], "date-change": ["2098-02-12", "2098-02-13"], "profile-reassignment": ["2098-02-14", "2098-02-14"] }
+          : { insert: [null, "2098-02-03"], update: ["2098-02-04", "2098-02-04"], delete: ["2098-02-05", null], "date-change": ["2098-02-10", "2098-02-08"], "profile-reassignment": ["2098-02-10", "2098-02-10"] };
+      return Object.entries(dates).map(([operation, [oldDate, newDate]]) => ({
+        caseId: `${kind}.${operation}`, kind, operation,
+        oldProfileId: operation === "insert" ? null : 2,
+        newProfileId: operation === "delete" ? null : operation === "profile-reassignment" ? 3 : 2,
+        oldDate, newDate,
+      }));
+    });
     const initialState = (profileId: number) => ({
       profileId,
       staleFromDate: "2100-01-01",
@@ -252,11 +258,17 @@ describe("refactor comparator core", () => {
     });
     const sourceRows = (entry: typeof expected[number]) => {
       const id = 900000 + expected.indexOf(entry) + 1;
+      const workoutParents = {
+        insert: { before: null, after: 900101 },
+        update: { before: 900102, after: 900102 },
+        delete: { before: 900103, after: null },
+        "date-change": { before: 900104, after: 900105 },
+        "profile-reassignment": { before: 900106, after: 900107 },
+      } as const;
       const row = (profileId: number, date: string, phase: "before" | "after") => entry.kind === "Workout"
         ? {
           id, profileId,
-          dailyHealthDataId: entry.operation === "date-change" && phase === "after" ? 900105
-            : entry.operation === "profile-reassignment" && phase === "after" ? 900107 : 900101,
+          dailyHealthDataId: workoutParents[entry.operation as keyof typeof workoutParents][phase],
           sourceIdentity: `refactor:v7-approved-delta:${id}`,
           type: entry.operation === "update" && phase === "after" ? "Run" : "Walk",
           rawPayload: { fixture: "v7-approved-delta", kind: entry.kind },

@@ -592,6 +592,19 @@
         { "path": "tests/refactor-comparator/runner-preflight.test.ts", "sha256": "f1e83e68240992e2871a05f3d8d042f37b83f5d14fccaac5712182d9dea02a77" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "0a5ef9866dbfd50f9a607cf48bba0b783798b9fc3b3abe14576d9e65f54ead46" }
       ]
+    },
+    {
+      "id": "COMPARATOR-V7-PROBE-UNIQUE-PARENT-DATES-01",
+      "unitPaths": [],
+      "integrationSuiteIds": ["postgres-training-refresh-liveness", "postgres-auth-multiuser"],
+      "observationIds": [],
+      "databaseStateSuiteIds": ["postgres-training-refresh-liveness", "postgres-auth-multiuser"],
+      "inputFiles": [
+        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5fe7daaf2689c8f5b0a9755d1bd824e745d6cf902ecb80d4048b1e8ce6627670" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "e0e734336fe99e0e9068cc2f9a171f7ae98a634e5bf151d7287a82098cdc0723" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "5d49e41d4c34ea74780da5f80287adcb8197edb1c416c8874a8cfba289752e3c" },
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "3e148769dda605b2e5030b93b7fdc4a1c0b5db6c22bcfa1448212c2ef7f81e56" }
+      ]
     }
   ]
 }

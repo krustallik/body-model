@@ -22,7 +22,7 @@ const sequenceProbe = "bodycast_empty_install_inventory_sequence";
 const typeProbe = "bodycast_empty_install_inventory_type";
 const routineProbe = "bodycast_empty_install_inventory_routine";
 let connected = false;
-const created = { schema: false, sequence: false, type: false, routine: false, extension: false };
+const created = { schema: false, relation: false, sequence: false, type: false, routine: false, extension: false };
 
 async function assertProbeNamesAvailable() {
   const [objects] = await prisma.$queryRaw<Array<Record<string, boolean>>>`
@@ -65,8 +65,12 @@ async function removeCreatedProbeObjects() {
     await prisma.$executeRawUnsafe(`DROP SEQUENCE public.${sequenceProbe}`);
     created.sequence = false;
   }
+  if (created.relation) {
+    await prisma.$executeRawUnsafe(`DROP TABLE pgdata.${relationProbe}`);
+    created.relation = false;
+  }
   if (created.schema) {
-    await prisma.$executeRawUnsafe(`DROP SCHEMA pgdata CASCADE`);
+    await prisma.$executeRawUnsafe(`DROP SCHEMA pgdata`);
     created.schema = false;
   }
 }
@@ -93,6 +97,7 @@ describe("fresh empty-install catalog inventory query", () => {
       await prisma.$executeRawUnsafe(`CREATE SCHEMA pgdata`);
       created.schema = true;
       await prisma.$executeRawUnsafe(`CREATE TABLE pgdata.${relationProbe} (id integer)`);
+      created.relation = true;
       await prisma.$executeRawUnsafe(`CREATE SEQUENCE public.${sequenceProbe}`);
       created.sequence = true;
       await prisma.$executeRawUnsafe(`CREATE TYPE public.${typeProbe} AS (id integer)`);

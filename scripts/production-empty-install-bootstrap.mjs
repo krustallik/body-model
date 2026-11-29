@@ -72,6 +72,36 @@ export function assertEmptyInstallSchemaInventory(inventory) {
   }
 }
 
+export const EMPTY_INSTALL_SCHEMA_INVENTORY_SQL = `
+  SELECT
+    EXISTS (
+      SELECT 1 FROM pg_namespace
+      WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
+        AND left(nspname, 3) <> 'pg_'
+    ) AS "hasAdditionalSchemas",
+    EXISTS (
+      SELECT 1 FROM pg_class
+      WHERE relnamespace = 'public'::regnamespace
+    ) AS "hasRelations",
+    EXISTS (
+      SELECT 1 FROM pg_proc
+      WHERE pronamespace = 'public'::regnamespace
+    ) AS "hasRoutines",
+    EXISTS (
+      SELECT 1 FROM pg_type
+      WHERE typnamespace = 'public'::regnamespace
+    ) AS "hasTypes",
+    EXISTS (
+      SELECT 1 FROM pg_extension
+      WHERE extnamespace = 'public'::regnamespace
+    ) AS "hasExtensions"
+`;
+
+export async function readEmptyInstallSchemaInventory(prisma) {
+  const [inventory] = await prisma.$queryRawUnsafe(EMPTY_INSTALL_SCHEMA_INVENTORY_SQL);
+  return inventory;
+}
+
 function run(command, args, { input, label }) {
   const result = spawnSync(command, args, {
     cwd: process.cwd(),
@@ -156,30 +186,7 @@ async function bootstrap(mode) {
     if (identity?.database !== database || identity?.user !== user) fail("connected PostgreSQL identity differs from DATABASE_URL");
     if (identity.has_ledger) fail("a migration ledger already exists; refusing to resume an uncertain bootstrap");
 
-    const [schemaObjectsBeforeBaseline] = await prisma.$queryRaw`
-      SELECT
-        EXISTS (
-          SELECT 1 FROM pg_namespace
-          WHERE nspname NOT IN ('pg_catalog', 'information_schema', 'public')
-            AND nspname NOT LIKE 'pg_%'
-        ) AS "hasAdditionalSchemas",
-        EXISTS (
-          SELECT 1 FROM pg_class
-          WHERE relnamespace = 'public'::regnamespace
-        ) AS "hasRelations",
-        EXISTS (
-          SELECT 1 FROM pg_proc
-          WHERE pronamespace = 'public'::regnamespace
-        ) AS "hasRoutines",
-        EXISTS (
-          SELECT 1 FROM pg_type
-          WHERE typnamespace = 'public'::regnamespace
-        ) AS "hasTypes",
-        EXISTS (
-          SELECT 1 FROM pg_extension
-          WHERE extnamespace = 'public'::regnamespace
-        ) AS "hasExtensions"
-    `;
+    const schemaObjectsBeforeBaseline = await readEmptyInstallSchemaInventory(prisma);
     assertEmptyInstallSchemaInventory(schemaObjectsBeforeBaseline);
     await prisma.$disconnect();
     await applyBaselineWithPsql(database, user, sql);

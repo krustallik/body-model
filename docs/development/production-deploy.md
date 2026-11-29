@@ -214,8 +214,10 @@ If handoff verification fails after route publication, stop and verify the candi
 when it was started, restore and verify the previous owner from its exact image/SHA, then restore and
 verify the saved prior route. If the previous app could not be demoted, no candidate sidecar was
 started: restore and verify that app owner before restoring its route. If stopping or restoring an
-owner is uncertain, the script retains both slots and route evidence and blocks automatic
-reconciliation; do not start workers manually, remove slots, rewrite markers, or retry blindly. A
+owner is uncertain, the script retains route evidence and any slots that still exist, then blocks
+automatic reconciliation. Verify each slot's container identity, immutable image/SHA, health, and
+worker role before assuming that either slot remains a usable rollback target; do not start workers
+manually, remove slots, rewrite markers, or retry blindly. A
 pre-route candidate failure leaves the serving app and its ownership in place. Durable job state
 remains in PostgreSQL, though an in-flight job may be delayed until its lease expires. This is
 candidate source documentation only: isolated rehearsal and independent Stage 1E acceptance are still

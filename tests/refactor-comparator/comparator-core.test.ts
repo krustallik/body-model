@@ -5,7 +5,10 @@ import {
   aggregateSuiteCases,
   assertAdditiveManifestExtension,
   assertApprovedMigrationInventory,
+  assertApprovedV7BackfillEvidence,
   assertApprovedV7DeltaEvidence,
+  APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION,
+  APPROVED_V7_MIGRATIONS,
   APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
   canonicalizeJson,
   deriveDatabaseClockTransitions,
@@ -52,44 +55,121 @@ function cloneManifestForMutation(): MutableComparatorManifest {
 }
 
 describe("refactor comparator core", () => {
-  it("allows only the exact appended V7 source-invalidation migration", () => {
+  it("allows only the exact appended V7 source-invalidation migration pair", () => {
     const base = [
       { name: "20261127120000_prior", checksum: "a".repeat(64) },
     ];
-    const approved = {
-      name: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.name,
-      checksum: "b".repeat(64),
-    };
+    const approved = APPROVED_V7_MIGRATIONS.map((migration, index) => ({
+      name: migration.name,
+      checksum: String.fromCharCode(98 + index).repeat(64),
+    }));
+    const blobs = Object.fromEntries(APPROVED_V7_MIGRATIONS.map(({ path, blob }) => [path, blob]));
     expect(assertApprovedMigrationInventory(base, base, undefined)).toBeNull();
     expect(assertApprovedMigrationInventory(
       base,
-      [...base, approved],
-      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
-    )).toMatchObject({
-      ...APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
-      checksum: approved.checksum,
-    });
+      [...base, ...approved],
+      blobs,
+    )).toEqual(APPROVED_V7_MIGRATIONS.map((migration, index) => ({
+      ...migration,
+      checksum: approved[index]!.checksum,
+    })));
 
     expect(() => assertApprovedMigrationInventory(
       base,
-      [{ ...base[0]!, checksum: "c".repeat(64) }, approved],
-      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
+      [{ ...base[0]!, checksum: "c".repeat(64) }, ...approved],
+      blobs,
     )).toThrow(/changed or reordered a frozen migration/);
     expect(() => assertApprovedMigrationInventory(
       base,
-      [...base, { name: "20261128120001_unapproved", checksum: "d".repeat(64) }],
-      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
-    )).toThrow(/unapproved or backdated/);
+      [...base, { name: "20261128120001_unapproved", checksum: "d".repeat(64) }, approved[1]!],
+      blobs,
+    )).toThrow(/unapproved, reordered, or backdated/);
     expect(() => assertApprovedMigrationInventory(
       base,
-      [...base, approved, { name: "20261129120000_second", checksum: "e".repeat(64) }],
-      APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob,
-    )).toThrow(/exactly one/);
+      [...base, approved[0]!],
+      blobs,
+    )).toThrow(/exactly the two approved migrations/);
     expect(() => assertApprovedMigrationInventory(
       base,
-      [...base, approved],
-      "0".repeat(40),
-    )).toThrow(/exact owner-approved/);
+      [...base, ...approved],
+      { ...blobs, "prisma/migrations/unexpected/migration.sql": "x".repeat(40) },
+    )).toThrow(/exactly the two approved V7 migration blobs/);
+    expect(() => assertApprovedMigrationInventory(
+      base,
+      [...base, ...approved],
+      { ...blobs, [APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION.path]: "0".repeat(40) },
+    )).toThrow(/exact owner-approved V7 migration set/);
+  });
+
+  it("accepts only the exact V7 persisted-result invalidation backfill", () => {
+    const results = [
+      { id: 990000, profileId: 1, date: "2097-02-01", result: { output: 0 }, resultFingerprint: "9".repeat(64) },
+      { id: 990001, profileId: 2, date: "2098-02-03", result: { output: 1 }, resultFingerprint: "a".repeat(64) },
+      { id: 990002, profileId: 2, date: "2098-02-10", result: { output: 2 }, resultFingerprint: "b".repeat(64) },
+      { id: 990003, profileId: 3, date: "2098-03-04", result: { output: 3 }, resultFingerprint: "c".repeat(64) },
+    ];
+    const lifecycle = [{
+      profileId: 2,
+      staleFromDate: "2100-01-01",
+      invalidationGeneration: 4,
+      currentThroughDate: "2098-02-28",
+      productionPublishedGeneration: 4,
+      unifiedPublishedGeneration: 4,
+    }];
+    const rawSources = {
+      dailyHealthData: [{ id: 990004, profileId: 2, date: "2098-02-05", rawPayload: { fixture: "v7-backfill", raw: "preserve" } }],
+      healthSyncSnapshots: [],
+      workouts: [],
+    };
+    const identity = { results, lifecycle, rawSources, rawSourcesFingerprint: sha256(stableJson(rawSources)) };
+    const baseline = { before: identity, after: identity };
+    const candidate = {
+      before: structuredClone(identity),
+      after: {
+        results: structuredClone(results),
+        lifecycle: [
+          { profileId: 1, staleFromDate: "2097-02-01", invalidationGeneration: 1, currentThroughDate: null },
+          { ...lifecycle[0]!, staleFromDate: "2098-02-03", invalidationGeneration: 5, currentThroughDate: "2098-02-02" },
+          { profileId: 3, staleFromDate: "2098-03-04", invalidationGeneration: 1, currentThroughDate: null },
+        ],
+        rawSources: structuredClone(rawSources),
+        rawSourcesFingerprint: sha256(stableJson(rawSources)),
+      },
+    };
+    expect(assertApprovedV7BackfillEvidence(baseline, candidate)).toMatchObject({
+      status: "PASS",
+      migration: APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION,
+      affectedProfiles: [
+        { profileId: 1, staleFromDate: "2097-02-01", generation: 1 },
+        { profileId: 2, staleFromDate: "2098-02-03", generation: 5 },
+        { profileId: 3, staleFromDate: "2098-03-04", generation: 1 },
+      ],
+      unaffectedProfilesWithoutResults: [4],
+      resultRowsUnchanged: true,
+      rawSourcesUnchanged: true,
+    });
+
+    const alteredOutput = structuredClone(candidate);
+    alteredOutput.after.results[0]!.resultFingerprint = "0".repeat(64);
+    expect(() => assertApprovedV7BackfillEvidence(baseline, alteredOutput)).toThrow(/changed persisted V7 outputs/);
+
+    const alteredRaw = structuredClone(candidate);
+    alteredRaw.after.rawSources.dailyHealthData.push({ id: 1 });
+    alteredRaw.after.rawSourcesFingerprint = sha256(stableJson(alteredRaw.after.rawSources));
+    expect(() => assertApprovedV7BackfillEvidence(baseline, alteredRaw)).toThrow(/raw source data/);
+
+    const missingProfile = structuredClone(candidate);
+    missingProfile.after.lifecycle = missingProfile.after.lifecycle.filter(({ profileId }) => profileId !== 3);
+    expect(() => assertApprovedV7BackfillEvidence(baseline, missingProfile)).toThrow(/did not invalidate only profiles/);
+
+    const wrongDate = structuredClone(candidate);
+    wrongDate.after.lifecycle[1]!.staleFromDate = "2098-03-03";
+    expect(() => assertApprovedV7BackfillEvidence(baseline, wrongDate)).toThrow(/did not invalidate only profiles/);
+
+    const changedBaseline = structuredClone(candidate);
+    changedBaseline.before.results[0]!.date = "2098-02-02";
+    changedBaseline.after.results[0]!.date = "2098-02-02";
+    expect(() => assertApprovedV7BackfillEvidence(baseline, changedBaseline)).toThrow(/different frozen fixture state/);
   });
 
   it("accepts only the exact profile-routing V7 delta and keeps source rows byte-equivalent", () => {

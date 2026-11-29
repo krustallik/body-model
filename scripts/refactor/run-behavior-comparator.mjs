@@ -10,8 +10,10 @@ import {
   aggregateSuiteCases,
   assertAdditiveManifestExtension,
   assertApprovedMigrationInventory,
+  assertApprovedV7BackfillEvidence,
   assertApprovedV7DeltaEvidence,
-  APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
+  APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION,
+  APPROVED_V7_MIGRATIONS,
   compareDatabaseClockOperationWindows,
   diffJson,
   hasAddedComparatorHarnessCases,
@@ -457,6 +459,119 @@ ROLLBACK;
   }));
 }
 
+async function runApprovedV7BackfillProbe({ root, target, container, applyMigration }) {
+  const migrationSql = await readFile(
+    path.join(root, APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION.path),
+    "utf8",
+  );
+  const snapshot = (phase) => `SELECT jsonb_build_object(
+    'phase', '${phase}',
+    'results', (SELECT COALESCE(jsonb_agg(to_jsonb(result) ORDER BY result."id"), '[]'::jsonb)
+      FROM public."PhysiologyV7DailyResult" AS result WHERE result."profileId" IN (1, 2, 3)),
+    'lifecycle', (SELECT COALESCE(jsonb_agg(to_jsonb(lifecycle) - 'updatedAt' ORDER BY lifecycle."profileId"), '[]'::jsonb)
+      FROM public."PhysiologyV7Lifecycle" AS lifecycle WHERE lifecycle."profileId" IN (1, 2, 3, 4)),
+    'rawSources', jsonb_build_object(
+      'dailyHealthData', (SELECT COALESCE(jsonb_agg(to_jsonb(source) ORDER BY source."id"), '[]'::jsonb)
+        FROM public."DailyHealthData" AS source WHERE source."profileId" IN (1, 2, 3, 4)),
+      'healthSyncSnapshots', (SELECT COALESCE(jsonb_agg(to_jsonb(source) ORDER BY source."id"), '[]'::jsonb)
+        FROM public."HealthSyncSnapshot" AS source WHERE source."profileId" IN (1, 2, 3, 4)),
+      'workouts', (SELECT COALESCE(jsonb_agg(to_jsonb(source) ORDER BY source."id"), '[]'::jsonb)
+        FROM public."Workout" AS source WHERE source."profileId" IN (1, 2, 3, 4))
+    )
+  )::text;`;
+  const fixedTimestamp = "2026-01-01 00:00:00+00";
+  const resultVersions = [
+    "bodycast-physiology-v7-state-v3",
+    "bodycast-physiology-daily-runtime-v7-1",
+    "bodycast-physiology-range-rebuild-v7-1",
+    "bodycast-physiology-v7-rebuild-service-1",
+    "bodycast-v7-source-normalization-1",
+  ];
+  const resultValues = [
+    [990000, 1, "2097-02-01", "7".repeat(64), "8".repeat(64), "9".repeat(64), { fixture: "v7-backfill", output: 0 }],
+    [990001, 2, "2098-02-03", "a".repeat(64), "b".repeat(64), "c".repeat(64), { fixture: "v7-backfill", output: 1 }],
+    [990002, 2, "2098-02-10", "d".repeat(64), "e".repeat(64), "f".repeat(64), { fixture: "v7-backfill", output: 2 }],
+    [990003, 3, "2098-03-04", "1".repeat(64), "2".repeat(64), "3".repeat(64), { fixture: "v7-backfill", output: 3 }],
+  ].map(([id, profileId, date, source, prior, fingerprint, result]) => `(
+    ${id}, ${profileId}, '${date}', '${source}', '${prior}', '${fingerprint}',
+    '${resultVersions[0]}', '${resultVersions[1]}', '${resultVersions[2]}', '${resultVersions[3]}', '${resultVersions[4]}',
+    '${JSON.stringify(result)}'::jsonb, TIMESTAMPTZ '${fixedTimestamp}', TIMESTAMPTZ '${fixedTimestamp}', TIMESTAMPTZ '${fixedTimestamp}'
+  )`).join(",\n");
+  const lifecycleValues = [
+    "bodycast-physiology-v7-state-v3",
+    "bodycast-v7-source-normalization-1",
+    "bodycast-physiology-daily-runtime-v7-1",
+    "bodycast-physiology-range-rebuild-v7-1",
+    "bodycast-physiology-v7-rebuild-service-1",
+  ];
+  const sql = `
+BEGIN;
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM public."Profile" WHERE "id" IN (2, 3, 4))
+    OR EXISTS (SELECT 1 FROM public."PhysiologyV7DailyResult" WHERE "id" BETWEEN 990000 AND 990003)
+    OR EXISTS (SELECT 1 FROM public."DailyHealthData" WHERE "id" = 990004)
+    OR EXISTS (SELECT 1 FROM public."PhysiologyV7Lifecycle" WHERE "profileId" IN (1, 2, 3, 4)) THEN
+    RAISE EXCEPTION 'V7 backfill comparator fixture identities are already present';
+  END IF;
+END $$;
+INSERT INTO public."Profile" ("id", "createdAt", "updatedAt")
+VALUES (2, TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00'),
+       (3, TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00'),
+       (4, TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00');
+INSERT INTO public."DailyHealthData" ("id", "profileId", "date", "rawPayload", "createdAt", "updatedAt")
+VALUES (990004, 2, '2098-02-05', '{"fixture":"v7-backfill","raw":"preserve"}'::jsonb,
+  TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00');
+-- The separate source-routing probe covers this intentional trigger delta. Reset only the
+-- lifecycle side effect of inserting this raw fixture so both migration snapshots start equal.
+DELETE FROM public."PhysiologyV7Lifecycle" WHERE "profileId" IN (1, 2, 3, 4);
+INSERT INTO public."PhysiologyV7DailyResult" (
+  "id", "profileId", "date", "sourceFingerprint", "priorStateFingerprint", "resultFingerprint",
+  "stateVersion", "dailyRuntimeVersion", "rangeRebuildVersion", "rebuildServiceVersion",
+  "sourceNormalizationVersion", "result", "computedAt", "createdAt", "updatedAt"
+) VALUES ${resultValues};
+INSERT INTO public."PhysiologyV7Lifecycle" (
+  "profileId", "staleFromDate", "invalidationGeneration", "currentThroughDate",
+  "productionPublishedGeneration", "unifiedPublishedGeneration", "stateVersion",
+  "sourceNormalizationVersion", "dailyRuntimeVersion", "rangeRebuildVersion", "rebuildServiceVersion",
+  "createdAt", "updatedAt"
+) VALUES (
+  2, '2100-01-01', 4, '2098-02-28', 4, 4,
+  '${lifecycleValues[0]}', '${lifecycleValues[1]}', '${lifecycleValues[2]}', '${lifecycleValues[3]}', '${lifecycleValues[4]}',
+  TIMESTAMPTZ '${fixedTimestamp}', TIMESTAMPTZ '${fixedTimestamp}'
+)
+ON CONFLICT ("profileId") DO UPDATE SET
+  "staleFromDate" = EXCLUDED."staleFromDate",
+  "invalidationGeneration" = EXCLUDED."invalidationGeneration",
+  "currentThroughDate" = EXCLUDED."currentThroughDate",
+  "productionPublishedGeneration" = EXCLUDED."productionPublishedGeneration",
+  "unifiedPublishedGeneration" = EXCLUDED."unifiedPublishedGeneration",
+  "createdAt" = EXCLUDED."createdAt",
+  "updatedAt" = EXCLUDED."updatedAt";
+${snapshot("before")}
+${applyMigration ? migrationSql : ""}
+${snapshot("after")}
+ROLLBACK;
+`;
+  const result = await runChecked("docker", [
+    "exec", "-i", container.containerId,
+    "psql", "--no-psqlrc", "--quiet", "--tuples-only", "--no-align", "--set=ON_ERROR_STOP=1",
+    "-U", target.role, "-d", target.database,
+  ], { cwd: root, input: sql, timeoutMs: 120_000 });
+  const records = result.stdout.toString("utf8").split(/\r?\n/).filter((line) => line.startsWith("{"))
+    .map((line) => JSON.parse(line));
+  if (records.length !== 2 || records[0].phase !== "before" || records[1].phase !== "after") {
+    fail(`Approved V7 backfill probe expected two ordered snapshots; found ${records.length}.`);
+  }
+  const normalize = ({ phase, ...record }) => {
+    if (phase !== "before" && phase !== "after") fail("Approved V7 backfill probe returned an unknown snapshot phase.");
+    return {
+      ...record,
+      rawSourcesFingerprint: digestBytes(stableJson(record.rawSources)),
+    };
+  };
+  return { before: normalize(records[0]), after: normalize(records[1]) };
+}
+
 async function attest(target, container) {
   const checkIdentity = () => withAttestedDatabase({
     databaseUrl: databaseUrl(target),
@@ -818,7 +933,7 @@ async function runComparatorSelfTests({ root, manifest, evidenceDir, shimPath })
   return combinedCases;
 }
 
-async function runIntegrationSuite({ root, repository, target, manifest, suite, evidenceDir, sideName, shimPath, dumpPath, imageId, runId, authFixedTime, approvedMigration, runV7DeltaProbe }) {
+async function runIntegrationSuite({ root, repository, target, manifest, suite, evidenceDir, sideName, shimPath, dumpPath, imageId, runId, authFixedTime, approvedMigration, runV7DeltaProbe, runV7BackfillProbe }) {
   const sideRoot = path.join(evidenceDir, sideName, "integration", suite.id);
   await mkdir(sideRoot, { recursive: true });
   const reportPath = path.join(sideRoot, "vitest-report.json");
@@ -864,6 +979,12 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
     if (approvedV7Delta) {
       await writeJson(path.join(sideRoot, "approved-v7-invalidation-delta.json"), approvedV7Delta);
     }
+    const approvedV7Backfill = runV7BackfillProbe
+      ? await runApprovedV7BackfillProbe({ root, target, container, applyMigration: sideName === "after" })
+      : null;
+    if (approvedV7Backfill) {
+      await writeJson(path.join(sideRoot, "approved-v7-invalidation-backfill.json"), approvedV7Backfill);
+    }
     const args = [
       path.join(repository, "node_modules", "vitest", "vitest.mjs"), "run",
       "--config", "vitest.integration.config.ts", "--reporter=verbose",
@@ -891,7 +1012,7 @@ async function runIntegrationSuite({ root, repository, target, manifest, suite, 
     await writeJson(path.join(sideRoot, "case-summary.json"), cases);
     await writeJson(path.join(sideRoot, "observations.json"), observations);
     await writeJson(path.join(sideRoot, "database-final-state.json"), finalState);
-    return { cases, observations, initial, finalState, identity: initialIdentity, approvedV7Delta };
+    return { cases, observations, initial, finalState, identity: initialIdentity, approvedV7Delta, approvedV7Backfill };
   } finally {
     await stopDatabase(root, container, runId);
   }
@@ -1055,48 +1176,46 @@ function stableTestResults(left, right) {
   return stableJson(left) === stableJson(right);
 }
 
-function migrationLedgerWithoutApprovedDelta(persisted, sideName, migration) {
+function migrationLedgerWithoutApprovedDelta(persisted, sideName, migrations) {
   if (!Array.isArray(persisted?.migrationLedger)) fail(`${sideName} persisted migration ledger is missing.`);
-  const matches = persisted.migrationLedger.filter(({ name }) => name === migration.name);
+  const matches = persisted.migrationLedger.filter(({ name }) => migrations.some((migration) => name === migration.name));
   if (sideName === "before") {
-    if (matches.length !== 0) fail("Frozen base database unexpectedly contains the approved candidate migration.");
+    if (matches.length !== 0) fail("Frozen base database unexpectedly contains an approved candidate migration.");
     return persisted.migrationLedger;
   }
-  if (matches.length !== 1) fail("Candidate database must contain exactly one applied approved migration.");
-  const [entry] = matches;
-  const startedAt = Date.parse(entry.started_at);
-  const finishedAt = Date.parse(entry.finished_at);
-  if (entry.checksum !== migration.checksum || !Number.isFinite(startedAt) || !Number.isFinite(finishedAt)
-    || finishedAt < startedAt || entry.rolled_back_at !== null
-    || !Number.isInteger(entry.applied_steps_count) || entry.applied_steps_count < 1) {
-    fail("Candidate migration ledger entry does not prove the exact approved migration was applied successfully.");
+  if (matches.length !== migrations.length) fail("Candidate database must contain exactly the approved migration set.");
+  for (const migration of migrations) {
+    const entry = matches.find(({ name }) => name === migration.name);
+    const startedAt = Date.parse(entry?.started_at);
+    const finishedAt = Date.parse(entry?.finished_at);
+    if (!entry || entry.checksum !== migration.checksum || !Number.isFinite(startedAt) || !Number.isFinite(finishedAt)
+      || finishedAt < startedAt || entry.rolled_back_at !== null
+      || !Number.isInteger(entry.applied_steps_count) || entry.applied_steps_count < 1) {
+      fail("Candidate migration ledger entry does not prove the exact approved migration was applied successfully.");
+    }
   }
-  return persisted.migrationLedger.filter(({ name }) => name !== migration.name);
+  return persisted.migrationLedger.filter(({ name }) => !migrations.some((migration) => name === migration.name));
 }
 
-function compareMigrationLedgerEvidence(before, candidate, migration) {
+function compareMigrationLedgerEvidence(before, candidate, migrations) {
   for (const [sideName, run] of [["before", before], ["after", candidate]]) {
-    const initial = migrationLedgerWithoutApprovedDelta(run.initial.persisted, sideName, migration);
-    const final = migrationLedgerWithoutApprovedDelta(run.finalState.persisted, sideName, migration);
+    const initial = migrationLedgerWithoutApprovedDelta(run.initial.persisted, sideName, migrations);
+    const final = migrationLedgerWithoutApprovedDelta(run.finalState.persisted, sideName, migrations);
     if (!stableTestResults(initial, final)) {
       fail(`${sideName} migration ledger changed while its integration suite ran.`);
     }
   }
-  const beforeLedger = migrationLedgerWithoutApprovedDelta(before.initial.persisted, "before", migration);
-  const candidateLedger = migrationLedgerWithoutApprovedDelta(candidate.initial.persisted, "after", migration);
+  const beforeLedger = migrationLedgerWithoutApprovedDelta(before.initial.persisted, "before", migrations);
+  const candidateLedger = migrationLedgerWithoutApprovedDelta(candidate.initial.persisted, "after", migrations);
   if (!stableTestResults(beforeLedger, candidateLedger)) {
-    fail("Beyond the one approved migration, frozen Prisma migration history differs between comparator sides.");
+    fail("Beyond the approved migration pair, frozen Prisma migration history differs between comparator sides.");
   }
-  const applied = candidate.initial.persisted.migrationLedger.find(({ name }) => name === migration.name);
+  const applied = migrations.map((migration) => candidate.initial.persisted.migrationLedger.find(({ name }) => name === migration.name));
   return {
     frozenHistoryEqual: true,
-    approvedCandidateEntry: {
-      name: applied.name,
-      checksum: applied.checksum,
-      started_at: applied.started_at,
-      finished_at: applied.finished_at,
-      applied_steps_count: applied.applied_steps_count,
-    },
+    approvedCandidateEntries: applied.map(({ name, checksum, started_at, finished_at, applied_steps_count }) => ({
+      name, checksum, started_at, finished_at, applied_steps_count,
+    })),
   };
 }
 
@@ -1203,13 +1322,14 @@ async function main() {
     }
     let approvedMigration = null;
     if (stableJson(baseEvidence.migrations.migrations) !== stableJson(candidateEvidence.migrations.migrations)) {
-      const candidateBlob = await git(root, [
-        "rev-parse", `${args.candidateSha}:${APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.path}`,
-      ]).catch(() => "");
+      const candidateBlobs = Object.fromEntries(await Promise.all(APPROVED_V7_MIGRATIONS.map(async ({ path: migrationPath }) => [
+        migrationPath,
+        await git(root, ["rev-parse", `${args.candidateSha}:${migrationPath}`]).catch(() => ""),
+      ])));
       approvedMigration = assertApprovedMigrationInventory(
         baseEvidence.migrations.migrations,
         candidateEvidence.migrations.migrations,
-        candidateBlob,
+        candidateBlobs,
       );
     }
     const harnessRoot = path.join(evidenceDir, "scratch", "frozen-harness-source");
@@ -1292,6 +1412,7 @@ async function main() {
         authFixedTime,
         approvedMigration,
         runV7DeltaProbe: Boolean(approvedMigration && suiteIndex === 0),
+        runV7BackfillProbe: Boolean(approvedMigration && suiteIndex === 0),
       });
       const after = await runIntegrationSuite({
         root,
@@ -1308,6 +1429,7 @@ async function main() {
         authFixedTime,
         approvedMigration,
         runV7DeltaProbe: Boolean(approvedMigration && suiteIndex === 0),
+        runV7BackfillProbe: Boolean(approvedMigration && suiteIndex === 0),
       });
       const caseEqual = stableTestResults(before.cases, after.cases);
       const integrationObservationDifferences = diffJson(before.observations, after.observations);
@@ -1321,7 +1443,15 @@ async function main() {
         }
         approvedV7Delta = assertApprovedV7DeltaEvidence(before.approvedV7Delta, after.approvedV7Delta);
         await writeJson(path.join(evidenceDir, "approved-v7-invalidation-delta-comparison.json"), approvedV7Delta);
-      } else if (before.approvedV7Delta || after.approvedV7Delta) {
+        if (!before.approvedV7Backfill || !after.approvedV7Backfill) {
+          fail("Approved V7 migration pair is missing its isolated PostgreSQL backfill probe.");
+        }
+        const approvedV7Backfill = assertApprovedV7BackfillEvidence(
+          before.approvedV7Backfill,
+          after.approvedV7Backfill,
+        );
+        await writeJson(path.join(evidenceDir, "approved-v7-invalidation-backfill-comparison.json"), approvedV7Backfill);
+      } else if (before.approvedV7Delta || after.approvedV7Delta || before.approvedV7Backfill || after.approvedV7Backfill) {
         fail("V7 delta probe ran outside its single designated integration suite.");
       }
       beforeIntegrationRuns.push({ suiteId: suite.id, cases: before.cases.tests });

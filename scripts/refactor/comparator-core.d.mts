@@ -32,6 +32,16 @@ export const APPROVED_V7_SOURCE_INVALIDATION_MIGRATION: Readonly<{
   path: string;
   blob: string;
 }>;
+export const APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION: Readonly<{
+  name: string;
+  path: string;
+  blob: string;
+}>;
+export const APPROVED_V7_MIGRATIONS: readonly Readonly<{
+  name: string;
+  path: string;
+  blob: string;
+}>[];
 
 export function parseComparatorArgs(argv: string[]): ComparatorArguments;
 export function validateRelativePath(value: unknown, label: string): string;
@@ -39,9 +49,10 @@ export function validateResolvedPostgresImage(image: string, repoDigests: unknow
 export function assertApprovedMigrationInventory(
   baseMigrations: unknown,
   candidateMigrations: unknown,
-  candidateBlob: unknown,
-): { name: string; path: string; blob: string; checksum: string } | null;
+  candidateBlobs: unknown,
+): { name: string; path: string; blob: string; checksum: string }[] | null;
 export function assertApprovedV7DeltaEvidence(before: unknown, candidate: unknown): Record<string, unknown>;
+export function assertApprovedV7BackfillEvidence(before: unknown, candidate: unknown): Record<string, unknown>;
 export function validateManifest(value: unknown): Record<string, unknown>;
 export function assertAdditiveManifestExtension(baseValue: unknown, candidateValue: unknown): {
   additive: boolean;

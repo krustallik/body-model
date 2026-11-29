@@ -67,7 +67,7 @@ describe("frozen refactor comparator manifest", () => {
       "BODYMAP-PERFORMANCE-01", "BODYMAP-ENERGY-01", "BODYMAP-MAPPING-V3-01", "TRAIN-LOAD-ASSESS-01",
       "COMPARATOR-CLOCK-01", "TRAIN-HISTORY-BOOTSTRAP-01", "COMPARATOR-CLOCK-02", "COMPARATOR-UNIFIED-DB-01",
       "COMPARATOR-UNIFIED-CLEANUP-01", "COMPARATOR-V7-DELTA-01", "COMPARATOR-TEST-FIXTURES-AUTH-01",
-      "COMPARATOR-TEST-FIXTURES-BODYMAP-01",
+      "COMPARATOR-TEST-FIXTURES-BODYMAP-01", "COMPARATOR-V7-BACKFILL-01",
     ];
     expect(manifest.caseGroups.map(({ id }) => id)).toEqual(requiredGroups);
 
@@ -173,6 +173,18 @@ describe("frozen refactor comparator manifest", () => {
     expect(comparatorUnifiedCleanup?.databaseStateSuiteIds).toEqual(["postgres-unified-physiology-state"]);
     expect(comparatorUnifiedCleanup?.inputFiles.map(({ path }) => path)).toEqual(expect.arrayContaining([
       "tests/integration/unified-experimental-physiology-state.integration.test.ts",
+      "tests/refactor-comparator/manifest.test.ts",
+    ]));
+
+    const comparatorV7Backfill = manifest.caseGroups.find(({ id }) => id === "COMPARATOR-V7-BACKFILL-01");
+    expect(comparatorV7Backfill?.integrationSuiteIds).toEqual(["postgres-training-refresh-liveness"]);
+    expect(comparatorV7Backfill?.databaseStateSuiteIds).toEqual(comparatorV7Backfill?.integrationSuiteIds);
+    expect(comparatorV7Backfill?.inputFiles.map(({ path }) => path)).toEqual(expect.arrayContaining([
+      "prisma/migrations/20261129120000_backfill_v7_profile_invalidation/migration.sql",
+      "scripts/refactor/comparator-core.mjs",
+      "scripts/refactor/comparator-core.d.mts",
+      "scripts/refactor/run-behavior-comparator.mjs",
+      "tests/refactor-comparator/comparator-core.test.ts",
       "tests/refactor-comparator/manifest.test.ts",
     ]));
   });

@@ -8,6 +8,15 @@ export const APPROVED_V7_SOURCE_INVALIDATION_MIGRATION = Object.freeze({
   path: "prisma/migrations/20261128120000_scope_v7_source_invalidation_by_profile/migration.sql",
   blob: "d629820932e61ae06129ce28141f95cadf15b9ac",
 });
+export const APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION = Object.freeze({
+  name: "20261129120000_backfill_v7_profile_invalidation",
+  path: "prisma/migrations/20261129120000_backfill_v7_profile_invalidation/migration.sql",
+  blob: "3d99e44407cdf0420efb8c2fd0f2ce426ec25580",
+});
+export const APPROVED_V7_MIGRATIONS = Object.freeze([
+  APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
+  APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION,
+]);
 const REQUIRED_DATABASES = Object.freeze({
   before: {
     host: "127.0.0.1",
@@ -130,8 +139,8 @@ export function validateResolvedPostgresImage(image, repoDigests) {
   return `sha256:${requestedDigest}`;
 }
 
-/** Permit only the separately approved V7 source-invalidation migration. */
-export function assertApprovedMigrationInventory(baseMigrations, candidateMigrations, candidateBlob) {
+/** Permit only the exact owner-approved V7 invalidation migration pair. */
+export function assertApprovedMigrationInventory(baseMigrations, candidateMigrations, candidateBlobs) {
   const validInventory = (migrations) => Array.isArray(migrations)
     && migrations.every((migration) => migration && typeof migration.name === "string"
       && /^\d{14}_[a-z0-9_]+$/.test(migration.name)
@@ -140,11 +149,17 @@ export function assertApprovedMigrationInventory(baseMigrations, candidateMigrat
     throw new Error("Comparator migration inventory is malformed.");
   }
   if (stableJson(baseMigrations) === stableJson(candidateMigrations)) return null;
-  if (candidateBlob !== APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.blob) {
-    throw new Error("Comparator migration change is not the exact owner-approved V7 migration blob.");
+  if (!candidateBlobs || typeof candidateBlobs !== "object" || Array.isArray(candidateBlobs)
+    || stableJson(Object.keys(candidateBlobs).sort()) !== stableJson(APPROVED_V7_MIGRATIONS.map(({ path }) => path).sort())) {
+    throw new Error("Comparator migration delta must provide exactly the two approved V7 migration blobs.");
   }
-  if (candidateMigrations.length !== baseMigrations.length + 1) {
-    throw new Error("Comparator migration delta must add exactly one approved migration.");
+  for (const migration of APPROVED_V7_MIGRATIONS) {
+    if (candidateBlobs[migration.path] !== migration.blob) {
+      throw new Error("Comparator migration change is not the exact owner-approved V7 migration set.");
+    }
+  }
+  if (candidateMigrations.length !== baseMigrations.length + APPROVED_V7_MIGRATIONS.length) {
+    throw new Error("Comparator migration delta must add exactly the two approved migrations.");
   }
   for (let index = 0; index < baseMigrations.length; index += 1) {
     if (stableJson(baseMigrations[index]) !== stableJson(candidateMigrations[index])) {
@@ -152,16 +167,14 @@ export function assertApprovedMigrationInventory(baseMigrations, candidateMigrat
     }
   }
   const added = candidateMigrations.slice(baseMigrations.length);
-  if (added.length !== 1 || added[0].name !== APPROVED_V7_SOURCE_INVALIDATION_MIGRATION.name) {
-    throw new Error("Comparator migration delta contains an unapproved or backdated migration.");
+  if (added.length !== APPROVED_V7_MIGRATIONS.length
+    || added.some((migration, index) => migration.name !== APPROVED_V7_MIGRATIONS[index].name)) {
+    throw new Error("Comparator migration delta contains an unapproved, reordered, or backdated migration.");
   }
-  return {
-    ...APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
-    checksum: added[0].checksum,
-  };
+  return APPROVED_V7_MIGRATIONS.map((migration, index) => ({ ...migration, checksum: added[index].checksum }));
 }
 
-/** Validate the one explicitly authorized V7 invalidation behavior delta. */
+/** Validate the exact owner-approved V7 invalidation behavior delta. */
 export function assertApprovedV7DeltaEvidence(before, candidate) {
   const expectedSources = [
     { kind: "DailyHealthData", date: "2098-02-03" },
@@ -253,11 +266,83 @@ export function assertApprovedV7DeltaEvidence(before, candidate) {
   return {
     status: "PASS",
     migration: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
+    approvedMigrations: APPROVED_V7_MIGRATIONS,
     sourceCases: expectedSources.map(({ kind, date }) => ({ kind, date, rawUnchanged: true })),
     expectedRouting: {
       before: "Profile 1 receives invalidation for Profile 2 source rows.",
       candidate: "Profile 2 receives invalidation; Profile 1 remains unchanged.",
     },
+  };
+}
+
+/** Permit only the owner-approved lifecycle invalidation for existing V7 results. */
+export function assertApprovedV7BackfillEvidence(before, candidate) {
+  for (const [label, evidence] of [["before", before], ["candidate", candidate]]) {
+    requireExactKeys(evidence, ["before", "after"], `Approved V7 backfill ${label} evidence`);
+    for (const [phase, snapshot] of Object.entries(evidence)) {
+      requireExactKeys(snapshot, ["results", "lifecycle", "rawSources", "rawSourcesFingerprint"], `Approved V7 backfill ${label} ${phase}`);
+      if (!Array.isArray(snapshot.results) || !Array.isArray(snapshot.lifecycle)
+        || !snapshot.rawSources || typeof snapshot.rawSources !== "object" || Array.isArray(snapshot.rawSources)
+        || snapshot.rawSourcesFingerprint !== digestEvidence(snapshot.rawSources)) {
+        throw new Error(`Approved V7 backfill ${label} ${phase} snapshot is incomplete.`);
+      }
+    }
+    if (stableJson(evidence.before.results) !== stableJson(evidence.after.results)
+      || stableJson(evidence.before.rawSources) !== stableJson(evidence.after.rawSources)) {
+      throw new Error(`Approved V7 backfill ${label} changed persisted V7 outputs or raw source data.`);
+    }
+  }
+
+  if (stableJson(before.before) !== stableJson(candidate.before)) {
+    throw new Error("Approved V7 backfill comparator sides began with different frozen fixture state.");
+  }
+  if (stableJson(before.before) !== stableJson(before.after)) {
+    throw new Error("Frozen base unexpectedly performed the approved V7 backfill.");
+  }
+
+  const initialResults = before.before.results;
+  const initialLifecycle = before.before.lifecycle;
+  const resultIdentity = initialResults.map(({ id, profileId, date }) => [id, profileId, date])
+    .sort((left, right) => left[0] - right[0]);
+  if (initialResults.length !== 4 || initialLifecycle.length !== 1
+    || initialLifecycle[0]?.profileId !== 2
+    || stableJson(resultIdentity) !== stableJson([
+      [990000, 1, "2097-02-01"], [990001, 2, "2098-02-03"],
+      [990002, 2, "2098-02-10"], [990003, 3, "2098-03-04"],
+    ])) {
+    throw new Error("Approved V7 backfill fixture is missing or has unexpected rows.");
+  }
+  const expectedP2 = {
+    ...initialLifecycle[0],
+    staleFromDate: "2098-02-03",
+    invalidationGeneration: 5,
+    currentThroughDate: "2098-02-02",
+  };
+  const candidateLifecycle = candidate.after.lifecycle;
+  const actualP1 = candidateLifecycle.find(({ profileId }) => profileId === 1);
+  const actualP2 = candidateLifecycle.find(({ profileId }) => profileId === 2);
+  const actualP3 = candidateLifecycle.find(({ profileId }) => profileId === 3);
+  if (candidateLifecycle.length !== 3
+    || !actualP1 || actualP1.profileId !== 1 || actualP1.staleFromDate !== "2097-02-01"
+    || actualP1.invalidationGeneration !== 1 || actualP1.currentThroughDate !== null
+    || stableJson(actualP2) !== stableJson(expectedP2)
+    || !actualP3 || actualP3.profileId !== 3 || actualP3.staleFromDate !== "2098-03-04"
+    || actualP3.invalidationGeneration !== 1 || actualP3.currentThroughDate !== null
+    || candidateLifecycle.some(({ profileId }) => profileId === 4)) {
+    throw new Error("Approved V7 backfill did not invalidate only profiles with persisted results from their earliest result date.");
+  }
+
+  return {
+    status: "PASS",
+    migration: APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION,
+    affectedProfiles: [
+      { profileId: 1, staleFromDate: "2097-02-01", generation: 1, currentThroughDate: null },
+      { profileId: 2, staleFromDate: "2098-02-03", generation: 5, currentThroughDate: "2098-02-02" },
+      { profileId: 3, staleFromDate: "2098-03-04", generation: 1, currentThroughDate: null },
+    ],
+    unaffectedProfilesWithoutResults: [4],
+    resultRowsUnchanged: true,
+    rawSourcesUnchanged: true,
   };
 }
 

@@ -6,6 +6,8 @@ export type EmptyInstallSchemaInventory = {
   hasExtensions: boolean;
 };
 
+export function digestEmptyInstallSchemaSql(sql: string): string;
+
 export function readEmptyInstallSchemaInventory(prisma: {
   $queryRawUnsafe<T = unknown>(query: string): Promise<T>;
 }): Promise<EmptyInstallSchemaInventory | undefined>;

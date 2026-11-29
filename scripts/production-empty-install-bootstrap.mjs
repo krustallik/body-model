@@ -8,8 +8,13 @@ import { readMigrationTree, verifyMigrationLedger } from "./production-empty-ins
 export const EMPTY_INSTALL_BASELINE = Object.freeze({
   through: "20261122140000_session_load_assessment",
   migrationPrefixSha256: "cb0b1e6364ab786cf05364a8277ac7248fc479378338a059041ea94fd680b2fb",
-  schemaSqlSha256: "e4f82b72a4c17fc26312a6abfb5faea21482d20428aa00f7aa915725e51a8383",
+  schemaSqlSha256: "4f4c890bcf511ea7702d5d2ce1bca0d7af6ca31351915302d2f8f8691ee6d71a",
 });
+
+export function digestEmptyInstallSchemaSql(sql) {
+  if (typeof sql !== "string") fail("the schema baseline SQL is unavailable");
+  return createHash("sha256").update(sql.replace(/\r\n/g, "\n")).digest("hex");
+}
 
 function fail(message) {
   throw new Error(`Fresh empty-install bootstrap blocked: ${message}`);
@@ -175,8 +180,8 @@ async function bootstrap(mode) {
   const tree = await readMigrationTree(path.resolve("prisma/migrations"));
   const { prefix, pending, digest } = selectBaselinePrefix(tree.migrations);
   const sqlPath = path.resolve("prisma/empty-install-baseline.sql");
-  const sql = await readFile(sqlPath);
-  const sqlDigest = createHash("sha256").update(sql).digest("hex");
+  const sql = await readFile(sqlPath, "utf8");
+  const sqlDigest = digestEmptyInstallSchemaSql(sql);
   if (sqlDigest !== EMPTY_INSTALL_BASELINE.schemaSqlSha256) fail("schema baseline SQL differs from its reviewed digest");
 
   const { PrismaClient } = await import("@prisma/client");

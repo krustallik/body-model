@@ -8,13 +8,18 @@ import {
   assertSupportedPsqlVersion,
   assertEmptyInstallSchemaInventory,
   assertDatabaseTarget,
+  digestEmptyInstallSchemaSql,
   selectBaselinePrefix,
 } from "../scripts/production-empty-install-bootstrap.mjs";
 
 describe("fresh empty-install schema baseline", () => {
   it("binds the versioned SQL to the exact schema-only artifact", async () => {
-    const sql = await readFile(resolve("prisma/empty-install-baseline.sql"));
-    expect(createHash("sha256").update(sql).digest("hex")).toBe(EMPTY_INSTALL_BASELINE.schemaSqlSha256);
+    const sql = await readFile(resolve("prisma/empty-install-baseline.sql"), "utf8");
+    const normalizedSql = sql.replace(/\r\n/g, "\n");
+    expect(digestEmptyInstallSchemaSql(sql)).toBe(EMPTY_INSTALL_BASELINE.schemaSqlSha256);
+    expect(digestEmptyInstallSchemaSql(normalizedSql.replace(/\n/g, "\r\n"))).toBe(EMPTY_INSTALL_BASELINE.schemaSqlSha256);
+    expect(createHash("sha256").update(normalizedSql).digest("hex"))
+      .toBe(EMPTY_INSTALL_BASELINE.schemaSqlSha256);
     expect(sql.toString("utf8")).not.toMatch(/^[\t ]*(?:INSERT INTO public\.|COPY public\.)/m);
     expect(sql.toString("utf8")).not.toContain("_prisma_migrations");
   });

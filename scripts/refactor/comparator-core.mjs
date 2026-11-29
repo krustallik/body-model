@@ -316,7 +316,7 @@ export function assertApprovedV7DeltaEvidence(before, candidate) {
     }
   }
   return {
-    status: "PASS",
+    status: "APPROVED_DELTA",
     migration: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
     approvedMigrations: APPROVED_V7_MIGRATIONS,
     sourceCases: expectedSources.map(({ caseId, kind, operation, oldDate, newDate }) => ({ caseId, kind, operation, oldDate, newDate, rawUnchangedAcrossComparatorSides: true })),
@@ -411,7 +411,7 @@ export function assertApprovedV7BackfillEvidence(before, candidate) {
   }
 
   return {
-    status: "PASS",
+    status: "APPROVED_DELTA",
     migration: APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION,
     affectedProfiles: [
       { profileId: 1, staleFromDate: "2097-02-01", generation: 1, currentThroughDate: null },

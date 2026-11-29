@@ -179,7 +179,7 @@ describe("refactor comparator core", () => {
       },
     };
     expect(assertApprovedV7BackfillEvidence(baseline, candidate)).toMatchObject({
-      status: "PASS",
+      status: "APPROVED_DELTA",
       migration: APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION,
       affectedProfiles: [
         { profileId: 1, staleFromDate: "2097-02-01", generation: 1 },
@@ -306,7 +306,7 @@ describe("refactor comparator core", () => {
     const before = observations("before");
     const candidate = observations("candidate");
     expect(assertApprovedV7DeltaEvidence(before, candidate)).toMatchObject({
-      status: "PASS",
+      status: "APPROVED_DELTA",
       migration: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
       sourceCases: expected.map(({ caseId, kind, operation, oldDate, newDate }) => ({
         caseId, kind, operation, oldDate, newDate, rawUnchangedAcrossComparatorSides: true,

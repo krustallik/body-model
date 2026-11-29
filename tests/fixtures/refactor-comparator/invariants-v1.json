@@ -553,7 +553,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": [],
       "inputFiles": [
-        { "path": "src/modules/training/testing/require-isolated-database.ts", "sha256": "6887e9c91d870838aca2f712018109a61d293a070aa0760317c97803ce50444e" },
+        { "path": "src/modules/training/testing/require-isolated-database.ts", "sha256": "994c586fedd32074d93de81046deba89432914b9af3e3b2d0d1fe2bd627c6df0" },
         { "path": "tests/integration/database-safety.test.ts", "sha256": "b9d50a7a8748536c8534fbd8c310646157e8f1f29c172135be9671a7c82f2233" },
         { "path": "tests/isolated-database-guard-compatibility.test.ts", "sha256": "1d6f8939200a47d7073f5651c29e800d5a63f196719c94a5b6d729a87d1566f7" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "c0eea040170d4278b5b390228ca28975ae2c1113d7ab44ab8fa5e2e8e4e9bf95" }

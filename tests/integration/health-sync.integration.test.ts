@@ -42,6 +42,7 @@ const { ENTRY_MODE, RESISTANCE, SESSION_STATUS } = await import("@/modules/train
 const apiKey = process.env.IOS_SHORTCUT_API_KEY ?? "integration-test-secret";
 let syncRequestIpSequence = 0;
 let initialTrainingRefreshState: Awaited<ReturnType<typeof saveTrainingRefreshState>> | null = null;
+let initialHealthState: Awaited<ReturnType<typeof saveHealthState>> | null = null;
 let restoreLegacyShortcutOwner: (() => Promise<void>) | null = null;
 const testDates = ["2040-01-01", "2040-01-02", "2040-01-03", "2040-01-04", "2040-01-05", "2040-01-06", "2040-01-07", "2040-01-08", "2040-01-09", "2040-01-10", "2040-01-11", "2040-01-12", "2043-01-07"];
 
@@ -430,7 +431,9 @@ describe("Apple Health sync with PostgreSQL", () => {
     restoreLegacyShortcutOwner = await configureLegacyShortcutOwner(prisma);
     // This suite asserts Health publication both with and without pending
     // Training work. Preserve any rows left in a reused isolated test DB, but
-    // run the suite itself from an unblocked baseline.
+    // run the suite itself from an unblocked baseline and restore derived
+    // Profile 1 state after source-trigger cleanup.
+    initialHealthState = await saveHealthState();
     initialTrainingRefreshState = await saveTrainingRefreshState();
     await prisma.trainingSourceChange.deleteMany({ where: { profileId: 1 } });
     await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
@@ -446,7 +449,11 @@ describe("Apple Health sync with PostgreSQL", () => {
         try {
           if (initialTrainingRefreshState) await restoreTrainingRefreshState(initialTrainingRefreshState);
         } finally {
-          await Promise.all([prisma.$disconnect(), applicationPrisma.$disconnect()]);
+          try {
+            if (initialHealthState) await restoreHealthState(initialHealthState);
+          } finally {
+            await Promise.all([prisma.$disconnect(), applicationPrisma.$disconnect()]);
+          }
         }
       }
     }

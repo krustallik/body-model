@@ -28,6 +28,7 @@ const LATE_DATES = Array.from({ length: 28 }, (_, index) => {
   return date.toISOString().slice(0, 10);
 });
 let episodeId: number | null = null;
+let profileOneLifecycleBefore: Awaited<ReturnType<typeof prisma.physiologyV7Lifecycle.findUnique>> = null;
 const assessmentSessionIds: number[] = [];
 const fixtureProfileIds: number[] = [];
 
@@ -76,6 +77,7 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
     if (identity[0]?.databaseName !== isolatedDatabase.databaseName || identity[0]?.databaseUser !== isolatedDatabase.role) {
       throw new Error("Body Map analytics fixture connected outside the exact Stage 01 comparator database identity.");
     }
+    profileOneLifecycleBefore = await prisma.physiologyV7Lifecycle.findUnique({ where: { profileId: 1 } });
     const existing = await prisma.profile.findMany({
       where: { id: { in: [ENERGY_PROFILE_ID, ASSESSMENT_PROFILE_ID, FOREIGN_PROFILE_ID] } },
       select: { id: true },
@@ -86,21 +88,31 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
 
   afterAll(async () => {
     try {
-      if (fixtureProfileIds.includes(ASSESSMENT_PROFILE_ID) && assessmentSessionIds.length > 0) {
-        await prisma.strengthDiarySession.deleteMany({ where: { id: { in: assessmentSessionIds } } });
+      try {
+        if (fixtureProfileIds.includes(ASSESSMENT_PROFILE_ID) && assessmentSessionIds.length > 0) {
+          await prisma.strengthDiarySession.deleteMany({ where: { id: { in: assessmentSessionIds } } });
+        }
+        if (fixtureProfileIds.includes(ENERGY_PROFILE_ID) && episodeId !== null) {
+          await prisma.dailyModelState.deleteMany({ where: { episodeId } });
+          await prisma.modelEpisode.deleteMany({ where: { id: episodeId, profileId: ENERGY_PROFILE_ID } });
+        }
+        if (fixtureProfileIds.includes(ENERGY_PROFILE_ID)) {
+          await prisma.dailyHealthData.deleteMany({ where: { profileId: ENERGY_PROFILE_ID, date: { in: [...EARLY_DATES, ...LATE_DATES] } } });
+        }
+      } finally {
+        // Source and completed-session triggers can affect Profile 1 on the frozen baseline.
+        try {
+          if (fixtureProfileIds.length > 0) {
+            await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId: { in: fixtureProfileIds } } });
+          }
+          if (fixtureProfileIds.length > 0) await prisma.profile.deleteMany({ where: { id: { in: fixtureProfileIds } } });
+        } finally {
+          await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId: 1 } });
+          if (profileOneLifecycleBefore) {
+            await prisma.physiologyV7Lifecycle.create({ data: profileOneLifecycleBefore });
+          }
+        }
       }
-      if (fixtureProfileIds.includes(ENERGY_PROFILE_ID) && episodeId !== null) {
-        await prisma.dailyModelState.deleteMany({ where: { episodeId } });
-        await prisma.modelEpisode.deleteMany({ where: { id: episodeId, profileId: ENERGY_PROFILE_ID } });
-      }
-      if (fixtureProfileIds.includes(ENERGY_PROFILE_ID)) {
-        await prisma.dailyHealthData.deleteMany({ where: { profileId: ENERGY_PROFILE_ID, date: { in: [...EARLY_DATES, ...LATE_DATES] } } });
-      }
-      // Source and completed-session triggers invalidate V7; clear those rows after all fixture cleanup.
-      if (fixtureProfileIds.length > 0) {
-        await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId: { in: fixtureProfileIds } } });
-      }
-      if (fixtureProfileIds.length > 0) await prisma.profile.deleteMany({ where: { id: { in: fixtureProfileIds } } });
     } finally {
       await prisma.$disconnect();
     }
@@ -147,19 +159,6 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
       },
     });
     episodeId = episode.id;
-    await prisma.physiologyV7Lifecycle.create({
-      data: {
-        profileId: ENERGY_PROFILE_ID,
-        invalidationGeneration: 1,
-        currentThroughDate: LATE_DATES.at(-1)!,
-        productionStaleFromDate: null,
-        productionPublishedGeneration: 1,
-        ...currentPhysiologyV7Versions,
-        createdAt: FIXED_TIMESTAMP,
-        updatedAt: FIXED_TIMESTAMP,
-      },
-    });
-
     const dates = [...EARLY_DATES, ...LATE_DATES];
     await prisma.dailyHealthData.createMany({
       data: dates.map((date) => ({
@@ -190,6 +189,35 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
         createdAt: FIXED_TIMESTAMP,
         updatedAt: FIXED_TIMESTAMP,
       })),
+    });
+
+    // Source rows invalidate the active profile's V7 generation; publish the fixture state only after its inputs exist.
+    const lifecycle = await prisma.physiologyV7Lifecycle.findUnique({
+      where: { profileId: ENERGY_PROFILE_ID },
+      select: { invalidationGeneration: true },
+    });
+    const generation = lifecycle?.invalidationGeneration ?? 1;
+    await prisma.physiologyV7Lifecycle.upsert({
+      where: { profileId: ENERGY_PROFILE_ID },
+      create: {
+        profileId: ENERGY_PROFILE_ID,
+        invalidationGeneration: generation,
+        currentThroughDate: LATE_DATES.at(-1)!,
+        productionStaleFromDate: null,
+        productionPublishedGeneration: generation,
+        ...currentPhysiologyV7Versions,
+        createdAt: FIXED_TIMESTAMP,
+        updatedAt: FIXED_TIMESTAMP,
+      },
+      update: {
+        invalidationGeneration: generation,
+        staleFromDate: null,
+        currentThroughDate: LATE_DATES.at(-1)!,
+        productionStaleFromDate: null,
+        productionPublishedGeneration: generation,
+        ...currentPhysiologyV7Versions,
+        updatedAt: FIXED_TIMESTAMP,
+      },
     });
 
     const analytics = await readBodyMapTrainingAnalyticsV1(ENERGY_PROFILE_ID, 24, FIXED_TIME, 6);

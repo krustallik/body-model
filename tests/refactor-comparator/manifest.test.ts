@@ -67,6 +67,7 @@ describe("frozen refactor comparator manifest", () => {
       "BODYMAP-PERFORMANCE-01", "BODYMAP-ENERGY-01", "BODYMAP-MAPPING-V3-01", "TRAIN-LOAD-ASSESS-01",
       "COMPARATOR-CLOCK-01", "TRAIN-HISTORY-BOOTSTRAP-01", "COMPARATOR-CLOCK-02", "COMPARATOR-UNIFIED-DB-01",
       "COMPARATOR-UNIFIED-CLEANUP-01", "COMPARATOR-V7-DELTA-01", "COMPARATOR-TEST-FIXTURES-AUTH-01",
+      "COMPARATOR-TEST-FIXTURES-BODYMAP-01",
     ];
     expect(manifest.caseGroups.map(({ id }) => id)).toEqual(requiredGroups);
 

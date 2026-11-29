@@ -502,6 +502,17 @@
         { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "6aef78127ef41a3cb8278161d57a64691848827fe20eb0a72590c2e2a9317e7c" },
         { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "43469b7e5f4bccf4eb7c6a737ccba97ac8ee8754327cf57b826171f6ab4b4ab7" }
       ]
+    },
+    {
+      "id": "COMPARATOR-TEST-FIXTURES-BODYMAP-01",
+      "unitPaths": [],
+      "integrationSuiteIds": ["postgres-bodymap-training-analytics"],
+      "observationIds": [],
+      "databaseStateSuiteIds": ["postgres-bodymap-training-analytics"],
+      "inputFiles": [
+        { "path": "tests/integration/body-map-training-analytics.integration.test.ts", "sha256": "fdb67e0aad85562eb0f1fd05555ba2a7df42836b1fe8906e7a80643979750121" },
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "d857583b3362779ecf24aafcd312ad26dac94cd8e5529c3392d903e5defd5dda" }
+      ]
     }
   ]
 }

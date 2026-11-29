@@ -323,6 +323,16 @@ jobs:
       - name: Verify isolated migration tree and empty primary sources
         run: node scripts/production-empty-install-ledger.mjs --test
 
+      - name: Capture schema from the ordinary migration chain
+        run: |
+          set -Eeuo pipefail
+          schema_dump="$RUNNER_TEMP/bodycast-normal-migration-schema.sql"
+          docker run --rm --network host \
+            docker.io/library/postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24 \
+            pg_dump --schema-only --no-owner --no-privileges \
+              --exclude-table=public._prisma_migrations "$DATABASE_URL" > "$schema_dump"
+          echo "BODYCAST_SCHEMA_REFERENCE_DUMP_PATH=$schema_dump" >> "$GITHUB_ENV"
+
       - name: Create isolated multi-user migration-upgrade test database
         run: psql "$DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 -c 'CREATE DATABASE bodycast_training_postcommit_fresh_test OWNER bodycast_test_runner'
 
@@ -356,9 +366,20 @@ jobs:
           }
           BODYCAST_TEST_PSQL_CONTAINER="${postgres_containers[0]}" node scripts/production-empty-install-bootstrap.mjs --test
 
+      - name: Resolve isolated PostgreSQL service container
+        run: |
+          set -Eeuo pipefail
+          mapfile -t postgres_containers < <(docker ps --quiet --filter publish=55435)
+          [[ "${#postgres_containers[@]}" -eq 1 ]] || {
+            echo "Expected exactly one isolated PostgreSQL service publishing port 55435." >&2
+            exit 1
+          }
+          echo "BODYCAST_TEST_PSQL_CONTAINER=${postgres_containers[0]}" >> "$GITHUB_ENV"
+
       - name: Verify ordinary registration after empty PostgreSQL install
         env:
           DATABASE_URL: postgresql://bodycast_test_runner:integration_test_password@127.0.0.1:55435/bodycast_training_postcommit_empty_install_test
+          BODYCAST_STAGE01_MODE: test
         run: npm run test:integration -- tests/integration/fresh-empty-install.integration.test.ts
 
   next-build:

@@ -1,4 +1,8 @@
 import { PrismaClient } from "@prisma/client";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
 import {
@@ -14,10 +18,48 @@ vi.mock("@/modules/auth/email-flow", () => ({
 }));
 
 const databaseUrl = process.env.DATABASE_URL;
+const schemaReferenceDumpPath = process.env.BODYCAST_SCHEMA_REFERENCE_DUMP_PATH;
 const isolatedDatabase = requireIsolatedStage01Database(databaseUrl, process.env.BODYCAST_STAGE01_MODE, "test");
 if (isolatedDatabase.databaseName !== EMPTY_INSTALL_TEST_DATABASE_NAME
   || isolatedDatabase.role !== POSTCOMMIT_TEST_DATABASE_ROLE) {
   throw new Error("Fresh empty-install integration requires its dedicated isolated PostgreSQL database");
+}
+if (!schemaReferenceDumpPath || !process.env.BODYCAST_TEST_PSQL_CONTAINER) {
+  throw new Error("Fresh empty-install integration requires its normal-migration schema dump and isolated PostgreSQL service container");
+}
+
+const parsedDatabaseUrl = new URL(databaseUrl!);
+const isolatedPostgresArgs = [
+  "--host", "127.0.0.1",
+  "--username", decodeURIComponent(parsedDatabaseUrl.username),
+  "--dbname", decodeURIComponent(parsedDatabaseUrl.pathname.slice(1)),
+];
+
+function runPostgresTool(tool: "pg_dump" | "pg_restore", args: string[], input?: Buffer): Buffer {
+  return execFileSync("docker", [
+    "exec", "--interactive", "--env", "PGPASSWORD", process.env.BODYCAST_TEST_PSQL_CONTAINER!, tool, ...args,
+  ], {
+    env: { ...process.env, PGPASSWORD: decodeURIComponent(parsedDatabaseUrl.password) },
+    input,
+    maxBuffer: 128 * 1024 * 1024,
+    timeout: 120_000,
+  });
+}
+
+function normalizeSchemaDump(sql: string): string {
+  return sql.replace(/\r\n?/g, "\n").split("\n").filter((line) => (
+    !/^\\(?:un)?restrict\s+\S+$/.test(line)
+    && !/^-- (?:Dumped from|Dumped by|Started on|Completed on) /.test(line)
+  )).join("\n").trimEnd() + "\n";
+}
+
+async function readCurrentMigrationTree(): Promise<Array<{ name: string; checksum: string }>> {
+  const entries = await readdir(path.resolve("prisma/migrations"), { withFileTypes: true });
+  const names = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  return Promise.all(names.map(async (name) => ({
+    name,
+    checksum: createHash("sha256").update(await readFile(path.resolve("prisma/migrations", name, "migration.sql"))).digest("hex"),
+  })));
 }
 
 const prisma = new PrismaClient({ datasourceUrl: databaseUrl });
@@ -146,4 +188,72 @@ describe("fresh empty PostgreSQL install and ordinary multi-user registration", 
     expect(await prisma.dailyHealthData.count()).toBe(0);
     expect(await prisma.workout.count()).toBe(0);
   });
+
+  it("matches the ordinary migration schema and confirms all migrations are applied exactly once", async () => {
+    const referenceSchema = await readFile(schemaReferenceDumpPath!, "utf8");
+    const installedSchema = runPostgresTool("pg_dump", [
+      "--schema-only", "--no-owner", "--no-privileges", "--exclude-table=public._prisma_migrations", ...isolatedPostgresArgs,
+    ]).toString("utf8");
+    expect(normalizeSchemaDump(installedSchema)).toBe(normalizeSchemaDump(referenceSchema));
+
+    const migrations = await readCurrentMigrationTree();
+    const ledger = async () => prisma.$queryRaw<Array<{
+      name: string;
+      checksum: string;
+      finishedAt: Date | null;
+      rolledBackAt: Date | null;
+    }>>`
+      SELECT migration_name AS name, checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt"
+      FROM public."_prisma_migrations"
+      ORDER BY migration_name
+    `;
+    const before = await ledger();
+    expect(before.map(({ name, checksum, finishedAt, rolledBackAt }) => ({
+      name, checksum, finished: finishedAt !== null, rolledBack: rolledBackAt !== null,
+    }))).toEqual(migrations.map(({ name, checksum }) => ({ name, checksum, finished: true, rolledBack: false })));
+
+    const prismaCli = path.resolve("node_modules/prisma/build/index.js");
+    const deploy = execFileSync(process.execPath, [prismaCli, "migrate", "deploy", "--schema", path.resolve("prisma/schema.prisma")], {
+      cwd: process.cwd(),
+      env: { ...process.env, DATABASE_URL: databaseUrl },
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    expect(deploy).toContain("No pending migrations to apply.");
+    const after = await ledger();
+    expect(after).toEqual(before);
+  }, 120_000);
+
+  it("restores registered user, profile, catalog, and migration ledger from a custom-format backup", async () => {
+    const profileId = [...createdProfileIds][0];
+    if (profileId === undefined) throw new Error("Registration fixture was not created before backup verification");
+    const beforeLedger = await prisma.$queryRaw<Array<{ name: string; checksum: string }>>`
+      SELECT migration_name AS name, checksum FROM public."_prisma_migrations" ORDER BY migration_name
+    `;
+    const backup = runPostgresTool("pg_dump", [
+      "--format=custom", "--no-owner", "--no-privileges", ...isolatedPostgresArgs,
+    ]);
+    expect(backup.length).toBeGreaterThan(0);
+    expect(runPostgresTool("pg_restore", ["--list"], backup).toString("utf8"))
+      .toContain("_prisma_migrations");
+
+    await prisma.profile.update({ where: { id: profileId }, data: { heightCm: 177 } });
+    await prisma.$disconnect();
+    try {
+      runPostgresTool("pg_restore", [
+        "--exit-on-error", "--clean", "--if-exists", "--no-owner", "--no-privileges", "--single-transaction", ...isolatedPostgresArgs,
+      ], backup);
+    } finally {
+      await prisma.$connect();
+    }
+
+    expect(await prisma.user.count()).toBe(2);
+    expect(await prisma.profile.count()).toBe(2);
+    expect(await prisma.exerciseCatalog.count()).toBe(CANONICAL_EXERCISE_IDENTITIES.length * 2);
+    expect(await prisma.profile.findUniqueOrThrow({ where: { id: profileId }, select: { heightCm: true } }))
+      .toEqual({ heightCm: null });
+    expect(await prisma.$queryRaw<Array<{ name: string; checksum: string }>>`
+      SELECT migration_name AS name, checksum FROM public."_prisma_migrations" ORDER BY migration_name
+    `).toEqual(beforeLedger);
+  }, 120_000);
 });

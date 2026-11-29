@@ -86,6 +86,22 @@ describe("behavior comparator runner refusal paths", () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
+  it("uses checked unbound loopback endpoints for unit and comparator self-test processes", () => {
+    const source = readFileSync(runnerPath, "utf8");
+    const helperStart = source.indexOf("async function allocateUnboundDatabaseTarget");
+    const helperEnd = source.indexOf("\n}", helperStart) + 2;
+    const unitStart = source.indexOf("async function runUnitSuites");
+    const selfTestStart = source.indexOf("async function runComparatorSelfTests", unitStart);
+    const selfTestEnd = source.indexOf("async function runIntegrationSuite", selfTestStart);
+    expect(helperStart).toBeGreaterThanOrEqual(0);
+    expect(source.slice(helperStart, helperEnd)).toContain("allocateLoopbackPort(allocatedComparatorPorts)");
+    expect(source.slice(helperStart, helperEnd)).toContain("assertPortAvailable(runtimeTarget.host, runtimeTarget.port)");
+    expect(source.slice(unitStart, selfTestStart)).toContain("await allocateUnboundDatabaseTarget(target)");
+    expect(source.slice(unitStart, selfTestStart)).toContain("safeEnvironment(runtimeTarget");
+    expect(source.slice(selfTestStart, selfTestEnd)).toContain("await allocateUnboundDatabaseTarget(manifest.postgres.before)");
+    expect(source.slice(selfTestStart, selfTestEnd)).toContain("safeEnvironment(runtimeTarget");
+  });
+
   it("rejects a candidate SHA that is not the current HEAD", () => {
     const result = invokeRunner({ candidateSha: "f".repeat(40) });
     expectFailClosed(result, "Candidate SHA must equal the exact current HEAD.");

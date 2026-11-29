@@ -248,6 +248,12 @@ async function assertPortAvailable(host, port) {
   });
 }
 
+async function allocateUnboundDatabaseTarget(target) {
+  const runtimeTarget = { ...target, port: await allocateLoopbackPort(allocatedComparatorPorts) };
+  await assertPortAvailable(runtimeTarget.host, runtimeTarget.port);
+  return runtimeTarget;
+}
+
 function databaseUrl(target) {
   return `postgresql://${encodeURIComponent(target.role)}:${encodeURIComponent(PASSWORD)}@${target.host}:${target.port}/${encodeURIComponent(target.database)}`;
 }
@@ -850,7 +856,8 @@ async function runUnitSuites({ repository, target, manifest, evidenceDir, sideNa
     const reportPath = path.join(sideRoot, "vitest-report.json");
     const capturePath = path.join(sideRoot, "observations.ndjson");
     await writeFile(capturePath, "", { encoding: "utf8", flag: "wx" });
-    const env = safeEnvironment(target, {
+    const runtimeTarget = await allocateUnboundDatabaseTarget(target);
+    const env = safeEnvironment(runtimeTarget, {
       BODYCAST_REFACTOR_CAPTURE_FILE: capturePath,
       BODYCAST_REFACTOR_FIXED_TIME: manifest.determinism.clock,
       BODYCAST_REFACTOR_CLOCK_MODE: "frozen",
@@ -912,7 +919,8 @@ async function runComparatorSelfTests({ root, manifest, evidenceDir, shimPath })
   const selfRoot = path.join(evidenceDir, "comparator-self-tests");
   await mkdir(selfRoot, { recursive: true });
   const reportPath = path.join(selfRoot, "vitest-report.json");
-  const env = safeEnvironment(manifest.postgres.before, {
+  const runtimeTarget = await allocateUnboundDatabaseTarget(manifest.postgres.before);
+  const env = safeEnvironment(runtimeTarget, {
     BODYCAST_REFACTOR_FIXED_TIME: manifest.determinism.clock,
     BODYCAST_REFACTOR_CLOCK_MODE: "frozen",
     BODYCAST_REFACTOR_RANDOM_SEED: manifest.determinism.randomSeed,

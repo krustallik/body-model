@@ -54,20 +54,6 @@ bodycast_route_state_known() {
   fi
 }
 
-bodycast_assert_blue_green_rotation_supported() {
-  case "${BODYCAST_PREVIOUS_APP_UPSTREAM:-}:${BODYCAST_CANDIDATE_APP_UPSTREAM:-}" in
-    bodycast-app-prod:bodycast-app-candidate) return 0 ;;
-    bodycast-app-candidate:bodycast-app-prod)
-      echo "Reverse slot rotation is blocked until Stage 1E installs and verifies the dedicated worker owner." >&2
-      return 1
-      ;;
-    *)
-      echo "Blue-green rotation requires two distinct approved BodyCast app slots." >&2
-      return 1
-      ;;
-  esac
-}
-
 bodycast_mark_route_state_unknown() {
   local marker_dir="$(dirname "$CADDY_ROUTES_PATH")" marker temporary
   bodycast_assert_safe_routes_location || return 1

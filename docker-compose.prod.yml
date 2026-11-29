@@ -17,6 +17,7 @@ services:
       NODE_ENV: production
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       IOS_SHORTCUT_API_KEY: ${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}
+      BODYCAST_DISABLE_BACKGROUND_WORKERS:
       HOSTNAME: 0.0.0.0
       PORT: 3000
     expose:
@@ -67,6 +68,36 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks:
+      - backend
+
+  # Separate from the app service so Blue-Green can transfer worker ownership
+  # without exposing a second public upstream.
+  app-worker:
+    image: ${BODYCAST_WORKER_IMAGE:-bodycast-app:latest}
+    container_name: bodycast-app-worker-prod
+    profiles: ["worker"]
+    labels:
+      org.bodycast.release-sha: ${BODYCAST_DEPLOY_SHA:-unknown}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      IOS_SHORTCUT_API_KEY: ${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}
+      BODYCAST_DISABLE_BACKGROUND_WORKERS: "0"
+      HOSTNAME: 0.0.0.0
+      PORT: 3000
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/api/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
     networks:
       - backend
 

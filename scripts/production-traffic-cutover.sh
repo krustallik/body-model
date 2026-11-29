@@ -74,7 +74,6 @@ if [[ "$blue_green_serving" == "1" ]]; then
     echo "The authorized previous upstream differs from the exact loaded Caddy route." >&2
     exit 1
   }
-  bodycast_assert_blue_green_rotation_supported || exit 1
 fi
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
@@ -520,10 +519,47 @@ blue_green_route_transition_active=false
 blue_green_candidate_route_stage=""
 blue_green_previous_route_stage=""
 blue_green_route_state_verified=false
+blue_green_worker_handoff_active=false
+blue_green_worker_handoff_committed=false
+blue_green_worker_previous_owner_kind=""
+blue_green_worker_previous_upstream=""
+blue_green_worker_previous_container=""
+blue_green_worker_previous_image_id=""
+blue_green_worker_previous_sha=""
+blue_green_worker_previous_image_ref=""
 interrupt_blue_green_route_transition() {
   local exit_status="$1" route_parent
   trap '' INT TERM
   if [[ "$blue_green_route_transition_active" == "true" ]]; then
+    if [[ "$blue_green_worker_handoff_active" == "true" ]]; then
+      if bodycast_abort_blue_green_worker_handoff; then
+        echo "Interrupted worker handoff was rolled back to the verified prior owner and route." >&2
+        remove_staged_route_files "$blue_green_candidate_route_stage" "$blue_green_previous_route_stage" || {
+          mark_blue_green_route_unknown || true
+          exit 75
+        }
+        finish_blue_green_route_transition
+        exit "$exit_status"
+      else
+        echo "Interrupted worker handoff remains unresolved; owner/route evidence is retained without automatic route reconciliation." >&2
+        exit 75
+      fi
+    fi
+    if [[ "$blue_green_worker_handoff_committed" == "true" ]]; then
+      if remove_staged_route_files "$blue_green_previous_route_stage"; then
+        echo "Interrupted after verified worker handoff; keeping the matching candidate route and owner." >&2
+        finish_blue_green_route_transition
+        exit "$exit_status"
+      fi
+      blue_green_worker_handoff_committed=false
+      blue_green_worker_handoff_active=true
+      if bodycast_abort_blue_green_worker_handoff; then
+        echo "Interrupted handoff cleanup failed; the previous owner and matching route were restored." >&2
+      else
+        echo "Interrupted handoff cleanup and rollback could not be confirmed; route evidence is retained without automatic reconciliation." >&2
+      fi
+      exit 75
+    fi
     route_parent="$(dirname "$CADDY_ROUTES_PATH")"
     if [[ "$blue_green_candidate_route_stage" == "$route_parent"/.bodycast-route-stage.* \
       && -f "$blue_green_candidate_route_stage" && ! -L "$blue_green_candidate_route_stage" ]]; then
@@ -545,6 +581,7 @@ finish_blue_green_route_transition() {
   blue_green_candidate_route_stage=""
   blue_green_previous_route_stage=""
   blue_green_route_state_verified=false
+  blue_green_worker_handoff_committed=false
 }
 restore_blue_green_prior_route() {
   local previous_route_stage="$1" route_parent
@@ -625,6 +662,269 @@ publish_blue_green_candidate_route() {
   echo "Exact candidate route and public readiness/authorization probes passed." >&2
 }
 
+bodycast_blue_green_slot_values() {
+  local upstream="$1"
+  case "$upstream" in
+    bodycast-app-prod)
+      BODYCAST_SLOT_CONTAINER=bodycast-app-prod
+      BODYCAST_SLOT_SERVICE=app
+      BODYCAST_SLOT_IMAGE=bodycast-app:latest
+      BODYCAST_SLOT_COMPOSE_FILES=(-f "$COMPOSE_FILE")
+      ;;
+    bodycast-app-candidate)
+      BODYCAST_SLOT_CONTAINER=bodycast-app-candidate
+      BODYCAST_SLOT_SERVICE=app-candidate
+      BODYCAST_SLOT_IMAGE=bodycast-app-candidate:latest
+      BODYCAST_SLOT_COMPOSE_FILES=(-f "$COMPOSE_FILE" -f "$ROOT_DIR/docker-compose.candidate.prod.yml" --profile candidate)
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+bodycast_container_role() {
+  local container="$1" default_role="${2:-}" env disabled_count disabled role
+  env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container")" || return 1
+  disabled_count="$(printf '%s\n' "$env" | awk -F= '$1 == "BODYCAST_DISABLE_BACKGROUND_WORKERS" { count++ } END { print count + 0 }')"
+  [[ "$disabled_count" -le 1 ]] || return 1
+  disabled="$(printf '%s\n' "$env" | sed -n 's/^BODYCAST_DISABLE_BACKGROUND_WORKERS=//p')"
+  case "$disabled" in
+    1) role=web ;;
+    0) role=owner ;;
+    "")
+      [[ "$default_role" == "owner" || "$default_role" == "web" ]] || return 1
+      role="$default_role"
+      ;;
+    *) return 1 ;;
+  esac
+  printf '%s\n' "$role"
+}
+
+bodycast_assert_blue_green_container() {
+  local container="$1" expected_sha="$2" expected_image_id="$3" expected_role="$4" default_role="${5:-}"
+  local fields container_id image_id release_sha state health role
+  fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container")" || return 1
+  IFS='|' read -r container_id image_id release_sha state health <<< "$fields"
+  [[ "$container_id" =~ ^[a-f0-9]{64}$ && "$image_id" =~ ^sha256:[a-f0-9]{64}$ \
+    && "$release_sha" == "$expected_sha" && "$image_id" == "$expected_image_id" \
+    && "$state" == "running" && "$health" == "healthy" ]] || return 1
+  role="$(bodycast_container_role "$container" "$default_role")" || return 1
+  [[ "$role" == "$expected_role" ]] || return 1
+}
+
+bodycast_wait_blue_green_container() {
+  local container="$1" release_sha="$2" image_id="$3" role="$4" default_role="${5:-}" current_state attempt
+  if [[ "$container" == "$APP_CONTAINER" ]]; then
+    bash "$ROOT_DIR/scripts/production-app-container-health-wait.sh" "$release_sha" "$image_id" || return 1
+    bodycast_assert_blue_green_container "$container" "$release_sha" "$image_id" "$role" "$default_role"
+    return $?
+  fi
+  for ((attempt = 1; attempt <= 30; attempt += 1)); do
+    bodycast_assert_blue_green_container "$container" "$release_sha" "$image_id" "$role" "$default_role" && return 0
+    current_state="$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null)" || return 1
+    [[ "$current_state" == "running|starting" && "$attempt" -lt 30 ]] || break
+    sleep 5
+  done
+  echo "The exact blue-green container did not become ready within the bounded wait." >&2
+  return 1
+}
+
+bodycast_assert_blue_green_worker_topology() {
+  local previous_upstream="$1" previous_sha="$2" previous_image_id="$3"
+  local previous_container="$4" candidate_container="$5"
+  local previous_role candidate_role worker_names worker_fields worker_id worker_image worker_sha worker_state worker_health worker_restart worker_role
+  local running_owners=0
+
+  previous_role="$(bodycast_container_role "$previous_container" owner)" || {
+    echo "The previous active app role is unknown." >&2; return 1;
+  }
+  candidate_role="$(bodycast_container_role "$candidate_container" "")" || {
+    echo "The candidate app role is unknown." >&2; return 1;
+  }
+  [[ "$candidate_role" == "web" ]] || { echo "The candidate app must be worker-disabled web role." >&2; return 1; }
+  if [[ "$previous_role" == "owner" && "$previous_upstream" != "bodycast-app-prod" ]]; then
+    echo "A legacy owner in the candidate slot cannot be restored with the fixed web-only Compose overlay." >&2
+    return 1
+  fi
+
+  if ! docker image inspect --format '{{.Id}}' "$BODYCAST_PREVIOUS_SLOT_IMAGE" 2>/dev/null \
+    | grep -Fxq "$previous_image_id"; then
+    echo "The previous slot image tag is not pinned to its exact active image; rollback cannot be guaranteed." >&2
+    return 1
+  fi
+  if ! worker_names="$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}')"; then
+    echo "The fixed worker container listing failed; worker ownership is unknown." >&2
+    return 1
+  fi
+  [[ -z "$worker_names" || "$worker_names" == "bodycast-app-worker-prod" ]] || {
+    echo "The fixed worker container identity is ambiguous." >&2; return 1;
+  }
+  if [[ -n "$worker_names" ]]; then
+    worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || {
+      echo "The fixed worker identity could not be inspected." >&2; return 1;
+    }
+    IFS='|' read -r worker_id worker_image worker_sha worker_state worker_health worker_restart <<< "$worker_fields"
+    worker_role="$(bodycast_container_role bodycast-app-worker-prod "")" || {
+      echo "The fixed worker role is unknown." >&2; return 1;
+    }
+    [[ "$worker_role" == "owner" && "$worker_id" =~ ^[a-f0-9]{64}$ \
+      && "$worker_image" == "$previous_image_id" && "$worker_sha" == "$previous_sha" ]] || {
+      echo "The fixed worker does not match the previous active slot's exact image/SHA owner." >&2; return 1;
+    }
+    if [[ "$worker_state" == "running" && "$worker_health" == "healthy" ]]; then
+      running_owners=$((running_owners + 1))
+      BODYCAST_PREVIOUS_WORKER_OWNER_KIND=sidecar
+    elif [[ "$worker_state" == "exited" && "$worker_restart" == "no" ]]; then
+      : # A stopped, restart-disabled sidecar is not an active owner.
+    else
+      echo "The fixed worker is neither a healthy running owner nor safely stopped." >&2
+      return 1
+    fi
+  fi
+  if [[ "$previous_role" == "owner" ]]; then running_owners=$((running_owners + 1)); fi
+  [[ "$running_owners" -eq 1 ]] || {
+    echo "Blue-green serving requires exactly one healthy background worker owner before route publication." >&2
+    return 1
+  }
+  if [[ "$previous_role" == "owner" ]]; then
+    BODYCAST_PREVIOUS_WORKER_OWNER_KIND=app
+    [[ -z "$worker_names" || "$worker_state" == "exited" ]] || {
+      echo "The previous app and fixed sidecar both claim worker ownership." >&2; return 1;
+    }
+  elif [[ "$worker_names" != "bodycast-app-worker-prod" || "$worker_state" != "running" ]]; then
+    echo "The previous app is web-role but no healthy fixed worker sidecar owns the workers." >&2
+    return 1
+  fi
+}
+
+bodycast_compose_previous_slot_role() {
+  local upstream="$1" role="$2" release_sha="$3" disable_workers
+  [[ "$role" == "owner" || "$role" == "web" ]] || return 1
+  disable_workers=0
+  [[ "$role" != "web" ]] || disable_workers=1
+  bodycast_blue_green_slot_values "$upstream" || return 1
+  BODYCAST_DISABLE_BACKGROUND_WORKERS="$disable_workers" \
+    BODYCAST_DEPLOY_SHA="$release_sha" docker compose "${BODYCAST_SLOT_COMPOSE_FILES[@]}" \
+    up -d --no-deps --no-build --force-recreate "$BODYCAST_SLOT_SERVICE"
+}
+
+bodycast_start_worker_owner() {
+  local image_ref="$1" image_id="$2" release_sha="$3"
+  BODYCAST_WORKER_IMAGE="$image_ref" BODYCAST_DEPLOY_SHA="$release_sha" \
+    docker compose -f "$COMPOSE_FILE" --profile worker up -d --no-deps --no-build --force-recreate app-worker || return 1
+  bodycast_wait_blue_green_container bodycast-app-worker-prod "$release_sha" "$image_id" owner
+}
+
+bodycast_stop_worker_owner() {
+  local worker_names worker_state worker_restart
+  if ! worker_names="$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}')"; then
+    echo "The fixed worker listing failed; stopping it cannot be confirmed." >&2
+    return 1
+  fi
+  [[ -z "$worker_names" || "$worker_names" == "bodycast-app-worker-prod" ]] || return 1
+  [[ -n "$worker_names" ]] || return 0
+  docker update --restart=no bodycast-app-worker-prod >/dev/null || return 1
+  docker stop --time 10 bodycast-app-worker-prod >/dev/null || return 1
+  worker_state="$(docker inspect --format '{{.State.Status}}' bodycast-app-worker-prod)" || return 1
+  worker_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || return 1
+  [[ "$worker_state" == "exited" && "$worker_restart" == "no" ]]
+}
+
+bodycast_restore_blue_green_worker_owner() {
+  local previous_upstream="$1" previous_owner_kind="$2" previous_container="$3"
+  local previous_image_id="$4" previous_sha="$5" previous_image_ref="$6"
+  if [[ "$previous_owner_kind" == "app" ]]; then
+    if ! bodycast_compose_previous_slot_role "$previous_upstream" owner "$previous_sha"; then
+      echo "The previous app worker owner could not be recreated." >&2
+      return 1
+    fi
+    bodycast_wait_blue_green_container "$previous_container" "$previous_sha" "$previous_image_id" owner owner || {
+      echo "The previous app worker owner did not return with its exact image/SHA and readiness." >&2
+      return 1
+    }
+  elif [[ "$previous_owner_kind" == "sidecar" ]]; then
+    if ! bodycast_start_worker_owner "$previous_image_ref" "$previous_image_id" "$previous_sha"; then
+      echo "The previous fixed worker owner could not be restored and verified." >&2
+      return 1
+    fi
+  else
+    echo "The previous worker owner kind is unknown; route restoration is blocked." >&2
+    return 1
+  fi
+}
+
+bodycast_handoff_blue_green_worker_owner() {
+  local previous_upstream="$1" candidate_upstream="$2" previous_owner_kind="$3"
+  local previous_container="$4" previous_image_id="$5" previous_sha="$6" previous_image_ref="$7"
+  local candidate_image_ref="$8" candidate_image_id="$9" candidate_sha="${10}"
+  local previous_route_stage="${11}"
+  blue_green_worker_handoff_active=true
+  blue_green_worker_previous_owner_kind="$previous_owner_kind"
+  blue_green_worker_previous_upstream="$previous_upstream"
+  blue_green_worker_previous_container="$previous_container"
+  blue_green_worker_previous_image_id="$previous_image_id"
+  blue_green_worker_previous_sha="$previous_sha"
+  blue_green_worker_previous_image_ref="$previous_image_ref"
+  if [[ "$previous_owner_kind" == "app" ]]; then
+    if ! bodycast_compose_previous_slot_role "$previous_upstream" web "$previous_sha" \
+      || ! bodycast_wait_blue_green_container "$previous_container" "$previous_sha" "$previous_image_id" web owner; then
+      echo "The previous app could not be retained as an exact healthy web rollback slot." >&2
+      if ! bodycast_restore_blue_green_worker_owner "$previous_upstream" app "$previous_container" \
+        "$previous_image_id" "$previous_sha" "$previous_image_ref"; then
+        echo "The previous worker owner could not be restored; the candidate route and recovery evidence are retained." >&2
+        return 75
+      fi
+      restore_blue_green_prior_route "$previous_route_stage" "$previous_upstream" || return 75
+      blue_green_worker_handoff_active=false
+      return 1
+    fi
+  elif [[ "$previous_owner_kind" == "sidecar" ]]; then
+    if ! bodycast_stop_worker_owner; then
+      echo "The previous fixed worker owner could not be confirmed stopped; candidate worker start is blocked." >&2
+      return 75
+    fi
+  else
+    echo "The previous worker owner kind is unknown; worker handoff is blocked." >&2
+    blue_green_worker_handoff_active=false
+    return 1
+  fi
+
+  if bodycast_start_worker_owner "$candidate_image_ref" "$candidate_image_id" "$candidate_sha" \
+    && bodycast_verify_exact_serving_route "$candidate_upstream" \
+    && bodycast_probe_public_current_app; then
+    blue_green_worker_handoff_committed=true
+    blue_green_worker_handoff_active=false
+    return 0
+  fi
+  echo "Candidate worker readiness or serving-route verification failed; restoring the previous worker owner before the prior route." >&2
+  if ! bodycast_stop_worker_owner; then
+    echo "Candidate worker stop is UNKNOWN; the prior worker owner and route were not restored." >&2
+    return 75
+  fi
+  if ! bodycast_restore_blue_green_worker_owner "$previous_upstream" "$previous_owner_kind" \
+    "$previous_container" "$previous_image_id" "$previous_sha" "$previous_image_ref"; then
+    echo "The prior worker owner is not healthy; the candidate route is retained for recovery." >&2
+    return 75
+  fi
+  if ! restore_blue_green_prior_route "$previous_route_stage" "$previous_upstream"; then
+    echo "The prior worker owner is healthy, but its exact route could not be restored." >&2
+    return 75
+  fi
+  blue_green_worker_handoff_active=false
+  return 1
+}
+
+bodycast_abort_blue_green_worker_handoff() {
+  [[ "$blue_green_worker_handoff_active" == "true" ]] || return 0
+  bodycast_stop_worker_owner || return 1
+  bodycast_restore_blue_green_worker_owner "$blue_green_worker_previous_upstream" \
+    "$blue_green_worker_previous_owner_kind" "$blue_green_worker_previous_container" \
+    "$blue_green_worker_previous_image_id" "$blue_green_worker_previous_sha" \
+    "$blue_green_worker_previous_image_ref" || return 1
+  restore_blue_green_prior_route "$blue_green_previous_route_stage" \
+    "$blue_green_worker_previous_upstream" || return 1
+  blue_green_worker_handoff_active=false
+}
+
 remove_staged_route_files() {
   local route_parent staged
   route_parent="$(dirname "$CADDY_ROUTES_PATH")"
@@ -642,6 +942,8 @@ serve_training_release() {
   local fence_output_fd fence_input_fd fence_pid fence_deadline fence_remaining fence_line fence_ready=false
   local fence_status fence_route_budget_ms app_release_sha app_health expected_prisma_database_identity serving_db_identity require_absent_marker=false route_marker_sha migration_free_marker_mode=none blue_green_publish_status
   local blue_green_serving="${BODYCAST_BLUE_GREEN_SERVING:-0}" previous_route_stage expected_previous_identity previous_app_identity
+  local previous_app_sha previous_app_image_id previous_image_ref previous_worker_owner_kind
+  local BODYCAST_PREVIOUS_SLOT_IMAGE BODYCAST_PREVIOUS_WORKER_OWNER_KIND
   local recovered_v4_release=false recovery_marker_path recovery_marker_digest
   previous_route_stage=""
 
@@ -768,6 +1070,11 @@ serve_training_release() {
       && "${BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID:-}" =~ ^[a-f0-9]{64}$ ]] || {
       echo "Blue-green serving requires the exact captured prior app SHA/image/container identity." >&2; return 1;
     }
+    previous_app_sha="$BODYCAST_EXPECTED_PREVIOUS_APP_SHA"
+    previous_app_image_id="$BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID"
+    bodycast_blue_green_slot_values "$previous_upstream" || return 1
+    previous_image_ref="$BODYCAST_SLOT_IMAGE"
+    BODYCAST_PREVIOUS_SLOT_IMAGE="$previous_image_ref"
     expected_previous_identity="${BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_SHA}|running|healthy"
     previous_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$previous_container")"
     [[ "$previous_app_identity" == "$expected_previous_identity" ]] || {
@@ -775,6 +1082,9 @@ serve_training_release() {
     }
     bodycast_verify_exact_serving_route "$previous_upstream"
     bodycast_probe_public_current_app
+    bodycast_assert_blue_green_worker_topology "$previous_upstream" "$previous_app_sha" \
+      "$previous_app_image_id" "$previous_container" "$candidate_container" || return 1
+    previous_worker_owner_kind="$BODYCAST_PREVIOUS_WORKER_OWNER_KIND"
   fi
   if [[ "$migration_free_serving" == "true" ]]; then
     app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$candidate_container")"
@@ -1077,6 +1387,21 @@ serve_training_release() {
     return 1
   fi
   if [[ "$migration_free_serving" == "true" && "$migration_free_marker_mode" == "none" ]]; then
+    if [[ "$blue_green_serving" == "1" ]]; then
+      if bodycast_handoff_blue_green_worker_owner "$previous_upstream" "$candidate_upstream" \
+        "$previous_worker_owner_kind" "$previous_container" "$previous_app_image_id" \
+        "$previous_app_sha" "$previous_image_ref" "$candidate_image" "$app_image_id" \
+        "$expected_release_sha" "$previous_route_stage"; then
+        :
+      else
+        local worker_handoff_status=$?
+        if [[ "$worker_handoff_status" -eq 1 ]]; then
+          remove_staged_route_files "$staged_route" "$previous_route_stage" || return 75
+          finish_blue_green_route_transition
+        fi
+        return "$worker_handoff_status"
+      fi
+    fi
     if ! remove_staged_route_files "$previous_route_stage"; then
       echo "Candidate is serving, but the prior Blue-Green route stage could not be removed; automatic slot rotation remains blocked." >&2
       return 1
@@ -1123,6 +1448,19 @@ serve_training_release() {
     rm -f -- "$marker_backup"
   fi
   if [[ "$blue_green_serving" == "1" ]]; then
+    if bodycast_handoff_blue_green_worker_owner "$previous_upstream" "$candidate_upstream" \
+      "$previous_worker_owner_kind" "$previous_container" "$previous_app_image_id" \
+      "$previous_app_sha" "$previous_image_ref" "$candidate_image" "$app_image_id" \
+      "$expected_release_sha" "$previous_route_stage"; then
+      :
+    else
+      local worker_handoff_status=$?
+      if [[ "$worker_handoff_status" -eq 1 ]]; then
+        remove_staged_route_files "$staged_route" "$previous_route_stage" || return 75
+        finish_blue_green_route_transition
+      fi
+      return "$worker_handoff_status"
+    fi
     if ! remove_staged_route_files "$previous_route_stage"; then
       echo "Candidate is serving, but the prior Blue-Green route stage could not be removed; automatic slot rotation remains blocked." >&2
       return 1

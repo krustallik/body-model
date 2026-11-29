@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { bashAvailable, maintenanceRoute, createFixture, runFixture, runFixtureAsync, stagedCandidatePath, assertStageOutsideLiveRoutes, assertNoWatcherServingBeforeAtomicPublish, CANDIDATE_CONTAINER_ID, PREVIOUS_CONTAINER_ID, PREVIOUS_IMAGE_ID, PREVIOUS_SHA, PRODUCTION_DB_ENDPOINT_IDENTITY, PRODUCTION_DB_IDENTITY, servingRoute } from "./helpers/production-release-cutover-fixture";
+import { bashAvailable, maintenanceRoute, createFixture, runFixture, runFixtureAsync, stagedCandidatePath, assertStageOutsideLiveRoutes, assertNoWatcherServingBeforeAtomicPublish, CANDIDATE_CONTAINER_ID, CANDIDATE_IMAGE_ID, PREVIOUS_CONTAINER_ID, PREVIOUS_IMAGE_ID, PREVIOUS_SHA, PRODUCTION_DB_ENDPOINT_IDENTITY, PRODUCTION_DB_IDENTITY, servingRoute } from "./helpers/production-release-cutover-fixture";
 
 function prepareTrainingServeFixture(options: { includeTrainingMigration?: boolean } = {}) {
   const fixture = createFixture();
@@ -79,11 +79,55 @@ function prepareBlueGreenServingFixture(options: { includeTrainingMigration?: bo
   writeFileSync(path.join(fixture.root, "candidate-app-container-id"), `${CANDIDATE_CONTAINER_ID}\n`);
   writeFileSync(path.join(fixture.root, "candidate-app-status"), "healthy\n");
   writeFileSync(path.join(fixture.root, "candidate-app-restart"), "always\n");
+  writeFileSync(path.join(fixture.root, "candidate-app-role"), "web\n");
+  writeFileSync(path.join(fixture.root, "candidate-app-workers-disabled"), "1\n");
+  writeFileSync(path.join(fixture.root, "app-role"), "owner\n");
+  writeFileSync(path.join(fixture.root, "app-workers-disabled"), "0\n");
+  writeFileSync(path.join(fixture.root, "worker-present"), "false\n");
+  writeFileSync(path.join(fixture.root, "image-latest"), `${PREVIOUS_IMAGE_ID}\n`);
   fixture.env.CANDIDATE_SHA = trainingReleaseSha;
   fixture.env.ADVANCE_SHA = trainingReleaseSha;
   fixture.env.PREVIOUS_APP_RELEASE_SHA = previousAppSha;
   fixture.candidateSha = trainingReleaseSha;
   fixture.env.CANDIDATE_CONTAINER_ID = CANDIDATE_CONTAINER_ID;
+  return fixture;
+}
+
+function prepareReverseBlueGreenServingFixture() {
+  const fixture = prepareBlueGreenServingFixture();
+  writeFileSync(path.join(fixture.routes, "bodycast.caddy"), servingRoute("bodycast-app-candidate"));
+  writeFileSync(path.join(fixture.root, "active-route"), "serving\n");
+  writeFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "bodycast-app-candidate\n");
+
+  writeFileSync(path.join(fixture.root, "app-present"), "true\n");
+  writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
+  writeFileSync(path.join(fixture.root, "app-image-id"), `${CANDIDATE_IMAGE_ID}\n`);
+  writeFileSync(path.join(fixture.root, "app-container-id"), `${PREVIOUS_CONTAINER_ID}\n`);
+  writeFileSync(path.join(fixture.root, "app-status"), "healthy\n");
+  writeFileSync(path.join(fixture.root, "app-role"), "web\n");
+  writeFileSync(path.join(fixture.root, "app-workers-disabled"), "1\n");
+
+  writeFileSync(path.join(fixture.root, "candidate-app-present"), "true\n");
+  writeFileSync(path.join(fixture.root, "candidate-app-sha"), `${fixture.env.PREVIOUS_APP_RELEASE_SHA}\n`);
+  writeFileSync(path.join(fixture.root, "candidate-app-image-id"), `${PREVIOUS_IMAGE_ID}\n`);
+  writeFileSync(path.join(fixture.root, "candidate-app-container-id"), `${CANDIDATE_CONTAINER_ID}\n`);
+  writeFileSync(path.join(fixture.root, "candidate-app-status"), "healthy\n");
+  writeFileSync(path.join(fixture.root, "candidate-app-role"), "web\n");
+  writeFileSync(path.join(fixture.root, "candidate-app-workers-disabled"), "1\n");
+
+  writeFileSync(path.join(fixture.root, "image-latest"), `${CANDIDATE_IMAGE_ID}\n`);
+  writeFileSync(path.join(fixture.root, "worker-present"), "true\n");
+  writeFileSync(path.join(fixture.root, "worker-image-id"), `${PREVIOUS_IMAGE_ID}\n`);
+  writeFileSync(path.join(fixture.root, "worker-sha"), `${fixture.env.PREVIOUS_APP_RELEASE_SHA}\n`);
+  writeFileSync(path.join(fixture.root, "worker-status"), "healthy\n");
+  writeFileSync(path.join(fixture.root, "worker-restart"), "unless-stopped\n");
+  writeFileSync(path.join(fixture.root, "worker-role"), "owner\n");
+  writeFileSync(path.join(fixture.root, "worker-workers-disabled"), "0\n");
+
+  fixture.env.BODYCAST_PREVIOUS_APP_UPSTREAM = "bodycast-app-candidate";
+  fixture.env.BODYCAST_CANDIDATE_APP_UPSTREAM = "bodycast-app-prod";
+  fixture.env.BODYCAST_PREVIOUS_SLOT_IMAGE = "bodycast-app-candidate:latest";
+  fixture.env.BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID = CANDIDATE_CONTAINER_ID;
   return fixture;
 }
 
@@ -147,11 +191,45 @@ function blueGreenServeOverrides(fixture: ReturnType<typeof createFixture>, over
     BODYCAST_EXPECTED_PRISMA_DB_IDENTITY: PRODUCTION_DB_ENDPOINT_IDENTITY,
     BODYCAST_EXPECTED_PREVIOUS_APP_SHA: fixture.env.PREVIOUS_APP_RELEASE_SHA ?? fixture.candidateSha,
     BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID: PREVIOUS_IMAGE_ID,
-    BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID: PREVIOUS_CONTAINER_ID,
-    BODYCAST_PREVIOUS_APP_UPSTREAM: "bodycast-app-prod",
-    BODYCAST_CANDIDATE_APP_UPSTREAM: "bodycast-app-candidate",
+    BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID: fixture.env.BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID ?? PREVIOUS_CONTAINER_ID,
+    BODYCAST_PREVIOUS_SLOT_IMAGE: fixture.env.BODYCAST_PREVIOUS_SLOT_IMAGE ?? "bodycast-app:latest",
+    BODYCAST_PREVIOUS_APP_UPSTREAM: fixture.env.BODYCAST_PREVIOUS_APP_UPSTREAM ?? "bodycast-app-prod",
+    BODYCAST_CANDIDATE_APP_UPSTREAM: fixture.env.BODYCAST_CANDIDATE_APP_UPSTREAM ?? "bodycast-app-candidate",
     ...overrides,
   };
+}
+
+async function interruptCommittedHandoffCleanup(fixture: ReturnType<typeof createFixture>) {
+  const signalPoint = path.join(fixture.root, "events.log.worker-handoff-signal");
+  const script = [
+    "rm() {",
+    "  if [[ \"$*\" == *\".bodycast-route-stage.\"* && \"$(cat \"$WORKER_PRESENT_FILE\" 2>/dev/null || true)\" == \"true\" && ! -e \"$EVENT_LOG.worker-handoff-signal\" ]]; then",
+    "    : > \"$EVENT_LOG.worker-handoff-signal\"",
+    "    kill -TERM \"$$\"",
+    "  fi",
+    "  if [[ \"$*\" == *\".bodycast-route-stage.\"* && \"${FAIL_BLUE_GREEN_ROUTE_STAGE_CLEANUP:-0}\" == \"1\" ]]; then",
+    "    printf '%s\\n' \"worker-handoff-stage-cleanup-failed\" >> \"$EVENT_LOG\"",
+    "    return 1",
+    "  fi",
+    "  command rm \"$@\"",
+    "}",
+    "export -f rm",
+    "bash scripts/production-traffic-cutover.sh migration-free-serving",
+  ].join("\n");
+  const result = await runFixtureAsync(fixture, script, blueGreenServeOverrides(fixture, {
+    FAIL_BLUE_GREEN_ROUTE_STAGE_CLEANUP: "1",
+  }));
+  return { result, signalPoint };
+}
+
+function expectOneWorkerOwnerAcrossTransitions(fixture: ReturnType<typeof createFixture>) {
+  const counts = readFileSync(path.join(fixture.root, "events.log"), "utf8")
+    .split(/\r?\n/)
+    .filter((event) => event.startsWith("worker-owner-count:"))
+    .map((event) => Number(event.slice("worker-owner-count:".length)));
+  expect(counts.length).toBeGreaterThan(0);
+  expect(counts.every((count) => count <= 1)).toBe(true);
+  expect(counts[counts.length - 1]).toBe(1);
 }
 
 describe("serving-route commit boundary", () => {
@@ -226,7 +304,7 @@ describe("serving-route commit boundary", () => {
     writeFileSync(path.join(fixture.repo, "scripts", "marker-rollback-harness.sh"), harness);
     const result = runFixture(fixture, "bash scripts/marker-rollback-harness.sh", { PREVIOUS_SHA });
 
-    expect(result.status).toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stdout + result.stderr).toContain("Prior migration-free handoff marker SHA/state/digest was restored exactly.");
   });
 
@@ -289,12 +367,25 @@ describe("serving-route commit boundary", () => {
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
       blueGreenServeOverrides(fixture));
 
-    expect(result.status).toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(readFileSync(routePath, "utf8")).toContain("reverse_proxy bodycast-app-candidate:3000");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     expect(readFileSync(path.join(fixture.root, "app-status"), "utf8").trim()).toBe("healthy");
     expect(readFileSync(path.join(fixture.root, "candidate-app-status"), "utf8").trim()).toBe("healthy");
+    expect(readFileSync(path.join(fixture.root, "app-role"), "utf8").trim()).toBe("web");
+    expect(readFileSync(path.join(fixture.root, "worker-present"), "utf8").trim()).toBe("true");
+    expect(readFileSync(path.join(fixture.root, "worker-role"), "utf8").trim()).toBe("owner");
+    expect(readFileSync(path.join(fixture.root, "worker-image-id"), "utf8").trim()).toBe(CANDIDATE_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "worker-sha"), "utf8").trim()).toBe(fixture.candidateSha);
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
+    const eventLines = events.trim().split(/\r?\n/);
+    const routePublished = eventLines.indexOf("live-route-mutation:serving");
+    const priorOwnerDemoted = eventLines.indexOf(`app-worker-role:${fixture.env.PREVIOUS_APP_RELEASE_SHA}:web`);
+    const candidateOwnerStarted = eventLines.indexOf(`compose-up-worker:${fixture.candidateSha}:${CANDIDATE_IMAGE_ID}`);
+    expect(routePublished).toBeGreaterThan(-1);
+    expect(routePublished).toBeLessThan(priorOwnerDemoted);
+    expect(priorOwnerDemoted).toBeLessThan(candidateOwnerStarted);
+    expectOneWorkerOwnerAcrossTransitions(fixture);
     expect(events).not.toContain("training-refresh-current");
     expect(events).not.toContain("unified-v4-fence-start");
     expect(events).not.toContain("unified-v4-fence-committed");
@@ -302,7 +393,45 @@ describe("serving-route commit boundary", () => {
     expect(events).not.toContain("compose-remove-app");
     expect(events).toContain("public-probe:200:https://bodycast.example.test/login");
     expect(events).toContain("public-probe:401:https://bodycast.example.test/api/v1/days?limit=1");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).toContain("--assert-prisma-database-identity");
+    const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
+    expect(dockerLog).toContain("--assert-prisma-database-identity");
+    expect(dockerLog).toContain("--no-build --force-recreate app");
+    expect(dockerLog).toContain("--no-build --force-recreate app-worker");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("restores the previous worker owner before restoring its route when candidate worker readiness fails", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, { FAIL_CANDIDATE_WORKER_START: "1" }));
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "app-role"), "utf8").trim()).toBe("owner");
+    expect(readFileSync(path.join(fixture.root, "worker-status"), "utf8").trim()).toBe("exited");
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
+    const candidateOwnerFailed = events.indexOf(`compose-up-worker-failed:${fixture.candidateSha}`);
+    const failedOwnerStopped = events.indexOf("worker-stop-confirmed");
+    const priorOwnerRestored = events.lastIndexOf(`app-worker-role:${fixture.env.PREVIOUS_APP_RELEASE_SHA}:owner`);
+    const priorRouteRestored = events.lastIndexOf("live-route-mutation:serving");
+    expect(candidateOwnerFailed).toBeGreaterThan(-1);
+    expect(candidateOwnerFailed).toBeLessThan(failedOwnerStopped);
+    expect(failedOwnerStopped).toBeLessThan(priorOwnerRestored);
+    expect(priorOwnerRestored).toBeLessThan(priorRouteRestored);
+    expectOneWorkerOwnerAcrossTransitions(fixture);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("rejects a candidate app whose worker-disable flag is not enabled", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routeBefore = readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8");
+    writeFileSync(path.join(fixture.root, "candidate-app-workers-disabled"), "0\n");
+
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture));
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+    expect(result.stderr).toContain("The candidate app must be worker-disabled web role.");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(routeBefore);
+    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toMatch(/compose up|caddy-reload|live-route-mutation/);
   }, 30_000);
 
   it.skipIf(!bashAvailable)("probes anonymous Auth access before committing a blue-green candidate route", () => {
@@ -501,7 +630,7 @@ describe("serving-route commit boundary", () => {
     expect(readdirSync(routeParent).some((name) => name.startsWith(".bodycast-route-stage."))).toBe(false);
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("leaves no stale Blue-Green route stage before the next slot-selection retry", () => {
+  it.skipIf(!bashAvailable)("leaves no stale Blue-Green route stage after a successful slot cutover", () => {
     const fixture = prepareBlueGreenServingFixture();
     const routeParent = path.dirname(fixture.routes);
     const stageFiles = () => readdirSync(routeParent).filter((name) => name.startsWith(".bodycast-route-stage."));
@@ -513,13 +642,6 @@ describe("serving-route commit boundary", () => {
     const first = runFixture(fixture, "bash scripts/deploy.sh", deployOverrides);
 
     expect(first.status, `${first.stdout}\n${first.stderr}`).toBe(0);
-    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
-      .toContain("reverse_proxy bodycast-app-candidate:3000");
-    expect(stageFiles()).toHaveLength(0);
-
-    const second = runFixture(fixture, "bash scripts/deploy.sh", deployOverrides);
-    expect(second.status, `${second.stdout}\n${second.stderr}`).not.toBe(0);
-    expect(second.stderr).toContain("Reverse slot rotation is blocked until Stage 1E installs and verifies the dedicated worker owner.");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
       .toContain("reverse_proxy bodycast-app-candidate:3000");
     expect(stageFiles()).toHaveLength(0);
@@ -587,54 +709,102 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("true");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("blocks reverse slot rotation until dedicated worker ownership is available", () => {
+  it.skipIf(!bashAvailable)("rotates from the candidate slot back to production while transferring the worker sidecar", () => {
+    const fixture = prepareReverseBlueGreenServingFixture();
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture));
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
+      .toContain("reverse_proxy bodycast-app-prod:3000");
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim())
+      .toBe("bodycast-app-prod");
+    expect(readFileSync(path.join(fixture.root, "worker-present"), "utf8").trim()).toBe("true");
+    expect(readFileSync(path.join(fixture.root, "worker-role"), "utf8").trim()).toBe("owner");
+    expect(readFileSync(path.join(fixture.root, "worker-image-id"), "utf8").trim()).toBe(CANDIDATE_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "worker-sha"), "utf8").trim()).toBe(fixture.candidateSha);
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
+    const routePublished = events.indexOf("live-route-mutation:serving");
+    const oldWorkerStopped = events.indexOf("worker-stop-confirmed");
+    const candidateWorkerStarted = events.indexOf(`compose-up-worker:${fixture.candidateSha}:${CANDIDATE_IMAGE_ID}`);
+    expect(routePublished).toBeGreaterThan(-1);
+    expect(routePublished).toBeLessThan(oldWorkerStopped);
+    expect(oldWorkerStopped).toBeLessThan(candidateWorkerStarted);
+    expectOneWorkerOwnerAcrossTransitions(fixture);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("restores the previous sidecar owner before its route when reverse rotation worker startup fails", () => {
+    const fixture = prepareReverseBlueGreenServingFixture();
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, { FAIL_CANDIDATE_WORKER_START: "1" }));
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
+      .toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim())
+      .toBe("bodycast-app-candidate");
+    expect(readFileSync(path.join(fixture.root, "worker-present"), "utf8").trim()).toBe("true");
+    expect(readFileSync(path.join(fixture.root, "worker-status"), "utf8").trim()).toBe("healthy");
+    expect(readFileSync(path.join(fixture.root, "worker-image-id"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "worker-sha"), "utf8").trim())
+      .toBe(fixture.env.PREVIOUS_APP_RELEASE_SHA);
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/);
+    const routePublished = events.indexOf("live-route-mutation:serving");
+    const candidateOwnerFailed = events.indexOf(`compose-up-worker-failed:${fixture.candidateSha}`);
+    const candidateOwnerStopped = events.lastIndexOf("worker-stop-confirmed");
+    const priorOwnerRestored = events.indexOf(
+      `compose-up-worker:${fixture.env.PREVIOUS_APP_RELEASE_SHA}:${PREVIOUS_IMAGE_ID}`,
+    );
+    const priorRouteRestored = events.lastIndexOf("live-route-mutation:serving");
+    expect(routePublished).toBeGreaterThan(-1);
+    expect(candidateOwnerFailed).toBeGreaterThan(routePublished);
+    expect(candidateOwnerStopped).toBeGreaterThan(candidateOwnerFailed);
+    expect(priorOwnerRestored).toBeGreaterThan(candidateOwnerStopped);
+    expect(priorRouteRestored).toBeGreaterThan(priorOwnerRestored);
+    expectOneWorkerOwnerAcrossTransitions(fixture);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("does not let route reconciliation switch slots when interrupted worker rollback is unconfirmed", async () => {
     const fixture = prepareBlueGreenServingFixture();
-    const routePath = path.join(fixture.routes, "bodycast.caddy");
-    const priorRoute = servingRoute("bodycast-app-candidate");
-    writeFileSync(routePath, servingRoute("bodycast-app-candidate"));
-    writeFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "bodycast-app-candidate\n");
-    writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
-    writeFileSync(path.join(fixture.root, "app-image-id"), `${fixture.env.CANDIDATE_IMAGE_ID}\n`);
-    writeFileSync(path.join(fixture.root, "app-container-id"), `${PREVIOUS_CONTAINER_ID}\n`);
-    writeFileSync(path.join(fixture.root, "app-status"), "healthy\n");
-    writeFileSync(path.join(fixture.root, "candidate-app-present"), "true\n");
-    writeFileSync(path.join(fixture.root, "candidate-app-sha"), `${fixture.env.PREVIOUS_APP_RELEASE_SHA}\n`);
-    writeFileSync(path.join(fixture.root, "candidate-app-image-id"), `${PREVIOUS_IMAGE_ID}\n`);
-    writeFileSync(path.join(fixture.root, "candidate-app-container-id"), `${CANDIDATE_CONTAINER_ID}\n`);
-    writeFileSync(path.join(fixture.root, "candidate-app-status"), "healthy\n");
+    const interrupted = await runFixtureAsync(fixture, [
+      "docker() {",
+      "  if [[ \"$*\" == \"stop --time 10 bodycast-app-worker-prod\" && \"${FAIL_CANDIDATE_WORKER_STOP:-0}\" == \"1\" ]]; then",
+      "    printf '%s\\n' candidate-worker-stop-unconfirmed >> \"$EVENT_LOG\"",
+      "    return 1",
+      "  fi",
+      "  command docker \"$@\"",
+      "  local status=$?",
+      "  if [[ \"$*\" == *\"--profile worker up -d --no-deps --no-build --force-recreate app-worker\"* && ! -e \"$EVENT_LOG.worker-handoff-signal\" ]]; then",
+      "    : > \"$EVENT_LOG.worker-handoff-signal\"",
+      "    kill -TERM \"$BASHPID\"",
+      "  fi",
+      "  return \"$status\"",
+      "}",
+      "export -f docker",
+      "bash scripts/production-traffic-cutover.sh migration-free-serving",
+    ].join("\n"), blueGreenServeOverrides(fixture, { FAIL_CANDIDATE_WORKER_STOP: "1" }));
+    const routeParent = path.dirname(fixture.routes);
+    const unknownMarker = path.join(routeParent, ".bodycast-route-unknown");
+    const routeStages = readdirSync(routeParent).filter((name) => name.startsWith(".bodycast-route-stage."));
 
-    const deployResult = runFixture(fixture, "bash scripts/deploy.sh", {
-      DEPLOY_SHA: fixture.candidateSha,
-      BODYCAST_MIGRATION_FREE_CANDIDATE: "1",
-      BODYCAST_NON_SERVING_DEPLOY: "1",
-      BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE: "fixture-token",
-    });
-    expect(deployResult.status, `${deployResult.stdout}\n${deployResult.stderr}`).not.toBe(0);
-    expect(deployResult.stderr).toContain("Reverse slot rotation is blocked until Stage 1E installs and verifies the dedicated worker owner.");
-    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toMatch(/compose|image tag|caddy-reload/);
+    expect(interrupted.status, `${interrupted.stdout}\n${interrupted.stderr}`).toBe(75);
+    expect(readFileSync(fixture.routes + "/bodycast.caddy", "utf8"))
+      .toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim())
+      .toBe("bodycast-app-candidate");
+    expect(readFileSync(path.join(fixture.root, "app-role"), "utf8").trim()).toBe("web");
+    expect(readFileSync(path.join(fixture.root, "worker-role"), "utf8").trim()).toBe("owner");
+    expect(existsSync(unknownMarker)).toBe(false);
+    expect(routeStages).toHaveLength(1);
 
-    const directServeResult = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve",
-      blueGreenServeOverrides(fixture, {
-        BODYCAST_MIGRATION_FREE_SERVE: "0",
-        BODYCAST_PREVIOUS_APP_UPSTREAM: "bodycast-app-candidate",
-        BODYCAST_CANDIDATE_APP_UPSTREAM: "bodycast-app-prod",
-        BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID: CANDIDATE_CONTAINER_ID,
-      }));
-    expect(directServeResult.status, `${directServeResult.stdout}\n${directServeResult.stderr}`).not.toBe(0);
-    expect(directServeResult.stderr).toContain("Reverse slot rotation is blocked until Stage 1E installs and verifies the dedicated worker owner.");
-    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toMatch(/compose up|caddy-reload/);
-
-    const cutoverResult = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
-      blueGreenServeOverrides(fixture, {
-        BODYCAST_PREVIOUS_APP_UPSTREAM: "bodycast-app-candidate",
-        BODYCAST_CANDIDATE_APP_UPSTREAM: "bodycast-app-prod",
-        BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID: CANDIDATE_CONTAINER_ID,
-      }));
-    expect(cutoverResult.status, `${cutoverResult.stdout}\n${cutoverResult.stderr}`).not.toBe(0);
-    expect(cutoverResult.stderr).toContain("Reverse slot rotation is blocked until Stage 1E installs and verifies the dedicated worker owner.");
-    expect(readFileSync(routePath, "utf8")).toBe(priorRoute);
+    const retry = runFixture(fixture,
+      "source scripts/production-route-primitives.sh; bodycast_reconcile_unknown_route",
+      { BODYCAST_BLUE_GREEN_SERVING: "1" });
+    expect(retry.status).not.toBe(0);
+    expect(retry.stderr).toContain("A staged route exists without its unresolved marker; route ownership is ambiguous and automatic reconciliation is blocked.");
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim())
+      .toBe("bodycast-app-candidate");
+    expect(readdirSync(routeParent).filter((name) => name.startsWith(".bodycast-route-stage."))).toHaveLength(1);
   }, 30_000);
 
   it.skipIf(!bashAvailable)("blocks a slot rotation when loaded Caddy and the on-disk route disagree", () => {
@@ -737,6 +907,62 @@ describe("serving-route commit boundary", () => {
     expect(existsSync(unresolvedMarker)).toBe(false);
     expect(readdirSync(routeParent).some((name) => name.startsWith(".bodycast-route-stage."))).toBe(false);
   }, 30_000);
+
+  it.skipIf(!bashAvailable)("restores the matching prior worker and route if interrupted committed-handoff cleanup fails", async () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const { result: interrupted, signalPoint } = await interruptCommittedHandoffCleanup(fixture);
+    const routeParent = path.dirname(fixture.routes);
+    const unresolvedMarker = path.join(routeParent, ".bodycast-route-unknown");
+
+    expect(interrupted.status, `${interrupted.stdout}\n${interrupted.stderr}`).toBe(75);
+    expect(existsSync(signalPoint)).toBe(true);
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
+      .toContain("reverse_proxy bodycast-app-prod:3000");
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim())
+      .toBe("bodycast-app-prod");
+    expect(readFileSync(path.join(fixture.root, "app-role"), "utf8").trim()).toBe("owner");
+    expect(readFileSync(path.join(fixture.root, "worker-status"), "utf8").trim()).toBe("exited");
+    expect(existsSync(unresolvedMarker)).toBe(false);
+    expect(readdirSync(routeParent).filter((name) => name.startsWith(".bodycast-route-stage."))).toHaveLength(0);
+    expectOneWorkerOwnerAcrossTransitions(fixture);
+
+    const retry = runFixture(fixture,
+      "source scripts/production-route-primitives.sh; bodycast_reconcile_unknown_route; bodycast_current_serving_upstream",
+      { BODYCAST_BLUE_GREEN_SERVING: "1" });
+    expect(retry.status, `${retry.stdout}\n${retry.stderr}`).toBe(0);
+    expect(retry.stdout.trim()).toBe("bodycast-app-prod");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("allows reverse slot retry after committed-handoff cleanup interruption restores the candidate owner and route", async () => {
+    const fixture = prepareReverseBlueGreenServingFixture();
+    const { result: interrupted, signalPoint } = await interruptCommittedHandoffCleanup(fixture);
+    const routePath = path.join(fixture.routes, "bodycast.caddy");
+    const routeParent = path.dirname(fixture.routes);
+    const unresolvedMarker = path.join(routeParent, ".bodycast-route-unknown");
+
+    expect(interrupted.status, `${interrupted.stdout}\n${interrupted.stderr}`).toBe(75);
+    expect(existsSync(signalPoint)).toBe(true);
+    expect(readFileSync(routePath, "utf8")).toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim())
+      .toBe("bodycast-app-candidate");
+    expect(readFileSync(path.join(fixture.root, "worker-present"), "utf8").trim()).toBe("true");
+    expect(readFileSync(path.join(fixture.root, "worker-image-id"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "worker-sha"), "utf8").trim())
+      .toBe(fixture.env.PREVIOUS_APP_RELEASE_SHA);
+    expect(existsSync(unresolvedMarker)).toBe(false);
+    expect(readdirSync(routeParent).filter((name) => name.startsWith(".bodycast-route-stage."))).toHaveLength(0);
+
+    const retry = runFixture(fixture,
+      "source scripts/production-route-primitives.sh; bodycast_reconcile_unknown_route; bodycast_current_serving_upstream",
+      { BODYCAST_BLUE_GREEN_SERVING: "1" });
+    expect(retry.status, `${retry.stdout}\n${retry.stderr}`).toBe(0);
+    expect(retry.stdout.trim()).toBe("bodycast-app-candidate");
+    expect(readFileSync(path.join(fixture.root, "worker-present"), "utf8").trim()).toBe("true");
+    expect(readFileSync(path.join(fixture.root, "worker-image-id"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "worker-sha"), "utf8").trim())
+      .toBe(fixture.env.PREVIOUS_APP_RELEASE_SHA);
+  }, 30_000);
+
 
   it.skipIf(!bashAvailable)("reconciles an unresolved route before allowing the next slot rotation", () => {
     const fixture = prepareBlueGreenServingFixture();

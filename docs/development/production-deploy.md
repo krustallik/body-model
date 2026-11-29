@@ -171,30 +171,28 @@ preflight and confirms the exact app image, route, public probes, and current-ma
 app replacement and route changes. This keeps repeated successful CI events idempotent without
 claiming the Docker image cache is read-only.
 
-## Blue-Green candidate worker ownership (Phase 1 candidate)
+## Blue-Green worker ownership (Stage 1E candidate)
 
-In the reviewed candidate source, the supported direction starts
-`bodycast-app-candidate` with
-`BODYCAST_DISABLE_BACKGROUND_WORKERS=1` while the existing `bodycast-app-prod` remains on the verified
-route and owns both background workers. After route cutover the candidate serves web requests, but the
-old app remains running and continues to own the workers and rollback target. Do not stop or remove
-the old app as routine cleanup.
+Before rotation, the serving app may be the sole worker owner. The candidate starts with
+`BODYCAST_DISABLE_BACKGROUND_WORKERS=1`; readiness checks confirm the exact app image/SHA and one
+healthy worker owner. After candidate readiness, Caddy switches to the candidate first and the loaded
+route and public probes are checked. The previous app or sidecar remains the owner until handoff
+begins. Once it is demoted or stopped, there may be a short interval with no worker owner while the
+candidate sidecar starts and becomes healthy. Scheduled or queued jobs may therefore start later than
+usual; do not start another worker manually during this interval.
 
-Reverse rotation back to the old web slot is currently rejected before app-slot replacement or a new
-route cutover, because there is not yet a dedicated worker owner independent of the web slots. Before
-that guard, the script may reconcile a previously recorded unknown route from saved evidence; that
-recovery can publish the saved route and clear the recovery marker. Per-job/profile queue leases
-protect individual jobs; they do not prove that only one worker process is designated. Stage 1E must
-establish and verify that separate worker owner before enabling reverse rotation or old web-slot
-cleanup. After a pre-route candidate failure, the current source rechecks old-app health,
-the exact old Caddy route, and public health before restoring the migration-free marker or removing
-the candidate. If any check or cleanup fails, it retains the uncertain candidate/route evidence and
-does not stop the old app. The candidate `app-ready` marker and Caddy route are separate writes: a
-marker alone does not prove the route changed. If an interruption leaves an uncertain combination,
-preserve both slots and the exact evidence; do not rewrite the marker or retry blindly. The Auth
-predecessor check for a subsequent Training DDL handoff requires the app-ready marker SHA to match
-the live app SHA. This section describes
-candidate source behavior only; it is not a production deployment record.
+The fixed `bodycast-app-worker-prod` sidecar runs on the private `backend` network with no public
+route or published port. In steady state, both app slots have workers disabled and this sidecar is the
+sole owner. Reverse rotation uses the same sequence with the target slot's immutable image and SHA.
+
+If handoff verification fails after route publication, recovery stops and verifies the candidate
+sidecar first, restores and verifies the previous owner from its exact image/SHA, then restores and
+verifies the saved prior route. If stopping or restoring an owner is uncertain, the script retains
+both slots and route evidence and blocks automatic reconciliation; do not start workers manually,
+remove slots, rewrite markers, or retry blindly. A pre-route candidate failure leaves the serving
+app and its ownership in place. Durable job state remains in PostgreSQL, though an in-flight job may
+be delayed until its lease expires. This is candidate source documentation only: isolated rehearsal
+and independent Stage 1E acceptance are still required; it is not a production deployment record.
 
 ## Imported-data V4 recovery status (historical)
 

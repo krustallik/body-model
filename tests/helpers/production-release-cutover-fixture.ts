@@ -21,6 +21,7 @@ const activeFixtureChildren = new Set<ChildProcess>();
 export const PREVIOUS_SHA = "1".repeat(40);
 export const PREVIOUS_CONTAINER_ID = "e".repeat(64);
 export const CANDIDATE_CONTAINER_ID = "f".repeat(64);
+export const WORKER_CONTAINER_ID = "8".repeat(64);
 export const PREVIOUS_IMAGE_ID = `sha256:${"a".repeat(64)}`;
 export const LATEST_IMAGE_ID = `sha256:${"b".repeat(64)}`;
 export const CANDIDATE_IMAGE_ID = `sha256:${"c".repeat(64)}`;
@@ -127,6 +128,25 @@ const fakeDocker = shellScript`#!/usr/bin/env bash
 set -Eeuo pipefail
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 event() { printf '%s\n' "$*" >> "$EVENT_LOG"; }
+record_worker_owner_count() {
+  local count=0 role disabled state
+  if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then
+    role="$(cat "$APP_ROLE_FILE" 2>/dev/null || true)"
+    disabled="$(cat "$APP_WORKERS_DISABLED_FILE" 2>/dev/null || true)"
+    state="$(cat "$APP_STATUS_FILE" 2>/dev/null || true)"
+    if [[ "$state" != "exited" && ( "$role" == "owner" || ( -z "$role" && "$disabled" != "1" ) ) ]]; then count=$((count + 1)); fi
+  fi
+  if [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then
+    role="$(cat "$CANDIDATE_APP_ROLE_FILE" 2>/dev/null || true)"
+    disabled="$(cat "$CANDIDATE_APP_WORKERS_DISABLED_FILE" 2>/dev/null || true)"
+    state="$(cat "$CANDIDATE_APP_STATUS_FILE" 2>/dev/null || true)"
+    if [[ "$state" != "exited" && ( "$role" == "owner" || ( -z "$role" && "$disabled" != "1" ) ) ]]; then count=$((count + 1)); fi
+  fi
+  if [[ "$(cat "$WORKER_PRESENT_FILE" 2>/dev/null || true)" == "true" \
+    && "$(cat "$WORKER_STATUS_FILE" 2>/dev/null || true)" != "exited" \
+    && "$(cat "$WORKER_ROLE_FILE" 2>/dev/null || true)" == "owner" ]]; then count=$((count + 1)); fi
+  event "worker-owner-count:$count"
+}
 advance_main() {
   local trigger="\${1:-v4}"
   case "$trigger" in
@@ -205,8 +225,13 @@ if [[ "$1" == "inspect" && "$2" == "--format" && "$3" == *"{{.Id}}|{{.Image}}|"*
     printf '%s\n' healthy > "$APP_STATUS_FILE"
     event "app-health-sample:healthy"
   fi
-  printf '%s|%s|%s|running|%s\n' "$(cat "$APP_CONTAINER_ID_FILE")" "$(cat "$APP_IMAGE_ID_FILE")" \
-    "$(cat "$APP_SHA_FILE")" "$health"
+  if [[ "$3" == *"HostConfig.RestartPolicy.Name"* ]]; then
+    printf '%s|%s|%s|running|%s|%s\n' "$(cat "$APP_CONTAINER_ID_FILE")" "$(cat "$APP_IMAGE_ID_FILE")" \
+      "$(cat "$APP_SHA_FILE")" "$health" "$(cat "$APP_RESTART_FILE")"
+  else
+    printf '%s|%s|%s|running|%s\n' "$(cat "$APP_CONTAINER_ID_FILE")" "$(cat "$APP_IMAGE_ID_FILE")" \
+      "$(cat "$APP_SHA_FILE")" "$health"
+  fi
   exit 0
 fi
 if [[ "$1" == "image" && "$2" == "tag" ]]; then
@@ -399,9 +424,43 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     printf '%s\n' healthy > "$CANDIDATE_APP_STATUS_FILE"
     printf '%s\n' true > "$CANDIDATE_APP_PRESENT_FILE"
     printf '%s\n' always > "$CANDIDATE_APP_RESTART_FILE"
+    role=owner
+    [[ "\${BODYCAST_DISABLE_BACKGROUND_WORKERS:-1}" != "1" ]] || role=web
+    printf '%s\n' "$role" > "$CANDIDATE_APP_ROLE_FILE"
+    printf '%s\n' "\${BODYCAST_DISABLE_BACKGROUND_WORKERS:-1}" > "$CANDIDATE_APP_WORKERS_DISABLED_FILE"
+    record_worker_owner_count
     exit 0
   fi
-  if [[ "$joined" == *" up -d --no-deps --force-recreate app "* || "$joined" == *" up -d --no-deps --no-build app "* ]]; then
+  if [[ "$joined" == *" up -d --no-deps "* && "$joined" == *"--force-recreate app-worker "* ]]; then
+    [[ "$joined" == *"--profile worker"* ]] || { event "worker-profile-missing"; exit 94; }
+    image_ref="\${BODYCAST_WORKER_IMAGE:-bodycast-app:latest}"
+    case "$image_ref" in
+      bodycast-app:latest) image_file="$IMAGE_LATEST" ;;
+      bodycast-app-candidate:latest) image_file="$CANDIDATE_APP_IMAGE_FILE" ;;
+      bodycast-app:rollback) image_file="$IMAGE_ROLLBACK" ;;
+      *) event "worker-image-ref-unknown:$image_ref"; exit 92 ;;
+    esac
+    [[ -s "$image_file" ]] || { event "worker-image-ref-missing:$image_ref"; exit 93; }
+    printf '%s\n' "$(cat "$image_file")" > "$WORKER_IMAGE_FILE"
+    printf '%s\n' "\${BODYCAST_DEPLOY_SHA:?}" > "$WORKER_SHA_FILE"
+    printf '%s\n' "$WORKER_CONTAINER_ID" > "$WORKER_CONTAINER_ID_FILE"
+    printf '%s\n' owner > "$WORKER_ROLE_FILE"
+    printf '%s\n' 0 > "$WORKER_WORKERS_DISABLED_FILE"
+    printf '%s\n' true > "$WORKER_PRESENT_FILE"
+    printf '%s\n' unless-stopped > "$WORKER_RESTART_FILE"
+    if [[ "\${FAIL_CANDIDATE_WORKER_START:-0}" == "1" \
+      && "\${BODYCAST_DEPLOY_SHA:-}" == "\${CANDIDATE_SHA:-}" ]]; then
+      printf '%s\n' unhealthy > "$WORKER_STATUS_FILE"
+      event "compose-up-worker-failed:\${BODYCAST_DEPLOY_SHA}"
+      record_worker_owner_count
+      exit 55
+    fi
+    printf '%s\n' healthy > "$WORKER_STATUS_FILE"
+    event "compose-up-worker:\${BODYCAST_DEPLOY_SHA}:$(cat "$WORKER_IMAGE_FILE")"
+    record_worker_owner_count
+    exit 0
+  fi
+  if [[ "$joined" == *" up -d --no-deps "* && "$joined" == *"--force-recreate app "* ]]; then
     event "compose-up-app"
     if [[ "\${FAIL_CANDIDATE_UP:-0}" == "1" \
         && "\${BODYCAST_DEPLOY_SHA:-}" == "\${CANDIDATE_SHA:-}" \
@@ -438,6 +497,14 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     printf '%s\n' "\${CANDIDATE_CONTAINER_ID:-ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff}" > "$APP_CONTAINER_ID_FILE"
     printf '%s\n' true > "$APP_PRESENT_FILE"
     printf '%s\n' always > "$APP_RESTART_FILE"
+    role=owner
+    [[ "\${BODYCAST_DISABLE_BACKGROUND_WORKERS:-0}" != "1" ]] || role=web
+    printf '%s\n' "$role" > "$APP_ROLE_FILE"
+    printf '%s\n' "\${BODYCAST_DISABLE_BACKGROUND_WORKERS:-0}" > "$APP_WORKERS_DISABLED_FILE"
+    if [[ "\${BODYCAST_BLUE_GREEN_SERVING:-0}" == "1" ]]; then
+      event "app-worker-role:\${BODYCAST_DEPLOY_SHA}:$(cat "$APP_ROLE_FILE")"
+    fi
+    record_worker_owner_count
     if [[ "\${ADD_MARKER_AFTER_CANDIDATE_START:-0}" == "1" \
         && "\${BODYCAST_DEPLOY_SHA:-}" == "\${CANDIDATE_SHA:-}" ]]; then
       marker_path="$("$REAL_GIT" -C "$FIXTURE_REPO" rev-parse --absolute-git-dir)/bodycast-production-schema-cutover"
@@ -504,6 +571,36 @@ if [[ "$1" == "inspect" ]]; then
   fi
   format="\${3:-}"
   target="\${4:-}"
+  if [[ "$format" == *"range .Config.Env"* ]]; then
+    case "$target" in
+      bodycast-app-prod) role="$(cat "$APP_ROLE_FILE" 2>/dev/null || true)"; disabled="$(cat "$APP_WORKERS_DISABLED_FILE" 2>/dev/null || true)" ;;
+      bodycast-app-candidate) role="$(cat "$CANDIDATE_APP_ROLE_FILE" 2>/dev/null || true)"; disabled="$(cat "$CANDIDATE_APP_WORKERS_DISABLED_FILE" 2>/dev/null || true)" ;;
+      bodycast-app-worker-prod)
+        [[ "$(cat "$WORKER_PRESENT_FILE" 2>/dev/null || true)" == "true" ]] || exit 1
+        role="$(cat "$WORKER_ROLE_FILE")"; disabled="$(cat "$WORKER_WORKERS_DISABLED_FILE")" ;;
+      *) exit 1 ;;
+    esac
+    printf '%s\n' 'NODE_ENV=production'
+    [[ -z "$disabled" ]] || printf 'BODYCAST_DISABLE_BACKGROUND_WORKERS=%s\n' "$disabled"
+    exit 0
+  fi
+  if [[ "$target" == "bodycast-app-worker-prod" ]]; then
+    [[ "$(cat "$WORKER_PRESENT_FILE" 2>/dev/null || true)" == "true" ]] || exit 1
+    case "$format" in
+      *"{{.Id}}|{{.Image}}|"*)
+        if [[ "$format" == *"HostConfig.RestartPolicy.Name"* ]]; then
+          printf '%s|%s|%s|running|%s|%s\n' "$(cat "$WORKER_CONTAINER_ID_FILE")" "$(cat "$WORKER_IMAGE_FILE")" "$(cat "$WORKER_SHA_FILE")" "$(cat "$WORKER_STATUS_FILE")" "$(cat "$WORKER_RESTART_FILE")"
+        else
+          printf '%s|%s|%s|running|%s\n' "$(cat "$WORKER_CONTAINER_ID_FILE")" "$(cat "$WORKER_IMAGE_FILE")" "$(cat "$WORKER_SHA_FILE")" "$(cat "$WORKER_STATUS_FILE")"
+        fi
+        ;;
+      *"{{.State.Status}}|{{if .State.Health}}"*) printf 'running|%s\n' "$(cat "$WORKER_STATUS_FILE")" ;;
+      *"HostConfig.RestartPolicy.Name"*) cat "$WORKER_RESTART_FILE" ;;
+      *"{{.State.Status}}"*) [[ "$(cat "$WORKER_STATUS_FILE")" == "exited" ]] && printf 'exited\n' || printf 'running\n' ;;
+      *) exit 91 ;;
+    esac
+    exit 0
+  fi
   if [[ "$target" == "bodycast-db-prod" && "\${FAIL_DB_INSPECT:-0}" == "1" ]]; then
     event "docker-db-inspect-failed"
     exit 62
@@ -537,9 +634,14 @@ if [[ "$1" == "inspect" ]]; then
     exit 58
   fi
   if [[ "$target" == "bodycast-app-prod" && "$format" == *"{{.Id}}|{{.Image}}|"* ]]; then
-    printf '%s|%s|%s|running|%s\n' \
-      "$(cat "$APP_CONTAINER_ID_FILE")" "$(cat "$APP_IMAGE_ID_FILE")" \
-      "$(cat "$APP_SHA_FILE")" "$(cat "$APP_STATUS_FILE")"
+    if [[ "$format" == *"HostConfig.RestartPolicy.Name"* ]]; then
+      printf '%s|%s|%s|running|%s|%s\n' "$(cat "$APP_CONTAINER_ID_FILE")" "$(cat "$APP_IMAGE_ID_FILE")" \
+        "$(cat "$APP_SHA_FILE")" "$(cat "$APP_STATUS_FILE")" "$(cat "$APP_RESTART_FILE")"
+    else
+      printf '%s|%s|%s|running|%s\n' \
+        "$(cat "$APP_CONTAINER_ID_FILE")" "$(cat "$APP_IMAGE_ID_FILE")" \
+        "$(cat "$APP_SHA_FILE")" "$(cat "$APP_STATUS_FILE")"
+    fi
     exit 0
   fi
   if [[ "$target" == "bodycast-app-prod" && "$format" == *".Id"* ]]; then
@@ -609,11 +711,20 @@ if [[ "$1" == "ps" ]]; then
     if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-prod; fi
     exit 0
   fi
+  if [[ "$joined" == *"name=^/bodycast-app-worker-prod$"* ]]; then
+    if [[ "$(cat "$WORKER_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-worker-prod; fi
+    exit 0
+  fi
   if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-prod; fi
   if [[ "$(cat "$CANDIDATE_APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then printf '%s\n' bodycast-app-candidate; fi
   exit 0
 fi
 if [[ "$1" == "update" ]]; then
+  if [[ "\${3:-}" == "bodycast-app-worker-prod" ]]; then
+    printf '%s\n' no > "$WORKER_RESTART_FILE"
+    event "worker-restart-disabled"
+    exit 0
+  fi
   if [[ "\${3:-}" == "bodycast-app-candidate" ]]; then
     printf '%s\n' no > "$CANDIDATE_APP_RESTART_FILE"
     event "candidate-restart-disabled"
@@ -621,6 +732,12 @@ if [[ "$1" == "update" ]]; then
   fi
   printf '%s\n' no > "$APP_RESTART_FILE"
   event "restart-disabled"
+  exit 0
+fi
+if [[ "$1" == "stop" && "$2" == "--time" && "$4" == "bodycast-app-worker-prod" ]]; then
+  printf '%s\n' exited > "$WORKER_STATUS_FILE"
+  event "worker-stop-confirmed"
+  record_worker_owner_count
   exit 0
 fi
 if [[ "$1" == "stop" && "$2" == "--time" && "$4" == "bodycast-app-prod" ]]; then
@@ -1059,12 +1176,24 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     APP_IMAGE_ID_FILE: path.join(root, "app-image-id"),
     APP_CONTAINER_ID_FILE: path.join(root, "app-container-id"),
     APP_STATUS_FILE: path.join(root, "app-status"),
+    APP_ROLE_FILE: path.join(root, "app-role"),
+    APP_WORKERS_DISABLED_FILE: path.join(root, "app-workers-disabled"),
     CANDIDATE_APP_IMAGE_FILE: path.join(root, "candidate-app-image-id"),
     CANDIDATE_APP_SHA_FILE: path.join(root, "candidate-app-sha"),
     CANDIDATE_APP_CONTAINER_ID_FILE: path.join(root, "candidate-app-container-id"),
     CANDIDATE_APP_STATUS_FILE: path.join(root, "candidate-app-status"),
     CANDIDATE_APP_PRESENT_FILE: path.join(root, "candidate-app-present"),
     CANDIDATE_APP_RESTART_FILE: path.join(root, "candidate-app-restart"),
+    CANDIDATE_APP_ROLE_FILE: path.join(root, "candidate-app-role"),
+    CANDIDATE_APP_WORKERS_DISABLED_FILE: path.join(root, "candidate-app-workers-disabled"),
+    WORKER_PRESENT_FILE: path.join(root, "worker-present"),
+    WORKER_IMAGE_FILE: path.join(root, "worker-image-id"),
+    WORKER_SHA_FILE: path.join(root, "worker-sha"),
+    WORKER_CONTAINER_ID_FILE: path.join(root, "worker-container-id"),
+    WORKER_STATUS_FILE: path.join(root, "worker-status"),
+    WORKER_RESTART_FILE: path.join(root, "worker-restart"),
+    WORKER_ROLE_FILE: path.join(root, "worker-role"),
+    WORKER_WORKERS_DISABLED_FILE: path.join(root, "worker-workers-disabled"),
     APP_HEALTH_SAMPLE_COUNT_FILE: path.join(root, "app-health-sample-count"),
     APP_PRESENT_FILE: path.join(root, "app-present"),
     APP_RESTART_FILE: path.join(root, "app-restart"),
@@ -1099,6 +1228,8 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   writeFileSync(paths.CANDIDATE_APP_STATUS_FILE, "healthy\n");
   writeFileSync(paths.CANDIDATE_APP_PRESENT_FILE, "false\n");
   writeFileSync(paths.CANDIDATE_APP_RESTART_FILE, "always\n");
+  writeFileSync(paths.CANDIDATE_APP_ROLE_FILE, "web\n");
+  writeFileSync(paths.CANDIDATE_APP_WORKERS_DISABLED_FILE, "1\n");
   writeFileSync(paths.APP_INSPECT_JSON_FILE, JSON.stringify([{
     Id: PREVIOUS_CONTAINER_ID,
     Image: PREVIOUS_IMAGE_ID,
@@ -1120,6 +1251,16 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   }) + "\n");
   writeFileSync(paths.APP_PRESENT_FILE, "true\n");
   writeFileSync(paths.APP_RESTART_FILE, "always\n");
+  writeFileSync(paths.APP_ROLE_FILE, "\n");
+  writeFileSync(paths.APP_WORKERS_DISABLED_FILE, "0\n");
+  writeFileSync(paths.WORKER_PRESENT_FILE, "false\n");
+  writeFileSync(paths.WORKER_IMAGE_FILE, "\n");
+  writeFileSync(paths.WORKER_SHA_FILE, "\n");
+  writeFileSync(paths.WORKER_CONTAINER_ID_FILE, `${WORKER_CONTAINER_ID}\n`);
+  writeFileSync(paths.WORKER_STATUS_FILE, "exited\n");
+  writeFileSync(paths.WORKER_RESTART_FILE, "no\n");
+  writeFileSync(paths.WORKER_ROLE_FILE, "owner\n");
+  writeFileSync(paths.WORKER_WORKERS_DISABLED_FILE, "0\n");
   writeFileSync(paths.IMAGE_LATEST, `${LATEST_IMAGE_ID}\n`);
   writeFileSync(paths.ACTIVE_ROUTE_FILE, "serving\n");
   mkdirSync(paths.CADDY_ADMIN_SOURCE, { recursive: true });
@@ -1143,6 +1284,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     LATEST_IMAGE_ID,
     CANDIDATE_IMAGE_ID,
     CANDIDATE_CONTAINER_ID,
+    WORKER_CONTAINER_ID,
     PRODUCTION_DB_CONTAINER_ID,
     PRODUCTION_DB_IMAGE_ID,
     PRODUCTION_DB_ENDPOINT_IDENTITY,

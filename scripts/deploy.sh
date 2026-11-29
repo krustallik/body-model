@@ -111,7 +111,6 @@ if [[ "$blue_green_serving" == "true" ]]; then
   BODYCAST_PREVIOUS_APP_UPSTREAM="$previous_upstream"
   BODYCAST_CANDIDATE_APP_UPSTREAM="$candidate_upstream"
   export BODYCAST_PREVIOUS_APP_UPSTREAM BODYCAST_CANDIDATE_APP_UPSTREAM
-  bodycast_assert_blue_green_rotation_supported
 fi
 [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "APP_HOST is invalid." >&2; exit 1; }
 
@@ -758,7 +757,12 @@ fi
 # DB is deliberately excluded from this exact-SHA app-only replacement.
 candidate_start_attempted=true
 assert_current_main_sha
-BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up -d --no-deps --force-recreate "$candidate_service"
+if [[ "$blue_green_serving" == "true" ]]; then
+  BODYCAST_DISABLE_BACKGROUND_WORKERS=1 \
+    BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up -d --no-deps --force-recreate "$candidate_service"
+else
+  BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up -d --no-deps --force-recreate "$candidate_service"
+fi
 candidate_container_id="$(docker inspect --format '{{.Id}}' "$candidate_container")"
 [[ "$candidate_container_id" =~ ^[a-f0-9]{64}$ ]] || { echo "Candidate container identity is unavailable." >&2; release_failure 1; }
 

@@ -29,6 +29,26 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(cutoverSh).toContain('bodycast-app-candidate:bodycast-app-prod)');
   });
 
+  it.skipIf(!bashExecutable)("starts Blue-Green candidate apps with workers disabled", () => {
+    const candidateStart = deploySh.indexOf('if [[ "$blue_green_serving" == "true" ]]; then\n  BODYCAST_DISABLE_BACKGROUND_WORKERS=1');
+    const candidateStartEnd = deploySh.indexOf("\ncandidate_container_id=", candidateStart);
+    const candidateStartBlock = deploySh.slice(candidateStart, candidateStartEnd);
+    expect(candidateStart).toBeGreaterThan(-1);
+    expect(candidateStartEnd).toBeGreaterThan(candidateStart);
+    const harness = [
+      'compose_app_slot() { printf "%s|%s" "${BODYCAST_DISABLE_BACKGROUND_WORKERS:-}" "$BODYCAST_DEPLOY_SHA"; }',
+      'assert_current_main_sha() { :; }',
+      'blue_green_serving=true',
+      'DEPLOY_SHA=' + "a".repeat(40),
+      'candidate_service=app',
+      candidateStartBlock,
+    ].join("\n");
+    const result = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness], { encoding: "utf8" });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.stdout).toBe(`1|${"a".repeat(40)}`);
+  });
+
   it("keeps production deploy manual and owner-gated", () => {
     expect(deployWorkflow).toContain("workflow_dispatch:");
     expect(deployWorkflow).not.toMatch(/^  workflow_run:\s*$/m);

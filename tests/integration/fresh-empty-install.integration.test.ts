@@ -53,6 +53,22 @@ function normalizeSchemaDump(sql: string): string {
   )).join("\n").trimEnd() + "\n";
 }
 
+function normalizeDatabaseValue(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "bigint") return value.toString();
+  if (Array.isArray(value)) return value.map(normalizeDatabaseValue);
+  if (value && typeof value === "object") {
+    if (typeof (value as { toFixed?: unknown }).toFixed === "function") return String(value);
+    return Object.fromEntries(Object.entries(value).sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => [key, normalizeDatabaseValue(entry)]));
+  }
+  return value;
+}
+
+function normalizeRows<T extends object>(rows: T[]): unknown[] {
+  return rows.map(normalizeDatabaseValue);
+}
+
 async function readCurrentMigrationTree(): Promise<Array<{ name: string; checksum: string }>> {
   const entries = await readdir(path.resolve("prisma/migrations"), { withFileTypes: true });
   const names = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
@@ -227,29 +243,20 @@ describe("fresh empty PostgreSQL install and ordinary multi-user registration", 
   it("restores registered user, profile, catalog, and migration ledger from a custom-format backup", async () => {
     const profileId = [...createdProfileIds][0];
     if (profileId === undefined) throw new Error("Registration fixture was not created before backup verification");
-    const ownershipSnapshot = async () => (await prisma.user.findMany({
-      where: { id: { in: [...createdUserIds] } },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        emailVerified: true,
-        profile: { select: { id: true, userId: true, sex: true, dateOfBirth: true, heightCm: true } },
-      },
-      orderBy: { email: "asc" },
-    })).map(({ profile, ...user }) => ({
-      ...user,
-      profile: profile && {
-        ...profile,
-        dateOfBirth: profile.dateOfBirth?.toISOString().slice(0, 10) ?? null,
-        heightCm: profile.heightCm?.toString() ?? null,
-      },
-    }));
-    const catalogSnapshot = () => prisma.exerciseCatalog.findMany({
-      where: { profileId: { in: [...createdProfileIds] } },
-      select: { profileId: true, stableKey: true, name: true },
-      orderBy: [{ profileId: "asc" }, { stableKey: "asc" }, { name: "asc" }],
+    const ownershipSnapshot = async () => ({
+      users: normalizeRows(await prisma.user.findMany({
+        where: { id: { in: [...createdUserIds] } },
+        orderBy: { id: "asc" },
+      })),
+      profiles: normalizeRows(await prisma.profile.findMany({
+        where: { id: { in: [...createdProfileIds] } },
+        orderBy: { id: "asc" },
+      })),
     });
+    const catalogSnapshot = async () => normalizeRows(await prisma.exerciseCatalog.findMany({
+      where: { profileId: { in: [...createdProfileIds] } },
+      orderBy: [{ profileId: "asc" }, { id: "asc" }],
+    }));
     const beforeOwnership = await ownershipSnapshot();
     const beforeCatalog = await catalogSnapshot();
     const beforeLedger = await prisma.$queryRaw<Array<{ name: string; checksum: string }>>`

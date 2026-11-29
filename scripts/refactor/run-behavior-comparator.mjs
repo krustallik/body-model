@@ -464,12 +464,13 @@ async function runApprovedV7BackfillProbe({ root, target, container, applyMigrat
     path.join(root, APPROVED_V7_INVALIDATION_BACKFILL_MIGRATION.path),
     "utf8",
   );
-  const snapshot = (phase) => `SELECT jsonb_build_object(
+  const snapshot = (phase, includeTransactionTimestamp = false) => `SELECT jsonb_build_object(
     'phase', '${phase}',
     'results', (SELECT COALESCE(jsonb_agg(to_jsonb(v7) ORDER BY v7."id"), '[]'::jsonb)
       FROM public."PhysiologyV7DailyResult" AS v7 WHERE v7."profileId" IN (1, 2, 3)),
-    'lifecycle', (SELECT COALESCE(jsonb_agg(to_jsonb(lifecycle) - 'updatedAt' ORDER BY lifecycle."profileId"), '[]'::jsonb)
+    'lifecycle', (SELECT COALESCE(jsonb_agg(to_jsonb(lifecycle) ORDER BY lifecycle."profileId"), '[]'::jsonb)
       FROM public."PhysiologyV7Lifecycle" AS lifecycle WHERE lifecycle."profileId" IN (1, 2, 3, 4)),
+    'transactionTimestamp', ${includeTransactionTimestamp ? "to_jsonb(CURRENT_TIMESTAMP::timestamptz(3))" : "'null'::jsonb"},
     'rawSources', jsonb_build_object(
       'dailyHealthData', (SELECT COALESCE(jsonb_agg(to_jsonb(source) ORDER BY source."id"), '[]'::jsonb)
         FROM public."DailyHealthData" AS source WHERE source."profileId" IN (1, 2, 3, 4)),
@@ -549,7 +550,7 @@ ON CONFLICT ("profileId") DO UPDATE SET
   "updatedAt" = EXCLUDED."updatedAt";
 ${snapshot("before")}
 ${applyMigration ? migrationSql : ""}
-${snapshot("after")}
+${snapshot("after", applyMigration)}
 ROLLBACK;
 `;
   const result = await runChecked("docker", [

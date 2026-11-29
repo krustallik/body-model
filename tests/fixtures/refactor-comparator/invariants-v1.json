@@ -173,6 +173,10 @@
         "tests/body-map-cache-policy.test.ts",
         "tests/body-map-dev-asset-route.test.ts"
       ]
+    },
+    {
+      "id": "unit-database-guard-compatibility",
+      "paths": ["tests/isolated-database-guard-compatibility.test.ts"]
     }
   ],
   "integrationSuites": [
@@ -527,6 +531,32 @@
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "815dd88eae62367caa4f8adec61e9232d4e8eac3aca270deb51334d8df6a9313" },
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "17fff662b78b89d2c3bafe435b105a95c1706a6d578612d23e1f2661509eb755" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "ff8abe6210481b496ea5fa7d92ea248b4abad0186d4ceae4edcff84bdebbff61" }
+      ]
+    },
+    {
+      "id": "COMPARATOR-V7-BACKFILL-ASSERTIONS-01",
+      "unitPaths": ["tests/physiology-v7-persistence.test.ts"],
+      "integrationSuiteIds": ["postgres-training-refresh-liveness"],
+      "observationIds": [],
+      "databaseStateSuiteIds": ["postgres-training-refresh-liveness"],
+      "inputFiles": [
+        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "677c1587e8e5f5d0d80ca71fff3b4fc63fde3e3d1666eb51faf021f27b14ddee" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "9f765867e5acb2c34ab9cfcb7cc53d8339dd9f45744321f43892ea48229acb32" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "7fef95c20ca65c9dbcdf34ff99629bde84858a26e1e4bdbad04bc21d8ddd935c" },
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "c0eea040170d4278b5b390228ca28975ae2c1113d7ab44ab8fa5e2e8e4e9bf95" }
+      ]
+    },
+    {
+      "id": "COMPARATOR-TEST-DB-GUARD-COMPATIBILITY-01",
+      "unitPaths": ["tests/isolated-database-guard-compatibility.test.ts"],
+      "integrationSuiteIds": [],
+      "observationIds": [],
+      "databaseStateSuiteIds": [],
+      "inputFiles": [
+        { "path": "src/modules/training/testing/require-isolated-database.ts", "sha256": "6887e9c91d870838aca2f712018109a61d293a070aa0760317c97803ce50444e" },
+        { "path": "tests/integration/database-safety.test.ts", "sha256": "b9d50a7a8748536c8534fbd8c310646157e8f1f29c172135be9671a7c82f2233" },
+        { "path": "tests/isolated-database-guard-compatibility.test.ts", "sha256": "1d6f8939200a47d7073f5651c29e800d5a63f196719c94a5b6d729a87d1566f7" },
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "c0eea040170d4278b5b390228ca28975ae2c1113d7ab44ab8fa5e2e8e4e9bf95" }
       ]
     }
   ]

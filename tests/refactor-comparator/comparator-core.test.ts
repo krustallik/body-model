@@ -113,27 +113,69 @@ describe("refactor comparator core", () => {
       staleFromDate: "2100-01-01",
       invalidationGeneration: 4,
       currentThroughDate: "2098-02-28",
+      productionStaleFromDate: null,
       productionPublishedGeneration: 4,
       unifiedPublishedGeneration: 4,
+      unifiedTargetRevision: "unified-experimental-physiology-state-v3-relative-muscle-daily-cumulative-diagnostics",
+      unifiedRolloutEpoch: 0,
+      unifiedPublishedRolloutEpoch: null,
+      unifiedPublicationBlockedFromDate: null,
+      unifiedPublicationBlockedSource: null,
+      stateVersion: "bodycast-physiology-v7-state-v3",
+      sourceNormalizationVersion: "bodycast-v7-source-normalization-1",
+      dailyRuntimeVersion: "bodycast-physiology-daily-runtime-v7-1",
+      rangeRebuildVersion: "bodycast-physiology-range-rebuild-v7-1",
+      rebuildServiceVersion: "bodycast-physiology-v7-rebuild-service-1",
+      createdAt: "2026-01-01T00:00:00.000+00:00",
+      updatedAt: "2026-01-01T00:00:00.000+00:00",
     }];
+    const transactionTimestamp = "2099-01-01T00:00:00.000+00:00";
+    const insertedLifecycle = (profileId: number, staleFromDate: string) => ({
+      profileId,
+      staleFromDate,
+      invalidationGeneration: 1,
+      currentThroughDate: null,
+      productionStaleFromDate: null,
+      productionPublishedGeneration: null,
+      unifiedPublishedGeneration: null,
+      unifiedTargetRevision: lifecycle[0]!.unifiedTargetRevision,
+      unifiedRolloutEpoch: 0,
+      unifiedPublishedRolloutEpoch: null,
+      unifiedPublicationBlockedFromDate: null,
+      unifiedPublicationBlockedSource: null,
+      stateVersion: "bodycast-physiology-v7-state-v3",
+      sourceNormalizationVersion: "bodycast-v7-source-normalization-1",
+      dailyRuntimeVersion: "bodycast-physiology-daily-runtime-v7-1",
+      rangeRebuildVersion: "bodycast-physiology-range-rebuild-v7-1",
+      rebuildServiceVersion: "bodycast-physiology-v7-rebuild-service-1",
+      createdAt: transactionTimestamp,
+      updatedAt: transactionTimestamp,
+    });
     const rawSources = {
       dailyHealthData: [{ id: 990004, profileId: 2, date: "2098-02-05", rawPayload: { fixture: "v7-backfill", raw: "preserve" } }],
       healthSyncSnapshots: [],
       workouts: [],
     };
-    const identity = { results, lifecycle, rawSources, rawSourcesFingerprint: sha256(stableJson(rawSources)) };
+    const identity = { results, lifecycle, rawSources, rawSourcesFingerprint: sha256(stableJson(rawSources)), transactionTimestamp: null };
     const baseline = { before: identity, after: identity };
     const candidate = {
       before: structuredClone(identity),
       after: {
         results: structuredClone(results),
         lifecycle: [
-          { profileId: 1, staleFromDate: "2097-02-01", invalidationGeneration: 1, currentThroughDate: null },
-          { ...lifecycle[0]!, staleFromDate: "2098-02-03", invalidationGeneration: 5, currentThroughDate: "2098-02-02" },
-          { profileId: 3, staleFromDate: "2098-03-04", invalidationGeneration: 1, currentThroughDate: null },
+          insertedLifecycle(1, "2097-02-01"),
+          {
+            ...lifecycle[0]!,
+            staleFromDate: "2098-02-03",
+            invalidationGeneration: 5,
+            currentThroughDate: "2098-02-02",
+            updatedAt: transactionTimestamp,
+          },
+          insertedLifecycle(3, "2098-03-04"),
         ],
         rawSources: structuredClone(rawSources),
         rawSourcesFingerprint: sha256(stableJson(rawSources)),
+        transactionTimestamp,
       },
     };
     expect(assertApprovedV7BackfillEvidence(baseline, candidate)).toMatchObject({
@@ -170,6 +212,17 @@ describe("refactor comparator core", () => {
     const wrongDate = structuredClone(candidate);
     wrongDate.after.lifecycle[1]!.staleFromDate = "2098-03-03";
     expect(() => assertApprovedV7BackfillEvidence(baseline, wrongDate)).toThrow(/did not invalidate only profiles/);
+
+    for (const [profileId, field, value] of [
+      [1, "stateVersion", "unapproved-version"],
+      [3, "productionPublishedGeneration", 1],
+      [3, "unifiedRolloutEpoch", 1],
+    ] as const) {
+      const changedCollateralField = structuredClone(candidate);
+      const row = changedCollateralField.after.lifecycle.find(({ profileId: rowProfileId }) => rowProfileId === profileId)!;
+      Object.assign(row, { [field]: value });
+      expect(() => assertApprovedV7BackfillEvidence(baseline, changedCollateralField)).toThrow(/did not invalidate only profiles/);
+    }
 
     const changedBaseline = structuredClone(candidate);
     changedBaseline.before.results[0]!.date = "2098-02-02";

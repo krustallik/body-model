@@ -280,7 +280,7 @@ export function assertApprovedV7BackfillEvidence(before, candidate) {
   for (const [label, evidence] of [["before", before], ["candidate", candidate]]) {
     requireExactKeys(evidence, ["before", "after"], `Approved V7 backfill ${label} evidence`);
     for (const [phase, snapshot] of Object.entries(evidence)) {
-      requireExactKeys(snapshot, ["results", "lifecycle", "rawSources", "rawSourcesFingerprint"], `Approved V7 backfill ${label} ${phase}`);
+      requireExactKeys(snapshot, ["results", "lifecycle", "rawSources", "rawSourcesFingerprint", "transactionTimestamp"], `Approved V7 backfill ${label} ${phase}`);
       if (!Array.isArray(snapshot.results) || !Array.isArray(snapshot.lifecycle)
         || !snapshot.rawSources || typeof snapshot.rawSources !== "object" || Array.isArray(snapshot.rawSources)
         || snapshot.rawSourcesFingerprint !== digestEvidence(snapshot.rawSources)) {
@@ -298,6 +298,12 @@ export function assertApprovedV7BackfillEvidence(before, candidate) {
   }
   if (stableJson(before.before) !== stableJson(before.after)) {
     throw new Error("Frozen base unexpectedly performed the approved V7 backfill.");
+  }
+  if (before.before.transactionTimestamp !== null || before.after.transactionTimestamp !== null
+    || candidate.before.transactionTimestamp !== null
+    || typeof candidate.after.transactionTimestamp !== "string"
+    || !Number.isFinite(Date.parse(candidate.after.transactionTimestamp))) {
+    throw new Error("Approved V7 backfill transaction timestamp evidence is missing or unexpected.");
   }
 
   const initialResults = before.before.results;
@@ -317,17 +323,37 @@ export function assertApprovedV7BackfillEvidence(before, candidate) {
     staleFromDate: "2098-02-03",
     invalidationGeneration: 5,
     currentThroughDate: "2098-02-02",
+    updatedAt: candidate.after.transactionTimestamp,
   };
   const candidateLifecycle = candidate.after.lifecycle;
   const actualP1 = candidateLifecycle.find(({ profileId }) => profileId === 1);
   const actualP2 = candidateLifecycle.find(({ profileId }) => profileId === 2);
   const actualP3 = candidateLifecycle.find(({ profileId }) => profileId === 3);
+  const expectedNewLifecycle = (profileId, staleFromDate) => ({
+    profileId,
+    staleFromDate,
+    invalidationGeneration: 1,
+    currentThroughDate: null,
+    productionStaleFromDate: null,
+    productionPublishedGeneration: null,
+    unifiedPublishedGeneration: null,
+    unifiedTargetRevision: "unified-experimental-physiology-state-v3-relative-muscle-daily-cumulative-diagnostics",
+    unifiedRolloutEpoch: 0,
+    unifiedPublishedRolloutEpoch: null,
+    unifiedPublicationBlockedFromDate: null,
+    unifiedPublicationBlockedSource: null,
+    stateVersion: "bodycast-physiology-v7-state-v3",
+    sourceNormalizationVersion: "bodycast-v7-source-normalization-1",
+    dailyRuntimeVersion: "bodycast-physiology-daily-runtime-v7-1",
+    rangeRebuildVersion: "bodycast-physiology-range-rebuild-v7-1",
+    rebuildServiceVersion: "bodycast-physiology-v7-rebuild-service-1",
+    createdAt: candidate.after.transactionTimestamp,
+    updatedAt: candidate.after.transactionTimestamp,
+  });
   if (candidateLifecycle.length !== 3
-    || !actualP1 || actualP1.profileId !== 1 || actualP1.staleFromDate !== "2097-02-01"
-    || actualP1.invalidationGeneration !== 1 || actualP1.currentThroughDate !== null
+    || !actualP1 || stableJson(actualP1) !== stableJson(expectedNewLifecycle(1, "2097-02-01"))
     || stableJson(actualP2) !== stableJson(expectedP2)
-    || !actualP3 || actualP3.profileId !== 3 || actualP3.staleFromDate !== "2098-03-04"
-    || actualP3.invalidationGeneration !== 1 || actualP3.currentThroughDate !== null
+    || !actualP3 || stableJson(actualP3) !== stableJson(expectedNewLifecycle(3, "2098-03-04"))
     || candidateLifecycle.some(({ profileId }) => profileId === 4)) {
     throw new Error("Approved V7 backfill did not invalidate only profiles with persisted results from their earliest result date.");
   }

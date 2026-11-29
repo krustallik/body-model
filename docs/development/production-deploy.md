@@ -161,6 +161,86 @@ verification and application health checks. This candidate path has not been
 run against production and is not accepted until its isolated rehearsal and
 independent audit pass.
 
+## Isolated deployment rehearsal
+
+The isolated rehearsal is a candidate-only gate for the current deploy path. It
+does not authorize production deployment, production DDL, or production route
+changes. It may use the existing VPS only when the rehearsal account, rootless
+Docker daemon, files, network and loopback route are isolated as described
+below. The workflow keeps the production deploy and migration authorization
+paths separate.
+
+Dispatch `.github/workflows/deploy-rehearsal.yml` manually from canonical
+`main`, as owner ID `126446430`, with `confirm_rehearsal=rehearse-isolated-deploy`
+and the full 40-character `commit_sha`. The candidate SHA must still equal the
+workflow SHA and fetched current `main` immediately before host access. The
+workflow requires successful exact-SHA `BodyCast CI/CD` push runs for the
+candidate and its immediate first parent, plus exact-SHA migration-safety CI
+for the candidate. It downloads the app image artifacts from those exact run
+attempts; missing or expired artifacts stop the run before SSH. The host
+wrapper rechecks that the supplied base is the candidate's immediate parent
+and that the current `main` tip is still the candidate. If the candidate and
+parent differ in `prisma/schema.prisma` or `prisma/migrations`, the workflow
+records a skip and does not access the host or transfer images. That case
+requires the separately authorized migration rehearsal path.
+
+Configure the protected GitHub environment `bodycast-rehearsal` with these six
+secrets: `REHEARSAL_SSH_PRIVATE_KEY`, `REHEARSAL_SSH_HOST`,
+`REHEARSAL_SSH_PORT`, `REHEARSAL_SSH_HOST_FINGERPRINT`,
+`REHEARSAL_SSH_USER`, and `REHEARSAL_SSH_DEPLOY_PATH`. The SSH user must be the
+unprivileged, non-root `bodycast-rehearsal` account. Pin the verified host key
+fingerprint; the host can be the existing VPS only if the account and daemon
+isolation below are in place. Use a clean canonical BodyCast checkout under
+that account's home. The workflow updates it to the exact candidate only after
+checking its canonical origin, clean status, current `main`, and parent SHA; it
+does not overwrite dirty or untracked work.
+
+The rehearsal account must use its own rootless Docker daemon. Its
+`DOCKER_HOST` is the account-owned socket at
+`$XDG_RUNTIME_DIR/docker.sock` under `/run/user/<uid>`. The account must not
+belong to the host `docker` group or have access to the rootful host Docker
+socket. `docker info` must report rootless mode, and the canonical Docker data
+root must be under the rehearsal account's home. Before starting containers,
+the wrapper requires no existing containers, no volumes, no `gymbeam-internal`
+network, at least 4 GiB available memory, at least 10 GiB available disk under
+the rehearsal home, and at least two CPUs. The cache, runtime state, route
+files, Caddy data and per-run workspace are kept under that home. The app is
+bound only to a dynamically selected `127.0.0.1` port with `APP_HOST=localhost`;
+the rehearsal does not publish or change the production Caddy route.
+
+The workflow mints only the `bodycast-isolated-rehearsal` OIDC audience under
+the `bodycast-rehearsal` environment. The host verifies the signed rehearsal
+workflow identity, exact SHA, run and attempt using its separate rehearsal
+policy. It does not reuse the production deploy audience or authorize
+production DDL.
+
+The wrapper loads the exact parent and candidate CI images into the isolated
+daemon and checks their release-SHA labels. It creates a new synthetic
+PostgreSQL installation with generated local credentials, applies the checked-in
+empty-install baseline and bootstrap, then starts the immediate-parent app as
+the initial serving slot. A private Caddy container serves that app on the
+loopback-only port. The real app deploy and Blue-Green cutover scripts then
+stage the exact candidate, publish the rehearsal route, and verify the loaded
+upstream, candidate image SHA and `/login` response through `localhost`. The
+bootstrap and all database operations are confined to this new synthetic
+database in the rootless daemon; no production database credentials or data are
+used.
+
+Keep the workflow run ID and attempt, candidate/base SHAs, linked CI runs, and
+full job logs as rehearsal evidence. A successful host run emits
+`REHEARSAL_RESULT=PASS` and `REHEARSAL_CLEANUP=complete`; the workflow removes
+the transferred image archives. Success cleanup removes the rehearsal
+containers, volumes, network and per-run files. Loaded or built images can
+remain in the dedicated rootless daemon. On failure, the wrapper removes its
+temporary `.env` and token but preserves the per-run evidence directory and
+may leave Docker resources for diagnosis; preserve the logs and evidence
+before any separately reviewed cleanup or retry.
+
+No VPS rehearsal is accepted by documentation, static checks, or a started
+workflow. Acceptance requires a completed run of this workflow against the
+isolated host and an independent audit of the run evidence. This section is a
+procedure, not run evidence or a deployment or verification claim.
+
 ## Historical fresh-install blocker (superseded)
 
 The earlier host implementation attempted the full migration tree on an empty

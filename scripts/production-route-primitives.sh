@@ -79,11 +79,30 @@ bodycast_new_maintenance_marker() {
   printf '%s-%s-%s-%s\n' "${release_prefix:0:12}" "$(date -u +%Y%m%dT%H%M%SZ)" "$$" "$RANDOM$RANDOM"
 }
 
+bodycast_public_https_origin() {
+  local port="${BODYCAST_REHEARSAL_HTTPS_PORT:-}"
+  if [[ "${BODYCAST_ISOLATED_REHEARSAL:-0}" == "1" ]]; then
+    [[ "$APP_HOST" == "localhost" && "$port" =~ ^[0-9]{4,5}$ ]] \
+      && (( port >= 1024 && port <= 65535 )) || {
+      echo "Isolated rehearsal HTTPS must use localhost and a dedicated unprivileged port." >&2
+      return 1
+    }
+    printf 'https://localhost:%s' "$port"
+    return 0
+  fi
+  [[ -z "$port" ]] || {
+    echo "Rehearsal HTTPS port is not valid outside the isolated rehearsal entrypoint." >&2
+    return 1
+  }
+  printf 'https://%s' "$APP_HOST"
+}
+
 bodycast_render_route_header() {
-  local maintenance_marker="${1:-}"
+  local maintenance_marker="${1:-}" https_origin
+  https_origin="$(bodycast_public_https_origin)" || return 1
   cat <<EOF
 http://${APP_HOST} {
-    redir https://${APP_HOST}{uri} permanent
+    redir ${https_origin}{uri} permanent
 }
 
 ${APP_HOST} {
@@ -341,7 +360,7 @@ bodycast_probe_public_maintenance() {
   headers="$(mktemp)"
   body="$(mktemp)"
   if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 15 \
-    --dump-header "$headers" --output "$body" --write-out '%{http_code}' "https://${APP_HOST}/")"; then
+    --dump-header "$headers" --output "$body" --write-out '%{http_code}' "$(bodycast_public_https_origin)/")"; then
     rm -f -- "$headers" "$body"
     echo "Public maintenance probe failed to reach APP_HOST." >&2
     return 1
@@ -367,7 +386,7 @@ bodycast_probe_public_candidate_observational() {
   body="$(mktemp)"
   if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
     --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
-    "https://${APP_HOST}/login")" \
+    "$(bodycast_public_https_origin)/login")" \
       || [[ "$status" != "200" ]]; then
     rm -f -- "$headers" "$body"
     echo "Public BodyCast login page probe failed for /login." >&2
@@ -379,7 +398,7 @@ bodycast_probe_public_candidate_observational() {
   body="$(mktemp)"
   if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 20 \
     --dump-header "$headers" --output "$body" --write-out '%{http_code}' \
-    "https://${APP_HOST}/api/v1/days?limit=1")" \
+    "$(bodycast_public_https_origin)/api/v1/days?limit=1")" \
       || [[ "$status" != "401" ]] \
       || ! grep -Eq '"error"[[:space:]]*:[[:space:]]*"unauthorized"' "$body"; then
     rm -f -- "$headers" "$body"
@@ -401,7 +420,7 @@ bodycast_probe_public_current_app() {
     headers="$(mktemp)"
     body="$(mktemp)"
     if ! status="$(curl --silent --show-error --max-redirs 0 --connect-timeout 5 --max-time 15 \
-      --dump-header "$headers" --output "$body" --write-out '%{http_code}' "https://${APP_HOST}${endpoint}")" \
+      --dump-header "$headers" --output "$body" --write-out '%{http_code}' "$(bodycast_public_https_origin)${endpoint}")" \
         || [[ "$status" != "200" ]] || ! grep -Fq '"status":"ok"' "$body"; then
       rm -f -- "$headers" "$body"
       echo "Public serving probe failed for ${endpoint}." >&2

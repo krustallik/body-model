@@ -1,0 +1,459 @@
+name: Isolated deploy rehearsal
+run-name: Rehearse deploy ${{ inputs.commit_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_rehearsal:
+        description: Type rehearse-isolated-deploy to authorize the isolated host rehearsal
+        required: true
+        type: string
+      commit_sha:
+        description: Full 40-character current main SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: bodycast-isolated-deploy-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Authorize isolated rehearsal deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      candidate_sha: ${{ steps.gate.outputs.candidate_sha }}
+      base_sha: ${{ steps.gate.outputs.base_sha }}
+      ci_run_id: ${{ steps.gate.outputs.ci_run_id }}
+      ci_run_attempt: ${{ steps.gate.outputs.ci_run_attempt }}
+      ci_run_url: ${{ steps.gate.outputs.ci_run_url }}
+      base_ci_run_id: ${{ steps.gate.outputs.base_ci_run_id }}
+      base_ci_run_attempt: ${{ steps.gate.outputs.base_ci_run_attempt }}
+      base_ci_run_url: ${{ steps.gate.outputs.base_ci_run_url }}
+      migration_ci_run_url: ${{ steps.gate.outputs.migration_ci_run_url }}
+      prisma_tree_unchanged: ${{ steps.gate.outputs.prisma_tree_unchanged }}
+    steps:
+      - name: Checkout main authorization helpers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify owner dispatch, current main, and exact-SHA CI
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          REF: ${{ github.ref }}
+          RUN_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_SHA: ${{ inputs.commit_sha }}
+          DISPATCH_ACTOR_ID: ${{ github.actor_id }}
+          CONFIRMATION: ${{ inputs.confirm_rehearsal }}
+        run: |
+          set -Eeuo pipefail
+          [[ "$REPOSITORY" == "krustallik/body-model" && "$REF" == "refs/heads/main" \
+            && "$EVENT_NAME" == "workflow_dispatch" ]] || {
+            echo "::error::Rehearsal deploy must be manually dispatched from canonical main."; exit 1;
+          }
+          [[ "$CONFIRMATION" == "rehearse-isolated-deploy" ]] || {
+            echo "::error::The isolated rehearsal confirmation is missing or incorrect."; exit 1;
+          }
+          [[ "$DISPATCH_ACTOR_ID" == "126446430" ]] || {
+            echo "::error::Only the pinned BodyCast owner may authorize a rehearsal deploy."; exit 1;
+          }
+          [[ "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error::A full 40-character candidate SHA is required."; exit 1;
+          }
+
+          gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-rehearsal-run.json"
+          node --input-type=module - "$RUNNER_TEMP/current-rehearsal-run.json" <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { assertTrustedOwnerWorkflowRun } from "./scripts/github-owner-identity.mjs";
+          assertTrustedOwnerWorkflowRun(JSON.parse(readFileSync(process.argv[2], "utf8")), {
+            actorId: process.env.DISPATCH_ACTOR_ID,
+            workflowPath: ".github/workflows/deploy-rehearsal.yml",
+            workflowRunId: process.env.GITHUB_RUN_ID,
+            workflowRunAttempt: process.env.GITHUB_RUN_ATTEMPT,
+            ref: "refs/heads/main",
+            sha: process.env.RUN_SHA,
+            requireInProgress: true,
+          });
+          NODE
+
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          MAIN_TIP="$(gh api repos/krustallik/body-model/commits/main --jq .sha)"
+          [[ "$MAIN_TIP" == "$(git rev-parse refs/remotes/origin/main)" ]] || {
+            echo "::error::GitHub and fetched canonical main tips disagree."; exit 1;
+          }
+          [[ "$DISPATCH_SHA" == "$MAIN_TIP" && "$RUN_SHA" == "$MAIN_TIP" ]] || {
+            echo "::error::The dispatch SHA, workflow SHA, and canonical main tip must match exactly."; exit 1;
+          }
+          BASE_SHA="$(git rev-parse --verify "${DISPATCH_SHA}^1")"
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != "$DISPATCH_SHA" ]] || {
+            echo "::error::The current main candidate has no valid immediate parent SHA."; exit 1;
+          }
+          if git diff --quiet "$BASE_SHA" "$DISPATCH_SHA" -- prisma/schema.prisma prisma/migrations; then
+            PRISMA_TREE_UNCHANGED=true
+          else
+            diff_status=$?
+            if [[ "$diff_status" -eq 1 ]]; then
+              PRISMA_TREE_UNCHANGED=false
+            else
+              echo "::error::Could not compare candidate and parent Prisma schema/migration trees."; exit "$diff_status"
+            fi
+          fi
+
+          gh api --paginate --jq '.workflow_runs[] | @json' \
+            "repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100" \
+            > "$RUNNER_TEMP/rehearsal-ci-runs.jsonl"
+          IFS=$'\t' read -r CI_RUN_ID CI_RUN_ATTEMPT CI_RUN_URL BASE_CI_RUN_ID BASE_CI_RUN_ATTEMPT BASE_CI_RUN_URL MIGRATION_CI_RUN_ID MIGRATION_CI_RUN_URL < <(
+            CANDIDATE="$DISPATCH_SHA" BASE_SHA="$BASE_SHA" node --input-type=module - "$RUNNER_TEMP/rehearsal-ci-runs.jsonl" <<'NODE'
+          import { readFileSync } from "node:fs";
+          const candidate = process.env.CANDIDATE;
+          const baseSha = process.env.BASE_SHA;
+          const runs = readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse)
+            .filter((run) => run.head_branch === "main" && run.event === "push");
+          function latestSuccessful(workflowPath, sha, includeAttempt = false) {
+            const matching = runs.filter((run) => run.head_sha === sha && run.path?.split("@")[0] === workflowPath);
+            matching.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.run_attempt - a.run_attempt);
+            const latest = matching[0];
+            if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+              throw new Error(`Latest ${workflowPath} run for exact SHA ${sha} is not successful.`);
+            }
+            return includeAttempt
+              ? `${latest.id}\t${latest.run_attempt}\t${latest.html_url}`
+              : `${latest.id}\t${latest.html_url}`;
+          }
+          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}`);
+          NODE
+          )
+          [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
+            && "$BASE_CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$BASE_CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
+            && "$MIGRATION_CI_RUN_ID" =~ ^[1-9][0-9]*$ ]] || {
+            echo "::error::Exact-SHA successful CI run identity is malformed."; exit 1;
+          }
+
+          {
+            echo "candidate_sha=$DISPATCH_SHA"
+            echo "base_sha=$BASE_SHA"
+            echo "ci_run_id=$CI_RUN_ID"
+            echo "ci_run_attempt=$CI_RUN_ATTEMPT"
+            echo "ci_run_url=$CI_RUN_URL"
+            echo "base_ci_run_id=$BASE_CI_RUN_ID"
+            echo "base_ci_run_attempt=$BASE_CI_RUN_ATTEMPT"
+            echo "base_ci_run_url=$BASE_CI_RUN_URL"
+            echo "migration_ci_run_url=$MIGRATION_CI_RUN_URL"
+            echo "prisma_tree_unchanged=$PRISMA_TREE_UNCHANGED"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Isolated deployment rehearsal authorization"
+            echo "- exact current-main SHA: `$DISPATCH_SHA`"
+            echo "- exact-SHA CI: $CI_RUN_URL (attempt $CI_RUN_ATTEMPT)"
+            echo "- immediate parent SHA: `$BASE_SHA`"
+            echo "- parent exact-SHA CI: $BASE_CI_RUN_URL (attempt $BASE_CI_RUN_ATTEMPT)"
+            echo "- exact-SHA migration safety CI: $MIGRATION_CI_RUN_URL"
+            if [[ "$PRISMA_TREE_UNCHANGED" == "true" ]]; then
+              echo "- Prisma schema/migration tree: identical to the immediate parent; full rehearsal may run"
+            else
+              echo "- Prisma schema/migration tree: changed from the immediate parent; full rehearsal will be skipped"
+            fi
+            echo "- target environment: `bodycast-rehearsal`"
+            echo "- rehearsal uses a separate SSH identity and a single-audience rehearsal attestation"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  rehearse:
+    name: Run isolated deploy rehearsal
+    needs: authorize
+    if: needs.authorize.result == 'success' && needs.authorize.outputs.prisma_tree_unchanged == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: bodycast-rehearsal
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - name: Checkout exact current-main tooling
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.authorize.outputs.candidate_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Recheck owner run identity and current main before host access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ needs.authorize.outputs.candidate_sha }}
+          DISPATCH_ACTOR_ID: ${{ github.actor_id }}
+        run: |
+          set -Eeuo pipefail
+          gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-rehearsal-run.json"
+          gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest" > "$RUNNER_TEMP/current-rehearsal-jobs.json"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          MAIN_TIP="$(gh api repos/krustallik/body-model/commits/main --jq .sha)"
+          [[ "$MAIN_TIP" == "$(git rev-parse refs/remotes/origin/main)" \
+            && "$MAIN_TIP" == "$CANDIDATE_SHA" && "$GITHUB_SHA" == "$CANDIDATE_SHA" ]] || {
+            echo "::error::Canonical main advanced before rehearsal host access."; exit 1;
+          }
+          node --input-type=module - "$RUNNER_TEMP/current-rehearsal-run.json" "$RUNNER_TEMP/current-rehearsal-jobs.json" <<'NODE'
+          import { readFileSync } from "node:fs";
+          import { assertTrustedOwnerWorkflowRun } from "./scripts/github-owner-identity.mjs";
+          assertTrustedOwnerWorkflowRun(JSON.parse(readFileSync(process.argv[2], "utf8")), {
+            actorId: process.env.DISPATCH_ACTOR_ID,
+            workflowPath: ".github/workflows/deploy-rehearsal.yml",
+            workflowRunId: process.env.GITHUB_RUN_ID,
+            workflowRunAttempt: process.env.GITHUB_RUN_ATTEMPT,
+            ref: "refs/heads/main",
+            sha: process.env.CANDIDATE_SHA,
+            requireInProgress: true,
+            jobs: JSON.parse(readFileSync(process.argv[3], "utf8")).jobs,
+            activeJobName: "Run isolated deploy rehearsal",
+            authorizedJobName: "Authorize isolated rehearsal deploy",
+          });
+          NODE
+
+      - name: Download exact-SHA CI image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bodycast-app-${{ needs.authorize.outputs.candidate_sha }}-${{ needs.authorize.outputs.ci_run_attempt }}
+          path: ${{ runner.temp }}/bodycast-rehearsal-candidate-image
+          run-id: ${{ needs.authorize.outputs.ci_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download immediate-parent exact-SHA CI image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bodycast-app-${{ needs.authorize.outputs.base_sha }}-${{ needs.authorize.outputs.base_ci_run_attempt }}
+          path: ${{ runner.temp }}/bodycast-rehearsal-base-image
+          run-id: ${{ needs.authorize.outputs.base_ci_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify rehearsal SSH settings and pin the isolated host
+        env:
+          REHEARSAL_SSH_PRIVATE_KEY: ${{ secrets.REHEARSAL_SSH_PRIVATE_KEY }}
+          REHEARSAL_SSH_HOST: ${{ secrets.REHEARSAL_SSH_HOST }}
+          REHEARSAL_SSH_PORT: ${{ secrets.REHEARSAL_SSH_PORT }}
+          REHEARSAL_SSH_HOST_FINGERPRINT: ${{ secrets.REHEARSAL_SSH_HOST_FINGERPRINT }}
+          REHEARSAL_SSH_USER: ${{ secrets.REHEARSAL_SSH_USER }}
+          REHEARSAL_SSH_DEPLOY_PATH: ${{ secrets.REHEARSAL_SSH_DEPLOY_PATH }}
+          DEPLOY_SHA: ${{ needs.authorize.outputs.candidate_sha }}
+          BASE_SHA: ${{ needs.authorize.outputs.base_sha }}
+        run: |
+          set -Eeuo pipefail
+          : "$REHEARSAL_SSH_PRIVATE_KEY"; : "$REHEARSAL_SSH_HOST"; : "$REHEARSAL_SSH_PORT"
+          : "$REHEARSAL_SSH_HOST_FINGERPRINT"; : "$REHEARSAL_SSH_USER"; : "$REHEARSAL_SSH_DEPLOY_PATH"
+          [[ "$REHEARSAL_SSH_USER" == "bodycast-rehearsal" ]] || {
+            echo "::error::The rehearsal SSH account must be bodycast-rehearsal."; exit 1;
+          }
+          [[ "$REHEARSAL_SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || {
+            echo "::error::Invalid rehearsal SSH host."; exit 1;
+          }
+          [[ "$REHEARSAL_SSH_PORT" =~ ^[0-9]{1,5}$ ]] \
+            && (( REHEARSAL_SSH_PORT > 0 && REHEARSAL_SSH_PORT <= 65535 )) || {
+            echo "::error::Invalid rehearsal SSH port."; exit 1;
+          }
+          [[ "$REHEARSAL_SSH_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || {
+            echo "::error::Invalid pinned rehearsal SSH fingerprint."; exit 1;
+          }
+          [[ "$REHEARSAL_SSH_DEPLOY_PATH" == /* && "$REHEARSAL_SSH_DEPLOY_PATH" != "/" \
+            && "$REHEARSAL_SSH_DEPLOY_PATH" != *$'\n'* && "$REHEARSAL_SSH_DEPLOY_PATH" != *".."* ]] || {
+            echo "::error::REHEARSAL_SSH_DEPLOY_PATH must be a safe absolute rehearsal checkout path."; exit 1;
+          }
+
+          candidate_image_tar="$RUNNER_TEMP/bodycast-rehearsal-candidate-image/bodycast-app-$DEPLOY_SHA.tar"
+          base_image_tar="$RUNNER_TEMP/bodycast-rehearsal-base-image/bodycast-app-$BASE_SHA.tar"
+          [[ -f "$candidate_image_tar" && ! -L "$candidate_image_tar" && -s "$candidate_image_tar" ]] || {
+            echo "::error::The exact candidate-SHA CI image artifact is missing or invalid."; exit 1;
+          }
+          [[ -f "$base_image_tar" && ! -L "$base_image_tar" && -s "$base_image_tar" ]] || {
+            echo "::error::The immediate-parent exact-SHA CI image artifact is missing or invalid."; exit 1;
+          }
+          echo "BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR=$candidate_image_tar" >> "$GITHUB_ENV"
+          echo "BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR=$base_image_tar" >> "$GITHUB_ENV"
+
+          install -d -m 700 "$RUNNER_TEMP/bodycast-rehearsal-ssh"
+          printf '%s\n' "$REHEARSAL_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/bodycast-rehearsal-ssh/id"
+          chmod 600 "$RUNNER_TEMP/bodycast-rehearsal-ssh/id"
+          ssh-keyscan -T 10 -p "$REHEARSAL_SSH_PORT" "$REHEARSAL_SSH_HOST" \
+            > "$RUNNER_TEMP/bodycast-rehearsal-ssh/candidate" 2>/dev/null
+          SSH_HOST_FINGERPRINT="$REHEARSAL_SSH_HOST_FINGERPRINT" \
+            node scripts/filter-ssh-known-hosts.mjs \
+              "$RUNNER_TEMP/bodycast-rehearsal-ssh/candidate" "$RUNNER_TEMP/bodycast-rehearsal-ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/bodycast-rehearsal-ssh/known_hosts"
+          echo "BODYCAST_REHEARSAL_SSH_KEY=$RUNNER_TEMP/bodycast-rehearsal-ssh/id" >> "$GITHUB_ENV"
+          echo "BODYCAST_REHEARSAL_KNOWN_HOSTS=$RUNNER_TEMP/bodycast-rehearsal-ssh/known_hosts" >> "$GITHUB_ENV"
+
+      - name: Transfer image and invoke fixed rehearsal wrapper
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REHEARSAL_SSH_HOST: ${{ secrets.REHEARSAL_SSH_HOST }}
+          REHEARSAL_SSH_PORT: ${{ secrets.REHEARSAL_SSH_PORT }}
+          REHEARSAL_SSH_USER: ${{ secrets.REHEARSAL_SSH_USER }}
+          REHEARSAL_SSH_DEPLOY_PATH: ${{ secrets.REHEARSAL_SSH_DEPLOY_PATH }}
+          DEPLOY_SHA: ${{ needs.authorize.outputs.candidate_sha }}
+          BASE_SHA: ${{ needs.authorize.outputs.base_sha }}
+        run: |
+          set -Eeuo pipefail
+          REMOTE_HOME="$(ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" 'printf "%s" "$HOME"')"
+          [[ "$REMOTE_HOME" =~ ^/[A-Za-z0-9._/-]+$ && "$REMOTE_HOME" != "/" \
+            && "$REMOTE_HOME" != *".."* && "$REMOTE_HOME" != *"//"* ]] || {
+            echo "::error::The rehearsal SSH account returned an unsafe home directory."; exit 1;
+          }
+          REMOTE_CACHE_PATH="$REMOTE_HOME/.cache/bodycast-rehearsal"
+          REMOTE_CANDIDATE_IMAGE_TAR="$REMOTE_CACHE_PATH/candidate-${DEPLOY_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
+          REMOTE_BASE_IMAGE_TAR="$REMOTE_CACHE_PATH/base-${BASE_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
+          DEPLOY_PATH_B64="$(printf '%s' "$REHEARSAL_SSH_DEPLOY_PATH" | base64 -w0)"
+          DEPLOY_SHA_B64="$(printf '%s' "$DEPLOY_SHA" | base64 -w0)"
+          BASE_SHA_B64="$(printf '%s' "$BASE_SHA" | base64 -w0)"
+          REMOTE_CANDIDATE_IMAGE_TAR_B64="$(printf '%s' "$REMOTE_CANDIDATE_IMAGE_TAR" | base64 -w0)"
+          REMOTE_BASE_IMAGE_TAR_B64="$(printf '%s' "$REMOTE_BASE_IMAGE_TAR" | base64 -w0)"
+
+          ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+            "set -Eeuo pipefail; [[ -d '$REMOTE_HOME' && ! -L '$REMOTE_HOME' ]]; \
+              [[ ! -e '$REMOTE_HOME/.cache' || ( -d '$REMOTE_HOME/.cache' && ! -L '$REMOTE_HOME/.cache' ) ]]; \
+              install -d -m 700 -- '$REMOTE_CACHE_PATH'; \
+              [[ -d '$REMOTE_CACHE_PATH' && ! -L '$REMOTE_CACHE_PATH' ]]; \
+              [[ ! -e '$REMOTE_CANDIDATE_IMAGE_TAR' && ! -L '$REMOTE_CANDIDATE_IMAGE_TAR' ]]; \
+              [[ ! -e '$REMOTE_BASE_IMAGE_TAR' && ! -L '$REMOTE_BASE_IMAGE_TAR' ]]"
+
+          CI_IMAGE_TRANSFER_ATTEMPTED=0
+          cleanup_rehearsal_image() {
+            if [[ "$CI_IMAGE_TRANSFER_ATTEMPTED" == "1" ]]; then
+              timeout 12s ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+                -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+                -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=5 \
+                "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+                "rm -f -- '$REMOTE_CANDIDATE_IMAGE_TAR' '$REMOTE_BASE_IMAGE_TAR'" \
+                >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup_rehearsal_image EXIT
+          CI_IMAGE_TRANSFER_ATTEMPTED=1
+          scp -P "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+            "$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" \
+            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST:$REMOTE_CANDIDATE_IMAGE_TAR"
+          scp -P "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+            "$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" \
+            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST:$REMOTE_BASE_IMAGE_TAR"
+
+          REMOTE_SCRIPT="$(cat <<'REMOTE'
+          set -Eeuo pipefail
+          DEPLOY_SHA="$(printf '%s' "$1" | base64 --decode)"
+          RUN_ID="$2"
+          RUN_ATTEMPT="$3"
+          BASE_SHA="$(printf '%s' "$4" | base64 --decode)"
+          DEPLOY_PATH="$(printf '%s' "$5" | base64 --decode)"
+          CANDIDATE_IMAGE_TAR="$(printf '%s' "$6" | base64 --decode)"
+          BASE_IMAGE_TAR="$(printf '%s' "$7" | base64 --decode)"
+          [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ \
+            && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
+            && "$DEPLOY_PATH" == "$HOME/"* \
+            && "$CANDIDATE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* \
+            && "$BASE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* ]] || exit 2
+          [[ -d "$DEPLOY_PATH" && ! -L "$DEPLOY_PATH" \
+            && -f "$CANDIDATE_IMAGE_TAR" && ! -L "$CANDIDATE_IMAGE_TAR" && -s "$CANDIDATE_IMAGE_TAR" \
+            && -f "$BASE_IMAGE_TAR" && ! -L "$BASE_IMAGE_TAR" && -s "$BASE_IMAGE_TAR" ]] || {
+            echo "The isolated rehearsal checkout or one of the exact-SHA image archives is unavailable." >&2; exit 1;
+          }
+          DEPLOY_PATH="$(realpath -e -- "$DEPLOY_PATH")"
+          [[ "$DEPLOY_PATH" == "$HOME/"* && ! -L "$DEPLOY_PATH" ]] || {
+            echo "The isolated rehearsal checkout resolves outside the rehearsal account home." >&2; exit 1;
+          }
+          cd -- "$DEPLOY_PATH"
+          [[ "$(git rev-parse --show-toplevel)" == "$DEPLOY_PATH" \
+            && -d "$DEPLOY_PATH/.git" && ! -L "$DEPLOY_PATH/.git" \
+            && "$(git rev-parse --path-format=absolute --absolute-git-dir)" == "$DEPLOY_PATH/.git" \
+            && "$(git rev-parse --path-format=absolute --git-common-dir)" == "$DEPLOY_PATH/.git" \
+            && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
+            echo "The rehearsal path must be a clean independent clone with private Git metadata; linked worktrees and shared refs are not allowed." >&2; exit 1;
+          }
+          ORIGIN_URL="$(git remote get-url origin)"
+          case "$ORIGIN_URL" in
+            git@github.com:krustallik/body-model.git|https://github.com/krustallik/body-model.git) ;;
+            *) echo "Rehearsal checkout origin is not the canonical BodyCast repository." >&2; exit 1 ;;
+          esac
+          git fetch --no-tags origin "$DEPLOY_SHA"
+          git fetch --no-tags origin "$BASE_SHA"
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          [[ "$(git rev-parse refs/remotes/origin/main)" == "$DEPLOY_SHA" \
+            && "$(git rev-parse "$DEPLOY_SHA^1")" == "$BASE_SHA" ]] || {
+            echo "Candidate SHA is stale or the supplied base SHA is not its immediate first parent." >&2; exit 1;
+          }
+          if ! git diff --quiet "$BASE_SHA" "$DEPLOY_SHA" -- prisma/schema.prisma prisma/migrations; then
+            echo "Candidate and immediate-parent Prisma schema/migration trees differ; refusing full rehearsal." >&2; exit 1;
+          fi
+          git checkout --detach "$DEPLOY_SHA"
+          [[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" \
+            && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
+            echo "Could not prepare a clean exact-candidate rehearsal checkout." >&2; exit 1;
+          }
+          [[ -f scripts/deploy-rehearsal.sh && ! -L scripts/deploy-rehearsal.sh ]] || {
+            echo "The fixed isolated rehearsal wrapper is unavailable." >&2; exit 1;
+          }
+          chmod 600 -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"
+          trap 'rm -f -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"' EXIT
+          APP_HOST=localhost bash scripts/deploy-rehearsal.sh \
+            "$DEPLOY_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$BASE_SHA" \
+            "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"
+          REMOTE
+          )"
+          REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
+          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- \
+            '$DEPLOY_SHA_B64' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$BASE_SHA_B64' \
+            '$DEPLOY_PATH_B64' '$REMOTE_CANDIDATE_IMAGE_TAR_B64' '$REMOTE_BASE_IMAGE_TAR_B64'"
+
+          OIDC_TOKEN="$(node --input-type=module <<'NODE'
+          const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+          const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+          if (!requestUrl || !requestToken) throw new Error("GitHub Actions OIDC request context is unavailable.");
+          const url = new URL(requestUrl);
+          url.searchParams.set("audience", "bodycast-isolated-rehearsal");
+          const response = await fetch(url, {
+            headers: { authorization: `Bearer ${requestToken}`, accept: "application/json" },
+            redirect: "error", signal: AbortSignal.timeout(15000),
+          });
+          if (!response.ok) throw new Error(`GitHub OIDC request failed (${response.status}).`);
+          const payload = await response.json();
+          if (typeof payload?.value !== "string" || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(payload.value)) {
+            throw new Error("GitHub OIDC response is malformed.");
+          }
+          process.stdout.write(payload.value);
+          NODE
+          )"
+          printf '%s\n' "$OIDC_TOKEN" | timeout 35m ssh -p "$REHEARSAL_SSH_PORT" \
+            -i "$BODYCAST_REHEARSAL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" \
+            -o ConnectTimeout=10 "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" "$REMOTE_COMMAND"
+          unset OIDC_TOKEN
+
+  skip-full-rehearsal:
+    name: Skip full rehearsal because Prisma changed
+    needs: authorize
+    if: needs.authorize.result == 'success' && needs.authorize.outputs.prisma_tree_unchanged == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Record schema-change skip
+        run: |
+          {
+            echo "## Full deploy rehearsal skipped"
+            echo "The immediate parent and candidate have different Prisma schema or migration trees. No rehearsal host access or image transfer was performed."
+          } >> "$GITHUB_STEP_SUMMARY"

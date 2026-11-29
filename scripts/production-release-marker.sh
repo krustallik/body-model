@@ -5,7 +5,21 @@ set -Eeuo pipefail
 BODYCAST_RELEASE_MARKER_DIRECTORY="$(git rev-parse --absolute-git-dir)/bodycast-production-release-marker"
 BODYCAST_RELEASE_MARKER_PATH="$BODYCAST_RELEASE_MARKER_DIRECTORY/marker"
 BODYCAST_RELEASE_MARKER_LEGACY_PATH="$(git rev-parse --absolute-git-dir)/bodycast-production-schema-cutover"
-readonly BODYCAST_RECOVERY_MARKER_V2_PATH="/var/lib/bodycast/recovery/marker-v2.json"
+if [[ "${BODYCAST_ISOLATED_REHEARSAL:-0}" == "1" ]]; then
+  BODYCAST_REHEARSAL_STATE_DIRECTORY="${BODYCAST_REHEARSAL_STATE_DIRECTORY:-}"
+  [[ -n "$BODYCAST_REHEARSAL_STATE_DIRECTORY" \
+    && "$BODYCAST_REHEARSAL_STATE_DIRECTORY" == "$HOME/.cache/bodycast-rehearsal/"* \
+    && -d "$BODYCAST_REHEARSAL_STATE_DIRECTORY" && ! -L "$BODYCAST_REHEARSAL_STATE_DIRECTORY" \
+    && "$(realpath -e "$BODYCAST_REHEARSAL_STATE_DIRECTORY")" == "$BODYCAST_REHEARSAL_STATE_DIRECTORY" \
+    && "$(stat -c '%u' "$BODYCAST_REHEARSAL_STATE_DIRECTORY")" == "$(id -u)" \
+    && "$(stat -c '%a' "$BODYCAST_REHEARSAL_STATE_DIRECTORY")" == "700" ]] || {
+    echo "Isolated rehearsal requires its private state directory under the dedicated rehearsal home." >&2
+    exit 1
+  }
+  readonly BODYCAST_RECOVERY_MARKER_V2_PATH="$BODYCAST_REHEARSAL_STATE_DIRECTORY/recovery-marker-v2.json"
+else
+  readonly BODYCAST_RECOVERY_MARKER_V2_PATH="/var/lib/bodycast/recovery/marker-v2.json"
+fi
 BODYCAST_MARKER_MANIFEST_ID=""
 BODYCAST_MARKER_RELEASE_SHA=""
 BODYCAST_MARKER_STATE=""

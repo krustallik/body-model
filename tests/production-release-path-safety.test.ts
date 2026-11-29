@@ -1,9 +1,28 @@
 import { existsSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { bashAvailable, createFixture, runFixture } from "./helpers/production-release-cutover-fixture";
+import { bashAvailable, bashExecutable, createFixture, runFixture } from "./helpers/production-release-cutover-fixture";
 
 describe("direct SSH-script production release path safety", () => {
+  it.skipIf(!bashAvailable)("keeps production probe origin fixed and permits only isolated localhost rehearsal ports", () => {
+    const primitives = path.resolve("scripts/production-route-primitives.sh");
+    const origin = (host: string, isolated: string, port: string) => spawnSync(bashExecutable!, ["-c",
+      `source "$1"; APP_HOST="$2" BODYCAST_ISOLATED_REHEARSAL="$3" BODYCAST_REHEARSAL_HTTPS_PORT="$4" bodycast_public_https_origin`,
+      "bodycast-route-origin", primitives, host, isolated, port], { encoding: "utf8" });
+
+    expect(origin("bodycast.example", "0", "").stdout.trim()).toBe("https://bodycast.example");
+    expect(origin("localhost", "1", "8443").stdout.trim()).toBe("https://localhost:8443");
+    for (const [host, isolated, port] of [
+      ["bodycast.example", "1", "8443"],
+      ["localhost", "1", "443"],
+      ["localhost", "1", ""],
+      ["bodycast.example", "0", "8443"],
+    ]) {
+      expect(origin(host, isolated, port).status).not.toBe(0);
+    }
+  });
+
   it.skipIf(!bashAvailable)("rejects unsafe route roots before Docker or Git freshness operations", () => {
     for (const invalidPath of ["/", "/./", "//", "/../"]) {
       const fixture = createFixture();

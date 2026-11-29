@@ -6,6 +6,25 @@ import { pathToFileURL } from "node:url";
 export const PRODUCTION_DEPLOY_OIDC_AUDIENCE = "bodycast-production-migration-free-serving";
 export const PRODUCTION_DEPLOY_WORKFLOW_REF = "krustallik/body-model/.github/workflows/deploy-production.yml@refs/heads/main";
 export const PRODUCTION_DEPLOY_ACTOR_ID = "126446430";
+export const REHEARSAL_DEPLOY_OIDC_AUDIENCE = "bodycast-isolated-rehearsal";
+export const REHEARSAL_DEPLOY_WORKFLOW_REF = "krustallik/body-model/.github/workflows/deploy-rehearsal.yml@refs/heads/main";
+
+const DEPLOY_ATTESTATION_POLICIES = Object.freeze({
+  production: Object.freeze({
+    audience: PRODUCTION_DEPLOY_OIDC_AUDIENCE,
+    actorId: PRODUCTION_DEPLOY_ACTOR_ID,
+    workflowRef: PRODUCTION_DEPLOY_WORKFLOW_REF,
+    environment: null,
+    label: "Production deploy",
+  }),
+  rehearsal: Object.freeze({
+    audience: REHEARSAL_DEPLOY_OIDC_AUDIENCE,
+    actorId: PRODUCTION_DEPLOY_ACTOR_ID,
+    workflowRef: REHEARSAL_DEPLOY_WORKFLOW_REF,
+    environment: "bodycast-rehearsal",
+    label: "Isolated rehearsal deploy",
+  }),
+});
 
 function decodeJsonSegment(segment, name) {
   if (typeof segment !== "string" || !/^[A-Za-z0-9_-]+$/.test(segment)) {
@@ -18,7 +37,7 @@ function decodeJsonSegment(segment, name) {
   }
 }
 
-export function verifyProductionDeployAttestation(input, now = Date.now()) {
+function verifyDeployAttestation(input, now, policy) {
   const token = String(input?.token ?? "");
   if (token.length < 100 || token.length > 16_384) throw new Error("Production deploy attestation is missing or malformed.");
   const segments = token.split(".");
@@ -63,12 +82,13 @@ export function verifyProductionDeployAttestation(input, now = Date.now()) {
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   const requiredClaims = [
     [claims.iss === "https://token.actions.githubusercontent.com", "issuer"],
-    [audiences.length === 1 && audiences[0] === PRODUCTION_DEPLOY_OIDC_AUDIENCE, "audience"],
+    [audiences.length === 1 && audiences[0] === policy.audience, "audience"],
     [claims.repository === "krustallik/body-model", "repository"],
-    [String(claims.actor_id ?? "") === PRODUCTION_DEPLOY_ACTOR_ID, "pinned owner actor"],
+    [String(claims.actor_id ?? "") === policy.actorId, "pinned owner actor"],
     [claims.event_name === "workflow_dispatch", "manual owner dispatch"],
     [claims.ref === "refs/heads/main", "main ref"],
-    [claims.workflow_ref === PRODUCTION_DEPLOY_WORKFLOW_REF, "canonical production workflow"],
+    [claims.workflow_ref === policy.workflowRef, policy.label === "Production deploy" ? "canonical production workflow" : "canonical rehearsal workflow"],
+    [policy.environment === null || claims.environment === policy.environment, "rehearsal environment"],
     [claims.runner_environment === "github-hosted", "GitHub-hosted runner"],
     [claims.sha === expected.releaseSha, "exact release SHA"],
     [claims.workflow_sha === expected.releaseSha, "workflow SHA"],
@@ -88,10 +108,18 @@ export function verifyProductionDeployAttestation(input, now = Date.now()) {
     releaseSha: expected.releaseSha,
     runId: String(expected.runId),
     runAttempt: String(expected.runAttempt),
-    actorId: PRODUCTION_DEPLOY_ACTOR_ID,
+    actorId: policy.actorId,
     jtiDigest: createHash("sha256").update(claims.jti).digest("hex"),
     verifiedAt: new Date(now).toISOString(),
   };
+}
+
+export function verifyProductionDeployAttestation(input, now = Date.now()) {
+  return verifyDeployAttestation(input, now, DEPLOY_ATTESTATION_POLICIES.production);
+}
+
+export function verifyRehearsalDeployAttestation(input, now = Date.now()) {
+  return verifyDeployAttestation(input, now, DEPLOY_ATTESTATION_POLICIES.rehearsal);
 }
 
 export async function consumeProductionDeployAttestationJti(verified, directory) {
@@ -130,6 +158,9 @@ function argumentsFrom(argv) {
 
 async function main() {
   const args = argumentsFrom(process.argv);
+  const policyName = args.get("--policy") ?? "production";
+  const policy = DEPLOY_ATTESTATION_POLICIES[policyName];
+  if (!policy) throw new Error("Deploy attestation policy must be production or rehearsal.");
   const [tokenText, jwksText] = await Promise.all([
     readFile(args.get("--token-file"), "utf8"),
     readFile(args.get("--jwks-file"), "utf8"),
@@ -140,12 +171,13 @@ async function main() {
   } catch {
     throw new Error("GitHub OIDC signing key set is not valid JSON.");
   }
-  const verified = verifyProductionDeployAttestation({
+  const verified = verifyDeployAttestation({
     token: tokenText.trim(), jwks,
     expected: { releaseSha: args.get("--release-sha"), runId: args.get("--run-id"), runAttempt: args.get("--run-attempt") },
-  });
+  }, Date.now(), policy);
   if (args.has("--consume")) await consumeProductionDeployAttestationJti(verified, args.get("--used-jti-directory"));
-  process.stdout.write(`BODYCAST_PRODUCTION_DEPLOY_ATTESTATION=${JSON.stringify(verified)}\n`);
+  const prefix = policyName === "production" ? "BODYCAST_PRODUCTION_DEPLOY_ATTESTATION" : "BODYCAST_REHEARSAL_DEPLOY_ATTESTATION";
+  process.stdout.write(`${prefix}=${JSON.stringify(verified)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

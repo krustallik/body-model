@@ -65,9 +65,11 @@ Shared project instructions for Cursor, Codex, and other coding agents. Keep thi
 ## Production operations (separate authorization required)
 
 - Before release-related work, read `docs/development/production-deploy.md` and its linked migration
-  runbook. Treat them as the release source of truth; verify dated evidence against the exact source
-  and live release state. Do not start by rediscovering operational procedures or execute a path the
-  runbook marks unavailable or unsupported.
+  runbook. For rehearsal work, also read the
+  [isolated deployment rehearsal section](docs/development/production-deploy.md#isolated-deployment-rehearsal).
+  Treat them as the release source of truth; verify dated evidence against the exact source and live
+  release state. Do not start by rediscovering operational procedures or execute a path the runbook
+  marks unavailable or unsupported.
 
 The following require an explicit user order beyond ordinary code changes:
 

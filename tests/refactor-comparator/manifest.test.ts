@@ -70,6 +70,7 @@ describe("frozen refactor comparator manifest", () => {
       "COMPARATOR-TEST-FIXTURES-BODYMAP-01", "COMPARATOR-V7-BACKFILL-01",
       "COMPARATOR-V7-BACKFILL-ASSERTIONS-01", "COMPARATOR-TEST-DB-GUARD-COMPATIBILITY-01",
       "COMPARATOR-V7-DELTA-MUTATION-MATRIX-01",
+      "COMPARATOR-DYNAMIC-PORT-ISOLATION-01",
     ];
     expect(manifest.caseGroups.map(({ id }) => id)).toEqual(requiredGroups);
 
@@ -217,6 +218,22 @@ describe("frozen refactor comparator manifest", () => {
       "scripts/refactor/comparator-core.d.mts",
       "scripts/refactor/run-behavior-comparator.mjs",
       "tests/refactor-comparator/comparator-core.test.ts",
+      "tests/refactor-comparator/manifest.test.ts",
+    ]));
+
+    const comparatorDynamicPortIsolation = manifest.caseGroups.find(({ id }) => id === "COMPARATOR-DYNAMIC-PORT-ISOLATION-01");
+    expect(comparatorDynamicPortIsolation?.unitPaths).toEqual(["tests/isolated-database-guard-compatibility.test.ts"]);
+    expect(comparatorDynamicPortIsolation?.integrationSuiteIds).toEqual([]);
+    expect(comparatorDynamicPortIsolation?.inputFiles.map(({ path }) => path)).toEqual(expect.arrayContaining([
+      "scripts/refactor/comparator-core.mjs",
+      "scripts/refactor/database-evidence.d.mts",
+      "scripts/refactor/database-evidence.mjs",
+      "scripts/refactor/run-behavior-comparator.mjs",
+      "src/modules/training/testing/require-isolated-database.ts",
+      "tests/integration/database-safety.test.ts",
+      "tests/refactor-comparator/comparator-core.test.ts",
+      "tests/refactor-comparator/database-evidence.test.ts",
+      "tests/refactor-comparator/runner-preflight.test.ts",
       "tests/refactor-comparator/manifest.test.ts",
     ]));
   });

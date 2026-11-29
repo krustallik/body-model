@@ -573,6 +573,25 @@
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "c2b038b7cc6e27a7eca9bbc85047a1c9fe233b672b089d06a96ecfbda548ab41" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "255319ea1cf1a0afe0ddadb18ab1f46d14f5a6fe97eb457498564fab8cd8af38" }
       ]
+    },
+    {
+      "id": "COMPARATOR-DYNAMIC-PORT-ISOLATION-01",
+      "unitPaths": ["tests/isolated-database-guard-compatibility.test.ts"],
+      "integrationSuiteIds": [],
+      "observationIds": [],
+      "databaseStateSuiteIds": [],
+      "inputFiles": [
+        { "path": "scripts/refactor/comparator-core.mjs", "sha256": "59cba2a2062267544f08d78fa1723eb70f230877b6782a774914bfb950dcce04" },
+        { "path": "scripts/refactor/database-evidence.d.mts", "sha256": "a5f2839ccb26b9d87d47bd3c4fc2c17a84ea3639bdf7b0c11f31d279f5a74b40" },
+        { "path": "scripts/refactor/database-evidence.mjs", "sha256": "10b384a95216dc3382098132e12d2dee37250b5e9173893da32f0c3ac03c8f23" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "7b7b0a65e182f21a4daa1a245965566395deb61c1fbe8ffc212177a872c9cfae" },
+        { "path": "src/modules/training/testing/require-isolated-database.ts", "sha256": "6867ebcd15e2d003f649e75652cb5e7cac18a7f644c4bd651ffbb17c636949cd" },
+        { "path": "tests/integration/database-safety.test.ts", "sha256": "5d76531f70ea50974738d985931c08262c337df78214607329bdfc9c21672427" },
+        { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "9b87b0ad4f9e06e30ad72e15d9b65828cbe958f0d84e76a5af9e32a3b6081d59" },
+        { "path": "tests/refactor-comparator/database-evidence.test.ts", "sha256": "dde5e25bade8ec1846d65e0855e1ebff3c4af820636800b0113c6034246dd574" },
+        { "path": "tests/refactor-comparator/runner-preflight.test.ts", "sha256": "f1e83e68240992e2871a05f3d8d042f37b83f5d14fccaac5712182d9dea02a77" },
+        { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "0a5ef9866dbfd50f9a607cf48bba0b783798b9fc3b3abe14576d9e65f54ead46" }
+      ]
     }
   ]
 }

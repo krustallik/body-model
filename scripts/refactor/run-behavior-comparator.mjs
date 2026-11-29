@@ -1076,9 +1076,9 @@ async function overlayFrozenTests(sourceRoot, destinationRoot, backupRoot) {
       await mkdir(path.dirname(backupPath), { recursive: true });
       await copyFile(destination, backupPath);
     }
+    backup.push({ relative, previousExists });
     await mkdir(path.dirname(destination), { recursive: true });
     await copyFile(source, destination);
-    backup.push({ relative, previousExists });
   }
   async function walk(sourceDirectory, relativeDirectory) {
     const entries = await readdir(sourceDirectory, { withFileTypes: true });
@@ -1094,14 +1094,25 @@ async function overlayFrozenTests(sourceRoot, destinationRoot, backupRoot) {
       await overlayFile(relative);
     }
   }
-  await walk(path.join(sourceRoot, "tests"), "tests");
-  for (const relative of [
-    "vitest.config.ts",
-    "vitest.integration.config.ts",
-    "tsconfig.json",
-    "src/modules/training/testing/require-isolated-database.ts",
-  ]) await overlayFile(relative);
-  return backup;
+  try {
+    await walk(path.join(sourceRoot, "tests"), "tests");
+    for (const relative of [
+      "vitest.config.ts",
+      "vitest.integration.config.ts",
+      "tsconfig.json",
+      "src/modules/training/testing/require-isolated-database.ts",
+    ]) await overlayFile(relative);
+    return backup;
+  } catch (error) {
+    try {
+      await restoreOverlay(destinationRoot, backupRoot, backup);
+    } catch (restoreError) {
+      const originalMessage = error instanceof Error ? error.message : String(error);
+      const restoreMessage = restoreError instanceof Error ? restoreError.message : String(restoreError);
+      throw new Error(`Frozen test overlay failed and rollback failed; preserve scratch at ${destinationRoot}. Overlay: ${originalMessage}. Rollback: ${restoreMessage}.`, { cause: restoreError });
+    }
+    throw error;
+  }
 }
 
 async function restoreOverlay(destinationRoot, backupRoot, entries) {

@@ -355,27 +355,6 @@ async function stopDatabase(root, container, runId) {
   await runChecked("docker", ["rm", container.containerId], { cwd: root, timeoutMs: 30_000 });
 }
 
-function v7DeltaEvidenceSelect(kind, sourceDate, table, id) {
-  const lifecycle = () => `jsonb_build_object(
-    'initial', jsonb_build_object('state', baseline.state, 'updatedAt', baseline.updated_at),
-    'after', jsonb_build_object(
-      'state', to_jsonb(current) - 'updatedAt',
-      'updatedAtChanged', current."updatedAt" IS DISTINCT FROM baseline.updated_at
-    )
-  )`;
-  return `SELECT jsonb_build_object(
-    'kind', '${kind}',
-    'sourceDate', '${sourceDate}',
-    'rawSource', (SELECT to_jsonb(source) FROM public."${table}" AS source WHERE source."id" = ${id}),
-    'profileOne', (SELECT ${lifecycle()} FROM pg_temp.v7_lifecycle_baseline AS baseline
-      JOIN public."PhysiologyV7Lifecycle" AS current ON current."profileId" = baseline.profile_id
-      WHERE baseline.profile_id = 1),
-    'sourceProfile', (SELECT ${lifecycle()} FROM pg_temp.v7_lifecycle_baseline AS baseline
-      JOIN public."PhysiologyV7Lifecycle" AS current ON current."profileId" = baseline.profile_id
-      WHERE baseline.profile_id = 2)
-  )::text;`;
-}
-
 async function runApprovedV7DeltaProbe({ root, target, container }) {
   const fixedTime = "2026-01-01 00:00:00+00";
   const fixedTimestamp = "2026-01-01 00:00:00";
@@ -390,59 +369,102 @@ async function runApprovedV7DeltaProbe({ root, target, container }) {
   const resetLifecycle = `UPDATE public."PhysiologyV7Lifecycle"
     SET "staleFromDate" = '2100-01-01', "invalidationGeneration" = 0,
         "updatedAt" = TIMESTAMPTZ '${fixedTime}'
-    WHERE "profileId" IN (1, 2);
+    WHERE "profileId" IN (1, 2, 3);
     TRUNCATE pg_temp.v7_lifecycle_baseline;
     INSERT INTO pg_temp.v7_lifecycle_baseline (profile_id, state, updated_at)
     SELECT "profileId", to_jsonb(lifecycle) - 'updatedAt', "updatedAt"
-    FROM public."PhysiologyV7Lifecycle" AS lifecycle WHERE "profileId" IN (1, 2);`;
+    FROM public."PhysiologyV7Lifecycle" AS lifecycle WHERE "profileId" IN (1, 2, 3);`;
+  const dailyRow = (id, profileId, date, steps = "NULL") => `INSERT INTO public."DailyHealthData" (
+    "id", "profileId", "date", "steps", "rawPayload", "createdAt", "updatedAt"
+  ) VALUES (${id}, ${profileId}, '${date}', ${steps}, '{"fixture":"v7-approved-delta"}'::jsonb,
+    TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');`;
+  const snapshotRow = (id, profileId, date, steps = "NULL") => `INSERT INTO public."HealthSyncSnapshot" (
+    "id", "profileId", "date", "timezone", "steps", "rawPayload", "receivedAt"
+  ) VALUES (${id}, ${profileId}, '${date}', 'UTC', ${steps}, '{"fixture":"v7-approved-delta"}'::jsonb,
+    TIMESTAMPTZ '${fixedTime}');`;
+  const workoutRow = (id, profileId, dailyHealthDataId, type = "Walk") => `INSERT INTO public."Workout" (
+    "id", "profileId", "dailyHealthDataId", "sourceIdentity", "type", "startAt", "endAt", "createdAt", "updatedAt"
+  ) VALUES (${id}, ${profileId}, ${dailyHealthDataId}, 'refactor:v7-approved-delta:${id}', '${type}',
+    TIMESTAMP '2098-02-10 10:00:00', TIMESTAMP '2098-02-10 10:20:00',
+    TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');`;
+  const sourceCases = [
+    { caseId: "DailyHealthData.insert", kind: "DailyHealthData", operation: "insert", id: 900001, oldProfileId: null, newProfileId: 2, oldDate: null, newDate: "2098-02-03", setup: "", mutate: dailyRow(900001, 2, "2098-02-03") },
+    { caseId: "DailyHealthData.update", kind: "DailyHealthData", operation: "update", id: 900002, oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-04", newDate: "2098-02-04", setup: dailyRow(900002, 2, "2098-02-04"), mutate: `UPDATE public."DailyHealthData" SET "steps" = 100 WHERE "id" = 900002;` },
+    { caseId: "DailyHealthData.delete", kind: "DailyHealthData", operation: "delete", id: 900003, oldProfileId: 2, newProfileId: null, oldDate: "2098-02-05", newDate: null, setup: dailyRow(900003, 2, "2098-02-05"), mutate: `DELETE FROM public."DailyHealthData" WHERE "id" = 900003;` },
+    { caseId: "DailyHealthData.date-change", kind: "DailyHealthData", operation: "date-change", id: 900004, oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-10", newDate: "2098-02-08", setup: dailyRow(900004, 2, "2098-02-10"), mutate: `UPDATE public."DailyHealthData" SET "date" = '2098-02-08' WHERE "id" = 900004;` },
+    { caseId: "DailyHealthData.profile-reassignment", kind: "DailyHealthData", operation: "profile-reassignment", id: 900005, oldProfileId: 2, newProfileId: 3, oldDate: "2098-02-10", newDate: "2098-02-10", setup: dailyRow(900005, 2, "2098-02-10"), mutate: `UPDATE public."DailyHealthData" SET "profileId" = 3 WHERE "id" = 900005;` },
+    { caseId: "HealthSyncSnapshot.insert", kind: "HealthSyncSnapshot", operation: "insert", id: 900006, oldProfileId: null, newProfileId: 2, oldDate: null, newDate: "2098-02-03", setup: "", mutate: snapshotRow(900006, 2, "2098-02-03") },
+    { caseId: "HealthSyncSnapshot.update", kind: "HealthSyncSnapshot", operation: "update", id: 900007, oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-04", newDate: "2098-02-04", setup: snapshotRow(900007, 2, "2098-02-04"), mutate: `UPDATE public."HealthSyncSnapshot" SET "steps" = 100 WHERE "id" = 900007;` },
+    { caseId: "HealthSyncSnapshot.delete", kind: "HealthSyncSnapshot", operation: "delete", id: 900008, oldProfileId: 2, newProfileId: null, oldDate: "2098-02-05", newDate: null, setup: snapshotRow(900008, 2, "2098-02-05"), mutate: `DELETE FROM public."HealthSyncSnapshot" WHERE "id" = 900008;` },
+    { caseId: "HealthSyncSnapshot.date-change", kind: "HealthSyncSnapshot", operation: "date-change", id: 900009, oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-10", newDate: "2098-02-08", setup: snapshotRow(900009, 2, "2098-02-10"), mutate: `UPDATE public."HealthSyncSnapshot" SET "date" = '2098-02-08' WHERE "id" = 900009;` },
+    { caseId: "HealthSyncSnapshot.profile-reassignment", kind: "HealthSyncSnapshot", operation: "profile-reassignment", id: 900010, oldProfileId: 2, newProfileId: 3, oldDate: "2098-02-10", newDate: "2098-02-10", setup: snapshotRow(900010, 2, "2098-02-10"), mutate: `UPDATE public."HealthSyncSnapshot" SET "profileId" = 3 WHERE "id" = 900010;` },
+    { caseId: "Workout.insert", kind: "Workout", operation: "insert", id: 900011, oldProfileId: null, newProfileId: 2, oldDate: null, newDate: "2098-02-03", setup: dailyRow(900101, 2, "2098-02-03"), mutate: workoutRow(900011, 2, 900101) },
+    { caseId: "Workout.update", kind: "Workout", operation: "update", id: 900012, oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-04", newDate: "2098-02-04", setup: `${dailyRow(900102, 2, "2098-02-04")}\n${workoutRow(900012, 2, 900102)}`, mutate: `UPDATE public."Workout" SET "type" = 'Run' WHERE "id" = 900012;` },
+    { caseId: "Workout.delete", kind: "Workout", operation: "delete", id: 900013, oldProfileId: 2, newProfileId: null, oldDate: "2098-02-05", newDate: null, setup: `${dailyRow(900103, 2, "2098-02-05")}\n${workoutRow(900013, 2, 900103)}`, mutate: `DELETE FROM public."Workout" WHERE "id" = 900013;` },
+    { caseId: "Workout.date-change", kind: "Workout", operation: "date-change", id: 900014, oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-10", newDate: "2098-02-08", setup: `${dailyRow(900104, 2, "2098-02-10")}\n${dailyRow(900105, 2, "2098-02-08")}\n${workoutRow(900014, 2, 900104)}`, mutate: `UPDATE public."Workout" SET "dailyHealthDataId" = 900105 WHERE "id" = 900014;` },
+    { caseId: "Workout.profile-reassignment", kind: "Workout", operation: "profile-reassignment", id: 900015, oldProfileId: 2, newProfileId: 3, oldDate: "2098-02-10", newDate: "2098-02-10", setup: `${dailyRow(900106, 2, "2098-02-10")}\n${dailyRow(900107, 3, "2098-02-10")}\n${workoutRow(900015, 2, 900106)}`, mutate: `UPDATE public."Workout" SET "profileId" = 3, "dailyHealthDataId" = 900107 WHERE "id" = 900015;` },
+  ];
+  const evidenceSelect = (sourceCase) => {
+    const { caseId, kind, operation, id, oldProfileId, newProfileId, oldDate, newDate } = sourceCase;
+    const table = kind;
+    const dateFor = (alias) => kind === "Workout"
+      ? `(SELECT parent."date" FROM public."DailyHealthData" AS parent WHERE parent."id" = ${alias}."dailyHealthDataId" AND parent."profileId" = ${alias}."profileId")`
+      : `${alias}."date"`;
+    return `SELECT jsonb_build_object(
+      'caseId', '${caseId}', 'kind', '${kind}', 'operation', '${operation}',
+      'oldProfileId', ${oldProfileId === null ? "null" : oldProfileId}, 'newProfileId', ${newProfileId === null ? "null" : newProfileId},
+      'oldDate', ${oldDate === null ? "null" : `'${oldDate}'`}, 'newDate', ${newDate === null ? "null" : `'${newDate}'`},
+      'rawSourceBefore', (SELECT source FROM pg_temp.v7_source_baseline WHERE case_id = '${caseId}'),
+      'rawSourceAfter', (SELECT to_jsonb(source) FROM public."${table}" AS source WHERE source."id" = ${id}),
+      'sourceDateBefore', (SELECT source_date FROM pg_temp.v7_source_baseline WHERE case_id = '${caseId}'),
+      'sourceDateAfter', (SELECT ${dateFor("source")} FROM public."${table}" AS source WHERE source."id" = ${id}),
+      'profiles', (SELECT jsonb_agg(jsonb_build_object(
+        'profileId', baseline.profile_id,
+        'initial', jsonb_build_object('state', baseline.state, 'updatedAt', baseline.updated_at),
+        'after', jsonb_build_object('state', to_jsonb(current) - 'updatedAt', 'updatedAtChanged', current."updatedAt" IS DISTINCT FROM baseline.updated_at)
+      ) ORDER BY baseline.profile_id)
+        FROM pg_temp.v7_lifecycle_baseline AS baseline
+        JOIN public."PhysiologyV7Lifecycle" AS current ON current."profileId" = baseline.profile_id)
+    )::text;`;
+  };
   const sql = `
 BEGIN;
 DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM public."Profile" WHERE "id" = 2)
-    OR EXISTS (SELECT 1 FROM public."DailyHealthData" WHERE "id" IN (900001, 900003))
-    OR EXISTS (SELECT 1 FROM public."HealthSyncSnapshot" WHERE "id" = 900002)
-    OR EXISTS (SELECT 1 FROM public."Workout" WHERE "id" = 900004) THEN
+  IF EXISTS (SELECT 1 FROM public."Profile" WHERE "id" IN (2, 3))
+    OR EXISTS (SELECT 1 FROM public."DailyHealthData" WHERE "id" BETWEEN 900001 AND 900107)
+    OR EXISTS (SELECT 1 FROM public."HealthSyncSnapshot" WHERE "id" BETWEEN 900006 AND 900010)
+    OR EXISTS (SELECT 1 FROM public."Workout" WHERE "id" BETWEEN 900011 AND 900015) THEN
     RAISE EXCEPTION 'V7 comparator fixture IDs are already present';
   END IF;
 END $$;
 INSERT INTO public."Profile" ("id", "createdAt", "updatedAt")
-VALUES (2, TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
+VALUES (2, TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}'),
+       (3, TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
 INSERT INTO public."PhysiologyV7Lifecycle" (
   "profileId", "staleFromDate", "invalidationGeneration", "stateVersion",
   "sourceNormalizationVersion", "dailyRuntimeVersion", "rangeRebuildVersion",
   "rebuildServiceVersion", "createdAt", "updatedAt"
 ) VALUES
   (1, '2100-01-01', 0, ${lifecycleValues}, TIMESTAMPTZ '${fixedTime}', TIMESTAMPTZ '${fixedTime}'),
-  (2, '2100-01-01', 0, ${lifecycleValues}, TIMESTAMPTZ '${fixedTime}', TIMESTAMPTZ '${fixedTime}');
+  (2, '2100-01-01', 0, ${lifecycleValues}, TIMESTAMPTZ '${fixedTime}', TIMESTAMPTZ '${fixedTime}'),
+  (3, '2100-01-01', 0, ${lifecycleValues}, TIMESTAMPTZ '${fixedTime}', TIMESTAMPTZ '${fixedTime}');
 CREATE TEMP TABLE v7_lifecycle_baseline (
   profile_id INTEGER PRIMARY KEY, state JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL
 ) ON COMMIT DROP;
+CREATE TEMP TABLE v7_source_baseline (
+  case_id TEXT PRIMARY KEY, source JSONB, source_date VARCHAR(10)
+) ON COMMIT DROP;
 
+${sourceCases.map((sourceCase) => `${sourceCase.setup}
 ${resetLifecycle}
-INSERT INTO public."DailyHealthData" (
-  "id", "profileId", "date", "rawPayload", "createdAt", "updatedAt"
-) VALUES (900001, 2, '2098-02-03', '{"fixture":"v7-approved-delta","kind":"daily"}'::jsonb,
-  TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
-${v7DeltaEvidenceSelect("DailyHealthData", "2098-02-03", "DailyHealthData", 900001)}
-
-${resetLifecycle}
-INSERT INTO public."HealthSyncSnapshot" (
-  "id", "profileId", "date", "receivedAt", "timezone", "rawPayload"
-) VALUES (900002, 2, '2098-02-04', TIMESTAMPTZ '${fixedTime}', 'UTC',
-  '{"fixture":"v7-approved-delta","kind":"snapshot"}'::jsonb);
-${v7DeltaEvidenceSelect("HealthSyncSnapshot", "2098-02-04", "HealthSyncSnapshot", 900002)}
-
-INSERT INTO public."DailyHealthData" (
-  "id", "profileId", "date", "rawPayload", "createdAt", "updatedAt"
-) VALUES (900003, 2, '2098-02-05', '{"fixture":"v7-approved-delta","kind":"workout-parent"}'::jsonb,
-  TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
-${resetLifecycle}
-INSERT INTO public."Workout" (
-  "id", "profileId", "dailyHealthDataId", "sourceIdentity", "type", "startAt", "endAt", "createdAt", "updatedAt"
-) VALUES (900004, 2, 900003, 'refactor:v7-approved-delta:workout', 'Walk',
-  TIMESTAMP '2098-02-05 10:00:00', TIMESTAMP '2098-02-05 10:20:00',
-  TIMESTAMP '${fixedTimestamp}', TIMESTAMP '${fixedTimestamp}');
-${v7DeltaEvidenceSelect("Workout", "2098-02-05", "Workout", 900004)}
+INSERT INTO pg_temp.v7_source_baseline (case_id, source, source_date)
+SELECT '${sourceCase.caseId}', to_jsonb(source), ${sourceCase.oldProfileId === null ? "NULL" : sourceCase.kind === "Workout"
+    ? `(SELECT parent."date" FROM public."DailyHealthData" AS parent WHERE parent."id" = source."dailyHealthDataId" AND parent."profileId" = source."profileId")`
+    : `source."date"`}
+FROM public."${sourceCase.kind}" AS source WHERE source."id" = ${sourceCase.id}
+ON CONFLICT (case_id) DO UPDATE SET source = EXCLUDED.source, source_date = EXCLUDED.source_date;
+${sourceCase.mutate}
+${evidenceSelect(sourceCase)}`).join("\n")}
 ROLLBACK;
 `;
   const result = await runChecked("docker", [
@@ -452,10 +474,13 @@ ROLLBACK;
   ], { cwd: root, input: sql, timeoutMs: 120_000 });
   const records = result.stdout.toString("utf8").split(/\r?\n/).filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line));
-  if (records.length !== 3) fail(`Approved V7 invalidation probe expected 3 source records; found ${records.length}.`);
+  if (records.length !== sourceCases.length) fail(`Approved V7 invalidation probe expected ${sourceCases.length} source records; found ${records.length}.`);
   return records.map((record) => ({
     ...record,
-    rawFingerprint: digestBytes(stableJson(record.rawSource)),
+    rawFingerprints: {
+      before: digestBytes(stableJson(record.rawSourceBefore)),
+      after: digestBytes(stableJson(record.rawSourceAfter)),
+    },
   }));
 }
 

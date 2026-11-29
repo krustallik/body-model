@@ -230,12 +230,14 @@ describe("refactor comparator core", () => {
     expect(() => assertApprovedV7BackfillEvidence(baseline, changedBaseline)).toThrow(/different frozen fixture state/);
   });
 
-  it("accepts only the exact profile-routing V7 delta and keeps source rows byte-equivalent", () => {
-    const kinds = [
-      ["DailyHealthData", "2098-02-03", 900001],
-      ["HealthSyncSnapshot", "2098-02-04", 900002],
-      ["Workout", "2098-02-05", 900004],
-    ] as const;
+  it("accepts the exact V7 source mutation matrix and preserves raw rows between comparator sides", () => {
+    const expected = ["DailyHealthData", "HealthSyncSnapshot", "Workout"].flatMap((kind) => [
+      { caseId: `${kind}.insert`, kind, operation: "insert", oldProfileId: null, newProfileId: 2, oldDate: null, newDate: "2098-02-03" },
+      { caseId: `${kind}.update`, kind, operation: "update", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-04", newDate: "2098-02-04" },
+      { caseId: `${kind}.delete`, kind, operation: "delete", oldProfileId: 2, newProfileId: null, oldDate: "2098-02-05", newDate: null },
+      { caseId: `${kind}.date-change`, kind, operation: "date-change", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-10", newDate: "2098-02-08" },
+      { caseId: `${kind}.profile-reassignment`, kind, operation: "profile-reassignment", oldProfileId: 2, newProfileId: 3, oldDate: "2098-02-10", newDate: "2098-02-10" },
+    ] as const);
     const initialState = (profileId: number) => ({
       profileId,
       staleFromDate: "2100-01-01",
@@ -248,63 +250,76 @@ describe("refactor comparator core", () => {
       rebuildServiceVersion: "bodycast-physiology-v7-rebuild-service-1",
       createdAt: "2026-01-01T00:00:00.000Z",
     });
-    const observation = (kind: string, sourceDate: string, id: number, side: "before" | "candidate") => {
-      const rawSource = kind === "Workout"
+    const sourceRows = (entry: typeof expected[number]) => {
+      const id = 900000 + expected.indexOf(entry) + 1;
+      const row = (profileId: number, date: string, phase: "before" | "after") => entry.kind === "Workout"
         ? {
-          id,
-          profileId: 2,
-          dailyHealthDataId: 900003,
-          sourceIdentity: "refactor:v7-approved-delta:workout",
-          type: "Walk",
-          rawPayload: { fixture: "v7-approved-delta", kind },
-          createdAt: "2026-01-01T00:00:00.000Z",
-          updatedAt: "2026-01-01T00:00:00.000Z",
+          id, profileId,
+          dailyHealthDataId: entry.operation === "date-change" && phase === "after" ? 900105
+            : entry.operation === "profile-reassignment" && phase === "after" ? 900107 : 900101,
+          sourceIdentity: `refactor:v7-approved-delta:${id}`,
+          type: entry.operation === "update" && phase === "after" ? "Run" : "Walk",
+          rawPayload: { fixture: "v7-approved-delta", kind: entry.kind },
+          createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
         }
         : {
-          id,
-          profileId: 2,
-          date: sourceDate,
-          rawPayload: { fixture: "v7-approved-delta", kind },
-          createdAt: "2026-01-01T00:00:00.000Z",
-          updatedAt: "2026-01-01T00:00:00.000Z",
+          id, profileId, date,
+          ...(entry.operation === "update" && phase === "after" ? { steps: 100 } : { steps: null }),
+          rawPayload: { fixture: "v7-approved-delta", kind: entry.kind },
+          createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
         };
-      const profileOne = initialState(1);
-      const sourceProfile = initialState(2);
-      const changed = (state: ReturnType<typeof initialState>) => ({
-        state: { ...state, staleFromDate: sourceDate, invalidationGeneration: 1 },
-        updatedAtChanged: true,
-      });
-      const unchanged = (state: ReturnType<typeof initialState>) => ({ state, updatedAtChanged: false });
-      return {
-        kind,
-        sourceDate,
-        rawSource,
-        rawFingerprint: sha256(stableJson(rawSource)),
-        profileOne: {
-          initial: { state: profileOne, updatedAt: "2026-01-01T00:00:00.000Z" },
-          after: side === "before" ? changed(profileOne) : unchanged(profileOne),
-        },
-        sourceProfile: {
-          initial: { state: sourceProfile, updatedAt: "2026-01-01T00:00:00.000Z" },
-          after: side === "candidate" ? changed(sourceProfile) : unchanged(sourceProfile),
-        },
-      };
+      const before = entry.operation === "insert" ? null : row(entry.oldProfileId!, entry.oldDate!, "before");
+      const after = entry.operation === "delete" ? null : row(entry.newProfileId!, entry.newDate!, "after");
+      return { before, after };
     };
-    const before = kinds.map(([kind, date, id]) => observation(kind, date, id, "before"));
-    const candidate = kinds.map(([kind, date, id]) => observation(kind, date, id, "candidate"));
+    const observations = (side: "before" | "candidate") => expected.map((entry) => {
+      const raw = sourceRows(entry);
+      const initial = [1, 2, 3].map(initialState);
+      const earliest = entry.oldDate === null ? entry.newDate!
+        : entry.newDate === null ? entry.oldDate
+          : entry.oldDate < entry.newDate ? entry.oldDate : entry.newDate;
+      const oldAffected = entry.operation === "profile-reassignment" && entry.kind !== "Workout"
+        ? new Map<number, string>() : new Map([[1, earliest]]);
+      const candidateAffected = entry.operation === "profile-reassignment"
+        ? new Map([[2, entry.oldDate!], [3, entry.newDate!]])
+        : new Map([[2, entry.operation === "insert" ? entry.newDate! : entry.operation === "delete" ? entry.oldDate! : earliest]]);
+      const profiles = initial.map((state) => {
+        const affected = (side === "before" ? oldAffected : candidateAffected).get(state.profileId);
+        return {
+          profileId: state.profileId,
+          initial: { state, updatedAt: "2026-01-01T00:00:00.000Z" },
+          after: affected
+            ? { state: { ...state, staleFromDate: affected, invalidationGeneration: 1 }, updatedAtChanged: true }
+            : { state: structuredClone(state), updatedAtChanged: false },
+        };
+      });
+      const rawSource = { rawSourceBefore: raw.before, rawSourceAfter: raw.after };
+      return {
+        ...entry,
+        sourceDateBefore: entry.oldDate,
+        sourceDateAfter: entry.newDate,
+        ...rawSource,
+        rawFingerprints: { before: sha256(stableJson(raw.before)), after: sha256(stableJson(raw.after)) },
+        profiles,
+      };
+    });
+    const before = observations("before");
+    const candidate = observations("candidate");
     expect(assertApprovedV7DeltaEvidence(before, candidate)).toMatchObject({
       status: "PASS",
       migration: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
-      sourceCases: kinds.map(([kind, date]) => ({ kind, date, rawUnchanged: true })),
+      sourceCases: expected.map(({ caseId, kind, operation, oldDate, newDate }) => ({
+        caseId, kind, operation, oldDate, newDate, rawUnchangedAcrossComparatorSides: true,
+      })),
     });
 
     const changedRaw = structuredClone(candidate);
-    const changedRawSource = changedRaw[0]!.rawSource as { rawPayload: Record<string, unknown> };
+    const changedRawSource = changedRaw[1]!.rawSourceAfter as { rawPayload: Record<string, unknown> };
     changedRawSource.rawPayload = { ...changedRawSource.rawPayload, marker: "changed" };
-    expect(() => assertApprovedV7DeltaEvidence(before, changedRaw)).toThrow(/changed raw DailyHealthData/);
+    expect(() => assertApprovedV7DeltaEvidence(before, changedRaw)).toThrow(/changed raw source data/);
 
     const changedFingerprint = structuredClone(candidate);
-    changedFingerprint[0]!.rawFingerprint = "0".repeat(64);
+    changedFingerprint[1]!.rawFingerprints.after = "0".repeat(64);
     expect(() => assertApprovedV7DeltaEvidence(before, changedFingerprint)).toThrow(/fingerprint is invalid or changed/);
 
     const extraObservationField = structuredClone(candidate);
@@ -312,22 +327,28 @@ describe("refactor comparator core", () => {
     expect(() => assertApprovedV7DeltaEvidence(before, extraObservationField)).toThrow(/unsupported fields/);
 
     const wrongSourceDate = structuredClone(candidate);
-    wrongSourceDate[0]!.sourceDate = "2098-02-02";
-    expect(() => assertApprovedV7DeltaEvidence(before, wrongSourceDate)).toThrow(/source ordering or affected date/);
+    wrongSourceDate[3]!.sourceDateAfter = "2098-02-11";
+    expect(() => assertApprovedV7DeltaEvidence(before, wrongSourceDate)).toThrow(/actual source dates/);
 
     const wrongProfile = structuredClone(candidate);
-    wrongProfile[1]!.profileOne.after = {
-      state: { ...wrongProfile[1]!.profileOne.initial.state, staleFromDate: "2098-02-04", invalidationGeneration: 1 },
+    wrongProfile[14]!.profiles[2]!.after = {
+      state: { ...wrongProfile[14]!.profiles[2]!.initial.state, staleFromDate: "2098-02-11", invalidationGeneration: 1 },
       updatedAtChanged: true,
     };
-    expect(() => assertApprovedV7DeltaEvidence(before, wrongProfile)).toThrow(/unexpected profile or lifecycle field/);
+    expect(() => assertApprovedV7DeltaEvidence(before, wrongProfile)).toThrow(/unexpected profile, date/);
 
     const collateralField = structuredClone(candidate);
-    const collateralState = collateralField[2]!.sourceProfile.after.state as Record<string, unknown>;
+    const collateralState = collateralField[1]!.profiles[2]!.after.state as Record<string, unknown>;
     collateralState.currentThroughDate = "2098-02-05";
-    expect(() => assertApprovedV7DeltaEvidence(before, collateralField)).toThrow(/unexpected profile or lifecycle field/);
+    expect(() => assertApprovedV7DeltaEvidence(before, collateralField)).toThrow(/unexpected profile, date/);
 
-    expect(() => assertApprovedV7DeltaEvidence(before, candidate.slice(0, 2))).toThrow(/missing or contains extra/);
+    expect(() => assertApprovedV7DeltaEvidence(before, candidate.slice(0, -1))).toThrow(/missing or contains extra/);
+    const missingProfileReassignment = structuredClone(candidate);
+    missingProfileReassignment[14]!.profiles[2]!.after = {
+      state: missingProfileReassignment[14]!.profiles[2]!.initial.state,
+      updatedAtChanged: false,
+    };
+    expect(() => assertApprovedV7DeltaEvidence(before, missingProfileReassignment)).toThrow(/unexpected profile, date/);
   });
 
   it("requires exact full source SHAs and all explicit arguments", () => {

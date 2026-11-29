@@ -69,6 +69,7 @@ describe("frozen refactor comparator manifest", () => {
       "COMPARATOR-UNIFIED-CLEANUP-01", "COMPARATOR-V7-DELTA-01", "COMPARATOR-TEST-FIXTURES-AUTH-01",
       "COMPARATOR-TEST-FIXTURES-BODYMAP-01", "COMPARATOR-V7-BACKFILL-01",
       "COMPARATOR-V7-BACKFILL-ASSERTIONS-01", "COMPARATOR-TEST-DB-GUARD-COMPATIBILITY-01",
+      "COMPARATOR-V7-DELTA-MUTATION-MATRIX-01",
     ];
     expect(manifest.caseGroups.map(({ id }) => id)).toEqual(requiredGroups);
 
@@ -204,6 +205,18 @@ describe("frozen refactor comparator manifest", () => {
       "src/modules/training/testing/require-isolated-database.ts",
       "tests/integration/database-safety.test.ts",
       "tests/isolated-database-guard-compatibility.test.ts",
+      "tests/refactor-comparator/manifest.test.ts",
+    ]));
+
+    const comparatorV7MutationMatrix = manifest.caseGroups.find(({ id }) => id === "COMPARATOR-V7-DELTA-MUTATION-MATRIX-01");
+    expect(comparatorV7MutationMatrix?.unitPaths).toEqual([]);
+    expect(comparatorV7MutationMatrix?.integrationSuiteIds).toEqual(["postgres-training-refresh-liveness", "postgres-auth-multiuser"]);
+    expect(comparatorV7MutationMatrix?.databaseStateSuiteIds).toEqual(comparatorV7MutationMatrix?.integrationSuiteIds);
+    expect(comparatorV7MutationMatrix?.inputFiles.map(({ path }) => path)).toEqual(expect.arrayContaining([
+      "scripts/refactor/comparator-core.mjs",
+      "scripts/refactor/comparator-core.d.mts",
+      "scripts/refactor/run-behavior-comparator.mjs",
+      "tests/refactor-comparator/comparator-core.test.ts",
       "tests/refactor-comparator/manifest.test.ts",
     ]));
   });

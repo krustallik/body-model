@@ -177,9 +177,13 @@ export function assertApprovedMigrationInventory(baseMigrations, candidateMigrat
 /** Validate the exact owner-approved V7 invalidation behavior delta. */
 export function assertApprovedV7DeltaEvidence(before, candidate) {
   const expectedSources = [
-    { kind: "DailyHealthData", date: "2098-02-03" },
-    { kind: "HealthSyncSnapshot", date: "2098-02-04" },
-    { kind: "Workout", date: "2098-02-05" },
+    ...["DailyHealthData", "HealthSyncSnapshot", "Workout"].flatMap((kind) => [
+      { caseId: `${kind}.insert`, kind, operation: "insert", oldProfileId: null, newProfileId: 2, oldDate: null, newDate: "2098-02-03" },
+      { caseId: `${kind}.update`, kind, operation: "update", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-04", newDate: "2098-02-04" },
+      { caseId: `${kind}.delete`, kind, operation: "delete", oldProfileId: 2, newProfileId: null, oldDate: "2098-02-05", newDate: null },
+      { caseId: `${kind}.date-change`, kind, operation: "date-change", oldProfileId: 2, newProfileId: 2, oldDate: "2098-02-10", newDate: "2098-02-08" },
+      { caseId: `${kind}.profile-reassignment`, kind, operation: "profile-reassignment", oldProfileId: 2, newProfileId: 3, oldDate: "2098-02-10", newDate: "2098-02-10" },
+    ]),
   ];
   for (const [label, evidence] of [["before", before], ["candidate", candidate]]) {
     if (!Array.isArray(evidence) || evidence.length !== expectedSources.length) {
@@ -201,76 +205,124 @@ export function assertApprovedV7DeltaEvidence(before, candidate) {
     const expected = expectedSources[index];
     const oldBehavior = before[index];
     const newBehavior = candidate[index];
-    requireExactKeys(oldBehavior, ["kind", "sourceDate", "rawSource", "rawFingerprint", "profileOne", "sourceProfile"], "Approved V7 before observation");
-    requireExactKeys(newBehavior, ["kind", "sourceDate", "rawSource", "rawFingerprint", "profileOne", "sourceProfile"], "Approved V7 candidate observation");
-    if (oldBehavior.kind !== expected.kind || newBehavior.kind !== expected.kind
-      || oldBehavior.sourceDate !== expected.date || newBehavior.sourceDate !== expected.date) {
-      throw new Error("Approved V7 delta source ordering or affected date differs from its exact contract.");
-    }
-    if (!oldBehavior.rawSource || !newBehavior.rawSource
-      || stableJson(oldBehavior.rawSource) !== stableJson(newBehavior.rawSource)) {
-      throw new Error(`Approved V7 delta changed raw ${expected.kind} source data.`);
-    }
-    const rawFingerprint = digestEvidence(oldBehavior.rawSource);
-    if (oldBehavior.rawFingerprint !== rawFingerprint || newBehavior.rawFingerprint !== rawFingerprint) {
-      throw new Error(`Approved V7 delta ${expected.kind} raw fingerprint is invalid or changed.`);
-    }
-    const expectedId = expected.kind === "DailyHealthData" ? 900001
-      : expected.kind === "HealthSyncSnapshot" ? 900002 : 900004;
-    if (oldBehavior.rawSource.id !== expectedId || oldBehavior.rawSource.profileId !== 2
-      || ((expected.kind === "DailyHealthData" || expected.kind === "HealthSyncSnapshot")
-        && oldBehavior.rawSource.date !== expected.date)
-      || (expected.kind === "Workout" && (oldBehavior.rawSource.dailyHealthDataId !== 900003
-        || oldBehavior.rawSource.sourceIdentity !== "refactor:v7-approved-delta:workout"
-        || oldBehavior.rawSource.type !== "Walk"))) {
-      throw new Error(`Approved V7 delta ${expected.kind} raw fixture identity differs from its exact contract.`);
-    }
-    for (const field of ["profileOne", "sourceProfile"]) {
-      requireExactKeys(oldBehavior[field], ["initial", "after"], `Approved V7 before ${field}`);
-      requireExactKeys(newBehavior[field], ["initial", "after"], `Approved V7 candidate ${field}`);
-      requireExactKeys(oldBehavior[field].initial, ["state", "updatedAt"], `Approved V7 before ${field} initial`);
-      requireExactKeys(oldBehavior[field].after, ["state", "updatedAtChanged"], `Approved V7 before ${field} after`);
-      requireExactKeys(newBehavior[field].initial, ["state", "updatedAt"], `Approved V7 candidate ${field} initial`);
-      requireExactKeys(newBehavior[field].after, ["state", "updatedAtChanged"], `Approved V7 candidate ${field} after`);
-      if (!oldBehavior[field]?.initial?.state || !oldBehavior[field]?.after?.state
-        || !newBehavior[field]?.initial?.state || !newBehavior[field]?.after?.state) {
-        throw new Error(`Approved V7 delta ${expected.kind} lifecycle evidence is incomplete.`);
-      }
-      if (stableJson(oldBehavior[field].initial) !== stableJson(newBehavior[field].initial)) {
-        throw new Error(`Approved V7 delta ${expected.kind} began with different lifecycle state.`);
+    const keys = ["caseId", "kind", "operation", "oldProfileId", "newProfileId", "oldDate", "newDate", "rawSourceBefore", "rawSourceAfter", "sourceDateBefore", "sourceDateAfter", "rawFingerprints", "profiles"];
+    requireExactKeys(oldBehavior, keys, "Approved V7 before observation");
+    requireExactKeys(newBehavior, keys, "Approved V7 candidate observation");
+    for (const field of ["caseId", "kind", "operation", "oldProfileId", "newProfileId", "oldDate", "newDate"]) {
+      if (oldBehavior[field] !== expected[field] || newBehavior[field] !== expected[field]) {
+        throw new Error(`Approved V7 delta ${expected.caseId} source identity or affected date differs from its exact contract.`);
       }
     }
-    if (oldBehavior.profileOne.initial.state.profileId !== 1
-      || oldBehavior.sourceProfile.initial.state.profileId !== 2
-      || oldBehavior.profileOne.initial.state.invalidationGeneration !== 0
-      || oldBehavior.sourceProfile.initial.state.invalidationGeneration !== 0
-      || oldBehavior.profileOne.initial.state.staleFromDate !== "2100-01-01"
-      || oldBehavior.sourceProfile.initial.state.staleFromDate !== "2100-01-01"
-      || Date.parse(oldBehavior.profileOne.initial.updatedAt) !== Date.parse("2026-01-01T00:00:00.000Z")
-      || Date.parse(oldBehavior.sourceProfile.initial.updatedAt) !== Date.parse("2026-01-01T00:00:00.000Z")
-      || stableJson({ ...oldBehavior.profileOne.initial.state, profileId: 2 })
-        !== stableJson(oldBehavior.sourceProfile.initial.state)) {
-      throw new Error(`Approved V7 delta ${expected.kind} initial lifecycle sentinel is invalid.`);
+    if (oldBehavior.sourceDateBefore !== expected.oldDate || newBehavior.sourceDateBefore !== expected.oldDate
+      || oldBehavior.sourceDateAfter !== expected.newDate || newBehavior.sourceDateAfter !== expected.newDate) {
+      throw new Error(`Approved V7 delta ${expected.caseId} actual source dates differ from the expected mutation.`);
     }
-    const expectedOldProfileOne = lifecycleAfter(oldBehavior.profileOne.initial, expected.date, true);
-    const expectedOldSource = lifecycleUnchanged(oldBehavior.sourceProfile.initial);
-    const expectedNewProfileOne = lifecycleUnchanged(newBehavior.profileOne.initial);
-    const expectedNewSource = lifecycleAfter(newBehavior.sourceProfile.initial, expected.date, true);
-    if (stableJson(oldBehavior.profileOne.after) !== stableJson(expectedOldProfileOne)
-      || stableJson(oldBehavior.sourceProfile.after) !== stableJson(expectedOldSource)
-      || stableJson(newBehavior.profileOne.after) !== stableJson(expectedNewProfileOne)
-      || stableJson(newBehavior.sourceProfile.after) !== stableJson(expectedNewSource)) {
-      throw new Error(`Approved V7 delta ${expected.kind} affected an unexpected profile or lifecycle field.`);
+    if (stableJson(oldBehavior.rawSourceBefore) !== stableJson(newBehavior.rawSourceBefore)
+      || stableJson(oldBehavior.rawSourceAfter) !== stableJson(newBehavior.rawSourceAfter)) {
+      throw new Error(`Approved V7 delta ${expected.caseId} changed raw source data between comparator sides.`);
+    }
+    requireExactKeys(oldBehavior.rawFingerprints, ["before", "after"], `Approved V7 before ${expected.caseId} fingerprints`);
+    requireExactKeys(newBehavior.rawFingerprints, ["before", "after"], `Approved V7 candidate ${expected.caseId} fingerprints`);
+    for (const phase of ["Before", "After"]) {
+      const raw = oldBehavior[`rawSource${phase}`];
+      const fingerprint = digestEvidence(raw);
+      if (oldBehavior.rawFingerprints[phase.toLowerCase()] !== fingerprint
+        || newBehavior.rawFingerprints[phase.toLowerCase()] !== fingerprint) {
+        throw new Error(`Approved V7 delta ${expected.caseId} raw fingerprint is invalid or changed.`);
+      }
+    }
+    const sourceBefore = oldBehavior.rawSourceBefore;
+    const sourceAfter = oldBehavior.rawSourceAfter;
+    if ((expected.operation === "insert" && (sourceBefore !== null || !sourceAfter))
+      || (expected.operation === "delete" && (!sourceBefore || sourceAfter !== null))
+      || (["update", "date-change", "profile-reassignment"].includes(expected.operation) && (!sourceBefore || !sourceAfter))) {
+      throw new Error(`Approved V7 delta ${expected.caseId} source mutation evidence is incomplete.`);
+    }
+    const assertRawIdentity = (row, profileId, date, phase) => {
+      if (row === null) return;
+      if (!row || row.id !== (sourceBefore?.id ?? sourceAfter?.id) || row.profileId !== profileId
+        || ((expected.kind === "DailyHealthData" || expected.kind === "HealthSyncSnapshot") && row.date !== date)) {
+        throw new Error(`Approved V7 delta ${expected.caseId} ${phase} raw source identity differs from its mutation.`);
+      }
+      if (expected.kind === "Workout" && typeof row.dailyHealthDataId !== "number") {
+        throw new Error(`Approved V7 delta ${expected.caseId} ${phase} workout parent identity is missing.`);
+      }
+    };
+    assertRawIdentity(sourceBefore, expected.oldProfileId, expected.oldDate, "before");
+    assertRawIdentity(sourceAfter, expected.newProfileId, expected.newDate, "after");
+    if (expected.kind === "Workout" && expected.operation === "update"
+      && (sourceBefore.type !== "Walk" || sourceAfter.type !== "Run")) {
+      throw new Error(`Approved V7 delta ${expected.caseId} workout update was not represented.`);
+    }
+    if (expected.operation === "update" && expected.kind !== "Workout"
+      && (sourceBefore.steps !== null || sourceAfter.steps !== 100)) {
+      throw new Error(`Approved V7 delta ${expected.caseId} source update was not represented.`);
+    }
+    if (expected.operation === "date-change" && expected.kind !== "Workout"
+      && sourceAfter.date !== expected.newDate) {
+      throw new Error(`Approved V7 delta ${expected.caseId} date change was not represented.`);
+    }
+    if (expected.operation === "profile-reassignment"
+      && (sourceBefore.profileId !== expected.oldProfileId || sourceAfter.profileId !== expected.newProfileId)) {
+      throw new Error(`Approved V7 delta ${expected.caseId} profile reassignment was not represented.`);
+    }
+    if (expected.kind === "Workout" && ["date-change", "profile-reassignment"].includes(expected.operation)
+      && sourceBefore.dailyHealthDataId === sourceAfter.dailyHealthDataId) {
+      throw new Error(`Approved V7 delta ${expected.caseId} workout parent reassignment was not represented.`);
+    }
+    if (!Array.isArray(oldBehavior.profiles) || !Array.isArray(newBehavior.profiles)
+      || oldBehavior.profiles.length !== 3 || newBehavior.profiles.length !== 3) {
+      throw new Error(`Approved V7 delta ${expected.caseId} lifecycle evidence is incomplete.`);
+    }
+    const targetDates = expected.operation === "profile-reassignment"
+      ? new Map([[2, expected.oldDate], [3, expected.newDate]])
+      : expected.operation === "insert" ? new Map([[2, expected.newDate]])
+        : expected.operation === "delete" ? new Map([[2, expected.oldDate]])
+          : new Map([[2, expected.oldDate < expected.newDate ? expected.oldDate : expected.newDate]]);
+    for (let profileIndex = 0; profileIndex < 3; profileIndex += 1) {
+      const profileId = profileIndex + 1;
+      const oldProfile = oldBehavior.profiles[profileIndex];
+      const newProfile = newBehavior.profiles[profileIndex];
+      for (const [label, profile] of [["before", oldProfile], ["candidate", newProfile]]) {
+        requireExactKeys(profile, ["profileId", "initial", "after"], `Approved V7 ${label} profile`);
+        if (profile.profileId !== profileId) throw new Error(`Approved V7 delta ${expected.caseId} profile order differs.`);
+        requireExactKeys(profile.initial, ["state", "updatedAt"], `Approved V7 ${label} profile initial`);
+        requireExactKeys(profile.after, ["state", "updatedAtChanged"], `Approved V7 ${label} profile after`);
+        if (!profile.initial.state || !profile.after.state) throw new Error(`Approved V7 delta ${expected.caseId} lifecycle state is missing.`);
+      }
+      if (stableJson(oldProfile.initial) !== stableJson(newProfile.initial)) {
+        throw new Error(`Approved V7 delta ${expected.caseId} began with different lifecycle state.`);
+      }
+      const initial = oldProfile.initial;
+      if (initial.state.profileId !== profileId || initial.state.invalidationGeneration !== 0
+        || initial.state.staleFromDate !== "2100-01-01"
+        || Date.parse(initial.updatedAt) !== Date.parse("2026-01-01T00:00:00.000Z")) {
+        throw new Error(`Approved V7 delta ${expected.caseId} initial lifecycle sentinel is invalid.`);
+      }
+      const baselineDate = expected.oldDate === null ? expected.newDate
+        : expected.newDate === null ? expected.oldDate
+          : expected.oldDate < expected.newDate ? expected.oldDate : expected.newDate;
+      const legacyProfileOneAffected = expected.operation !== "profile-reassignment" || expected.kind === "Workout";
+      const expectedOld = profileId === 1 && legacyProfileOneAffected ? baselineDate : null;
+      const expectedNew = targetDates.get(profileId) ?? null;
+      const actualOld = oldProfile.after;
+      const actualNew = newProfile.after;
+      const expectedOldState = expectedOld ? lifecycleAfter(initial, expectedOld, true) : lifecycleUnchanged(initial);
+      const expectedNewState = expectedNew ? lifecycleAfter(initial, expectedNew, true) : lifecycleUnchanged(initial);
+      if (stableJson(actualOld) !== stableJson(expectedOldState)
+        || stableJson(actualNew) !== stableJson(expectedNewState)) {
+        throw new Error(`Approved V7 delta ${expected.caseId} affected an unexpected profile, date, or lifecycle field.`);
+      }
     }
   }
   return {
     status: "PASS",
     migration: APPROVED_V7_SOURCE_INVALIDATION_MIGRATION,
     approvedMigrations: APPROVED_V7_MIGRATIONS,
-    sourceCases: expectedSources.map(({ kind, date }) => ({ kind, date, rawUnchanged: true })),
+    sourceCases: expectedSources.map(({ caseId, kind, operation, oldDate, newDate }) => ({ caseId, kind, operation, oldDate, newDate, rawUnchangedAcrossComparatorSides: true })),
     expectedRouting: {
-      before: "Profile 1 receives invalidation for Profile 2 source rows.",
-      candidate: "Profile 2 receives invalidation; Profile 1 remains unchanged.",
+      before: "Profile 1 receives the earliest affected date for any profile source mutation.",
+      candidate: "Only the changed profile or profiles receive invalidation, each from its earliest affected date.",
     },
   };
 }

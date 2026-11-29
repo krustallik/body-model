@@ -227,6 +227,31 @@ describe("fresh empty PostgreSQL install and ordinary multi-user registration", 
   it("restores registered user, profile, catalog, and migration ledger from a custom-format backup", async () => {
     const profileId = [...createdProfileIds][0];
     if (profileId === undefined) throw new Error("Registration fixture was not created before backup verification");
+    const ownershipSnapshot = async () => (await prisma.user.findMany({
+      where: { id: { in: [...createdUserIds] } },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        emailVerified: true,
+        profile: { select: { id: true, userId: true, sex: true, dateOfBirth: true, heightCm: true } },
+      },
+      orderBy: { email: "asc" },
+    })).map(({ profile, ...user }) => ({
+      ...user,
+      profile: profile && {
+        ...profile,
+        dateOfBirth: profile.dateOfBirth?.toISOString().slice(0, 10) ?? null,
+        heightCm: profile.heightCm?.toString() ?? null,
+      },
+    }));
+    const catalogSnapshot = () => prisma.exerciseCatalog.findMany({
+      where: { profileId: { in: [...createdProfileIds] } },
+      select: { profileId: true, stableKey: true, name: true },
+      orderBy: [{ profileId: "asc" }, { stableKey: "asc" }, { name: "asc" }],
+    });
+    const beforeOwnership = await ownershipSnapshot();
+    const beforeCatalog = await catalogSnapshot();
     const beforeLedger = await prisma.$queryRaw<Array<{ name: string; checksum: string }>>`
       SELECT migration_name AS name, checksum FROM public."_prisma_migrations" ORDER BY migration_name
     `;
@@ -252,6 +277,8 @@ describe("fresh empty PostgreSQL install and ordinary multi-user registration", 
     expect(await prisma.exerciseCatalog.count()).toBe(CANONICAL_EXERCISE_IDENTITIES.length * 2);
     expect(await prisma.profile.findUniqueOrThrow({ where: { id: profileId }, select: { heightCm: true } }))
       .toEqual({ heightCm: null });
+    expect(await ownershipSnapshot()).toEqual(beforeOwnership);
+    expect(await catalogSnapshot()).toEqual(beforeCatalog);
     expect(await prisma.$queryRaw<Array<{ name: string; checksum: string }>>`
       SELECT migration_name AS name, checksum FROM public."_prisma_migrations" ORDER BY migration_name
     `).toEqual(beforeLedger);

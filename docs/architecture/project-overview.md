@@ -88,6 +88,6 @@ Specific invalidation rules and persistence contracts are documented in [Physiol
 
 ## Current limitations relevant to evaluation
 
-- A fresh local database needs the legacy Profile 1 migration precondition before the Auth migrations; the PostgreSQL integration CI job documents the ordering.
+- Bare local `prisma migrate deploy` still needs the legacy Profile 1 precondition before the Auth migration. Separately, [CI](../../.github/workflows/ci.yml) bootstraps a zero-user schema from the pinned baseline and checks ordinary registration; the owner-gated [production fresh-install path](../development/production-deploy.md#fresh-empty-postgresql-installation) uses that contract but is still awaiting isolated rehearsal and independent acceptance. A developer-facing one-command local empty-database bootstrap is not yet documented.
 - The seeded full-site preview creates a complete historical model-episode/V7 fixture, but it does not currently publish the Unified model state needed for a forecast calculation. Forecast and Goal routes therefore report `initial-state-unavailable` in this local fixture.
 - The checked-in screenshot helper performs initial API requests without forwarding an authenticated session cookie. Screenshots in the README were captured with a temporary local session against the isolated synthetic database; the helper still needs an Auth-aware preflight before it is a reproducible one-command capture flow.

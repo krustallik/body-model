@@ -81,7 +81,7 @@ Set local-only values in `.env`. Never use a production `DATABASE_URL`, API key,
 
 ### Database setup caveat
 
-The latest Auth migration requires an existing legacy Profile 1 row. Consequently, applying the complete migration tree to a brand-new empty database is not a supported one-command setup: `docker compose up --build` can stop at `20261027120000_auth_multiuser` unless the local database has first been prepared with the legacy baseline and a synthetic Profile 1. The PostgreSQL integration job in [CI](.github/workflows/ci.yml) documents that preparation order. Do not work around this by pointing local commands at production.
+The default local Compose startup runs the complete migration tree with bare `prisma migrate deploy`. That path still requires the legacy Profile 1 migration precondition, so `docker compose up --build` can stop at `20261027120000_auth_multiuser` on a brand-new empty database. The [PostgreSQL CI job](.github/workflows/ci.yml) has a separate pinned schema-baseline bootstrap that creates a zero-user schema and verifies ordinary registration. The [owner-gated production fresh-install path](docs/development/production-deploy.md#fresh-empty-postgresql-installation) is a separate operational workflow; it is not a local development bootstrap and remains pending isolated rehearsal and independent acceptance. Do not work around local setup by pointing commands at production.
 
 The repository's seeded full-site preview is described in [the local QA guide](docs/qa/fullsite-preview.md). The seed refuses any database other than `bodycast_qa` at `127.0.0.1:55434` with the expected QA database role, then populates synthetic records and rebuilds model outputs through application services.
 
@@ -153,7 +153,7 @@ No license file is present in this checkout. Add an appropriate license before i
 
 ## Possible next improvements
 
-- Add a single, disposable local database bootstrap that prepares the legacy Profile 1 prerequisite before the current Auth migrations.
+- Add and document a developer-facing one-command local bootstrap for a genuinely empty PostgreSQL database, without fabricating a legacy Profile 1. Keep it distinct from the test-only CI bootstrap and owner-gated production fresh-install workflow.
 - Provide a local-only email capture method for OTP-based preview accounts without using production email credentials.
 - Update the full-site screenshot helper to attach an authenticated local session to its API preflight requests.
 - Make the seeded local preview publish a forecast-ready current model state, or label the forecast section as unavailable in that fixture.

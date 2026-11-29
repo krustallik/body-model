@@ -823,13 +823,12 @@ describe("serving-route commit boundary", () => {
   });
 
   it.skipIf(!bashAvailable)("serves the exact candidate when canonical main remains unchanged", () => {
-    const fixture = createFixture();
+    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
-    writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
-      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
-      DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
+      DEPLOY_SHA: trainingReleaseSha,
     });
 
     expect(result.status).toBe(0);
@@ -845,26 +844,24 @@ describe("serving-route commit boundary", () => {
       .toBeLessThan(events.indexOf("caddy-reload:serving"));
     expect(events.indexOf("caddy-reload:serving"))
       .toBeLessThan(events.indexOf("caddy-active-config:serving"));
-    expect(events.indexOf("live-route-before-validate:maintenance")).toBeLessThan(events.indexOf("canonical-main-fetch"));
     expect(events.indexOf("canonical-main-fetch")).toBeLessThan(events.indexOf("live-route-mutation:serving"));
     expect(events.indexOf("live-route-mutation:serving")).toBeLessThan(events.indexOf("caddy-reload:serving"));
   }, 30_000);
 
   it.skipIf(!bashAvailable)("restores maintenance and fails if serving reload fails", () => {
-    const fixture = createFixture();
+    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
-    writeFileSync(path.join(fixture.root, "app-sha"), fixture.candidateSha + "\n");
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
-      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
-      DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
+      DEPLOY_SHA: trainingReleaseSha,
       FAIL_SERVING_RELOAD: "1",
     });
 
     expect(result.status).not.toBe(0);
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toContain("X-BodyCast-Deploy-Maintenance");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(result.stderr).toContain("Serving-route verification failed; maintenance marker is retained for safe recovery.");
+    expect(result.stderr).toContain("Training serving did not finalize; the release marker is retained.");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
     expect(events).toContain("caddy-reload-failed:serving");
     expect(events).toContain("caddy-reload:maintenance");
@@ -1221,7 +1218,7 @@ describe("serving-route commit boundary", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("exact release tree is unavailable; migration lineage cannot be classified");
+    expect(result.stderr).toContain(`Refusing stale release SHA ${unknownSha}`);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("lock-acquired");
@@ -1267,13 +1264,12 @@ describe("serving-route commit boundary", () => {
   }, 30_000);
 
   it.skipIf(!bashAvailable)("restores maintenance if auto-watch serves candidate before a failed reload", () => {
-    const fixture = createFixture();
+    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
-    writeFileSync(path.join(fixture.root, "app-sha"), fixture.candidateSha + "\n");
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
-      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
-      DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
+      DEPLOY_SHA: trainingReleaseSha,
       CADDY_AUTO_WATCH: "1",
       FAIL_SERVING_RELOAD: "1",
     });
@@ -1286,14 +1282,13 @@ describe("serving-route commit boundary", () => {
     expect(events).toContain("caddy-reload-failed:serving");
     expect(events).toContain("caddy-reload:maintenance");
     expect(events).toContain("public-probe:503:https://bodycast.example.test/");
-    expect(result.stderr).toContain("Serving-route verification failed; maintenance marker is retained for safe recovery.");
+    expect(result.stderr).toContain("Training serving did not finalize; the release marker is retained.");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("fails the watcher-safety invariant if candidate staging moves under the live routes directory", () => {
-    const fixture = createFixture();
+    const { fixture, trainingReleaseSha } = prepareTrainingServeFixture();
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
-    writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
 
     const primitivesPath = path.join(fixture.repo, "scripts", "production-route-primitives.sh");
     const primitives = readFileSync(primitivesPath, "utf8");
@@ -1307,8 +1302,8 @@ describe("serving-route commit boundary", () => {
     writeFileSync(primitivesPath, beforeServingStage + servingStage.replace(safeStage, unsafeStage));
 
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
-      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
-      DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_DEPLOY_SHA: trainingReleaseSha,
+      DEPLOY_SHA: trainingReleaseSha,
       ADVANCE_ON_VALIDATE: "1",
     });
 

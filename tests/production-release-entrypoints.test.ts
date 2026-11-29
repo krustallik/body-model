@@ -32,6 +32,18 @@ describe("active production release entrypoints", () => {
     expect(productionDispatches).toEqual([...releaseWorkflows].sort());
   });
 
+  it("requires successful exact-main runs for both required CI workflows before deployment", () => {
+    const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8").replace(/\r\n/g, "\n");
+    expect(workflow).toContain("actions/workflows/ci.yml/runs?branch=main&event=push&per_page=100");
+    expect(workflow).toContain("actions/workflows/production-migration-safety-ci.yml/runs?branch=main&event=push&per_page=100");
+    expect(workflow).toContain('run.path?.split("@")[0] === workflowPath');
+    expect(workflow).toContain('run.head_sha === candidate && run.head_branch === "main" && run.event === "push"');
+    expect(workflow).toContain('latest.status !== "completed" || latest.conclusion !== "success"');
+    expect(workflow).toContain("safety_ci_run_url: ${{ steps.gate.outputs.safety_ci_run_url }}");
+    expect(workflow).toContain('echo "- BodyCast CI/CD: $CI_RUN_URL"');
+    expect(workflow).toContain('echo "- Production migration safety CI: $SAFETY_CI_RUN_URL"');
+  });
+
   it("keeps Auth runtime configuration owner-gated, exact-main, and non-restarting", () => {
     const workflow = readFileSync(resolve(workflowDir, "production-auth-runtime-configure.yml"), "utf8").replace(/\r\n/g, "\n");
     const remote = readFileSync(resolve("scripts/production-auth-runtime-configure.sh"), "utf8");
@@ -216,23 +228,18 @@ describe("active production release entrypoints", () => {
     }
   });
 
-  it("removes the one-time V4 activation dispatch while retaining guarded V4 cutover primitives", () => {
+  it("retires completed V4 activation while retaining recovered-V4 serving", () => {
     const cutover = readFileSync(resolve("scripts/production-traffic-cutover.sh"), "utf8");
+    const deploy = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8");
     expect(existsSync(resolve(workflowDir, "activate-unified-v4-production.yml"))).toBe(false);
-    expect(cutover).toContain("bodycast_acquire_production_release_lock");
-    expect(cutover).toContain("unified-v3-postflight.mjs");
-    expect(cutover).toContain("unified-v4-activate-replay.mjs --activate-v4 --owner-authorized");
-    expect(cutover).toContain("unified-v4-traffic-check.mjs");
-    expect(cutover).toContain("production-writer-drain.sh\" --assert");
-    expect(cutover).toContain("deploy-preflight-schema.sh");
-    expect(cutover).toContain('write_bodycast_release_marker "$expected_release_sha" v4-ready');
-    const routePublish = cutover.indexOf('bodycast_publish_staged_route "$temporary"');
-    const servingCommit = cutover.indexOf("SERVING_COMMIT_OCCURRED=true", routePublish);
-    const markerCleanup = cutover.indexOf("clear_bodycast_release_marker", routePublish);
-    expect(routePublish).toBeGreaterThan(-1);
-    expect(servingCommit).toBeGreaterThan(routePublish);
-    expect(markerCleanup).toBeGreaterThan(servingCommit);
-    expect(cutover).toContain('marker_status" -eq 1 && -f "$recovery_record"');
+    expect(cutover).not.toContain("activate-v4-and-serve");
+    expect(cutover).not.toContain("v4-post-ddl-backup");
+    expect(cutover).not.toContain("--activate-v4 --owner-authorized");
+    expect(deploy).toContain("serve_recovered_v4:");
+    expect(deploy).toContain("BODYCAST_RECOVERED_V4_SERVE=1 bash scripts/production-traffic-cutover.sh serve");
+    expect(cutover).toContain("--hold-currentness-fence");
+    expect(cutover).toContain('if [[ "$recovered_v4_release" == "true" ]]');
+    expect(cutover).toContain("finish_blue_green_route_transition");
   });
 
   it("serves a staged schema-ready release through the existing locked cutover", () => {

@@ -40,7 +40,9 @@ Observed lock sites covered by this order include Unified/V3/V4 publication, lif
 
 The inventory is intentionally tied to the loader's select list. Any new loader input must add its writer to this table and add an invalidation/fencing test before it can be treated as current.
 
-## Release cutover
+## Historical V4 release cutover
+
+The sequence below documents the completed one-time V4 activation and replay. It is historical, not the current deployment procedure. Ordinary releases and recovered-V4 serving use the current workflow described in [the production deployment runbook](../development/production-deploy.md).
 
 The production Compose topology declares a local `db` service, but drain identity is not assumed from configuration alone. Before claiming writer drain, the release operator must prove the actual database is that local Compose PostgreSQL and map every nonlocal `pg_stat_activity.client_addr` to a concrete Compose container. Unknown addresses, a proxy/NAT hop, or an unmapped client block the release.
 

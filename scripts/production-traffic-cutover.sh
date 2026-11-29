@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
-# Maintenance/serving route gate for the Forecast V2 + Unified V4 release.
+# Maintenance and serving route gate for production releases.
 set -Eeuo pipefail
 
 MODE="${1:-}"
-bodycast_v4_cutover_phase="arguments"
 CHECK_PROFILE_ID=""
 if [[ "$MODE" == "check" ]]; then
   [[ "$#" -eq 3 && "${2:-}" == "--profile-id" \
@@ -13,13 +12,6 @@ if [[ "$MODE" == "check" ]]; then
   }
   CHECK_PROFILE_ID="$3"
 fi
-report_bodycast_v4_cutover_failure() {
-  local status=$?
-  if [[ "$MODE" == "v4-post-ddl-backup" ]] && (( status != 0 )); then
-    printf 'BODYCAST_V4_CUTOVER_FAILURE phase=%s status=%s\n' "$bodycast_v4_cutover_phase" "$status" >&2
-  fi
-}
-if [[ "$MODE" == "v4-post-ddl-backup" ]]; then trap report_bodycast_v4_cutover_failure EXIT; fi
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 cd "$ROOT_DIR"
 
@@ -28,12 +20,10 @@ APP_CONTAINER="bodycast-app-prod"
 readonly DB_CONTAINER="bodycast-db-prod"
 readonly APP_HOST="${APP_HOST:?APP_HOST is required}"
 CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:?CADDY_ROUTES_PATH is required}"
-bodycast_v4_cutover_phase="route-setup"
 source "${ROOT_DIR}/scripts/production-route-path.sh"
 bodycast_canonicalize_routes_path || exit 1
 readonly CADDY_ROUTES_PATH
 export APP_HOST CADDY_ROUTES_PATH
-bodycast_v4_cutover_phase="release-lock-setup"
 source "${ROOT_DIR}/scripts/production-release-marker.sh"
 source "${ROOT_DIR}/scripts/deploy-main-freshness.sh"
 source "${ROOT_DIR}/scripts/production-release-lock.sh"
@@ -41,17 +31,13 @@ source "${ROOT_DIR}/scripts/production-v4-recovered-release.sh"
 source "${ROOT_DIR}/scripts/production-db-identity.sh"
 source "${ROOT_DIR}/scripts/production-deploy-attestation.sh"
 
-bodycast_v4_cutover_phase="app-host-validation"
 [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "APP_HOST is invalid." >&2; exit 1; }
-bodycast_v4_cutover_phase="mode-validation"
-[[ "$MODE" == "maintenance" || "$MODE" == "check" || "$MODE" == "v3-postflight" || "$MODE" == "full-history-recalculate" || "$MODE" == "serve" || "$MODE" == "migration-free-serving" || "$MODE" == "activate-v4-and-serve" || "$MODE" == "v4-post-ddl-backup" ]] || {
-  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-traffic-cutover.sh maintenance|check --profile-id <positive integer>|v3-postflight|full-history-recalculate|serve|migration-free-serving|activate-v4-and-serve|v4-post-ddl-backup" >&2
+[[ "$MODE" == "maintenance" || "$MODE" == "check" || "$MODE" == "v3-postflight" || "$MODE" == "full-history-recalculate" || "$MODE" == "serve" || "$MODE" == "migration-free-serving" ]] || {
+  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-traffic-cutover.sh maintenance|check --profile-id <positive integer>|v3-postflight|full-history-recalculate|serve|migration-free-serving" >&2
   exit 1
 }
 
-bodycast_v4_cutover_phase="release-lock"
 bodycast_acquire_production_release_lock
-bodycast_v4_cutover_phase="route-primitives"
 source "${ROOT_DIR}/scripts/production-route-primitives.sh"
 
 blue_green_serving="${BODYCAST_BLUE_GREEN_SERVING:-0}"
@@ -89,16 +75,6 @@ if [[ "$blue_green_serving" == "1" ]]; then
     exit 1
   }
   bodycast_assert_blue_green_rotation_supported || exit 1
-fi
-
-if [[ "$MODE" == "v4-post-ddl-backup" ]]; then
-  bodycast_v4_cutover_phase="backup-host"
-  if BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 bash "$ROOT_DIR/scripts/production-v4-post-ddl-backup-host.sh"; then
-    exit 0
-  else
-    cutover_status=$?
-    exit "$cutover_status"
-  fi
 fi
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
@@ -1392,234 +1368,6 @@ if [[ "$MODE" == "full-history-recalculate" ]]; then
   exit 0
 fi
 
-inspect_unified_v4_lifecycle() {
-  local output
-  output="$(compose --profile tools run --rm --no-deps --entrypoint node migrate \
-    /app/scripts/unified-v4-activate-replay.mjs --inspect-lifecycle --profile-id 1)" || return 1
-  case "$output" in
-    '{"command":"unified-v4-activate-replay","profileId":1,"state":"v3-ready"}') printf '%s\n' "v3-ready" ;;
-    '{"command":"unified-v4-activate-replay","profileId":1,"state":"v4-replayable"}') printf '%s\n' "v4-replayable" ;;
-    '{"command":"unified-v4-activate-replay","profileId":1,"state":"v4-current"}') printf '%s\n' "v4-current" ;;
-    *) echo "Unified lifecycle inspection returned unknown or malformed evidence." >&2; return 1 ;;
-  esac
-}
-
-activate_v4_and_serve() {
-  local expected_release_sha app_release_sha candidate_image_id candidate_image_after marker_status maintenance_marker marker_digest lifecycle_state lifecycle_state_after expected_raw_fingerprint current_raw_fingerprint
-  local expected_binding_b64 expected_replay_stable_state_fingerprint expected_replay_lifecycle_digest migration_run_b64 pre_ddl_raw_fingerprint pg_restore_version
-  expected_release_sha="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}"
-  expected_raw_fingerprint="${BODYCAST_V4_REPLAY_INPUT_FINGERPRINT:-}"
-  expected_binding_b64="${BODYCAST_V4_RECOVERY_BINDING_B64:-}"
-  expected_replay_stable_state_fingerprint="${BODYCAST_V4_EXPECTED_REPLAY_STABLE_STATE_FINGERPRINT:-}"
-  expected_replay_lifecycle_digest="${BODYCAST_V4_EXPECTED_REPLAY_LIFECYCLE_DIGEST:-}"
-  migration_run_b64="${BODYCAST_V4_MIGRATION_RUN_B64:-}"
-  pre_ddl_raw_fingerprint="${BODYCAST_EXPECTED_PRE_DDL_RAW_FINGERPRINT:-}"
-  pg_restore_version="${BODYCAST_PG_RESTORE_VERSION:-}"
-  [[ "$expected_release_sha" =~ ^[a-f0-9]{40}$ ]] || {
-    echo "Owner-authorized V4 activation requires a full exact release SHA." >&2
-    return 1
-  }
-  [[ "$expected_raw_fingerprint" =~ ^[a-f0-9]{64}$ ]] || {
-    echo "V4 activation requires the raw-source fingerprint from the verified post-DDL backup and rehearsal." >&2
-    return 1
-  }
-  [[ "$expected_binding_b64" =~ ^[A-Za-z0-9+/]+=*$ && "$expected_replay_stable_state_fingerprint" =~ ^[a-f0-9]{64}$ \
-    && "$expected_replay_lifecycle_digest" =~ ^[a-f0-9]{64}$ \
-    && -n "$migration_run_b64" && "$pre_ddl_raw_fingerprint" == "$expected_raw_fingerprint" \
-    && "$pg_restore_version" =~ ^pg_restore\ \(PostgreSQL\)\ 17\.[0-9]+$ ]] || {
-    echo "V4 activation requires the verified backup binding and isolated rehearsal's deterministic post-replay stable-state fingerprint." >&2
-    return 1
-  }
-
-  assert_v4_replay_source_unchanged() {
-    current_raw_fingerprint="$(bash "$ROOT_DIR/scripts/production-db-data-fingerprint.sh" --production-container "$DB_CONTAINER" --v4-replay-inputs)" || return 1
-    [[ "$current_raw_fingerprint" == "$expected_raw_fingerprint" ]] || {
-      echo "Production V4 replay-input fingerprint changed after backup rehearsal; activation is blocked." >&2
-      return 1
-    }
-  }
-
-  assert_v4_recovery_boundary() {
-    local phase="$1" boundary_tmp observed_json
-    boundary_tmp="$(mktemp -d /tmp/bodycast-v4-boundary.XXXXXX)" || return 1
-    chmod 700 "$boundary_tmp"
-    if ! printf '%s' "$expected_binding_b64" | base64 --decode > "$boundary_tmp/expected.json" \
-      || [[ "$(base64 -w0 "$boundary_tmp/expected.json")" != "$expected_binding_b64" ]]; then
-      rm -rf -- "$boundary_tmp"
-      echo "Verified V4 recovery binding is not canonical base64." >&2
-      return 1
-    fi
-    if ! observed_json="$(BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 BODYCAST_V4_CANDIDATE_APP_IMAGE_ID="$candidate_image_id" \
-      BODYCAST_V4_MIGRATION_RUN_B64="$migration_run_b64" BODYCAST_EXPECTED_PRE_DDL_RAW_FINGERPRINT="$pre_ddl_raw_fingerprint" \
-      BODYCAST_PG_RESTORE_VERSION="$pg_restore_version" bash "$ROOT_DIR/scripts/production-v4-post-ddl-backup-host.sh" snapshot-only)"; then
-      rm -rf -- "$boundary_tmp"
-      echo "Fresh read-only V4 production boundary capture failed." >&2
-      return 1
-    fi
-    printf '%s\n' "$observed_json" > "$boundary_tmp/observed.json"
-    if ! node "$ROOT_DIR/scripts/production-v4-recovery.mjs" --assert-replay-boundary \
-      "$boundary_tmp/expected.json" "$boundary_tmp/observed.json" "$phase" "$expected_replay_stable_state_fingerprint" \
-      "$expected_replay_lifecycle_digest" >/dev/null; then
-      rm -rf -- "$boundary_tmp"
-      return 1
-    fi
-    rm -rf -- "$boundary_tmp"
-  }
-
-  # A route-file failure can happen after V4 replay has committed and v4-ready
-  # was durably written. Reconcile that state by repeating only read-only
-  # readiness checks and route publication; never repeat activation/replay.
-  if read_bodycast_release_marker; then
-    marker_status=0
-    if [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$expected_release_sha" \
-      && "$BODYCAST_MARKER_STATE" == "v4-ready" ]]; then
-      bodycast_assert_current_main_sha "$expected_release_sha"
-      marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
-      bodycast_verify_exact_maintenance_route
-      maintenance_marker="$(bodycast_maintenance_marker_from_route)"
-      bodycast_probe_public_maintenance "$maintenance_marker"
-      assert_v4_replay_source_unchanged
-      local app_identity app_id app_image app_sha app_state app_health
-      app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{.State.Health.Status}}' "$APP_CONTAINER")"
-      IFS='|' read -r app_id app_image app_sha app_state app_health <<< "$app_identity"
-      [[ "$app_id" =~ ^[a-f0-9]{64}$ && "$app_image" =~ ^sha256:[a-f0-9]{64}$ \
-        && "$app_sha" == "$expected_release_sha" && "$app_state" == "running" && "$app_health" == "healthy" \
-        && "$(docker image inspect --format '{{.Id}}' bodycast-app:latest)" == "$app_image" ]] || {
-        echo "The v4-ready route resume requires the exact healthy app and matching immutable image pin." >&2
-        return 1
-      }
-      compose --profile tools build migrate
-      compose --profile tools run --rm --no-deps --entrypoint node migrate \
-        /app/scripts/unified-v4-traffic-check.mjs --profile-id 1
-      bodycast_assert_current_main_sha "$expected_release_sha"
-      assert_bodycast_release_marker_matches "$expected_release_sha" "v4-ready" "$marker_digest"
-      SERVING_COMMIT_OCCURRED=false
-      publish_candidate_route "$expected_release_sha" "$marker_digest"
-      cleanup_pre_ddl_recovery_pin_after_serving_commit "$expected_release_sha"
-      return 0
-    fi
-  else
-    marker_status=$?
-  fi
-
-  require_ready_release_marker
-  [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$expected_release_sha" ]] || {
-    echo "V4 activation is blocked because the app-ready marker belongs to another SHA." >&2
-    return 1
-  }
-  bodycast_assert_current_main_sha "$expected_release_sha"
-  bodycast_verify_exact_maintenance_route
-  maintenance_marker="$(bodycast_maintenance_marker_from_route)"
-  bodycast_probe_public_maintenance "$maintenance_marker"
-
-  # Capture the exact immutable app image before removing its container. It is
-  # restarted only from that same image after V4 passes, still behind maintenance.
-  candidate_image_id="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER")"
-  [[ "$candidate_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-    echo "The candidate app image identity is not an immutable image digest." >&2
-    return 1
-  }
-
-  compose --profile tools build migrate
-  lifecycle_state="$(inspect_unified_v4_lifecycle)" || return 1
-  if [[ "$lifecycle_state" == "v3-ready" ]]; then
-    compose --profile tools run --rm --no-deps --entrypoint node migrate \
-      /app/scripts/unified-v3-postflight.mjs --profile-id 1
-  fi
-
-  # Stop/remove the app so the fixed topology can prove there are no persistent
-  # database writers while activation/replay runs. Any failure remains under
-  # maintenance with the release marker intact.
-  stop_old_app
-  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
-  bash "$ROOT_DIR/scripts/deploy-preflight-schema.sh"
-
-  # Recheck all mutable release/database predicates immediately before V4 DML.
-  bodycast_assert_current_main_sha "$expected_release_sha"
-  if read_bodycast_release_marker; then
-    marker_status=0
-  else
-    marker_status=$?
-  fi
-  [[ "$marker_status" -eq 0 \
-    && "$BODYCAST_MARKER_RELEASE_SHA" == "$expected_release_sha" \
-    && "$BODYCAST_MARKER_STATE" == "app-ready" ]] || {
-    echo "V4 activation is blocked by a missing, conflicting, or changed migration/recovery marker." >&2
-    return 1
-  }
-  [[ "$(git rev-parse HEAD)" == "$expected_release_sha" ]] || {
-    echo "The checked-out deployed revision differs from the exact V4 release SHA." >&2
-    return 1
-  }
-  candidate_image_after="$(docker image inspect --format '{{.Id}}' bodycast-app:latest)"
-  [[ "$candidate_image_after" == "$candidate_image_id" ]] || {
-    echo "The immutable deployed app image changed before V4 activation." >&2
-    return 1
-  }
-  bodycast_verify_exact_maintenance_route
-  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
-  bash "$ROOT_DIR/scripts/deploy-preflight-schema.sh"
-  lifecycle_state_after="$(inspect_unified_v4_lifecycle)" || return 1
-  [[ "$lifecycle_state_after" == "$lifecycle_state" ]] || {
-    echo "Unified lifecycle changed between inspection and V4 activation." >&2
-    return 1
-  }
-  if [[ "$lifecycle_state_after" == "v3-ready" ]]; then
-    compose --profile tools run --rm --no-deps --entrypoint node migrate \
-      /app/scripts/unified-v3-postflight.mjs --profile-id 1
-  fi
-
-  assert_v4_replay_source_unchanged
-
-  # Rebind the complete live DB/schema/history/raw-data state to the verified
-  # backup and rehearsal immediately before the owner-authorized V4 DML.
-  assert_v4_recovery_boundary before-replay
-
-  # Lifecycle/schema checks are read-only but can take long enough for canonical main
-  # to advance. Refresh it as the final gate immediately before V4 DML.
-  bodycast_assert_current_main_sha "$expected_release_sha"
-
-  # This fixed owner-authorized execution path holds the global flock from the
-  # first V3 check through activation, postflight, app restart, and serving.
-  if [[ "$lifecycle_state_after" != "v4-current" ]]; then
-    compose --profile tools run --rm --no-deps --entrypoint node migrate \
-      /app/scripts/unified-v4-activate-replay.mjs --activate-v4 --owner-authorized --profile-id 1
-  else
-    echo "Unified V4 is already current; resume serving without repeating production replay."
-  fi
-  assert_v4_replay_source_unchanged
-  compose --profile tools run --rm --no-deps --entrypoint node migrate \
-    /app/scripts/unified-v4-traffic-check.mjs --profile-id 1
-
-  # Confirm the actual replay matches the isolated rehearsal before restarting
-  # the application or changing the maintenance route.
-  assert_v4_recovery_boundary after-replay
-
-  bodycast_assert_current_main_sha "$expected_release_sha"
-  [[ "$(docker image inspect --format '{{.Id}}' bodycast-app:latest)" == "$candidate_image_id" ]] || {
-    echo "The immutable candidate image changed after V4 activation." >&2
-    return 1
-  }
-  BODYCAST_DEPLOY_SHA="$expected_release_sha" compose up -d --no-deps --no-build app
-  bash "$ROOT_DIR/scripts/production-app-container-health-wait.sh" "$expected_release_sha" "$candidate_image_id"
-  compose --profile tools run --rm --no-deps --entrypoint node migrate \
-    /app/scripts/unified-v4-traffic-check.mjs --profile-id 1
-  bodycast_assert_current_main_sha "$expected_release_sha"
-  write_bodycast_release_marker "$expected_release_sha" v4-ready
-  marker_status=0
-  SERVING_COMMIT_OCCURRED=false
-  publish_candidate_route
-  if [[ "$SERVING_COMMIT_OCCURRED" == "true" ]]; then
-    cleanup_pre_ddl_recovery_pin_after_serving_commit "$expected_release_sha"
-  fi
-}
-
-if [[ "$MODE" == "activate-v4-and-serve" ]]; then
-  activate_v4_and_serve
-  echo "Unified V4 activation/replay, currentness gates, and exact-SHA serve completed under one production lock."
-  exit 0
-fi
-
 if [[ "$MODE" == "migration-free-serving" ]]; then
   requested_release_sha="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}"
   [[ "$requested_release_sha" =~ ^[a-f0-9]{40}$ ]] || {
@@ -1633,43 +1381,8 @@ if [[ "$MODE" == "serve" ]]; then
   requested_release_sha="$BODYCAST_DEPLOY_SHA"
   [[ -n "$requested_release_sha" ]] || requested_release_sha="$DEPLOY_SHA"
   [[ "$requested_release_sha" =~ ^[a-f0-9]{40}$ ]] || {
-    echo "Serving requires an exact requested release SHA for migration-tree classification." >&2; exit 1;
+    echo "Serving requires an exact requested release SHA." >&2; exit 1;
   }
-  git cat-file -e "$requested_release_sha^{commit}" 2>/dev/null || {
-    echo "Serving is blocked because the exact release tree is unavailable; migration lineage cannot be classified." >&2; exit 1;
-  }
-  if git cat-file -e "$requested_release_sha:prisma/migrations/20261016120000_training_mutation_ledger_queue/migration.sql" 2>/dev/null; then
-    serve_training_release "$requested_release_sha"
-    exit $?
-  fi
+  serve_training_release "$requested_release_sha"
+  exit $?
 fi
-
-app_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$APP_CONTAINER")"
-[[ "$app_status" == "healthy" ]] || { echo "Forecast V2 serving requires a healthy app container." >&2; exit 1; }
-app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")"
-expected_release_sha="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}"
-[[ "$expected_release_sha" =~ ^[a-f0-9]{40}$ && "$app_release_sha" == "$expected_release_sha" ]] || {
-  echo "Forecast V2 serving requires the healthy app to match the exact requested release SHA." >&2; exit 1;
-}
-bodycast_verify_exact_maintenance_route
-marker_status=1
-if read_bodycast_release_marker; then
-  marker_status=0
-else
-  marker_status=$?
-fi
-if [[ "$marker_status" -eq 0 ]]; then
-  [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$app_release_sha" \
-    && "$BODYCAST_MARKER_STATE" == "v4-ready" ]] || {
-    echo "Serving is blocked: the running exact-SHA app does not satisfy the pending schema-cutover marker." >&2
-    exit 1
-  }
-elif [[ "$marker_status" -ne 1 ]]; then
-  echo "Serving is blocked by an invalid release marker." >&2
-  exit 1
-fi
-compose --profile tools build migrate
-compose --profile tools run --rm --no-deps --entrypoint node migrate \
-  /app/scripts/unified-v4-traffic-check.mjs --profile-id 1
-publish_candidate_route
-exit 0

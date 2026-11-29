@@ -57,7 +57,6 @@ describe("production full-history recalculation cutover", () => {
     expect(healthy).toBeGreaterThan(firstStarting);
     expect(healthEndpoint).toBeGreaterThan(healthy);
     expect(events).toContain("health-wait-sleep");
-    expect(events).not.toContain("unified-v4-activation");
     expect(events).not.toContain("live-route-mutation:serving");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(appState(fixture)).toMatchObject({ sha: fixture.candidateSha, status: "healthy", present: "true" });
@@ -76,7 +75,6 @@ describe("production full-history recalculation cutover", () => {
     expect(events).toContain("full-history-recalculate");
     expect(events).toContain("unified-v3-postflight");
     expect(events).toContain("candidate-local-health-failed");
-    expect(events).not.toContain("unified-v4-activation");
     expect(events).not.toContain("live-route-mutation:serving");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     const gitDir = execFileSync(fixture.realGit, ["-C", fixture.repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim();
@@ -114,7 +112,6 @@ describe("production full-history recalculation cutover", () => {
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     const events = readFileSync(path.join(fixture.root, "events.log"), "utf8");
     expect(events).toContain("full-history-recalculate");
-    expect(events).not.toContain("unified-v4-activation");
     expect(events).not.toContain("live-route-mutation:serving");
     const gitDir = execFileSync(fixture.realGit, ["-C", fixture.repo, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim();
     expect(readFileSync(path.join(gitDir, "bodycast-production-schema-cutover"), "utf8")).toContain("state=app-ready");

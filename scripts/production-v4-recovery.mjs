@@ -17,26 +17,6 @@ const V4_DDL_RUN_ID = "38447647403";
 const V4_DDL_ORIGIN_SHA = "8b4a195e8afb67c0a913d0175a030e01cc665732";
 const MIGRATION_WORKFLOW = ".github/workflows/production-migrate.yml";
 const PREFLIGHT_WORKFLOW = ".github/workflows/production-migration-preflight.yml";
-const V4_HOST_FAILURE_PHASES = Object.freeze({
-  remote: new Set(["arguments", "checkout", "git-fetch", "app-health", "backup-host"]),
-  cutover: new Set(["arguments", "route-setup", "release-lock-setup", "app-host-validation", "mode-validation", "release-lock", "route-primitives", "backup-host"]),
-  backup: new Set([
-    "arguments", "release-lock", "migration-run", "repository-main", "release-marker", "maintenance-route",
-    "app-identity", "migrator-build", "lifecycle-inspection", "app-stop", "writer-drain",
-    "snapshot-invalid-label", "snapshot-before-start", "snapshot-after-start", "snapshot-before-database", "snapshot-before-client-compatibility",
-    "snapshot-before-fingerprints", "snapshot-before-writer-and-target", "snapshot-before-database-preflight",
-    "snapshot-before-migration-postflight", "snapshot-before-lifecycle", "snapshot-before-snapshot-build", "snapshot-before-schema-validation",
-    "snapshot-before-final-route-integrity", "pre-dump-boundary", "pg-dump", "snapshot-after-database",
-    "snapshot-after-client-compatibility", "snapshot-after-fingerprints", "snapshot-after-writer-and-target",
-    "snapshot-after-database-preflight", "snapshot-after-migration-postflight", "snapshot-after-lifecycle",
-    "snapshot-after-snapshot-build", "snapshot-after-schema-validation", "snapshot-after-final-route-integrity",
-    "snapshot-boundary-database", "snapshot-boundary-client-compatibility", "snapshot-boundary-fingerprints",
-    "snapshot-boundary-writer-and-target", "snapshot-boundary-database-preflight",
-    "snapshot-boundary-migration-postflight", "snapshot-boundary-lifecycle", "snapshot-boundary-schema-validation",
-    "snapshot-boundary-snapshot-build", "snapshot-boundary-final-route-integrity", "snapshot-output", "backup-stability-check", "app-restart", "app-final-verification", "backup-evidence-output",
-  ]),
-  recovery: new Set(["app-restart"]),
-});
 const V4_SNAPSHOT_CHECK_IDS = new Set([
   "release-sha", "snapshot-binding", "manifest", "database-container", "database-image", "app-image",
   "marker-digest", "route-digest", "replay-input-fingerprint", "pre-ddl-fingerprint-parity",
@@ -71,44 +51,6 @@ export function parseV4LifecycleInspectionResult(value) {
     && ["v4-replayable", "v4-current"].includes(inspection.state),
   "Lifecycle inspection result is malformed or outside the supported V4 states.", "lifecycle-command");
   return inspection.state;
-}
-
-/** Return only allowlisted phase codes from private remote stderr; never return raw log text. */
-export function summarizeV4HostFailureDiagnostics(stderrText) {
-  const found = { remote: [], cutover: [], backup: [], recovery: [] };
-  let snapshotChecks = null;
-  let malformed = false;
-  for (const line of String(stderrText ?? "").split(/\r?\n/)) {
-    if (line.startsWith("BODYCAST_V4_SNAPSHOT_CHECK_FAILURE ")) {
-      const marker = /^BODYCAST_V4_SNAPSHOT_CHECK_FAILURE checks=([a-z0-9,-]+)$/.exec(line);
-      const ids = marker?.[1].split(",") ?? [];
-      if (!marker || snapshotChecks !== null || ids.length === 0 || ids.some((id) => !V4_SNAPSHOT_CHECK_IDS.has(id))
-        || new Set(ids).size !== ids.length) malformed = true;
-      else snapshotChecks = ids;
-      continue;
-    }
-    const kind = line.startsWith("BODYCAST_V4_REMOTE_FAILURE ") ? "remote"
-      : line.startsWith("BODYCAST_V4_CUTOVER_FAILURE ") ? "cutover"
-        : line.startsWith("BODYCAST_V4_BACKUP_FAILURE ") ? "backup"
-          : line.startsWith("BODYCAST_V4_BACKUP_RECOVERY_FAILURE ") ? "recovery" : null;
-    if (!kind) continue;
-    const markerKind = kind === "remote" ? "REMOTE" : kind === "cutover" ? "CUTOVER" : kind === "backup" ? "BACKUP" : "BACKUP_RECOVERY";
-    const marker = new RegExp(`^BODYCAST_V4_${markerKind}_FAILURE phase=([a-z-]+) status=([1-9][0-9]{0,2})$`).exec(line);
-    const status = marker ? Number(marker[2]) : NaN;
-    if (!marker || !V4_HOST_FAILURE_PHASES[kind].has(marker[1]) || status > 255 || found[kind].length > 0) {
-      malformed = true;
-      continue;
-    }
-    found[kind].push({ phase: marker[1], status });
-  }
-  if (malformed) return "diagnostic=ambiguous";
-  const parts = [];
-  for (const kind of ["backup", "recovery", "cutover", "remote"]) {
-    const item = found[kind][0];
-    if (item) parts.push(`${kind}=${item.phase}/exit-${item.status}`);
-  }
-  if (snapshotChecks) parts.push(`checks=${snapshotChecks.join(",")}`);
-  return parts.length ? parts.join(" ") : "diagnostic=unavailable";
 }
 
 function v4LifecycleFingerprint(state, lifecycle) {

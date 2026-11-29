@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { readMigrationTree } from "../scripts/production-empty-install-ledger.mjs";
 import {
   EMPTY_INSTALL_BASELINE,
+  assertPinnedPsqlVersion,
+  assertEmptyInstallTableInventory,
   assertDatabaseTarget,
   selectBaselinePrefix,
 } from "../scripts/production-empty-install-bootstrap.mjs";
@@ -56,5 +58,18 @@ describe("fresh empty-install schema baseline", () => {
       "production-empty-install",
       { BODYCAST_EMPTY_INSTALL_RUN_ID: "123", BODYCAST_EMPTY_INSTALL_RELEASE_SHA: "a".repeat(40) },
     )).toEqual({ database: "bodycast", user: "bodycast" });
+  });
+
+  it("uses only the PostgreSQL client version that produced the baseline dump", () => {
+    expect(assertPinnedPsqlVersion("psql (PostgreSQL) 17.11\n")).toBeUndefined();
+    expect(() => assertPinnedPsqlVersion("psql (PostgreSQL) 17.10\n")).toThrow(/17\.11/);
+    expect(() => assertPinnedPsqlVersion("psql (PostgreSQL) 18.0\n")).toThrow(/17\.11/);
+  });
+
+  it("refuses a database with user tables in any non-system schema before applying the baseline", () => {
+    expect(assertEmptyInstallTableInventory([])).toBeUndefined();
+    expect(() => assertEmptyInstallTableInventory([{ schemaName: "public", name: "User" }])).toThrow(/user tables/);
+    expect(() => assertEmptyInstallTableInventory([{ schemaName: "tenant", name: "raw_data" }])).toThrow(/user tables/);
+    expect(() => assertEmptyInstallTableInventory(null)).toThrow(/user tables/);
   });
 });

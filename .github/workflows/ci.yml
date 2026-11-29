@@ -341,7 +341,14 @@ jobs:
       - name: Bootstrap the empty PostgreSQL schema through Prisma
         env:
           DATABASE_URL: postgresql://bodycast_test_runner:integration_test_password@127.0.0.1:55435/bodycast_training_postcommit_empty_install_test
-        run: node scripts/production-empty-install-bootstrap.mjs --test
+        run: |
+          set -Eeuo pipefail
+          mapfile -t postgres_containers < <(docker ps --quiet --filter publish=55435)
+          [[ "${#postgres_containers[@]}" -eq 1 ]] || {
+            echo "Expected exactly one isolated PostgreSQL service publishing port 55435." >&2
+            exit 1
+          }
+          BODYCAST_TEST_PSQL_CONTAINER="${postgres_containers[0]}" node scripts/production-empty-install-bootstrap.mjs --test
 
       - name: Verify ordinary registration after empty PostgreSQL install
         env:

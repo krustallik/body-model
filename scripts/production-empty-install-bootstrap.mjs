@@ -59,6 +59,18 @@ export function assertDatabaseTarget(databaseUrl, mode, env = process.env) {
   fail("expected --test or --production-empty-install");
 }
 
+export function assertPinnedPsqlVersion(version) {
+  if (!/^psql \(PostgreSQL\) 17\.11(?:\s|$)/.test(String(version).trim())) {
+    fail("schema baseline requires the pinned PostgreSQL 17.11 psql client");
+  }
+}
+
+export function assertEmptyInstallTableInventory(tables) {
+  if (!Array.isArray(tables) || tables.length !== 0) {
+    fail("database contains user tables before baseline application");
+  }
+}
+
 function run(command, args, { input, label }) {
   const result = spawnSync(command, args, {
     cwd: process.cwd(),
@@ -100,11 +112,17 @@ async function assertEmptyPublicTables(prisma, { expectLedger }) {
 async function applyBaselineWithPsql(database, user, sql) {
   const container = process.env.BODYCAST_TEST_PSQL_CONTAINER;
   if (container) {
-    if (!/^bodycast-phase1-[A-Za-z0-9-]+$/.test(container)) fail("test PostgreSQL container name is not task-scoped");
+    if (!/^(?:bodycast-phase1-[A-Za-z0-9-]+|[a-f0-9]{12,64})$/.test(container)) {
+      fail("test PostgreSQL container identity is not task-scoped or a Docker container ID");
+    }
+    assertPinnedPsqlVersion(run("docker", ["exec", container, "psql", "--version"], {
+      label: "pinned PostgreSQL client version",
+    }));
     run("docker", ["exec", "-i", container, "psql", "--username", user, "--dbname", database,
       "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction"], { input: sql, label: "isolated PostgreSQL schema baseline" });
     return;
   }
+  assertPinnedPsqlVersion(run("psql", ["--version"], { label: "pinned PostgreSQL client version" }));
   run("psql", ["--dbname", process.env.DATABASE_URL, "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction"], {
     input: sql,
     label: "isolated PostgreSQL schema baseline",
@@ -137,12 +155,15 @@ async function bootstrap(mode) {
     if (identity?.database !== database || identity?.user !== user) fail("connected PostgreSQL identity differs from DATABASE_URL");
     if (identity.has_ledger) fail("a migration ledger already exists; refusing to resume an uncertain bootstrap");
 
-    if (mode === "test") {
-      const tables = await prisma.$queryRaw`SELECT tablename AS name FROM pg_tables WHERE schemaname = 'public'`;
-      if (tables.length !== 0) fail("test database is not empty before baseline application");
-      await prisma.$disconnect();
-      await applyBaselineWithPsql(database, user, sql);
-    }
+    const tablesBeforeBaseline = await prisma.$queryRaw`
+      SELECT schemaname AS "schemaName", tablename AS name
+      FROM pg_tables
+      WHERE schemaname NOT IN ('pg_catalog', 'information_schema')
+        AND schemaname NOT LIKE 'pg_toast%'
+    `;
+    assertEmptyInstallTableInventory(tablesBeforeBaseline);
+    await prisma.$disconnect();
+    await applyBaselineWithPsql(database, user, sql);
 
     const baselinePrisma = new PrismaClient({ datasourceUrl: databaseUrl });
     try {

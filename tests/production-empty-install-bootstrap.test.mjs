@@ -6,7 +6,7 @@ import { readMigrationTree } from "../scripts/production-empty-install-ledger.mj
 import {
   EMPTY_INSTALL_BASELINE,
   assertPinnedPsqlVersion,
-  assertEmptyInstallTableInventory,
+  assertEmptyInstallSchemaInventory,
   assertDatabaseTarget,
   selectBaselinePrefix,
 } from "../scripts/production-empty-install-bootstrap.mjs";
@@ -66,10 +66,18 @@ describe("fresh empty-install schema baseline", () => {
     expect(() => assertPinnedPsqlVersion("psql (PostgreSQL) 18.0\n")).toThrow(/17\.11/);
   });
 
-  it("refuses a database with user tables in any non-system schema before applying the baseline", () => {
-    expect(assertEmptyInstallTableInventory([])).toBeUndefined();
-    expect(() => assertEmptyInstallTableInventory([{ schemaName: "public", name: "User" }])).toThrow(/user tables/);
-    expect(() => assertEmptyInstallTableInventory([{ schemaName: "tenant", name: "raw_data" }])).toThrow(/user tables/);
-    expect(() => assertEmptyInstallTableInventory(null)).toThrow(/user tables/);
+  it("refuses databases with pre-existing schema objects before applying the baseline", () => {
+    const empty = {
+      hasAdditionalSchemas: false,
+      hasRelations: false,
+      hasRoutines: false,
+      hasTypes: false,
+      hasExtensions: false,
+    };
+    expect(assertEmptyInstallSchemaInventory(empty)).toBeUndefined();
+    for (const key of Object.keys(empty)) {
+      expect(() => assertEmptyInstallSchemaInventory({ ...empty, [key]: true })).toThrow(/schema objects/);
+    }
+    expect(() => assertEmptyInstallSchemaInventory(null)).toThrow(/schema objects/);
   });
 });

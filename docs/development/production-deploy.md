@@ -179,8 +179,11 @@ healthy app/DB container and configured worker owner. `/api/readiness` checks da
 with `SELECT 1`; it does not observe a background worker's polling loop. A healthy worker sidecar
 therefore proves its app process and database connection are ready, not that it has claimed or
 completed work. Worker liveness is a separate rehearsal gate: use synthetic queued work in the
-isolated database and verify the expected terminal state exactly once. Never create probe jobs in
-production data. After candidate readiness, Caddy switches to the candidate first and the loaded
+isolated database for both the HealthSync and Training queues. For each queue, verify
+`completedGeneration == requestedGeneration` and that `leaseToken` and `leaseUntil` are cleared.
+Lease expiry and retry attempts are allowed; the acceptance is one completed generation with no
+pending work, not exactly-once execution. Never create probe jobs in production data. After candidate
+readiness, Caddy switches to the candidate first and the loaded
 route and public probes are checked. The previous app or sidecar remains the owner until handoff
 begins. Once it is demoted or stopped, there may be a short interval with no worker owner while the
 candidate sidecar starts and becomes healthy. Scheduled or queued jobs may therefore start later than

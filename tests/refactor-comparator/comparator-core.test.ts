@@ -154,7 +154,12 @@ describe("refactor comparator core", () => {
     expect(() => assertApprovedV7BackfillEvidence(baseline, alteredOutput)).toThrow(/changed persisted V7 outputs/);
 
     const alteredRaw = structuredClone(candidate);
-    alteredRaw.after.rawSources.dailyHealthData.push({ id: 1 });
+    alteredRaw.after.rawSources.dailyHealthData.push({
+      id: 1,
+      profileId: 4,
+      date: "2098-02-06",
+      rawPayload: { fixture: "v7-backfill-sentinel", raw: "unexpected" },
+    });
     alteredRaw.after.rawSourcesFingerprint = sha256(stableJson(alteredRaw.after.rawSources));
     expect(() => assertApprovedV7BackfillEvidence(baseline, alteredRaw)).toThrow(/raw source data/);
 

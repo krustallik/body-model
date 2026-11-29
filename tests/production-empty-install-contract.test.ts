@@ -33,5 +33,9 @@ describe("fresh empty install release mode", () => {
     expect(ci.indexOf("Verify empty-install schema inventory detection")).toBeLessThan(
       ci.indexOf("Bootstrap the empty PostgreSQL schema through Prisma"),
     );
+    expect(ci).toContain("--exclude=tests/integration/empty-install-schema-inventory.integration.test.ts");
+    expect(ci).toContain("--exclude=tests/integration/fresh-empty-install.integration.test.ts");
+    expect(ci).toContain("run: npm run test:integration -- tests/integration/empty-install-schema-inventory.integration.test.ts");
+    expect(ci).toContain("run: npm run test:integration -- tests/integration/fresh-empty-install.integration.test.ts");
   });
 });

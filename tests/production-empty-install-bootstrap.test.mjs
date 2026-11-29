@@ -1,0 +1,60 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { readMigrationTree } from "../scripts/production-empty-install-ledger.mjs";
+import {
+  EMPTY_INSTALL_BASELINE,
+  assertDatabaseTarget,
+  selectBaselinePrefix,
+} from "../scripts/production-empty-install-bootstrap.mjs";
+
+describe("fresh empty-install schema baseline", () => {
+  it("binds the versioned SQL to the exact schema-only artifact", async () => {
+    const sql = await readFile(resolve("prisma/empty-install-baseline.sql"));
+    expect(createHash("sha256").update(sql).digest("hex")).toBe(EMPTY_INSTALL_BASELINE.schemaSqlSha256);
+    expect(sql.toString("utf8")).not.toMatch(/^[\t ]*(?:INSERT INTO public\.|COPY public\.)/m);
+    expect(sql.toString("utf8")).not.toContain("_prisma_migrations");
+  });
+
+  it("resolves the exact unchanged prefix and leaves later migrations pending", async () => {
+    const tree = await readMigrationTree(resolve("prisma/migrations"));
+    const baseline = selectBaselinePrefix(tree.migrations);
+    expect(baseline.prefix.at(-1)?.name).toBe(EMPTY_INSTALL_BASELINE.through);
+    expect(baseline.digest).toBe(EMPTY_INSTALL_BASELINE.migrationPrefixSha256);
+    expect(baseline.pending.every(({ name }) => name > EMPTY_INSTALL_BASELINE.through)).toBe(true);
+
+    const future = { name: "20991231000000_future_test", checksum: "a".repeat(64) };
+    expect(selectBaselinePrefix([...tree.migrations, future]).pending.at(-1)).toEqual(future);
+  });
+
+  it.each([
+    ["a changed migration in the represented prefix", (tree) => tree.map((item, index) => index === 0 ? { ...item, checksum: "b".repeat(64) } : item)],
+    ["an added migration before the baseline boundary", (tree) => [{ name: "20261120120000_backdated_test", checksum: "c".repeat(64) }, ...tree]],
+    ["a missing baseline boundary", (tree) => tree.filter(({ name }) => name !== EMPTY_INSTALL_BASELINE.through)],
+  ])("rejects %s", async (_label, mutate) => {
+    const tree = await readMigrationTree(resolve("prisma/migrations"));
+    expect(() => selectBaselinePrefix(mutate(tree.migrations))).toThrow(/baseline/);
+  });
+
+  it("accepts only isolated test and exact fresh-production database identities", () => {
+    expect(assertDatabaseTarget(
+      "postgresql://bodycast_test_runner:test@127.0.0.1:55435/bodycast_fresh_test",
+      "test",
+    )).toEqual({ database: "bodycast_fresh_test", user: "bodycast_test_runner" });
+    expect(() => assertDatabaseTarget(
+      "postgresql://bodycast_test_runner:test@example.com/bodycast_fresh_test",
+      "test",
+    )).toThrow(/loopback/);
+    expect(() => assertDatabaseTarget(
+      "postgresql://bodycast:secret@db:5432/bodycast",
+      "production-empty-install",
+      {},
+    )).toThrow(/workflow run and release SHA/);
+    expect(assertDatabaseTarget(
+      "postgresql://bodycast:secret@db:5432/bodycast",
+      "production-empty-install",
+      { BODYCAST_EMPTY_INSTALL_RUN_ID: "123", BODYCAST_EMPTY_INSTALL_RELEASE_SHA: "a".repeat(40) },
+    )).toEqual({ database: "bodycast", user: "bodycast" });
+  });
+});

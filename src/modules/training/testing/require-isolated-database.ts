@@ -2,6 +2,7 @@ export const STAGE01_TEST_DATABASE_NAME = "bodycast_training_history_stage01_tes
 export const STAGE01_TEST_DATABASE_ROLE = "bodycast_stage01_test" as const;
 export const POSTCOMMIT_TEST_DATABASE_NAME = "bodycast_training_postcommit_test" as const;
 export const POSTCOMMIT_FRESH_TEST_DATABASE_NAME = "bodycast_training_postcommit_fresh_test" as const;
+export const EMPTY_INSTALL_TEST_DATABASE_NAME = "bodycast_training_postcommit_empty_install_test" as const;
 export const REAUDIT_TEST_DATABASE_NAME = "bodycast_training_reaudit_20261017_test" as const;
 export const HEALTH_REAUDIT_TEST_DATABASE_NAME = "bodycast_health_reaudit_20261017_test" as const;
 export const FULL_INTEGRATION_REAUDIT_DATABASE_NAME = "bodycast_full_integration_reaudit_20261017_test" as const;
@@ -29,6 +30,18 @@ const ALLOWED_TEST_DATABASES = [
     databaseName: POSTCOMMIT_FRESH_TEST_DATABASE_NAME,
     role: POSTCOMMIT_TEST_DATABASE_ROLE,
     port: POSTCOMMIT_TEST_DATABASE_PORT,
+  },
+  {
+    databaseName: EMPTY_INSTALL_TEST_DATABASE_NAME,
+    role: POSTCOMMIT_TEST_DATABASE_ROLE,
+    port: POSTCOMMIT_TEST_DATABASE_PORT,
+  },
+  {
+    databaseName: EMPTY_INSTALL_TEST_DATABASE_NAME,
+    role: POSTCOMMIT_TEST_DATABASE_ROLE,
+    port: 55583,
+    host: "127.0.0.1",
+    modes: ["test"],
   },
   {
     databaseName: REAUDIT_TEST_DATABASE_NAME,

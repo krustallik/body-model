@@ -335,6 +335,19 @@ jobs:
       - name: Run Auth/multi-user PostgreSQL integration
         run: npm run test:integration -- tests/integration/auth-multiuser.integration.test.ts
 
+      - name: Create isolated empty-install test database
+        run: psql "$DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 -c 'CREATE DATABASE bodycast_training_postcommit_empty_install_test OWNER bodycast_test_runner'
+
+      - name: Bootstrap the empty PostgreSQL schema through Prisma
+        env:
+          DATABASE_URL: postgresql://bodycast_test_runner:integration_test_password@127.0.0.1:55435/bodycast_training_postcommit_empty_install_test
+        run: node scripts/production-empty-install-bootstrap.mjs --test
+
+      - name: Verify ordinary registration after empty PostgreSQL install
+        env:
+          DATABASE_URL: postgresql://bodycast_test_runner:integration_test_password@127.0.0.1:55435/bodycast_training_postcommit_empty_install_test
+        run: npm run test:integration -- tests/integration/fresh-empty-install.integration.test.ts
+
   next-build:
     name: Next.js production build
     runs-on: ubuntu-latest

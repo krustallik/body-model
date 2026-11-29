@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const mocks = vi.hoisted(() => ({
   getEnv: vi.fn(),
@@ -17,6 +19,14 @@ vi.mock("@/modules/training/training-refresh-worker", () => ({
 }));
 
 import { register } from "@/instrumentation";
+
+function composeServiceBlock(compose: string, serviceName: string): string {
+  const lines = compose.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.indexOf(`  ${serviceName}:`);
+  if (start < 0) throw new Error(`Compose service ${serviceName} is missing.`);
+  const nextService = lines.findIndex((line, index) => index > start && /^  [\w-]+:\s*$/.test(line));
+  return lines.slice(start, nextService < 0 ? lines.length : nextService).join("\n");
+}
 
 describe("application worker registration", () => {
   beforeEach(() => {
@@ -67,5 +77,24 @@ describe("application worker registration", () => {
     expect(mocks.logEvent).not.toHaveBeenCalled();
     expect(mocks.startHealthSyncRefreshWorker).not.toHaveBeenCalled();
     expect(mocks.startTrainingRefreshWorker).not.toHaveBeenCalled();
+  });
+
+  it("keeps web and profiled worker services on the private backend", () => {
+    const candidateText = readFileSync(resolve("docker-compose.candidate.prod.yml"), "utf8");
+    const productionText = readFileSync(resolve("docker-compose.prod.yml"), "utf8");
+    const candidate = composeServiceBlock(candidateText, "app-candidate");
+    const app = composeServiceBlock(productionText, "app");
+    const worker = composeServiceBlock(productionText, "app-worker");
+
+    expect(candidate).toContain('BODYCAST_DISABLE_BACKGROUND_WORKERS: "1"');
+    expect(app).toContain("BODYCAST_DISABLE_BACKGROUND_WORKERS:");
+    expect(worker).toContain("container_name: bodycast-app-worker-prod");
+    expect(worker).toContain('profiles: ["worker"]');
+    expect(worker).toContain('BODYCAST_DISABLE_BACKGROUND_WORKERS: "0"');
+    expect(worker).toContain("condition: service_healthy");
+    expect(worker).toContain("- backend");
+    expect(worker).not.toContain("shared-proxy");
+    expect(worker).not.toMatch(/^\s+ports:/m);
+    expect(worker).not.toMatch(/^\s+expose:/m);
   });
 });

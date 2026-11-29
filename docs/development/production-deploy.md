@@ -185,14 +185,16 @@ The fixed `bodycast-app-worker-prod` sidecar runs on the private `backend` netwo
 route or published port. In steady state, both app slots have workers disabled and this sidecar is the
 sole owner. Reverse rotation uses the same sequence with the target slot's immutable image and SHA.
 
-If handoff verification fails after route publication, recovery stops and verifies the candidate
-sidecar first, restores and verifies the previous owner from its exact image/SHA, then restores and
-verifies the saved prior route. If stopping or restoring an owner is uncertain, the script retains
-both slots and route evidence and blocks automatic reconciliation; do not start workers manually,
-remove slots, rewrite markers, or retry blindly. A pre-route candidate failure leaves the serving
-app and its ownership in place. Durable job state remains in PostgreSQL, though an in-flight job may
-be delayed until its lease expires. This is candidate source documentation only: isolated rehearsal
-and independent Stage 1E acceptance are still required; it is not a production deployment record.
+If handoff verification fails after route publication, stop and verify the candidate sidecar first
+when it was started, restore and verify the previous owner from its exact image/SHA, then restore and
+verify the saved prior route. If the previous app could not be demoted, no candidate sidecar was
+started: restore and verify that app owner before restoring its route. If stopping or restoring an
+owner is uncertain, the script retains both slots and route evidence and blocks automatic
+reconciliation; do not start workers manually, remove slots, rewrite markers, or retry blindly. A
+pre-route candidate failure leaves the serving app and its ownership in place. Durable job state
+remains in PostgreSQL, though an in-flight job may be delayed until its lease expires. This is
+candidate source documentation only: isolated rehearsal and independent Stage 1E acceptance are still
+required; it is not a production deployment record.
 
 ## Imported-data V4 recovery status (historical)
 

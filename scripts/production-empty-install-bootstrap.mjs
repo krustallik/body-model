@@ -8,7 +8,7 @@ import { readMigrationTree, verifyMigrationLedger } from "./production-empty-ins
 export const EMPTY_INSTALL_BASELINE = Object.freeze({
   through: "20261122140000_session_load_assessment",
   migrationPrefixSha256: "f334573295902b65cb01630cd3ac35cd49456ed8d0597ca8b43b8bf6c0eb2ba3",
-  schemaSqlSha256: "4f4c890bcf511ea7702d5d2ce1bca0d7af6ca31351915302d2f8f8691ee6d71a",
+  schemaSqlSha256: "56b60f65ca269750c079adf7b5f9b3dcafe4d796598636268f1e750462fd7d54",
 });
 
 export function digestEmptyInstallSchemaSql(sql) {

@@ -764,11 +764,11 @@ CREATE TABLE public."DailyModelState" (
     "nutritionGapLength" integer DEFAULT 0 NOT NULL,
     "nutritionImputationDiagnostics" jsonb DEFAULT '{}'::jsonb NOT NULL,
     "weightFilterVarianceKg2" double precision,
-    CONSTRAINT "DailyModelState_data_quality_check" CHECK ((("dataQuality")::text = ANY ((ARRAY['observed'::character varying, 'estimated'::character varying, 'incomplete'::character varying, 'blocked'::character varying])::text[]))),
+    CONSTRAINT "DailyModelState_data_quality_check" CHECK ("dataQuality" IN ('observed', 'estimated', 'incomplete', 'blocked')),
     CONSTRAINT "DailyModelState_date_check" CHECK ((((date)::text ~ '^\d{4}-\d{2}-\d{2}$'::text) AND (to_char((to_date((date)::text, 'YYYY-MM-DD'::text))::timestamp with time zone, 'YYYY-MM-DD'::text) = (date)::text))),
-    CONSTRAINT "DailyModelState_nutrition_provenance_check" CHECK ((("nutritionReferenceDayCount" >= 0) AND ("nutritionGapLength" >= 0) AND (((("nutritionSource")::text = 'observed'::text) AND ("nutritionImputationMethod" IS NULL) AND ("nutritionReferenceDayCount" = 0) AND ("nutritionGapLength" = 0)) OR ((("nutritionSource")::text = ANY ((ARRAY['imputed-local'::character varying, 'imputed-fallback'::character varying])::text[])) AND ("nutritionImputationMethod" IS NOT NULL) AND ("nutritionReferenceDayCount" > 0) AND ("nutritionGapLength" > 0)) OR ((("nutritionSource")::text = 'missing'::text) AND ("nutritionImputationMethod" IS NULL))))),
-    CONSTRAINT "DailyModelState_nutrition_source_check" CHECK ((("nutritionSource")::text = ANY ((ARRAY['observed'::character varying, 'imputed-local'::character varying, 'imputed-fallback'::character varying, 'missing'::character varying])::text[]))),
-    CONSTRAINT "DailyModelState_status_check" CHECK (((status)::text = ANY ((ARRAY['complete'::character varying, 'incomplete'::character varying, 'blocked'::character varying])::text[])))
+    CONSTRAINT "DailyModelState_nutrition_provenance_check" CHECK ("nutritionReferenceDayCount" >= 0 AND "nutritionGapLength" >= 0 AND (("nutritionSource" = 'observed' AND "nutritionImputationMethod" IS NULL AND "nutritionReferenceDayCount" = 0 AND "nutritionGapLength" = 0) OR ("nutritionSource" IN ('imputed-local', 'imputed-fallback') AND "nutritionImputationMethod" IS NOT NULL AND "nutritionReferenceDayCount" > 0 AND "nutritionGapLength" > 0) OR ("nutritionSource" = 'missing' AND "nutritionImputationMethod" IS NULL))),
+    CONSTRAINT "DailyModelState_nutrition_source_check" CHECK ("nutritionSource" IN ('observed', 'imputed-local', 'imputed-fallback', 'missing')),
+    CONSTRAINT "DailyModelState_status_check" CHECK ("status" IN ('complete', 'incomplete', 'blocked'))
 );
 
 
@@ -1687,9 +1687,9 @@ CREATE TABLE public."ModelEpisode" (
     "initializationStatus" character varying(40),
     "initializationDiagnostics" jsonb,
     CONSTRAINT "ModelEpisode_active_timestamp_check" CHECK (((active AND ("deactivatedAt" IS NULL)) OR ((NOT active) AND ("deactivatedAt" IS NOT NULL)))),
-    CONSTRAINT "ModelEpisode_calibration_status_check" CHECK ((("calibrationStatus")::text = ANY ((ARRAY['insufficient-history'::character varying, 'invalid-history'::character varying, 'offset-only'::character varying, 'fully-calibrated'::character varying, 'defaults-retained'::character varying])::text[]))),
+    CONSTRAINT "ModelEpisode_calibration_status_check" CHECK ("calibrationStatus" IN ('insufficient-history', 'invalid-history', 'offset-only', 'fully-calibrated', 'defaults-retained')),
     CONSTRAINT "ModelEpisode_dates_check" CHECK (((("startDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text) AND (to_char((to_date(("startDate")::text, 'YYYY-MM-DD'::text))::timestamp with time zone, 'YYYY-MM-DD'::text) = ("startDate")::text) AND (("baselineWindowStartDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text) AND (to_char((to_date(("baselineWindowStartDate")::text, 'YYYY-MM-DD'::text))::timestamp with time zone, 'YYYY-MM-DD'::text) = ("baselineWindowStartDate")::text) AND (("baselineWindowEndDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text) AND (to_char((to_date(("baselineWindowEndDate")::text, 'YYYY-MM-DD'::text))::timestamp with time zone, 'YYYY-MM-DD'::text) = ("baselineWindowEndDate")::text) AND (("latestModeledDate" IS NULL) OR ((("latestModeledDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text) AND (to_char((to_date(("latestModeledDate")::text, 'YYYY-MM-DD'::text))::timestamp with time zone, 'YYYY-MM-DD'::text) = ("latestModeledDate")::text))))),
-    CONSTRAINT "ModelEpisode_ecf_policy_check" CHECK ((("ecfPolicy")::text = ANY ((ARRAY['full'::character varying, 'assume-unchanged-sodium'::character varying, 'hold-ecf'::character varying])::text[]))),
+    CONSTRAINT "ModelEpisode_ecf_policy_check" CHECK ("ecfPolicy" IN ('full', 'assume-unchanged-sodium', 'hold-ecf')),
     CONSTRAINT "ModelEpisode_nutrition_gap_policy_check" CHECK ((("nutritionMaxBridgeDays" >= 0) AND ("nutritionMaxBridgeDays" <= 7))),
     CONSTRAINT "ModelEpisode_positive_baseline_check" CHECK ((("baselineEnergyIntakeKcalPerDay" > (0)::double precision) AND ("baselineCarbIntakeG" > (0)::double precision) AND ("baselineNutritionDayCount" > 0) AND ("baselineWeightObservationCount" > 0))),
     CONSTRAINT "ModelEpisode_positive_state_check" CHECK ((("initialFatMassKg" > (0)::double precision) AND ("initialLeanTissueKg" > (0)::double precision) AND ("initialGlycogenKg" > (0)::double precision) AND ("baselineExtracellularFluidLiters" > (0)::double precision) AND ("initialFilteredWeightKg" > (0)::double precision) AND ("initialWeightFilterVarianceKg2" > (0)::double precision) AND ("initialRmrKcalPerDay" > (0)::double precision) AND ("adaptiveThermogenesisTimeConstantDays" > (0)::double precision) AND ("weightProcessNoiseVarianceKg2PerDay" >= (0)::double precision) AND ("weightMeasurementNoiseVarianceKg2" > (0)::double precision) AND ("activityCalibration" >= (0)::double precision))),
@@ -1881,7 +1881,7 @@ CREATE TABLE public."PhysiologyV7Lifecycle" (
     "unifiedPublicationBlockedFromDate" character varying(10),
     "unifiedPublicationBlockedSource" character varying(20),
     CONSTRAINT "PhysiologyV7Lifecycle_unifiedRolloutEpoch_nonnegative" CHECK (("unifiedRolloutEpoch" >= 0)),
-    CONSTRAINT "PhysiologyV7Lifecycle_unifiedTargetRevision_supported" CHECK ((("unifiedTargetRevision")::text = ANY ((ARRAY['unified-experimental-physiology-state-v3-relative-muscle-daily-cumulative-diagnostics'::character varying, 'unified-experimental-physiology-state-v4-physical-glycogen-water-2p7-exact-once'::character varying])::text[])))
+    CONSTRAINT "PhysiologyV7Lifecycle_unifiedTargetRevision_supported" CHECK ("unifiedTargetRevision" IN ('unified-experimental-physiology-state-v3-relative-muscle-daily-cumulative-diagnostics', 'unified-experimental-physiology-state-v4-physical-glycogen-water-2p7-exact-once'))
 );
 
 
@@ -1947,8 +1947,8 @@ CREATE TABLE public."Profile" (
     "autoAdvanceExercises" boolean DEFAULT false NOT NULL,
     "userId" character varying(36),
     CONSTRAINT "Profile_height_check" CHECK ((("heightCm" > (0)::numeric) AND ("heightCm" <= (300)::numeric))),
-    CONSTRAINT "Profile_locale_check" CHECK (((locale)::text = ANY ((ARRAY['uk'::character varying, 'en'::character varying])::text[]))),
-    CONSTRAINT "Profile_sex_check" CHECK (((sex)::text = ANY ((ARRAY['male'::character varying, 'female'::character varying])::text[]))),
+    CONSTRAINT "Profile_locale_check" CHECK ("locale" IN ('uk', 'en')),
+    CONSTRAINT "Profile_sex_check" CHECK ("sex" IN ('male', 'female')),
     CONSTRAINT "Profile_target_weight_check" CHECK ((("targetWeightKg" IS NULL) OR (("targetWeightKg" > (0)::numeric) AND ("targetWeightKg" <= (500)::numeric))))
 );
 
@@ -2118,8 +2118,8 @@ CREATE TABLE public."StepperCreateOperation" (
     "createdAt" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "updatedAt" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT "StepperCreateOperation_payloadVersion_check" CHECK (("payloadVersion" = 1)),
-    CONSTRAINT "StepperCreateOperation_result_check" CHECK (((((state)::text = 'PENDING'::text) AND ("workoutId" IS NULL)) OR (((state)::text = ANY ((ARRAY['COMMITTED'::character varying, 'TOMBSTONED'::character varying])::text[])) AND ("workoutId" IS NOT NULL)))),
-    CONSTRAINT "StepperCreateOperation_state_check" CHECK (((state)::text = ANY ((ARRAY['PENDING'::character varying, 'COMMITTED'::character varying, 'TOMBSTONED'::character varying])::text[])))
+    CONSTRAINT "StepperCreateOperation_result_check" CHECK (("state" = 'PENDING' AND "workoutId" IS NULL) OR ("state" IN ('COMMITTED', 'TOMBSTONED') AND "workoutId" IS NOT NULL)),
+    CONSTRAINT "StepperCreateOperation_state_check" CHECK ("state" IN ('PENDING', 'COMMITTED', 'TOMBSTONED'))
 );
 
 
@@ -2172,7 +2172,7 @@ CREATE TABLE public."StepperReconciliationCandidate" (
     "garminCoverage" double precision NOT NULL,
     "stepEvidenceStatus" character varying(40) NOT NULL,
     "profileId" integer NOT NULL,
-    CONSTRAINT "StepperReconciliationCandidate_status_check" CHECK ((("candidateStatus")::text = ANY ((ARRAY['pending'::character varying, 'ambiguous'::character varying, 'confirmed'::character varying, 'rejected'::character varying])::text[])))
+    CONSTRAINT "StepperReconciliationCandidate_status_check" CHECK ("candidateStatus" IN ('pending', 'ambiguous', 'confirmed', 'rejected'))
 );
 
 
@@ -2211,7 +2211,7 @@ CREATE TABLE public."StepperReconciliationGroup" (
     "sourceRevision" character varying(80),
     "createdAt" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "updatedAt" timestamp(3) with time zone NOT NULL,
-    CONSTRAINT "StepperReconciliationGroup_status_check" CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'ambiguous'::character varying, 'confirmed'::character varying, 'rejected'::character varying])::text[])))
+    CONSTRAINT "StepperReconciliationGroup_status_check" CHECK ("status" IN ('pending', 'ambiguous', 'confirmed', 'rejected'))
 );
 
 
@@ -2301,8 +2301,8 @@ CREATE TABLE public."StrengthDiarySession" (
     "sessionLoadAssessment" character varying(16),
     CONSTRAINT "StrengthDiarySession_accountingInputRevision_positive" CHECK (("accountingInputRevision" > 0)),
     CONSTRAINT "StrengthDiarySession_program_pair_check" CHECK ((("programId" IS NULL) = ("programVersionId" IS NULL))),
-    CONSTRAINT "StrengthDiarySession_session_intent_check" CHECK ((("sessionIntent" IS NULL) OR (("sessionIntent")::text = ANY ((ARRAY['regular'::character varying, 'easy-deload'::character varying, 'strength'::character varying, 'test'::character varying, 'return-from-break'::character varying])::text[])))),
-    CONSTRAINT "StrengthDiarySession_session_load_assessment_check" CHECK ((("sessionLoadAssessment" IS NULL) OR (("sessionLoadAssessment")::text = ANY ((ARRAY['LIGHTER'::character varying, 'NOT_LIGHTER'::character varying])::text[])))),
+    CONSTRAINT "StrengthDiarySession_session_intent_check" CHECK ("sessionIntent" IS NULL OR "sessionIntent" IN ('regular', 'easy-deload', 'strength', 'test', 'return-from-break')),
+    CONSTRAINT "StrengthDiarySession_session_load_assessment_check" CHECK ("sessionLoadAssessment" IS NULL OR "sessionLoadAssessment" IN ('LIGHTER', 'NOT_LIGHTER')),
     CONSTRAINT "StrengthDiarySession_training_week_number_check" CHECK ((("trainingWeekNumber" IS NULL) OR (("trainingWeekNumber" >= 1) AND ("trainingWeekNumber" <= 52))))
 );
 
@@ -2609,8 +2609,8 @@ CREATE TABLE public."TrainingSetCreateOperation" (
     "createdAt" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "updatedAt" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT "TrainingSetCreateOperation_payloadVersion_check" CHECK (("payloadVersion" = 1)),
-    CONSTRAINT "TrainingSetCreateOperation_result_check" CHECK (((((state)::text = ANY ((ARRAY['PENDING'::character varying, 'REJECTED'::character varying])::text[])) AND ("canonicalSetId" IS NULL)) OR (((state)::text = ANY ((ARRAY['COMMITTED'::character varying, 'TOMBSTONED'::character varying])::text[])) AND ("canonicalSetId" IS NOT NULL)))),
-    CONSTRAINT "TrainingSetCreateOperation_state_check" CHECK (((state)::text = ANY ((ARRAY['PENDING'::character varying, 'COMMITTED'::character varying, 'TOMBSTONED'::character varying, 'REJECTED'::character varying])::text[]))),
+    CONSTRAINT "TrainingSetCreateOperation_result_check" CHECK (("state" IN ('PENDING', 'REJECTED') AND "canonicalSetId" IS NULL) OR ("state" IN ('COMMITTED', 'TOMBSTONED') AND "canonicalSetId" IS NOT NULL)),
+    CONSTRAINT "TrainingSetCreateOperation_state_check" CHECK ("state" IN ('PENDING', 'COMMITTED', 'TOMBSTONED', 'REJECTED')),
     CONSTRAINT "TrainingSetCreateOperation_target_check" CHECK ((("sessionId" > 0) AND ("exerciseId" > 0)))
 );
 
@@ -2753,7 +2753,7 @@ CREATE TABLE public."UnifiedPublicationBlock" (
     "ownerToken" character varying(36),
     "ownerLeaseUntil" timestamp(3) with time zone,
     CONSTRAINT "UnifiedPublicationBlock_sourceKey_check" CHECK ((length(("sourceKey")::text) > 0)),
-    CONSTRAINT "UnifiedPublicationBlock_source_check" CHECK (((source)::text = ANY ((ARRAY['health'::character varying, 'day'::character varying, 'training'::character varying, 'stepper'::character varying, 'active_energy'::character varying])::text[])))
+    CONSTRAINT "UnifiedPublicationBlock_source_check" CHECK ("source" IN ('health', 'day', 'training', 'stepper', 'active_energy'))
 );
 
 

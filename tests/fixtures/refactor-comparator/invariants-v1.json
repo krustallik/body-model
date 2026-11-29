@@ -524,7 +524,7 @@
         { "path": "prisma/migrations/20261129120000_backfill_v7_profile_invalidation/migration.sql", "sha256": "5831563b27b4572a7054887f2c15882a69d4e4c722197dd18af4ff95ba7ac181" },
         { "path": "scripts/refactor/comparator-core.mjs", "sha256": "eae6c11d9930d9f3f4e5dfd33ebdbec299b4098878aade186eacde179f199a04" },
         { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "68d922564b018ff4d8af5ab4de011d65abd264e9a70de0cdddeb911e90b94ff5" },
-        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "b23b2a2bf44da4d9e6495f95a49cf90f2cad654179cbf4951b1724a81b8339c8" },
+        { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "815dd88eae62367caa4f8adec61e9232d4e8eac3aca270deb51334d8df6a9313" },
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "084369d204af4ed55a52b775513d197e4bf5b671667eb829f162280e2252e0a5" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "ff8abe6210481b496ea5fa7d92ea248b4abad0186d4ceae4edcff84bdebbff61" }
       ]

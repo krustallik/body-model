@@ -466,8 +466,8 @@ async function runApprovedV7BackfillProbe({ root, target, container, applyMigrat
   );
   const snapshot = (phase) => `SELECT jsonb_build_object(
     'phase', '${phase}',
-    'results', (SELECT COALESCE(jsonb_agg(to_jsonb(result) ORDER BY result."id"), '[]'::jsonb)
-      FROM public."PhysiologyV7DailyResult" AS result WHERE result."profileId" IN (1, 2, 3)),
+    'results', (SELECT COALESCE(jsonb_agg(to_jsonb(v7) ORDER BY v7."id"), '[]'::jsonb)
+      FROM public."PhysiologyV7DailyResult" AS v7 WHERE v7."profileId" IN (1, 2, 3)),
     'lifecycle', (SELECT COALESCE(jsonb_agg(to_jsonb(lifecycle) - 'updatedAt' ORDER BY lifecycle."profileId"), '[]'::jsonb)
       FROM public."PhysiologyV7Lifecycle" AS lifecycle WHERE lifecycle."profileId" IN (1, 2, 3, 4)),
     'rawSources', jsonb_build_object(

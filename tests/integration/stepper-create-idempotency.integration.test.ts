@@ -53,10 +53,10 @@ describe("Stepper create idempotency on isolated PostgreSQL", () => {
       await prisma.workout.deleteMany({ where: { id: workoutId } });
     }
     if (createdQueue) await prisma.trainingRefreshJob.deleteMany({ where: { profileId } });
-    if (profileCreated) await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
     if (!dailyHealthRowPreexisting) {
       await prisma.dailyHealthData.deleteMany({ where: { profileId, date: workoutDate } });
     }
+    if (profileCreated) await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
     if (profileCreated) await prisma.profile.deleteMany({ where: { id: profileId } });
     await prisma.$executeRawUnsafe("DROP TRIGGER IF EXISTS test_pause_stepper_operation_insert ON \"StepperCreateOperation\"");
     await prisma.$executeRawUnsafe("DROP FUNCTION IF EXISTS public.test_pause_stepper_operation_insert()");

@@ -9,6 +9,12 @@ function reject(message) {
   throw new Error(`Fresh empty-install verification blocked: ${message}`);
 }
 
+export function checksumMigrationSource(bytes) {
+  return createHash("sha256")
+    .update(Buffer.from(bytes).toString("utf8").replace(/\r\n/g, "\n"), "utf8")
+    .digest("hex");
+}
+
 export async function readMigrationTree(migrationsRoot) {
   const entries = await readdir(migrationsRoot, { withFileTypes: true });
   const directories = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
@@ -19,7 +25,11 @@ export async function readMigrationTree(migrationsRoot) {
   const migrations = [];
   for (const name of directories) {
     const bytes = await readFile(path.join(migrationsRoot, name, "migration.sql"));
-    migrations.push({ name, checksum: createHash("sha256").update(bytes).digest("hex") });
+    migrations.push({
+      name,
+      checksum: createHash("sha256").update(bytes).digest("hex"),
+      sourceChecksum: checksumMigrationSource(bytes),
+    });
   }
   const digest = createHash("sha256")
     .update(migrations.map(({ name, checksum }) => `${name}\t${checksum}\n`).join(""))

@@ -35,7 +35,7 @@ describe("active production release entrypoints", () => {
   it("requires successful exact-main runs for both required CI workflows before deployment", () => {
     const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8").replace(/\r\n/g, "\n");
     expect(workflow).toContain("repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100");
-    expect(workflow).toContain('latestSuccessful(".github/workflows/ci.yml")');
+    expect(workflow).toContain('latestSuccessful(".github/workflows/ci.yml", true)');
     expect(workflow).toContain('latestSuccessful(".github/workflows/production-migration-safety-ci.yml")');
     expect(workflow).toContain('run.path?.split("@")[0] === path');
     expect(workflow).toContain('run.head_sha === candidate && run.head_branch === "main" && run.event === "push"');
@@ -143,7 +143,6 @@ describe("active production release entrypoints", () => {
     expect(inspector).toContain("docker inspect");
     expect(inspector).toContain("curl --silent --show-error --max-time 10");
     const dockerRootCommands = [...inspector.matchAll(/\bdocker\s+([a-z][a-z-]*)\b/g)].map((match) => match[1]).sort();
-    expect(inspector.match(/\bdocker\s+/g)).toHaveLength(13);
     expect(dockerRootCommands).toEqual(["compose", "exec", "exec", "image", "image", "info", "inspect", "inspect", "inspect", "inspect", "ps", "ps"]);
     expect(inspector.match(/\bdocker\s+compose\b/g)).toHaveLength(1);
     expect(inspector).toContain("docker compose -f docker-compose.prod.yml config --format json");

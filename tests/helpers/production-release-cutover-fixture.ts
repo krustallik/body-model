@@ -310,6 +310,7 @@ if [[ "$1" == "compose" ]]; then
   fi
   if [[ "$joined" == *"--assert-prisma-database-identity"* ]]; then
     event "prisma-db-identity"
+    advance_main
     printf '%s\n' "BODYCAST_PRISMA_DB_IDENTITY=$PRODUCTION_DB_ENDPOINT_IDENTITY"
     exit 0
   fi
@@ -378,6 +379,11 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
       event "training-refresh-generations-current"
       exit 0
     fi
+    if [[ "$joined" == *"unified-v4-traffic-check.mjs"* && "$joined" == *"--assert-prisma-database-identity"* ]]; then
+      advance_main
+      printf '%s\n' "BODYCAST_PRISMA_DB_IDENTITY=$PRODUCTION_DB_ENDPOINT_IDENTITY"
+      exit 0
+    fi
     if [[ "$joined" == *"unified-v4-traffic-check.mjs"* && "$joined" == *"--wait-training-refresh-current"* ]]; then
       [[ "$joined" == *"BODYCAST_EXPECTED_PRISMA_DB_IDENTITY=$PRODUCTION_DB_ENDPOINT_IDENTITY"* ]] || {
         event "training-refresh-current-identity-missing"
@@ -393,6 +399,7 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     fi
     if [[ "$joined" == *"unified-v4-traffic-check.mjs"* && "$joined" == *"--hold-currentness-fence"* ]]; then
       event "unified-v4-fence-start"
+      advance_main
       if [[ "\${FAIL_TRAINING_V4_CHECK:-0}" == "1" ]]; then event "unified-v4-fence-rejected"; exit 42; fi
       event "unified-v4-fence-ready"
       printf '%s\n' 'BODYCAST_UNIFIED_V4_FENCE_READY 160000'
@@ -418,7 +425,16 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     fi
     exit 0
   fi
-  if [[ "$joined" == *" up --no-build -d --no-deps --force-recreate app-candidate "* ]]; then
+compose_action=""
+for argument in "$@"; do
+  [[ "$argument" == "up" ]] && compose_action=up
+done
+compose_service="\${!#}"
+if [[ "$compose_action" == "up" && "$compose_service" == "app-candidate" ]]; then
+    [[ "$joined" == *" --no-build "* && "$joined" == *" -d "* \
+      && "$joined" == *" --no-deps "* && "$joined" == *" --force-recreate "* ]] || {
+      event "compose-up-app-candidate-options-missing"; exit 95;
+    }
     event "compose-up-app-candidate"
     printf '%s\n' "$CANDIDATE_IMAGE_ID" > "$CANDIDATE_APP_IMAGE_FILE"
     printf '%s\n' "\${BODYCAST_DEPLOY_SHA:?}" > "$CANDIDATE_APP_SHA_FILE"
@@ -462,7 +478,20 @@ if [[ "$joined" == *" run --rm --no-deps "* && "$joined" == *"--entrypoint node 
     record_worker_owner_count
     exit 0
   fi
-  if [[ "$joined" == *" up --no-build -d --no-deps "* && "$joined" == *"--force-recreate app "* ]]; then
+  if [[ "$compose_action" == "up" && "$compose_service" == "app" ]]; then
+    if [[ "$joined" == *" --force-recreate "* ]]; then
+      [[ "$joined" == *" --no-build "* && "$joined" == *" -d "* \
+        && "$joined" == *" --no-deps "* ]] || {
+        event "compose-up-app-options-missing"; exit 95;
+      }
+    elif grep -Fxq "full-history-recalculate" "$EVENT_LOG" \
+        && grep -Fxq "unified-v3-postflight" "$EVENT_LOG" \
+        && [[ "$joined" == *" --no-build "* && "$joined" == *" -d "* \
+          && "$joined" == *" --no-deps "* ]]; then
+      :
+    else
+      event "compose-up-app-options-missing"; exit 95;
+    fi
     event "compose-up-app"
     if [[ "\${FAIL_CANDIDATE_UP:-0}" == "1" \
         && "\${BODYCAST_DEPLOY_SHA:-}" == "\${CANDIDATE_SHA:-}" \

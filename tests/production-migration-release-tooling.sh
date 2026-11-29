@@ -227,6 +227,10 @@ cat > "$FIXTURE_BIN/docker" <<'COMMAND'
 set -Eeuo pipefail
 printf '%s\n' "$*" >> "$FAKE_DOCKER_LOG"
 if [[ "$1" == "inspect" ]]; then printf 'healthy\n'; exit 0; fi
+if [[ "$1" == "image" && "$2" == "inspect" ]]; then
+  if [[ "$*" == *"Config.Labels"* ]]; then printf '%s\n' "$DEPLOY_SHA"; else printf '%s\n' "$FAKE_CI_IMAGE_ID"; fi
+  exit 0
+fi
 if [[ "$1" == "compose" && "$*" == *"config --quiet"* ]]; then exit 47; fi
 if [[ "$1" == "compose" && "$*" == *"production-db-preflight.mjs"* ]]; then printf '{}\n'; exit 0; fi
 if [[ "$1" == "compose" && "$*" == *"--before-ddl"* ]]; then
@@ -268,6 +272,8 @@ cat > "$FIXTURE_BIN/flock" <<'COMMAND'
 exit 0
 COMMAND
 chmod +x "$FIXTURE_BIN/git" "$FIXTURE_BIN/docker" "$FIXTURE_BIN/flock"
+printf 'synthetic exact-SHA image archive\n' > "$TMP/fake-ci-image.tar"
+FAKE_CI_IMAGE_ID="sha256:$(printf 'a%.0s' {1..64})"
 
 run_fixture_command() {
   local mode="$1" sha="$2" output="$3" script="$4"
@@ -278,6 +284,7 @@ run_fixture_command() {
     BODYCAST_MIGRATION_MANIFEST_ID=active-energy-unified-v2 RELEASE_SHA="$NEW_RELEASE_SHA" \
     BODYCAST_MIGRATION_CONTEXT_DIR="$FIXTURE_CONTEXT" \
     BODYCAST_AUTHORIZATION_WORKFLOW_ID=1 BODYCAST_AUTHORIZATION_RUN_ID=2 BODYCAST_AUTHORIZATION_RUN_ATTEMPT=1 \
+    BODYCAST_CI_IMAGE_TAR="$TMP/fake-ci-image.tar" BODYCAST_CI_IMAGE_PRELOADED=1 FAKE_CI_IMAGE_ID="$FAKE_CI_IMAGE_ID" \
     DEPLOY_SHA="$sha" APP_HOST=bodycast.example CADDY_ROUTES_PATH="$TMP/fixture-caddy" \
     bash "$script" > "$output" 2>&1
 }
@@ -330,6 +337,7 @@ V4_MIGRATION_ORIGIN_SHA="8b4a195e8afb67c0a913d0175a030e01cc665732"
 V4_AUTHORIZATION_ID="4c990873-d8d1-492b-a73d-ca36823e6b79"
 V4_LINEAGE_DIGEST="ccf2a37b8f255337760cb2156385bac434650fba70af32fe9fc73c0b8e414768"
 V4_MARKER_PATH="$FIXTURE_GIT_DIR/bodycast-production-release-marker/marker"
+cp "$V4_MARKER_PATH" "$TMP/ddl-started-marker"
 mkdir -p "$(dirname "$V4_MARKER_PATH")"
 printf 'schemaVersion=3\nmanifestId=unified-v4-republication-v1\nmigrationOriginSha=%s\ndeploySha=%s\nstate=schema-applied\nworkflowRunId=38447647403\nworkflowRunAttempt=1\nauthorizationId=%s\nlineageDigest=%s\nspawnState=started\nsourceMarkerDigest=%064d\ncompatibilityDigest=%064d\n' \
   "$V4_MIGRATION_ORIGIN_SHA" "$NEW_RELEASE_SHA" "$V4_AUTHORIZATION_ID" "$V4_LINEAGE_DIGEST" 1 2 > "$V4_MARKER_PATH"
@@ -358,12 +366,24 @@ fi
 grep -Fq 'schema deploy handoff marker provenance is not admitted' "$TMP/v4-marker-invalid.log"
 [[ "$(sha256sum "$V4_MARKER_PATH" | awk '{print $1}')" == "$V4_INVALID_MARKER_DIGEST" ]]
 
+# The invalid-V4 probe intentionally corrupts the marker. Restore the exact
+# DDL-started fixture before the independent previous-app blocking scenario.
+cp "$TMP/ddl-started-marker" "$V4_MARKER_PATH"
+
 if run_fixture_command allow "$OLD_RELEASE_SHA" "$TMP/old-app-blocked.log" "$FIXTURE_ROOT/scripts/deploy.sh"; then
   echo "Expected the previous app SHA to be blocked while the marker exists." >&2
   exit 1
 fi
-grep -Fq 'Deployment SHA/state does not match' "$TMP/old-app-blocked.log"
-test ! -s "$DOCKER_LOG"
+grep -Fq 'Deployment SHA/state does not match' "$TMP/old-app-blocked.log" || {
+  cat "$TMP/old-app-blocked.log" >&2
+  exit 1
+}
+CI_IMAGE="bodycast-app:$OLD_RELEASE_SHA"
+mapfile -t docker_commands < "$DOCKER_LOG"
+[[ "${#docker_commands[@]}" -eq 3 ]]
+[[ "${docker_commands[0]}" == "image inspect --format {{ index .Config.Labels \"org.bodycast.release-sha\" }} $CI_IMAGE" ]]
+[[ "${docker_commands[1]}" == "image inspect --format {{.Id}} $CI_IMAGE" ]]
+[[ "${docker_commands[2]}" == "image rm $CI_IMAGE" ]]
 
 # With no marker, prior-release deploy reaches only the read-only/preflight path;
 # this fixture deliberately stops at config validation before any app mutation.

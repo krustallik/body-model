@@ -36,7 +36,7 @@ describe("fallback maintenance-first production deploy", () => {
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).not.toContain("reverse_proxy");
     expect(readFileSync(path.join(fixture.root, "image-deploy-rollback"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
     const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
-    expect(dockerLog.split(/\r?\n/).filter((line) => line.includes("up -d --no-deps --force-recreate app"))).toHaveLength(1);
+    expect(dockerLog.split(/\r?\n/).filter((line) => line.includes("up --no-build -d --no-deps --force-recreate app"))).toHaveLength(1);
     expect(result.stderr).toContain("Automatic prior-app restoration is disabled");
     expect(result.stderr).toContain("operator recovery");
   }, 30_000);

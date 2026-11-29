@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readMigrationTree } from "../scripts/production-empty-install-ledger.mjs";
+import { checksumMigrationSource, readMigrationTree } from "../scripts/production-empty-install-ledger.mjs";
 import {
   EMPTY_INSTALL_BASELINE,
   assertSupportedPsqlVersion,
@@ -35,8 +35,15 @@ describe("fresh empty-install schema baseline", () => {
     expect(selectBaselinePrefix([...tree.migrations, future]).pending.at(-1)).toEqual(future);
   });
 
+  it("keeps the reviewed source fingerprint stable across Windows and Unix line endings", () => {
+    const lf = Buffer.from("CREATE TABLE sample (id integer);\n");
+    const crlf = Buffer.from("CREATE TABLE sample (id integer);\r\n");
+    expect(checksumMigrationSource(crlf)).toBe(checksumMigrationSource(lf));
+  });
+
   it.each([
-    ["a changed migration in the represented prefix", (tree) => tree.map((item, index) => index === 0 ? { ...item, checksum: "b".repeat(64) } : item)],
+    ["a changed migration in the represented prefix", (tree) => tree.map((item, index) => index === 0
+      ? { ...item, checksum: "b".repeat(64), sourceChecksum: "b".repeat(64) } : item)],
     ["an added migration before the baseline boundary", (tree) => [{ name: "20261120120000_backdated_test", checksum: "c".repeat(64) }, ...tree]],
     ["a missing baseline boundary", (tree) => tree.filter(({ name }) => name !== EMPTY_INSTALL_BASELINE.through)],
   ])("rejects %s", async (_label, mutate) => {

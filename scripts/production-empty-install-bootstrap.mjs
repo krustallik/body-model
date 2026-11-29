@@ -7,7 +7,7 @@ import { readMigrationTree, verifyMigrationLedger } from "./production-empty-ins
 
 export const EMPTY_INSTALL_BASELINE = Object.freeze({
   through: "20261122140000_session_load_assessment",
-  migrationPrefixSha256: "cb0b1e6364ab786cf05364a8277ac7248fc479378338a059041ea94fd680b2fb",
+  migrationPrefixSha256: "f334573295902b65cb01630cd3ac35cd49456ed8d0597ca8b43b8bf6c0eb2ba3",
   schemaSqlSha256: "4f4c890bcf511ea7702d5d2ce1bca0d7af6ca31351915302d2f8f8691ee6d71a",
 });
 
@@ -27,7 +27,7 @@ export function selectBaselinePrefix(migrations) {
     fail("the baseline boundary is absent or is no longer the end of its prefix");
   }
   const digest = createHash("sha256")
-    .update(prefix.map(({ name, checksum }) => `${name}\t${checksum}\n`).join(""))
+    .update(prefix.map(({ name, checksum, sourceChecksum }) => `${name}\t${sourceChecksum ?? checksum}\n`).join(""))
     .digest("hex");
   if (digest !== EMPTY_INSTALL_BASELINE.migrationPrefixSha256) {
     fail("the baseline migration prefix differs from its reviewed source tree");

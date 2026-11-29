@@ -1,7 +1,30 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { PREVIOUS_SHA, PREVIOUS_IMAGE_ID, WRONG_IMAGE_ID, bashAvailable, toBashPath, maintenanceRoute, createFixture, runFixture, appState } from "./helpers/production-release-cutover-fixture";
+import { PREVIOUS_SHA, PREVIOUS_IMAGE_ID, LATEST_IMAGE_ID, WRONG_IMAGE_ID, bashAvailable, toBashPath, maintenanceRoute, createFixture, runFixture, appState } from "./helpers/production-release-cutover-fixture";
+
+function writeCandidateAppReadyMarker(fixture: ReturnType<typeof createFixture>, releaseSha = fixture.candidateSha) {
+  writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
+  writeFileSync(path.join(fixture.root, "app-image-id"), `${LATEST_IMAGE_ID}\n`);
+  writeFileSync(
+    path.join(fixture.repo, ".git", "bodycast-production-schema-cutover"),
+    [
+      "schemaVersion=3",
+      "manifestId=training-mutation-ledger-refresh-queue-v1",
+      `migrationOriginSha=${releaseSha}`,
+      `deploySha=${releaseSha}`,
+      "state=app-ready",
+      "workflowRunId=40123456790",
+      "workflowRunAttempt=1",
+      "authorizationId=authorization-marker-test-12345",
+      `lineageDigest=${"0".repeat(64)}`,
+      "spawnState=started",
+      `sourceMarkerDigest=${"0".repeat(64)}`,
+      `compatibilityDigest=${"0".repeat(64)}`,
+      "",
+    ].join("\n"),
+  );
+}
 
 describe("fallback production traffic cutover freshness and recovery", () => {
   it.skipIf(!bashAvailable)("uses an absolute real Git binary for fixture shim passthrough", () => {
@@ -23,7 +46,7 @@ describe("fallback production traffic cutover freshness and recovery", () => {
       CADDY_ROUTES_PATH: "/",
     });
 
-    expect(result.status).not.toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
     expect(result.stderr).toContain("CADDY_ROUTES_PATH may not resolve to the filesystem root.");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(before);
     expect(existsSync(path.join(fixture.root, "docker.log"))).toBe(false);
@@ -31,6 +54,7 @@ describe("fallback production traffic cutover freshness and recovery", () => {
 
   it.skipIf(!bashAvailable)("does not stop the old app when maintenance cannot be confirmed after reload failure", () => {
     const fixture = createFixture();
+    writeCandidateAppReadyMarker(fixture);
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
     writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
@@ -41,7 +65,7 @@ describe("fallback production traffic cutover freshness and recovery", () => {
     });
     expect(serving.status).toBe(0);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
-    expect(appState(fixture)).toEqual({ sha: fixture.candidateSha, imageId: PREVIOUS_IMAGE_ID, status: "healthy", present: "true" });
+    expect(appState(fixture)).toEqual({ sha: fixture.candidateSha, imageId: LATEST_IMAGE_ID, status: "healthy", present: "true" });
 
     const failedDeploy = runFixture(fixture, "bash scripts/deploy.sh", {
       DEPLOY_SHA: fixture.candidateSha,
@@ -75,6 +99,44 @@ describe("fallback production traffic cutover freshness and recovery", () => {
     expect(appState(fixture)).toMatchObject({ status: "healthy", present: "true" });
   }, 30_000);
 
+  it.skipIf(!bashAvailable)("refuses serving without an exact-SHA app-ready marker", () => {
+    const fixture = createFixture();
+    writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
+    writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
+    writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
+    const before = readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8");
+
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
+      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("The exact-SHA app-ready marker is required for this rollout step.");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(before);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
+    expect(existsSync(path.join(fixture.root, "docker.log"))).toBe(false);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("refuses serving when the app-ready marker belongs to another candidate SHA", () => {
+    const fixture = createFixture();
+    writeCandidateAppReadyMarker(fixture, "9".repeat(40));
+    writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
+    writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
+    writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
+    const before = readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8");
+
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
+      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Running app SHA differs from the release marker.");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(before);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
+    expect(existsSync(path.join(fixture.root, "docker.log")) ? readFileSync(path.join(fixture.root, "docker.log"), "utf8") : "")
+      .not.toContain("caddy reload");
+  }, 30_000);
+
   it.skipIf(!bashAvailable)("refuses public rollback mode even with caller-selected historical SHA and image", () => {
     const fixture = createFixture();
     const beforeRoute = readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8");
@@ -92,6 +154,7 @@ describe("fallback production traffic cutover freshness and recovery", () => {
 
   it.skipIf(!bashAvailable)("does not invoke a legacy authority shim for the fixed traffic operation", () => {
     const fixture = createFixture();
+    writeCandidateAppReadyMarker(fixture);
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
     writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
@@ -116,8 +179,9 @@ describe("fallback production traffic cutover freshness and recovery", () => {
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("live-route-mutation:serving");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("blocks serving when main advances during the final V4 child check", () => {
+  it.skipIf(!bashAvailable)("blocks serving when main advances during the database identity probe", () => {
     const fixture = createFixture();
+    writeCandidateAppReadyMarker(fixture);
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
     writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
@@ -128,15 +192,17 @@ describe("fallback production traffic cutover freshness and recovery", () => {
       ADVANCE_ONCE: "1",
     });
 
-    expect(result.status).not.toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(before);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
-    expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("caddy reload");
+    expect(existsSync(path.join(fixture.root, "docker.log")) ? readFileSync(path.join(fixture.root, "docker.log"), "utf8") : "")
+      .not.toContain("caddy reload");
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("live-route-mutation:serving");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("blocks the route write when main advances at its final freshness fence", () => {
     const fixture = createFixture();
+    writeCandidateAppReadyMarker(fixture);
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
     writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);
@@ -144,8 +210,7 @@ describe("fallback production traffic cutover freshness and recovery", () => {
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh serve", {
       BODYCAST_DEPLOY_SHA: fixture.candidateSha,
       DEPLOY_SHA: fixture.candidateSha,
-      ADVANCE_ONCE: "1",
-      ADVANCE_ON_MAIN_FETCH: "1",
+      ADVANCE_ON_MAIN_FETCH_NUMBER: "2",
     });
 
     expect(result.status).not.toBe(0);
@@ -160,6 +225,7 @@ describe("fallback production traffic cutover freshness and recovery", () => {
 
   it.skipIf(!bashAvailable)("stages candidate bytes away from the live route and rejects them if main advances before atomic publish", () => {
     const fixture = createFixture();
+    writeCandidateAppReadyMarker(fixture);
     writeFileSync(path.join(fixture.routes, "bodycast.caddy"), maintenanceRoute());
     writeFileSync(path.join(fixture.root, "active-route"), "maintenance\n");
     writeFileSync(path.join(fixture.root, "app-sha"), `${fixture.candidateSha}\n`);

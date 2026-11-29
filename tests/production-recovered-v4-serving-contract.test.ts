@@ -17,9 +17,12 @@ describe("recovered V4 serving release contract", () => {
     expect(workflow).toContain('NON_SERVING: ${{ inputs.non_serving_deploy }}');
     expect(workflow).toContain('nonServingDeploy: process.env.NON_SERVING === "true"');
     expect(workflow).toContain('recoveredV4Serve: process.env.SERVE_RECOVERED_V4 === "true"');
-    expect(workflow).toContain("CI_RUN_URL=\"$(CANDIDATE=\"$CANDIDATE\"");
+    expect(workflow).toContain('repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100');
+    expect(workflow).toContain('run.head_sha === candidate && run.head_branch === "main" && run.event === "push"');
+    expect(workflow).toContain('latestSuccessful(".github/workflows/ci.yml", true)');
+    expect(workflow).toContain('latestSuccessful(".github/workflows/production-migration-safety-ci.yml")');
     expect(deployGate).toContain('input.dispatchConfirm !== "serve-after-current-v4-recovery"');
-    expect(deployGate).toContain('mode: migrationFreeServing ? "migration-free-serving"');
+    expect(deployGate).toContain('mode: freshEmptyInstall ? "fresh-empty-install"');
     expect(deployGate).toContain(': recoveredV4Serve ? "recovered-v4-serving" : "non-serving"');
   });
 

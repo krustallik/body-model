@@ -36,11 +36,11 @@ async function restoreProfileOneLifecycle() {
 
 // DailyHealthData triggers invalidate profile 1; the integration config serializes files on an isolated *_test database.
 async function clean() {
+  await prisma.dailyHealthData.deleteMany({ where: { profileId, date: { in: dates } } });
+  await deleteDailyHealthRows(prisma, dates);
   await prisma.physiologyV7ShadowDiagnostic.deleteMany({ where: { profileId } });
   await prisma.physiologyV7DailyResult.deleteMany({ where: { profileId } });
   await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
-  await prisma.dailyHealthData.deleteMany({ where: { profileId, date: { in: dates } } });
-  await deleteDailyHealthRows(prisma, dates);
 }
 async function seed() {
   await prisma.dailyHealthData.createMany({ data: dates.map((date, index) => ({

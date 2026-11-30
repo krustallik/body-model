@@ -570,8 +570,8 @@ jobs:
                       or not disk_io or any(len(device) != 3 or int(device[1]) < 0 or int(device[2]) < 0 for device in disk_io)
                       or len(database_stats) != 4 or database_stats[0] < 1 or database_stats[1] < 1
                       or database_stats[2] < 1 or database_stats[3] < 0 or not row["containers"]
-                      or not container_states or any(len(state) != 10 or int(state[7]) < 0 or int(state[8]) < 0
-                                                      or int(state[9]) < 0 or state[6] == "true" for state in container_states)
+                      or not container_states or any(len(state) != 4 or state[2] not in {"created", "restarting", "running", "removing", "paused", "exited", "dead"} or not state[3]
+                                                      for state in container_states)
                       or not systemd_services or any(len(service) != 3 or not all(service) for service in systemd_services)):
                   raise SystemExit("Rehearsal runtime resource, database, or service-health telemetry is incomplete.")
           PY

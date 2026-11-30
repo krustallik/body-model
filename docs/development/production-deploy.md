@@ -252,9 +252,8 @@ through floating-point rounding.
 
 During the run, the wrapper records timestamped host CPU count/load, available
 memory and home-disk space, disk I/O counters, host OOM count and systemd
-service states. Isolated service-container samples include CPU, memory,
-network I/O, block I/O, status/health, restart and OOM state, and configured
-memory/CPU/process limits. Synthetic PostgreSQL telemetry includes database
+service states. Isolated service-container samples include Docker state/status
+and CPU, memory, network I/O, and block I/O for running containers. Synthetic PostgreSQL telemetry includes database
 size, current and maximum connections, and `HealthCheck` row count. Transient
 Compose one-off tool containers are excluded; they do not represent serving
 apps or workers.

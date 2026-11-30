@@ -329,7 +329,7 @@ telemetry_loop() {
   while [[ ! -e "$telemetry_stop" ]]; do
     local observed_at cpu_count memory_kib disk_kib loadavg disk_io host_oom_kills systemd_services
     local database_stats container_stats container_states
-    local all_container_rows remaining_ids container_id container_name oneoff container_state container_stat container_running
+    local all_container_rows remaining_ids container_id container_name oneoff container_running container_status container_state container_stat
     observed_at="$(date -u +%s%3N)"
     cpu_count="$(nproc)" || { printf '%s\n' "host CPU count unavailable" > "$telemetry_failed"; return 1; }
     memory_kib="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
@@ -345,22 +345,15 @@ telemetry_loop() {
       'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
         "SELECT pg_database_size(current_database()) || chr(124) || (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()) || chr(124) || current_setting(\$\$max_connections\$\$) || chr(124) || (SELECT count(*) FROM \"HealthCheck\")"' \
       2>/dev/null)" || { printf '%s\n' "database telemetry query failed" > "$telemetry_failed"; return 1; }
-    all_container_rows="$(docker ps --all --no-trunc --format '{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.oneoff"}}' 2>/dev/null)" \
+    all_container_rows="$(docker ps --all --no-trunc --format '{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.oneoff"}}|{{.State}}|{{.Status}}' 2>/dev/null)" \
       || { printf '%s\n' "Docker container listing failed" > "$telemetry_failed"; return 1; }
     container_stats=""
     container_states=""
-    while IFS='|' read -r container_id container_name oneoff; do
+    while IFS='|' read -r container_id container_name oneoff container_running container_status; do
       [[ -n "$container_id" ]] || continue
       if [[ "${oneoff,,}" == true ]]; then continue; fi
-      if ! container_state="$(docker inspect --format '{{.Id}}|{{.Name}}|{{.State.Running}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.PidsLimit}}' "$container_id" 2>/dev/null)"; then
-        remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container recheck failed after inspect" > "$telemetry_failed"; return 1; }
-        if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi
-        printf 'Docker inspect failed for service container %.12s (%s) that remains present\n' "$container_id" "$container_name" > "$telemetry_failed"
-        return 1
-      fi
-      container_states+="$container_state"$'\n'
-      IFS='|' read -r _ _ container_running _ _ _ _ <<< "$container_state"
-      if [[ "$container_running" == true ]]; then
+      container_states+="$container_id|$container_name|$container_running|$container_status"$'\n'
+      if [[ "$container_running" == running ]]; then
         if ! container_stat="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}|{{.BlockIO}}' "$container_id" 2>/dev/null)"; then
           remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container recheck failed after stats" > "$telemetry_failed"; return 1; }
           if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi
@@ -528,8 +521,9 @@ def valid_telemetry(row):
             and row["host_oom_kills"] >= 0 and disk_io and all(len(device) == 3 and int(device[1]) >= 0 and int(device[2]) >= 0 for device in disk_io)
             and len(database_stats) == 4 and database_stats[0] > 0 and database_stats[1] > 0
             and database_stats[2] > 0 and database_stats[3] >= 0 and row["containers"]
-            and container_states and all(len(state) == 10 and int(state[7]) >= 0 and int(state[8]) >= 0 and int(state[9]) >= 0 for state in container_states)
-            and not any(state[6] == "true" for state in container_states)
+            and container_states and all(len(state) == 4 and state[0] and state[1]
+                                         and state[2] in {"created", "restarting", "running", "removing", "paused", "exited", "dead"}
+                                         and state[3] for state in container_states)
             and systemd_services and all(len(service) == 3 and service[0] and service[1] and service[2] for service in systemd_services))
 if not telemetry or not all(valid_telemetry(row) for row in telemetry):
     raise SystemExit("Runtime resource and database telemetry is incomplete.")

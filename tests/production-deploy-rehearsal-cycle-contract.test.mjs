@@ -102,20 +102,19 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
   });
 
-  it("tolerates only a container verified to have disappeared during telemetry sampling", () => {
+  it("uses Docker status and stats without an inspect race during telemetry sampling", () => {
     const start = indexOf(wrapper, "telemetry_loop() {");
     const end = indexOf(wrapper, "probe_loop & probe_pid=$!");
     const telemetry = wrapper.slice(start, end);
     const recheck = 'remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)"';
-    const absent = 'if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi';
 
-    expect(telemetry).toContain('all_container_rows="$(docker ps --all --no-trunc --format \'{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.oneoff"}}\' 2>/dev/null)"');
+    expect(telemetry).toContain('all_container_rows="$(docker ps --all --no-trunc --format \'{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.oneoff"}}|{{.State}}|{{.Status}}\' 2>/dev/null)"');
     expect(telemetry).toContain('if [[ "${oneoff,,}" == true ]]; then continue; fi');
-    expect(telemetry).toContain('if ! container_state="$(docker inspect');
+    expect(telemetry).toContain('container_states+="$container_id|$container_name|$container_running|$container_status"');
+    expect(telemetry).toContain('if [[ "$container_running" == running ]]; then');
+    expect(telemetry).not.toContain("docker inspect");
     expect(telemetry).toContain('if ! container_stat="$(docker stats');
-    expect(telemetry.split(recheck)).toHaveLength(3);
-    expect(telemetry.split(absent)).toHaveLength(3);
-    expect(telemetry).toContain('Docker inspect failed for service container %.12s (%s) that remains present');
+    expect(telemetry.split(recheck)).toHaveLength(2);
     expect(telemetry).toContain('Docker stats failed for service container %.12s (%s) that remains present');
     expect(telemetry).toContain('"database telemetry query failed" > "$telemetry_failed"');
     expect(telemetry).toContain("return 1");
@@ -277,12 +276,15 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain("pg_stat_activity");
     expect(wrapper).toContain("current_setting(\\$\\$max_connections\\$\\$)");
     expect(wrapper).toContain('count(*) FROM \\"HealthCheck\\"');
-    expect(wrapper).toContain(".State.Health");
-    expect(wrapper).toContain(".RestartCount");
-    expect(wrapper).toContain(".State.OOMKilled");
-    expect(wrapper).toContain(".HostConfig.Memory");
-    expect(wrapper).toContain(".HostConfig.NanoCpus");
-    expect(wrapper).toContain(".HostConfig.PidsLimit");
+    expect(wrapper).toContain("{{.State}}|{{.Status}}");
+    expect(wrapper).toContain("all(len(state) == 4 and state[0] and state[1]");
+    expect(wrapper).toContain('state[2] in {"created", "restarting", "running", "removing", "paused", "exited", "dead"}');
+    const hostValidatorStart = indexOf(wrapper, "def valid_telemetry(row):");
+    const hostValidatorEnd = indexOf(wrapper, "if not telemetry or not all(valid_telemetry(row) for row in telemetry):");
+    const hostValidator = wrapper.slice(hostValidatorStart, hostValidatorEnd);
+    expect(hostValidator).toContain("all(len(state) == 4 and state[0] and state[1]");
+    expect(hostValidator).toContain('state[2] in {"created", "restarting", "running", "removing", "paused", "exited", "dead"}');
+    expect(hostValidator).not.toContain("state[6]");
 
     const hostInvocation = indexOf(workflow, "Transfer image and invoke fixed rehearsal wrapper");
     const artifactUpload = indexOf(workflow, "uses: actions/upload-artifact@");
@@ -299,11 +301,11 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain("raw_max_gap_ms = max((right - left for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)");
     expect(workflow).toContain("raw_max_gap_ms > 10000");
     expect(workflow).toContain('summary.get("probeMaxGapMs") != raw_max_gap_ms');
+    expect(workflow).toContain("len(state) != 4");
     expect(workflow).toContain('row.get("status") != "200"');
     expect(workflow).toContain('len(database_stats) != 4');
     expect(workflow).toContain('row["host_oom_kills"] < 0');
     expect(workflow).toContain('row["systemd_services"]');
-    expect(workflow).toContain('state[6] == "true"');
     expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_BEGIN");
     expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_END");
   });

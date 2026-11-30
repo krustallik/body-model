@@ -399,6 +399,49 @@ describe("serving-route commit boundary", () => {
     expect(dockerLog).toContain("--no-build --force-recreate app-worker");
   }, 30_000);
 
+  it.skipIf(!bashAvailable)("retries a transient unhealthy worker until the exact candidate becomes healthy", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+      blueGreenServeOverrides(fixture, {
+        FIXTURE_WORKER_HEALTH_SEQUENCE: "unhealthy,unhealthy,healthy",
+      }));
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8"))
+      .toContain("reverse_proxy bodycast-app-candidate:3000");
+    expect(readFileSync(path.join(fixture.root, "worker-image-id"), "utf8").trim()).toBe(CANDIDATE_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "worker-sha"), "utf8").trim()).toBe(fixture.candidateSha);
+    const healthSamples = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split(/\r?\n/)
+      .filter((event) => event.startsWith("worker-health-sample:"));
+    expect(healthSamples.slice(0, 3)).toEqual([
+      "worker-health-sample:unhealthy",
+      "worker-health-sample:unhealthy",
+      "worker-health-sample:healthy",
+    ]);
+    expectOneWorkerOwnerAcrossTransitions(fixture);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("rejects a stopped or wrong-image worker instead of treating it as ready", () => {
+    const cases = [
+      ["stopped", { FIXTURE_WORKER_STATE_OVERRIDE: "exited" }],
+      ["wrong-image", { FIXTURE_WORKER_IMAGE_ID_OVERRIDE: "sha256:" + "d".repeat(64) }],
+    ] as const;
+
+    for (const [name, overrides] of cases) {
+      const fixture = prepareBlueGreenServingFixture();
+      const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",
+        blueGreenServeOverrides(fixture, overrides));
+
+      expect(result.status, `${name}: ${result.stdout}\n${result.stderr}`).not.toBe(0);
+      expect(result.stderr, name).toContain("did not become ready within the bounded wait");
+      expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim(), name).toBe("serving");
+      expect(readFileSync(path.join(fixture.root, "app-role"), "utf8").trim(), name).toBe("owner");
+      expect(readFileSync(path.join(fixture.root, "worker-status"), "utf8").trim(), name).toBe("exited");
+      expectOneWorkerOwnerAcrossTransitions(fixture);
+    }
+  }, 60_000);
+
   it.skipIf(!bashAvailable)("restores the previous worker owner before restoring its route when candidate worker readiness fails", () => {
     const fixture = prepareBlueGreenServingFixture();
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh migration-free-serving",

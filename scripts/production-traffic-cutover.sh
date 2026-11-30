@@ -721,10 +721,11 @@ bodycast_wait_blue_green_container() {
   for ((attempt = 1; attempt <= 30; attempt += 1)); do
     bodycast_assert_blue_green_container "$container" "$release_sha" "$image_id" "$role" "$default_role" && return 0
     current_state="$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null)" || return 1
-    [[ "$current_state" == "running|starting" && "$attempt" -lt 30 ]] || break
+    [[ "$current_state" == "running|starting" || "$current_state" == "running|unhealthy" ]] \
+      && [[ "$attempt" -lt 30 ]] || break
     sleep 5
   done
-  echo "The exact blue-green container did not become ready within the bounded wait." >&2
+  echo "The exact blue-green container did not become ready within the bounded wait (last state: ${current_state:-unknown})." >&2
   return 1
 }
 

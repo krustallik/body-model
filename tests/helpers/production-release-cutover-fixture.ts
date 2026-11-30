@@ -128,6 +128,49 @@ const fakeDocker = shellScript`#!/usr/bin/env bash
 set -Eeuo pipefail
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 event() { printf '%s\n' "$*" >> "$EVENT_LOG"; }
+worker_container_state() {
+  local worker_sha candidate_sha
+  worker_sha="$(cat "$WORKER_SHA_FILE" 2>/dev/null || true)"
+  candidate_sha="\${CANDIDATE_SHA:-}"
+  if [[ -n "\${FIXTURE_WORKER_STATE_OVERRIDE:-}" && -n "$candidate_sha" && "$worker_sha" == "$candidate_sha" ]]; then
+    printf '%s\n' "$FIXTURE_WORKER_STATE_OVERRIDE"
+  elif [[ "$(cat "$WORKER_STATUS_FILE" 2>/dev/null || true)" == "exited" ]]; then
+    printf '%s\n' exited
+  else
+    printf '%s\n' running
+  fi
+}
+worker_health_status() {
+  local sequence="\${FIXTURE_WORKER_HEALTH_SEQUENCE:-}" count_file="\${WORKER_STATUS_FILE}.health-sequence-count" count index status
+  local worker_sha candidate_sha
+  worker_sha="$(cat "$WORKER_SHA_FILE" 2>/dev/null || true)"
+  candidate_sha="\${CANDIDATE_SHA:-}"
+  if [[ -z "$sequence" || -z "$candidate_sha" || "$worker_sha" != "$candidate_sha" ]]; then
+    cat "$WORKER_STATUS_FILE"
+    return
+  fi
+  local -a statuses
+  count="$(cat "$count_file" 2>/dev/null || printf '0')"
+  [[ "$count" =~ ^[0-9]+$ ]] || count=0
+  IFS=',' read -r -a statuses <<< "$sequence"
+  (( \${#statuses[@]} > 0 )) || { cat "$WORKER_STATUS_FILE"; return; }
+  index="$count"
+  if (( index >= \${#statuses[@]} )); then index=$(( \${#statuses[@]} - 1 )); fi
+  status="\${statuses[$index]}"
+  printf '%s\n' "$((count + 1))" > "$count_file"
+  event "worker-health-sample:$status"
+  printf '%s\n' "$status"
+}
+worker_image_id() {
+  local worker_sha candidate_sha
+  worker_sha="$(cat "$WORKER_SHA_FILE" 2>/dev/null || true)"
+  candidate_sha="\${CANDIDATE_SHA:-}"
+  if [[ -n "\${FIXTURE_WORKER_IMAGE_ID_OVERRIDE:-}" && -n "$candidate_sha" && "$worker_sha" == "$candidate_sha" ]]; then
+    printf '%s\n' "$FIXTURE_WORKER_IMAGE_ID_OVERRIDE"
+  else
+    cat "$WORKER_IMAGE_FILE"
+  fi
+}
 record_worker_owner_count() {
   local count=0 role disabled state
   if [[ "$(cat "$APP_PRESENT_FILE" 2>/dev/null || true)" == "true" ]]; then
@@ -620,14 +663,14 @@ if [[ "$1" == "inspect" ]]; then
     case "$format" in
       *"{{.Id}}|{{.Image}}|"*)
         if [[ "$format" == *"HostConfig.RestartPolicy.Name"* ]]; then
-          printf '%s|%s|%s|running|%s|%s\n' "$(cat "$WORKER_CONTAINER_ID_FILE")" "$(cat "$WORKER_IMAGE_FILE")" "$(cat "$WORKER_SHA_FILE")" "$(cat "$WORKER_STATUS_FILE")" "$(cat "$WORKER_RESTART_FILE")"
+          printf '%s|%s|%s|%s|%s|%s\n' "$(cat "$WORKER_CONTAINER_ID_FILE")" "$(worker_image_id)" "$(cat "$WORKER_SHA_FILE")" "$(worker_container_state)" "$(worker_health_status)" "$(cat "$WORKER_RESTART_FILE")"
         else
-          printf '%s|%s|%s|running|%s\n' "$(cat "$WORKER_CONTAINER_ID_FILE")" "$(cat "$WORKER_IMAGE_FILE")" "$(cat "$WORKER_SHA_FILE")" "$(cat "$WORKER_STATUS_FILE")"
+          printf '%s|%s|%s|%s|%s\n' "$(cat "$WORKER_CONTAINER_ID_FILE")" "$(worker_image_id)" "$(cat "$WORKER_SHA_FILE")" "$(worker_container_state)" "$(worker_health_status)"
         fi
         ;;
-      *"{{.State.Status}}|{{if .State.Health}}"*) printf 'running|%s\n' "$(cat "$WORKER_STATUS_FILE")" ;;
+      *"{{.State.Status}}|{{if .State.Health}}"*) printf '%s|%s\n' "$(worker_container_state)" "$(worker_health_status)" ;;
       *"HostConfig.RestartPolicy.Name"*) cat "$WORKER_RESTART_FILE" ;;
-      *"{{.State.Status}}"*) [[ "$(cat "$WORKER_STATUS_FILE")" == "exited" ]] && printf 'exited\n' || printf 'running\n' ;;
+      *"{{.State.Status}}"*) worker_container_state ;;
       *) exit 91 ;;
     esac
     exit 0

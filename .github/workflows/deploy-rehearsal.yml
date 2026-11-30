@@ -419,7 +419,8 @@ jobs:
             '$DEPLOY_SHA_B64' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$BASE_SHA_B64' \
             '$DEPLOY_PATH_B64' '$REMOTE_CANDIDATE_IMAGE_TAR_B64' '$REMOTE_BASE_IMAGE_TAR_B64'"
 
-          OIDC_TOKEN="$(node --input-type=module <<'NODE'
+          request_oidc_token() {
+            node --input-type=module <<'NODE'
           const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
           const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
           if (!requestUrl || !requestToken) throw new Error("GitHub Actions OIDC request context is unavailable.");
@@ -436,12 +437,45 @@ jobs:
           }
           process.stdout.write(payload.value);
           NODE
-          )"
-          printf '%s\n' "$OIDC_TOKEN" | timeout 35m ssh -p "$REHEARSAL_SSH_PORT" \
+          }
+          coproc REHEARSAL_SSH {
+            timeout 35m ssh -p "$REHEARSAL_SSH_PORT" \
             -i "$BODYCAST_REHEARSAL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" \
             -o ConnectTimeout=10 "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" "$REMOTE_COMMAND"
-          unset OIDC_TOKEN
+          }
+          ssh_pid="$REHEARSAL_SSH_PID"
+          ssh_input_fd="${REHEARSAL_SSH[1]}"
+          ssh_output_fd="${REHEARSAL_SSH[0]}"
+          token_phase=0
+          token_phases=(readiness-rollback forward reverse)
+          while IFS= read -r -u "$ssh_output_fd" line; do
+            if [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then
+              [[ "$token_phase" -lt 3 ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
+              phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"
+              [[ "$phase" == "${token_phases[$token_phase]}" ]] || {
+                echo "Unexpected rehearsal OIDC phase request." >&2
+                kill "$ssh_pid" >/dev/null 2>&1 || true
+                exit 1
+              }
+              if ! OIDC_TOKEN="$(request_oidc_token)"; then
+                echo "Could not mint a just-in-time rehearsal OIDC token." >&2
+                kill "$ssh_pid" >/dev/null 2>&1 || true
+                exit 1
+              fi
+              printf '%s\n' "$OIDC_TOKEN" >&"$ssh_input_fd"
+              unset OIDC_TOKEN
+              ((token_phase += 1))
+            else
+              printf '%s\n' "$line"
+            fi
+          done
+          exec {ssh_input_fd}>&-
+          if ! wait "$ssh_pid"; then
+            echo "Isolated deployment rehearsal SSH command failed." >&2
+            exit 1
+          fi
+          [[ "$token_phase" -eq 3 ]] || { echo "The rehearsal did not complete all three OIDC phases." >&2; exit 1; }
 
   skip-full-rehearsal:
     name: Skip full rehearsal because Prisma changed

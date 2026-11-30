@@ -226,6 +226,22 @@ bootstrap and all database operations are confined to this new synthetic
 database in the rootless daemon; no production database credentials or data are
 used.
 
+The full rehearsal consumes three distinct OIDC attestations within the same
+owner-dispatched run: it first stops only the exact candidate container during
+readiness and proves the parent route/app remain healthy, then completes a
+BLUE-to-GREEN deployment and a healthy GREEN-to-BLUE slot rotation. A synthetic
+PostgreSQL write ledger uses the existing empty-install `HealthCheck` table,
+so rehearsal adds no schema objects. It records committed writes throughout the
+successful slot rotations; the wrapper checks the persisted row count/fingerprint
+and requires writes during both rotations. One-second HTTPS probes run
+continuously through the transitions; acceptance requires all sampled responses
+to succeed, strictly increasing timestamps, and no probe interval over three seconds. The workflow
+logs retain the probe rows, write timestamps, per-phase counts, hashes, and
+observed maximum probe gap for independent evidence review. On success, the
+wrapper removes the disposable database, containers, network, secrets, and
+per-run files. Attestation replay hashes remain in the private clone metadata;
+loaded images may remain in the isolated rootless daemon.
+
 Keep the workflow run ID and attempt, candidate/base SHAs, linked CI runs, and
 full job logs as rehearsal evidence. A successful host run emits
 `REHEARSAL_RESULT=PASS` and `REHEARSAL_CLEANUP=complete`; the workflow removes

@@ -62,17 +62,29 @@ printf 'REHEARSAL_HOST_RESOURCES=memory_mib:%s disk_mib:%s cpu:%s\n' \
 [[ -z "$(docker ps --all --quiet)" && -z "$(docker network ls --filter name=^gymbeam-internal$ --quiet)" \
   && -z "$(docker volume ls --quiet)" ]] || fail "the rehearsal Docker daemon is not empty"
 
-token=""
-IFS= read -r -t 15 token || fail "the protected rehearsal OIDC token was not received"
-[[ "$token" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || fail "the rehearsal OIDC token is malformed"
-
 REHEARSAL_ROOT="$HOME_REAL/.cache/bodycast-rehearsal/${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA:0:12}"
 [[ ! -e "$REHEARSAL_ROOT" && ! -L "$REHEARSAL_ROOT" ]] || fail "this workflow attempt already has rehearsal state"
+token_files=()
+rehearsal_token_file=""
+request_phase_token() {
+  local phase="$1" index="$2" token=""
+  printf 'REHEARSAL_REQUEST_OIDC_TOKEN=%s\n' "$phase"
+  IFS= read -r -t 60 token || fail "the protected rehearsal OIDC token for $phase was not received"
+  [[ "$token" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] \
+    || fail "the rehearsal OIDC token for $phase is malformed"
+  rehearsal_token_file="$BODYCAST_REHEARSAL_RUNTIME_DIRECTORY/bodycast-migration-free-oidc.${RUN_ID}.${RUN_ATTEMPT}.${index}"
+  [[ ! -e "$rehearsal_token_file" && ! -L "$rehearsal_token_file" ]] || fail "a rehearsal OIDC token file already exists"
+  umask 077
+  printf '%s' "$token" > "$rehearsal_token_file"
+  chmod 600 "$rehearsal_token_file"
+  token_files+=("$rehearsal_token_file")
+  unset token
+}
 install -d -m 700 "$REHEARSAL_ROOT" "$REHEARSAL_ROOT/run" "$REHEARSAL_ROOT/state" \
   "$REHEARSAL_ROOT/routes/live" "$REHEARSAL_ROOT/caddy-admin" "$REHEARSAL_ROOT/caddy-data" "$REHEARSAL_ROOT/caddy-config"
 cleanup_preflight() {
   local status=$?
-  rm -f -- .env "${token_file:-}"
+  rm -f -- .env "${token_files[@]}"
   if [[ "$status" -ne 0 ]]; then
     echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
   else
@@ -90,13 +102,6 @@ export APP_HOST=localhost CADDY_ROUTES_PATH
 [[ "$CANDIDATE_TAR" == "$HOME_REAL/.cache/bodycast-rehearsal/candidate-${DEPLOY_SHA}-${RUN_ID}-${RUN_ATTEMPT}.tar" \
   && "$BASE_TAR" == "$HOME_REAL/.cache/bodycast-rehearsal/base-${BASE_SHA}-${RUN_ID}-${RUN_ATTEMPT}.tar" \
   && ! -L "$CANDIDATE_TAR" && ! -L "$BASE_TAR" ]] || fail "CI image archives are outside the fixed rehearsal cache paths"
-token_file="$BODYCAST_REHEARSAL_RUNTIME_DIRECTORY/bodycast-migration-free-oidc.${RUN_ID}.${RUN_ATTEMPT}"
-[[ ! -e "$token_file" && ! -L "$token_file" ]] || fail "a rehearsal OIDC token file already exists"
-umask 077
-printf '%s' "$token" > "$token_file"
-chmod 600 "$token_file"
-unset token
-
 https_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')" \
   || fail "could not reserve an isolated loopback port"
 (( https_port >= 1024 )) || fail "loopback port is not an unprivileged port"
@@ -143,19 +148,30 @@ EOF
 chmod 600 "$REHEARSAL_ROOT/Caddyfile"
 
 cleanup_rehearsal() {
-  local status=$?
+  local status=$? cleanup_status=0
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${stopper_pid:-}"; do
+    [[ -n "$pid" ]] && kill "$pid" >/dev/null 2>&1 || true
+  done
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${stopper_pid:-}"; do
+    [[ -n "$pid" ]] && wait "$pid" >/dev/null 2>&1 || true
+  done
   if [[ "$status" -eq 0 ]]; then
-    docker compose -f docker-compose.prod.yml down --volumes --remove-orphans >/dev/null
-    docker rm --force gymbeam-caddy >/dev/null
-    docker network rm gymbeam-internal >/dev/null
-    rm -f -- .env "$token_file" "$route_header"
-    rm -rf -- "$REHEARSAL_ROOT"
-    echo "REHEARSAL_CLEANUP=complete"
-  else
-    rm -f -- .env "$token_file"
-    echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
+    docker compose -f docker-compose.prod.yml down --volumes --remove-orphans >/dev/null || cleanup_status=1
+    docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1
+    docker network rm gymbeam-internal >/dev/null || cleanup_status=1
   fi
-  exit "$status"
+  rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1
+  if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
+    rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
+  fi
+  if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
+    echo "REHEARSAL_CLEANUP=complete"
+    exit 0
+  fi
+  echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
+  [[ "$cleanup_status" -eq 0 ]] || echo "REHEARSAL_CLEANUP=INCOMPLETE" >&2
+  [[ "$status" -ne 0 ]] && exit "$status"
+  exit 1
 }
 trap cleanup_rehearsal EXIT
 
@@ -200,6 +216,11 @@ docker compose -f docker-compose.prod.yml --profile tools run --rm --no-deps \
   --env "BODYCAST_EMPTY_INSTALL_PSQL_VERSION=$psql_version" \
   --entrypoint node migrate /app/scripts/production-empty-install-bootstrap.mjs --production-empty-install
 
+health_check_rows="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+    "SELECT count(*) FROM \"HealthCheck\""')"
+[[ "$health_check_rows" == 0 ]] || fail "fresh-install HealthCheck table unexpectedly contains rows"
+
 BODYCAST_DEPLOY_SHA="$BASE_SHA" docker compose -f docker-compose.prod.yml up -d --no-deps app
 base_ready=false
 for attempt in $(seq 1 60); do
@@ -220,16 +241,182 @@ bodycast_publish_staged_route "$BODYCAST_ROUTE_STAGE_PATH"
 docker exec gymbeam-caddy caddy reload --address unix//run/caddy-admin/admin.sock --config /etc/caddy/Caddyfile >/dev/null
 curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login" >/dev/null
 
-echo "REHEARSAL_PHASE=blue-to-green candidate=$DEPLOY_SHA base=$BASE_SHA"
-BODYCAST_CI_IMAGE_TAR="$CANDIDATE_TAR" BODYCAST_CI_IMAGE_PRELOADED=1 \
-  BODYCAST_MIGRATION_FREE_CANDIDATE=1 BODYCAST_NON_SERVING_DEPLOY=1 \
-  BODYCAST_RELEASE_WORKFLOW_RUN_ID="$RUN_ID" BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="$RUN_ATTEMPT" \
-  BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE="$token_file" \
-  DEPLOY_SHA="$DEPLOY_SHA" bash scripts/deploy.sh
+probe_log="$REHEARSAL_ROOT/continuous-probes.jsonl"
+writer_log="$REHEARSAL_ROOT/concurrent-writes.jsonl"
+phase_log="$REHEARSAL_ROOT/deployment-windows.tsv"
+writer_failed="$REHEARSAL_ROOT/run/writer-failed"
+writer_stop="$REHEARSAL_ROOT/run/stop-writer"
+probe_stop="$REHEARSAL_ROOT/run/stop-probes"
+probe_loop() {
+  while [[ ! -e "$probe_stop" ]]; do
+    local observed_at response status duration
+    observed_at="$(date -u +%s.%3N)"
+    response="$(curl --silent --show-error --max-time 3 --output /dev/null \
+      --write-out '%{http_code} %{time_total}' "https://localhost:$https_port/login" 2>/dev/null || true)"
+    read -r status duration <<< "$response"
+    printf '{"observed_at_epoch_seconds":%s,"status":"%s","duration_seconds":%s}\n' \
+      "$observed_at" "${status:-000}" "${duration:-0}" >> "$probe_log"
+    sleep 1
+  done
+}
+write_loop() {
+  while [[ ! -e "$writer_stop" ]]; do
+    if ! docker compose -f docker-compose.prod.yml exec -T db sh -lc \
+      'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+        -c "INSERT INTO \"HealthCheck\" DEFAULT VALUES"' >/dev/null 2>&1; then
+      touch "$writer_failed"
+      return 1
+    fi
+    printf '{"committed_at_epoch_ms":%s}\n' "$(date +%s%3N)" >> "$writer_log"
+    sleep 0.2
+  done
+}
+probe_loop & probe_pid=$!
+write_loop & writer_pid=$!
+sleep 1
+[[ ! -e "$writer_failed" ]] || fail "the synthetic concurrent writer failed to start"
 
+run_attempt() {
+  local phase="$1" token_index="$2" log_path="$REHEARSAL_ROOT/$1.log"
+  local status=0 cleanup_status=0
+  local receipt_file="$BODYCAST_REHEARSAL_RUNTIME_DIRECTORY/bodycast-migration-free-receipt.${RUN_ID}.${RUN_ATTEMPT}"
+  request_phase_token "$phase" "$token_index"
+  if BODYCAST_CI_IMAGE_TAR="$CANDIDATE_TAR" BODYCAST_CI_IMAGE_PRELOADED=1 \
+    BODYCAST_MIGRATION_FREE_CANDIDATE=1 BODYCAST_NON_SERVING_DEPLOY=1 \
+    BODYCAST_RELEASE_WORKFLOW_RUN_ID="$RUN_ID" BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="$RUN_ATTEMPT" \
+    BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE="$rehearsal_token_file" \
+    DEPLOY_SHA="$DEPLOY_SHA" bash scripts/deploy.sh > "$log_path" 2>&1; then
+    status=0
+  else
+    status=$?
+  fi
+  rm -f -- "$receipt_file" || cleanup_status=1
+  [[ ! -e "$receipt_file" && ! -L "$receipt_file" ]] || cleanup_status=1
+  rm -f -- "$rehearsal_token_file" || cleanup_status=1
+  [[ ! -e "$rehearsal_token_file" && ! -L "$rehearsal_token_file" ]] || cleanup_status=1
+  rehearsal_token_file=""
+  [[ "$cleanup_status" -eq 0 ]] || return 1
+  return "$status"
+}
+assert_serving_slot() {
+  local expected_slot="$1" expected_container="$2" observed_sha
+  source scripts/production-route-primitives.sh
+  [[ "$(bodycast_current_serving_upstream)" == "$expected_slot" ]] || fail "$2 did not receive rehearsal traffic"
+  observed_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$expected_container")"
+  [[ "$observed_sha" == "$DEPLOY_SHA" ]] || fail "$2 does not run the exact candidate SHA"
+  curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login" >/dev/null \
+    || fail "$2 failed the loaded-route HTTP probe"
+}
+
+# Fault-inject only the disposable candidate container. The old app and route
+# remain live while the real deploy script exercises its readiness rollback.
+stop_candidate_once() {
+  for attempt in $(seq 1 300); do
+    local name state sha
+    name="$(docker ps --all --filter 'name=^/bodycast-app-candidate$' --format '{{.Names}}')"
+    if [[ "$name" == bodycast-app-candidate ]]; then
+      state="$(docker inspect --format '{{.State.Status}}' bodycast-app-candidate)"
+      sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-candidate)"
+      if [[ "$state" == running && "$sha" == "$DEPLOY_SHA" ]]; then
+        docker stop --time 0 bodycast-app-candidate >/dev/null
+        echo "stopped exact disposable candidate at readiness"
+        return 0
+      fi
+    fi
+    sleep 0.1
+  done
+  echo "candidate readiness fault injection timed out" >&2
+  return 1
+}
+start_ms="$(date +%s%3N)"
+stop_candidate_once > "$REHEARSAL_ROOT/readiness-injection.log" 2>&1 & stopper_pid=$!
+set +e
+run_attempt readiness-rollback 0
+readiness_status=$?
+set -e
+end_ms="$(date +%s%3N)"
+wait "$stopper_pid" || fail "candidate readiness failure was not injected"
+stopper_pid=""
+[[ "$readiness_status" -ne 0 ]] || fail "fault-injected candidate unexpectedly passed readiness"
 source scripts/production-route-primitives.sh
-[[ "$(bodycast_current_serving_upstream)" == bodycast-app-candidate ]] || fail "candidate slot did not receive traffic"
-[[ "$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-candidate)" == "$DEPLOY_SHA" ]] \
-  || fail "serving candidate SHA differs from the exact main SHA"
-curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login" >/dev/null
-echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port"
+[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] || fail "readiness failure changed the prior serving route"
+[[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-prod)" == healthy ]] \
+  || fail "prior app lost readiness during candidate failure"
+[[ -z "$(docker ps --all --filter 'name=^/bodycast-app-candidate$' --format '{{.Names}}')" ]] \
+  || fail "failed candidate was not removed after readiness rollback"
+echo "REHEARSAL_PHASE=readiness-rollback injected_candidate_failure=true prior_slot=bodycast-app-prod start_ms=$start_ms end_ms=$end_ms"
+
+docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
+start_ms="$(date +%s%3N)"
+run_attempt forward 1 || fail "forward blue-to-green deployment failed; see forward.log"
+end_ms="$(date +%s%3N)"
+assert_serving_slot bodycast-app-candidate bodycast-app-candidate
+echo "REHEARSAL_PHASE=blue-to-green slot=bodycast-app-candidate sha=$DEPLOY_SHA start_ms=$start_ms end_ms=$end_ms"
+printf 'blue-to-green\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
+
+docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
+start_ms="$(date +%s%3N)"
+run_attempt reverse 2 || fail "reverse green-to-blue deployment failed; see reverse.log"
+end_ms="$(date +%s%3N)"
+assert_serving_slot bodycast-app-prod bodycast-app-prod
+echo "REHEARSAL_PHASE=green-to-blue slot=bodycast-app-prod sha=$DEPLOY_SHA start_ms=$start_ms end_ms=$end_ms"
+printf 'green-to-blue\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
+
+touch "$probe_stop" "$writer_stop"
+wait "$probe_pid" || fail "continuous HTTP probe stopped unexpectedly"
+probe_pid=""
+wait "$writer_pid" || fail "concurrent-write capture stopped unexpectedly"
+writer_pid=""
+[[ ! -e "$writer_failed" ]] || fail "synthetic concurrent writer failed"
+write_summary="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+    "SELECT count(*) FROM \"HealthCheck\""')"
+write_digest="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT id, \"createdAt\"::text FROM \"HealthCheck\" ORDER BY id"' \
+  | sha256sum | awk '{print $1}')"
+[[ "$write_summary" =~ ^[0-9]+$ && "$write_summary" -gt 0 \
+  && "$write_digest" =~ ^[a-f0-9]{64}$ ]] || fail "concurrent-write ledger is empty or could not be fingerprinted"
+
+probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
+write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
+python3 - "$probe_log" "$writer_log" "$phase_log" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" <<'PY'
+import json
+import sys
+
+probe_path, write_path, phase_path, database_count, write_digest, probe_digest, write_log_digest = sys.argv[1:]
+rows = []
+with open(probe_path, encoding="utf-8") as evidence:
+    rows = [json.loads(line) for line in evidence if line.strip()]
+if len(rows) < 10:
+    raise SystemExit("Continuous probe evidence is incomplete.")
+if any(row.get("status") != "200" for row in rows):
+    raise SystemExit("A continuous HTTPS probe failed during rehearsal.")
+probe_timestamps = [row["observed_at_epoch_seconds"] for row in rows]
+if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):
+    raise SystemExit("Continuous probe timestamps are not strictly increasing.")
+max_gap_ms = max((int((right - left) * 1000) for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
+if max_gap_ms > 3000:
+    raise SystemExit("Continuous HTTPS probe cadence exceeded the 3-second tolerance.")
+with open(write_path, encoding="utf-8") as evidence:
+    writes = [json.loads(line)["committed_at_epoch_ms"] for line in evidence if line.strip()]
+if len(writes) != int(database_count) or not writes or len(write_digest) != 64:
+    raise SystemExit("Committed synthetic writes do not match the persisted database ledger.")
+with open(phase_path, encoding="utf-8") as evidence:
+    windows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
+expected_phases = ["blue-to-green", "green-to-blue"]
+if [window[0] for window in windows] != expected_phases:
+    raise SystemExit("Deployment phase evidence is incomplete or out of order.")
+for phase, start_ms, end_ms in windows:
+    count = sum(int(start_ms) <= written_at <= int(end_ms) for written_at in writes)
+    if not count:
+        raise SystemExit(f"No durable concurrent write was observed during {phase}.")
+    print(f"REHEARSAL_WRITE_WINDOW phase:{phase} count:{count}")
+for row in rows:
+    print("REHEARSAL_PROBE_JSON=" + json.dumps(row, separators=(",", ":")))
+for written_at in writes:
+    print(f"REHEARSAL_WRITE_COMMIT_EPOCH_MS={written_at}")
+print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
+print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
+print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
+PY
+echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue readiness_rollback=passed concurrent_write_preservation=passed"

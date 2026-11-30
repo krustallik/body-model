@@ -1,0 +1,154 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const wrapper = readFileSync(resolve("scripts/deploy-rehearsal.sh"), "utf8").replace(/\r\n/g, "\n");
+const workflow = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
+
+function indexOf(source, fragment) {
+  const index = source.indexOf(fragment);
+  expect(index, `missing rehearsal cycle contract: ${fragment}`).toBeGreaterThanOrEqual(0);
+  return index;
+}
+
+describe("isolated deployment rehearsal cycle contract", () => {
+  it("requests a fresh protected rehearsal OIDC token immediately before each deploy phase", () => {
+    expect(workflow).toContain('url.searchParams.set("audience", "bodycast-isolated-rehearsal")');
+    expect(workflow).toContain("coproc REHEARSAL_SSH {");
+    expect(workflow).toContain('token_phases=(readiness-rollback forward reverse)');
+    expect(workflow).toContain('if [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then');
+    expect(workflow).toContain('phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"');
+    expect(workflow).toContain('[[ "$phase" == "${token_phases[$token_phase]}" ]]');
+    expect(workflow).toContain('OIDC_TOKEN="$(request_oidc_token)"');
+    expect(workflow).toContain('printf \'%s\\n\' "$OIDC_TOKEN" >&"$ssh_input_fd"');
+    expect(workflow).toContain("unset OIDC_TOKEN");
+    expect(workflow).toContain('[[ "$token_phase" -eq 3 ]]');
+    expect(workflow).not.toContain("OIDC_TOKENS=()");
+
+    const requestFunctionStart = indexOf(wrapper, "request_phase_token() {");
+    const requestFunctionEnd = wrapper.indexOf("\n}", requestFunctionStart);
+    expect(requestFunctionEnd).toBeGreaterThan(requestFunctionStart);
+    const requestFunction = wrapper.slice(requestFunctionStart, requestFunctionEnd);
+    expect(requestFunction).toContain("REHEARSAL_REQUEST_OIDC_TOKEN=%s\\n");
+    expect(requestFunction).toContain('IFS= read -r -t 60 token');
+    expect(requestFunction).toContain('[[ "$token" =~ ^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$ ]]');
+    expect(requestFunction).toContain('printf \'%s\' "$token" > "$rehearsal_token_file"');
+    expect(requestFunction).toContain('chmod 600 "$rehearsal_token_file"');
+    expect(requestFunction).toContain('token_files+=("$rehearsal_token_file")');
+    expect(requestFunction).toContain("unset token");
+
+    const runAttemptStart = indexOf(wrapper, "run_attempt() {");
+    const runAttemptEnd = wrapper.indexOf("\n}", runAttemptStart);
+    const runAttempt = wrapper.slice(runAttemptStart, runAttemptEnd);
+    expect(runAttempt.indexOf('request_phase_token "$phase" "$token_index"')).toBeLessThan(
+      runAttempt.indexOf('bash scripts/deploy.sh'),
+    );
+    expect(runAttempt).toContain('BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE="$rehearsal_token_file"');
+    const receiptRemoval = runAttempt.indexOf('rm -f -- "$receipt_file" || cleanup_status=1');
+    const tokenRemoval = runAttempt.indexOf('rm -f -- "$rehearsal_token_file" || cleanup_status=1');
+    expect(receiptRemoval).toBeGreaterThanOrEqual(0);
+    expect(tokenRemoval).toBeGreaterThan(receiptRemoval);
+    expect(runAttempt.slice(receiptRemoval, tokenRemoval)).not.toMatch(/\breturn\b/);
+    expect(runAttempt).toContain('[[ ! -e "$receipt_file" && ! -L "$receipt_file" ]] || cleanup_status=1');
+    expect(runAttempt).toContain('[[ ! -e "$rehearsal_token_file" && ! -L "$rehearsal_token_file" ]] || cleanup_status=1');
+    expect(runAttempt).toContain('[[ "$cleanup_status" -eq 0 ]] || return 1');
+    expect(wrapper).toContain("run_attempt readiness-rollback 0");
+    expect(wrapper).toContain("run_attempt forward 1");
+    expect(wrapper).toContain("run_attempt reverse 2");
+  });
+
+  it("cleans secrets after failure and attempts every success-path teardown step", () => {
+    const cleanupStart = indexOf(wrapper, "cleanup_rehearsal() {");
+    const cleanupEnd = wrapper.indexOf("\n}", cleanupStart);
+    expect(cleanupEnd).toBeGreaterThan(cleanupStart);
+    const cleanup = wrapper.slice(cleanupStart, cleanupEnd);
+    expect(wrapper).toContain("trap cleanup_rehearsal EXIT");
+    expect(cleanup).toContain('for pid in "${probe_pid:-}" "${writer_pid:-}" "${stopper_pid:-}"; do');
+    expect(cleanup).toContain('kill "$pid"');
+    expect(cleanup).toContain('wait "$pid"');
+    const successCleanupStart = cleanup.indexOf('if [[ "$status" -eq 0 ]]; then');
+    const composeCleanup = cleanup.indexOf('docker compose -f docker-compose.prod.yml down --volumes --remove-orphans >/dev/null || cleanup_status=1');
+    const containerCleanup = cleanup.indexOf('docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1');
+    const networkCleanup = cleanup.indexOf('docker network rm gymbeam-internal >/dev/null || cleanup_status=1');
+    const successCleanupEnd = cleanup.indexOf("\n  fi\n", successCleanupStart);
+    expect(successCleanupStart).toBeGreaterThanOrEqual(0);
+    expect(composeCleanup).toBeGreaterThan(successCleanupStart);
+    expect(containerCleanup).toBeGreaterThan(composeCleanup);
+    expect(networkCleanup).toBeGreaterThan(containerCleanup);
+    expect(successCleanupEnd).toBeGreaterThan(networkCleanup);
+    const fileCleanup = cleanup.indexOf('rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1');
+    expect(fileCleanup).toBeGreaterThan(successCleanupEnd);
+    const evidenceRemovalGuard = cleanup.indexOf('if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then\n    rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1');
+    expect(evidenceRemovalGuard).toBeGreaterThan(fileCleanup);
+    expect(cleanup).toContain('echo "REHEARSAL_CLEANUP=complete"');
+    expect(cleanup).toContain('echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2');
+    expect(cleanup).toContain('echo "REHEARSAL_CLEANUP=INCOMPLETE" >&2');
+    expect(cleanup).toContain('[[ "$status" -ne 0 ]] && exit "$status"');
+  });
+
+  it("requires readiness rollback before forward cutover and a healthy reverse slot rotation", () => {
+    const rollbackAttempt = indexOf(wrapper, "run_attempt readiness-rollback 0");
+    const rollbackConfirmed = indexOf(wrapper, '[[ "$readiness_status" -ne 0 ]] || fail');
+    const rollbackRouteCheck = indexOf(wrapper, '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]');
+    const rollbackMarker = indexOf(wrapper, "REHEARSAL_PHASE=readiness-rollback");
+    const forwardAttempt = indexOf(wrapper, "run_attempt forward 1");
+    const forwardConfirmed = indexOf(wrapper, "assert_serving_slot bodycast-app-candidate bodycast-app-candidate");
+    const reverseAttempt = indexOf(wrapper, "run_attempt reverse 2");
+    const reverseConfirmed = indexOf(wrapper, "assert_serving_slot bodycast-app-prod bodycast-app-prod");
+    const reverseMarker = indexOf(wrapper, "REHEARSAL_PHASE=green-to-blue");
+    const passed = indexOf(wrapper, "REHEARSAL_RESULT=PASS");
+
+    expect(rollbackAttempt).toBeLessThan(rollbackConfirmed);
+    expect(rollbackConfirmed).toBeLessThan(rollbackRouteCheck);
+    expect(rollbackRouteCheck).toBeLessThan(rollbackMarker);
+    expect(rollbackMarker).toBeLessThan(forwardAttempt);
+    expect(forwardAttempt).toBeLessThan(forwardConfirmed);
+    expect(forwardConfirmed).toBeLessThan(reverseAttempt);
+    expect(reverseAttempt).toBeLessThan(reverseConfirmed);
+    expect(reverseConfirmed).toBeLessThan(reverseMarker);
+    expect(reverseMarker).toBeLessThan(passed);
+
+    expect(wrapper).toContain("docker stop --time 0 bodycast-app-candidate");
+    expect(wrapper).toContain('[[ "$state" == running && "$sha" == "$DEPLOY_SHA" ]]');
+    expect(wrapper).toContain('[[ "$(docker inspect --format \'{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}\' bodycast-app-prod)" == healthy ]]');
+    expect(wrapper).toContain('observed_sha="$(docker inspect --format \'{{index .Config.Labels "org.bodycast.release-sha"}}\' "$expected_container")"');
+    expect(wrapper).toContain('curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login"');
+  });
+
+  it("requires durable concurrent writes and validates timestamped one-second HTTP probes", () => {
+    expect(wrapper).toContain('INSERT INTO \\"HealthCheck\\" DEFAULT VALUES');
+    expect(wrapper).toContain('printf \'{"committed_at_epoch_ms":%s}\\n\'');
+    expect(wrapper).toContain("write_loop & writer_pid=$!");
+    expect(wrapper).toContain('wait "$writer_pid" || fail');
+    expect(wrapper).toContain('[[ ! -e "$writer_failed" ]] || fail');
+    expect(wrapper).toContain('len(writes) != int(database_count)');
+    expect(wrapper).toContain('probe_digest="$(sha256sum "$probe_log" | awk \'{print $1}\')"');
+    expect(wrapper).toContain('write_log_digest="$(sha256sum "$writer_log" | awk \'{print $1}\')"');
+    expect(wrapper).toContain('if not count:');
+    expect(wrapper).toContain('raise SystemExit(f"No durable concurrent write was observed during {phase}.")');
+    expect(wrapper).toContain('REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2');
+    expect(wrapper).toContain('REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}');
+
+    expect(wrapper).toContain('observed_at="$(date -u +%s.%3N)"');
+    expect(wrapper).toContain('"observed_at_epoch_seconds":%s');
+    expect(wrapper).toContain("sleep 1");
+    expect(wrapper).toContain('probe_loop & probe_pid=$!');
+    expect(wrapper).toContain('if len(rows) < 10:');
+    expect(wrapper).toContain('if any(row.get("status") != "200" for row in rows):');
+
+    const validatorStart = indexOf(wrapper, 'python3 - "$probe_log"');
+    const validatorEnd = wrapper.indexOf("\nPY\n", validatorStart);
+    expect(validatorEnd, "missing inline rehearsal evidence validator").toBeGreaterThan(validatorStart);
+    const validator = wrapper.slice(validatorStart, validatorEnd);
+    expect(validator).toContain('row["observed_at_epoch_seconds"]');
+    expect(validator).toContain("probe_timestamps");
+    expect(validator).toContain("right <= left");
+    expect(validator).toContain("zip(probe_timestamps, probe_timestamps[1:])");
+    expect(validator).toContain("max_gap_ms");
+    expect(validator).toContain("if max_gap_ms > 3000:");
+    expect(validator).toContain('expected_phases = ["blue-to-green", "green-to-blue"]');
+    expect(validator).toContain("if [window[0] for window in windows] != expected_phases:");
+    expect(validator).toContain("raise SystemExit");
+    expect(indexOf(wrapper, "REHEARSAL_RESULT=PASS")).toBeGreaterThan(validatorEnd);
+  });
+});

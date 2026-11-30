@@ -512,7 +512,7 @@ jobs:
 
           archive, destination, candidate_sha, base_sha = sys.argv[1:]
           expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
-                      "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "summary.json"}
+                      "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv", "summary.json"}
           root = Path(destination)
           with tarfile.open(archive, "r:gz") as bundle:
               members = bundle.getmembers()
@@ -537,6 +537,14 @@ jobs:
           writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
           windows = [line.split("\t", 1)[0] for line in (root / "deployment-windows.tsv").read_text().splitlines() if line]
           telemetry = [json.loads(line) for line in (root / "runtime-telemetry.jsonl").read_text().splitlines() if line]
+          auth_rows = [line.split("\t") for line in (root / "auth-session-results.tsv").read_text().splitlines() if line]
+          expected_auth_rows = [["callback", "200", "session-created"], ["baseline", "200", "user-match"],
+                                ["password-setup", "200", "completed"], ["login", "200", "user-match"],
+                                ["blue-to-green", "200", "user-match"], ["green-to-blue", "200", "user-match"],
+                                ["sign-out", "200", "accepted"],
+                                ["after-sign-out", "200", "null-session"]]
+          if auth_rows != expected_auth_rows or summary.get("authSessionPhases") != [row[0] for row in expected_auth_rows]:
+              raise SystemExit("Synthetic authenticated session continuity evidence is incomplete.")
           probe_timestamps = [row["observed_at_epoch_ms"] for row in probes]
           if any(not isinstance(timestamp, int) or isinstance(timestamp, bool) for timestamp in probe_timestamps):
               raise SystemExit("Raw HTTPS probe timestamps must be integer epoch milliseconds.")

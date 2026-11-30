@@ -61,6 +61,7 @@ REHEARSAL_ROOT="$HOME_REAL/.cache/bodycast-rehearsal/${RUN_ID}-${RUN_ATTEMPT}-${
 [[ ! -e "$REHEARSAL_ROOT" && ! -L "$REHEARSAL_ROOT" ]] || fail "this workflow attempt already has rehearsal state"
 EVIDENCE_ARCHIVE="$HOME_REAL/.cache/bodycast-rehearsal/evidence-${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA}.tar.gz"
 [[ ! -e "$EVIDENCE_ARCHIVE" && ! -L "$EVIDENCE_ARCHIVE" ]] || fail "this workflow attempt already has an evidence archive"
+unset auth_cookie_jar auth_response
 cleanup_previous_rehearsal() {
   local name container_output network_output volume_output
   local -a containers=() networks=() stale_networks=() volumes=()
@@ -121,7 +122,7 @@ install -d -m 700 "$REHEARSAL_ROOT" "$REHEARSAL_ROOT/run" "$REHEARSAL_ROOT/state
   "$REHEARSAL_ROOT/routes/live" "$REHEARSAL_ROOT/caddy-admin" "$REHEARSAL_ROOT/caddy-data" "$REHEARSAL_ROOT/caddy-config"
 cleanup_preflight() {
   local status=$?
-  rm -f -- .env "${token_files[@]}"
+  rm -f -- .env "${token_files[@]}" "${auth_cookie_jar:-}" "${auth_response:-}"
   if [[ "$status" -ne 0 ]]; then
     echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
   else
@@ -198,12 +199,12 @@ cleanup_rehearsal() {
     docker network rm gymbeam-internal >/dev/null || cleanup_status=1
     docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1
   fi
-  rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1
+  rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}" || cleanup_status=1
   if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
     if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
       -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
       continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
-      healthcheck-ledger.tsv runtime-telemetry.jsonl summary.json \
+      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv summary.json \
       && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
       rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
     else
@@ -289,6 +290,109 @@ bodycast_stage_serving_route_config bodycast-app-prod
 bodycast_publish_staged_route "$BODYCAST_ROUTE_STAGE_PATH"
 docker exec gymbeam-caddy caddy reload --address unix//run/caddy-admin/admin.sock --config /etc/caddy/Caddyfile >/dev/null
 curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login" >/dev/null
+
+auth_log="$REHEARSAL_ROOT/auth-session-results.tsv"
+auth_cookie_jar="$REHEARSAL_ROOT/auth-cookie-jar.txt"
+auth_response="$REHEARSAL_ROOT/auth-response.json"
+auth_user_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
+auth_email="phase1-rehearsal-${RUN_ID}-${RUN_ATTEMPT}@example.invalid"
+auth_otp="$(python3 -c 'import secrets; print(f"{secrets.randbelow(1_000_000):06d}")')"
+printf -v auth_fixture '{"id":"%s","email":"%s","otp":"%s"}' \
+  "$auth_user_id" "$auth_email" "$auth_otp"
+printf '%s' "$auth_fixture" | docker exec -i bodycast-app-prod node --input-type=module -e '
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { PrismaClient } from "@prisma/client";
+
+const prisma = new PrismaClient();
+try {
+  const { id: userId, email, otp } = JSON.parse(readFileSync(0, "utf8"));
+  if (!userId || !email || !otp) throw new Error("Synthetic Auth fixture inputs are unavailable.");
+  await prisma.user.create({
+    data: {
+      id: userId,
+      name: "Deployment rehearsal",
+      email,
+      emailVerified: false,
+    },
+  });
+  const otpHash = createHash("sha256").update(otp).digest("base64url");
+  await prisma.verification.create({
+    data: {
+      id: randomUUID(),
+      identifier: `email-verification-otp-${email}`,
+      value: `${otpHash}:0`,
+      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+    },
+  });
+} finally {
+  await prisma.$disconnect();
+}
+ '
+unset auth_fixture
+printf -v auth_callback_body '{"email":"%s","otp":"%s"}' "$auth_email" "$auth_otp"
+auth_callback_status="$(printf '%s' "$auth_callback_body" | curl --insecure --silent --show-error --max-time 15 --output "$auth_response" \
+  --write-out '%{http_code}' --cookie-jar "$auth_cookie_jar" \
+  --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+  --data-binary @- "https://localhost:$https_port/api/auth/email-otp/verify-email")"
+unset auth_callback_body auth_otp
+chmod 600 "$auth_cookie_jar"
+[[ "$auth_callback_status" == 200 ]] || fail "synthetic Auth verification callback failed with HTTP $auth_callback_status"
+BODYCAST_EXPECTED_CALLBACK_USER_ID="$auth_user_id" node --input-type=module - "$auth_response" <<'NODE'
+import { readFileSync } from "node:fs";
+const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
+if (result?.status !== true || result?.user?.id !== process.env.BODYCAST_EXPECTED_CALLBACK_USER_ID || !result?.token) {
+  throw new Error("Auth verification callback did not provision and sign in the synthetic user.");
+}
+NODE
+printf 'callback\t200\tsession-created\n' >> "$auth_log"
+assert_auth_session() {
+  local phase="$1" expected="$2" jar="${3:-$auth_cookie_jar}" status
+  status="$(curl --insecure --silent --show-error --max-time 15 --output "$auth_response" \
+    --write-out '%{http_code}' --cookie "$jar" --cookie-jar "$jar" \
+    --header "Origin: https://localhost:$https_port" "https://localhost:$https_port/api/auth/get-session")"
+  [[ "$status" == 200 ]] || fail "Auth session probe for $phase failed with HTTP $status"
+  BODYCAST_EXPECTED_SESSION_USER_ID="$auth_user_id" BODYCAST_EXPECTED_SESSION_STATE="$expected" \
+    node --input-type=module - "$auth_response" <<'NODE'
+import { readFileSync } from "node:fs";
+const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const expected = process.env.BODYCAST_EXPECTED_SESSION_STATE;
+const userId = process.env.BODYCAST_EXPECTED_SESSION_USER_ID;
+if (expected === "present" && result?.user?.id !== userId) {
+  throw new Error("The same synthetic authenticated user session was not retained.");
+}
+if (expected === "absent" && result !== null) throw new Error("The signed-out session remained active.");
+NODE
+  if [[ "$expected" == "present" ]]; then
+    printf '%s\t200\tuser-match\n' "$phase" >> "$auth_log"
+  else
+    printf '%s\t200\tnull-session\n' "$phase" >> "$auth_log"
+  fi
+}
+assert_auth_session baseline present
+auth_password="Phase1-${RUN_ID}-${RUN_ATTEMPT}-$(openssl rand -hex 16)"
+printf -v auth_password_setup_body '{"password":"%s"}' "$auth_password"
+auth_password_setup_status="$(printf '%s' "$auth_password_setup_body" | curl --insecure --silent --show-error --max-time 15 --output "$auth_response" \
+  --write-out '%{http_code}' --cookie "$auth_cookie_jar" --cookie-jar "$auth_cookie_jar" \
+  --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+  --data-binary @- "https://localhost:$https_port/api/registration/password-setup")"
+unset auth_password_setup_body
+[[ "$auth_password_setup_status" == 200 ]] || fail "synthetic Auth password setup failed with HTTP $auth_password_setup_status"
+node --input-type=module - "$auth_response" <<'NODE'
+import { readFileSync } from "node:fs";
+if (JSON.parse(readFileSync(process.argv[2], "utf8"))?.completed !== true) {
+  throw new Error("The synthetic Auth password-setup flow was not completed.");
+}
+NODE
+printf 'password-setup\t200\tcompleted\n' >> "$auth_log"
+printf -v auth_login_body '{"email":"%s","password":"%s"}' "$auth_email" "$auth_password"
+auth_login_status="$(printf '%s' "$auth_login_body" | curl --insecure --silent --show-error --max-time 15 --output "$auth_response" \
+  --write-out '%{http_code}' --cookie "$auth_cookie_jar" --cookie-jar "$auth_cookie_jar" \
+  --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+  --data-binary @- "https://localhost:$https_port/api/account/login")"
+unset auth_login_body auth_password
+[[ "$auth_login_status" == 200 ]] || fail "synthetic Auth login failed with HTTP $auth_login_status"
+assert_auth_session login present
 
 probe_log="$REHEARSAL_ROOT/continuous-probes.jsonl"
 writer_log="$REHEARSAL_ROOT/concurrent-writes.jsonl"
@@ -448,6 +552,7 @@ start_ms="$(date +%s%3N)"
 run_attempt forward 1 || fail "forward blue-to-green deployment failed; see forward.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-candidate bodycast-app-candidate
+assert_auth_session blue-to-green present
 echo "REHEARSAL_PHASE=blue-to-green slot=bodycast-app-candidate sha=$DEPLOY_SHA start_ms=$start_ms end_ms=$end_ms"
 printf 'blue-to-green\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
 
@@ -456,8 +561,17 @@ start_ms="$(date +%s%3N)"
 run_attempt reverse 2 || fail "reverse green-to-blue deployment failed; see reverse.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-prod bodycast-app-prod
+assert_auth_session green-to-blue present
 echo "REHEARSAL_PHASE=green-to-blue slot=bodycast-app-prod sha=$DEPLOY_SHA start_ms=$start_ms end_ms=$end_ms"
 printf 'green-to-blue\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
+
+signout_status="$(curl --insecure --silent --show-error --max-time 15 --output "$auth_response" \
+  --write-out '%{http_code}' --cookie "$auth_cookie_jar" --cookie-jar "$auth_cookie_jar" \
+  --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+  --data '{}' "https://localhost:$https_port/api/auth/sign-out")"
+[[ "$signout_status" == 200 ]] || fail "synthetic Auth sign-out failed with HTTP $signout_status"
+printf 'sign-out\t200\taccepted\n' >> "$auth_log"
+assert_auth_session after-sign-out absent
 
 touch "$probe_stop" "$writer_stop" "$telemetry_stop"
 wait "$probe_pid" || fail "continuous HTTP probe stopped unexpectedly"
@@ -480,13 +594,13 @@ write_digest="$(sha256sum "$REHEARSAL_ROOT/healthcheck-ledger.tsv" | awk '{print
 
 probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
 write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
-python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
 import hashlib
 import os
 import sys
 
-probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
+probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
 rows = []
 with open(probe_path, encoding="utf-8") as evidence:
     rows = [json.loads(line) for line in evidence if line.strip()]
@@ -525,6 +639,18 @@ def valid_telemetry(row):
             and systemd_services and all(len(service) == 3 and service[0] and service[1] and service[2] for service in systemd_services))
 if not telemetry or not all(valid_telemetry(row) for row in telemetry):
     raise SystemExit("Runtime resource and database telemetry is incomplete.")
+with open(auth_path, encoding="utf-8") as evidence:
+    auth_rows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
+expected_auth_rows = [["callback", "200", "session-created"],
+                      ["baseline", "200", "user-match"],
+                      ["password-setup", "200", "completed"],
+                      ["login", "200", "user-match"],
+                      ["blue-to-green", "200", "user-match"],
+                      ["green-to-blue", "200", "user-match"],
+                      ["sign-out", "200", "accepted"],
+                      ["after-sign-out", "200", "null-session"]]
+if auth_rows != expected_auth_rows:
+    raise SystemExit("Synthetic authenticated session continuity evidence is incomplete.")
 with open(phase_path, encoding="utf-8") as evidence:
     windows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
 expected_phases = ["blue-to-green", "green-to-blue"]
@@ -538,7 +664,7 @@ for phase, start_ms, end_ms in windows:
 print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
 print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
 print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
-files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path]
+files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path]
 summary = {
     "candidateSha": deploy_sha,
     "baseSha": base_sha,
@@ -548,6 +674,7 @@ summary = {
     "syntheticWriteCount": int(database_count),
     "databaseLedgerSha256": write_digest,
     "windows": [window[0] for window in windows],
+    "authSessionPhases": [row[0] for row in auth_rows],
     "telemetrySamples": len(telemetry),
     "evidenceSha256": {os.path.basename(path): hashlib.sha256(open(path, "rb").read()).hexdigest() for path in files},
 }
@@ -555,4 +682,4 @@ with open(summary_path, "w", encoding="utf-8") as output:
     json.dump(summary, output, sort_keys=True, indent=2)
     output.write("\n")
 PY
-echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue readiness_rollback=passed concurrent_write_preservation=passed"
+echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue readiness_rollback=passed concurrent_write_preservation=passed auth_session_continuity=passed"

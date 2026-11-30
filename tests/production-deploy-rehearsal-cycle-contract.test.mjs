@@ -174,6 +174,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
   });
 
   it("cleans secrets after failure and attempts every success-path teardown step", () => {
+    expect(indexOf(wrapper, "unset auth_cookie_jar auth_response")).toBeLessThan(indexOf(wrapper, "cleanup_preflight() {"));
     const cleanupStart = indexOf(wrapper, "cleanup_rehearsal() {");
     const cleanupEnd = wrapper.indexOf("\n}", cleanupStart);
     expect(cleanupEnd).toBeGreaterThan(cleanupStart);
@@ -195,8 +196,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(networkCleanup).toBeGreaterThan(containerCleanup);
     expect(publishNetworkCleanup).toBeGreaterThan(networkCleanup);
     expect(successCleanupEnd).toBeGreaterThan(publishNetworkCleanup);
-    const fileCleanup = cleanup.indexOf('rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1');
-    expect(fileCleanup).toBeGreaterThan(successCleanupEnd);
+    const fileCleanup = indexOf(cleanup, 'rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}" || cleanup_status=1');
     const evidenceArchive = cleanup.indexOf('tar --sort=name --mtime=\'UTC 1970-01-01\'');
     const evidenceRemovalGuard = cleanup.indexOf('rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1');
     expect(evidenceRemovalGuard).toBeGreaterThan(fileCleanup);
@@ -206,6 +206,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(cleanup).toContain('echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2');
     expect(cleanup).toContain('echo "REHEARSAL_CLEANUP=INCOMPLETE" >&2');
     expect(cleanup).toContain('[[ "$status" -ne 0 ]] && exit "$status"');
+    expect(wrapper).toContain('rm -f -- .env "${token_files[@]}" "${auth_cookie_jar:-}" "${auth_response:-}"');
   });
 
   it("requires readiness rollback before forward cutover and a healthy reverse slot rotation", () => {
@@ -235,6 +236,45 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('[[ "$(docker inspect --format \'{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}\' bodycast-app-prod)" == healthy ]]');
     expect(wrapper).toContain('observed_sha="$(docker inspect --format \'{{index .Config.Labels "org.bodycast.release-sha"}}\' "$expected_container")"');
     expect(wrapper).toContain('curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login"');
+  });
+
+  it("proves one authenticated session survives both slot rotations and sign-out", () => {
+    const seed = indexOf(wrapper, 'auth_user_id="$(python3 -c');
+    const callback = indexOf(wrapper, '"https://localhost:$https_port/api/auth/email-otp/verify-email"');
+    const passwordSetup = indexOf(wrapper, '"https://localhost:$https_port/api/registration/password-setup"');
+    const login = indexOf(wrapper, '"https://localhost:$https_port/api/account/login"');
+    const baseline = indexOf(wrapper, "assert_auth_session baseline present");
+    const forward = indexOf(wrapper, "assert_auth_session blue-to-green present");
+    const reverse = indexOf(wrapper, "assert_auth_session green-to-blue present");
+    const signOut = indexOf(wrapper, '"https://localhost:$https_port/api/auth/sign-out"');
+    const signedOut = indexOf(wrapper, "assert_auth_session after-sign-out absent");
+    const evidence = indexOf(wrapper, 'with open(auth_path, encoding="utf-8")');
+
+    expect(seed).toBeLessThan(callback);
+    expect(callback).toBeLessThan(baseline);
+    expect(baseline).toBeLessThan(passwordSetup);
+    expect(passwordSetup).toBeLessThan(login);
+    expect(login).toBeLessThan(forward);
+    expect(forward).toBeLessThan(reverse);
+    expect(reverse).toBeLessThan(signOut);
+    expect(signOut).toBeLessThan(signedOut);
+    expect(signedOut).toBeLessThan(evidence);
+    expect(wrapper).toContain('"https://localhost:$https_port/api/auth/get-session"');
+    expect(wrapper).toContain('result?.user?.id !== userId');
+    expect(wrapper).toContain('expected_auth_rows = [["callback", "200", "session-created"]');
+    expect(wrapper).toContain('"baseline", "200", "user-match"');
+    expect(wrapper).toContain('"password-setup", "200", "completed"');
+    expect(wrapper).toContain('"login", "200", "user-match"');
+    expect(wrapper).toContain('"green-to-blue", "200", "user-match"');
+    expect(wrapper).toContain('"after-sign-out", "200", "null-session"');
+    expect(workflow).toContain('expected_auth_rows = [["callback", "200", "session-created"]');
+    expect(workflow).toContain('"password-setup", "200", "completed"');
+    expect(workflow).toContain('summary.get("authSessionPhases") != [row[0] for row in expected_auth_rows]');
+    expect(wrapper).toContain('printf \'%s\' "$auth_fixture" | docker exec -i bodycast-app-prod');
+    expect(wrapper).not.toContain('BODYCAST_REHEARSAL_USER_PASSWORD=$auth_password');
+    expect(wrapper).toContain('printf \'%s\' "$auth_login_body"');
+    expect(wrapper).toContain('printf \'%s\' "$auth_password_setup_body"');
+    expect(wrapper).toContain('--write-out \'%{http_code}\' --cookie "$auth_cookie_jar" --cookie-jar "$auth_cookie_jar"');
   });
 
   it("requires durable concurrent writes and validates timestamped HTTPS probes with bounded gaps", () => {
@@ -306,6 +346,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
       "deployment-windows.tsv",
       "healthcheck-ledger.tsv",
       "runtime-telemetry.jsonl",
+      "auth-session-results.tsv",
       "summary.json",
     ]) {
       expect(wrapper).toContain(name);

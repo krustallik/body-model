@@ -258,6 +258,13 @@ acceptance threshold; longer intervals are accepted up to that maximum.
 Probe timestamps are integer epoch milliseconds, and both the host wrapper and
 workflow validator compare integer gaps so a gap above 10,000 ms cannot pass
 through floating-point rounding.
+The rehearsal also creates one pending synthetic user and verification token in
+the disposable database, completes the public email-verification callback and
+password-setup flow, then signs in through the public account API. It checks the
+callback-created session before login, then confirms the authenticated session
+survives each slot rotation. It signs that session out and confirms it is no
+longer returned. The evidence archive records only phase, HTTP status, and
+outcome; it contains no credentials or cookie values.
 
 During the run, the wrapper records timestamped host CPU count/load, available
 memory and home-disk space, disk I/O counters, host OOM count and systemd
@@ -269,7 +276,7 @@ apps or workers.
 The evidence artifact contains these runtime samples along with
 `continuous-probes.jsonl`, `concurrent-writes.jsonl`,
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
-and `summary.json` as `rehearsal-evidence.tar.gz`. The workflow verifies the
+`auth-session-results.tsv`, and `summary.json` as `rehearsal-evidence.tar.gz`. The workflow verifies the
 archive SHA-256 and uploads the archive as a retained workflow artifact; it
 suppresses the base64 transfer chunks from job logs. Review the downloaded
 archive and its SHA-256 before accepting the run. A `REHEARSAL_RESULT=PASS`

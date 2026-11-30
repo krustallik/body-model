@@ -201,8 +201,11 @@ The rehearsal account must use its own rootless Docker daemon. Its
 belong to the host `docker` group or have access to the rootful host Docker
 socket. `docker info` must report rootless mode, and the canonical Docker data
 root must be under the rehearsal account's home. Before starting containers,
-the wrapper requires no existing containers, no volumes, no `gymbeam-internal`
-network, at least 4 GiB available memory, at least 10 GiB available disk under
+the wrapper verifies that any leftovers belong to fixed rehearsal resource
+names, removes only those known containers/networks and the dedicated synthetic
+PostgreSQL volume, then confirms the daemon is empty. Unknown resource names
+block cleanup without deleting anything. It also requires at least 4 GiB
+available memory, at least 10 GiB available disk under
 the rehearsal home, and at least two CPUs. The cache, runtime state, route
 files, Caddy data and per-run workspace are kept under that home. The app is
 bound only to a dynamically selected `127.0.0.1` port with `APP_HOST=localhost`.
@@ -253,8 +256,11 @@ the transferred image archives. Success cleanup removes the rehearsal
 containers, volumes, network and per-run files. Loaded or built images can
 remain in the dedicated rootless daemon. On failure, the wrapper removes its
 temporary `.env` and token but preserves the per-run evidence directory and
-may leave Docker resources for diagnosis; preserve the logs and evidence
-before any separately reviewed cleanup or retry.
+may leave Docker resources for diagnosis; preserve the logs and evidence.
+Before a later rehearsal, the wrapper verifies the dedicated rootless daemon
+identity and cleans only recognized rehearsal resources. It preserves prior
+per-run evidence directories; unknown Docker resources block the run without
+cleanup.
 
 No VPS rehearsal is accepted by documentation, static checks, or a started
 workflow. Acceptance requires a completed run of this workflow against the

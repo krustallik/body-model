@@ -59,13 +59,48 @@ cpu_count="$(nproc)"
   || fail "isolated rehearsal requires at least 4 GiB available memory, 10 GiB home disk, and 2 CPUs"
 printf 'REHEARSAL_HOST_RESOURCES=memory_mib:%s disk_mib:%s cpu:%s\n' \
   "$((memory_available_kib / 1024))" "$((disk_available_kib / 1024))" "$cpu_count"
+REHEARSAL_ROOT="$HOME_REAL/.cache/bodycast-rehearsal/${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA:0:12}"
+[[ ! -e "$REHEARSAL_ROOT" && ! -L "$REHEARSAL_ROOT" ]] || fail "this workflow attempt already has rehearsal state"
+cleanup_previous_rehearsal() {
+  local name container_output network_output volume_output
+  local -a containers=() networks=() stale_networks=() volumes=()
+  container_output="$(docker ps --all --format '{{.Names}}')" || fail "could not inspect rehearsal containers"
+  network_output="$(docker network ls --format '{{.Name}}')" || fail "could not inspect rehearsal networks"
+  volume_output="$(docker volume ls --format '{{.Name}}')" || fail "could not inspect rehearsal volumes"
+  [[ -z "$container_output" ]] || mapfile -t containers <<< "$container_output"
+  [[ -z "$network_output" ]] || mapfile -t networks <<< "$network_output"
+  [[ -z "$volume_output" ]] || mapfile -t volumes <<< "$volume_output"
+  for name in "${containers[@]}"; do
+    case "$name" in
+      bodycast-app-prod|bodycast-db-prod|bodycast-app-worker-prod|bodycast-app-candidate|gymbeam-caddy) ;;
+      *) fail "unexpected container in the dedicated rehearsal daemon: $name" ;;
+    esac
+  done
+  for name in "${networks[@]}"; do
+    case "$name" in
+      bridge|host|none) ;;
+      bodycast-backend-prod|gymbeam-internal|bodycast-rehearsal-publish) stale_networks+=("$name") ;;
+      *) fail "unexpected network in the dedicated rehearsal daemon: $name" ;;
+    esac
+  done
+  for name in "${volumes[@]}"; do
+    [[ "$name" == bodycast-postgres-prod ]] || fail "unexpected volume in the dedicated rehearsal daemon: $name"
+  done
+  for name in "${containers[@]}"; do docker rm --force "$name" >/dev/null || fail "could not remove stale rehearsal container: $name"; done
+  for name in "${stale_networks[@]}"; do docker network rm "$name" >/dev/null || fail "could not remove stale rehearsal network: $name"; done
+  for name in "${volumes[@]}"; do docker volume rm "$name" >/dev/null || fail "could not remove stale rehearsal volume: $name"; done
+  if (( ${#containers[@]} + ${#stale_networks[@]} + ${#volumes[@]} > 0 )); then
+    printf 'REHEARSAL_STALE_RESOURCES_CLEANED=containers:%s networks:%s volumes:%s\n' \
+      "${#containers[@]}" "${#stale_networks[@]}" "${#volumes[@]}"
+  fi
+}
+cleanup_previous_rehearsal
 [[ -z "$(docker ps --all --quiet)" \
+  && -z "$(docker network ls --filter name=^bodycast-backend-prod$ --quiet)" \
   && -z "$(docker network ls --filter name=^gymbeam-internal$ --quiet)" \
   && -z "$(docker network ls --filter name=^bodycast-rehearsal-publish$ --quiet)" \
   && -z "$(docker volume ls --quiet)" ]] || fail "the rehearsal Docker daemon is not empty"
 
-REHEARSAL_ROOT="$HOME_REAL/.cache/bodycast-rehearsal/${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA:0:12}"
-[[ ! -e "$REHEARSAL_ROOT" && ! -L "$REHEARSAL_ROOT" ]] || fail "this workflow attempt already has rehearsal state"
 token_files=()
 rehearsal_token_file=""
 request_phase_token() {

@@ -27,6 +27,31 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(compose).toContain("shared-proxy:\n    external: true\n    name: gymbeam-internal");
   });
 
+  it("cleans only known stale rehearsal resources after confirming the dedicated rootless daemon", () => {
+    const rootlessGuard = indexOf(wrapper, 'if not isinstance(options, list) or "name=rootless" not in options:');
+    const evidenceGuard = indexOf(wrapper, 'fail "this workflow attempt already has rehearsal state"');
+    const cleanupStart = indexOf(wrapper, "cleanup_previous_rehearsal() {");
+    const containerWhitelist = indexOf(wrapper, "bodycast-app-prod|bodycast-db-prod|bodycast-app-worker-prod|bodycast-app-candidate|gymbeam-caddy");
+    const networkWhitelist = indexOf(wrapper, "bodycast-backend-prod|gymbeam-internal|bodycast-rehearsal-publish) stale_networks");
+    const volumeWhitelist = indexOf(wrapper, '[[ "$name" == bodycast-postgres-prod ]]');
+    const containerCleanup = indexOf(wrapper, 'docker rm --force "$name"');
+    const cleanupCall = wrapper.lastIndexOf("cleanup_previous_rehearsal");
+    const emptyGuard = indexOf(wrapper, 'fail "the rehearsal Docker daemon is not empty"');
+
+    expect(rootlessGuard).toBeLessThan(cleanupStart);
+    expect(evidenceGuard).toBeLessThan(cleanupStart);
+    expect(cleanupStart).toBeLessThan(containerWhitelist);
+    expect(containerWhitelist).toBeLessThan(networkWhitelist);
+    expect(networkWhitelist).toBeLessThan(volumeWhitelist);
+    expect(volumeWhitelist).toBeLessThan(containerCleanup);
+    expect(containerCleanup).toBeLessThan(cleanupCall);
+    expect(cleanupCall).toBeLessThan(emptyGuard);
+    expect(wrapper).toContain('fail "unexpected container in the dedicated rehearsal daemon: $name"');
+    expect(wrapper).toContain('fail "unexpected network in the dedicated rehearsal daemon: $name"');
+    expect(wrapper).toContain('fail "unexpected volume in the dedicated rehearsal daemon: $name"');
+    expect(wrapper).toContain("REHEARSAL_STALE_RESOURCES_CLEANED=");
+  });
+
   it("requests a fresh protected rehearsal OIDC token immediately before each deploy phase", () => {
     expect(workflow).toContain('url.searchParams.set("audience", "bodycast-isolated-rehearsal")');
     expect(workflow).toContain("coproc REHEARSAL_SSH {");

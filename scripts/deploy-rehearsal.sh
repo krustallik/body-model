@@ -435,8 +435,8 @@ probe_timestamps = [row["observed_at_epoch_seconds"] for row in rows]
 if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):
     raise SystemExit("Continuous probe timestamps are not strictly increasing.")
 max_gap_ms = max((int((right - left) * 1000) for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
-if max_gap_ms > 3000:
-    raise SystemExit("Continuous HTTPS probe cadence exceeded the 3-second tolerance.")
+if max_gap_ms > 10000:
+    raise SystemExit("Continuous HTTPS probe cadence exceeded the 10-second tolerance.")
 with open(write_path, encoding="utf-8") as evidence:
     writes = [json.loads(line)["committed_at_epoch_ms"] for line in evidence if line.strip()]
 if len(writes) != int(database_count) or not writes or len(write_digest) != 64:

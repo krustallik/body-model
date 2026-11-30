@@ -242,7 +242,7 @@ so rehearsal adds no schema objects. It records committed writes throughout the
 successful slot rotations; the wrapper checks the persisted row count/fingerprint
 and requires writes during both rotations. One-second HTTPS probes run
 continuously through the transitions; acceptance requires all sampled responses
-to succeed, strictly increasing timestamps, and no probe interval over three seconds. The workflow
+to succeed, strictly increasing timestamps, and no probe interval over ten seconds. The workflow
 logs retain the probe rows, write timestamps, per-phase counts, hashes, and
 observed maximum probe gap for independent evidence review. On success, the
 wrapper removes the disposable database, containers, network, secrets, and

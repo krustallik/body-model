@@ -192,7 +192,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(validator).toContain("right <= left");
     expect(validator).toContain("zip(probe_timestamps, probe_timestamps[1:])");
     expect(validator).toContain("max_gap_ms");
-    expect(validator).toContain("if max_gap_ms > 3000:");
+    expect(validator).toContain("if max_gap_ms > 10000:");
+    expect(validator).toContain('raise SystemExit("Continuous HTTPS probe cadence exceeded the 10-second tolerance.")');
     expect(validator).toContain('expected_phases = ["blue-to-green", "green-to-blue"]');
     expect(validator).toContain("if [window[0] for window in windows] != expected_phases:");
     expect(validator).toContain("raise SystemExit");

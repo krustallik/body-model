@@ -119,6 +119,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(hostIdleCheck).toBeGreaterThan(-1);
     expect(noActiveProcessStatus).toBeGreaterThan(hostIdleCheck);
     expect(noActiveProcessStatus).toBeLessThan(imageTransfer);
+    expect(workflow).not.toContain("scp -P");
+    expect(workflow).toContain('timeout 8m ssh -p "$REHEARSAL_SSH_PORT"');
+    expect(workflow).toContain("cat > '$REMOTE_CANDIDATE_IMAGE_TAR'");
+    expect(workflow).toContain("cat > '$REMOTE_BASE_IMAGE_TAR'");
   });
 
   it("keeps duplicated SSH coprocess descriptors open through evidence streaming", () => {

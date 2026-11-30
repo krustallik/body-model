@@ -331,17 +331,19 @@ jobs:
           trap cleanup_rehearsal_image EXIT
           CI_IMAGE_TRANSFER_ATTEMPTED=1
           echo "Transferring candidate image to the isolated rehearsal host."
-          scp -P "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+          timeout 8m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
-            "$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" \
-            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST:$REMOTE_CANDIDATE_IMAGE_TAR"
+            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+            "umask 077; cat > '$REMOTE_CANDIDATE_IMAGE_TAR'" \
+            < "$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR"
           echo "Transferring immediate-parent image to the isolated rehearsal host."
-          scp -P "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+          timeout 8m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
-            "$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" \
-            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST:$REMOTE_BASE_IMAGE_TAR"
+            "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+            "umask 077; cat > '$REMOTE_BASE_IMAGE_TAR'" \
+            < "$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR"
 
           REMOTE_SCRIPT="$(cat <<'REMOTE'
           set -Eeuo pipefail

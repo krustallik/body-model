@@ -57,6 +57,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain("run_attempt reverse 2");
   });
 
+  it("terminates authorization output so Bash read succeeds under errexit", () => {
+    expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
+  });
+
   it("cleans secrets after failure and attempts every success-path teardown step", () => {
     const cleanupStart = indexOf(wrapper, "cleanup_rehearsal() {");
     const cleanupEnd = wrapper.indexOf("\n}", cleanupStart);

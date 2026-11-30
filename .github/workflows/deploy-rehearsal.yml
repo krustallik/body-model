@@ -131,7 +131,7 @@ jobs:
               ? `${latest.id}\t${latest.run_attempt}\t${latest.html_url}`
               : `${latest.id}\t${latest.html_url}`;
           }
-          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}`);
+          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\n`);
           NODE
           )
           [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \

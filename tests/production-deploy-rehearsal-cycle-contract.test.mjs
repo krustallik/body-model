@@ -121,8 +121,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(noActiveProcessStatus).toBeLessThan(imageTransfer);
     expect(workflow).not.toContain("scp -P");
     expect(workflow).toContain('timeout 8m ssh -p "$REHEARSAL_SSH_PORT"');
-    expect(workflow).toContain("cat > '$REMOTE_CANDIDATE_IMAGE_TAR'");
-    expect(workflow).toContain("cat > '$REMOTE_BASE_IMAGE_TAR'");
+    expect(workflow).toContain('gzip -1 -c "$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" | timeout 8m ssh');
+    expect(workflow).toContain('gzip -1 -c "$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" | timeout 8m ssh');
+    expect(workflow).toContain("gzip -dc > '$REMOTE_CANDIDATE_IMAGE_TAR'");
+    expect(workflow).toContain("gzip -dc > '$REMOTE_BASE_IMAGE_TAR'");
   });
 
   it("keeps duplicated SSH coprocess descriptors open through evidence streaming", () => {

@@ -120,11 +120,11 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(noActiveProcessStatus).toBeGreaterThan(hostIdleCheck);
     expect(noActiveProcessStatus).toBeLessThan(imageTransfer);
     expect(workflow).not.toContain("scp -P");
-    expect(workflow).toContain('dd if="$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" bs=4M status=progress | timeout 20m ssh');
-    expect(workflow).toContain('dd if="$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" bs=4M status=progress | timeout 20m ssh');
+    expect(workflow).toContain('dd if="$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh');
+    expect(workflow).toContain('dd if="$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh');
     expect(workflow).toContain("cat > '$REMOTE_CANDIDATE_IMAGE_TAR'");
     expect(workflow).toContain("cat > '$REMOTE_BASE_IMAGE_TAR'");
-    expect(workflow).toContain("timeout-minutes: 60");
+    expect(workflow).toContain("timeout-minutes: 120");
     expect(workflow).toContain("REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB");
   });
 

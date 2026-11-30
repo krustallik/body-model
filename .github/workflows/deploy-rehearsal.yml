@@ -412,6 +412,14 @@ jobs:
           APP_HOST=localhost bash scripts/deploy-rehearsal.sh \
             "$DEPLOY_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$BASE_SHA" \
             "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"
+          EVIDENCE_ARCHIVE="$HOME/.cache/bodycast-rehearsal/evidence-${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA}.tar.gz"
+          [[ -f "$EVIDENCE_ARCHIVE" && ! -L "$EVIDENCE_ARCHIVE" && -s "$EVIDENCE_ARCHIVE" ]] || {
+            echo "Successful rehearsal did not preserve its evidence archive." >&2; exit 1;
+          }
+          printf '%s\n' REHEARSAL_EVIDENCE_ARCHIVE_BEGIN
+          base64 -w0 "$EVIDENCE_ARCHIVE"
+          printf '\n%s\n' REHEARSAL_EVIDENCE_ARCHIVE_END
+          rm -f -- "$EVIDENCE_ARCHIVE"
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
@@ -449,8 +457,27 @@ jobs:
           ssh_output_fd="${REHEARSAL_SSH[0]}"
           token_phase=0
           token_phases=(readiness-rollback forward reverse)
+          evidence_stream=false
+          evidence_started=false
+          evidence_finished=false
+          EVIDENCE_BASE64="$RUNNER_TEMP/bodycast-rehearsal-evidence.tar.gz.b64"
+          EVIDENCE_ARCHIVE="$RUNNER_TEMP/rehearsal-evidence.tar.gz"
+          : > "$EVIDENCE_BASE64"
           while IFS= read -r -u "$ssh_output_fd" line; do
-            if [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then
+            if [[ "$line" == REHEARSAL_EVIDENCE_ARCHIVE_BEGIN ]]; then
+              [[ "$evidence_stream" == false && "$evidence_started" == false ]] || {
+                echo "Unexpected nested or repeated rehearsal evidence stream." >&2; exit 1;
+              }
+              evidence_stream=true
+              evidence_started=true
+            elif [[ "$line" == REHEARSAL_EVIDENCE_ARCHIVE_END ]]; then
+              [[ "$evidence_stream" == true ]] || { echo "Unexpected rehearsal evidence terminator." >&2; exit 1; }
+              evidence_stream=false
+              evidence_finished=true
+            elif [[ "$evidence_stream" == true ]]; then
+              [[ "$line" =~ ^[A-Za-z0-9+/=]+$ ]] || { echo "Malformed rehearsal evidence stream." >&2; exit 1; }
+              printf '%s' "$line" >> "$EVIDENCE_BASE64"
+            elif [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then
               [[ "$token_phase" -lt 3 ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
               phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"
               [[ "$phase" == "${token_phases[$token_phase]}" ]] || {
@@ -476,6 +503,73 @@ jobs:
             exit 1
           fi
           [[ "$token_phase" -eq 3 ]] || { echo "The rehearsal did not complete all three OIDC phases." >&2; exit 1; }
+          [[ "$evidence_started" == true && "$evidence_finished" == true && "$evidence_stream" == false ]] || {
+            echo "The rehearsal did not return its complete evidence archive." >&2; exit 1;
+          }
+          base64 --decode "$EVIDENCE_BASE64" > "$EVIDENCE_ARCHIVE"
+          rm -f -- "$EVIDENCE_BASE64"
+          gzip -t "$EVIDENCE_ARCHIVE"
+          EVIDENCE_DIR="$RUNNER_TEMP/bodycast-rehearsal-evidence"
+          mkdir -m 700 "$EVIDENCE_DIR"
+          python3 - "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+          import hashlib
+          import json
+          import sys
+          import tarfile
+          from pathlib import Path
+
+          archive, destination, candidate_sha, base_sha = sys.argv[1:]
+          expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
+                      "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "summary.json"}
+          root = Path(destination)
+          with tarfile.open(archive, "r:gz") as bundle:
+              members = bundle.getmembers()
+              if {member.name for member in members} != expected or any(not member.isfile() for member in members):
+                  raise SystemExit("Rehearsal evidence archive has missing, extra, or non-regular members.")
+              for member in members:
+                  if "/" in member.name or "\\" in member.name:
+                      raise SystemExit("Rehearsal evidence archive contains an unsafe path.")
+                  source = bundle.extractfile(member)
+                  if source is None:
+                      raise SystemExit("Rehearsal evidence member is unreadable.")
+                  (root / member.name).write_bytes(source.read())
+          summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+          if summary.get("candidateSha") != candidate_sha or summary.get("baseSha") != base_sha:
+              raise SystemExit("Rehearsal evidence does not match the authorized SHA pair.")
+          if set(summary.get("evidenceSha256", {})) != expected - {"summary.json"}:
+              raise SystemExit("Rehearsal evidence checksum manifest is incomplete.")
+          for name, digest in summary["evidenceSha256"].items():
+              if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
+                  raise SystemExit(f"Rehearsal evidence checksum mismatch: {name}")
+          probes = [json.loads(line) for line in (root / "continuous-probes.jsonl").read_text().splitlines() if line]
+          writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
+          windows = [line.split("\t", 1)[0] for line in (root / "deployment-windows.tsv").read_text().splitlines() if line]
+          telemetry = [json.loads(line) for line in (root / "runtime-telemetry.jsonl").read_text().splitlines() if line]
+          probe_timestamps = [row["observed_at_epoch_seconds"] for row in probes]
+          if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):
+              raise SystemExit("Raw HTTPS probe timestamps are not strictly increasing.")
+          raw_max_gap_ms = max((int((right - left) * 1000) for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
+          if (not probes or any(row.get("status") != "200" for row in probes)
+                  or raw_max_gap_ms > 10000 or summary.get("probeMaxGapMs") != raw_max_gap_ms):
+              raise SystemExit("Raw HTTPS probes do not satisfy availability acceptance.")
+          if len(writes) != summary.get("syntheticWriteCount") or len(writes) != len((root / "healthcheck-ledger.tsv").read_text().splitlines()):
+              raise SystemExit("Raw write log does not match the persisted synthetic database ledger.")
+          if windows != ["blue-to-green", "green-to-blue"] or len(telemetry) != summary.get("telemetrySamples") or not telemetry:
+              raise SystemExit("Rehearsal windows or runtime telemetry are incomplete.")
+          PY
+          archive_sha256="$(sha256sum "$EVIDENCE_ARCHIVE" | awk '{print $1}')"
+          printf '%s  %s\n' "$archive_sha256" "$EVIDENCE_ARCHIVE" | sha256sum -c
+          echo "REHEARSAL_EVIDENCE_SHA256=$archive_sha256"
+          mv -- "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR/rehearsal-evidence.tar.gz"
+
+      - name: Upload verified raw rehearsal evidence
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bodycast-rehearsal-evidence-${{ inputs.commit_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bodycast-rehearsal-evidence/
+          if-no-files-found: error
+          retention-days: 90
 
   skip-full-rehearsal:
     name: Skip full rehearsal because Prisma changed

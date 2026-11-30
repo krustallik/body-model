@@ -107,7 +107,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(cleanupEnd).toBeGreaterThan(cleanupStart);
     const cleanup = wrapper.slice(cleanupStart, cleanupEnd);
     expect(wrapper).toContain("trap cleanup_rehearsal EXIT");
-    expect(cleanup).toContain('for pid in "${probe_pid:-}" "${writer_pid:-}" "${stopper_pid:-}"; do');
+    expect(cleanup).toContain('for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${stopper_pid:-}"; do');
     expect(cleanup).toContain('kill "$pid"');
     expect(cleanup).toContain('wait "$pid"');
     const successCleanupStart = cleanup.indexOf('if [[ "$status" -eq 0 ]]; then');
@@ -125,8 +125,11 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(successCleanupEnd).toBeGreaterThan(publishNetworkCleanup);
     const fileCleanup = cleanup.indexOf('rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1');
     expect(fileCleanup).toBeGreaterThan(successCleanupEnd);
-    const evidenceRemovalGuard = cleanup.indexOf('if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then\n    rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1');
+    const evidenceArchive = cleanup.indexOf('tar --sort=name --mtime=\'UTC 1970-01-01\'');
+    const evidenceRemovalGuard = cleanup.indexOf('rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1');
     expect(evidenceRemovalGuard).toBeGreaterThan(fileCleanup);
+    expect(evidenceArchive).toBeGreaterThan(fileCleanup);
+    expect(evidenceRemovalGuard).toBeGreaterThan(evidenceArchive);
     expect(cleanup).toContain('echo "REHEARSAL_CLEANUP=complete"');
     expect(cleanup).toContain('echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2');
     expect(cleanup).toContain('echo "REHEARSAL_CLEANUP=INCOMPLETE" >&2');
@@ -194,9 +197,55 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(validator).toContain("max_gap_ms");
     expect(validator).toContain("if max_gap_ms > 10000:");
     expect(validator).toContain('raise SystemExit("Continuous HTTPS probe cadence exceeded the 10-second tolerance.")');
+    expect(validator).toContain('row.get("status") != "200"');
     expect(validator).toContain('expected_phases = ["blue-to-green", "green-to-blue"]');
     expect(validator).toContain("if [window[0] for window in windows] != expected_phases:");
     expect(validator).toContain("raise SystemExit");
     expect(indexOf(wrapper, "REHEARSAL_RESULT=PASS")).toBeGreaterThan(validatorEnd);
+  });
+
+  it("archives raw cycle evidence and timestamped runtime/database telemetry for audit", () => {
+    for (const name of [
+      "continuous-probes.jsonl",
+      "concurrent-writes.jsonl",
+      "deployment-windows.tsv",
+      "healthcheck-ledger.tsv",
+      "runtime-telemetry.jsonl",
+      "summary.json",
+    ]) {
+      expect(wrapper).toContain(name);
+    }
+    expect(wrapper).toContain('EVIDENCE_ARCHIVE="$HOME_REAL/.cache/bodycast-rehearsal/evidence-');
+    expect(workflow).toContain('EVIDENCE_ARCHIVE="$RUNNER_TEMP/rehearsal-evidence.tar.gz"');
+    expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_BEGIN");
+    expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_END");
+    expect(wrapper).toContain("sha256sum");
+
+    expect(wrapper).toContain("docker stats");
+    expect(wrapper).toContain("docker ps --all --format '{{.Names}}'");
+    expect(wrapper).toContain("MemAvailable");
+    expect(wrapper).toContain("df -Pk");
+    expect(wrapper).toContain("pg_database_size");
+    expect(wrapper).toContain("pg_stat_activity");
+    expect(wrapper).toContain('count(*) FROM \\"HealthCheck\\"');
+    expect(wrapper).toContain(".State.Health");
+    expect(wrapper).toContain(".RestartCount");
+    expect(wrapper).toContain(".State.OOMKilled");
+
+    const hostInvocation = indexOf(workflow, "Transfer image and invoke fixed rehearsal wrapper");
+    const artifactUpload = indexOf(workflow, "uses: actions/upload-artifact@");
+    expect(artifactUpload).toBeGreaterThan(hostInvocation);
+    expect(workflow).toContain('mv -- "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR/rehearsal-evidence.tar.gz"');
+    expect(workflow.slice(artifactUpload)).toContain("bodycast-rehearsal-evidence-");
+    expect(workflow.slice(artifactUpload)).toContain("if-no-files-found: error");
+    expect(workflow.slice(artifactUpload)).toMatch(/retention-days:\s*\d+/);
+    expect(workflow).toContain("sha256sum -c");
+    expect(workflow).toContain("REHEARSAL_EVIDENCE_SHA256=");
+    expect(workflow).toContain("if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):");
+    expect(workflow).toContain("raw_max_gap_ms > 10000");
+    expect(workflow).toContain('summary.get("probeMaxGapMs") != raw_max_gap_ms');
+    expect(workflow).toContain('row.get("status") != "200"');
+    expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_BEGIN");
+    expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_END");
   });
 });

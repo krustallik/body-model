@@ -9,10 +9,10 @@ one-time derived-data operation and is not part of an ordinary app release.
 The production app workflow is manual-only (`workflow_dispatch`). It exposes
 owner-only, exact-current-main dispatches for
 non-serving deployment and the explicitly selected serving/recovery modes below.
-The fresh-empty-install path is owner-only, requires exact current-main CI for
-both required workflows, and is still awaiting isolated rehearsal and independent
-acceptance in this candidate. Recovered serving never
-runs Prisma migrations and keeps maintenance active until the PostgreSQL
+The fresh-empty-install path is owner-only and requires exact-current-main CI
+for both required workflows, an isolated rehearsal with retained evidence, and
+independent acceptance before production use. Recovered serving never runs
+Prisma migrations and keeps maintenance active until the PostgreSQL
 currentness fence commits the route. Manual deployment verifies the GitHub
 triggering actor against owner ID 126446430.
 
@@ -241,13 +241,25 @@ PostgreSQL write ledger uses the existing empty-install `HealthCheck` table,
 so rehearsal adds no schema objects. It records committed writes throughout the
 successful slot rotations; the wrapper checks the persisted row count/fingerprint
 and requires writes during both rotations. One-second HTTPS probes run
-continuously through the transitions; acceptance requires all sampled responses
-to succeed, strictly increasing timestamps, and no probe interval over ten seconds. The workflow
-logs retain the probe rows, write timestamps, per-phase counts, hashes, and
-observed maximum probe gap for independent evidence review. On success, the
-wrapper removes the disposable database, containers, network, secrets, and
-per-run files. Attestation replay hashes remain in the private clone metadata;
-loaded images may remain in the isolated rootless daemon.
+continuously through the transitions; acceptance requires every sampled status
+to be HTTP 200, strictly increasing timestamps, and no interval over the
+owner-approved 10,000 ms maximum.
+
+During the run, the wrapper records timestamped host and isolated-container
+resource samples (available memory and disk, CPU, memory use, network I/O and
+block I/O), per-container status/health, restart count and `OOMKilled` state,
+plus synthetic PostgreSQL size, connection count and `HealthCheck` row count.
+The evidence artifact contains these runtime samples along with
+`continuous-probes.jsonl`, `concurrent-writes.jsonl`,
+`deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
+and `summary.json` as `rehearsal-evidence.tar.gz`. The workflow verifies the
+archive SHA-256 and uploads the archive as a retained workflow artifact; it
+suppresses the base64 transfer chunks from job logs. Review the downloaded
+archive and its SHA-256 before accepting the run. A `REHEARSAL_RESULT=PASS`
+line alone is not the evidence packet. The workflow captures the archive before
+the wrapper removes the disposable database, containers, network, secrets, and
+per-run host files. Attestation replay hashes remain in the private clone
+metadata; loaded images may remain in the isolated rootless daemon.
 
 Keep the workflow run ID and attempt, candidate/base SHAs, linked CI runs, and
 full job logs as rehearsal evidence. A successful host run emits

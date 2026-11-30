@@ -61,6 +61,8 @@ printf 'REHEARSAL_HOST_RESOURCES=memory_mib:%s disk_mib:%s cpu:%s\n' \
   "$((memory_available_kib / 1024))" "$((disk_available_kib / 1024))" "$cpu_count"
 REHEARSAL_ROOT="$HOME_REAL/.cache/bodycast-rehearsal/${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA:0:12}"
 [[ ! -e "$REHEARSAL_ROOT" && ! -L "$REHEARSAL_ROOT" ]] || fail "this workflow attempt already has rehearsal state"
+EVIDENCE_ARCHIVE="$HOME_REAL/.cache/bodycast-rehearsal/evidence-${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA}.tar.gz"
+[[ ! -e "$EVIDENCE_ARCHIVE" && ! -L "$EVIDENCE_ARCHIVE" ]] || fail "this workflow attempt already has an evidence archive"
 cleanup_previous_rehearsal() {
   local name container_output network_output volume_output
   local -a containers=() networks=() stale_networks=() volumes=()
@@ -186,10 +188,10 @@ chmod 600 "$REHEARSAL_ROOT/Caddyfile"
 
 cleanup_rehearsal() {
   local status=$? cleanup_status=0
-  for pid in "${probe_pid:-}" "${writer_pid:-}" "${stopper_pid:-}"; do
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${stopper_pid:-}"; do
     [[ -n "$pid" ]] && kill "$pid" >/dev/null 2>&1 || true
   done
-  for pid in "${probe_pid:-}" "${writer_pid:-}" "${stopper_pid:-}"; do
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${stopper_pid:-}"; do
     [[ -n "$pid" ]] && wait "$pid" >/dev/null 2>&1 || true
   done
   if [[ "$status" -eq 0 ]]; then
@@ -200,10 +202,19 @@ cleanup_rehearsal() {
   fi
   rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1
   if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
-    rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
+    if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+      -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
+      continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
+      healthcheck-ledger.tsv runtime-telemetry.jsonl summary.json \
+      && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
+      rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
+    else
+      cleanup_status=1
+    fi
   fi
   if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
     echo "REHEARSAL_CLEANUP=complete"
+    echo "REHEARSAL_EVIDENCE_ARCHIVE_READY=true"
     exit 0
   fi
   echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
@@ -311,8 +322,47 @@ write_loop() {
     sleep 0.2
   done
 }
+telemetry_failed="$REHEARSAL_ROOT/run/telemetry-failed"
+telemetry_stop="$REHEARSAL_ROOT/run/stop-telemetry"
+telemetry_log="$REHEARSAL_ROOT/runtime-telemetry.jsonl"
+telemetry_loop() {
+  while [[ ! -e "$telemetry_stop" ]]; do
+    local observed_at memory_kib disk_kib database_stats running_names all_names container_stats container_states
+    observed_at="$(date -u +%s%3N)"
+    memory_kib="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
+    disk_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')"
+    database_stats="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
+      'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
+        "SELECT pg_database_size(current_database()) || chr(124) || (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()) || chr(124) || (SELECT count(*) FROM \"HealthCheck\")"' \
+      2>/dev/null)" || { touch "$telemetry_failed"; return 1; }
+    running_names="$(docker ps --format '{{.Names}}')" || { touch "$telemetry_failed"; return 1; }
+    all_names="$(docker ps --all --format '{{.Names}}')" || { touch "$telemetry_failed"; return 1; }
+    if [[ -n "$running_names" ]]; then
+      local -a active_containers=()
+      mapfile -t active_containers <<< "$running_names"
+      container_stats="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}|{{.BlockIO}}' \
+        "${active_containers[@]}")" || { touch "$telemetry_failed"; return 1; }
+    else
+      container_stats=""
+    fi
+    if [[ -n "$all_names" ]]; then
+      local -a all_containers=()
+      mapfile -t all_containers <<< "$all_names"
+      container_states="$(for container in "${all_containers[@]}"; do
+        docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}' "$container"
+      done)" || { touch "$telemetry_failed"; return 1; }
+    else
+      container_states=""
+    fi
+    python3 -c 'import json,sys; print(json.dumps({"observed_at_epoch_ms":int(sys.argv[1]),"host_mem_available_kib":int(sys.argv[2]),"host_home_disk_available_kib":int(sys.argv[3]),"database_stats":sys.argv[4],"containers":sys.argv[5].splitlines(),"container_states":sys.argv[6].splitlines()}))' \
+      "$observed_at" "$memory_kib" "$disk_kib" "$database_stats" "$container_stats" "$container_states" >> "$telemetry_log" \
+      || { touch "$telemetry_failed"; return 1; }
+    sleep 2
+  done
+}
 probe_loop & probe_pid=$!
 write_loop & writer_pid=$!
+telemetry_loop & telemetry_pid=$!
 sleep 1
 [[ ! -e "$writer_failed" ]] || fail "the synthetic concurrent writer failed to start"
 
@@ -402,28 +452,34 @@ assert_serving_slot bodycast-app-prod bodycast-app-prod
 echo "REHEARSAL_PHASE=green-to-blue slot=bodycast-app-prod sha=$DEPLOY_SHA start_ms=$start_ms end_ms=$end_ms"
 printf 'green-to-blue\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
 
-touch "$probe_stop" "$writer_stop"
+touch "$probe_stop" "$writer_stop" "$telemetry_stop"
 wait "$probe_pid" || fail "continuous HTTP probe stopped unexpectedly"
 probe_pid=""
 wait "$writer_pid" || fail "concurrent-write capture stopped unexpectedly"
 writer_pid=""
+wait "$telemetry_pid" || fail "runtime resource/DB telemetry stopped unexpectedly"
+telemetry_pid=""
 [[ ! -e "$writer_failed" ]] || fail "synthetic concurrent writer failed"
+[[ ! -e "$telemetry_failed" ]] || fail "runtime resource/DB telemetry failed"
 write_summary="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
     "SELECT count(*) FROM \"HealthCheck\""')"
-write_digest="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
+docker compose -f docker-compose.prod.yml exec -T db sh -lc \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT id, \"createdAt\"::text FROM \"HealthCheck\" ORDER BY id"' \
-  | sha256sum | awk '{print $1}')"
+  > "$REHEARSAL_ROOT/healthcheck-ledger.tsv"
+write_digest="$(sha256sum "$REHEARSAL_ROOT/healthcheck-ledger.tsv" | awk '{print $1}')"
 [[ "$write_summary" =~ ^[0-9]+$ && "$write_summary" -gt 0 \
   && "$write_digest" =~ ^[a-f0-9]{64}$ ]] || fail "concurrent-write ledger is empty or could not be fingerprinted"
 
 probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
 write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
-python3 - "$probe_log" "$writer_log" "$phase_log" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" <<'PY'
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
+import hashlib
+import os
 import sys
 
-probe_path, write_path, phase_path, database_count, write_digest, probe_digest, write_log_digest = sys.argv[1:]
+probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
 rows = []
 with open(probe_path, encoding="utf-8") as evidence:
     rows = [json.loads(line) for line in evidence if line.strip()]
@@ -441,6 +497,16 @@ with open(write_path, encoding="utf-8") as evidence:
     writes = [json.loads(line)["committed_at_epoch_ms"] for line in evidence if line.strip()]
 if len(writes) != int(database_count) or not writes or len(write_digest) != 64:
     raise SystemExit("Committed synthetic writes do not match the persisted database ledger.")
+with open(telemetry_path, encoding="utf-8") as evidence:
+    telemetry = [json.loads(line) for line in evidence if line.strip()]
+def valid_telemetry(row):
+    database_stats = [int(value) for value in row["database_stats"].split("|")]
+    return (row["host_mem_available_kib"] > 0 and row["host_home_disk_available_kib"] > 0
+            and len(database_stats) == 3 and database_stats[0] > 0 and database_stats[1] > 0
+            and database_stats[2] >= 0 and row["containers"] and row["container_states"]
+            and not any(state.rsplit("|", 1)[-1] == "true" for state in row["container_states"]))
+if not telemetry or not all(valid_telemetry(row) for row in telemetry):
+    raise SystemExit("Runtime resource and database telemetry is incomplete.")
 with open(phase_path, encoding="utf-8") as evidence:
     windows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
 expected_phases = ["blue-to-green", "green-to-blue"]
@@ -451,12 +517,24 @@ for phase, start_ms, end_ms in windows:
     if not count:
         raise SystemExit(f"No durable concurrent write was observed during {phase}.")
     print(f"REHEARSAL_WRITE_WINDOW phase:{phase} count:{count}")
-for row in rows:
-    print("REHEARSAL_PROBE_JSON=" + json.dumps(row, separators=(",", ":")))
-for written_at in writes:
-    print(f"REHEARSAL_WRITE_COMMIT_EPOCH_MS={written_at}")
 print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
 print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
 print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
+files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path]
+summary = {
+    "candidateSha": deploy_sha,
+    "baseSha": base_sha,
+    "probeCount": len(rows),
+    "probeMaxGapMs": max_gap_ms,
+    "probeStatuses": sorted({row["status"] for row in rows}),
+    "syntheticWriteCount": int(database_count),
+    "databaseLedgerSha256": write_digest,
+    "windows": [window[0] for window in windows],
+    "telemetrySamples": len(telemetry),
+    "evidenceSha256": {os.path.basename(path): hashlib.sha256(open(path, "rb").read()).hexdigest() for path in files},
+}
+with open(summary_path, "w", encoding="utf-8") as output:
+    json.dump(summary, output, sort_keys=True, indent=2)
+    output.write("\n")
 PY
 echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue readiness_rollback=passed concurrent_write_preservation=passed"

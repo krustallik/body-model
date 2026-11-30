@@ -9,9 +9,11 @@ one-time derived-data operation and is not part of an ordinary app release.
 The production app workflow is manual-only (`workflow_dispatch`). It exposes
 owner-only, exact-current-main dispatches for
 non-serving deployment and the explicitly selected serving/recovery modes below.
-The fresh-empty-install path is owner-only and requires exact-current-main CI
-for both required workflows, an isolated rehearsal with retained evidence, and
-independent acceptance before production use. Recovered serving never runs
+The fresh-empty-install workflow enforces owner-only dispatch and exact-current-main
+CI for both required workflows. Before using this path in production, the operator
+must separately review retained isolated-rehearsal evidence and independent
+acceptance; the deploy workflow does not consume those records as automated gates.
+Recovered serving never runs
 Prisma migrations and keeps maintenance active until the PostgreSQL
 currentness fence commits the route. Manual deployment verifies the GitHub
 triggering actor against owner ID 126446430.

@@ -453,8 +453,8 @@ jobs:
             -o ConnectTimeout=10 "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" "$REMOTE_COMMAND"
           }
           ssh_pid="$REHEARSAL_SSH_PID"
-          ssh_input_fd="${REHEARSAL_SSH[1]}"
-          ssh_output_fd="${REHEARSAL_SSH[0]}"
+          exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"
+          exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"
           token_phase=0
           token_phases=(readiness-rollback forward reverse)
           evidence_stream=false
@@ -498,6 +498,7 @@ jobs:
             fi
           done
           exec {ssh_input_fd}>&-
+          exec {ssh_output_fd}<&-
           if ! wait "$ssh_pid"; then
             echo "Isolated deployment rehearsal SSH command failed." >&2
             exit 1

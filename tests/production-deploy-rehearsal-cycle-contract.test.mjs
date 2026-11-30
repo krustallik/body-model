@@ -102,6 +102,24 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
   });
 
+  it("keeps duplicated SSH coprocess descriptors open through evidence streaming", () => {
+    const inputDup = workflow.indexOf('exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"');
+    const outputDup = workflow.indexOf('exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"');
+    const readLoop = workflow.indexOf('while IFS= read -r -u "$ssh_output_fd" line; do');
+    const inputClose = workflow.indexOf('exec {ssh_input_fd}>&-');
+    const outputClose = workflow.indexOf('exec {ssh_output_fd}<&-');
+
+    expect(inputDup).toBeGreaterThanOrEqual(0);
+    expect(outputDup).toBeGreaterThanOrEqual(0);
+    expect(readLoop).toBeGreaterThanOrEqual(0);
+    expect(inputClose).toBeGreaterThanOrEqual(0);
+    expect(outputClose).toBeGreaterThanOrEqual(0);
+    expect(inputDup).toBeLessThan(readLoop);
+    expect(outputDup).toBeLessThan(readLoop);
+    expect(readLoop).toBeLessThan(inputClose);
+    expect(readLoop).toBeLessThan(outputClose);
+  });
+
   it("uses Docker status and stats without an inspect race during telemetry sampling", () => {
     const start = indexOf(wrapper, "telemetry_loop() {");
     const end = indexOf(wrapper, "probe_loop & probe_pid=$!");

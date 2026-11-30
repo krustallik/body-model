@@ -86,11 +86,12 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(cleanup).toContain('kill "$pid"');
     expect(cleanup).toContain('wait "$pid"');
     const successCleanupStart = cleanup.indexOf('if [[ "$status" -eq 0 ]]; then');
-    const composeCleanup = cleanup.indexOf('docker compose -f docker-compose.prod.yml down --volumes --remove-orphans >/dev/null || cleanup_status=1');
+    const composeCleanup = cleanup.indexOf('docker compose -f docker-compose.prod.yml --profile worker down --volumes --remove-orphans >/dev/null || cleanup_status=1');
     const containerCleanup = cleanup.indexOf('docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1');
     const networkCleanup = cleanup.indexOf('docker network rm gymbeam-internal >/dev/null || cleanup_status=1');
     const publishNetworkCleanup = cleanup.indexOf('docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1');
     const successCleanupEnd = cleanup.indexOf("\n  fi\n", successCleanupStart);
+    expect(compose).toContain('profiles: ["worker"]');
     expect(successCleanupStart).toBeGreaterThanOrEqual(0);
     expect(composeCleanup).toBeGreaterThan(successCleanupStart);
     expect(containerCleanup).toBeGreaterThan(composeCleanup);

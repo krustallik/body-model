@@ -158,7 +158,7 @@ cleanup_rehearsal() {
     [[ -n "$pid" ]] && wait "$pid" >/dev/null 2>&1 || true
   done
   if [[ "$status" -eq 0 ]]; then
-    docker compose -f docker-compose.prod.yml down --volumes --remove-orphans >/dev/null || cleanup_status=1
+    docker compose -f docker-compose.prod.yml --profile worker down --volumes --remove-orphans >/dev/null || cleanup_status=1
     docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1
     docker network rm gymbeam-internal >/dev/null || cleanup_status=1
     docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1

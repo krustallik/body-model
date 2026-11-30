@@ -306,6 +306,12 @@ jobs:
             "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
             "set -Eeuo pipefail; [[ -d '$REMOTE_HOME' && ! -L '$REMOTE_HOME' ]]; \
               [[ ! -e '$REMOTE_HOME/.cache' || ( -d '$REMOTE_HOME/.cache' && ! -L '$REMOTE_HOME/.cache' ) ]]; \
+              if pgrep -u \"\$(id -u)\" -f 'bash scripts/deploy-rehearsal\\.sh' >/dev/null; then \
+                echo 'An isolated rehearsal process is still active.' >&2; exit 1; \
+              else \
+                pgrep_status=\$?; \
+                [[ \"\$pgrep_status\" -eq 1 ]] || { echo 'Could not inspect isolated rehearsal processes.' >&2; exit \"\$pgrep_status\"; }; \
+              fi; \
               install -d -m 700 -- '$REMOTE_CACHE_PATH'; \
               [[ -d '$REMOTE_CACHE_PATH' && ! -L '$REMOTE_CACHE_PATH' ]]; \
               [[ ! -e '$REMOTE_CANDIDATE_IMAGE_TAR' && ! -L '$REMOTE_CANDIDATE_IMAGE_TAR' ]]; \
@@ -324,11 +330,13 @@ jobs:
           }
           trap cleanup_rehearsal_image EXIT
           CI_IMAGE_TRANSFER_ATTEMPTED=1
+          echo "Transferring candidate image to the isolated rehearsal host."
           scp -P "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
             "$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" \
             "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST:$REMOTE_CANDIDATE_IMAGE_TAR"
+          echo "Transferring immediate-parent image to the isolated rehearsal host."
           scp -P "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
@@ -378,9 +386,6 @@ jobs:
             && "$(git rev-parse "$DEPLOY_SHA^1")" == "$BASE_SHA" ]] || {
             echo "Candidate SHA is stale or the supplied base SHA is not its immediate first parent." >&2; exit 1;
           }
-          if ! git diff --quiet "$BASE_SHA" "$DEPLOY_SHA" -- prisma/schema.prisma prisma/migrations; then
-            echo "Candidate and immediate-parent Prisma schema/migration trees differ; refusing full rehearsal." >&2; exit 1;
-          fi
           git checkout --detach "$DEPLOY_SHA"
           [[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" \
             && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
@@ -409,6 +414,7 @@ jobs:
             '$DEPLOY_SHA_B64' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$BASE_SHA_B64' \
             '$DEPLOY_PATH_B64' '$REMOTE_CANDIDATE_IMAGE_TAR_B64' '$REMOTE_BASE_IMAGE_TAR_B64'"
 
+          echo "Starting the isolated deployment rehearsal on the host."
           request_oidc_token() {
             node --input-type=module <<'NODE'
           const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;

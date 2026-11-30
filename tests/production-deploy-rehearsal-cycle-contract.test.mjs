@@ -112,6 +112,13 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(rehearsalJob).toContain("if: needs.authorize.result == 'success'");
     expect(rehearsalJob).toContain("environment: bodycast-rehearsal");
     expect(rehearsalJob).toContain("id-token: write");
+    expect(workflow).not.toContain('git diff --quiet "$BASE_SHA" "$DEPLOY_SHA" -- prisma/schema.prisma prisma/migrations');
+    const hostIdleCheck = workflow.indexOf("An isolated rehearsal process is still active.");
+    const noActiveProcessStatus = workflow.indexOf(String.raw`[[ \"\$pgrep_status\" -eq 1 ]]`);
+    const imageTransfer = workflow.indexOf('echo "Transferring candidate image to the isolated rehearsal host."');
+    expect(hostIdleCheck).toBeGreaterThan(-1);
+    expect(noActiveProcessStatus).toBeGreaterThan(hostIdleCheck);
+    expect(noActiveProcessStatus).toBeLessThan(imageTransfer);
   });
 
   it("keeps duplicated SSH coprocess descriptors open through evidence streaming", () => {

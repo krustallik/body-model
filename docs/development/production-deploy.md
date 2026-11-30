@@ -179,10 +179,8 @@ candidate and its immediate first parent, plus exact-SHA migration-safety CI
 for the candidate. It downloads the app image artifacts from those exact run
 attempts; missing or expired artifacts stop the run before SSH. The host
 wrapper rechecks that the supplied base is the candidate's immediate parent
-and that the current `main` tip is still the candidate. If the candidate and
-parent differ in `prisma/schema.prisma` or `prisma/migrations`, the workflow
-records a skip and does not access the host or transfer images. That case
-requires the separately authorized migration rehearsal path.
+and that the current `main` tip is still the candidate. The full isolated
+rehearsal runs for schema-changing candidates as well as app-only candidates.
 
 Configure the protected GitHub environment `bodycast-rehearsal` with these six
 secrets: `REHEARSAL_SSH_PRIVATE_KEY`, `REHEARSAL_SSH_HOST`,

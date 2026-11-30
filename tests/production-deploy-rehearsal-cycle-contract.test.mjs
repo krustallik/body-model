@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 const wrapper = readFileSync(resolve("scripts/deploy-rehearsal.sh"), "utf8").replace(/\r\n/g, "\n");
 const workflow = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
+const compose = readFileSync(resolve("docker-compose.prod.yml"), "utf8").replace(/\r\n/g, "\n");
 
 function indexOf(source, fragment) {
   const index = source.indexOf(fragment);
@@ -12,6 +13,20 @@ function indexOf(source, fragment) {
 }
 
 describe("isolated deployment rehearsal cycle contract", () => {
+  it("keeps app and database on internal networks and publishes only loopback Caddy", () => {
+    expect(wrapper).toContain(
+      "docker network create --internal gymbeam-internal",
+    );
+    expect(wrapper).toContain(
+      "docker network create --opt com.docker.network.bridge.enable_ip_masquerade=false bodycast-rehearsal-publish",
+    );
+    expect(wrapper).toContain("--network bodycast-rehearsal-publish");
+    expect(wrapper).toContain("docker network connect gymbeam-internal gymbeam-caddy");
+    expect(wrapper).toContain('--publish "127.0.0.1:${https_port}:443"');
+    expect(compose).toContain("backend:\n    name: bodycast-backend-prod\n    internal: true");
+    expect(compose).toContain("shared-proxy:\n    external: true\n    name: gymbeam-internal");
+  });
+
   it("requests a fresh protected rehearsal OIDC token immediately before each deploy phase", () => {
     expect(workflow).toContain('url.searchParams.set("audience", "bodycast-isolated-rehearsal")');
     expect(workflow).toContain("coproc REHEARSAL_SSH {");
@@ -74,12 +89,14 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const composeCleanup = cleanup.indexOf('docker compose -f docker-compose.prod.yml down --volumes --remove-orphans >/dev/null || cleanup_status=1');
     const containerCleanup = cleanup.indexOf('docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1');
     const networkCleanup = cleanup.indexOf('docker network rm gymbeam-internal >/dev/null || cleanup_status=1');
+    const publishNetworkCleanup = cleanup.indexOf('docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1');
     const successCleanupEnd = cleanup.indexOf("\n  fi\n", successCleanupStart);
     expect(successCleanupStart).toBeGreaterThanOrEqual(0);
     expect(composeCleanup).toBeGreaterThan(successCleanupStart);
     expect(containerCleanup).toBeGreaterThan(composeCleanup);
     expect(networkCleanup).toBeGreaterThan(containerCleanup);
-    expect(successCleanupEnd).toBeGreaterThan(networkCleanup);
+    expect(publishNetworkCleanup).toBeGreaterThan(networkCleanup);
+    expect(successCleanupEnd).toBeGreaterThan(publishNetworkCleanup);
     const fileCleanup = cleanup.indexOf('rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1');
     expect(fileCleanup).toBeGreaterThan(successCleanupEnd);
     const evidenceRemovalGuard = cleanup.indexOf('if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then\n    rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1');

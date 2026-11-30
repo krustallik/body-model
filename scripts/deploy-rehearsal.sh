@@ -59,7 +59,9 @@ cpu_count="$(nproc)"
   || fail "isolated rehearsal requires at least 4 GiB available memory, 10 GiB home disk, and 2 CPUs"
 printf 'REHEARSAL_HOST_RESOURCES=memory_mib:%s disk_mib:%s cpu:%s\n' \
   "$((memory_available_kib / 1024))" "$((disk_available_kib / 1024))" "$cpu_count"
-[[ -z "$(docker ps --all --quiet)" && -z "$(docker network ls --filter name=^gymbeam-internal$ --quiet)" \
+[[ -z "$(docker ps --all --quiet)" \
+  && -z "$(docker network ls --filter name=^gymbeam-internal$ --quiet)" \
+  && -z "$(docker network ls --filter name=^bodycast-rehearsal-publish$ --quiet)" \
   && -z "$(docker volume ls --quiet)" ]] || fail "the rehearsal Docker daemon is not empty"
 
 REHEARSAL_ROOT="$HOME_REAL/.cache/bodycast-rehearsal/${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA:0:12}"
@@ -159,6 +161,7 @@ cleanup_rehearsal() {
     docker compose -f docker-compose.prod.yml down --volumes --remove-orphans >/dev/null || cleanup_status=1
     docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1
     docker network rm gymbeam-internal >/dev/null || cleanup_status=1
+    docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1
   fi
   rm -f -- .env "${token_files[@]}" "${route_header:-}" || cleanup_status=1
   if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
@@ -176,6 +179,7 @@ cleanup_rehearsal() {
 trap cleanup_rehearsal EXIT
 
 docker network create --internal gymbeam-internal >/dev/null
+docker network create --opt com.docker.network.bridge.enable_ip_masquerade=false bodycast-rehearsal-publish >/dev/null
 docker pull caddy@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f >/dev/null
 docker load --input "$BASE_TAR" >/dev/null
 docker load --input "$CANDIDATE_TAR" >/dev/null
@@ -185,7 +189,7 @@ docker load --input "$CANDIDATE_TAR" >/dev/null
   || fail "candidate image label does not match exact main SHA"
 docker image tag "bodycast-app:$BASE_SHA" bodycast-app:latest
 
-docker run --detach --name gymbeam-caddy --restart=no --user 0:0 --network gymbeam-internal \
+docker run --detach --name gymbeam-caddy --restart=no --user 0:0 --network bodycast-rehearsal-publish \
   --publish "127.0.0.1:${https_port}:443" \
   --volume "$CADDY_ROUTES_PATH:/etc/caddy/bodycast:ro" \
   --volume "$REHEARSAL_ROOT/caddy-admin:/run/caddy-admin" \
@@ -193,6 +197,7 @@ docker run --detach --name gymbeam-caddy --restart=no --user 0:0 --network gymbe
   --volume "$REHEARSAL_ROOT/caddy-config:/config" \
   --volume "$REHEARSAL_ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" \
   caddy@sha256:d8542f48d34a9cf4e4c11a478865229840e87e4c96ea3f439101f31a5d35f75f >/dev/null
+docker network connect gymbeam-internal gymbeam-caddy
 
 docker compose -f docker-compose.prod.yml --profile tools build migrate
 docker compose -f docker-compose.prod.yml up -d --no-deps db

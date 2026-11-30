@@ -205,8 +205,12 @@ the wrapper requires no existing containers, no volumes, no `gymbeam-internal`
 network, at least 4 GiB available memory, at least 10 GiB available disk under
 the rehearsal home, and at least two CPUs. The cache, runtime state, route
 files, Caddy data and per-run workspace are kept under that home. The app is
-bound only to a dynamically selected `127.0.0.1` port with `APP_HOST=localhost`;
-the rehearsal does not publish or change the production Caddy route.
+bound only to a dynamically selected `127.0.0.1` port with `APP_HOST=localhost`.
+The app and database remain on Docker internal networks without host-published
+ports. Rootless Docker does not publish a host port for a container attached
+only to an internal network, so the rehearsal Caddy also joins a separate
+publish bridge with IP masquerading disabled; its HTTPS port is still bound
+only to loopback. This does not change the production Caddy route.
 
 The workflow mints only the `bodycast-isolated-rehearsal` OIDC audience under
 the `bodycast-rehearsal` environment. The host verifies the signed rehearsal

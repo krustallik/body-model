@@ -102,6 +102,18 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
   });
 
+  it("runs the full rehearsal after authorization regardless of Prisma-tree differences", () => {
+    const rehearsalStart = indexOf(workflow, "\n  rehearse:\n");
+    const rehearsalJob = workflow.slice(rehearsalStart);
+
+    expect(workflow).not.toContain("prisma_tree_unchanged");
+    expect(workflow).not.toContain("skip-full-rehearsal");
+    expect(rehearsalJob).toContain("needs: authorize");
+    expect(rehearsalJob).toContain("if: needs.authorize.result == 'success'");
+    expect(rehearsalJob).toContain("environment: bodycast-rehearsal");
+    expect(rehearsalJob).toContain("id-token: write");
+  });
+
   it("keeps duplicated SSH coprocess descriptors open through evidence streaming", () => {
     const inputDup = workflow.indexOf('exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"');
     const outputDup = workflow.indexOf('exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"');

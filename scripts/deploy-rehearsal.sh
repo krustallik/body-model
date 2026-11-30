@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run the real app-only deploy/cutover scripts against a dedicated rootless Docker daemon.
+# Run the real app deploy/cutover scripts against a dedicated rootless Docker daemon.
 set -Eeuo pipefail
 
 fail() { echo "Isolated deployment rehearsal blocked: $1" >&2; exit 1; }
@@ -19,8 +19,6 @@ DEPLOY_SHA="$1" RUN_ID="$2" RUN_ATTEMPT="$3" BASE_SHA="$4" CANDIDATE_TAR="$5" BA
   && "$(git rev-parse "$DEPLOY_SHA^")" == "$BASE_SHA" \
   && "$(git rev-parse refs/remotes/origin/main)" == "$DEPLOY_SHA" ]] || fail "checkout is not the exact current-main SHA with the supplied immediate parent"
 [[ -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || fail "checkout contains uncommitted or untracked files"
-[[ -z "$(git diff --name-only "$BASE_SHA" "$DEPLOY_SHA" -- prisma/schema.prisma prisma/migrations)" ]] \
-  || fail "schema or migration changes require a separately authorized migration rehearsal"
 [[ -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || fail "candidate checkout is not clean"
 
 HOME_REAL="$(realpath -e "$HOME")"

@@ -233,6 +233,15 @@ bootstrap and all database operations are confined to this new synthetic
 database in the rootless daemon; no production database credentials or data are
 used.
 
+Each full rehearsal starts its disposable PostgreSQL from the checked-in
+79-migration empty-install baseline. The candidate migrator applies the
+remaining migrations from the exact candidate tree before either app slot
+starts; the immediate-parent app and candidate app then run against that
+resulting schema. A Prisma diff therefore does not skip the app/cutover
+rehearsal. Populated historical-upgrade and encrypted backup/restore behavior
+remain covered by the exact-SHA migration-safety CI integration jobs; this VPS
+path does not invoke production migration authorization or mutate production.
+
 The full rehearsal consumes three distinct OIDC attestations within the same
 owner-dispatched run: it first stops only the exact candidate container during
 readiness and proves the parent route/app remain healthy, then completes a

@@ -36,7 +36,6 @@ jobs:
       base_ci_run_attempt: ${{ steps.gate.outputs.base_ci_run_attempt }}
       base_ci_run_url: ${{ steps.gate.outputs.base_ci_run_url }}
       migration_ci_run_url: ${{ steps.gate.outputs.migration_ci_run_url }}
-      prisma_tree_unchanged: ${{ steps.gate.outputs.prisma_tree_unchanged }}
     steps:
       - name: Checkout main authorization helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -99,17 +98,6 @@ jobs:
           [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" != "$DISPATCH_SHA" ]] || {
             echo "::error::The current main candidate has no valid immediate parent SHA."; exit 1;
           }
-          if git diff --quiet "$BASE_SHA" "$DISPATCH_SHA" -- prisma/schema.prisma prisma/migrations; then
-            PRISMA_TREE_UNCHANGED=true
-          else
-            diff_status=$?
-            if [[ "$diff_status" -eq 1 ]]; then
-              PRISMA_TREE_UNCHANGED=false
-            else
-              echo "::error::Could not compare candidate and parent Prisma schema/migration trees."; exit "$diff_status"
-            fi
-          fi
-
           gh api --paginate --jq '.workflow_runs[] | @json' \
             "repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100" \
             > "$RUNNER_TEMP/rehearsal-ci-runs.jsonl"
@@ -150,7 +138,6 @@ jobs:
             echo "base_ci_run_attempt=$BASE_CI_RUN_ATTEMPT"
             echo "base_ci_run_url=$BASE_CI_RUN_URL"
             echo "migration_ci_run_url=$MIGRATION_CI_RUN_URL"
-            echo "prisma_tree_unchanged=$PRISMA_TREE_UNCHANGED"
           } >> "$GITHUB_OUTPUT"
           {
             echo "## Isolated deployment rehearsal authorization"
@@ -159,11 +146,6 @@ jobs:
             echo "- immediate parent SHA: `$BASE_SHA`"
             echo "- parent exact-SHA CI: $BASE_CI_RUN_URL (attempt $BASE_CI_RUN_ATTEMPT)"
             echo "- exact-SHA migration safety CI: $MIGRATION_CI_RUN_URL"
-            if [[ "$PRISMA_TREE_UNCHANGED" == "true" ]]; then
-              echo "- Prisma schema/migration tree: identical to the immediate parent; full rehearsal may run"
-            else
-              echo "- Prisma schema/migration tree: changed from the immediate parent; full rehearsal will be skipped"
-            fi
             echo "- target environment: `bodycast-rehearsal`"
             echo "- rehearsal uses a separate SSH identity and a single-audience rehearsal attestation"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -171,7 +153,7 @@ jobs:
   rehearse:
     name: Run isolated deploy rehearsal
     needs: authorize
-    if: needs.authorize.result == 'success' && needs.authorize.outputs.prisma_tree_unchanged == 'true'
+    if: needs.authorize.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: bodycast-rehearsal
@@ -589,18 +571,3 @@ jobs:
           path: ${{ runner.temp }}/bodycast-rehearsal-evidence/
           if-no-files-found: error
           retention-days: 90
-
-  skip-full-rehearsal:
-    name: Skip full rehearsal because Prisma changed
-    needs: authorize
-    if: needs.authorize.result == 'success' && needs.authorize.outputs.prisma_tree_unchanged == 'false'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Record schema-change skip
-        run: |
-          {
-            echo "## Full deploy rehearsal skipped"
-            echo "The immediate parent and candidate have different Prisma schema or migration trees. No rehearsal host access or image transfer was performed."
-          } >> "$GITHUB_STEP_SUMMARY"

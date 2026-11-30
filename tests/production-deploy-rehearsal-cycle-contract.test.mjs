@@ -107,8 +107,18 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain("run_attempt reverse 2");
   });
 
-  it("terminates authorization output so Bash read succeeds under errexit", () => {
-    expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
+  it("requires exact-SHA CI for the candidate and builds the previous app from its exact parent source", () => {
+    const parentBuild = indexOf(workflow, "- name: Build exact immediate-parent production image");
+    const sshConfiguration = indexOf(workflow, "- name: Verify rehearsal SSH settings and pin the isolated host");
+
+    expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
+    expect(workflow).not.toContain('latestSuccessful(".github/workflows/ci.yml", baseSha');
+    expect(workflow).toContain('ref: ${{ needs.authorize.outputs.base_sha }}');
+    expect(workflow).toContain('--build-arg "BODYCAST_RELEASE_SHA=$BASE_SHA"');
+    expect(workflow).toContain('--tag "bodycast-app:$BASE_SHA"');
+    expect(workflow).toContain('docker save "bodycast-app:$BASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$BASE_SHA.tar"');
+    expect(workflow).toContain('echo "- parent app image: built from the exact immediate-parent source SHA in this isolated rehearsal job"');
+    expect(parentBuild).toBeLessThan(sshConfiguration);
   });
 
   it("runs the full rehearsal after authorization regardless of Prisma-tree differences", () => {

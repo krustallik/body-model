@@ -176,10 +176,13 @@ Dispatch `.github/workflows/deploy-rehearsal.yml` manually from canonical
 `main`, as owner ID `126446430`, with `confirm_rehearsal=rehearse-isolated-deploy`
 and the full 40-character `commit_sha`. The candidate SHA must still equal the
 workflow SHA and fetched current `main` immediately before host access. The
-workflow requires successful exact-SHA `BodyCast CI/CD` push runs for the
-candidate and its immediate first parent, plus exact-SHA migration-safety CI
-for the candidate. It downloads the app image artifacts from those exact run
-attempts; missing or expired artifacts stop the run before SSH. The host
+workflow requires successful exact-SHA `BodyCast CI/CD` and migration-safety
+CI push runs for the candidate. It downloads the candidate image artifact from
+that exact run attempt, then builds the previous app image from the exact
+immediate-parent source SHA in the isolated GitHub runner. The parent source is
+not treated as an independently CI-accepted candidate; it is the old app used
+to verify the candidate's migration and slot compatibility. Missing candidate
+artifacts or a failed parent production-image build stop the run before SSH. The host
 wrapper rechecks that the supplied base is the candidate's immediate parent
 and that the current `main` tip is still the candidate. The full isolated
 rehearsal runs for schema-changing candidates as well as app-only candidates.
@@ -221,8 +224,8 @@ workflow identity, exact SHA, run and attempt using its separate rehearsal
 policy. It does not reuse the production deploy audience or authorize
 production DDL.
 
-The wrapper loads the exact parent and candidate CI images into the isolated
-daemon and checks their release-SHA labels. It creates a new synthetic
+The wrapper loads the exact parent-source build and candidate-CI images into the
+isolated daemon and checks their release-SHA labels. It creates a new synthetic
 PostgreSQL installation with generated local credentials, applies the checked-in
 empty-install baseline and bootstrap, then starts the immediate-parent app as
 the initial serving slot. A private Caddy container serves that app on the

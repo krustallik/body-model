@@ -155,7 +155,7 @@ jobs:
     needs: authorize
     if: needs.authorize.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     environment: bodycast-rehearsal
     permissions:
       contents: read
@@ -312,6 +312,9 @@ jobs:
                 pgrep_status=\$?; \
                 [[ \"\$pgrep_status\" -eq 1 ]] || { echo 'Could not inspect isolated rehearsal processes.' >&2; exit \"\$pgrep_status\"; }; \
               fi; \
+              echo \"REHEARSAL_HOST_CPU_COUNT=\$(nproc)\"; \
+              echo \"REHEARSAL_HOST_MEM_AVAILABLE_KIB=\$(awk '/^MemAvailable:/ { print \$2 }' /proc/meminfo)\"; \
+              echo \"REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB=\$(df -Pk '$REMOTE_HOME' | awk 'NR == 2 { print \$4 }')\"; \
               install -d -m 700 -- '$REMOTE_CACHE_PATH'; \
               [[ -d '$REMOTE_CACHE_PATH' && ! -L '$REMOTE_CACHE_PATH' ]]; \
               [[ ! -e '$REMOTE_CANDIDATE_IMAGE_TAR' && ! -L '$REMOTE_CANDIDATE_IMAGE_TAR' ]]; \
@@ -331,17 +334,17 @@ jobs:
           trap cleanup_rehearsal_image EXIT
           CI_IMAGE_TRANSFER_ATTEMPTED=1
           echo "Transferring candidate image to the isolated rehearsal host."
-          gzip -1 -c "$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" | timeout 8m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+          dd if="$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" bs=4M status=progress | timeout 20m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
             "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
-            "umask 077; gzip -dc > '$REMOTE_CANDIDATE_IMAGE_TAR'"
+            "umask 077; cat > '$REMOTE_CANDIDATE_IMAGE_TAR'"
           echo "Transferring immediate-parent image to the isolated rehearsal host."
-          gzip -1 -c "$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" | timeout 8m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+          dd if="$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" bs=4M status=progress | timeout 20m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
             "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
-            "umask 077; gzip -dc > '$REMOTE_BASE_IMAGE_TAR'"
+            "umask 077; cat > '$REMOTE_BASE_IMAGE_TAR'"
 
           REMOTE_SCRIPT="$(cat <<'REMOTE'
           set -Eeuo pipefail

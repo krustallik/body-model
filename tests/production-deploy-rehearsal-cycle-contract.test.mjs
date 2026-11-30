@@ -28,6 +28,15 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(compose).toContain("shared-proxy:\n    external: true\n    name: gymbeam-internal");
   });
 
+  it("gives the previous app time to drain in-flight requests after cutover", () => {
+    const deploy = readFileSync(resolve("scripts/deploy.sh"), "utf8").replace(/\r\n/g, "\n");
+    const gracefulStop = deploy.indexOf('if ! compose_app_slot stop "$target_service"');
+    const emergencyStop = deploy.indexOf('docker stop --time 0 "$target_container"', gracefulStop);
+    expect(compose).toContain("stop_grace_period: 1m");
+    expect(gracefulStop).toBeGreaterThanOrEqual(0);
+    expect(emergencyStop).toBeGreaterThan(gracefulStop);
+  });
+
   it("cleans only known stale rehearsal resources after confirming the dedicated rootless daemon", () => {
     const rootlessGuard = indexOf(wrapper, 'if not isinstance(options, list) or "name=rootless" not in options:');
     const evidenceGuard = indexOf(wrapper, 'fail "this workflow attempt already has rehearsal state"');

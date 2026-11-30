@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -108,13 +109,14 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const recheck = 'remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)"';
     const absent = 'if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi';
 
-    expect(telemetry).toContain('all_container_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)"');
+    expect(telemetry).toContain('all_container_rows="$(docker ps --all --no-trunc --format \'{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.oneoff"}}\' 2>/dev/null)"');
+    expect(telemetry).toContain('if [[ "${oneoff,,}" == true ]]; then continue; fi');
     expect(telemetry).toContain('if ! container_state="$(docker inspect');
     expect(telemetry).toContain('if ! container_stat="$(docker stats');
     expect(telemetry.split(recheck)).toHaveLength(3);
     expect(telemetry.split(absent)).toHaveLength(3);
-    expect(telemetry).toContain('"Docker inspect failed for a container that remains present" > "$telemetry_failed"');
-    expect(telemetry).toContain('"Docker stats failed for a container that remains present" > "$telemetry_failed"');
+    expect(telemetry).toContain('Docker inspect failed for service container %.12s (%s) that remains present');
+    expect(telemetry).toContain('Docker stats failed for service container %.12s (%s) that remains present');
     expect(telemetry).toContain('"database telemetry query failed" > "$telemetry_failed"');
     expect(telemetry).toContain("return 1");
   });
@@ -183,7 +185,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login"');
   });
 
-  it("requires durable concurrent writes and validates timestamped one-second HTTP probes", () => {
+  it("requires durable concurrent writes and validates timestamped HTTPS probes with bounded gaps", () => {
     expect(wrapper).toContain('INSERT INTO \\"HealthCheck\\" DEFAULT VALUES');
     expect(wrapper).toContain('printf \'{"committed_at_epoch_ms":%s}\\n\'');
     expect(wrapper).toContain("write_loop & writer_pid=$!");
@@ -197,8 +199,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2');
     expect(wrapper).toContain('REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}');
 
-    expect(wrapper).toContain('observed_at="$(date -u +%s.%3N)"');
-    expect(wrapper).toContain('"observed_at_epoch_seconds":%s');
+    expect(wrapper).toContain('observed_at="$(date -u +%s%3N)"');
+    expect(wrapper).toContain('"observed_at_epoch_ms":%s');
     expect(wrapper).toContain("sleep 1");
     expect(wrapper).toContain('probe_loop & probe_pid=$!');
     expect(wrapper).toContain('if len(rows) < 10:');
@@ -208,18 +210,41 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const validatorEnd = wrapper.indexOf("\nPY\n", validatorStart);
     expect(validatorEnd, "missing inline rehearsal evidence validator").toBeGreaterThan(validatorStart);
     const validator = wrapper.slice(validatorStart, validatorEnd);
-    expect(validator).toContain('row["observed_at_epoch_seconds"]');
+    expect(validator).toContain('row["observed_at_epoch_ms"]');
+    expect(validator).toContain("not isinstance(timestamp, int) or isinstance(timestamp, bool)");
     expect(validator).toContain("probe_timestamps");
     expect(validator).toContain("right <= left");
     expect(validator).toContain("zip(probe_timestamps, probe_timestamps[1:])");
     expect(validator).toContain("max_gap_ms");
     expect(validator).toContain("if max_gap_ms > 10000:");
+    expect(validator).toContain("max((right - left for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)");
+    expect(validator).not.toContain("int((right - left) * 1000)");
     expect(validator).toContain('raise SystemExit("Continuous HTTPS probe cadence exceeded the 10-second tolerance.")');
     expect(validator).toContain('row.get("status") != "200"');
     expect(validator).toContain('expected_phases = ["blue-to-green", "green-to-blue"]');
     expect(validator).toContain("if [window[0] for window in windows] != expected_phases:");
     expect(validator).toContain("raise SystemExit");
     expect(indexOf(wrapper, "REHEARSAL_RESULT=PASS")).toBeGreaterThan(validatorEnd);
+  });
+
+  it("accepts exactly 10,000 ms and rejects a 10,001 ms probe gap", () => {
+    const validatorStart = indexOf(wrapper, 'python3 - "$probe_log"');
+    const validatorEnd = wrapper.indexOf("\nPY\n", validatorStart);
+    const validator = wrapper.slice(validatorStart, validatorEnd);
+    const gapExpression = validator.match(/^max_gap_ms = (.+)$/m)?.[1];
+    expect(gapExpression).toBeDefined();
+
+    const python = process.platform === "win32" ? "python" : "python3";
+    const result = spawnSync(python, ["-c", [
+      "cases = ([1795900000000, 1795900010000], [1795900000000, 1795900010001])",
+      `for probe_timestamps in cases: print(${gapExpression})`,
+    ].join("\n")], { encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    const [atLimit, overLimit] = result.stdout.trim().split(/\s+/).map(Number);
+    expect(atLimit).toBe(10000);
+    expect(overLimit).toBe(10001);
+    expect(atLimit <= 10000).toBe(true);
+    expect(overLimit <= 10000).toBe(false);
   });
 
   it("archives raw cycle evidence and timestamped runtime/database telemetry for audit", () => {
@@ -243,12 +268,21 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain("docker ps --all --format '{{.Names}}'");
     expect(wrapper).toContain("MemAvailable");
     expect(wrapper).toContain("df -Pk");
+    expect(wrapper).toContain("nproc");
+    expect(wrapper).toContain("/proc/loadavg");
+    expect(wrapper).toContain("/proc/diskstats");
+    expect(wrapper).toContain('"oom_kill"');
+    expect(wrapper).toContain("systemctl --system list-units --type=service");
     expect(wrapper).toContain("pg_database_size");
     expect(wrapper).toContain("pg_stat_activity");
+    expect(wrapper).toContain("current_setting(\\$\\$max_connections\\$\\$)");
     expect(wrapper).toContain('count(*) FROM \\"HealthCheck\\"');
     expect(wrapper).toContain(".State.Health");
     expect(wrapper).toContain(".RestartCount");
     expect(wrapper).toContain(".State.OOMKilled");
+    expect(wrapper).toContain(".HostConfig.Memory");
+    expect(wrapper).toContain(".HostConfig.NanoCpus");
+    expect(wrapper).toContain(".HostConfig.PidsLimit");
 
     const hostInvocation = indexOf(workflow, "Transfer image and invoke fixed rehearsal wrapper");
     const artifactUpload = indexOf(workflow, "uses: actions/upload-artifact@");
@@ -259,10 +293,17 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow.slice(artifactUpload)).toMatch(/retention-days:\s*\d+/);
     expect(workflow).toContain("sha256sum -c");
     expect(workflow).toContain("REHEARSAL_EVIDENCE_SHA256=");
+    expect(workflow).toContain('probe_timestamps = [row["observed_at_epoch_ms"] for row in probes]');
+    expect(workflow).toContain("not isinstance(timestamp, int) or isinstance(timestamp, bool)");
     expect(workflow).toContain("if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):");
+    expect(workflow).toContain("raw_max_gap_ms = max((right - left for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)");
     expect(workflow).toContain("raw_max_gap_ms > 10000");
     expect(workflow).toContain('summary.get("probeMaxGapMs") != raw_max_gap_ms');
     expect(workflow).toContain('row.get("status") != "200"');
+    expect(workflow).toContain('len(database_stats) != 4');
+    expect(workflow).toContain('row["host_oom_kills"] < 0');
+    expect(workflow).toContain('row["systemd_services"]');
+    expect(workflow).toContain('state[6] == "true"');
     expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_BEGIN");
     expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_END");
   });

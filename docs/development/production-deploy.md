@@ -244,11 +244,20 @@ and requires writes during both rotations. One-second HTTPS probes run
 continuously through the transitions; acceptance requires every sampled status
 to be HTTP 200, strictly increasing timestamps, and no interval over the
 owner-approved 10,000 ms maximum.
+The one-second sleep is an implementation cadence, not an additional
+acceptance threshold; longer intervals are accepted up to that maximum.
+Probe timestamps are integer epoch milliseconds, and both the host wrapper and
+workflow validator compare integer gaps so a gap above 10,000 ms cannot pass
+through floating-point rounding.
 
-During the run, the wrapper records timestamped host and isolated-container
-resource samples (available memory and disk, CPU, memory use, network I/O and
-block I/O), per-container status/health, restart count and `OOMKilled` state,
-plus synthetic PostgreSQL size, connection count and `HealthCheck` row count.
+During the run, the wrapper records timestamped host CPU count/load, available
+memory and home-disk space, disk I/O counters, host OOM count and systemd
+service states. Isolated service-container samples include CPU, memory,
+network I/O, block I/O, status/health, restart and OOM state, and configured
+memory/CPU/process limits. Synthetic PostgreSQL telemetry includes database
+size, current and maximum connections, and `HealthCheck` row count. Transient
+Compose one-off tool containers are excluded; they do not represent serving
+apps or workers.
 The evidence artifact contains these runtime samples along with
 `continuous-probes.jsonl`, `concurrent-writes.jsonl`,
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,

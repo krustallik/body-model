@@ -301,11 +301,11 @@ probe_stop="$REHEARSAL_ROOT/run/stop-probes"
 probe_loop() {
   while [[ ! -e "$probe_stop" ]]; do
     local observed_at response status duration
-    observed_at="$(date -u +%s.%3N)"
+    observed_at="$(date -u +%s%3N)"
     response="$(curl --silent --show-error --max-time 3 --output /dev/null \
       --write-out '%{http_code} %{time_total}' "https://localhost:$https_port/login" 2>/dev/null || true)"
     read -r status duration <<< "$response"
-    printf '{"observed_at_epoch_seconds":%s,"status":"%s","duration_seconds":%s}\n' \
+    printf '{"observed_at_epoch_ms":%s,"status":"%s","duration_seconds":%s}\n' \
       "$observed_at" "${status:-000}" "${duration:-0}" >> "$probe_log"
     sleep 1
   done
@@ -327,26 +327,35 @@ telemetry_stop="$REHEARSAL_ROOT/run/stop-telemetry"
 telemetry_log="$REHEARSAL_ROOT/runtime-telemetry.jsonl"
 telemetry_loop() {
   while [[ ! -e "$telemetry_stop" ]]; do
-    local observed_at memory_kib disk_kib database_stats container_stats container_states
-    local all_container_ids remaining_ids container_id container_state container_stat container_running
+    local observed_at cpu_count memory_kib disk_kib loadavg disk_io host_oom_kills systemd_services
+    local database_stats container_stats container_states
+    local all_container_rows remaining_ids container_id container_name oneoff container_state container_stat container_running
     observed_at="$(date -u +%s%3N)"
+    cpu_count="$(nproc)" || { printf '%s\n' "host CPU count unavailable" > "$telemetry_failed"; return 1; }
     memory_kib="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
     disk_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')"
+    loadavg="$(awk '{ print $1 "|" $2 "|" $3 }' /proc/loadavg)" || { printf '%s\n' "host load average unavailable" > "$telemetry_failed"; return 1; }
+    disk_io="$(awk '$3 !~ /^(loop|ram|fd|sr)/ { print $3 ":" $6 ":" $10 }' /proc/diskstats)" || { printf '%s\n' "host disk I/O counters unavailable" > "$telemetry_failed"; return 1; }
+    host_oom_kills="$(awk '$1 == "oom_kill" { print $2; found=1 } END { if (!found) exit 1 }' /proc/vmstat)" \
+      || { printf '%s\n' "host OOM counter unavailable" > "$telemetry_failed"; return 1; }
+    systemd_services="$(systemctl --system list-units --type=service --all --no-legend --plain --no-pager 2>/dev/null \
+      | awk 'NF >= 4 { print $1 "|" $3 "|" $4 }')" \
+      || { printf '%s\n' "systemd service health unavailable" > "$telemetry_failed"; return 1; }
     database_stats="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
       'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
-        "SELECT pg_database_size(current_database()) || chr(124) || (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()) || chr(124) || (SELECT count(*) FROM \"HealthCheck\")"' \
+        "SELECT pg_database_size(current_database()) || chr(124) || (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()) || chr(124) || current_setting(\$\$max_connections\$\$) || chr(124) || (SELECT count(*) FROM \"HealthCheck\")"' \
       2>/dev/null)" || { printf '%s\n' "database telemetry query failed" > "$telemetry_failed"; return 1; }
-    all_container_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container listing failed" > "$telemetry_failed"; return 1; }
+    all_container_rows="$(docker ps --all --no-trunc --format '{{.ID}}|{{.Names}}|{{.Label "com.docker.compose.oneoff"}}' 2>/dev/null)" \
+      || { printf '%s\n' "Docker container listing failed" > "$telemetry_failed"; return 1; }
     container_stats=""
     container_states=""
-    while IFS= read -r container_id; do
+    while IFS='|' read -r container_id container_name oneoff; do
       [[ -n "$container_id" ]] || continue
-      if ! container_state="$(docker inspect --format '{{.Id}}|{{.Name}}|{{.State.Running}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}' "$container_id" 2>/dev/null)"; then
-        # `compose run --rm` helper containers can disappear between `ps` and
-        # `inspect`; tolerate only that verified race, not a Docker failure.
+      if [[ "${oneoff,,}" == true ]]; then continue; fi
+      if ! container_state="$(docker inspect --format '{{.Id}}|{{.Name}}|{{.State.Running}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}|{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.PidsLimit}}' "$container_id" 2>/dev/null)"; then
         remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container recheck failed after inspect" > "$telemetry_failed"; return 1; }
         if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi
-        printf '%s\n' "Docker inspect failed for a container that remains present" > "$telemetry_failed"
+        printf 'Docker inspect failed for service container %.12s (%s) that remains present\n' "$container_id" "$container_name" > "$telemetry_failed"
         return 1
       fi
       container_states+="$container_state"$'\n'
@@ -355,14 +364,14 @@ telemetry_loop() {
         if ! container_stat="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}|{{.BlockIO}}' "$container_id" 2>/dev/null)"; then
           remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container recheck failed after stats" > "$telemetry_failed"; return 1; }
           if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi
-          printf '%s\n' "Docker stats failed for a container that remains present" > "$telemetry_failed"
+          printf 'Docker stats failed for service container %.12s (%s) that remains present\n' "$container_id" "$container_name" > "$telemetry_failed"
           return 1
         fi
         container_stats+="$container_stat"$'\n'
       fi
-    done <<< "$all_container_ids"
-    python3 -c 'import json,sys; print(json.dumps({"observed_at_epoch_ms":int(sys.argv[1]),"host_mem_available_kib":int(sys.argv[2]),"host_home_disk_available_kib":int(sys.argv[3]),"database_stats":sys.argv[4],"containers":sys.argv[5].splitlines(),"container_states":sys.argv[6].splitlines()}))' \
-      "$observed_at" "$memory_kib" "$disk_kib" "$database_stats" "$container_stats" "$container_states" >> "$telemetry_log" \
+    done <<< "$all_container_rows"
+    python3 -c 'import json,sys; print(json.dumps({"observed_at_epoch_ms":int(sys.argv[1]),"host_cpu_count":int(sys.argv[2]),"host_mem_available_kib":int(sys.argv[3]),"host_home_disk_available_kib":int(sys.argv[4]),"host_loadavg":sys.argv[5].split("|"),"host_disk_io":sys.argv[6].splitlines(),"host_oom_kills":int(sys.argv[7]),"systemd_services":sys.argv[8].splitlines(),"database_stats":sys.argv[9],"containers":sys.argv[10].splitlines(),"container_states":sys.argv[11].splitlines()}))' \
+      "$observed_at" "$cpu_count" "$memory_kib" "$disk_kib" "$loadavg" "$disk_io" "$host_oom_kills" "$systemd_services" "$database_stats" "$container_stats" "$container_states" >> "$telemetry_log" \
       || { printf '%s\n' "runtime telemetry JSON serialization failed" > "$telemetry_failed"; return 1; }
     sleep 2
   done
@@ -494,10 +503,12 @@ if len(rows) < 10:
     raise SystemExit("Continuous probe evidence is incomplete.")
 if any(row.get("status") != "200" for row in rows):
     raise SystemExit("A continuous HTTPS probe failed during rehearsal.")
-probe_timestamps = [row["observed_at_epoch_seconds"] for row in rows]
+probe_timestamps = [row["observed_at_epoch_ms"] for row in rows]
+if any(not isinstance(timestamp, int) or isinstance(timestamp, bool) for timestamp in probe_timestamps):
+    raise SystemExit("Continuous HTTPS probe timestamps must be integer epoch milliseconds.")
 if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):
     raise SystemExit("Continuous probe timestamps are not strictly increasing.")
-max_gap_ms = max((int((right - left) * 1000) for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
+max_gap_ms = max((right - left for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
 if max_gap_ms > 10000:
     raise SystemExit("Continuous HTTPS probe cadence exceeded the 10-second tolerance.")
 with open(write_path, encoding="utf-8") as evidence:
@@ -508,10 +519,18 @@ with open(telemetry_path, encoding="utf-8") as evidence:
     telemetry = [json.loads(line) for line in evidence if line.strip()]
 def valid_telemetry(row):
     database_stats = [int(value) for value in row["database_stats"].split("|")]
-    return (row["host_mem_available_kib"] > 0 and row["host_home_disk_available_kib"] > 0
-            and len(database_stats) == 3 and database_stats[0] > 0 and database_stats[1] > 0
-            and database_stats[2] >= 0 and row["containers"] and row["container_states"]
-            and not any(state.rsplit("|", 1)[-1] == "true" for state in row["container_states"]))
+    loadavg = [float(value) for value in row["host_loadavg"]]
+    disk_io = [line.split(":") for line in row["host_disk_io"]]
+    container_states = [state.split("|") for state in row["container_states"]]
+    systemd_services = [service.split("|") for service in row["systemd_services"]]
+    return (row["host_cpu_count"] > 0 and row["host_mem_available_kib"] > 0
+            and row["host_home_disk_available_kib"] > 0 and len(loadavg) == 3 and all(value >= 0 for value in loadavg)
+            and row["host_oom_kills"] >= 0 and disk_io and all(len(device) == 3 and int(device[1]) >= 0 and int(device[2]) >= 0 for device in disk_io)
+            and len(database_stats) == 4 and database_stats[0] > 0 and database_stats[1] > 0
+            and database_stats[2] > 0 and database_stats[3] >= 0 and row["containers"]
+            and container_states and all(len(state) == 10 and int(state[7]) >= 0 and int(state[8]) >= 0 and int(state[9]) >= 0 for state in container_states)
+            and not any(state[6] == "true" for state in container_states)
+            and systemd_services and all(len(service) == 3 and service[0] and service[1] and service[2] for service in systemd_services))
 if not telemetry or not all(valid_telemetry(row) for row in telemetry):
     raise SystemExit("Runtime resource and database telemetry is incomplete.")
 with open(phase_path, encoding="utf-8") as evidence:

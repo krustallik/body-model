@@ -545,10 +545,12 @@ jobs:
           writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
           windows = [line.split("\t", 1)[0] for line in (root / "deployment-windows.tsv").read_text().splitlines() if line]
           telemetry = [json.loads(line) for line in (root / "runtime-telemetry.jsonl").read_text().splitlines() if line]
-          probe_timestamps = [row["observed_at_epoch_seconds"] for row in probes]
+          probe_timestamps = [row["observed_at_epoch_ms"] for row in probes]
+          if any(not isinstance(timestamp, int) or isinstance(timestamp, bool) for timestamp in probe_timestamps):
+              raise SystemExit("Raw HTTPS probe timestamps must be integer epoch milliseconds.")
           if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):
               raise SystemExit("Raw HTTPS probe timestamps are not strictly increasing.")
-          raw_max_gap_ms = max((int((right - left) * 1000) for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
+          raw_max_gap_ms = max((right - left for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
           if (not probes or any(row.get("status") != "200" for row in probes)
                   or raw_max_gap_ms > 10000 or summary.get("probeMaxGapMs") != raw_max_gap_ms):
               raise SystemExit("Raw HTTPS probes do not satisfy availability acceptance.")
@@ -556,6 +558,22 @@ jobs:
               raise SystemExit("Raw write log does not match the persisted synthetic database ledger.")
           if windows != ["blue-to-green", "green-to-blue"] or len(telemetry) != summary.get("telemetrySamples") or not telemetry:
               raise SystemExit("Rehearsal windows or runtime telemetry are incomplete.")
+          for row in telemetry:
+              database_stats = [int(value) for value in row["database_stats"].split("|")]
+              loadavg = [float(value) for value in row["host_loadavg"]]
+              disk_io = [line.split(":") for line in row["host_disk_io"]]
+              container_states = [state.split("|") for state in row["container_states"]]
+              systemd_services = [service.split("|") for service in row["systemd_services"]]
+              if (row["host_cpu_count"] < 1 or row["host_mem_available_kib"] < 1
+                      or row["host_home_disk_available_kib"] < 1 or len(loadavg) != 3
+                      or any(value < 0 for value in loadavg) or row["host_oom_kills"] < 0
+                      or not disk_io or any(len(device) != 3 or int(device[1]) < 0 or int(device[2]) < 0 for device in disk_io)
+                      or len(database_stats) != 4 or database_stats[0] < 1 or database_stats[1] < 1
+                      or database_stats[2] < 1 or database_stats[3] < 0 or not row["containers"]
+                      or not container_states or any(len(state) != 10 or int(state[7]) < 0 or int(state[8]) < 0
+                                                      or int(state[9]) < 0 or state[6] == "true" for state in container_states)
+                      or not systemd_services or any(len(service) != 3 or not all(service) for service in systemd_services)):
+                  raise SystemExit("Rehearsal runtime resource, database, or service-health telemetry is incomplete.")
           PY
           archive_sha256="$(sha256sum "$EVIDENCE_ARCHIVE" | awk '{print $1}')"
           printf '%s  %s\n' "$archive_sha256" "$EVIDENCE_ARCHIVE" | sha256sum -c

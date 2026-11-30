@@ -101,6 +101,24 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/ci.yml", baseSha, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
   });
 
+  it("tolerates only a container verified to have disappeared during telemetry sampling", () => {
+    const start = indexOf(wrapper, "telemetry_loop() {");
+    const end = indexOf(wrapper, "probe_loop & probe_pid=$!");
+    const telemetry = wrapper.slice(start, end);
+    const recheck = 'remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)"';
+    const absent = 'if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi';
+
+    expect(telemetry).toContain('all_container_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)"');
+    expect(telemetry).toContain('if ! container_state="$(docker inspect');
+    expect(telemetry).toContain('if ! container_stat="$(docker stats');
+    expect(telemetry.split(recheck)).toHaveLength(3);
+    expect(telemetry.split(absent)).toHaveLength(3);
+    expect(telemetry).toContain('"Docker inspect failed for a container that remains present" > "$telemetry_failed"');
+    expect(telemetry).toContain('"Docker stats failed for a container that remains present" > "$telemetry_failed"');
+    expect(telemetry).toContain('"database telemetry query failed" > "$telemetry_failed"');
+    expect(telemetry).toContain("return 1");
+  });
+
   it("cleans secrets after failure and attempts every success-path teardown step", () => {
     const cleanupStart = indexOf(wrapper, "cleanup_rehearsal() {");
     const cleanupEnd = wrapper.indexOf("\n}", cleanupStart);

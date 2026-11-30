@@ -327,36 +327,43 @@ telemetry_stop="$REHEARSAL_ROOT/run/stop-telemetry"
 telemetry_log="$REHEARSAL_ROOT/runtime-telemetry.jsonl"
 telemetry_loop() {
   while [[ ! -e "$telemetry_stop" ]]; do
-    local observed_at memory_kib disk_kib database_stats running_names all_names container_stats container_states
+    local observed_at memory_kib disk_kib database_stats container_stats container_states
+    local all_container_ids remaining_ids container_id container_state container_stat container_running
     observed_at="$(date -u +%s%3N)"
     memory_kib="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
     disk_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')"
     database_stats="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
       'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
         "SELECT pg_database_size(current_database()) || chr(124) || (SELECT count(*) FROM pg_stat_activity WHERE datname=current_database()) || chr(124) || (SELECT count(*) FROM \"HealthCheck\")"' \
-      2>/dev/null)" || { touch "$telemetry_failed"; return 1; }
-    running_names="$(docker ps --format '{{.Names}}')" || { touch "$telemetry_failed"; return 1; }
-    all_names="$(docker ps --all --format '{{.Names}}')" || { touch "$telemetry_failed"; return 1; }
-    if [[ -n "$running_names" ]]; then
-      local -a active_containers=()
-      mapfile -t active_containers <<< "$running_names"
-      container_stats="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}|{{.BlockIO}}' \
-        "${active_containers[@]}")" || { touch "$telemetry_failed"; return 1; }
-    else
-      container_stats=""
-    fi
-    if [[ -n "$all_names" ]]; then
-      local -a all_containers=()
-      mapfile -t all_containers <<< "$all_names"
-      container_states="$(for container in "${all_containers[@]}"; do
-        docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}' "$container"
-      done)" || { touch "$telemetry_failed"; return 1; }
-    else
-      container_states=""
-    fi
+      2>/dev/null)" || { printf '%s\n' "database telemetry query failed" > "$telemetry_failed"; return 1; }
+    all_container_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container listing failed" > "$telemetry_failed"; return 1; }
+    container_stats=""
+    container_states=""
+    while IFS= read -r container_id; do
+      [[ -n "$container_id" ]] || continue
+      if ! container_state="$(docker inspect --format '{{.Id}}|{{.Name}}|{{.State.Running}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}n/a{{end}}|{{.RestartCount}}|{{.State.OOMKilled}}' "$container_id" 2>/dev/null)"; then
+        # `compose run --rm` helper containers can disappear between `ps` and
+        # `inspect`; tolerate only that verified race, not a Docker failure.
+        remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container recheck failed after inspect" > "$telemetry_failed"; return 1; }
+        if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi
+        printf '%s\n' "Docker inspect failed for a container that remains present" > "$telemetry_failed"
+        return 1
+      fi
+      container_states+="$container_state"$'\n'
+      IFS='|' read -r _ _ container_running _ _ _ _ <<< "$container_state"
+      if [[ "$container_running" == true ]]; then
+        if ! container_stat="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}|{{.BlockIO}}' "$container_id" 2>/dev/null)"; then
+          remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container recheck failed after stats" > "$telemetry_failed"; return 1; }
+          if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi
+          printf '%s\n' "Docker stats failed for a container that remains present" > "$telemetry_failed"
+          return 1
+        fi
+        container_stats+="$container_stat"$'\n'
+      fi
+    done <<< "$all_container_ids"
     python3 -c 'import json,sys; print(json.dumps({"observed_at_epoch_ms":int(sys.argv[1]),"host_mem_available_kib":int(sys.argv[2]),"host_home_disk_available_kib":int(sys.argv[3]),"database_stats":sys.argv[4],"containers":sys.argv[5].splitlines(),"container_states":sys.argv[6].splitlines()}))' \
       "$observed_at" "$memory_kib" "$disk_kib" "$database_stats" "$container_stats" "$container_states" >> "$telemetry_log" \
-      || { touch "$telemetry_failed"; return 1; }
+      || { printf '%s\n' "runtime telemetry JSON serialization failed" > "$telemetry_failed"; return 1; }
     sleep 2
   done
 }
@@ -457,10 +464,10 @@ wait "$probe_pid" || fail "continuous HTTP probe stopped unexpectedly"
 probe_pid=""
 wait "$writer_pid" || fail "concurrent-write capture stopped unexpectedly"
 writer_pid=""
-wait "$telemetry_pid" || fail "runtime resource/DB telemetry stopped unexpectedly"
+wait "$telemetry_pid" || fail "runtime resource/DB telemetry stopped unexpectedly: $(<"$telemetry_failed")"
 telemetry_pid=""
 [[ ! -e "$writer_failed" ]] || fail "synthetic concurrent writer failed"
-[[ ! -e "$telemetry_failed" ]] || fail "runtime resource/DB telemetry failed"
+[[ ! -e "$telemetry_failed" ]] || fail "runtime resource/DB telemetry failed: $(<"$telemetry_failed")"
 write_summary="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc \
     "SELECT count(*) FROM \"HealthCheck\""')"

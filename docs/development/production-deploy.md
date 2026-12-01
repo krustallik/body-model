@@ -245,10 +245,15 @@ rehearsal. Populated historical-upgrade and encrypted backup/restore behavior
 remain covered by the exact-SHA migration-safety CI integration jobs; this VPS
 path does not invoke production migration authorization or mutate production.
 
-The full rehearsal consumes three distinct OIDC attestations within the same
+The full rehearsal consumes four distinct OIDC attestations within the same
 owner-dispatched run: it first stops only the exact candidate container during
-readiness and proves the parent route/app remain healthy, then completes a
-BLUE-to-GREEN deployment and a healthy GREEN-to-BLUE slot rotation. A synthetic
+readiness and proves the parent route/app remain healthy, then exercises an
+ambiguous Caddy reload result: the real reload activates the candidate route,
+the candidate accepts a Training session through public HTTPS, and the shim
+reports a non-success status. The deploy path must restore the parent route;
+the exact parent app reads the same session back within 30 seconds. It then
+completes a BLUE-to-GREEN deployment and a healthy
+GREEN-to-BLUE slot rotation. A synthetic
 PostgreSQL write ledger uses the existing empty-install `HealthCheck` table,
 so rehearsal adds no schema objects. It records committed writes throughout the
 successful slot rotations; the wrapper checks the persisted row count/fingerprint
@@ -279,7 +284,8 @@ apps or workers.
 The evidence artifact contains these runtime samples along with
 `continuous-probes.jsonl`, `concurrent-writes.jsonl`,
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
-`auth-session-results.tsv`, and `summary.json` as `rehearsal-evidence.tar.gz`. The workflow verifies the
+`auth-session-results.tsv`, `rollback-write-results.tsv`, and `summary.json`
+as `rehearsal-evidence.tar.gz`. The workflow verifies the
 archive SHA-256 and uploads the archive as a retained workflow artifact; it
 suppresses the base64 transfer chunks from job logs. Review the downloaded
 archive and its SHA-256 before accepting the run. A `REHEARSAL_RESULT=PASS`

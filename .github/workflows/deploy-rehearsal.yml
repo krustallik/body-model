@@ -452,7 +452,7 @@ jobs:
           exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"
           exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"
           token_phase=0
-          token_phases=(readiness-rollback forward reverse)
+          token_phases=(readiness-rollback cutover-rollback forward reverse)
           evidence_stream=false
           evidence_started=false
           evidence_finished=false
@@ -474,7 +474,7 @@ jobs:
               [[ "$line" =~ ^[A-Za-z0-9+/=]+$ ]] || { echo "Malformed rehearsal evidence stream." >&2; exit 1; }
               printf '%s' "$line" >> "$EVIDENCE_BASE64"
             elif [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then
-              [[ "$token_phase" -lt 3 ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
+              [[ "$token_phase" -lt 4 ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
               phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"
               [[ "$phase" == "${token_phases[$token_phase]}" ]] || {
                 echo "Unexpected rehearsal OIDC phase request." >&2
@@ -499,7 +499,7 @@ jobs:
             echo "Isolated deployment rehearsal SSH command failed." >&2
             exit 1
           fi
-          [[ "$token_phase" -eq 3 ]] || { echo "The rehearsal did not complete all three OIDC phases." >&2; exit 1; }
+          [[ "$token_phase" -eq 4 ]] || { echo "The rehearsal did not complete all four OIDC phases." >&2; exit 1; }
           [[ "$evidence_started" == true && "$evidence_finished" == true && "$evidence_stream" == false ]] || {
             echo "The rehearsal did not return its complete evidence archive." >&2; exit 1;
           }
@@ -517,7 +517,8 @@ jobs:
 
           archive, destination, candidate_sha, base_sha = sys.argv[1:]
           expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
-                      "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv", "summary.json"}
+                      "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv",
+                      "rollback-write-results.tsv", "summary.json"}
           root = Path(destination)
           with tarfile.open(archive, "r:gz") as bundle:
               members = bundle.getmembers()
@@ -563,6 +564,16 @@ jobs:
               raise SystemExit("Raw write log does not match the persisted synthetic database ledger.")
           if windows != ["blue-to-green", "green-to-blue"] or len(telemetry) != summary.get("telemetrySamples") or not telemetry:
               raise SystemExit("Rehearsal windows or runtime telemetry are incomplete.")
+          rollback_rows = [line.split("\t") for line in (root / "rollback-write-results.tsv").read_text().splitlines() if line]
+          if (len(rollback_rows) != 1 or len(rollback_rows[0]) != 8
+                  or rollback_rows[0][0:2] != ["cutover-rollback", "201"]
+                  or not rollback_rows[0][2].isdigit() or int(rollback_rows[0][2]) < 1
+                  or rollback_rows[0][3:5] != ["read-back", "200"]
+                  or any(not value.isdigit() for value in rollback_rows[0][5:8])
+                  or int(rollback_rows[0][6]) < int(rollback_rows[0][5])
+                  or int(rollback_rows[0][6]) - int(rollback_rows[0][5]) != int(rollback_rows[0][7])
+                  or int(rollback_rows[0][7]) > 30000):
+              raise SystemExit("Candidate Training write was not read back after a timely compatible rollback.")
           for row in telemetry:
               database_stats = [int(value) for value in row["database_stats"].split("|")]
               loadavg = [float(value) for value in row["host_loadavg"]]

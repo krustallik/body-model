@@ -65,14 +65,14 @@ describe("isolated deployment rehearsal cycle contract", () => {
   it("requests a fresh protected rehearsal OIDC token immediately before each deploy phase", () => {
     expect(workflow).toContain('url.searchParams.set("audience", "bodycast-isolated-rehearsal")');
     expect(workflow).toContain("coproc REHEARSAL_SSH {");
-    expect(workflow).toContain('token_phases=(readiness-rollback forward reverse)');
+    expect(workflow).toContain('token_phases=(readiness-rollback cutover-rollback forward reverse)');
     expect(workflow).toContain('if [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then');
     expect(workflow).toContain('phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"');
     expect(workflow).toContain('[[ "$phase" == "${token_phases[$token_phase]}" ]]');
     expect(workflow).toContain('OIDC_TOKEN="$(request_oidc_token)"');
     expect(workflow).toContain('printf \'%s\\n\' "$OIDC_TOKEN" >&"$ssh_input_fd"');
     expect(workflow).toContain("unset OIDC_TOKEN");
-    expect(workflow).toContain('[[ "$token_phase" -eq 3 ]]');
+    expect(workflow).toContain('[[ "$token_phase" -eq 4 ]]');
     expect(workflow).not.toContain("OIDC_TOKENS=()");
 
     const requestFunctionStart = indexOf(wrapper, "request_phase_token() {");
@@ -103,8 +103,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(runAttempt).toContain('[[ ! -e "$rehearsal_token_file" && ! -L "$rehearsal_token_file" ]] || cleanup_status=1');
     expect(runAttempt).toContain('[[ "$cleanup_status" -eq 0 ]] || return 1');
     expect(wrapper).toContain("run_attempt readiness-rollback 0");
-    expect(wrapper).toContain("run_attempt forward 1");
-    expect(wrapper).toContain("run_attempt reverse 2");
+    expect(wrapper).toContain("run_attempt cutover-rollback 1");
+    expect(wrapper).toContain("run_attempt forward 2");
+    expect(wrapper).toContain("run_attempt reverse 3");
   });
 
   it("requires exact-SHA CI for the candidate and builds the previous app from its exact parent source", () => {
@@ -224,9 +225,11 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const rollbackConfirmed = indexOf(wrapper, '[[ "$readiness_status" -ne 0 ]] || fail');
     const rollbackRouteCheck = indexOf(wrapper, '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]');
     const rollbackMarker = indexOf(wrapper, "REHEARSAL_PHASE=readiness-rollback");
-    const forwardAttempt = indexOf(wrapper, "run_attempt forward 1");
+    const writeRollback = indexOf(wrapper, "run_attempt cutover-rollback 1");
+    const writeSurvived = indexOf(wrapper, 'REHEARSAL_PHASE=cutover-rollback injected_caddy_reload_failure=true app_write_survived=true');
+    const forwardAttempt = indexOf(wrapper, "run_attempt forward 2");
     const forwardConfirmed = indexOf(wrapper, "assert_serving_slot bodycast-app-candidate bodycast-app-candidate");
-    const reverseAttempt = indexOf(wrapper, "run_attempt reverse 2");
+    const reverseAttempt = indexOf(wrapper, "run_attempt reverse 3");
     const reverseConfirmed = indexOf(wrapper, "assert_serving_slot bodycast-app-prod bodycast-app-prod");
     const reverseMarker = indexOf(wrapper, "REHEARSAL_PHASE=green-to-blue");
     const passed = indexOf(wrapper, "REHEARSAL_RESULT=PASS");
@@ -234,7 +237,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(rollbackAttempt).toBeLessThan(rollbackConfirmed);
     expect(rollbackConfirmed).toBeLessThan(rollbackRouteCheck);
     expect(rollbackRouteCheck).toBeLessThan(rollbackMarker);
-    expect(rollbackMarker).toBeLessThan(forwardAttempt);
+    expect(rollbackMarker).toBeLessThan(writeRollback);
+    expect(writeRollback).toBeLessThan(writeSurvived);
+    expect(writeSurvived).toBeLessThan(forwardAttempt);
     expect(forwardAttempt).toBeLessThan(forwardConfirmed);
     expect(forwardConfirmed).toBeLessThan(reverseAttempt);
     expect(reverseAttempt).toBeLessThan(reverseConfirmed);
@@ -246,6 +251,43 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('[[ "$(docker inspect --format \'{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}\' bodycast-app-prod)" == healthy ]]');
     expect(wrapper).toContain('observed_sha="$(docker inspect --format \'{{index .Config.Labels "org.bodycast.release-sha"}}\' "$expected_container")"');
     expect(wrapper).toContain('curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login"');
+  });
+
+  it("verifies a candidate Training write survives a failed Caddy cutover on the parent app", () => {
+    const inject = indexOf(wrapper, '"$BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE" == 1');
+    const actualReload = indexOf(wrapper, '"$BODYCAST_REHEARSAL_REAL_DOCKER" "$@" >/dev/null');
+    const candidateRouteVerify = indexOf(wrapper, 'bodycast_verify_exact_serving_route bodycast-app-candidate');
+    const candidateWrite = indexOf(wrapper, '/api/v1/training/sessions/start-dynamic');
+    const failureTimestamp = indexOf(wrapper, 'date +%s%3N > "$BODYCAST_REHEARSAL_CUTOVER_FAILURE_AT"');
+    const rollbackAttempt = indexOf(wrapper, "run_attempt cutover-rollback 1");
+    const priorRoute = wrapper.indexOf(
+      '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]',
+      rollbackAttempt,
+    );
+    const parentIdentity = wrapper.indexOf(
+      'bodycast-app-prod)" == "$BASE_SHA"',
+      priorRoute,
+    );
+    const activeRead = wrapper.indexOf('api/v1/training/sessions/active', parentIdentity);
+    const durationGate = indexOf(wrapper, 'rollback_elapsed_ms <= 30000');
+    const evidence = wrapper.indexOf('> "$rollback_write_log"', durationGate);
+    expect(inject).toBeLessThan(candidateWrite);
+    expect(actualReload).toBeLessThan(candidateWrite);
+    expect(actualReload).toBeLessThan(candidateRouteVerify);
+    expect(candidateRouteVerify).toBeLessThan(candidateWrite);
+    expect(candidateWrite).toBeLessThan(failureTimestamp);
+    expect(failureTimestamp).toBeLessThan(rollbackAttempt);
+    expect(rollbackAttempt).toBeLessThan(priorRoute);
+    expect(priorRoute).toBeLessThan(parentIdentity);
+    expect(parentIdentity).toBeLessThan(activeRead);
+    expect(activeRead).toBeLessThan(durationGate);
+    expect(evidence).toBeGreaterThan(durationGate);
+    expect(wrapper).toContain('exit 42');
+    expect(wrapper).toContain('exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"');
+    expect(wrapper).toContain('BODYCAST_EXPECTED_ROLLBACK_SESSION_ID="$session_id"');
+    expect(wrapper).toContain("rollback-write-results.tsv");
+    expect(workflow).toContain('"rollback-write-results.tsv"');
+    expect(workflow).toContain('int(rollback_rows[0][7]) > 30000');
   });
 
   it("proves one authenticated session survives both slot rotations and sign-out", () => {

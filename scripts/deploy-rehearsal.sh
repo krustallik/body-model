@@ -204,7 +204,7 @@ cleanup_rehearsal() {
     if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
       -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
       continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
-      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv summary.json \
+      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv summary.json \
       && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
       rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
     else
@@ -294,6 +294,7 @@ curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/l
 auth_log="$REHEARSAL_ROOT/auth-session-results.tsv"
 auth_cookie_jar="$REHEARSAL_ROOT/auth-cookie-jar.txt"
 auth_response="$REHEARSAL_ROOT/auth-response.json"
+rollback_write_log="$REHEARSAL_ROOT/rollback-write-results.tsv"
 auth_user_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 auth_email="phase1-rehearsal-${RUN_ID}-${RUN_ATTEMPT}@example.invalid"
 auth_otp="$(python3 -c 'import secrets; print(f"{secrets.randbelow(1_000_000):06d}")')"
@@ -547,9 +548,98 @@ source scripts/production-route-primitives.sh
   || fail "failed candidate was not removed after readiness rollback"
 echo "REHEARSAL_PHASE=readiness-rollback injected_candidate_failure=true prior_slot=bodycast-app-prod start_ms=$start_ms end_ms=$end_ms"
 
+# Simulate an ambiguous Caddy reload result after the candidate route has
+# actually loaded and accepted a Training write through public HTTPS.
+docker_real="$(command -v docker)"
+docker_shim_dir="$REHEARSAL_ROOT/run/docker-shim"
+mkdir -m 700 "$docker_shim_dir"
+cat > "$docker_shim_dir/docker" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ "$BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE" == 1 \
+  && "$1" == exec && "$2" == gymbeam-caddy \
+  && "$3" == caddy && "$4" == reload \
+  && ! -e "$BODYCAST_REHEARSAL_CUTOVER_INJECTED" ]]; then
+  touch "$BODYCAST_REHEARSAL_CUTOVER_INJECTED"
+  "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@" >/dev/null || {
+    echo "Caddy did not load the candidate route before write injection." >&2
+    exit 1
+  }
+  source scripts/production-route-primitives.sh
+  bodycast_verify_exact_serving_route bodycast-app-candidate || {
+    echo "The exact candidate route was not loaded before write injection." >&2
+    exit 1
+  }
+  write_status="$(curl --silent --show-error --max-time 10 --output "$BODYCAST_REHEARSAL_AUTH_RESPONSE" \
+    --write-out '%{http_code}' --cookie "$BODYCAST_REHEARSAL_AUTH_COOKIE_JAR" \
+    --cookie-jar "$BODYCAST_REHEARSAL_AUTH_COOKIE_JAR" \
+    --header 'content-type: application/json' --header "Origin: $BODYCAST_REHEARSAL_TRUSTED_ORIGIN" \
+    --data-binary '{"timeZone":"UTC"}' \
+    "https://localhost:$BODYCAST_REHEARSAL_HTTPS_PORT/api/v1/training/sessions/start-dynamic")" || {
+      echo "Candidate Training API write failed after the route loaded." >&2
+      exit 1
+    }
+  [[ "$write_status" == 201 ]] || {
+    echo "Candidate Training API write returned an unexpected HTTP status." >&2
+    exit 1
+  }
+  session_id="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; const body = JSON.parse(readFileSync(process.argv[1], "utf8")); if (!Number.isSafeInteger(body?.session?.id) || body.session.id < 1) process.exit(1); process.stdout.write(String(body.session.id));' "$BODYCAST_REHEARSAL_AUTH_RESPONSE")"
+  printf '%s\n' "$session_id" > "$BODYCAST_REHEARSAL_ROLLBACK_SESSION_ID"
+  date +%s%3N > "$BODYCAST_REHEARSAL_CUTOVER_FAILURE_AT"
+  echo "Reported an ambiguous Caddy reload failure after the candidate accepted a public Training write." >&2
+  exit 42
+fi
+exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"
+SH
+chmod 700 "$docker_shim_dir/docker"
+cutover_injected="$REHEARSAL_ROOT/run/cutover-injected"
+cutover_failure_at="$REHEARSAL_ROOT/run/cutover-failure-at-ms"
+rollback_session_id="$REHEARSAL_ROOT/run/rollback-session-id"
+export BODYCAST_REHEARSAL_HTTPS_PORT="$https_port"
+docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"
+set +e
+BODYCAST_REHEARSAL_REAL_DOCKER="$docker_real" \
+BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE=1 \
+BODYCAST_REHEARSAL_CUTOVER_INJECTED="$cutover_injected" \
+BODYCAST_REHEARSAL_CUTOVER_FAILURE_AT="$cutover_failure_at" \
+BODYCAST_REHEARSAL_ROLLBACK_SESSION_ID="$rollback_session_id" \
+BODYCAST_REHEARSAL_AUTH_COOKIE_JAR="$auth_cookie_jar" \
+BODYCAST_REHEARSAL_AUTH_RESPONSE="$auth_response" \
+BODYCAST_REHEARSAL_TRUSTED_ORIGIN="https://localhost:$https_port" \
+PATH="$docker_shim_dir:$PATH" run_attempt cutover-rollback 1
+cutover_rollback_status=$?
+set -e
+[[ "$cutover_rollback_status" -ne 0 && -f "$cutover_injected" && -f "$cutover_failure_at" \
+  && -s "$rollback_session_id" ]] || fail "candidate write/Caddy failure rollback was not injected"
+source scripts/production-route-primitives.sh
+[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
+  || fail "failed candidate cutover did not restore the prior loaded route"
+[[ "$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-prod)" == "$BASE_SHA" \
+  && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-prod)" == healthy ]] \
+  || fail "the exact immediate-parent app was not healthy after candidate rollback"
+session_id="$(<"$rollback_session_id")"
+active_status="$(curl --silent --show-error --max-time 15 --output "$auth_response" \
+  --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+  "https://localhost:$https_port/api/v1/training/sessions/active")"
+[[ "$active_status" == 200 ]] || fail "prior app could not read Training state after rollback (HTTP $active_status)"
+BODYCAST_EXPECTED_ROLLBACK_SESSION_ID="$session_id" node --input-type=module - "$auth_response" <<'NODE'
+import { readFileSync } from "node:fs";
+const active = JSON.parse(readFileSync(process.argv[2], "utf8"));
+if (active?.session?.id !== Number(process.env.BODYCAST_EXPECTED_ROLLBACK_SESSION_ID)) {
+  throw new Error("The prior app did not read back the candidate-created Training session.");
+}
+NODE
+rollback_verified_at="$(date +%s%3N)"
+rollback_failure_at="$(<"$cutover_failure_at")"
+rollback_elapsed_ms="$(( rollback_verified_at - rollback_failure_at ))"
+(( rollback_elapsed_ms <= 30000 )) || fail "verified compatible rollback exceeded 30 seconds"
+printf 'cutover-rollback\t201\t%s\tread-back\t200\t%s\t%s\t%s\n' \
+  "$session_id" "$rollback_failure_at" "$rollback_verified_at" "$rollback_elapsed_ms" > "$rollback_write_log"
+echo "REHEARSAL_PHASE=cutover-rollback injected_caddy_reload_failure=true app_write_survived=true elapsed_ms=$rollback_elapsed_ms"
+
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
-run_attempt forward 1 || fail "forward blue-to-green deployment failed; see forward.log"
+run_attempt forward 2 || fail "forward blue-to-green deployment failed; see forward.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-candidate bodycast-app-candidate
 assert_auth_session blue-to-green present
@@ -558,7 +648,7 @@ printf 'blue-to-green\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
 
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
-run_attempt reverse 2 || fail "reverse green-to-blue deployment failed; see reverse.log"
+run_attempt reverse 3 || fail "reverse green-to-blue deployment failed; see reverse.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-prod bodycast-app-prod
 assert_auth_session green-to-blue present
@@ -594,13 +684,13 @@ write_digest="$(sha256sum "$REHEARSAL_ROOT/healthcheck-ledger.tsv" | awk '{print
 
 probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
 write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
-python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
 import hashlib
 import os
 import sys
 
-probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
+probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
 rows = []
 with open(probe_path, encoding="utf-8") as evidence:
     rows = [json.loads(line) for line in evidence if line.strip()]
@@ -661,10 +751,22 @@ for phase, start_ms, end_ms in windows:
     if not count:
         raise SystemExit(f"No durable concurrent write was observed during {phase}.")
     print(f"REHEARSAL_WRITE_WINDOW phase:{phase} count:{count}")
+with open(rollback_path, encoding="utf-8") as evidence:
+    rollback_rows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
+if (len(rollback_rows) != 1 or len(rollback_rows[0]) != 8
+        or rollback_rows[0][0:2] != ["cutover-rollback", "201"]
+        or not rollback_rows[0][2].isdigit() or int(rollback_rows[0][2]) < 1
+        or rollback_rows[0][3:5] != ["read-back", "200"]
+        or any(not value.isdigit() for value in rollback_rows[0][5:8])
+        or int(rollback_rows[0][6]) < int(rollback_rows[0][5])
+        or int(rollback_rows[0][6]) - int(rollback_rows[0][5]) != int(rollback_rows[0][7])
+        or int(rollback_rows[0][7]) > 30000):
+    raise SystemExit("Candidate Training write was not read back after a timely compatible rollback.")
+print(f"REHEARSAL_COMPATIBLE_ROLLBACK=app_write_survived:true elapsed_ms:{rollback_rows[0][7]}")
 print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
 print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
 print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
-files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path]
+files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path]
 summary = {
     "candidateSha": deploy_sha,
     "baseSha": base_sha,
@@ -682,4 +784,4 @@ with open(summary_path, "w", encoding="utf-8") as output:
     json.dump(summary, output, sort_keys=True, indent=2)
     output.write("\n")
 PY
-echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue readiness_rollback=passed concurrent_write_preservation=passed auth_session_continuity=passed"
+echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue readiness_rollback=passed write_compatible_rollback=passed concurrent_write_preservation=passed auth_session_continuity=passed"

@@ -1,7 +1,7 @@
 run_cutover_rollback_scenario() {
 # Simulate an ambiguous Caddy reload result after the candidate route has
 # actually loaded and accepted a Training write through public HTTPS.
-local docker_real
+local docker_real rollback_session_cancel_status
 docker_real="$(command -v docker)"
 docker_shim_dir="$REHEARSAL_ROOT/run/docker-shim"
 mkdir -m 700 "$docker_shim_dir"
@@ -107,6 +107,20 @@ import { readFileSync } from "node:fs";
 const active = JSON.parse(readFileSync(process.argv[2], "utf8"));
 if (active?.session?.id !== Number(process.env.BODYCAST_EXPECTED_ROLLBACK_SESSION_ID)) {
   throw new Error("The prior app did not read back the candidate-created Training session.");
+}
+NODE
+rollback_session_cancel_status="$(curl --silent --show-error --max-time 15 --output "$auth_response" \
+  --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+  --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+  --data '{}' "https://localhost:$https_port/api/v1/training/sessions/$session_id/cancel")"
+[[ "$rollback_session_cancel_status" == 200 ]] \
+  || fail "the verified rollback Training session could not be closed before worker handoff (HTTP $rollback_session_cancel_status)"
+BODYCAST_EXPECTED_ROLLBACK_SESSION_ID="$session_id" node --input-type=module - "$auth_response" <<'NODE'
+import { readFileSync } from "node:fs";
+const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
+if (result?.session?.id !== Number(process.env.BODYCAST_EXPECTED_ROLLBACK_SESSION_ID)
+  || result.session.status !== "CANCELLED") {
+  throw new Error("The verified rollback Training session was not retained as cancelled after read-back.");
 }
 NODE
 bodycast_reconcile_unknown_route \

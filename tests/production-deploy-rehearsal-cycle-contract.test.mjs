@@ -390,6 +390,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const routeMarkerPath = wrapper.indexOf('route_recovery_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"', parentIdentity);
     const activeRead = wrapper.indexOf('api/v1/training/sessions/active', routeMarkerPath);
     const readback = wrapper.indexOf('The prior app did not read back the candidate-created Training session.', activeRead);
+    const cancelSession = wrapper.indexOf('/api/v1/training/sessions/$session_id/cancel', readback);
+    const cancelConfirmed = wrapper.indexOf('rollback_session_cancel_status" == 200', cancelSession);
     const reconcile = wrapper.indexOf('bodycast_reconcile_unknown_route \\', readback);
     const reconciledParentRoute = wrapper.indexOf('bodycast_current_serving_upstream)" == bodycast-app-prod', reconcile);
     const nullglob = wrapper.indexOf('shopt -s nullglob', reconciledParentRoute);
@@ -411,6 +413,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(parentIdentity).toBeLessThan(routeMarkerPath);
     expect(routeMarkerPath).toBeLessThan(activeRead);
     expect(activeRead).toBeLessThan(readback);
+    expect(readback).toBeLessThan(cancelSession);
+    expect(cancelSession).toBeLessThan(cancelConfirmed);
+    expect(cancelConfirmed).toBeLessThan(reconcile);
     expect(readback).toBeLessThan(reconcile);
     expect(reconcile).toBeLessThan(reconciledParentRoute);
     expect(reconciledParentRoute).toBeLessThan(nullglob);
@@ -425,6 +430,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('exit 42');
     expect(wrapper).toContain('exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"');
     expect(wrapper).toContain('BODYCAST_EXPECTED_ROLLBACK_SESSION_ID="$session_id"');
+    expect(wrapper).toContain('result.session.status !== "CANCELLED"');
     expect(wrapper).toContain("rollback-write-results.tsv");
     expect(wrapper).toContain("candidate-start-failure.tsv");
     expect(wrapper).toContain("database-readiness-failure.tsv");

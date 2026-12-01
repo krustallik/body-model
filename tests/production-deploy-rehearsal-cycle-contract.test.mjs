@@ -334,8 +334,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const parentRouteFile = wrapper.indexOf('bodycast_serving_upstream_from_route_file)" == bodycast-app-prod', rollbackAttempt);
     const parentLoadedRoute = wrapper.indexOf('bodycast_verify_exact_serving_route bodycast-app-prod', parentRouteFile);
     const parentIdentity = wrapper.indexOf('bodycast-app-prod)" == "$BASE_SHA"', parentLoadedRoute);
-    const unresolvedRouteMarker = wrapper.indexOf('[[ -f "$route_recovery_marker" && ! -L "$route_recovery_marker" ]]', parentIdentity);
-    const activeRead = wrapper.indexOf('api/v1/training/sessions/active', unresolvedRouteMarker);
+    const routeMarkerPath = wrapper.indexOf('route_recovery_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"', parentIdentity);
+    const activeRead = wrapper.indexOf('api/v1/training/sessions/active', routeMarkerPath);
     const readback = wrapper.indexOf('The prior app did not read back the candidate-created Training session.', activeRead);
     const reconcile = wrapper.indexOf('bodycast_reconcile_unknown_route \\', readback);
     const reconciledParentRoute = wrapper.indexOf('bodycast_current_serving_upstream)" == bodycast-app-prod', reconcile);
@@ -355,8 +355,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(rollbackAttempt).toBeLessThan(parentRouteFile);
     expect(parentRouteFile).toBeLessThan(parentLoadedRoute);
     expect(parentLoadedRoute).toBeLessThan(parentIdentity);
-    expect(parentIdentity).toBeLessThan(unresolvedRouteMarker);
-    expect(unresolvedRouteMarker).toBeLessThan(activeRead);
+    expect(parentIdentity).toBeLessThan(routeMarkerPath);
+    expect(routeMarkerPath).toBeLessThan(activeRead);
     expect(activeRead).toBeLessThan(readback);
     expect(readback).toBeLessThan(reconcile);
     expect(reconcile).toBeLessThan(reconciledParentRoute);
@@ -364,6 +364,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(nullglob).toBeLessThan(stageList);
     expect(stageList).toBeLessThan(clearedRecoveryEvidence);
     expect(stageList).toBeLessThan(noStageFiles);
+    expect(wrapper).not.toContain('ambiguous Caddy rollback did not retain its unresolved-route marker');
     expect(clearedRecoveryEvidence).toBeLessThan(durationGate);
     expect(noStageFiles).toBeLessThan(durationGate);
     expect(activeRead).toBeLessThan(durationGate);

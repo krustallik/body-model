@@ -1021,8 +1021,6 @@ bodycast_verify_exact_serving_route bodycast-app-prod \
   && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-prod)" == healthy ]] \
   || fail "the exact immediate-parent app was not healthy after candidate rollback"
 route_recovery_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"
-[[ -f "$route_recovery_marker" && ! -L "$route_recovery_marker" ]] \
-  || fail "ambiguous Caddy rollback did not retain its unresolved-route marker"
 session_id="$(<"$rollback_session_id")"
 active_status="$(curl --silent --show-error --max-time 15 --output "$auth_response" \
   --write-out '%{http_code}' --cookie "$auth_cookie_jar" \

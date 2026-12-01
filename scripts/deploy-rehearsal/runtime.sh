@@ -244,8 +244,31 @@ NODE
   api_key="$(<"$key_file")"
   printf 'header = "x-api-key: %s"\n' "$api_key" > "$key_curl_config"
   chmod 600 "$key_curl_config"
-  printf '{"days":[{"date":"%s","weightKg":80,"bodyFatPercent":20,"caloriesKcal":2450,"proteinG":150,"fatG":75,"carbsG":240,"steps":8000}],"timezone":"UTC"}' \
-    "$health_date" > "$sync_body_file"
+  node --input-type=module - "$health_date" "$sync_body_file" <<'NODE'
+import { writeFileSync } from "node:fs";
+
+const endDate = process.argv[2];
+const outputPath = process.argv[3];
+const days = Array.from({ length: 31 }, (_, index) => {
+  const date = new Date(`${endDate}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() - (30 - index));
+  const day = date.toISOString().slice(0, 10);
+  return {
+    date: day,
+    weightKg: 80 + [0, 0.05, -0.04, 0.02][index % 4],
+    bodyFatPercent: index >= 24 ? 20 + [0, 0.2, -0.1][index % 3] : null,
+    caloriesKcal: 2_450 + [0, 50, -50][index % 3],
+    proteinG: 150,
+    fatG: 75,
+    carbsG: 240 + [0, 10, -10][index % 3],
+    steps: 8_000,
+    averageWalkingSpeedKmh: 5,
+    walkingDistanceKm: 5,
+    strengthTrainingMinutes: 30,
+  };
+});
+writeFileSync(outputPath, JSON.stringify({ days, timezone: "UTC" }, null, 2), { mode: 0o600 });
+NODE
   sync_status="$(curl --silent --show-error --max-time 30 --output "$auth_response" \
     --config "$key_curl_config" --write-out '%{http_code}' \
     --header 'content-type: application/json' --data-binary "@$sync_body_file" \

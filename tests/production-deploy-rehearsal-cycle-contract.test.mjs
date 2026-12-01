@@ -495,7 +495,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
 
   it("proves real HealthSync and Training queue work completes on the exact candidate worker sidecar", () => {
     const prepareStart = indexOf(wrapper, "prepare_worker_handoff_work() {");
-    const prepareEnd = wrapper.indexOf("\n}", prepareStart);
+    const prepareEnd = wrapper.indexOf("\n}\n", prepareStart);
     const forwardStart = indexOf(wrapper, "worker_handoff_shim_dir=");
     const forwardAttempt = indexOf(wrapper, 'run_attempt forward 5 <&0 & worker_handoff_pid=$!');
     const workerWait = indexOf(wrapper, '[[ "$worker_handoff_injection_seen" == true ]]');
@@ -510,6 +510,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(prepareEnd).toBeGreaterThan(prepareStart);
     const prepare = wrapper.slice(prepareStart, prepareEnd);
     expect(prepare).toContain('/api/v1/health/sync');
+    expect(prepare).toContain('Array.from({ length: 31 }');
+    expect(prepare).toContain('averageWalkingSpeedKmh: 5');
+    expect(prepare).toContain('bodyFatPercent: index >= 24');
     expect(prepare).toContain('/api/v1/training/sessions/$session_id/finish');
     expect(prepare).toContain(`printf '{"catalogId":%s,"plannedSets":0,"resistanceType":"EXTERNAL_WEIGHT"}' "$catalog_id"`);
     expect(prepare).toContain('SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp()');

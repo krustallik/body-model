@@ -554,10 +554,14 @@ echo "REHEARSAL_PHASE=readiness-rollback injected_candidate_failure=true prior_s
 docker_real="$(command -v docker)"
 start_failure_shim_dir="$REHEARSAL_ROOT/run/start-failure-docker-shim"
 start_failure_injected="$REHEARSAL_ROOT/run/start-failure-injected"
+start_failure_command_log="$REHEARSAL_ROOT/run/start-failure-compose-commands.log"
 mkdir -m 700 "$start_failure_shim_dir"
 cat > "$start_failure_shim_dir/docker" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ "$1" == compose && "$*" == *"up --no-build"* ]]; then
+  printf '%s\n' "$*" >> "$BODYCAST_REHEARSAL_START_FAILURE_COMMANDS"
+fi
 if [[ "$BODYCAST_REHEARSAL_INJECT_START_FAILURE" == 1 \
   && "$1" == compose \
   && "$*" == *"up --no-build -d --no-deps --force-recreate app-candidate"* \
@@ -573,11 +577,17 @@ set +e
 BODYCAST_REHEARSAL_REAL_DOCKER="$docker_real" \
 BODYCAST_REHEARSAL_INJECT_START_FAILURE=1 \
 BODYCAST_REHEARSAL_START_FAILURE_INJECTED="$start_failure_injected" \
+BODYCAST_REHEARSAL_START_FAILURE_COMMANDS="$start_failure_command_log" \
 PATH="$start_failure_shim_dir:$PATH" run_attempt candidate-start-failure 1
 start_failure_status=$?
 set -e
-[[ "$start_failure_status" -eq 42 && -f "$start_failure_injected" ]] \
-  || fail "candidate container start failure was not injected"
+if [[ "$start_failure_status" -ne 42 || ! -f "$start_failure_injected" ]]; then
+  echo "Candidate start injection did not produce the expected status and marker; the deploy output follows:" >&2
+  tail -n 40 "$REHEARSAL_ROOT/candidate-start-failure.log" >&2 || true
+  echo "Matching Compose start arguments:" >&2
+  tail -n 10 "$start_failure_command_log" >&2 || true
+  fail "candidate container start failure was not injected"
+fi
 [[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
   || fail "candidate start failure changed the parent serving route"
 [[ "$(docker inspect --format '{{index .Config.Labels \"org.bodycast.release-sha\"}}' bodycast-app-prod)" == "$BASE_SHA" \

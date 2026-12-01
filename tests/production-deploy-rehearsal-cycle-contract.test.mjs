@@ -264,7 +264,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
 
     expect(wrapper).toContain("docker stop --time 0 bodycast-app-candidate");
     expect(wrapper).toContain('"$*" == *"up --no-build -d --no-deps --force-recreate app-candidate"*');
-    expect(wrapper).toContain('[[ "$start_failure_status" -eq 42 && -f "$start_failure_injected" ]]');
+    expect(wrapper).toContain('if [[ "$start_failure_status" -ne 42 || ! -f "$start_failure_injected" ]]; then');
+    expect(wrapper).toContain('BODYCAST_REHEARSAL_START_FAILURE_COMMANDS="$start_failure_command_log"');
+    expect(wrapper).toContain('tail -n 40 "$REHEARSAL_ROOT/candidate-start-failure.log" >&2 || true');
+    expect(wrapper).toContain('tail -n 10 "$start_failure_command_log" >&2 || true');
     expect(wrapper).toContain('> "$candidate_start_failure_log"');
     expect(wrapper).toContain('[[ "$state" == running && "$sha" == "$DEPLOY_SHA" ]]');
     expect(wrapper).toContain('[[ "$(docker inspect --format \'{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}\' bodycast-app-prod)" == healthy ]]');

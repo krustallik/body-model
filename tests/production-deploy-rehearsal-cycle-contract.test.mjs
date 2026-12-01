@@ -226,10 +226,12 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const rollbackConfirmed = indexOf(wrapper, '[[ "$readiness_status" -ne 0 ]] || fail');
     const rollbackRouteCheck = indexOf(wrapper, '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]');
     const rollbackMarker = indexOf(wrapper, "REHEARSAL_PHASE=readiness-rollback");
+    const startupFailureImageReload = wrapper.indexOf('docker load --input "$CANDIDATE_TAR"', rollbackMarker);
+    const startupFailureImageVerified = wrapper.indexOf('fail "reloaded candidate image label does not match exact main SHA"', startupFailureImageReload);
     const startupFailureAttempt = indexOf(wrapper, "run_attempt candidate-start-failure 1");
     const startupFailureMarker = indexOf(wrapper, "REHEARSAL_PHASE=candidate-start-failure injected=true prior_slot=bodycast-app-prod candidate_absent=true");
     const startupFailureEvidence = indexOf(wrapper, '> "$candidate_start_failure_log"');
-    const candidateReload = wrapper.indexOf('docker load --input "$CANDIDATE_TAR"', rollbackMarker);
+    const candidateReload = wrapper.indexOf('docker load --input "$CANDIDATE_TAR"', startupFailureMarker);
     const candidateRetag = wrapper.indexOf(
       'docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"',
       candidateReload,
@@ -248,6 +250,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(rollbackRouteCheck).toBeLessThan(rollbackMarker);
     expect(rollbackMarker).toBeLessThan(writeRollback);
     expect(rollbackMarker).toBeLessThan(startupFailureAttempt);
+    expect(rollbackMarker).toBeLessThan(startupFailureImageReload);
+    expect(startupFailureImageReload).toBeLessThan(startupFailureAttempt);
+    expect(startupFailureImageVerified).toBeLessThan(startupFailureAttempt);
     expect(startupFailureAttempt).toBeLessThan(startupFailureMarker);
     expect(startupFailureEvidence).toBeLessThan(startupFailureMarker);
     expect(startupFailureMarker).toBeLessThan(writeRollback);

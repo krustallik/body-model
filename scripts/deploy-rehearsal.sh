@@ -551,6 +551,12 @@ echo "REHEARSAL_PHASE=readiness-rollback injected_candidate_failure=true prior_s
 
 # Fail the actual isolated candidate `compose up` command before a container
 # exists. The real deploy failure handler must preserve the parent app/route.
+# The preceding failed deployment runs the normal EXIT cleanup, which removes
+# the candidate's temporary Docker image alias. Reload the exact candidate
+# artifact before exercising this separate failure mode.
+docker load --input "$CANDIDATE_TAR" >/dev/null
+[[ "$(docker image inspect --format '{{ index .Config.Labels \"org.bodycast.release-sha\" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
+  || fail "reloaded candidate image label does not match exact main SHA"
 docker_real="$(command -v docker)"
 start_failure_shim_dir="$REHEARSAL_ROOT/run/start-failure-docker-shim"
 start_failure_injected="$REHEARSAL_ROOT/run/start-failure-injected"

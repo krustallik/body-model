@@ -612,8 +612,12 @@ BODYCAST_REHEARSAL_TRUSTED_ORIGIN="https://localhost:$https_port" \
 PATH="$docker_shim_dir:$PATH" run_attempt cutover-rollback 1
 cutover_rollback_status=$?
 set -e
-[[ "$cutover_rollback_status" -ne 0 && -f "$cutover_injected" && -f "$cutover_failure_at" \
-  && -s "$rollback_session_id" ]] || fail "candidate write/Caddy failure rollback was not injected"
+if [[ "$cutover_rollback_status" -eq 0 || ! -f "$cutover_injected" || ! -f "$cutover_failure_at" \
+  || ! -s "$rollback_session_id" ]]; then
+  echo "Candidate write/Caddy failure rollback was not injected; the isolated attempt log follows:" >&2
+  tail -n 40 "$REHEARSAL_ROOT/cutover-rollback.log" >&2 || true
+  fail "candidate write/Caddy failure rollback was not injected"
+fi
 source scripts/production-route-primitives.sh
 [[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
   || fail "failed candidate cutover did not restore the prior loaded route"

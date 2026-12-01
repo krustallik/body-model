@@ -294,6 +294,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"');
     expect(wrapper).toContain('BODYCAST_EXPECTED_ROLLBACK_SESSION_ID="$session_id"');
     expect(wrapper).toContain("rollback-write-results.tsv");
+    expect(wrapper).toContain('tail -n 40 "$REHEARSAL_ROOT/cutover-rollback.log"');
     expect(workflow).toContain('"rollback-write-results.tsv"');
     expect(workflow).toContain('int(rollback_rows[0][7]) > 30000');
   });

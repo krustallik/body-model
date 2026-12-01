@@ -596,6 +596,9 @@ cutover_injected="$REHEARSAL_ROOT/run/cutover-injected"
 cutover_failure_at="$REHEARSAL_ROOT/run/cutover-failure-at-ms"
 rollback_session_id="$REHEARSAL_ROOT/run/rollback-session-id"
 export BODYCAST_REHEARSAL_HTTPS_PORT="$https_port"
+docker load --input "$CANDIDATE_TAR" >/dev/null
+[[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
+  || fail "reloaded candidate image label does not match exact main SHA"
 docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"
 set +e
 BODYCAST_REHEARSAL_REAL_DOCKER="$docker_real" \

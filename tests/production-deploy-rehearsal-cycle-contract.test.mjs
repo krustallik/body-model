@@ -225,6 +225,11 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const rollbackConfirmed = indexOf(wrapper, '[[ "$readiness_status" -ne 0 ]] || fail');
     const rollbackRouteCheck = indexOf(wrapper, '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]');
     const rollbackMarker = indexOf(wrapper, "REHEARSAL_PHASE=readiness-rollback");
+    const candidateReload = wrapper.indexOf('docker load --input "$CANDIDATE_TAR"', rollbackMarker);
+    const candidateRetag = wrapper.indexOf(
+      'docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"',
+      candidateReload,
+    );
     const writeRollback = indexOf(wrapper, "run_attempt cutover-rollback 1");
     const writeSurvived = indexOf(wrapper, 'REHEARSAL_PHASE=cutover-rollback injected_caddy_reload_failure=true app_write_survived=true');
     const forwardAttempt = indexOf(wrapper, "run_attempt forward 2");
@@ -238,6 +243,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(rollbackConfirmed).toBeLessThan(rollbackRouteCheck);
     expect(rollbackRouteCheck).toBeLessThan(rollbackMarker);
     expect(rollbackMarker).toBeLessThan(writeRollback);
+    expect(rollbackMarker).toBeLessThan(candidateReload);
+    expect(candidateReload).toBeLessThan(candidateRetag);
+    expect(candidateRetag).toBeLessThan(writeRollback);
     expect(writeRollback).toBeLessThan(writeSurvived);
     expect(writeSurvived).toBeLessThan(forwardAttempt);
     expect(forwardAttempt).toBeLessThan(forwardConfirmed);

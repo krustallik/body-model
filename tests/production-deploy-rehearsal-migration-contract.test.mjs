@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const migration = readFileSync(resolve("scripts/deploy-rehearsal/migration.sh"), "utf8").replace(/\r\n/g, "\n");
+const cleanup = readFileSync(resolve("scripts/deploy-rehearsal/cleanup.sh"), "utf8").replace(/\r\n/g, "\n");
 const bootstrap = readFileSync(resolve("scripts/production-empty-install-bootstrap.mjs"), "utf8").replace(/\r\n/g, "\n");
 const fixture = readFileSync(resolve("prisma/rehearsal-populated-migration-fixture.sql"), "utf8").replace(/\r\n/g, "\n");
 
@@ -68,5 +69,9 @@ describe("populated migration deployment rehearsal contract", () => {
     expect(migration.slice(migration.indexOf("assert_base_app_healthy() {"), migration.indexOf("docker compose -f docker-compose.prod.yml --profile tools run")))
       .not.toContain('updated_profiles="$updated_profiles $profile"');
     expect(migration).toContain("previous_app_after_migration");
+    expect(migration.match(/docker rm --force --volumes "\$restore_container"/g)).toHaveLength(2);
+    expect(cleanup).toContain("stale_anonymous_volumes");
+    expect(cleanup).toContain('[[ "$name" =~ ^[a-f0-9]{64}$ ]]');
+    expect(cleanup).toContain("docker ps --all --filter \"volume=$name\"");
   });
 });

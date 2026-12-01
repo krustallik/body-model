@@ -33,7 +33,7 @@ run_populated_migration_rehearsal() (
       kill "$migration_pid" >/dev/null 2>&1 || true
       wait "$migration_pid" >/dev/null 2>&1 || true
     fi
-    if [[ -n "$restore_container" ]]; then docker rm --force "$restore_container" >/dev/null 2>&1 || cleanup_status=1; fi
+    if [[ -n "$restore_container" ]]; then docker rm --force --volumes "$restore_container" >/dev/null 2>&1 || cleanup_status=1; fi
     if [[ -n "$backup" ]]; then rm -f -- "$backup" || cleanup_status=1; fi
     unset PRODUCTION_BACKUP_ENCRYPTION_KEY
     return "$cleanup_status"
@@ -103,7 +103,7 @@ run_populated_migration_rehearsal() (
   [[ "$restore_ready" == true ]] || rehearsal_migration_fail "isolated backup restore target did not become ready"
   node scripts/verify-postgres-restore.mjs --container "$restore_container" --user bodycast --backup "$backup" \
     --confirm-disposable-target nonproduction-disposable >/dev/null
-  docker rm --force "$restore_container" >/dev/null
+  docker rm --force --volumes "$restore_container" >/dev/null
   restore_container=""
   rm -f -- "$backup"
   backup=""

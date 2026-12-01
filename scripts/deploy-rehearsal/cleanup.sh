@@ -1,6 +1,6 @@
 cleanup_previous_rehearsal() {
   local name container_output network_output volume_output
-  local -a containers=() networks=() stale_networks=() volumes=()
+  local -a containers=() networks=() stale_networks=() volumes=() stale_anonymous_volumes=()
   container_output="$(docker ps --all --format '{{.Names}}')" || fail "could not inspect rehearsal containers"
   network_output="$(docker network ls --format '{{.Name}}')" || fail "could not inspect rehearsal networks"
   volume_output="$(docker volume ls --format '{{.Name}}')" || fail "could not inspect rehearsal volumes"
@@ -21,12 +21,22 @@ cleanup_previous_rehearsal() {
     esac
   done
   for name in "${volumes[@]}"; do
-    [[ "$name" == bodycast-postgres-prod ]] || fail "unexpected volume in the dedicated rehearsal daemon: $name"
+    [[ "$name" == bodycast-postgres-prod ]] && continue
+    [[ "$name" =~ ^[a-f0-9]{64}$ ]] || fail "unexpected volume in the dedicated rehearsal daemon: $name"
+    stale_anonymous_volumes+=("$name")
   done
   for name in "${containers[@]}"; do docker rm --force "$name" >/dev/null || fail "could not remove stale rehearsal container: $name"; done
   for name in "${stale_networks[@]}"; do docker network rm "$name" >/dev/null || fail "could not remove stale rehearsal network: $name"; done
-  for name in "${volumes[@]}"; do docker volume rm "$name" >/dev/null || fail "could not remove stale rehearsal volume: $name"; done
-  if (( ${#containers[@]} + ${#stale_networks[@]} + ${#volumes[@]} > 0 )); then
+  for name in "${volumes[@]}"; do
+    [[ "$name" == bodycast-postgres-prod ]] || continue
+    docker volume rm "$name" >/dev/null || fail "could not remove stale rehearsal volume: $name"
+  done
+  for name in "${stale_anonymous_volumes[@]}"; do
+    [[ -z "$(docker ps --all --filter "volume=$name" --format '{{.Names}}')" ]] \
+      || fail "anonymous rehearsal volume is still attached to a container: $name"
+    docker volume rm "$name" >/dev/null || fail "could not remove stale anonymous rehearsal volume: $name"
+  done
+  if (( ${#containers[@]} + ${#stale_networks[@]} + ${#volumes[@]} + ${#stale_anonymous_volumes[@]} > 0 )); then
     printf 'REHEARSAL_STALE_RESOURCES_CLEANED=containers:%s networks:%s volumes:%s\n' \
       "${#containers[@]}" "${#stale_networks[@]}" "${#volumes[@]}"
   fi

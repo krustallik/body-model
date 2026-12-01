@@ -319,7 +319,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
   });
 
   it("verifies a candidate Training write survives a failed Caddy cutover on the parent app", () => {
-    const inject = indexOf(wrapper, '"$BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE" == 1');
+    const inject = indexOf(wrapper, '"${BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE:-}" == 1');
+    const launchDiagnostic = indexOf(wrapper, "printf 'deploy-launch\\tphase=%s");
+    const deployCommand = indexOf(wrapper, 'DEPLOY_SHA="$DEPLOY_SHA" bash scripts/deploy.sh');
     const actualReload = indexOf(wrapper, '"$BODYCAST_REHEARSAL_REAL_DOCKER" "$@" >/dev/null');
     const candidateRouteVerify = indexOf(wrapper, 'bodycast_verify_exact_serving_route bodycast-app-candidate');
     const candidateWrite = wrapper.indexOf('/api/v1/training/sessions/start-dynamic', inject);
@@ -337,6 +339,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const durationGate = indexOf(wrapper, 'rollback_elapsed_ms <= 30000');
     const evidence = wrapper.indexOf('> "$rollback_write_log"', durationGate);
     expect(inject).toBeLessThan(candidateWrite);
+    expect(launchDiagnostic).toBeLessThan(deployCommand);
     expect(actualReload).toBeLessThan(candidateWrite);
     expect(actualReload).toBeLessThan(candidateRouteVerify);
     expect(candidateRouteVerify).toBeLessThan(candidateWrite);
@@ -355,6 +358,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain("database-readiness-failure.tsv");
     expect(wrapper).toContain("interrupted-cutover.tsv");
     expect(wrapper).toContain('tail -n 40 "$REHEARSAL_ROOT/cutover-rollback.log"');
+    expect(wrapper).toContain('docker-shim-call\\tinjection_enabled=%s\\targv_matches=%s\\tmarker_exists=%s');
+    expect(wrapper).toContain('injection-marker-created');
+    expect(wrapper).toContain('tail -n 40 "$cutover_docker_shim_diagnostic" >&2 || true');
     expect(workflow).toContain('"rollback-write-results.tsv"');
     expect(workflow).toContain('"candidate-start-failure.tsv"');
     expect(workflow).toContain('"database-readiness-failure.tsv"');

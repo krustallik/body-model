@@ -503,6 +503,13 @@ run_attempt() {
   local status=0 cleanup_status=0
   local receipt_file="$BODYCAST_REHEARSAL_RUNTIME_DIRECTORY/bodycast-migration-free-receipt.${RUN_ID}.${RUN_ATTEMPT}"
   request_phase_token "$phase" "$token_index"
+  if [[ -n "${BODYCAST_REHEARSAL_CUTOVER_DIAGNOSTIC:-}" ]]; then
+    local docker_shim_matches=0
+    [[ "$(command -v docker || true)" == "${BODYCAST_REHEARSAL_DOCKER_SHIM:-}" ]] && docker_shim_matches=1
+    printf 'deploy-launch\tphase=%s\tdocker_shim_matches=%s\tinjection_enabled=%s\n' \
+      "$phase" "$docker_shim_matches" "${BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE:-0}" \
+      >> "$BODYCAST_REHEARSAL_CUTOVER_DIAGNOSTIC"
+  fi
   if BODYCAST_CI_IMAGE_TAR="$CANDIDATE_TAR" BODYCAST_CI_IMAGE_PRELOADED=1 \
     BODYCAST_MIGRATION_FREE_CANDIDATE=1 BODYCAST_NON_SERVING_DEPLOY=1 \
     BODYCAST_RELEASE_WORKFLOW_RUN_ID="$RUN_ID" BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="$RUN_ATTEMPT" \
@@ -924,11 +931,22 @@ mkdir -m 700 "$docker_shim_dir"
 cat > "$docker_shim_dir/docker" <<'SH'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-if [[ "$BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE" == 1 \
-  && "$1" == exec && "$2" == gymbeam-caddy \
-  && "$3" == caddy && "$4" == reload \
+inject_enabled=0
+argv_matches=0
+marker_exists=0
+[[ "${BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE:-}" == 1 ]] && inject_enabled=1
+[[ "${1:-}" == exec && "${2:-}" == gymbeam-caddy \
+  && "${3:-}" == caddy && "${4:-}" == reload ]] && argv_matches=1
+[[ -e "${BODYCAST_REHEARSAL_CUTOVER_INJECTED:-}" ]] && marker_exists=1
+diagnostic_file="${BODYCAST_REHEARSAL_CUTOVER_DIAGNOSTIC:-}"
+if [[ -n "$diagnostic_file" ]]; then
+  printf 'docker-shim-call\tinjection_enabled=%s\targv_matches=%s\tmarker_exists=%s\n' \
+    "$inject_enabled" "$argv_matches" "$marker_exists" >> "$diagnostic_file"
+fi
+if [[ "$inject_enabled" == 1 && "$argv_matches" == 1 \
   && ! -e "$BODYCAST_REHEARSAL_CUTOVER_INJECTED" ]]; then
   touch "$BODYCAST_REHEARSAL_CUTOVER_INJECTED"
+  if [[ -n "$diagnostic_file" ]]; then printf 'injection-marker-created\n' >> "$diagnostic_file"; fi
   "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@" >/dev/null || {
     echo "Caddy did not load the candidate route before write injection." >&2
     exit 1
@@ -963,6 +981,9 @@ chmod 700 "$docker_shim_dir/docker"
 cutover_injected="$REHEARSAL_ROOT/run/cutover-injected"
 cutover_failure_at="$REHEARSAL_ROOT/run/cutover-failure-at-ms"
 rollback_session_id="$REHEARSAL_ROOT/run/rollback-session-id"
+cutover_docker_shim_diagnostic="$REHEARSAL_ROOT/run/cutover-docker-shim.tsv"
+: > "$cutover_docker_shim_diagnostic"
+chmod 600 "$cutover_docker_shim_diagnostic"
 export BODYCAST_REHEARSAL_HTTPS_PORT="$https_port"
 docker load --input "$CANDIDATE_TAR" >/dev/null
 [[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
@@ -974,6 +995,8 @@ BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE=1 \
 BODYCAST_REHEARSAL_CUTOVER_INJECTED="$cutover_injected" \
 BODYCAST_REHEARSAL_CUTOVER_FAILURE_AT="$cutover_failure_at" \
 BODYCAST_REHEARSAL_ROLLBACK_SESSION_ID="$rollback_session_id" \
+BODYCAST_REHEARSAL_CUTOVER_DIAGNOSTIC="$cutover_docker_shim_diagnostic" \
+BODYCAST_REHEARSAL_DOCKER_SHIM="$docker_shim_dir/docker" \
 BODYCAST_REHEARSAL_AUTH_COOKIE_JAR="$auth_cookie_jar" \
 BODYCAST_REHEARSAL_AUTH_RESPONSE="$auth_response" \
 BODYCAST_REHEARSAL_TRUSTED_ORIGIN="https://localhost:$https_port" \
@@ -984,6 +1007,8 @@ if [[ "$cutover_rollback_status" -eq 0 || ! -f "$cutover_injected" || ! -f "$cut
   || ! -s "$rollback_session_id" ]]; then
   echo "Candidate write/Caddy failure rollback was not injected; the isolated attempt log follows:" >&2
   tail -n 40 "$REHEARSAL_ROOT/cutover-rollback.log" >&2 || true
+  echo "Docker shim boundary diagnostics follow:" >&2
+  tail -n 40 "$cutover_docker_shim_diagnostic" >&2 || true
   fail "candidate write/Caddy failure rollback was not injected"
 fi
 source scripts/production-route-primitives.sh

@@ -464,6 +464,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const prepare = wrapper.slice(prepareStart, prepareEnd);
     expect(prepare).toContain('/api/v1/health/sync');
     expect(prepare).toContain('/api/v1/training/sessions/$session_id/finish');
+    expect(prepare).toContain(`printf '{"catalogId":%s,"plannedSets":0,"resistanceType":"EXTERNAL_WEIGHT"}' "$catalog_id"`);
     expect(prepare).toContain('SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp()');
     expect(prepare).toContain('requestedGeneration" > "completedGeneration"');
     expect(prepare).not.toContain('--header "x-api-key: $api_key"');

@@ -285,7 +285,7 @@ if (!Number.isSafeInteger(id) || id < 1) throw new Error("Synthetic Training ses
 process.stdout.write(String(id));
 NODE
 )"
-  printf '{"catalogId":%s,"plannedSets":1,"resistanceType":"EXTERNAL_WEIGHT"}' "$catalog_id" > "$exercise_body_file"
+  printf '{"catalogId":%s,"plannedSets":0,"resistanceType":"EXTERNAL_WEIGHT"}' "$catalog_id" > "$exercise_body_file"
   exercise_status="$(curl --silent --show-error --max-time 30 --output "$session_body_file" \
     --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
     --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \

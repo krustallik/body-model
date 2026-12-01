@@ -914,10 +914,11 @@ candidate_worker_flag="$(docker inspect --format '{{range .Config.Env}}{{println
   | sed -n 's/^BODYCAST_DISABLE_BACKGROUND_WORKERS=//p')"
 [[ "$parent_worker_flag" != 1 && "$candidate_worker_flag" == 1 ]] \
   || fail "interrupted cutover changed the prior worker owner or enabled candidate workers"
-[[ ! -e "$CADDY_ROUTES_PATH/.bodycast-route-unknown" ]] \
+route_recovery_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"
+[[ ! -e "$route_recovery_marker" && ! -L "$route_recovery_marker" ]] \
   || fail "interrupted cutover left the unresolved route marker after reconciliation"
 shopt -s nullglob
-interrupted_route_stages=("$CADDY_ROUTES_PATH"/.bodycast-route-stage.*)
+interrupted_route_stages=("$(dirname "$CADDY_ROUTES_PATH")"/.bodycast-route-stage.*)
 [[ "${#interrupted_route_stages[@]}" -eq 0 ]] \
   || fail "interrupted cutover left staged route recovery files after reconciliation"
 printf 'interrupted-cutover\tTERM\t143\tprior-route\tbodycast-app-prod\troute-restored\ttrue\tparent-healthy\ttrue\tworker-owner-preserved\ttrue\trecovery-evidence-cleared\ttrue\n' \
@@ -1012,11 +1013,16 @@ if [[ "$cutover_rollback_status" -eq 0 || ! -f "$cutover_injected" || ! -f "$cut
   fail "candidate write/Caddy failure rollback was not injected"
 fi
 source scripts/production-route-primitives.sh
-[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
+[[ "$(bodycast_serving_upstream_from_route_file)" == bodycast-app-prod ]] \
   || fail "failed candidate cutover did not restore the prior loaded route"
+bodycast_verify_exact_serving_route bodycast-app-prod \
+  || fail "failed candidate cutover did not load the exact prior route"
 [[ "$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-prod)" == "$BASE_SHA" \
   && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-prod)" == healthy ]] \
   || fail "the exact immediate-parent app was not healthy after candidate rollback"
+route_recovery_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"
+[[ -f "$route_recovery_marker" && ! -L "$route_recovery_marker" ]] \
+  || fail "ambiguous Caddy rollback did not retain its unresolved-route marker"
 session_id="$(<"$rollback_session_id")"
 active_status="$(curl --silent --show-error --max-time 15 --output "$auth_response" \
   --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
@@ -1029,6 +1035,15 @@ if (active?.session?.id !== Number(process.env.BODYCAST_EXPECTED_ROLLBACK_SESSIO
   throw new Error("The prior app did not read back the candidate-created Training session.");
 }
 NODE
+bodycast_reconcile_unknown_route \
+  || fail "compatible rollback could not reconcile the exact healthy parent route"
+[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
+  || fail "parent route is not active after route reconciliation"
+shopt -s nullglob
+route_recovery_stages=("$(dirname "$CADDY_ROUTES_PATH")"/.bodycast-route-stage.*)
+[[ ! -e "$route_recovery_marker" && ! -L "$route_recovery_marker" \
+  && "${#route_recovery_stages[@]}" -eq 0 ]] \
+  || fail "route reconciliation left unresolved marker or staged recovery evidence"
 rollback_verified_at="$(date +%s%3N)"
 rollback_failure_at="$(<"$cutover_failure_at")"
 rollback_elapsed_ms="$(( rollback_verified_at - rollback_failure_at ))"

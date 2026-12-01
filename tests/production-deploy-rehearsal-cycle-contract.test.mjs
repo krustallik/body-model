@@ -312,7 +312,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('kill -TERM "$target_pid"');
     expect(wrapper).toContain('bodycast_reconcile_unknown_route || fail "interrupted cutover could not reconcile the exact prior route"');
     expect(wrapper).toContain('[[ "$parent_worker_flag" != 1 && "$candidate_worker_flag" == 1 ]]');
-    expect(wrapper).toContain('! -e "$CADDY_ROUTES_PATH/.bodycast-route-unknown"');
+    expect(wrapper).toContain('route_recovery_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"');
+    expect(wrapper).toContain('[[ ! -e "$route_recovery_marker" && ! -L "$route_recovery_marker" ]]');
+    expect(wrapper).toContain('interrupted_route_stages=("$(dirname "$CADDY_ROUTES_PATH")"/.bodycast-route-stage.*)');
+    expect(wrapper).toContain('[[ "${#interrupted_route_stages[@]}" -eq 0 ]]');
     expect(wrapper).toContain('[[ "$state" == running && "$sha" == "$DEPLOY_SHA" ]]');
     expect(wrapper).toContain('[[ "$(docker inspect --format \'{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}\' bodycast-app-prod)" == healthy ]]');
     expect(wrapper).toContain('observed_sha="$(docker inspect --format \'{{index .Config.Labels "org.bodycast.release-sha"}}\' "$expected_container")"');
@@ -328,15 +331,18 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const candidateWrite = wrapper.indexOf('/api/v1/training/sessions/start-dynamic', inject);
     const failureTimestamp = indexOf(wrapper, 'date +%s%3N > "$BODYCAST_REHEARSAL_CUTOVER_FAILURE_AT"');
     const rollbackAttempt = indexOf(wrapper, "run_attempt cutover-rollback 4");
-    const priorRoute = wrapper.indexOf(
-      '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]',
-      rollbackAttempt,
-    );
-    const parentIdentity = wrapper.indexOf(
-      'bodycast-app-prod)" == "$BASE_SHA"',
-      priorRoute,
-    );
-    const activeRead = wrapper.indexOf('api/v1/training/sessions/active', parentIdentity);
+    const parentRouteFile = wrapper.indexOf('bodycast_serving_upstream_from_route_file)" == bodycast-app-prod', rollbackAttempt);
+    const parentLoadedRoute = wrapper.indexOf('bodycast_verify_exact_serving_route bodycast-app-prod', parentRouteFile);
+    const parentIdentity = wrapper.indexOf('bodycast-app-prod)" == "$BASE_SHA"', parentLoadedRoute);
+    const unresolvedRouteMarker = wrapper.indexOf('[[ -f "$route_recovery_marker" && ! -L "$route_recovery_marker" ]]', parentIdentity);
+    const activeRead = wrapper.indexOf('api/v1/training/sessions/active', unresolvedRouteMarker);
+    const readback = wrapper.indexOf('The prior app did not read back the candidate-created Training session.', activeRead);
+    const reconcile = wrapper.indexOf('bodycast_reconcile_unknown_route \\', readback);
+    const reconciledParentRoute = wrapper.indexOf('bodycast_current_serving_upstream)" == bodycast-app-prod', reconcile);
+    const nullglob = wrapper.indexOf('shopt -s nullglob', reconciledParentRoute);
+    const stageList = wrapper.indexOf('route_recovery_stages=("$(dirname "$CADDY_ROUTES_PATH")"/.bodycast-route-stage.*)', nullglob);
+    const clearedRecoveryEvidence = wrapper.indexOf('! -e "$route_recovery_marker" && ! -L "$route_recovery_marker"', stageList);
+    const noStageFiles = wrapper.indexOf('"${#route_recovery_stages[@]}" -eq 0', stageList);
     const durationGate = indexOf(wrapper, 'rollback_elapsed_ms <= 30000');
     const evidence = wrapper.indexOf('> "$rollback_write_log"', durationGate);
     expect(inject).toBeLessThan(candidateWrite);
@@ -346,9 +352,20 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(candidateRouteVerify).toBeLessThan(candidateWrite);
     expect(candidateWrite).toBeLessThan(failureTimestamp);
     expect(failureTimestamp).toBeLessThan(rollbackAttempt);
-    expect(rollbackAttempt).toBeLessThan(priorRoute);
-    expect(priorRoute).toBeLessThan(parentIdentity);
-    expect(parentIdentity).toBeLessThan(activeRead);
+    expect(rollbackAttempt).toBeLessThan(parentRouteFile);
+    expect(parentRouteFile).toBeLessThan(parentLoadedRoute);
+    expect(parentLoadedRoute).toBeLessThan(parentIdentity);
+    expect(parentIdentity).toBeLessThan(unresolvedRouteMarker);
+    expect(unresolvedRouteMarker).toBeLessThan(activeRead);
+    expect(activeRead).toBeLessThan(readback);
+    expect(readback).toBeLessThan(reconcile);
+    expect(reconcile).toBeLessThan(reconciledParentRoute);
+    expect(reconciledParentRoute).toBeLessThan(nullglob);
+    expect(nullglob).toBeLessThan(stageList);
+    expect(stageList).toBeLessThan(clearedRecoveryEvidence);
+    expect(stageList).toBeLessThan(noStageFiles);
+    expect(clearedRecoveryEvidence).toBeLessThan(durationGate);
+    expect(noStageFiles).toBeLessThan(durationGate);
     expect(activeRead).toBeLessThan(durationGate);
     expect(evidence).toBeGreaterThan(durationGate);
     expect(wrapper).toContain('exit 42');

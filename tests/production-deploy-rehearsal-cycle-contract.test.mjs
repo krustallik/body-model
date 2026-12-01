@@ -21,7 +21,9 @@ const wrapper = entrypoint.replace(moduleSource, (sourceLine, indent, moduleName
   const moduleText = readFileSync(resolve(`scripts/deploy-rehearsal/${moduleName}.sh`), "utf8").replace(/\r\n/g, "\n");
   return `${sourceLine}\n${moduleText.split("\n").map((line) => `${indent}${line}`).join("\n")}`;
 });
-const workflow = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
+const workflowFile = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
+const workflowRunner = readFileSync(resolve("scripts/deploy-rehearsal/workflow-runner.sh"), "utf8").replace(/\r\n/g, "\n");
+const workflow = `${workflowFile}\n${workflowRunner}`;
 const compose = readFileSync(resolve("docker-compose.prod.yml"), "utf8").replace(/\r\n/g, "\n");
 const runbook = readFileSync(resolve("docs/development/production-deploy.md"), "utf8").replace(/\r\n/g, "\n");
 
@@ -32,6 +34,12 @@ function indexOf(source, fragment) {
 }
 
 describe("isolated deployment rehearsal cycle contract", () => {
+  it("keeps runner-side orchestration outside the Actions inline expression block", () => {
+    expect(workflowFile).toContain("SCENARIO: ${{ needs.authorize.outputs.scenario }}");
+    expect(workflowFile).toContain("run: bash scripts/deploy-rehearsal/workflow-runner.sh");
+    expect(workflowRunner).not.toContain("${{");
+  });
+
   it("keeps one entrypoint and sources independently callable scenario modules in runtime order", () => {
     expect(sourcedModules).toEqual(rehearsalModules);
     expect(entrypoint).toContain("scripts/deploy-rehearsal/");

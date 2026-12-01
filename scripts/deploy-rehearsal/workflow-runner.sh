@@ -1,0 +1,418 @@
+set -Eeuo pipefail
+REMOTE_HOME="$(ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+  -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+  "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" 'printf "%s" "$HOME"')"
+[[ "$REMOTE_HOME" =~ ^/[A-Za-z0-9._/-]+$ && "$REMOTE_HOME" != "/" \
+  && "$REMOTE_HOME" != *".."* && "$REMOTE_HOME" != *"//"* ]] || {
+  echo "::error::The rehearsal SSH account returned an unsafe home directory."; exit 1;
+}
+REMOTE_CACHE_PATH="$REMOTE_HOME/.cache/bodycast-rehearsal"
+REMOTE_CANDIDATE_IMAGE_TAR="$REMOTE_CACHE_PATH/candidate-${DEPLOY_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
+REMOTE_BASE_IMAGE_TAR="$REMOTE_CACHE_PATH/base-${BASE_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
+DEPLOY_PATH_B64="$(printf '%s' "$REHEARSAL_SSH_DEPLOY_PATH" | base64 -w0)"
+DEPLOY_SHA_B64="$(printf '%s' "$DEPLOY_SHA" | base64 -w0)"
+BASE_SHA_B64="$(printf '%s' "$BASE_SHA" | base64 -w0)"
+REMOTE_CANDIDATE_IMAGE_TAR_B64="$(printf '%s' "$REMOTE_CANDIDATE_IMAGE_TAR" | base64 -w0)"
+REMOTE_BASE_IMAGE_TAR_B64="$(printf '%s' "$REMOTE_BASE_IMAGE_TAR" | base64 -w0)"
+
+ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+  -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+  "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+  "set -Eeuo pipefail; [[ -d '$REMOTE_HOME' && ! -L '$REMOTE_HOME' ]]; \
+    [[ ! -e '$REMOTE_HOME/.cache' || ( -d '$REMOTE_HOME/.cache' && ! -L '$REMOTE_HOME/.cache' ) ]]; \
+    if pgrep -u \"\$(id -u)\" -f 'bash scripts/deploy-rehearsal\\.sh' >/dev/null; then \
+      echo 'An isolated rehearsal process is still active.' >&2; exit 1; \
+    else \
+      pgrep_status=\$?; \
+      [[ \"\$pgrep_status\" -eq 1 ]] || { echo 'Could not inspect isolated rehearsal processes.' >&2; exit \"\$pgrep_status\"; }; \
+    fi; \
+    echo \"REHEARSAL_HOST_CPU_COUNT=\$(nproc)\"; \
+    echo \"REHEARSAL_HOST_MEM_AVAILABLE_KIB=\$(awk '/^MemAvailable:/ { print \$2 }' /proc/meminfo)\"; \
+    echo \"REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB=\$(df -Pk '$REMOTE_HOME' | awk 'NR == 2 { print \$4 }')\"; \
+    install -d -m 700 -- '$REMOTE_CACHE_PATH'; \
+    [[ -d '$REMOTE_CACHE_PATH' && ! -L '$REMOTE_CACHE_PATH' ]]; \
+    [[ ! -e '$REMOTE_CANDIDATE_IMAGE_TAR' && ! -L '$REMOTE_CANDIDATE_IMAGE_TAR' ]]; \
+    [[ ! -e '$REMOTE_BASE_IMAGE_TAR' && ! -L '$REMOTE_BASE_IMAGE_TAR' ]]"
+
+CI_IMAGE_TRANSFER_ATTEMPTED=0
+cleanup_rehearsal_image() {
+  if [[ "$CI_IMAGE_TRANSFER_ATTEMPTED" == "1" ]]; then
+    timeout 12s ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+      -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+      -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=5 \
+      "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+      "rm -f -- '$REMOTE_CANDIDATE_IMAGE_TAR' '$REMOTE_BASE_IMAGE_TAR'" \
+      >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup_rehearsal_image EXIT
+CI_IMAGE_TRANSFER_ATTEMPTED=1
+echo "Transferring candidate image to the isolated rehearsal host."
+dd if="$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+  -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+  "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+  "umask 077; cat > '$REMOTE_CANDIDATE_IMAGE_TAR'"
+echo "Transferring immediate-parent image to the isolated rehearsal host."
+dd if="$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
+  -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+  -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
+  "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
+  "umask 077; cat > '$REMOTE_BASE_IMAGE_TAR'"
+
+REMOTE_SCRIPT="$(cat <<'REMOTE'
+set -Eeuo pipefail
+DEPLOY_SHA="$(printf '%s' "$1" | base64 --decode)"
+RUN_ID="$2"
+RUN_ATTEMPT="$3"
+BASE_SHA="$(printf '%s' "$4" | base64 --decode)"
+DEPLOY_PATH="$(printf '%s' "$5" | base64 --decode)"
+CANDIDATE_IMAGE_TAR="$(printf '%s' "$6" | base64 --decode)"
+BASE_IMAGE_TAR="$(printf '%s' "$7" | base64 --decode)"
+SCENARIO="$(printf '%s' "$8" | base64 --decode)"
+[[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ \
+  && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
+  && ( "$SCENARIO" == full || "$SCENARIO" == worker-handoff ) \
+  && "$DEPLOY_PATH" == "$HOME/"* \
+  && "$CANDIDATE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* \
+  && "$BASE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* ]] || exit 2
+[[ -d "$DEPLOY_PATH" && ! -L "$DEPLOY_PATH" \
+  && -f "$CANDIDATE_IMAGE_TAR" && ! -L "$CANDIDATE_IMAGE_TAR" && -s "$CANDIDATE_IMAGE_TAR" \
+  && -f "$BASE_IMAGE_TAR" && ! -L "$BASE_IMAGE_TAR" && -s "$BASE_IMAGE_TAR" ]] || {
+  echo "The isolated rehearsal checkout or one of the exact-SHA image archives is unavailable." >&2; exit 1;
+}
+DEPLOY_PATH="$(realpath -e -- "$DEPLOY_PATH")"
+[[ "$DEPLOY_PATH" == "$HOME/"* && ! -L "$DEPLOY_PATH" ]] || {
+  echo "The isolated rehearsal checkout resolves outside the rehearsal account home." >&2; exit 1;
+}
+cd -- "$DEPLOY_PATH"
+[[ "$(git rev-parse --show-toplevel)" == "$DEPLOY_PATH" \
+  && -d "$DEPLOY_PATH/.git" && ! -L "$DEPLOY_PATH/.git" \
+  && "$(git rev-parse --path-format=absolute --absolute-git-dir)" == "$DEPLOY_PATH/.git" \
+  && "$(git rev-parse --path-format=absolute --git-common-dir)" == "$DEPLOY_PATH/.git" \
+  && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
+  echo "The rehearsal path must be a clean independent clone with private Git metadata; linked worktrees and shared refs are not allowed." >&2; exit 1;
+}
+ORIGIN_URL="$(git remote get-url origin)"
+case "$ORIGIN_URL" in
+  git@github.com:krustallik/body-model.git|https://github.com/krustallik/body-model.git) ;;
+  *) echo "Rehearsal checkout origin is not the canonical BodyCast repository." >&2; exit 1 ;;
+esac
+git fetch --no-tags origin "$DEPLOY_SHA"
+git fetch --no-tags origin "$BASE_SHA"
+git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+[[ "$(git rev-parse refs/remotes/origin/main)" == "$DEPLOY_SHA" \
+  && "$(git rev-parse "$DEPLOY_SHA^1")" == "$BASE_SHA" ]] || {
+  echo "Candidate SHA is stale or the supplied base SHA is not its immediate first parent." >&2; exit 1;
+}
+git checkout --detach "$DEPLOY_SHA"
+[[ "$(git rev-parse HEAD)" == "$DEPLOY_SHA" \
+  && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
+  echo "Could not prepare a clean exact-candidate rehearsal checkout." >&2; exit 1;
+}
+[[ -f scripts/deploy-rehearsal.sh && ! -L scripts/deploy-rehearsal.sh ]] || {
+  echo "The fixed isolated rehearsal wrapper is unavailable." >&2; exit 1;
+}
+chmod 600 -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"
+trap 'rm -f -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"' EXIT
+APP_HOST=localhost bash scripts/deploy-rehearsal.sh \
+  "$DEPLOY_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$BASE_SHA" \
+  "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR" "$SCENARIO"
+EVIDENCE_ARCHIVE="$HOME/.cache/bodycast-rehearsal/evidence-${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA}.tar.gz"
+[[ -f "$EVIDENCE_ARCHIVE" && ! -L "$EVIDENCE_ARCHIVE" && -s "$EVIDENCE_ARCHIVE" ]] || {
+  echo "Successful rehearsal did not preserve its evidence archive." >&2; exit 1;
+}
+printf '%s\n' REHEARSAL_EVIDENCE_ARCHIVE_BEGIN
+base64 -w0 "$EVIDENCE_ARCHIVE"
+printf '\n%s\n' REHEARSAL_EVIDENCE_ARCHIVE_END
+rm -f -- "$EVIDENCE_ARCHIVE"
+REMOTE
+)"
+REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
+SCENARIO_B64="$(printf '%s' "$SCENARIO" | base64 -w0)"
+REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- \
+  '$DEPLOY_SHA_B64' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$BASE_SHA_B64' \
+  '$DEPLOY_PATH_B64' '$REMOTE_CANDIDATE_IMAGE_TAR_B64' '$REMOTE_BASE_IMAGE_TAR_B64' \
+  '$SCENARIO_B64'"
+
+echo "Starting the isolated deployment rehearsal on the host."
+request_oidc_token() {
+  node --input-type=module <<'NODE'
+const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
+const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+if (!requestUrl || !requestToken) throw new Error("GitHub Actions OIDC request context is unavailable.");
+const url = new URL(requestUrl);
+url.searchParams.set("audience", "bodycast-isolated-rehearsal");
+const response = await fetch(url, {
+  headers: { authorization: `Bearer ${requestToken}`, accept: "application/json" },
+  redirect: "error", signal: AbortSignal.timeout(15000),
+});
+if (!response.ok) throw new Error(`GitHub OIDC request failed (${response.status}).`);
+const payload = await response.json();
+if (typeof payload?.value !== "string" || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(payload.value)) {
+  throw new Error("GitHub OIDC response is malformed.");
+}
+process.stdout.write(payload.value);
+NODE
+}
+coproc REHEARSAL_SSH {
+  timeout 35m ssh -p "$REHEARSAL_SSH_PORT" \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
+  -i "$BODYCAST_REHEARSAL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
+  -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" \
+  -o ConnectTimeout=10 "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" "$REMOTE_COMMAND"
+}
+ssh_pid="$REHEARSAL_SSH_PID"
+exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"
+exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"
+token_phase=0
+if [[ "$SCENARIO" == worker-handoff ]]; then
+  token_phases=(forward reverse)
+else
+  token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback interrupted-cutover cutover-rollback forward reverse)
+fi
+evidence_stream=false
+evidence_started=false
+evidence_finished=false
+EVIDENCE_BASE64="$RUNNER_TEMP/bodycast-rehearsal-evidence.tar.gz.b64"
+EVIDENCE_ARCHIVE="$RUNNER_TEMP/rehearsal-evidence.tar.gz"
+: > "$EVIDENCE_BASE64"
+while IFS= read -r -u "$ssh_output_fd" line; do
+  if [[ "$line" == REHEARSAL_EVIDENCE_ARCHIVE_BEGIN ]]; then
+    [[ "$evidence_stream" == false && "$evidence_started" == false ]] || {
+      echo "Unexpected nested or repeated rehearsal evidence stream." >&2; exit 1;
+    }
+    evidence_stream=true
+    evidence_started=true
+  elif [[ "$line" == REHEARSAL_EVIDENCE_ARCHIVE_END ]]; then
+    [[ "$evidence_stream" == true ]] || { echo "Unexpected rehearsal evidence terminator." >&2; exit 1; }
+    evidence_stream=false
+    evidence_finished=true
+  elif [[ "$evidence_stream" == true ]]; then
+    [[ "$line" =~ ^[A-Za-z0-9+/=]+$ ]] || { echo "Malformed rehearsal evidence stream." >&2; exit 1; }
+    printf '%s' "$line" >> "$EVIDENCE_BASE64"
+  elif [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then
+    [[ "$token_phase" -lt "${#token_phases[@]}" ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
+    phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"
+    [[ "$phase" == "${token_phases[$token_phase]}" ]] || {
+      echo "Unexpected rehearsal OIDC phase request." >&2
+      kill "$ssh_pid" >/dev/null 2>&1 || true
+      exit 1
+    }
+    if ! OIDC_TOKEN="$(request_oidc_token)"; then
+      echo "Could not mint a just-in-time rehearsal OIDC token." >&2
+      kill "$ssh_pid" >/dev/null 2>&1 || true
+      exit 1
+    fi
+    printf '%s\n' "$OIDC_TOKEN" >&"$ssh_input_fd"
+    unset OIDC_TOKEN
+    ((token_phase += 1))
+  else
+    printf '%s\n' "$line"
+  fi
+done
+exec {ssh_input_fd}>&-
+exec {ssh_output_fd}<&-
+if ! wait "$ssh_pid"; then
+  echo "Isolated deployment rehearsal SSH command failed." >&2
+  exit 1
+fi
+[[ "$token_phase" -eq "${#token_phases[@]}" ]] || { echo "The rehearsal did not complete all requested OIDC phases." >&2; exit 1; }
+[[ "$evidence_started" == true && "$evidence_finished" == true && "$evidence_stream" == false ]] || {
+  echo "The rehearsal did not return its complete evidence archive." >&2; exit 1;
+}
+base64 --decode "$EVIDENCE_BASE64" > "$EVIDENCE_ARCHIVE"
+rm -f -- "$EVIDENCE_BASE64"
+gzip -t "$EVIDENCE_ARCHIVE"
+EVIDENCE_DIR="$RUNNER_TEMP/bodycast-rehearsal-evidence"
+mkdir -m 700 "$EVIDENCE_DIR"
+python3 - "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR" "$DEPLOY_SHA" "$BASE_SHA" "$SCENARIO" <<'PY'
+import hashlib
+import json
+import sys
+import tarfile
+from pathlib import Path
+
+archive, destination, candidate_sha, base_sha, scenario = sys.argv[1:]
+expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
+            "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv",
+            "worker-handoff.tsv", "summary.json"}
+if scenario == "full":
+    expected.update({"rollback-write-results.tsv", "candidate-start-failure.tsv",
+                     "database-readiness-failure.tsv", "interrupted-cutover.tsv", "populated-migration.tsv"})
+elif scenario != "worker-handoff":
+    raise SystemExit("Unknown isolated rehearsal scenario in evidence validation.")
+root = Path(destination)
+with tarfile.open(archive, "r:gz") as bundle:
+    members = bundle.getmembers()
+    if {member.name for member in members} != expected or any(not member.isfile() for member in members):
+        raise SystemExit("Rehearsal evidence archive has missing, extra, or non-regular members.")
+    for member in members:
+        if "/" in member.name or "\\" in member.name:
+            raise SystemExit("Rehearsal evidence archive contains an unsafe path.")
+        source = bundle.extractfile(member)
+        if source is None:
+            raise SystemExit("Rehearsal evidence member is unreadable.")
+        (root / member.name).write_bytes(source.read())
+summary = json.loads((root / "summary.json").read_text(encoding="utf-8"))
+if summary.get("candidateSha") != candidate_sha or summary.get("baseSha") != base_sha:
+    raise SystemExit("Rehearsal evidence does not match the authorized SHA pair.")
+if set(summary.get("evidenceSha256", {})) != expected - {"summary.json"}:
+    raise SystemExit("Rehearsal evidence checksum manifest is incomplete.")
+for name, digest in summary["evidenceSha256"].items():
+    if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
+        raise SystemExit(f"Rehearsal evidence checksum mismatch: {name}")
+if scenario == "worker-handoff":
+    if summary.get("scenario") != scenario or summary.get("candidateSha") != candidate_sha or summary.get("baseSha") != base_sha:
+        raise SystemExit("Rehearsal evidence does not declare the selected worker-handoff scenario.")
+    worker_handoff = [line.split("\t") for line in (root / "worker-handoff.tsv").read_text().splitlines() if line]
+    if (len(worker_handoff) != 6 or len(worker_handoff[0]) != 7 or len(worker_handoff[-1]) != 13
+            or worker_handoff[0][0] != "prepared" or worker_handoff[-1][0] != "completed"
+            or worker_handoff[0][1] != worker_handoff[-1][1]
+            or worker_handoff[0][5] != f"{worker_handoff[-1][2]}|0|t|t|{worker_handoff[-1][3]}|0|t|t"
+            or worker_handoff[0][6] != candidate_sha or worker_handoff[-1][4] != candidate_sha
+            or worker_handoff[-1][5] != "healthy" or worker_handoff[-1][6] != worker_handoff[-1][2]
+            or worker_handoff[-1][9] != worker_handoff[-1][3]
+            or worker_handoff[-1][7:9] != ["t", "t"] or worker_handoff[-1][10:12] != ["t", "t"]
+            or worker_handoff[-1][12] != "1|1|1"):
+        raise SystemExit("Candidate worker handoff evidence does not prove durable queue completion.")
+    expected_worker_events = [["event", "health-started", worker_handoff[0][5].split("|")[0]],
+                              ["event", "health-completed", worker_handoff[0][5].split("|")[0]],
+                              ["event", "training-started", worker_handoff[0][5].split("|")[4]],
+                              ["event", "training-completed", worker_handoff[0][5].split("|")[4]]]
+    if (any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
+            for row, expected in zip(worker_handoff[1:-1], expected_worker_events))
+            or worker_handoff[1][3] != worker_handoff[2][3]
+            or worker_handoff[3][3] != worker_handoff[4][3]):
+        raise SystemExit("Candidate worker logs do not prove both expected queue generations started and completed.")
+    worker_summary = summary.get("workerHandoff", {})
+    if (worker_summary.get("profileId") != int(worker_handoff[-1][1])
+            or worker_summary.get("healthGeneration") != int(worker_handoff[-1][2])
+            or worker_summary.get("trainingGeneration") != int(worker_handoff[-1][3])
+            or worker_summary.get("workerSha") != candidate_sha
+            or worker_summary.get("persistedSources") != "1|1|1"):
+        raise SystemExit("Worker evidence summary does not match the durable handoff rows.")
+    probes = [json.loads(line) for line in (root / "continuous-probes.jsonl").read_text().splitlines() if line]
+    writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
+    timestamps = [row.get("observed_at_epoch_ms") for row in probes]
+    max_gap = max((b-a for a,b in zip(timestamps,timestamps[1:])), default=0)
+    ledger = (root / "healthcheck-ledger.tsv").read_text().splitlines()
+    windows = [line.split("\t") for line in (root / "deployment-windows.tsv").read_text().splitlines() if line]
+    auth = [line.split("\t") for line in (root / "auth-session-results.tsv").read_text().splitlines() if line]
+    expected_auth = [["callback", "200", "session-created"], ["baseline", "200", "user-match"],
+                     ["password-setup", "200", "completed"], ["login", "200", "user-match"],
+                     ["blue-to-green", "200", "user-match"], ["green-to-blue", "200", "user-match"],
+                     ["sign-out", "200", "accepted"], ["after-sign-out", "200", "null-session"]]
+    telemetry = [json.loads(line) for line in (root / "runtime-telemetry.jsonl").read_text().splitlines() if line]
+    if (not probes or any(row.get("status") != "200" for row in probes)
+            or any(not isinstance(value, int) or isinstance(value, bool) for value in timestamps)
+            or any(b <= a for a,b in zip(timestamps,timestamps[1:])) or max_gap > 10000
+            or summary.get("probeMaxGapMs") != max_gap
+            or len(writes) != summary.get("syntheticWriteCount") or len(writes) != len(ledger)
+            or [row[0] for row in windows] != ["blue-to-green", "green-to-blue"]
+            or any(not any(int(row[1]) <= write["committed_at_epoch_ms"] <= int(row[2]) for write in writes)
+                   for row in windows)
+            or auth != expected_auth or summary.get("authSessionPhases") != [row[0] for row in expected_auth]
+            or not telemetry or summary.get("telemetrySamples") != len(telemetry)):
+        raise SystemExit("Worker scenario availability, durable-write, or rotation evidence is incomplete.")
+    print(f"REHEARSAL_WORKER_EVIDENCE=verified candidate_sha:{candidate_sha}")
+    raise SystemExit(0)
+probes = [json.loads(line) for line in (root / "continuous-probes.jsonl").read_text().splitlines() if line]
+writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
+windows = [line.split("\t", 1)[0] for line in (root / "deployment-windows.tsv").read_text().splitlines() if line]
+telemetry = [json.loads(line) for line in (root / "runtime-telemetry.jsonl").read_text().splitlines() if line]
+auth_rows = [line.split("\t") for line in (root / "auth-session-results.tsv").read_text().splitlines() if line]
+expected_auth_rows = [["callback", "200", "session-created"], ["baseline", "200", "user-match"],
+                      ["password-setup", "200", "completed"], ["login", "200", "user-match"],
+                      ["blue-to-green", "200", "user-match"], ["green-to-blue", "200", "user-match"],
+                      ["sign-out", "200", "accepted"],
+                      ["after-sign-out", "200", "null-session"]]
+if auth_rows != expected_auth_rows or summary.get("authSessionPhases") != [row[0] for row in expected_auth_rows]:
+    raise SystemExit("Synthetic authenticated session continuity evidence is incomplete.")
+probe_timestamps = [row["observed_at_epoch_ms"] for row in probes]
+if any(not isinstance(timestamp, int) or isinstance(timestamp, bool) for timestamp in probe_timestamps):
+    raise SystemExit("Raw HTTPS probe timestamps must be integer epoch milliseconds.")
+if any(right <= left for left, right in zip(probe_timestamps, probe_timestamps[1:])):
+    raise SystemExit("Raw HTTPS probe timestamps are not strictly increasing.")
+raw_max_gap_ms = max((right - left for left, right in zip(probe_timestamps, probe_timestamps[1:])), default=0)
+if (not probes or any(row.get("status") != "200" for row in probes)
+        or raw_max_gap_ms > 10000 or summary.get("probeMaxGapMs") != raw_max_gap_ms):
+    raise SystemExit("Raw HTTPS probes do not satisfy availability acceptance.")
+if len(writes) != summary.get("syntheticWriteCount") or len(writes) != len((root / "healthcheck-ledger.tsv").read_text().splitlines()):
+    raise SystemExit("Raw write log does not match the persisted synthetic database ledger.")
+if windows != ["blue-to-green", "green-to-blue"] or len(telemetry) != summary.get("telemetrySamples") or not telemetry:
+    raise SystemExit("Rehearsal windows or runtime telemetry are incomplete.")
+rollback_rows = [line.split("\t") for line in (root / "rollback-write-results.tsv").read_text().splitlines() if line]
+if (len(rollback_rows) != 1 or len(rollback_rows[0]) != 8
+        or rollback_rows[0][0:2] != ["cutover-rollback", "201"]
+        or not rollback_rows[0][2].isdigit() or int(rollback_rows[0][2]) < 1
+        or rollback_rows[0][3:5] != ["read-back", "200"]
+        or any(not value.isdigit() for value in rollback_rows[0][5:8])
+        or int(rollback_rows[0][6]) < int(rollback_rows[0][5])
+        or int(rollback_rows[0][6]) - int(rollback_rows[0][5]) != int(rollback_rows[0][7])
+        or int(rollback_rows[0][7]) > 30000):
+    raise SystemExit("Candidate Training write was not read back after a timely compatible rollback.")
+start_failure_rows = [line.split("\t") for line in (root / "candidate-start-failure.tsv").read_text().splitlines() if line]
+expected_start_failure = ["candidate-start-failure", "injected", "42", "parent-route", "bodycast-app-prod",
+                          "parent-healthy", "true", "candidate-absent", "true"]
+if start_failure_rows != [expected_start_failure] or summary.get("candidateStartFailure") != expected_start_failure[0]:
+    raise SystemExit("Candidate startup failure did not preserve the exact healthy parent route/app.")
+database_readiness_rows = [line.split("\t") for line in (root / "database-readiness-failure.tsv").read_text().splitlines() if line]
+expected_database_readiness = ["database-readiness-failure", "injected", "candidate-db-network-disconnected",
+                               "parent-route", "bodycast-app-prod", "parent-healthy", "true",
+                               "db-healthy", "true", "db-select-1", "true", "candidate-absent", "true"]
+if (database_readiness_rows != [expected_database_readiness]
+        or summary.get("databaseReadinessFailure") != expected_database_readiness[0]):
+    raise SystemExit("Candidate DB-backed readiness failure did not preserve the healthy parent and database.")
+interrupted_rows = [line.split("\t") for line in (root / "interrupted-cutover.tsv").read_text().splitlines() if line]
+expected_interrupted = ["interrupted-cutover", "TERM", "143", "prior-route", "bodycast-app-prod",
+                        "route-restored", "true", "parent-healthy", "true", "worker-owner-preserved",
+                        "true", "recovery-evidence-cleared", "true"]
+if (interrupted_rows != [expected_interrupted]
+        or summary.get("interruptedCutover") != expected_interrupted[0]):
+    raise SystemExit("Interrupted cutover did not restore the healthy parent route and worker owner.")
+worker_handoff = [line.split("\t") for line in (root / "worker-handoff.tsv").read_text().splitlines() if line]
+if (len(worker_handoff) != 6 or len(worker_handoff[0]) != 7 or len(worker_handoff[-1]) != 13
+        or worker_handoff[0][0] != "prepared" or worker_handoff[-1][0] != "completed"
+        or worker_handoff[0][1] != worker_handoff[-1][1]
+        or worker_handoff[0][5] != f"{worker_handoff[-1][2]}|0|t|t|{worker_handoff[-1][3]}|0|t|t"
+        or worker_handoff[0][6] != candidate_sha or worker_handoff[-1][4] != candidate_sha
+        or worker_handoff[-1][5] != "healthy"
+        or worker_handoff[-1][6] != worker_handoff[-1][2]
+        or worker_handoff[-1][9] != worker_handoff[-1][3]
+        or worker_handoff[-1][7:9] != ["t", "t"]
+        or worker_handoff[-1][10:12] != ["t", "t"]
+        or worker_handoff[-1][12] != "1|1|1"):
+    raise SystemExit("Candidate worker handoff did not complete both expected queue generations with durable source writes.")
+expected_worker_events = [["event", "health-started", worker_handoff[0][5].split("|")[0]],
+                          ["event", "health-completed", worker_handoff[0][5].split("|")[0]],
+                          ["event", "training-started", worker_handoff[0][5].split("|")[4]],
+                          ["event", "training-completed", worker_handoff[0][5].split("|")[4]]]
+if any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
+       for row, expected in zip(worker_handoff[1:-1], expected_worker_events)):
+    raise SystemExit("Candidate worker handoff event evidence is missing an expected queue generation/attempt.")
+if worker_handoff[1][3] != worker_handoff[2][3] or worker_handoff[3][3] != worker_handoff[4][3]:
+    raise SystemExit("Candidate worker start and completion events do not match the same queue attempts.")
+for row in telemetry:
+    database_stats = [int(value) for value in row["database_stats"].split("|")]
+    loadavg = [float(value) for value in row["host_loadavg"]]
+    disk_io = [line.split(":") for line in row["host_disk_io"]]
+    container_states = [state.split("|") for state in row["container_states"]]
+    systemd_services = [service.split("|") for service in row["systemd_services"]]
+    if (row["host_cpu_count"] < 1 or row["host_mem_available_kib"] < 1
+            or row["host_home_disk_available_kib"] < 1 or len(loadavg) != 3
+            or any(value < 0 for value in loadavg) or row["host_oom_kills"] < 0
+            or not disk_io or any(len(device) != 3 or int(device[1]) < 0 or int(device[2]) < 0 for device in disk_io)
+            or len(database_stats) != 4 or database_stats[0] < 1 or database_stats[1] < 1
+            or database_stats[2] < 1 or database_stats[3] < 0 or not row["containers"]
+            or not container_states or any(len(state) != 4 or state[2] not in {"created", "restarting", "running", "removing", "paused", "exited", "dead"} or not state[3]
+                                            for state in container_states)
+            or not systemd_services or any(len(service) != 3 or not all(service) for service in systemd_services)):
+        raise SystemExit("Rehearsal runtime resource, database, or service-health telemetry is incomplete.")
+PY
+archive_sha256="$(sha256sum "$EVIDENCE_ARCHIVE" | awk '{print $1}')"
+printf '%s  %s\n' "$archive_sha256" "$EVIDENCE_ARCHIVE" | sha256sum -c
+echo "REHEARSAL_EVIDENCE_SHA256=$archive_sha256"
+mv -- "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR/rehearsal-evidence.tar.gz"

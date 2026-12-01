@@ -318,7 +318,9 @@ window, telemetry, Auth and worker evidence files plus `summary.json`; it omits
 files for scenarios that were not run.
 
 The host entrypoint remains `scripts/deploy-rehearsal.sh`; the existing
-`deploy-rehearsal.yml` workflow still runs it. The entrypoint sources focused
+`deploy-rehearsal.yml` workflow invokes `scripts/deploy-rehearsal/workflow-runner.sh`
+for runner-side image transfer, OIDC streaming, and evidence verification, then
+the fixed host wrapper runs the entrypoint. The entrypoint sources focused
 modules under `scripts/deploy-rehearsal/`: `environment.sh` prepares the
 rootless host, Caddy, and disposable app/DB; `migration.sh` runs the populated
 upgrade/recovery; `runtime.sh` provides Auth, probe, write, and deploy helpers;

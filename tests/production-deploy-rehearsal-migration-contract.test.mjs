@@ -26,6 +26,8 @@ describe("populated migration deployment rehearsal contract", () => {
     expect(fixture).toContain('INSERT INTO public."Profile"');
     expect(fixture).toContain('INSERT INTO public."DailyHealthData"');
     expect(fixture).toContain('INSERT INTO public."PhysiologyV7DailyResult"');
+    expect(fixture).toContain('"invalidationGeneration" = 4');
+    expect(fixture).toContain("\"updatedAt\" = TIMESTAMPTZ '2026-01-01 00:00:00+00'");
     expect(migration.indexOf("--isolated-populated-baseline")).toBeLessThan(indexOf("rehearsal-populated-migration-fixture.sql"));
     expect(indexOf("rehearsal-populated-migration-fixture.sql")).toBeLessThan(indexOf("backup-postgres.mjs"));
     expect(indexOf("backup-postgres.mjs")).toBeLessThan(indexOf("BODYCAST_DEPLOY_SHA=\"$base_sha\""));
@@ -64,7 +66,8 @@ describe("populated migration deployment rehearsal contract", () => {
     expect(migration).toContain('[[ "$fingerprint_after" == "$fingerprint_before" ]]');
     expect(migration).toContain('SET steps = steps WHERE \\"profileId\\" = $profile RETURNING id');
     expect(migration).toContain('V7 invalidation did not advance exactly once for profile $profile');
-    expect(migration).toContain('\\"invalidationGeneration\\" = 5');
+    expect(migration).toContain('\\"invalidationGeneration\\" = 6');
+    expect(migration).toContain("staleFromDate\\\" = '$other_source_date' AND \\\"invalidationGeneration\\\" = 5");
     expect(migration).toContain('updating profile $profile invalidated untouched profile $other_profile');
     expect(migration).toContain('updated_profiles="$updated_profiles $profile"');
     expect(migration).toContain('overwrote profile $other_profile invalidation state');

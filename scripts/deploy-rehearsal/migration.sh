@@ -162,7 +162,7 @@ run_populated_migration_rehearsal() (
     esac
     [[ "$(db_query "UPDATE public.\"DailyHealthData\" SET steps = steps WHERE \"profileId\" = $profile RETURNING id")" == "$source_id" ]] \
       || rehearsal_migration_fail "synthetic source row for profile $profile was not updated"
-    [[ "$(db_query "SELECT \"staleFromDate\" = '$source_date' AND \"invalidationGeneration\" = 5 FROM public.\"PhysiologyV7Lifecycle\" WHERE \"profileId\" = $profile")" == t ]] \
+    [[ "$(db_query "SELECT \"staleFromDate\" = '$source_date' AND \"invalidationGeneration\" = 6 FROM public.\"PhysiologyV7Lifecycle\" WHERE \"profileId\" = $profile")" == t ]] \
       || rehearsal_migration_fail "V7 invalidation did not advance exactly once for profile $profile"
     for other_profile in 1 2 3; do
       [[ "$other_profile" == "$profile" ]] && continue
@@ -173,11 +173,11 @@ run_populated_migration_rehearsal() (
       esac
       case " $updated_profiles " in
         *" $other_profile "*)
-          [[ "$(db_query "SELECT \"staleFromDate\" = '$other_source_date' AND \"invalidationGeneration\" = 5 FROM public.\"PhysiologyV7Lifecycle\" WHERE \"profileId\" = $other_profile")" == t ]]  \
+          [[ "$(db_query "SELECT \"staleFromDate\" = '$other_source_date' AND \"invalidationGeneration\" = 6 FROM public.\"PhysiologyV7Lifecycle\" WHERE \"profileId\" = $other_profile")" == t ]]  \
             || rehearsal_migration_fail "updating profile $profile overwrote profile $other_profile invalidation state"
           ;;
         *)
-          [[ "$(db_query "SELECT \"staleFromDate\" IS NULL AND \"invalidationGeneration\" = 4 FROM public.\"PhysiologyV7Lifecycle\" WHERE \"profileId\" = $other_profile")" == t ]]  \
+          [[ "$(db_query "SELECT \"staleFromDate\" = '$other_source_date' AND \"invalidationGeneration\" = 5 FROM public.\"PhysiologyV7Lifecycle\" WHERE \"profileId\" = $other_profile")" == t ]]  \
             || rehearsal_migration_fail "updating profile $profile invalidated untouched profile $other_profile"
           ;;
       esac

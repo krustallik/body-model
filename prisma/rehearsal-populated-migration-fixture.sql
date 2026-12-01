@@ -52,3 +52,17 @@ INSERT INTO public."PhysiologyV7DailyResult" (
     TIMESTAMPTZ '2026-01-01 00:00:00+00', TIMESTAMPTZ '2026-01-01 00:00:00+00', TIMESTAMPTZ '2026-01-01 00:00:00+00');
 SELECT setval(pg_get_serial_sequence('public."PhysiologyV7DailyResult"', 'id'), 991002, TRUE);
 
+-- The frozen pre-upgrade baseline routes daily-source inserts through profile 1.
+-- Normalize only these synthetic lifecycle rows so the upgrade migration starts
+-- from the same intended generation for each fixture profile.
+UPDATE public."PhysiologyV7Lifecycle"
+SET "staleFromDate" = NULL,
+    "invalidationGeneration" = 4,
+    "currentThroughDate" = CASE "profileId"
+      WHEN 1 THEN '2097-02-28'
+      WHEN 2 THEN '2098-02-28'
+      WHEN 3 THEN '2098-03-31'
+    END,
+    "updatedAt" = TIMESTAMPTZ '2026-01-01 00:00:00+00'
+WHERE "profileId" IN (1, 2, 3);
+

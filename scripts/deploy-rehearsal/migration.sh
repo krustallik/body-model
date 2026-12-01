@@ -144,8 +144,8 @@ run_populated_migration_rehearsal() (
   lock_active=false
   failed_attempts="$(db_query "SELECT count(*) FROM public.\"_prisma_migrations\" WHERE migration_name = '$FAILURE_MIGRATION' AND finished_at IS NULL AND rolled_back_at IS NULL AND logs IS NOT NULL")"
   partial_ddl="$(db_query 'SELECT count(*) FROM pg_trigger WHERE tgname = '\''DailyHealthData_v7_invalidate_update'\'' AND pg_get_triggerdef(oid) ILIKE '\''%profileId%'\''')"
-  [[ "$failed_attempts" == 1 && "$partial_ddl" == 1 ]] || rehearsal_migration_fail "failed ledger row or expected partial DDL was not observed"
-  printf 'controlled_failure\t%s\tblocked_pid:%s\tpartial_ddl_verified:true\n' "$FAILURE_MIGRATION" "$blocked_pid" >> "$evidence"
+  [[ "$failed_attempts" == 1 && "$partial_ddl" == 0 ]] || rehearsal_migration_fail "failed ledger row is missing or migration DDL escaped PostgreSQL rollback"
+  printf 'controlled_failure\t%s\tblocked_pid:%s\tpartial_ddl_absent_verified:true\n' "$FAILURE_MIGRATION" "$blocked_pid" >> "$evidence"
   printf 'failure_log_sha256\t%s\n' "$(sha256sum "$failure_log" | awk '{print $1}')" >> "$evidence"
   db_migrate prisma migrate resolve --rolled-back "$FAILURE_MIGRATION"
   db_migrate prisma migrate deploy

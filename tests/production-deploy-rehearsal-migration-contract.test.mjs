@@ -59,6 +59,8 @@ describe("populated migration deployment rehearsal contract", () => {
     expect(resolve).toBeLessThan(forward);
     expect(forward).toBeLessThan(verifier);
     expect(migration).toContain("logs IS NOT NULL");
+    expect(migration).toContain('[[ "$failed_attempts" == 1 && "$partial_ddl" == 0 ]]');
+    expect(migration).toContain("partial_ddl_absent_verified:true");
     expect(migration).toContain('[[ "$fingerprint_after" == "$fingerprint_before" ]]');
     expect(migration).toContain('SET steps = steps WHERE \\"profileId\\" = $profile RETURNING id');
     expect(migration).toContain('V7 invalidation did not advance exactly once for profile $profile');

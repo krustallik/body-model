@@ -187,6 +187,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
 
   it("requires exact-SHA CI for the candidate and builds the previous app from its exact parent source", () => {
     const parentBuild = indexOf(workflow, "- name: Build exact immediate-parent production image");
+    const parentArtifact = indexOf(workflow, "- name: Publish immediate-parent image for the isolated host");
     const sshConfiguration = indexOf(workflow, "- name: Verify rehearsal SSH settings and pin the isolated host");
 
     expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
@@ -195,8 +196,22 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain('--build-arg "BODYCAST_RELEASE_SHA=$BASE_SHA"');
     expect(workflow).toContain('--tag "bodycast-app:$BASE_SHA"');
     expect(workflow).toContain('docker save "bodycast-app:$BASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$BASE_SHA.tar"');
+    expect(workflow).toContain('name: bodycast-rehearsal-parent-${{ needs.authorize.outputs.base_sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
+    expect(workflow).toContain("compression-level: 0");
+    expect(workflow).toContain("retention-days: 1");
+    expect(workflow).toContain("BASE_IMAGE_ARTIFACT_ID: ${{ steps.parent-image.outputs.artifact-id }}");
+    expect(workflow).toContain("CI_RUN_ID: ${{ needs.authorize.outputs.ci_run_id }}");
+    expect(workflow).toContain("CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.ci_run_attempt }}");
+    expect(workflowRunner).toContain('const candidateName = `bodycast-app-${candidateSha}-${ciAttempt}`;');
+    expect(workflowRunner).toContain('`/actions/runs/${ciRunId}/artifacts?per_page=100`');
+    expect(workflowRunner).toContain('workflow_run?.head_sha !== sha');
+    expect(workflowRunner).toContain('process.stdout.write(`${candidate.id}\\t${candidate.digest}\\t${base.id}\\t${base.digest}\\n`);');
+    expect(workflowRunner).toContain("request_artifact_url() {");
+    expect(workflowRunner).toContain("unset ARTIFACT_URLS");
     expect(workflow).toContain('echo "- parent app image: built from the exact immediate-parent source SHA in this isolated rehearsal job"');
     expect(parentBuild).toBeLessThan(sshConfiguration);
+    expect(parentArtifact).toBeGreaterThan(parentBuild);
+    expect(parentArtifact).toBeLessThan(sshConfiguration);
   });
 
   it("runs the full rehearsal after authorization regardless of Prisma-tree differences", () => {
@@ -212,15 +227,25 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).not.toContain('git diff --quiet "$BASE_SHA" "$DEPLOY_SHA" -- prisma/schema.prisma prisma/migrations');
     const hostIdleCheck = workflow.indexOf("An isolated rehearsal process is still active.");
     const noActiveProcessStatus = workflow.indexOf(String.raw`[[ \"\$pgrep_status\" -eq 1 ]]`);
-    const imageTransfer = workflow.indexOf('echo "Transferring candidate image to the isolated rehearsal host."');
     expect(hostIdleCheck).toBeGreaterThan(-1);
     expect(noActiveProcessStatus).toBeGreaterThan(hostIdleCheck);
-    expect(noActiveProcessStatus).toBeLessThan(imageTransfer);
-    expect(workflow).not.toContain("scp -P");
-    expect(workflow).toContain('dd if="$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh');
-    expect(workflow).toContain('dd if="$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh');
-    expect(workflow).toContain("cat > '$REMOTE_CANDIDATE_IMAGE_TAR'");
-    expect(workflow).toContain("cat > '$REMOTE_BASE_IMAGE_TAR'");
+    expect(noActiveProcessStatus).toBeLessThan(workflow.indexOf('echo "The isolated rehearsal host will fetch the two exact, checksummed GitHub artifacts directly."'));
+    expect(workflow).not.toContain('dd if="$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR"');
+    expect(workflow).not.toContain('dd if="$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR"');
+    expect(workflowRunner).toContain("`https://api.github.com/repos/krustallik/body-model/actions/artifacts/${artifactId}/zip`");
+    expect(workflowRunner).toContain('REHEARSAL_REQUEST_ARTIFACT=%s\\n');
+    expect(workflowRunner).toContain("artifact_names=(candidate parent)");
+    expect(workflowRunner).toContain("[[ \"$artifact\" == \"${artifact_names[$artifact_phase]}\" ]]");
+    expect(workflowRunner).toContain("timeout 45m curl --fail --silent --show-error --location --proto '=https'");
+    expect(workflowRunner).toContain("--max-redirs 2 --max-time 2650 --max-filesize 300000000 --config -");
+    expect(workflowRunner).toContain('sha256sum --check --status');
+    expect(workflowRunner).toContain('python3 - "$zip_path" "$partial_path" "$expected_name"');
+    expect(workflowRunner).toContain('printf \'%s\\n%s\\n\' "$artifact_url" "$artifact_digest" >&"$ssh_input_fd"');
+    expect(workflowRunner).toContain("unset artifact_url artifact_digest artifact_id");
+    expect(workflowRunner).toContain("unset GH_TOKEN CANDIDATE_ARTIFACT_ID CANDIDATE_ARTIFACT_DIGEST BASE_ARTIFACT_ID BASE_ARTIFACT_DIGEST");
+    expect(workflowRunner).not.toContain("REMOTE_COMMAND=.*GH_TOKEN");
+    expect(workflowRunner).not.toContain("echo \"$CANDIDATE_ARTIFACT_URL\"");
+    expect(workflowRunner).toContain("timeout 105m ssh");
     expect(workflow).toContain("timeout-minutes: 120");
     expect(workflow).toContain("REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB");
     expect(workflow).toContain("scenario:");
@@ -701,8 +726,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(hostValidator).toContain('state[2] in {"created", "restarting", "running", "removing", "paused", "exited", "dead"}');
     expect(hostValidator).not.toContain("state[6]");
 
-    const hostInvocation = indexOf(workflow, "Transfer image and invoke fixed rehearsal wrapper");
-    const artifactUpload = indexOf(workflow, "uses: actions/upload-artifact@");
+    const hostInvocation = indexOf(workflow, "Fetch exact images and invoke fixed rehearsal wrapper");
+    const artifactUpload = workflow.lastIndexOf("uses: actions/upload-artifact@");
+    expect(artifactUpload).toBeGreaterThanOrEqual(0);
     expect(artifactUpload).toBeGreaterThan(hostInvocation);
     expect(workflow).toContain('mv -- "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR/rehearsal-evidence.tar.gz"');
     expect(workflow.slice(artifactUpload)).toContain("bodycast-rehearsal-evidence-");

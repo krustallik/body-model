@@ -1,4 +1,67 @@
 set -Eeuo pipefail
+[[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
+  && "$BASE_IMAGE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ \
+  && "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
+  echo "::error::Rehearsal artifact identity is malformed."; exit 1;
+}
+
+ARTIFACT_URLS="$(node --input-type=module <<'NODE'
+const token = process.env.GH_TOKEN;
+const repository = "krustallik/body-model";
+const candidateSha = process.env.DEPLOY_SHA;
+const baseSha = process.env.BASE_SHA;
+const ciRunId = process.env.CI_RUN_ID;
+const ciAttempt = process.env.CI_RUN_ATTEMPT;
+const baseArtifactId = process.env.BASE_IMAGE_ARTIFACT_ID;
+if (!token) throw new Error("GitHub Actions read token is unavailable.");
+
+async function api(path, redirect = "error") {
+  const response = await fetch(`https://api.github.com/repos/${repository}${path}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+    redirect,
+    signal: AbortSignal.timeout(15000),
+  });
+  return response;
+}
+
+function verifyArtifact(artifact, { id, name, runId, sha }) {
+  if (!artifact || artifact.id !== Number(id) || artifact.name !== name || artifact.expired !== false
+      || artifact.size_in_bytes < 1000000
+      || !/^sha256:[0-9a-f]{64}$/.test(artifact.digest)
+      || artifact.workflow_run?.id !== Number(runId) || artifact.workflow_run?.head_sha !== sha) {
+    throw new Error(`The exact ${name} workflow artifact is missing or has an unexpected identity.`);
+  }
+  return artifact;
+}
+
+const candidateName = `bodycast-app-${candidateSha}-${ciAttempt}`;
+const candidateListResponse = await api(`/actions/runs/${ciRunId}/artifacts?per_page=100`);
+if (!candidateListResponse.ok) throw new Error(`Could not inspect exact-SHA CI artifacts (${candidateListResponse.status}).`);
+const candidateList = await candidateListResponse.json();
+const matching = candidateList.artifacts?.filter((artifact) => artifact.name === candidateName) ?? [];
+if (matching.length !== 1) throw new Error("The exact candidate CI image artifact is missing or ambiguous.");
+const candidate = verifyArtifact(matching[0], {
+  id: matching[0].id, name: candidateName, runId: ciRunId, sha: candidateSha,
+});
+
+const baseName = `bodycast-rehearsal-parent-${baseSha}-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
+const baseResponse = await api(`/actions/artifacts/${baseArtifactId}`);
+if (!baseResponse.ok) throw new Error(`Could not inspect the immediate-parent image artifact (${baseResponse.status}).`);
+const base = verifyArtifact(await baseResponse.json(), {
+  id: baseArtifactId, name: baseName, runId: process.env.GITHUB_RUN_ID, sha: candidateSha,
+});
+
+process.stdout.write(`${candidate.id}\t${candidate.digest}\t${base.id}\t${base.digest}\n`);
+NODE
+)"
+IFS=$'\t' read -r CANDIDATE_ARTIFACT_ID CANDIDATE_ARTIFACT_DIGEST BASE_ARTIFACT_ID BASE_ARTIFACT_DIGEST \
+  <<< "$ARTIFACT_URLS"
+unset ARTIFACT_URLS
+[[ "$CANDIDATE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$BASE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ \
+  && "$CANDIDATE_ARTIFACT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ \
+  && "$BASE_ARTIFACT_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+  echo "::error::GitHub returned an invalid exact-image artifact response."; exit 1;
+}
 REMOTE_HOME="$(ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
   -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
   -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
@@ -10,11 +73,19 @@ REMOTE_HOME="$(ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
 REMOTE_CACHE_PATH="$REMOTE_HOME/.cache/bodycast-rehearsal"
 REMOTE_CANDIDATE_IMAGE_TAR="$REMOTE_CACHE_PATH/candidate-${DEPLOY_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
 REMOTE_BASE_IMAGE_TAR="$REMOTE_CACHE_PATH/base-${BASE_SHA}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.tar"
+REMOTE_CANDIDATE_IMAGE_ZIP="$REMOTE_CANDIDATE_IMAGE_TAR.zip"
+REMOTE_BASE_IMAGE_ZIP="$REMOTE_BASE_IMAGE_TAR.zip"
+REMOTE_CANDIDATE_IMAGE_PARTIAL="$REMOTE_CANDIDATE_IMAGE_TAR.partial"
+REMOTE_BASE_IMAGE_PARTIAL="$REMOTE_BASE_IMAGE_TAR.partial"
 DEPLOY_PATH_B64="$(printf '%s' "$REHEARSAL_SSH_DEPLOY_PATH" | base64 -w0)"
 DEPLOY_SHA_B64="$(printf '%s' "$DEPLOY_SHA" | base64 -w0)"
 BASE_SHA_B64="$(printf '%s' "$BASE_SHA" | base64 -w0)"
 REMOTE_CANDIDATE_IMAGE_TAR_B64="$(printf '%s' "$REMOTE_CANDIDATE_IMAGE_TAR" | base64 -w0)"
 REMOTE_BASE_IMAGE_TAR_B64="$(printf '%s' "$REMOTE_BASE_IMAGE_TAR" | base64 -w0)"
+REMOTE_CANDIDATE_IMAGE_ZIP_B64="$(printf '%s' "$REMOTE_CANDIDATE_IMAGE_ZIP" | base64 -w0)"
+REMOTE_BASE_IMAGE_ZIP_B64="$(printf '%s' "$REMOTE_BASE_IMAGE_ZIP" | base64 -w0)"
+REMOTE_CANDIDATE_IMAGE_PARTIAL_B64="$(printf '%s' "$REMOTE_CANDIDATE_IMAGE_PARTIAL" | base64 -w0)"
+REMOTE_BASE_IMAGE_PARTIAL_B64="$(printf '%s' "$REMOTE_BASE_IMAGE_PARTIAL" | base64 -w0)"
 
 ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
   -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
@@ -34,7 +105,11 @@ ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
     install -d -m 700 -- '$REMOTE_CACHE_PATH'; \
     [[ -d '$REMOTE_CACHE_PATH' && ! -L '$REMOTE_CACHE_PATH' ]]; \
     [[ ! -e '$REMOTE_CANDIDATE_IMAGE_TAR' && ! -L '$REMOTE_CANDIDATE_IMAGE_TAR' ]]; \
-    [[ ! -e '$REMOTE_BASE_IMAGE_TAR' && ! -L '$REMOTE_BASE_IMAGE_TAR' ]]"
+    [[ ! -e '$REMOTE_BASE_IMAGE_TAR' && ! -L '$REMOTE_BASE_IMAGE_TAR' ]] && \
+    [[ ! -e '$REMOTE_CANDIDATE_IMAGE_ZIP' && ! -L '$REMOTE_CANDIDATE_IMAGE_ZIP' ]] && \
+    [[ ! -e '$REMOTE_BASE_IMAGE_ZIP' && ! -L '$REMOTE_BASE_IMAGE_ZIP' ]] && \
+    [[ ! -e '$REMOTE_CANDIDATE_IMAGE_PARTIAL' && ! -L '$REMOTE_CANDIDATE_IMAGE_PARTIAL' ]] && \
+    [[ ! -e '$REMOTE_BASE_IMAGE_PARTIAL' && ! -L '$REMOTE_BASE_IMAGE_PARTIAL' ]]"
 
 CI_IMAGE_TRANSFER_ATTEMPTED=0
 cleanup_rehearsal_image() {
@@ -43,24 +118,13 @@ cleanup_rehearsal_image() {
       -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
       -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=5 \
       "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
-      "rm -f -- '$REMOTE_CANDIDATE_IMAGE_TAR' '$REMOTE_BASE_IMAGE_TAR'" \
+      "rm -f -- '$REMOTE_CANDIDATE_IMAGE_TAR' '$REMOTE_BASE_IMAGE_TAR' '$REMOTE_CANDIDATE_IMAGE_ZIP' '$REMOTE_BASE_IMAGE_ZIP' '$REMOTE_CANDIDATE_IMAGE_PARTIAL' '$REMOTE_BASE_IMAGE_PARTIAL'" \
       >/dev/null 2>&1 || true
   fi
 }
 trap cleanup_rehearsal_image EXIT
 CI_IMAGE_TRANSFER_ATTEMPTED=1
-echo "Transferring candidate image to the isolated rehearsal host."
-dd if="$BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
-  -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
-  "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
-  "umask 077; cat > '$REMOTE_CANDIDATE_IMAGE_TAR'"
-echo "Transferring immediate-parent image to the isolated rehearsal host."
-dd if="$BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR" bs=4M status=progress | timeout 35m ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
-  -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-  -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" -o ConnectTimeout=10 \
-  "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" \
-  "umask 077; cat > '$REMOTE_BASE_IMAGE_TAR'"
+echo "The isolated rehearsal host will fetch the two exact, checksummed GitHub artifacts directly."
 
 REMOTE_SCRIPT="$(cat <<'REMOTE'
 set -Eeuo pipefail
@@ -72,16 +136,22 @@ DEPLOY_PATH="$(printf '%s' "$5" | base64 --decode)"
 CANDIDATE_IMAGE_TAR="$(printf '%s' "$6" | base64 --decode)"
 BASE_IMAGE_TAR="$(printf '%s' "$7" | base64 --decode)"
 SCENARIO="$(printf '%s' "$8" | base64 --decode)"
+CANDIDATE_IMAGE_ZIP="$(printf '%s' "$9" | base64 --decode)"
+BASE_IMAGE_ZIP="$(printf '%s' "${10}" | base64 --decode)"
+CANDIDATE_IMAGE_PARTIAL="$(printf '%s' "${11}" | base64 --decode)"
+BASE_IMAGE_PARTIAL="$(printf '%s' "${12}" | base64 --decode)"
 [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ \
   && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
   && ( "$SCENARIO" == full || "$SCENARIO" == worker-handoff ) \
   && "$DEPLOY_PATH" == "$HOME/"* \
   && "$CANDIDATE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* \
-  && "$BASE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* ]] || exit 2
-[[ -d "$DEPLOY_PATH" && ! -L "$DEPLOY_PATH" \
-  && -f "$CANDIDATE_IMAGE_TAR" && ! -L "$CANDIDATE_IMAGE_TAR" && -s "$CANDIDATE_IMAGE_TAR" \
-  && -f "$BASE_IMAGE_TAR" && ! -L "$BASE_IMAGE_TAR" && -s "$BASE_IMAGE_TAR" ]] || {
-  echo "The isolated rehearsal checkout or one of the exact-SHA image archives is unavailable." >&2; exit 1;
+  && "$BASE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* \
+  && "$CANDIDATE_IMAGE_ZIP" == "$HOME/.cache/bodycast-rehearsal/"* \
+  && "$BASE_IMAGE_ZIP" == "$HOME/.cache/bodycast-rehearsal/"* \
+  && "$CANDIDATE_IMAGE_PARTIAL" == "$HOME/.cache/bodycast-rehearsal/"* \
+  && "$BASE_IMAGE_PARTIAL" == "$HOME/.cache/bodycast-rehearsal/"* ]] || exit 2
+[[ -d "$DEPLOY_PATH" && ! -L "$DEPLOY_PATH" ]] || {
+  echo "The isolated rehearsal checkout is unavailable." >&2; exit 1;
 }
 DEPLOY_PATH="$(realpath -e -- "$DEPLOY_PATH")"
 [[ "$DEPLOY_PATH" == "$HOME/"* && ! -L "$DEPLOY_PATH" ]] || {
@@ -112,11 +182,66 @@ git checkout --detach "$DEPLOY_SHA"
   && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
   echo "Could not prepare a clean exact-candidate rehearsal checkout." >&2; exit 1;
 }
+
+cleanup_image_artifacts() {
+  rm -f -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR" "$CANDIDATE_IMAGE_ZIP" \
+    "$BASE_IMAGE_ZIP" "$CANDIDATE_IMAGE_PARTIAL" "$BASE_IMAGE_PARTIAL"
+}
+trap cleanup_image_artifacts EXIT
+download_image_artifact() {
+  local artifact="$1" expected_name="$2" zip_path="$3" image_path="$4" partial_path="$5"
+  local artifact_url artifact_digest
+  printf 'REHEARSAL_REQUEST_ARTIFACT=%s\n' "$artifact"
+  IFS= read -r artifact_url && IFS= read -r artifact_digest || {
+    echo "The runner did not provide the signed URL for the $artifact image artifact." >&2; return 1;
+  }
+  local artifact_url_pattern='^https://[A-Za-z0-9.-]+\.blob\.core\.windows\.net/[A-Za-z0-9._~/%?&=+-]+$'
+  [[ "$artifact_url" =~ $artifact_url_pattern \
+    && "$artifact_digest" =~ ^sha256:[0-9a-f]{64}$ \
+    && ! -e "$zip_path" && ! -L "$zip_path" && ! -e "$partial_path" && ! -L "$partial_path" ]] || {
+    echo "The $artifact image artifact response has an invalid identity or path." >&2; return 1;
+  }
+  printf 'Downloading the %s image artifact directly from GitHub storage.\n' "$artifact"
+  timeout 45m curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --max-redirs 2 --max-time 2650 --max-filesize 300000000 --config - <<CURL_CONFIG
+url = "$artifact_url"
+output = "$zip_path"
+CURL_CONFIG
+  printf '%s  %s\n' "${artifact_digest#sha256:}" "$zip_path" | sha256sum --check --status || {
+    echo "The $artifact image artifact checksum does not match GitHub metadata." >&2; return 1;
+  }
+  python3 - "$zip_path" "$partial_path" "$expected_name" <<'PY'
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+archive_path, destination, expected_name = sys.argv[1:]
+try:
+    with zipfile.ZipFile(archive_path) as archive:
+        members = archive.infolist()
+        if len(members) != 1 or members[0].filename != expected_name or members[0].is_dir():
+            raise SystemExit("The image artifact contains unexpected or ambiguous files.")
+        with archive.open(members[0]) as source, open(destination, "xb") as target:
+            shutil.copyfileobj(source, target, 4 * 1024 * 1024)
+        if Path(destination).stat().st_size != members[0].file_size or members[0].file_size <= 0:
+            raise SystemExit("The image archive extraction was incomplete.")
+except (OSError, zipfile.BadZipFile, RuntimeError) as error:
+    raise SystemExit(f"Could not extract the exact image artifact: {type(error).__name__}.")
+PY
+  [[ -f "$partial_path" && ! -L "$partial_path" && -s "$partial_path" ]] || return 1
+  chmod 600 -- "$partial_path"
+  mv -- "$partial_path" "$image_path"
+  rm -f -- "$zip_path"
+}
+download_image_artifact candidate "bodycast-app-$DEPLOY_SHA.tar" \
+  "$CANDIDATE_IMAGE_ZIP" "$CANDIDATE_IMAGE_TAR" "$CANDIDATE_IMAGE_PARTIAL"
+download_image_artifact parent "bodycast-app-$BASE_SHA.tar" \
+  "$BASE_IMAGE_ZIP" "$BASE_IMAGE_TAR" "$BASE_IMAGE_PARTIAL"
 [[ -f scripts/deploy-rehearsal.sh && ! -L scripts/deploy-rehearsal.sh ]] || {
   echo "The fixed isolated rehearsal wrapper is unavailable." >&2; exit 1;
 }
 chmod 600 -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"
-trap 'rm -f -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"' EXIT
 APP_HOST=localhost bash scripts/deploy-rehearsal.sh \
   "$DEPLOY_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$BASE_SHA" \
   "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR" "$SCENARIO"
@@ -130,12 +255,33 @@ printf '\n%s\n' REHEARSAL_EVIDENCE_ARCHIVE_END
 rm -f -- "$EVIDENCE_ARCHIVE"
 REMOTE
 )"
+request_artifact_url() {
+  ARTIFACT_ID="$1" node --input-type=module <<'NODE'
+const token = process.env.GH_TOKEN;
+const artifactId = process.env.ARTIFACT_ID;
+if (!token || !/^[1-9][0-9]*$/.test(artifactId ?? "")) throw new Error("Temporary artifact authorization is unavailable.");
+const response = await fetch(`https://api.github.com/repos/krustallik/body-model/actions/artifacts/${artifactId}/zip`, {
+  headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28" },
+  redirect: "manual",
+  signal: AbortSignal.timeout(15000),
+});
+const location = response.headers.get("location");
+if (response.status !== 302 || !location) throw new Error(`Could not obtain a temporary URL for artifact ${artifactId}.`);
+const url = new URL(location);
+if (url.protocol !== "https:" || url.username || url.password || !url.search
+    || !url.hostname.endsWith(".blob.core.windows.net")) {
+  throw new Error("GitHub returned an unexpected temporary artifact host.");
+}
+process.stdout.write(url.href);
+NODE
+}
 REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
 SCENARIO_B64="$(printf '%s' "$SCENARIO" | base64 -w0)"
 REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- \
   '$DEPLOY_SHA_B64' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$BASE_SHA_B64' \
   '$DEPLOY_PATH_B64' '$REMOTE_CANDIDATE_IMAGE_TAR_B64' '$REMOTE_BASE_IMAGE_TAR_B64' \
-  '$SCENARIO_B64'"
+  '$SCENARIO_B64' '$REMOTE_CANDIDATE_IMAGE_ZIP_B64' '$REMOTE_BASE_IMAGE_ZIP_B64' \
+  '$REMOTE_CANDIDATE_IMAGE_PARTIAL_B64' '$REMOTE_BASE_IMAGE_PARTIAL_B64'"
 
 echo "Starting the isolated deployment rehearsal on the host."
 request_oidc_token() {
@@ -158,7 +304,7 @@ process.stdout.write(payload.value);
 NODE
 }
 coproc REHEARSAL_SSH {
-  timeout 35m ssh -p "$REHEARSAL_SSH_PORT" \
+  timeout 105m ssh -p "$REHEARSAL_SSH_PORT" \
   -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
   -i "$BODYCAST_REHEARSAL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" \
@@ -168,6 +314,8 @@ ssh_pid="$REHEARSAL_SSH_PID"
 exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"
 exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"
 token_phase=0
+artifact_phase=0
+artifact_names=(candidate parent)
 if [[ "$SCENARIO" == worker-handoff ]]; then
   token_phases=(forward reverse)
 else
@@ -209,6 +357,32 @@ while IFS= read -r -u "$ssh_output_fd" line; do
     printf '%s\n' "$OIDC_TOKEN" >&"$ssh_input_fd"
     unset OIDC_TOKEN
     ((token_phase += 1))
+  elif [[ "$line" == REHEARSAL_REQUEST_ARTIFACT=* ]]; then
+    [[ "$artifact_phase" -lt "${#artifact_names[@]}" ]] || { echo "Unexpected extra rehearsal artifact request." >&2; exit 1; }
+    artifact="${line#REHEARSAL_REQUEST_ARTIFACT=}"
+    [[ "$artifact" == "${artifact_names[$artifact_phase]}" ]] || {
+      echo "Unexpected rehearsal artifact request order." >&2
+      kill "$ssh_pid" >/dev/null 2>&1 || true
+      exit 1
+    }
+    if [[ "$artifact" == candidate ]]; then
+      artifact_id="$CANDIDATE_ARTIFACT_ID"
+      artifact_digest="$CANDIDATE_ARTIFACT_DIGEST"
+    else
+      artifact_id="$BASE_ARTIFACT_ID"
+      artifact_digest="$BASE_ARTIFACT_DIGEST"
+    fi
+    if ! artifact_url="$(request_artifact_url "$artifact_id")"; then
+      echo "Could not authorize the exact $artifact image artifact download." >&2
+      kill "$ssh_pid" >/dev/null 2>&1 || true
+      exit 1
+    fi
+    printf '%s\n%s\n' "$artifact_url" "$artifact_digest" >&"$ssh_input_fd"
+    unset artifact_url artifact_digest artifact_id
+    ((artifact_phase += 1))
+    if [[ "$artifact_phase" -eq "${#artifact_names[@]}" ]]; then
+      unset GH_TOKEN CANDIDATE_ARTIFACT_ID CANDIDATE_ARTIFACT_DIGEST BASE_ARTIFACT_ID BASE_ARTIFACT_DIGEST
+    fi
   else
     printf '%s\n' "$line"
   fi
@@ -220,6 +394,7 @@ if ! wait "$ssh_pid"; then
   exit 1
 fi
 [[ "$token_phase" -eq "${#token_phases[@]}" ]] || { echo "The rehearsal did not complete all requested OIDC phases." >&2; exit 1; }
+[[ "$artifact_phase" -eq "${#artifact_names[@]}" ]] || { echo "The rehearsal did not download both exact image artifacts." >&2; exit 1; }
 [[ "$evidence_started" == true && "$evidence_finished" == true && "$evidence_stream" == false ]] || {
   echo "The rehearsal did not return its complete evidence archive." >&2; exit 1;
 }

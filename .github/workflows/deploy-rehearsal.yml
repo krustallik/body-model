@@ -207,14 +207,6 @@ jobs:
           });
           NODE
 
-      - name: Download exact-SHA CI image artifact
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bodycast-app-${{ needs.authorize.outputs.candidate_sha }}-${{ needs.authorize.outputs.ci_run_attempt }}
-          path: ${{ runner.temp }}/bodycast-rehearsal-candidate-image
-          run-id: ${{ needs.authorize.outputs.ci_run_id }}
-          github-token: ${{ github.token }}
-
       - name: Checkout exact immediate-parent source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -235,6 +227,16 @@ jobs:
             --tag "bodycast-app:$BASE_SHA" \
             "$GITHUB_WORKSPACE/bodycast-rehearsal-base-source"
           docker save "bodycast-app:$BASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$BASE_SHA.tar"
+
+      - name: Publish immediate-parent image for the isolated host
+        id: parent-image
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bodycast-rehearsal-parent-${{ needs.authorize.outputs.base_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/bodycast-app-${{ needs.authorize.outputs.base_sha }}.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
       - name: Verify rehearsal SSH settings and pin the isolated host
         env:
@@ -268,16 +270,10 @@ jobs:
             echo "::error::REHEARSAL_SSH_DEPLOY_PATH must be a safe absolute rehearsal checkout path."; exit 1;
           }
 
-          candidate_image_tar="$RUNNER_TEMP/bodycast-rehearsal-candidate-image/bodycast-app-$DEPLOY_SHA.tar"
           base_image_tar="$RUNNER_TEMP/bodycast-app-$BASE_SHA.tar"
-          [[ -f "$candidate_image_tar" && ! -L "$candidate_image_tar" && -s "$candidate_image_tar" ]] || {
-            echo "::error::The exact candidate-SHA CI image artifact is missing or invalid."; exit 1;
-          }
           [[ -f "$base_image_tar" && ! -L "$base_image_tar" && -s "$base_image_tar" ]] || {
             echo "::error::The exact immediate-parent production image build is missing or invalid."; exit 1;
           }
-          echo "BODYCAST_REHEARSAL_CANDIDATE_CI_IMAGE_TAR=$candidate_image_tar" >> "$GITHUB_ENV"
-          echo "BODYCAST_REHEARSAL_BASE_CI_IMAGE_TAR=$base_image_tar" >> "$GITHUB_ENV"
 
           install -d -m 700 "$RUNNER_TEMP/bodycast-rehearsal-ssh"
           printf '%s\n' "$REHEARSAL_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/bodycast-rehearsal-ssh/id"
@@ -291,7 +287,7 @@ jobs:
           echo "BODYCAST_REHEARSAL_SSH_KEY=$RUNNER_TEMP/bodycast-rehearsal-ssh/id" >> "$GITHUB_ENV"
           echo "BODYCAST_REHEARSAL_KNOWN_HOSTS=$RUNNER_TEMP/bodycast-rehearsal-ssh/known_hosts" >> "$GITHUB_ENV"
 
-      - name: Transfer image and invoke fixed rehearsal wrapper
+      - name: Fetch exact images and invoke fixed rehearsal wrapper
         env:
           GH_TOKEN: ${{ github.token }}
           REHEARSAL_SSH_HOST: ${{ secrets.REHEARSAL_SSH_HOST }}
@@ -301,6 +297,9 @@ jobs:
           DEPLOY_SHA: ${{ needs.authorize.outputs.candidate_sha }}
           BASE_SHA: ${{ needs.authorize.outputs.base_sha }}
           SCENARIO: ${{ needs.authorize.outputs.scenario }}
+          CI_RUN_ID: ${{ needs.authorize.outputs.ci_run_id }}
+          CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.ci_run_attempt }}
+          BASE_IMAGE_ARTIFACT_ID: ${{ steps.parent-image.outputs.artifact-id }}
         run: bash scripts/deploy-rehearsal/workflow-runner.sh
       - name: Upload verified raw rehearsal evidence
         if: success()

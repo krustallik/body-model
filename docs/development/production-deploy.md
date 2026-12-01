@@ -179,12 +179,20 @@ Dispatch `.github/workflows/deploy-rehearsal.yml` manually from canonical
 and the full 40-character `commit_sha`. The candidate SHA must still equal the
 workflow SHA and fetched current `main` immediately before host access. The
 workflow requires successful exact-SHA `BodyCast CI/CD` and migration-safety
-CI push runs for the candidate. It downloads the candidate image artifact from
-that exact run attempt, then builds the previous app image from the exact
+CI push runs for the candidate. It identifies the candidate image artifact from
+that exact run attempt and builds the previous app image from the exact
 immediate-parent source SHA in the isolated GitHub runner. The parent source is
 not treated as an independently CI-accepted candidate; it is the old app used
-to verify the candidate's migration and slot compatibility. Missing candidate
-artifacts or a failed parent production-image build stop the run before SSH. The host
+to verify the candidate's migration and slot compatibility. The runner uploads
+the parent image as a one-day artifact. After the pinned SSH host confirms that
+the rehearsal account is idle, it obtains each short-lived, artifact-scoped
+GitHub download URL only when the host requests that artifact, then sends the
+URL and its GitHub SHA-256 through the encrypted SSH stdin channel. The host
+downloads the two exact artifacts directly from
+GitHub storage, checks the artifact digest, and extracts only the expected
+image archive. The GitHub token and signed URLs are not written to logs or
+passed as process arguments. Missing or mismatched artifacts or a failed
+parent production-image build stop the run before rehearsal startup. The host
 wrapper rechecks that the supplied base is the candidate's immediate parent
 and that the current `main` tip is still the candidate. The full isolated
 rehearsal runs for schema-changing candidates as well as app-only candidates.
@@ -319,8 +327,8 @@ files for scenarios that were not run.
 
 The host entrypoint remains `scripts/deploy-rehearsal.sh`; the existing
 `deploy-rehearsal.yml` workflow invokes `scripts/deploy-rehearsal/workflow-runner.sh`
-for runner-side image transfer, OIDC streaming, and evidence verification, then
-the fixed host wrapper runs the entrypoint. The entrypoint sources focused
+for exact-artifact authorization, secure URL handoff, OIDC streaming, and
+evidence verification, then the fixed host wrapper runs the entrypoint. The entrypoint sources focused
 modules under `scripts/deploy-rehearsal/`: `environment.sh` prepares the
 rootless host, Caddy, and disposable app/DB; `migration.sh` runs the populated
 upgrade/recovery; `runtime.sh` provides Auth, probe, write, and deploy helpers;
@@ -348,7 +356,7 @@ metadata; loaded images may remain in the isolated rootless daemon.
 Keep the workflow run ID and attempt, candidate/base SHAs, linked CI runs, and
 full job logs as rehearsal evidence. A successful host run emits
 `REHEARSAL_RESULT=PASS` and `REHEARSAL_CLEANUP=complete`; the workflow removes
-the transferred image archives. Success cleanup removes the rehearsal
+the temporary image archives. Success cleanup removes the rehearsal
 containers, volumes, network and per-run files. Loaded or built images can
 remain in the dedicated rootless daemon. On failure, the wrapper removes its
 temporary `.env` and token but preserves the per-run evidence directory and

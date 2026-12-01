@@ -1,6 +1,6 @@
 set -Eeuo pipefail
 [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
-  && "$BASE_IMAGE_ARTIFACT_ID" =~ ^[1-9][0-9]*$ \
+  && "$BASE_CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$BASE_CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
   && "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || {
   echo "::error::Rehearsal artifact identity is malformed."; exit 1;
 }
@@ -12,7 +12,8 @@ const candidateSha = process.env.DEPLOY_SHA;
 const baseSha = process.env.BASE_SHA;
 const ciRunId = process.env.CI_RUN_ID;
 const ciAttempt = process.env.CI_RUN_ATTEMPT;
-const baseArtifactId = process.env.BASE_IMAGE_ARTIFACT_ID;
+const baseCiRunId = process.env.BASE_CI_RUN_ID;
+const baseCiAttempt = process.env.BASE_CI_RUN_ATTEMPT;
 if (!token) throw new Error("GitHub Actions read token is unavailable.");
 
 async function api(path, redirect = "error") {
@@ -44,11 +45,14 @@ const candidate = verifyArtifact(matching[0], {
   id: matching[0].id, name: candidateName, runId: ciRunId, sha: candidateSha,
 });
 
-const baseName = `bodycast-rehearsal-parent-${baseSha}-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
-const baseResponse = await api(`/actions/artifacts/${baseArtifactId}`);
-if (!baseResponse.ok) throw new Error(`Could not inspect the immediate-parent image artifact (${baseResponse.status}).`);
-const base = verifyArtifact(await baseResponse.json(), {
-  id: baseArtifactId, name: baseName, runId: process.env.GITHUB_RUN_ID, sha: candidateSha,
+const baseName = `bodycast-app-${baseSha}-${baseCiAttempt}`;
+const baseListResponse = await api(`/actions/runs/${baseCiRunId}/artifacts?per_page=100`);
+if (!baseListResponse.ok) throw new Error(`Could not inspect exact immediate-parent CI artifacts (${baseListResponse.status}).`);
+const baseList = await baseListResponse.json();
+const matchingBase = baseList.artifacts?.filter((artifact) => artifact.name === baseName) ?? [];
+if (matchingBase.length !== 1) throw new Error("The exact immediate-parent CI image artifact is missing or ambiguous.");
+const base = verifyArtifact(matchingBase[0], {
+  id: matchingBase[0].id, name: baseName, runId: baseCiRunId, sha: baseSha,
 });
 
 process.stdout.write(`${candidate.id}\t${candidate.digest}\t${base.id}\t${base.digest}\n`);

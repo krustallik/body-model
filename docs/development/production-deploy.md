@@ -180,19 +180,18 @@ and the full 40-character `commit_sha`. The candidate SHA must still equal the
 workflow SHA and fetched current `main` immediately before host access. The
 workflow requires successful exact-SHA `BodyCast CI/CD` and migration-safety
 CI push runs for the candidate. It identifies the candidate image artifact from
-that exact run attempt and builds the previous app image from the exact
-immediate-parent source SHA in the isolated GitHub runner. The parent source is
-not treated as an independently CI-accepted candidate; it is the old app used
-to verify the candidate's migration and slot compatibility. The runner uploads
-the parent image as a one-day artifact. After the pinned SSH host confirms that
-the rehearsal account is idle, it obtains each short-lived, artifact-scoped
-GitHub download URL only when the host requests that artifact, then sends the
-URL and its GitHub SHA-256 through the encrypted SSH stdin channel. The host
-downloads the two exact artifacts directly from
+that exact run attempt and reuses the image artifact from successful exact-SHA
+`BodyCast CI/CD` for the immediate parent. Both artifacts are bound to their
+own CI run, attempt, and source SHA, and use the CI workflow's 90-day retention;
+the rehearsal does not rebuild or republish the parent image. After the pinned
+SSH host confirms that the rehearsal account is idle, it obtains each
+short-lived, artifact-scoped GitHub download URL only when the host requests
+that artifact, then sends the URL and its GitHub SHA-256 through the encrypted
+SSH stdin channel. The host downloads the two exact artifacts directly from
 GitHub storage, checks the artifact digest, and extracts only the expected
 image archive. The GitHub token and signed URLs are not written to logs or
-passed as process arguments. Missing or mismatched artifacts or a failed
-parent production-image build stop the run before rehearsal startup. The host
+passed as process arguments. Missing, expired, or mismatched artifacts stop the
+run before rehearsal startup. The host
 wrapper rechecks that the supplied base is the candidate's immediate parent
 and that the current `main` tip is still the candidate. The full isolated
 rehearsal runs for schema-changing candidates as well as app-only candidates.

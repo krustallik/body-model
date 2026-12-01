@@ -40,6 +40,9 @@ jobs:
       ci_run_id: ${{ steps.gate.outputs.ci_run_id }}
       ci_run_attempt: ${{ steps.gate.outputs.ci_run_attempt }}
       ci_run_url: ${{ steps.gate.outputs.ci_run_url }}
+      base_ci_run_id: ${{ steps.gate.outputs.base_ci_run_id }}
+      base_ci_run_attempt: ${{ steps.gate.outputs.base_ci_run_attempt }}
+      base_ci_run_url: ${{ steps.gate.outputs.base_ci_run_url }}
       migration_ci_run_url: ${{ steps.gate.outputs.migration_ci_run_url }}
       scenario: ${{ steps.gate.outputs.scenario }}
     steps:
@@ -111,8 +114,8 @@ jobs:
           gh api --paginate --jq '.workflow_runs[] | @json' \
             "repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100" \
             > "$RUNNER_TEMP/rehearsal-ci-runs.jsonl"
-          IFS=$'\t' read -r CI_RUN_ID CI_RUN_ATTEMPT CI_RUN_URL MIGRATION_CI_RUN_ID MIGRATION_CI_RUN_URL < <(
-            CANDIDATE="$DISPATCH_SHA" node --input-type=module - "$RUNNER_TEMP/rehearsal-ci-runs.jsonl" <<'NODE'
+          IFS=$'\t' read -r CI_RUN_ID CI_RUN_ATTEMPT CI_RUN_URL MIGRATION_CI_RUN_ID MIGRATION_CI_RUN_URL BASE_CI_RUN_ID BASE_CI_RUN_ATTEMPT BASE_CI_RUN_URL < <(
+            CANDIDATE="$DISPATCH_SHA" BASE_SHA="$BASE_SHA" node --input-type=module - "$RUNNER_TEMP/rehearsal-ci-runs.jsonl" <<'NODE'
           import { readFileSync } from "node:fs";
           const candidate = process.env.CANDIDATE;
           const runs = readFileSync(process.argv[2], "utf8").split(/\r?\n/).filter(Boolean).map(JSON.parse)
@@ -128,11 +131,12 @@ jobs:
               ? `${latest.id}\t${latest.run_attempt}\t${latest.html_url}`
               : `${latest.id}\t${latest.html_url}`;
           }
-          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\n`);
+          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\t${latestSuccessful(".github/workflows/ci.yml", process.env.BASE_SHA, true)}\n`);
           NODE
           )
           [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
-            && "$MIGRATION_CI_RUN_ID" =~ ^[1-9][0-9]*$ ]] || {
+            && "$MIGRATION_CI_RUN_ID" =~ ^[1-9][0-9]*$ \
+            && "$BASE_CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$BASE_CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || {
             echo "::error::Exact-SHA successful CI run identity is malformed."; exit 1;
           }
 
@@ -142,6 +146,9 @@ jobs:
             echo "ci_run_id=$CI_RUN_ID"
             echo "ci_run_attempt=$CI_RUN_ATTEMPT"
             echo "ci_run_url=$CI_RUN_URL"
+            echo "base_ci_run_id=$BASE_CI_RUN_ID"
+            echo "base_ci_run_attempt=$BASE_CI_RUN_ATTEMPT"
+            echo "base_ci_run_url=$BASE_CI_RUN_URL"
             echo "migration_ci_run_url=$MIGRATION_CI_RUN_URL"
             echo "scenario=$SCENARIO"
           } >> "$GITHUB_OUTPUT"
@@ -150,7 +157,7 @@ jobs:
             echo "- exact current-main SHA: `$DISPATCH_SHA`"
             echo "- exact-SHA CI: $CI_RUN_URL (attempt $CI_RUN_ATTEMPT)"
             echo "- immediate parent SHA: `$BASE_SHA`"
-            echo "- parent app image: built from the exact immediate-parent source SHA in this isolated rehearsal job"
+            echo "- parent app image: reused from successful exact-SHA CI run $BASE_CI_RUN_URL (attempt $BASE_CI_RUN_ATTEMPT)"
             echo "- exact-SHA migration safety CI: $MIGRATION_CI_RUN_URL"
             echo "- target environment: `bodycast-rehearsal`"
             echo "- rehearsal uses a separate SSH identity and a single-audience rehearsal attestation"
@@ -207,37 +214,6 @@ jobs:
           });
           NODE
 
-      - name: Checkout exact immediate-parent source
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: ${{ needs.authorize.outputs.base_sha }}
-          path: bodycast-rehearsal-base-source
-          fetch-depth: 1
-          persist-credentials: false
-
-      - name: Build exact immediate-parent production image
-        env:
-          BASE_SHA: ${{ needs.authorize.outputs.base_sha }}
-        run: |
-          set -Eeuo pipefail
-          docker build \
-            --file "$GITHUB_WORKSPACE/bodycast-rehearsal-base-source/Dockerfile" \
-            --target production \
-            --build-arg "BODYCAST_RELEASE_SHA=$BASE_SHA" \
-            --tag "bodycast-app:$BASE_SHA" \
-            "$GITHUB_WORKSPACE/bodycast-rehearsal-base-source"
-          docker save "bodycast-app:$BASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$BASE_SHA.tar"
-
-      - name: Publish immediate-parent image for the isolated host
-        id: parent-image
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: bodycast-rehearsal-parent-${{ needs.authorize.outputs.base_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/bodycast-app-${{ needs.authorize.outputs.base_sha }}.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-
       - name: Verify rehearsal SSH settings and pin the isolated host
         env:
           REHEARSAL_SSH_PRIVATE_KEY: ${{ secrets.REHEARSAL_SSH_PRIVATE_KEY }}
@@ -247,7 +223,6 @@ jobs:
           REHEARSAL_SSH_USER: ${{ secrets.REHEARSAL_SSH_USER }}
           REHEARSAL_SSH_DEPLOY_PATH: ${{ secrets.REHEARSAL_SSH_DEPLOY_PATH }}
           DEPLOY_SHA: ${{ needs.authorize.outputs.candidate_sha }}
-          BASE_SHA: ${{ needs.authorize.outputs.base_sha }}
         run: |
           set -Eeuo pipefail
           : "$REHEARSAL_SSH_PRIVATE_KEY"; : "$REHEARSAL_SSH_HOST"; : "$REHEARSAL_SSH_PORT"
@@ -268,11 +243,6 @@ jobs:
           [[ "$REHEARSAL_SSH_DEPLOY_PATH" == /* && "$REHEARSAL_SSH_DEPLOY_PATH" != "/" \
             && "$REHEARSAL_SSH_DEPLOY_PATH" != *$'\n'* && "$REHEARSAL_SSH_DEPLOY_PATH" != *".."* ]] || {
             echo "::error::REHEARSAL_SSH_DEPLOY_PATH must be a safe absolute rehearsal checkout path."; exit 1;
-          }
-
-          base_image_tar="$RUNNER_TEMP/bodycast-app-$BASE_SHA.tar"
-          [[ -f "$base_image_tar" && ! -L "$base_image_tar" && -s "$base_image_tar" ]] || {
-            echo "::error::The exact immediate-parent production image build is missing or invalid."; exit 1;
           }
 
           install -d -m 700 "$RUNNER_TEMP/bodycast-rehearsal-ssh"
@@ -299,7 +269,8 @@ jobs:
           SCENARIO: ${{ needs.authorize.outputs.scenario }}
           CI_RUN_ID: ${{ needs.authorize.outputs.ci_run_id }}
           CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.ci_run_attempt }}
-          BASE_IMAGE_ARTIFACT_ID: ${{ steps.parent-image.outputs.artifact-id }}
+          BASE_CI_RUN_ID: ${{ needs.authorize.outputs.base_ci_run_id }}
+          BASE_CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.base_ci_run_attempt }}
         run: bash scripts/deploy-rehearsal/workflow-runner.sh
       - name: Upload verified raw rehearsal evidence
         if: success()

@@ -185,33 +185,33 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain("run_attempt reverse 6");
   });
 
-  it("requires exact-SHA CI for the candidate and builds the previous app from its exact parent source", () => {
-    const parentBuild = indexOf(workflow, "- name: Build exact immediate-parent production image");
-    const parentArtifact = indexOf(workflow, "- name: Publish immediate-parent image for the isolated host");
+  it("reuses exact-SHA CI images for the candidate and immediate parent", () => {
     const sshConfiguration = indexOf(workflow, "- name: Verify rehearsal SSH settings and pin the isolated host");
 
-    expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\n`);');
-    expect(workflow).not.toContain('latestSuccessful(".github/workflows/ci.yml", baseSha');
-    expect(workflow).toContain('ref: ${{ needs.authorize.outputs.base_sha }}');
-    expect(workflow).toContain('--build-arg "BODYCAST_RELEASE_SHA=$BASE_SHA"');
-    expect(workflow).toContain('--tag "bodycast-app:$BASE_SHA"');
-    expect(workflow).toContain('docker save "bodycast-app:$BASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$BASE_SHA.tar"');
-    expect(workflow).toContain('name: bodycast-rehearsal-parent-${{ needs.authorize.outputs.base_sha }}-${{ github.run_id }}-${{ github.run_attempt }}');
-    expect(workflow).toContain("compression-level: 0");
-    expect(workflow).toContain("retention-days: 1");
-    expect(workflow).toContain("BASE_IMAGE_ARTIFACT_ID: ${{ steps.parent-image.outputs.artifact-id }}");
+    expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", candidate, true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml", candidate)}\\t${latestSuccessful(".github/workflows/ci.yml", process.env.BASE_SHA, true)}\\n`);');
+    expect(workflow).toContain('CANDIDATE="$DISPATCH_SHA" BASE_SHA="$BASE_SHA" node --input-type=module');
+    expect(workflow).not.toContain("Checkout exact immediate-parent source");
+    expect(workflow).not.toContain("Build exact immediate-parent production image");
+    expect(workflow).not.toContain("Publish immediate-parent image for the isolated host");
+    expect(workflow).not.toContain("BASE_IMAGE_ARTIFACT_ID");
+    expect(workflow).toContain("base_ci_run_id: ${{ steps.gate.outputs.base_ci_run_id }}");
+    expect(workflow).toContain("BASE_CI_RUN_ID: ${{ needs.authorize.outputs.base_ci_run_id }}");
+    expect(workflow).toContain("BASE_CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.base_ci_run_attempt }}");
     expect(workflow).toContain("CI_RUN_ID: ${{ needs.authorize.outputs.ci_run_id }}");
     expect(workflow).toContain("CI_RUN_ATTEMPT: ${{ needs.authorize.outputs.ci_run_attempt }}");
     expect(workflowRunner).toContain('const candidateName = `bodycast-app-${candidateSha}-${ciAttempt}`;');
     expect(workflowRunner).toContain('`/actions/runs/${ciRunId}/artifacts?per_page=100`');
+    expect(workflowRunner).toContain('const baseName = `bodycast-app-${baseSha}-${baseCiAttempt}`;');
+    expect(workflowRunner).toContain('`/actions/runs/${baseCiRunId}/artifacts?per_page=100`');
+    expect(workflowRunner).toContain('id: matchingBase[0].id, name: baseName, runId: baseCiRunId, sha: baseSha');
+    expect(workflowRunner).toContain('"The exact immediate-parent CI image artifact is missing or ambiguous."');
     expect(workflowRunner).toContain('workflow_run?.head_sha !== sha');
     expect(workflowRunner).toContain('process.stdout.write(`${candidate.id}\\t${candidate.digest}\\t${base.id}\\t${base.digest}\\n`);');
     expect(workflowRunner).toContain("request_artifact_url() {");
     expect(workflowRunner).toContain("unset ARTIFACT_URLS");
-    expect(workflow).toContain('echo "- parent app image: built from the exact immediate-parent source SHA in this isolated rehearsal job"');
-    expect(parentBuild).toBeLessThan(sshConfiguration);
-    expect(parentArtifact).toBeGreaterThan(parentBuild);
-    expect(parentArtifact).toBeLessThan(sshConfiguration);
+    expect(workflow).toContain('echo "- parent app image: reused from successful exact-SHA CI run $BASE_CI_RUN_URL (attempt $BASE_CI_RUN_ATTEMPT)"');
+    expect(workflow).toContain("retention-days: 90");
+    expect(sshConfiguration).toBeGreaterThan(-1);
   });
 
   it("runs the full rehearsal after authorization regardless of Prisma-tree differences", () => {

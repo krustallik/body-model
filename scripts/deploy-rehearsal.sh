@@ -204,7 +204,8 @@ cleanup_rehearsal() {
     if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
       -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
       continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
-      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv candidate-start-failure.tsv summary.json \
+      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv candidate-start-failure.tsv \
+      database-readiness-failure.tsv summary.json \
       && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
       rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
     else
@@ -296,6 +297,7 @@ auth_cookie_jar="$REHEARSAL_ROOT/auth-cookie-jar.txt"
 auth_response="$REHEARSAL_ROOT/auth-response.json"
 rollback_write_log="$REHEARSAL_ROOT/rollback-write-results.tsv"
 candidate_start_failure_log="$REHEARSAL_ROOT/candidate-start-failure.tsv"
+database_readiness_failure_log="$REHEARSAL_ROOT/database-readiness-failure.tsv"
 auth_user_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 auth_email="phase1-rehearsal-${RUN_ID}-${RUN_ATTEMPT}@example.invalid"
 auth_otp="$(python3 -c 'import secrets; print(f"{secrets.randbelow(1_000_000):06d}")')"
@@ -555,7 +557,7 @@ echo "REHEARSAL_PHASE=readiness-rollback injected_candidate_failure=true prior_s
 # the candidate's temporary Docker image alias. Reload the exact candidate
 # artifact before exercising this separate failure mode.
 docker load --input "$CANDIDATE_TAR" >/dev/null
-[[ "$(docker image inspect --format '{{ index .Config.Labels \"org.bodycast.release-sha\" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
+[[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
   || fail "reloaded candidate image label does not match exact main SHA"
 docker_real="$(command -v docker)"
 start_failure_shim_dir="$REHEARSAL_ROOT/run/start-failure-docker-shim"
@@ -596,7 +598,7 @@ if [[ "$start_failure_status" -ne 42 || ! -f "$start_failure_injected" ]]; then
 fi
 [[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
   || fail "candidate start failure changed the parent serving route"
-[[ "$(docker inspect --format '{{index .Config.Labels \"org.bodycast.release-sha\"}}' bodycast-app-prod)" == "$BASE_SHA" \
+[[ "$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-prod)" == "$BASE_SHA" \
   && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-prod)" == healthy ]] \
   || fail "the exact parent app was not healthy after candidate start failure"
 [[ -z "$(docker ps --all --filter 'name=^/bodycast-app-candidate$' --format '{{.Names}}')" ]] \
@@ -604,6 +606,69 @@ fi
 printf 'candidate-start-failure\tinjected\t42\tparent-route\tbodycast-app-prod\tparent-healthy\ttrue\tcandidate-absent\ttrue\n' \
   > "$candidate_start_failure_log"
 echo "REHEARSAL_PHASE=candidate-start-failure injected=true prior_slot=bodycast-app-prod candidate_absent=true"
+
+# Candidate-start rollback also runs the normal EXIT cleanup, so restore the
+# exact CI image alias before the DB-backed readiness attempt.
+docker load --input "$CANDIDATE_TAR" >/dev/null
+[[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
+  || fail "reloaded candidate image label does not match exact main SHA"
+
+# Remove only the candidate app's disposable PostgreSQL network attachment.
+# This makes its real `/api/readiness` SELECT fail while the prior app and DB
+# remain connected and serving.
+db_readiness_injected="$REHEARSAL_ROOT/run/database-readiness-injected"
+cat > "$REHEARSAL_ROOT/run/disconnect-candidate-db.sh" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+for attempt in $(seq 1 3000); do
+  name="$(docker ps --all --filter 'name=^/bodycast-app-candidate$' --format '{{.Names}}')"
+  if [[ "$name" == bodycast-app-candidate ]]; then
+    state="$(docker inspect --format '{{.State.Status}}' bodycast-app-candidate)"
+    sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-candidate)"
+    attached="$(docker inspect --format '{{if index .NetworkSettings.Networks "bodycast-backend-prod"}}attached{{end}}' bodycast-app-candidate)"
+    members="$(docker network inspect --format '{{range .Containers}}{{println .Name}}{{end}}' bodycast-backend-prod)"
+    if [[ "$state" == running && "$sha" == "$DEPLOY_SHA" && "$attached" == attached \
+      && "$members" == *bodycast-app-prod* && "$members" == *bodycast-db-prod* \
+      && "$members" == *bodycast-app-candidate* ]]; then
+      docker network disconnect bodycast-backend-prod bodycast-app-candidate
+      touch "$BODYCAST_REHEARSAL_DATABASE_READINESS_INJECTED"
+      echo "Disconnected only the exact candidate from the isolated database network."
+      exit 0
+    fi
+  fi
+  sleep 0.1
+done
+echo "Timed out before the exact isolated candidate/database network could be verified." >&2
+exit 1
+SH
+chmod 700 "$REHEARSAL_ROOT/run/disconnect-candidate-db.sh"
+set +e
+DEPLOY_SHA="$DEPLOY_SHA" BODYCAST_REHEARSAL_DATABASE_READINESS_INJECTED="$db_readiness_injected" \
+  bash "$REHEARSAL_ROOT/run/disconnect-candidate-db.sh" \
+  > "$REHEARSAL_ROOT/database-readiness-injection.log" 2>&1 & stopper_pid=$!
+run_attempt database-readiness-rollback 2
+db_readiness_status=$?
+set -e
+wait "$stopper_pid" || fail "candidate database-readiness failure was not injected"
+stopper_pid=""
+[[ "$db_readiness_status" -ne 0 && -f "$db_readiness_injected" ]] \
+  || fail "database-backed candidate readiness unexpectedly passed"
+source scripts/production-route-primitives.sh
+[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
+  || fail "database-backed readiness failure changed the parent serving route"
+[[ "$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-prod)" == "$BASE_SHA" \
+  && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-prod)" == healthy ]] \
+  || fail "the exact parent app was not healthy after database-backed readiness failure"
+[[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-db-prod)" == healthy ]] \
+  || fail "isolated PostgreSQL became unhealthy during candidate readiness failure"
+database_probe="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "SELECT 1"')"
+[[ "$database_probe" == 1 ]] || fail "isolated PostgreSQL stopped answering after candidate network isolation"
+[[ -z "$(docker ps --all --filter 'name=^/bodycast-app-candidate$' --format '{{.Names}}')" ]] \
+  || fail "database-readiness rollback left a candidate container behind"
+printf 'database-readiness-failure\tinjected\tcandidate-db-network-disconnected\tparent-route\tbodycast-app-prod\tparent-healthy\ttrue\tdb-healthy\ttrue\tdb-select-1\ttrue\tcandidate-absent\ttrue\n' \
+  > "$database_readiness_failure_log"
+echo "REHEARSAL_PHASE=database-readiness-rollback injected_database_unreachable=true prior_slot=bodycast-app-prod candidate_absent=true"
 
 # Simulate an ambiguous Caddy reload result after the candidate route has
 # actually loaded and accepted a Training write through public HTTPS.
@@ -665,7 +730,7 @@ BODYCAST_REHEARSAL_ROLLBACK_SESSION_ID="$rollback_session_id" \
 BODYCAST_REHEARSAL_AUTH_COOKIE_JAR="$auth_cookie_jar" \
 BODYCAST_REHEARSAL_AUTH_RESPONSE="$auth_response" \
 BODYCAST_REHEARSAL_TRUSTED_ORIGIN="https://localhost:$https_port" \
-PATH="$docker_shim_dir:$PATH" run_attempt cutover-rollback 2
+PATH="$docker_shim_dir:$PATH" run_attempt cutover-rollback 3
 cutover_rollback_status=$?
 set -e
 if [[ "$cutover_rollback_status" -eq 0 || ! -f "$cutover_injected" || ! -f "$cutover_failure_at" \
@@ -702,7 +767,7 @@ echo "REHEARSAL_PHASE=cutover-rollback injected_caddy_reload_failure=true app_wr
 
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
-run_attempt forward 3 || fail "forward blue-to-green deployment failed; see forward.log"
+run_attempt forward 4 || fail "forward blue-to-green deployment failed; see forward.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-candidate bodycast-app-candidate
 assert_auth_session blue-to-green present
@@ -711,7 +776,7 @@ printf 'blue-to-green\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
 
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
-run_attempt reverse 4 || fail "reverse green-to-blue deployment failed; see reverse.log"
+run_attempt reverse 5 || fail "reverse green-to-blue deployment failed; see reverse.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-prod bodycast-app-prod
 assert_auth_session green-to-blue present
@@ -747,13 +812,13 @@ write_digest="$(sha256sum "$REHEARSAL_ROOT/healthcheck-ledger.tsv" | awk '{print
 
 probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
 write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
-python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
 import hashlib
 import os
 import sys
 
-probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, start_failure_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
+probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
 rows = []
 with open(probe_path, encoding="utf-8") as evidence:
     rows = [json.loads(line) for line in evidence if line.strip()]
@@ -829,11 +894,18 @@ with open(start_failure_path, encoding="utf-8") as evidence:
     start_failure_rows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
 if start_failure_rows != [["candidate-start-failure", "injected", "42", "parent-route", "bodycast-app-prod", "parent-healthy", "true", "candidate-absent", "true"]]:
     raise SystemExit("Candidate startup failure did not preserve the exact healthy parent route/app.")
+with open(database_readiness_path, encoding="utf-8") as evidence:
+    database_readiness_rows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
+expected_database_readiness = ["database-readiness-failure", "injected", "candidate-db-network-disconnected",
+                               "parent-route", "bodycast-app-prod", "parent-healthy", "true",
+                               "db-healthy", "true", "db-select-1", "true", "candidate-absent", "true"]
+if database_readiness_rows != [expected_database_readiness]:
+    raise SystemExit("Candidate DB-backed readiness failure did not preserve the healthy parent and database.")
 print(f"REHEARSAL_COMPATIBLE_ROLLBACK=app_write_survived:true elapsed_ms:{rollback_rows[0][7]}")
 print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
 print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
 print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
-files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path, start_failure_path]
+files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path]
 summary = {
     "candidateSha": deploy_sha,
     "baseSha": base_sha,
@@ -845,6 +917,7 @@ summary = {
     "windows": [window[0] for window in windows],
     "authSessionPhases": [row[0] for row in auth_rows],
     "candidateStartFailure": start_failure_rows[0][0],
+    "databaseReadinessFailure": database_readiness_rows[0][0],
     "telemetrySamples": len(telemetry),
     "evidenceSha256": {os.path.basename(path): hashlib.sha256(open(path, "rb").read()).hexdigest() for path in files},
 }

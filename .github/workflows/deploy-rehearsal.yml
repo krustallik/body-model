@@ -452,7 +452,7 @@ jobs:
           exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"
           exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"
           token_phase=0
-          token_phases=(readiness-rollback candidate-start-failure cutover-rollback forward reverse)
+          token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback cutover-rollback forward reverse)
           evidence_stream=false
           evidence_started=false
           evidence_finished=false
@@ -474,7 +474,7 @@ jobs:
               [[ "$line" =~ ^[A-Za-z0-9+/=]+$ ]] || { echo "Malformed rehearsal evidence stream." >&2; exit 1; }
               printf '%s' "$line" >> "$EVIDENCE_BASE64"
             elif [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then
-              [[ "$token_phase" -lt 5 ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
+              [[ "$token_phase" -lt 6 ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
               phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"
               [[ "$phase" == "${token_phases[$token_phase]}" ]] || {
                 echo "Unexpected rehearsal OIDC phase request." >&2
@@ -499,7 +499,7 @@ jobs:
             echo "Isolated deployment rehearsal SSH command failed." >&2
             exit 1
           fi
-          [[ "$token_phase" -eq 5 ]] || { echo "The rehearsal did not complete all five OIDC phases." >&2; exit 1; }
+          [[ "$token_phase" -eq 6 ]] || { echo "The rehearsal did not complete all six OIDC phases." >&2; exit 1; }
           [[ "$evidence_started" == true && "$evidence_finished" == true && "$evidence_stream" == false ]] || {
             echo "The rehearsal did not return its complete evidence archive." >&2; exit 1;
           }
@@ -518,7 +518,7 @@ jobs:
           archive, destination, candidate_sha, base_sha = sys.argv[1:]
           expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
                       "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv",
-                      "rollback-write-results.tsv", "candidate-start-failure.tsv", "summary.json"}
+                      "rollback-write-results.tsv", "candidate-start-failure.tsv", "database-readiness-failure.tsv", "summary.json"}
           root = Path(destination)
           with tarfile.open(archive, "r:gz") as bundle:
               members = bundle.getmembers()
@@ -579,6 +579,13 @@ jobs:
                                     "parent-healthy", "true", "candidate-absent", "true"]
           if start_failure_rows != [expected_start_failure] or summary.get("candidateStartFailure") != expected_start_failure[0]:
               raise SystemExit("Candidate startup failure did not preserve the exact healthy parent route/app.")
+          database_readiness_rows = [line.split("\t") for line in (root / "database-readiness-failure.tsv").read_text().splitlines() if line]
+          expected_database_readiness = ["database-readiness-failure", "injected", "candidate-db-network-disconnected",
+                                         "parent-route", "bodycast-app-prod", "parent-healthy", "true",
+                                         "db-healthy", "true", "db-select-1", "true", "candidate-absent", "true"]
+          if (database_readiness_rows != [expected_database_readiness]
+                  or summary.get("databaseReadinessFailure") != expected_database_readiness[0]):
+              raise SystemExit("Candidate DB-backed readiness failure did not preserve the healthy parent and database.")
           for row in telemetry:
               database_stats = [int(value) for value in row["database_stats"].split("|")]
               loadavg = [float(value) for value in row["host_loadavg"]]

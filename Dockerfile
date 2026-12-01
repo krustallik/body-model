@@ -49,6 +49,7 @@ COPY scripts/production-writer-drain.mjs ./scripts/
 COPY scripts/production-deploy-attestation.mjs ./scripts/
 COPY scripts/production-empty-install-ledger.mjs ./scripts/
 COPY scripts/production-empty-install-bootstrap.mjs ./scripts/
+COPY scripts/production-db-target-url.mjs ./scripts/
 COPY scripts/production-migration-verification-keys.json ./scripts/
 COPY scripts/github-owner-identity.mjs scripts/postgres-database-identity.mjs ./scripts/
 COPY scripts/production-migration-release.mjs ./scripts/

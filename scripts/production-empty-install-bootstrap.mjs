@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { readMigrationTree, verifyMigrationLedger } from "./production-empty-install-ledger.mjs";
+import { psqlCompatibleDatabaseUrl } from "./production-db-target-url.mjs";
 
 export const EMPTY_INSTALL_BASELINE = Object.freeze({
   through: "20261122140000_session_load_assessment",
@@ -167,7 +168,7 @@ async function applyBaselineWithPsql(database, user, sql) {
     return;
   }
   assertSupportedPsqlVersion(run("psql", ["--version"], { label: "supported PostgreSQL client version" }));
-  run("psql", ["--dbname", process.env.DATABASE_URL, "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction"], {
+  run("psql", ["--dbname", psqlCompatibleDatabaseUrl(process.env.DATABASE_URL), "--no-psqlrc", "--set=ON_ERROR_STOP=1", "--single-transaction"], {
     input: sql,
     label: "isolated PostgreSQL schema baseline",
   });

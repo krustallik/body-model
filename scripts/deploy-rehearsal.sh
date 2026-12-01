@@ -205,7 +205,7 @@ cleanup_rehearsal() {
       -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
       continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
       healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv candidate-start-failure.tsv \
-      database-readiness-failure.tsv summary.json \
+      database-readiness-failure.tsv interrupted-cutover.tsv summary.json \
       && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
       rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
     else
@@ -298,6 +298,7 @@ auth_response="$REHEARSAL_ROOT/auth-response.json"
 rollback_write_log="$REHEARSAL_ROOT/rollback-write-results.tsv"
 candidate_start_failure_log="$REHEARSAL_ROOT/candidate-start-failure.tsv"
 database_readiness_failure_log="$REHEARSAL_ROOT/database-readiness-failure.tsv"
+interrupted_cutover_log="$REHEARSAL_ROOT/interrupted-cutover.tsv"
 auth_user_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 auth_email="phase1-rehearsal-${RUN_ID}-${RUN_ATTEMPT}@example.invalid"
 auth_otp="$(python3 -c 'import secrets; print(f"{secrets.randbelow(1_000_000):06d}")')"
@@ -670,6 +671,83 @@ printf 'database-readiness-failure\tinjected\tcandidate-db-network-disconnected\
   > "$database_readiness_failure_log"
 echo "REHEARSAL_PHASE=database-readiness-rollback injected_database_unreachable=true prior_slot=bodycast-app-prod candidate_absent=true"
 
+# Interrupt only the exact cutover shell after Caddy has loaded the candidate
+# route. The existing INT/TERM handler leaves a recovery stage for the wrapper
+# to reconcile back to the known healthy parent.
+docker load --input "$CANDIDATE_TAR" >/dev/null
+[[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
+  || fail "reloaded candidate image label does not match exact main SHA"
+interrupt_shim_dir="$REHEARSAL_ROOT/run/interrupt-docker-shim"
+interrupt_injected="$REHEARSAL_ROOT/run/interrupted-cutover-injected"
+mkdir -m 700 "$interrupt_shim_dir"
+cat > "$interrupt_shim_dir/docker" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ "$BODYCAST_REHEARSAL_INTERRUPT_CUTOVER" == 1 \
+  && "$1" == exec && "$2" == gymbeam-caddy \
+  && "$3" == caddy && "$4" == reload \
+  && ! -e "$BODYCAST_REHEARSAL_INTERRUPT_INJECTED" ]]; then
+  "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@" >/dev/null || {
+    echo "Caddy failed to load the route before the interruption injection." >&2
+    exit 1
+  }
+  source scripts/production-route-primitives.sh
+  bodycast_verify_exact_serving_route bodycast-app-candidate || {
+    echo "The exact candidate route was not loaded before interruption." >&2
+    exit 1
+  }
+  target_pid="$PPID"
+  for depth in 1 2 3 4 5; do
+    target_command="$(ps -p "$target_pid" -o args= 2>/dev/null || true)"
+    if [[ "$target_command" == *"scripts/production-traffic-cutover.sh migration-free-serving"* ]]; then
+      touch "$BODYCAST_REHEARSAL_INTERRUPT_INJECTED"
+      kill -TERM "$target_pid"
+      exit 0
+    fi
+    target_pid="$(ps -p "$target_pid" -o ppid= 2>/dev/null | tr -d ' ')"
+    [[ "$target_pid" =~ ^[0-9]+$ && "$target_pid" -gt 1 ]] || break
+  done
+  echo "Could not identify the exact cutover process for interruption." >&2
+  exit 1
+fi
+exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"
+SH
+chmod 700 "$interrupt_shim_dir/docker"
+set +e
+BODYCAST_REHEARSAL_REAL_DOCKER="$docker_real" \
+BODYCAST_REHEARSAL_INTERRUPT_CUTOVER=1 \
+BODYCAST_REHEARSAL_INTERRUPT_INJECTED="$interrupt_injected" \
+PATH="$interrupt_shim_dir:$PATH" run_attempt interrupted-cutover 3
+interrupted_cutover_status=$?
+set -e
+if [[ "$interrupted_cutover_status" -ne 143 || ! -f "$interrupt_injected" ]]; then
+  echo "The cutover interruption was not injected into the exact transition; the isolated attempt log follows:" >&2
+  tail -n 40 "$REHEARSAL_ROOT/interrupted-cutover.log" >&2 || true
+  fail "cutover interruption did not produce the expected TERM exit and marker"
+fi
+source scripts/production-route-primitives.sh
+bodycast_reconcile_unknown_route || fail "interrupted cutover could not reconcile the exact prior route"
+[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]] \
+  || fail "interrupted cutover did not restore the prior serving route"
+[[ "$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-prod)" == "$BASE_SHA" \
+  && "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-prod)" == healthy ]] \
+  || fail "the exact parent app was not healthy after interrupted cutover recovery"
+parent_worker_flag="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' bodycast-app-prod \
+  | sed -n 's/^BODYCAST_DISABLE_BACKGROUND_WORKERS=//p')"
+candidate_worker_flag="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' bodycast-app-candidate \
+  | sed -n 's/^BODYCAST_DISABLE_BACKGROUND_WORKERS=//p')"
+[[ "$parent_worker_flag" != 1 && "$candidate_worker_flag" == 1 ]] \
+  || fail "interrupted cutover changed the prior worker owner or enabled candidate workers"
+[[ ! -e "$CADDY_ROUTES_PATH/.bodycast-route-unknown" ]] \
+  || fail "interrupted cutover left the unresolved route marker after reconciliation"
+shopt -s nullglob
+interrupted_route_stages=("$CADDY_ROUTES_PATH"/.bodycast-route-stage.*)
+[[ "${#interrupted_route_stages[@]}" -eq 0 ]] \
+  || fail "interrupted cutover left staged route recovery files after reconciliation"
+printf 'interrupted-cutover\tTERM\t143\tprior-route\tbodycast-app-prod\troute-restored\ttrue\tparent-healthy\ttrue\tworker-owner-preserved\ttrue\trecovery-evidence-cleared\ttrue\n' \
+  > "$interrupted_cutover_log"
+echo "REHEARSAL_PHASE=interrupted-cutover signal=TERM prior_route_restored=true worker_owner_preserved=true"
+
 # Simulate an ambiguous Caddy reload result after the candidate route has
 # actually loaded and accepted a Training write through public HTTPS.
 docker_shim_dir="$REHEARSAL_ROOT/run/docker-shim"
@@ -730,7 +808,7 @@ BODYCAST_REHEARSAL_ROLLBACK_SESSION_ID="$rollback_session_id" \
 BODYCAST_REHEARSAL_AUTH_COOKIE_JAR="$auth_cookie_jar" \
 BODYCAST_REHEARSAL_AUTH_RESPONSE="$auth_response" \
 BODYCAST_REHEARSAL_TRUSTED_ORIGIN="https://localhost:$https_port" \
-PATH="$docker_shim_dir:$PATH" run_attempt cutover-rollback 3
+PATH="$docker_shim_dir:$PATH" run_attempt cutover-rollback 4
 cutover_rollback_status=$?
 set -e
 if [[ "$cutover_rollback_status" -eq 0 || ! -f "$cutover_injected" || ! -f "$cutover_failure_at" \
@@ -767,7 +845,7 @@ echo "REHEARSAL_PHASE=cutover-rollback injected_caddy_reload_failure=true app_wr
 
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
-run_attempt forward 4 || fail "forward blue-to-green deployment failed; see forward.log"
+run_attempt forward 5 || fail "forward blue-to-green deployment failed; see forward.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-candidate bodycast-app-candidate
 assert_auth_session blue-to-green present
@@ -776,7 +854,7 @@ printf 'blue-to-green\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
 
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
-run_attempt reverse 5 || fail "reverse green-to-blue deployment failed; see reverse.log"
+run_attempt reverse 6 || fail "reverse green-to-blue deployment failed; see reverse.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-prod bodycast-app-prod
 assert_auth_session green-to-blue present
@@ -812,13 +890,13 @@ write_digest="$(sha256sum "$REHEARSAL_ROOT/healthcheck-ledger.tsv" | awk '{print
 
 probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
 write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
-python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$interrupted_cutover_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
 import hashlib
 import os
 import sys
 
-probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
+probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, interrupted_cutover_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
 rows = []
 with open(probe_path, encoding="utf-8") as evidence:
     rows = [json.loads(line) for line in evidence if line.strip()]
@@ -901,11 +979,18 @@ expected_database_readiness = ["database-readiness-failure", "injected", "candid
                                "db-healthy", "true", "db-select-1", "true", "candidate-absent", "true"]
 if database_readiness_rows != [expected_database_readiness]:
     raise SystemExit("Candidate DB-backed readiness failure did not preserve the healthy parent and database.")
+with open(interrupted_cutover_path, encoding="utf-8") as evidence:
+    interrupted_rows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
+expected_interrupted = ["interrupted-cutover", "TERM", "143", "prior-route", "bodycast-app-prod",
+                        "route-restored", "true", "parent-healthy", "true", "worker-owner-preserved",
+                        "true", "recovery-evidence-cleared", "true"]
+if interrupted_rows != [expected_interrupted]:
+    raise SystemExit("Interrupted cutover did not restore the healthy parent route and worker owner.")
 print(f"REHEARSAL_COMPATIBLE_ROLLBACK=app_write_survived:true elapsed_ms:{rollback_rows[0][7]}")
 print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
 print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
 print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
-files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path]
+files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, interrupted_cutover_path]
 summary = {
     "candidateSha": deploy_sha,
     "baseSha": base_sha,
@@ -918,6 +1003,7 @@ summary = {
     "authSessionPhases": [row[0] for row in auth_rows],
     "candidateStartFailure": start_failure_rows[0][0],
     "databaseReadinessFailure": database_readiness_rows[0][0],
+    "interruptedCutover": interrupted_rows[0][0],
     "telemetrySamples": len(telemetry),
     "evidenceSha256": {os.path.basename(path): hashlib.sha256(open(path, "rb").read()).hexdigest() for path in files},
 }

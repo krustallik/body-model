@@ -541,6 +541,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('COALESCE(\\"lastProgressStage\\", \'\'), COALESCE(\\"lastErrorType\\", \'\')');
     expect(wrapper).toContain('"training_refresh_worker_failed"');
     expect(wrapper).toContain('"training_refresh_worker_poll_failed"');
+    expect(wrapper).toContain('"errorCode", "errorFrame"');
+    expect(wrapper).toContain('"transactionFailureKind", "transactionTimeoutMs", "transactionElapsedMs"');
     expect(workflow).toContain('worker_handoff[1][3] != worker_handoff[2][3]');
     expect(workflow).toContain('len(worker_handoff[-1]) != 13');
     expect(workflow).toContain('worker_handoff[-1][9] != worker_handoff[-1][3]');

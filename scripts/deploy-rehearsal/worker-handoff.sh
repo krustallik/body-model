@@ -126,7 +126,8 @@ const allowedEvents = new Set([
   "training_refresh_worker_poll_failed", "training_refresh_worker_liveness_audit_failed",
   "training_refresh_production_generation_not_current",
 ]);
-const allowedFields = ["generation", "attempt", "failedStage", "errorType", "sourceChangeCount",
+const allowedFields = ["generation", "attempt", "failedStage", "errorType", "errorCode", "errorFrame",
+  "transactionFailureKind", "transactionTimeoutMs", "transactionElapsedMs", "sourceChangeCount",
   "productionCurrent", "latestModeledDate", "invalidationGeneration",
   "productionPublishedGeneration", "productionStaleFromDate"];
 for (const line of readFileSync(0, "utf8").split(/\r?\n/)) {

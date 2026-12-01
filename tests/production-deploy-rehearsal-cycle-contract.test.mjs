@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 const wrapper = readFileSync(resolve("scripts/deploy-rehearsal.sh"), "utf8").replace(/\r\n/g, "\n");
 const workflow = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
 const compose = readFileSync(resolve("docker-compose.prod.yml"), "utf8").replace(/\r\n/g, "\n");
+const runbook = readFileSync(resolve("docs/development/production-deploy.md"), "utf8").replace(/\r\n/g, "\n");
 
 function indexOf(source, fragment) {
   const index = source.indexOf(fragment);
@@ -545,6 +546,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     ]) {
       expect(wrapper).toContain(name);
     }
+    expect(runbook).toContain("worker-handoff.tsv");
     expect(wrapper).toContain('EVIDENCE_ARCHIVE="$HOME_REAL/.cache/bodycast-rehearsal/evidence-');
     expect(workflow).toContain('EVIDENCE_ARCHIVE="$RUNNER_TEMP/rehearsal-evidence.tar.gz"');
     expect(workflow).toContain("REHEARSAL_EVIDENCE_ARCHIVE_BEGIN");

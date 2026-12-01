@@ -294,7 +294,7 @@ The evidence artifact contains these runtime samples along with
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
 `auth-session-results.tsv`, `rollback-write-results.tsv`,
 `candidate-start-failure.tsv`, `database-readiness-failure.tsv`,
-`interrupted-cutover.tsv`, and `summary.json`
+`interrupted-cutover.tsv`, `worker-handoff.tsv`, and `summary.json`
 as `rehearsal-evidence.tar.gz`. The workflow verifies the
 archive SHA-256 and uploads the archive as a retained workflow artifact; it
 suppresses the base64 transfer chunks from job logs. Review the downloaded

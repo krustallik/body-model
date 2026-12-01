@@ -2,10 +2,11 @@ import { readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
-import { verifyManifestBlob, verifyExecutionFileMatchesBlob, readCommittedMigrationTree } from "./production-migration-integrity.mjs";
+import { verifyManifestBlob, verifyExecutionFileMatchesBlob, readCommittedMigrationTree, readCommittedGitBlob, sha256 } from "./production-migration-integrity.mjs";
 import { canonicalSha256, verifyAuthorizationEnvelope } from "./production-migration-authorization.mjs";
 import { evaluateProductionPreMaintenanceReadiness, evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
 import { isCanonicalPostgresDatabaseIdentity, isHistoricalPostgresDatabaseIdentity, samePostgresDatabaseIdentity } from "./postgres-database-identity.mjs";
+import { successfulMigrationHistory } from "./production-empty-install-ledger.mjs";
 
 export const EXPECTED_PENDING_MIGRATIONS = ACTIVE_ENERGY_UNIFIED_MANIFEST.migrations.map(({ name }) => name);
 export const EXPECTED_V4_REPUBLICATION_PENDING_MIGRATIONS = V4_REPUBLICATION_MANIFEST.migrations.map(({ name }) => name);
@@ -507,8 +508,14 @@ function migrationState(report, migrationDirectories, { requireStage02 = true, m
   const rolledBack = [];
   const duplicate = [];
   const applied = new Set();
+  const reviewedChecksums = new Map(ALL_REVIEWED_MIGRATIONS.map(({ name, sha256 }) => [name, sha256]));
   for (const [name, entries] of rowGroups) {
-    if (entries.length !== 1) duplicate.push(name);
+    const expectedChecksum = entries.length > 1
+      ? migrationChecksums?.[name] ?? reviewedChecksums.get(name)
+      : undefined;
+    const successfulRow = successfulMigrationHistory(entries, expectedChecksum);
+    const recovered = entries.length > 1 && successfulRow !== null;
+    if (entries.length !== 1 && !recovered) duplicate.push(name);
     for (const row of entries) {
       const validTimestamp = (value) => value === null
         || (typeof value === "string" && Number.isFinite(Date.parse(value)));
@@ -524,9 +531,9 @@ function migrationState(report, migrationDirectories, { requireStage02 = true, m
         blockers.push(`Production migration history row ${name} has an unknown or malformed execution state.`);
       }
     }
-    if (entries.some((row) => row.rolledBackAt)) rolledBack.push(name);
+    if (entries.some((row) => row.rolledBackAt) && !recovered) rolledBack.push(name);
     if (entries.some((row) => row.startedAt && !row.finishedAt && !row.rolledBackAt)) failed.push(name);
-    if (entries.length === 1 && entries[0].startedAt && entries[0].finishedAt && !entries[0].rolledBackAt) applied.add(name);
+    if (successfulRow?.startedAt && successfulRow.finishedAt) applied.add(name);
   }
   if (failed.length) blockers.push(`Incomplete/failed migration rows exist: ${sorted(failed).join(", ")}.`);
   if (rolledBack.length) blockers.push(`Rolled-back migration rows require manual review: ${sorted(rolledBack).join(", ")}.`);
@@ -534,10 +541,11 @@ function migrationState(report, migrationDirectories, { requireStage02 = true, m
 
   for (const migration of requireStage02 ? STAGE_02_MANIFEST.migrations : []) {
     const rowsForName = rowGroups.get(migration.name) ?? [];
-    if (rowsForName.length !== 1 || !rowsForName[0].finishedAt || rowsForName[0].rolledBackAt) {
-      blockers.push(`Required Stage 02 migration ${migration.name} is not recorded exactly once as successful.`);
-    } else if (rowsForName[0].checksum !== migration.sha256) {
+    const successfulRow = rowsForName.find((row) => row.finishedAt && !row.rolledBackAt);
+    if (successfulRow && successfulRow.checksum !== migration.sha256) {
       blockers.push(`Stage 02 migration ${migration.name} checksum differs from the reviewed Git blob.`);
+    } else if (!successfulMigrationHistory(rowsForName, migration.sha256)) {
+      blockers.push(`Required Stage 02 migration ${migration.name} is not recorded as successful with valid recovery history.`);
     }
   }
 
@@ -560,13 +568,28 @@ function migrationState(report, migrationDirectories, { requireStage02 = true, m
   return { blockers, rows, rowGroups, applied, pending, failed: sorted(failed), rolledBack: sorted(rolledBack), duplicate: sorted(duplicate), unexpected };
 }
 
+async function recoveredMigrationChecksums(report, repositoryPath, releaseSha) {
+  const counts = new Map();
+  for (const row of Array.isArray(report?.migrations) ? report.migrations : []) {
+    if (typeof row?.name === "string") counts.set(row.name, (counts.get(row.name) ?? 0) + 1);
+  }
+  const checksums = {};
+  for (const [name, count] of counts) {
+    if (count < 2 || !/^\d{14}_[A-Za-z0-9_]+$/.test(name)) continue;
+    const blob = readCommittedGitBlob({ repositoryPath, releaseSha, relativePath: `prisma/migrations/${name}/migration.sql` });
+    checksums[name] = sha256(blob);
+  }
+  return checksums;
+}
+
 function appendRequiredAppliedMigrationBlockers(manifest, rowGroups, applied, blockers) {
   for (const migration of manifest.requiredAppliedMigrations ?? []) {
     const rowsForName = rowGroups.get(migration.name) ?? [];
-    if (rowsForName.length !== 1 || !rowsForName[0].finishedAt || rowsForName[0].rolledBackAt || !applied.has(migration.name)) {
-      blockers.push(`Required prior migration ${migration.name} is not recorded exactly once as successful.`);
-    } else if (rowsForName[0].checksum !== migration.sha256) {
+    const successfulRow = rowsForName.find((row) => row.finishedAt && !row.rolledBackAt);
+    if (successfulRow && successfulRow.checksum !== migration.sha256) {
       blockers.push(`Required prior migration ${migration.name} checksum differs from the reviewed Git blob.`);
+    } else if (!successfulMigrationHistory(rowsForName, migration.sha256) || !applied.has(migration.name)) {
+      blockers.push(`Required prior migration ${migration.name} is not recorded as successful with valid recovery history.`);
     }
   }
 }
@@ -760,8 +783,10 @@ export function evaluateProductionPostflight(report, migrationDirectories, manif
   }
   for (const migration of dynamicMigrationSet ? [] : manifest.migrations) {
     const matches = state.rowGroups.get(migration.name) ?? [];
-    if (matches.length !== 1 || !matches[0].finishedAt || matches[0].rolledBackAt) blockers.push(`Migration ${migration.name} is not recorded exactly once as successful.`);
-    else if (matches[0].checksum !== migration.sha256) blockers.push(`Migration ${migration.name} checksum differs from the Git blob checksum.`);
+    const successfulRow = successfulMigrationHistory(matches, migration.sha256);
+    const finishedRow = matches.find((row) => row.finishedAt && !row.rolledBackAt);
+    if (finishedRow && finishedRow.checksum !== migration.sha256) blockers.push(`Migration ${migration.name} checksum differs from the Git blob checksum.`);
+    else if (!successfulRow) blockers.push(`Migration ${migration.name} is not recorded as successful with valid recovery history.`);
   }
   return { ready: blockers.length === 0, blockers, manifestId: manifest.id, pending: state.pending, missingObjects: [...missingStage02, ...missing] };
 }
@@ -925,7 +950,10 @@ async function main() {
           preMaintenance, now: preMaintenanceNow, migrationChecksums,
         });
       } else {
-        result = evaluateProductionPreflight(report, migrationDirectories, manifestId, { preMaintenance, now: preMaintenanceNow });
+        const recoveryChecksums = await recoveredMigrationChecksums(report, repositoryPath, value("--release-sha"));
+        result = evaluateProductionPreflight(report, migrationDirectories, manifestId, {
+          preMaintenance, now: preMaintenanceNow, migrationChecksums: recoveryChecksums,
+        });
         const reviewedMigrations = [...new Map([
           ...STAGE_02_MANIFEST.migrations,
           ...manifest.migrations,
@@ -973,6 +1001,7 @@ async function main() {
         result = evaluateProductionPostflight(report, migrationDirectories, manifestId, options);
         integrity.push(...files.map((item) => ({ ...item, exactMatch: true })));
       } else {
+        options.migrationChecksums = await recoveredMigrationChecksums(report, repositoryPath, value("--release-sha"));
         result = evaluateProductionPostflight(report, migrationDirectories, manifestId, options);
         for (const migration of manifest.migrations) {
           const item = await verifyExecutionFileMatchesBlob({ repositoryPath, releaseSha: value("--release-sha"), migration });

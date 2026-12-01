@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readMigrationTree, verifyFreshMigrationLedger, verifyMigrationLedger } from "../scripts/production-empty-install-ledger.mjs";
+import { readMigrationTree, successfulMigrationHistory, verifyFreshMigrationLedger, verifyMigrationLedger } from "../scripts/production-empty-install-ledger.mjs";
 
 const migration = { name: "20260101000000_first", checksum: "a".repeat(64) };
 const applied = [{ name: migration.name, checksum: migration.checksum, finishedAt: new Date(), rolledBackAt: null }];
@@ -12,6 +12,28 @@ describe("fresh empty-install migration verification", () => {
   it("verifies an exact already-populated migration ledger without inspecting or assuming user data is empty", () => {
     expect(verifyMigrationLedger({ migrations: [migration], rows: applied }))
       .toMatchObject({ migrationCount: 1, migrationTreeDigest: expect.any(String) });
+  });
+
+  it("accepts one exact successful attempt after valid Prisma rolled-back attempts", () => {
+    const recovered = [
+      { ...applied[0], startedAt: new Date("2026-01-01T00:00:00Z"), finishedAt: null,
+        rolledBackAt: new Date("2026-01-01T00:00:01Z"), hasLogs: true },
+      { ...applied[0], startedAt: new Date("2026-01-01T00:00:02Z"), finishedAt: new Date("2026-01-01T00:00:03Z"),
+        rolledBackAt: null, hasLogs: false },
+    ];
+    expect(successfulMigrationHistory(recovered, migration.checksum)).toBe(recovered[1]);
+    expect(verifyMigrationLedger({ migrations: [migration], rows: recovered }))
+      .toMatchObject({ migrationCount: 1, migrationTreeDigest: expect.any(String) });
+  });
+
+  it.each([
+    ["checksum drift in a rolled-back attempt", [{ ...applied[0], startedAt: new Date("2026-01-01T00:00:00Z"), finishedAt: null, rolledBackAt: new Date("2026-01-01T00:00:01Z"), hasLogs: true, checksum: "b".repeat(64) }, { ...applied[0], startedAt: new Date(), hasLogs: false }]],
+    ["unresolved failed attempt", [{ ...applied[0], startedAt: new Date("2026-01-01T00:00:00Z"), finishedAt: null, rolledBackAt: null, hasLogs: true }, applied[0]]],
+    ["missing failure evidence", [{ ...applied[0], startedAt: new Date("2026-01-01T00:00:00Z"), finishedAt: null, rolledBackAt: new Date("2026-01-01T00:00:01Z"), hasLogs: false }, applied[0]]],
+    ["duplicate successful attempts", [applied[0], applied[0]]],
+  ])("rejects unsafe recovered history: %s", (_label, rows) => {
+    expect(successfulMigrationHistory(rows, migration.checksum)).toBeNull();
+    expect(() => verifyMigrationLedger({ migrations: [migration], rows })).toThrow(/invalid recovery history/);
   });
 
   it.each([
@@ -31,7 +53,7 @@ describe("fresh empty-install migration verification", () => {
 
   it.each([
     ["missing migration", [], /missing or duplicated/],
-    ["duplicate migration", [...applied, ...applied], /missing or duplicated/],
+    ["duplicate migration", [...applied, ...applied], /duplicated/],
     ["unreviewed migration", [...applied, { ...applied[0], name: "20260102000000_extra" }], /absent from the exact release tree/],
     ["changed checksum", [{ ...applied[0], checksum: "b".repeat(64) }], /checksum differs/],
     ["incomplete migration", [{ ...applied[0], finishedAt: null }], /incomplete or rolled back/],

@@ -50,7 +50,8 @@ export function assertDatabaseTarget(databaseUrl, mode, env = process.env) {
     return { database, user };
   }
 
-  if (mode === "production-empty-install" || mode === "production-empty-install-preflight") {
+  if (mode === "production-empty-install" || mode === "production-empty-install-preflight"
+    || mode === "isolated-populated-baseline") {
     if (url.hostname !== "db" || url.port !== "5432" || database !== "bodycast" || user !== "bodycast") {
       fail("production bootstrap is restricted to the fixed new-install Compose database endpoint");
     }
@@ -59,6 +60,9 @@ export function assertDatabaseTarget(databaseUrl, mode, env = process.env) {
       fail("the exact owner workflow run and release SHA bindings are required");
     }
     assertSupportedPsqlVersion(env.BODYCAST_EMPTY_INSTALL_PSQL_VERSION);
+    if (mode === "isolated-populated-baseline" && env.BODYCAST_ISOLATED_REHEARSAL !== "1") {
+      fail("populated baseline mode is restricted to the isolated rehearsal");
+    }
     return { database, user };
   }
 
@@ -210,14 +214,16 @@ async function bootstrap(mode) {
       }
     }
 
-    if (mode === "test") {
+    if (mode === "test" || mode === "isolated-populated-baseline") {
       await prisma.$disconnect();
       await applyBaselineWithPsql(database, user, sql);
     }
     for (const migration of prefix) {
       runPrisma(["migrate", "resolve", "--applied", migration.name], `Prisma baseline resolve for ${migration.name}`);
     }
-    runPrisma(["migrate", "deploy"], "Prisma deployment of migrations after the baseline boundary");
+    if (mode !== "isolated-populated-baseline") {
+      runPrisma(["migrate", "deploy"], "Prisma deployment of migrations after the baseline boundary");
+    }
 
     const verified = new PrismaClient({ datasourceUrl: databaseUrl });
     try {
@@ -227,20 +233,21 @@ async function bootstrap(mode) {
         FROM public."_prisma_migrations"
         ORDER BY migration_name
       `;
-      const ledger = verifyMigrationLedger({ migrations: tree.migrations, rows });
-      await assertEmptyPublicTables(verified, { expectLedger: true });
+      const ledger = verifyMigrationLedger({
+        migrations: mode === "isolated-populated-baseline" ? prefix : tree.migrations,
+        rows,
+      });
+      if (mode !== "isolated-populated-baseline") await assertEmptyPublicTables(verified, { expectLedger: true });
       process.stdout.write(`${JSON.stringify({
-        status: "verified",
+        status: mode === "isolated-populated-baseline" ? "baseline-ready" : "verified",
         database,
         baselineThrough: EMPTY_INSTALL_BASELINE.through,
         baselineMigrationPrefixSha256: digest,
         baselineSchemaSqlSha256: sqlDigest,
         baselineMigrationsResolved: prefix.length,
-        postBaselineMigrationsApplied: pending.map(({ name }) => name),
+        postBaselineMigrationsApplied: mode === "isolated-populated-baseline" ? [] : pending.map(({ name }) => name),
         ...ledger,
-        users: 0,
-        profiles: 0,
-        exerciseCatalogRows: 0,
+        ...(mode === "isolated-populated-baseline" ? {} : { users: 0, profiles: 0, exerciseCatalogRows: 0 }),
       })}\n`);
     } finally {
       await verified.$disconnect();
@@ -253,7 +260,8 @@ async function bootstrap(mode) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const mode = process.argv[2] === "--test" ? "test"
     : process.argv[2] === "--production-empty-install-preflight" ? "production-empty-install-preflight"
-      : process.argv[2] === "--production-empty-install" ? "production-empty-install" : "";
+      : process.argv[2] === "--production-empty-install" ? "production-empty-install"
+        : process.argv[2] === "--isolated-populated-baseline" ? "isolated-populated-baseline" : "";
   bootstrap(mode).catch((error) => {
     process.stderr.write(`${error instanceof Error ? error.message : "unknown error"}\n`);
     process.exitCode = 1;

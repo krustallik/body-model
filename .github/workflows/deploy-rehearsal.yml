@@ -519,7 +519,7 @@ jobs:
           expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
                       "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv",
                       "rollback-write-results.tsv", "candidate-start-failure.tsv", "database-readiness-failure.tsv",
-                      "interrupted-cutover.tsv", "worker-handoff.tsv", "summary.json"}
+                      "interrupted-cutover.tsv", "worker-handoff.tsv", "populated-migration.tsv", "summary.json"}
           root = Path(destination)
           with tarfile.open(archive, "r:gz") as bundle:
               members = bundle.getmembers()

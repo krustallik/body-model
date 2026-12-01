@@ -1356,6 +1356,30 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(evaluateProductionPreflight(wrongLegacyIndex, dirs).blockers.join(" ")).toContain("pre-migration schema signatures differ");
   });
 
+  it("accepts a resolved Prisma failure only with one successful attempt and the exact migration checksum", () => {
+    const recovered = validPreflightReport();
+    const expectedChecksum = recovered.migrations[0].checksum;
+    recovered.migrations.push({
+      ...recovered.migrations[0],
+      startedAt: "2026-10-01T00:00:00.000Z",
+      finishedAt: null,
+      rolledBackAt: "2026-10-01T00:00:01.000Z",
+      hasLogs: true,
+      logsFingerprint: "a".repeat(32),
+    });
+    const accepted = evaluateProductionPreflight(recovered, dirs, ACTIVE_ENERGY_UNIFIED_MANIFEST.id, {
+      migrationChecksums: { [dirs[0]]: expectedChecksum },
+    });
+    expect(accepted.blockers.join(" ")).not.toContain("Duplicate migration history");
+    expect(accepted.blockers.join(" ")).not.toContain("Rolled-back migration rows");
+
+    const drift = structuredClone(recovered);
+    drift.migrations.at(-1).checksum = "b".repeat(64);
+    expect(evaluateProductionPreflight(drift, dirs, ACTIVE_ENERGY_UNIFIED_MANIFEST.id, {
+      migrationChecksums: { [dirs[0]]: expectedChecksum },
+    }).blockers.join(" ")).toContain("Duplicate migration history");
+  });
+
   it("requires exact target checksums and schema-object signatures after disposable migration rehearsal", () => {
     const post = validPreflightReport();
     post.identity = { ...post.identity, database: "bodycast_restore", databaseOid: 16385, role: "bodycast_restore", serverAddress: "172.20.0.3" };

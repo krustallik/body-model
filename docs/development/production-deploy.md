@@ -259,9 +259,13 @@ workers disabled, and clear recovery marker/staging files. It then exercises
 an ambiguous Caddy reload result: the real reload activates the candidate
 route, the candidate accepts a Training session through public HTTPS, and the
 shim reports a non-success status. The deploy path must restore the parent
-route; the exact parent app reads the same session back within 30 seconds. It
-then completes a BLUE-to-GREEN deployment and a healthy GREEN-to-BLUE slot
-rotation. A synthetic
+route; the exact parent app reads the same session back within 30 seconds. A
+successful automatic restoration may leave no unresolved-route marker; route
+reconciliation may then be a no-op, but the parent must still be verified as
+current-serving with no staged route files before the next rotation. A staged
+route without its marker remains fail-closed. Only after that does the rehearsal
+complete a BLUE-to-GREEN deployment and a healthy GREEN-to-BLUE slot rotation.
+A synthetic
 PostgreSQL write ledger uses the existing empty-install `HealthCheck` table,
 so rehearsal adds no schema objects. It records committed writes throughout the
 successful slot rotations; the wrapper checks the persisted row count/fingerprint
@@ -294,9 +298,28 @@ The evidence artifact contains these runtime samples along with
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
 `auth-session-results.tsv`, `rollback-write-results.tsv`,
 `candidate-start-failure.tsv`, `database-readiness-failure.tsv`,
-`interrupted-cutover.tsv`, `worker-handoff.tsv`, and `summary.json`
-as `rehearsal-evidence.tar.gz`. The workflow verifies the
-archive SHA-256 and uploads the archive as a retained workflow artifact; it
+`interrupted-cutover.tsv`, `worker-handoff.tsv`, `populated-migration.tsv`,
+and `summary.json` as `rehearsal-evidence.tar.gz`.
+
+The host entrypoint remains `scripts/deploy-rehearsal.sh`; the existing
+`deploy-rehearsal.yml` workflow still runs it. The entrypoint sources focused
+modules under `scripts/deploy-rehearsal/`: `environment.sh` prepares the
+rootless host, Caddy, and disposable app/DB; `migration.sh` runs the populated
+upgrade/recovery; `runtime.sh` provides Auth, probe, write, and deploy helpers;
+`failure-scenarios.sh` exposes readiness, candidate-start, DB-readiness, and
+interrupted-cutover scenarios; `cutover-rollback.sh` handles the candidate-write
+rollback; `worker-handoff.sh` covers queue ownership and forward/reverse slot
+rotation; `evidence.sh` verifies the packet; and `cleanup.sh` owns teardown.
+These files declare callable functions; they do not create a second workflow or
+run at source time. Each scenario function can be invoked separately after the
+same isolated runtime prerequisites are ready. Deployment scenarios must use
+`run_attempt`, which requests its exact protected OIDC token over the existing
+workflow stdin channel. Do not call them against production or bypass that
+channel. The migration function requires the isolated Compose DB to be healthy,
+the internal network and exact CI images to be present, and takes the exact
+candidate/base SHA, workflow run/attempt, evidence directory, and
+`psql --version`. The workflow verifies the archive SHA-256 and uploads it as a
+retained workflow artifact; it
 suppresses the base64 transfer chunks from job logs. Review the downloaded
 archive and its SHA-256 before accepting the run. A `REHEARSAL_RESULT=PASS`
 line alone is not the evidence packet. The workflow captures the archive before

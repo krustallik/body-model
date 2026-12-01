@@ -1,0 +1,86 @@
+cleanup_previous_rehearsal() {
+  local name container_output network_output volume_output
+  local -a containers=() networks=() stale_networks=() volumes=()
+  container_output="$(docker ps --all --format '{{.Names}}')" || fail "could not inspect rehearsal containers"
+  network_output="$(docker network ls --format '{{.Name}}')" || fail "could not inspect rehearsal networks"
+  volume_output="$(docker volume ls --format '{{.Name}}')" || fail "could not inspect rehearsal volumes"
+  [[ -z "$container_output" ]] || mapfile -t containers <<< "$container_output"
+  [[ -z "$network_output" ]] || mapfile -t networks <<< "$network_output"
+  [[ -z "$volume_output" ]] || mapfile -t volumes <<< "$volume_output"
+  for name in "${containers[@]}"; do
+    case "$name" in
+      bodycast-app-prod|bodycast-db-prod|bodycast-app-worker-prod|bodycast-app-candidate|gymbeam-caddy) ;;
+      *) fail "unexpected container in the dedicated rehearsal daemon: $name" ;;
+    esac
+  done
+  for name in "${networks[@]}"; do
+    case "$name" in
+      bridge|host|none) ;;
+      bodycast-backend-prod|gymbeam-internal|bodycast-rehearsal-publish) stale_networks+=("$name") ;;
+      *) fail "unexpected network in the dedicated rehearsal daemon: $name" ;;
+    esac
+  done
+  for name in "${volumes[@]}"; do
+    [[ "$name" == bodycast-postgres-prod ]] || fail "unexpected volume in the dedicated rehearsal daemon: $name"
+  done
+  for name in "${containers[@]}"; do docker rm --force "$name" >/dev/null || fail "could not remove stale rehearsal container: $name"; done
+  for name in "${stale_networks[@]}"; do docker network rm "$name" >/dev/null || fail "could not remove stale rehearsal network: $name"; done
+  for name in "${volumes[@]}"; do docker volume rm "$name" >/dev/null || fail "could not remove stale rehearsal volume: $name"; done
+  if (( ${#containers[@]} + ${#stale_networks[@]} + ${#volumes[@]} > 0 )); then
+    printf 'REHEARSAL_STALE_RESOURCES_CLEANED=containers:%s networks:%s volumes:%s\n' \
+      "${#containers[@]}" "${#stale_networks[@]}" "${#volumes[@]}"
+  fi
+}
+
+cleanup_preflight() {
+  local status=$?
+  rm -f -- .env "${token_files[@]}" "${auth_cookie_jar:-}" "${auth_response:-}" \
+    "$REHEARSAL_ROOT/run/profile-api-key.txt" "$REHEARSAL_ROOT/run/profile-api-key-response.json" \
+    "$REHEARSAL_ROOT/run/profile-api-key-curl.conf"
+  if [[ "$status" -ne 0 ]]; then
+    echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
+  else
+    rm -rf -- "$REHEARSAL_ROOT"
+  fi
+  exit "$status"
+}
+
+cleanup_rehearsal() {
+  local status=$? cleanup_status=0
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${stopper_pid:-}"; do
+    [[ -n "$pid" ]] && kill "$pid" >/dev/null 2>&1 || true
+  done
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${stopper_pid:-}"; do
+    [[ -n "$pid" ]] && wait "$pid" >/dev/null 2>&1 || true
+  done
+  if [[ "$status" -eq 0 ]]; then
+    docker compose -f docker-compose.prod.yml --profile worker down --volumes --remove-orphans >/dev/null || cleanup_status=1
+    docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1
+    docker network rm gymbeam-internal >/dev/null || cleanup_status=1
+    docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1
+  fi
+  rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}" \
+    "$REHEARSAL_ROOT/run/profile-api-key.txt" "$REHEARSAL_ROOT/run/profile-api-key-response.json" \
+    "$REHEARSAL_ROOT/run/profile-api-key-curl.conf" || cleanup_status=1
+  if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
+    if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+      -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
+      continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
+      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv candidate-start-failure.tsv \
+      database-readiness-failure.tsv interrupted-cutover.tsv worker-handoff.tsv populated-migration.tsv summary.json \
+      && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
+      rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
+    else
+      cleanup_status=1
+    fi
+  fi
+  if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
+    echo "REHEARSAL_CLEANUP=complete"
+    echo "REHEARSAL_EVIDENCE_ARCHIVE_READY=true"
+    exit 0
+  fi
+  echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
+  [[ "$cleanup_status" -eq 0 ]] || echo "REHEARSAL_CLEANUP=INCOMPLETE" >&2
+  [[ "$status" -ne 0 ]] && exit "$status"
+  exit 1
+}

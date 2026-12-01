@@ -54,10 +54,15 @@ export function verifyMigrationLedger({ migrations, rows } = {}) {
 
   for (const migration of migrations) {
     const entries = grouped.get(migration.name) ?? [];
-    if (entries.length !== 1) reject(`migration ${migration.name} is missing or duplicated`);
-    const [row] = entries;
-    if (row.checksum !== migration.checksum) reject(`migration ${migration.name} checksum differs from the exact release tree`);
-    if (row.finishedAt == null || row.rolledBackAt != null) reject(`migration ${migration.name} is incomplete or rolled back`);
+    if (entries.length === 0) reject(`migration ${migration.name} is missing or duplicated`);
+    if (entries.length === 1 && entries[0].checksum !== migration.checksum) {
+      reject(`migration ${migration.name} checksum differs from the exact release tree`);
+    }
+    if (entries.length === 1 && (entries[0].finishedAt == null || entries[0].rolledBackAt != null)) {
+      reject(`migration ${migration.name} is incomplete or rolled back`);
+    }
+    const row = successfulMigrationHistory(entries, migration.checksum);
+    if (!row) reject(`migration ${migration.name} is duplicated or has invalid recovery history`);
   }
 
   return {
@@ -66,6 +71,24 @@ export function verifyMigrationLedger({ migrations, rows } = {}) {
       .update(migrations.map(({ name, checksum }) => `${name}\t${checksum}\n`).join(""))
       .digest("hex"),
   };
+}
+
+export function successfulMigrationHistory(entries, expectedChecksum) {
+  if (!Array.isArray(entries) || entries.length === 0) return null;
+  const successful = entries.filter((row) => row?.finishedAt != null && row?.rolledBackAt == null);
+  if (successful.length !== 1) return null;
+  const applied = successful[0];
+  if (!SHA256.test(String(applied.checksum ?? ""))) return null;
+  if (entries.length === 1) return !expectedChecksum || applied.checksum === expectedChecksum ? applied : null;
+  if (!expectedChecksum || applied.checksum !== expectedChecksum) return null;
+
+  const rolledBackAttempts = entries.filter((row) => row !== applied);
+  if (rolledBackAttempts.some((row) => row?.finishedAt != null || row?.rolledBackAt == null
+    || row?.checksum !== applied.checksum || row?.hasLogs !== true
+    || !Number.isFinite(Date.parse(String(row?.startedAt ?? "")))
+    || !Number.isFinite(Date.parse(String(row?.rolledBackAt ?? "")))
+    || Date.parse(String(row.rolledBackAt)) < Date.parse(String(row.startedAt)))) return null;
+  return applied;
 }
 
 export function verifyFreshMigrationLedger({ migrations, rows, profileCount, profileIds, sourceCounts = {}, allowLegacyProfileOne = false } = {}) {
@@ -125,7 +148,8 @@ async function verifyDatabase(mode) {
   const client = new PrismaClient();
   try {
     const rows = await client.$queryRaw`
-      SELECT migration_name AS "name", checksum, finished_at AS "finishedAt", rolled_back_at AS "rolledBackAt"
+      SELECT migration_name AS "name", checksum, started_at AS "startedAt", finished_at AS "finishedAt",
+             rolled_back_at AS "rolledBackAt", logs IS NOT NULL AS "hasLogs"
       FROM public."_prisma_migrations"
       ORDER BY migration_name
     `;

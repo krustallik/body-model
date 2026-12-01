@@ -73,6 +73,31 @@ describe("fresh empty-install schema baseline", () => {
     )).toEqual({ database: "bodycast", user: "bodycast" });
   });
 
+  it("restricts populated prefix setup to the exact isolated rehearsal run and bodycast endpoint", () => {
+    const binding = {
+      BODYCAST_ISOLATED_REHEARSAL: "1",
+      BODYCAST_EMPTY_INSTALL_RUN_ID: "123",
+      BODYCAST_EMPTY_INSTALL_RELEASE_SHA: "a".repeat(40),
+      BODYCAST_EMPTY_INSTALL_PSQL_VERSION: "psql (PostgreSQL) 17.11",
+    };
+    expect(assertDatabaseTarget("postgresql://bodycast:secret@db:5432/bodycast", "isolated-populated-baseline", binding))
+      .toEqual({ database: "bodycast", user: "bodycast" });
+    expect(() => assertDatabaseTarget(
+      "postgresql://bodycast:secret@db:5432/bodycast", "isolated-populated-baseline", { ...binding, BODYCAST_ISOLATED_REHEARSAL: "0" },
+    )).toThrow(/isolated rehearsal/);
+    expect(() => assertDatabaseTarget(
+      "postgresql://bodycast_test_runner:test@db:5432/bodycast_test", "isolated-populated-baseline", binding,
+    )).toThrow(/fixed new-install Compose database endpoint/);
+  });
+
+  it("resolves only the frozen prefix for populated rehearsal setup", async () => {
+    const source = (await readFile(resolve("scripts/production-empty-install-bootstrap.mjs"), "utf8")).replace(/\r\n/g, "\n");
+    expect(source).toContain('if (mode === "test" || mode === "isolated-populated-baseline") {\n      await prisma.$disconnect();\n      await applyBaselineWithPsql(database, user, sql);');
+    expect(source).toContain('if (mode !== "isolated-populated-baseline") {\n      runPrisma(["migrate", "deploy"]');
+    expect(source).toContain('migrations: mode === "isolated-populated-baseline" ? prefix : tree.migrations');
+    expect(source).toContain('mode === "isolated-populated-baseline" ? "baseline-ready" : "verified"');
+  });
+
   it("accepts PostgreSQL clients compatible with the baseline dump", () => {
     expect(assertSupportedPsqlVersion("psql (PostgreSQL) 17.11\n")).toBeUndefined();
     expect(assertSupportedPsqlVersion("psql (PostgreSQL) 17.12\n")).toBeUndefined();

@@ -3,7 +3,24 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const wrapper = readFileSync(resolve("scripts/deploy-rehearsal.sh"), "utf8").replace(/\r\n/g, "\n");
+const entrypoint = readFileSync(resolve("scripts/deploy-rehearsal.sh"), "utf8").replace(/\r\n/g, "\n");
+const rehearsalModules = [
+  "environment.sh",
+  "runtime.sh",
+  "migration.sh",
+  "failure-scenarios.sh",
+  "cutover-rollback.sh",
+  "worker-handoff.sh",
+  "evidence.sh",
+  "cleanup.sh",
+];
+const moduleSource = /^([ \t]*)(?:source|\.)[ \t]+[^\r\n]*scripts\/deploy-rehearsal\/(environment|runtime|migration|failure-scenarios|cutover-rollback|worker-handoff|evidence|cleanup)\.sh[^\r\n]*$/gm;
+const sourcedModules = [];
+const wrapper = entrypoint.replace(moduleSource, (sourceLine, indent, moduleName) => {
+  sourcedModules.push(`${moduleName}.sh`);
+  const module = readFileSync(resolve(`scripts/deploy-rehearsal/${moduleName}.sh`), "utf8").replace(/\r\n/g, "\n");
+  return `${sourceLine}\n${module.split("\n").map((line) => `${indent}${line}`).join("\n")}`;
+});
 const workflow = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
 const compose = readFileSync(resolve("docker-compose.prod.yml"), "utf8").replace(/\r\n/g, "\n");
 const runbook = readFileSync(resolve("docs/development/production-deploy.md"), "utf8").replace(/\r\n/g, "\n");
@@ -15,6 +32,38 @@ function indexOf(source, fragment) {
 }
 
 describe("isolated deployment rehearsal cycle contract", () => {
+  it("keeps one entrypoint and sources independently callable scenario modules in runtime order", () => {
+    expect(sourcedModules).toEqual(rehearsalModules);
+    expect(entrypoint).toContain("scripts/deploy-rehearsal/");
+    expect(workflow).toContain("scripts/deploy-rehearsal.sh");
+    for (const [moduleName, scenario] of [
+      ["migration.sh", "run_populated_migration_rehearsal"],
+      ["failure-scenarios.sh", "run_failure_scenarios"],
+      ["failure-scenarios.sh", "run_readiness_rollback_scenario"],
+      ["failure-scenarios.sh", "run_candidate_start_failure_scenario"],
+      ["failure-scenarios.sh", "run_database_readiness_rollback_scenario"],
+      ["failure-scenarios.sh", "run_interrupted_cutover_scenario"],
+      ["cutover-rollback.sh", "run_cutover_rollback_scenario"],
+      ["worker-handoff.sh", "run_worker_handoff_scenarios"],
+    ]) {
+      const source = readFileSync(resolve(`scripts/deploy-rehearsal/${moduleName}`), "utf8").replace(/\r\n/g, "\n");
+      expect(source).toMatch(new RegExp(`^${scenario}\\(\\) (?:\\{|\\()`, "m"));
+      expect(wrapper).toMatch(new RegExp(`\\b${scenario}\\b`));
+    }
+
+    const failures = readFileSync(resolve("scripts/deploy-rehearsal/failure-scenarios.sh"), "utf8").replace(/\\r\\n/g, "\\n");
+    const cutoverRollback = readFileSync(resolve("scripts/deploy-rehearsal/cutover-rollback.sh"), "utf8").replace(/\\r\\n/g, "\\n");
+    const workerHandoff = readFileSync(resolve("scripts/deploy-rehearsal/worker-handoff.sh"), "utf8").replace(/\\r\\n/g, "\\n");
+    const candidateStart = failures.slice(failures.indexOf("run_candidate_start_failure_scenario() {"), failures.indexOf("run_database_readiness_rollback_scenario() {"));
+    const interruptedCutover = failures.slice(failures.indexOf("run_interrupted_cutover_scenario() {"), failures.indexOf("run_failure_scenarios() {"));
+    expect(candidateStart).toContain("local docker_real");
+    expect(interruptedCutover).toContain("local docker_real");
+    expect(cutoverRollback.slice(0, cutoverRollback.indexOf("docker_shim_dir="))).toContain("local docker_real");
+    expect(workerHandoff).toContain('docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"');
+    expect(workerHandoff.slice(0, workerHandoff.indexOf('start_ms="$(date +%s%3N)"')))
+      .not.toContain('docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"');
+  });
+
   it("keeps app and database on internal networks and publishes only loopback Caddy", () => {
     expect(wrapper).toContain(
       "docker network create --internal gymbeam-internal",
@@ -397,12 +446,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const sidecarRelease = indexOf(wrapper, 'touch "$worker_handoff_ready"', queuePrepare);
     const queueComplete = indexOf(wrapper, 'worker_queue_complete=true', sidecarRelease);
     const reverse = indexOf(wrapper, "run_attempt reverse 6");
-    const archive = indexOf(wrapper, "worker-handoff.tsv summary.json");
+    const cleanup = readFileSync(resolve("scripts/deploy-rehearsal/cleanup.sh"), "utf8").replace(/\r\n/g, "\n");
     const validatorStart = indexOf(wrapper, 'with open(worker_handoff_path, encoding="utf-8")');
     const validatorEnd = indexOf(wrapper, 'print(f"REHEARSAL_COMPATIBLE_ROLLBACK=');
     const validator = wrapper.slice(validatorStart, validatorEnd);
-    const workflowExpected = indexOf(workflow, '"interrupted-cutover.tsv", "worker-handoff.tsv", "summary.json"');
-
     expect(prepareEnd).toBeGreaterThan(prepareStart);
     const prepare = wrapper.slice(prepareStart, prepareEnd);
     expect(prepare).toContain('/api/v1/health/sync');
@@ -417,7 +464,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(forwardStart).toBeGreaterThan(prepareEnd);
     expect(forwardAttempt).toBeGreaterThan(forwardStart);
     expect(wrapper).toContain('"--profile worker up -d --no-deps --no-build --force-recreate app-worker"*');
-    expect(wrapper).toContain('[[ "$(bodycast_current_serving_upstream)" == bodycast-app-candidate ]]');
+    expect(wrapper).toContain('[[ "$(bodycast_serving_upstream_from_route_file)" == bodycast-app-candidate ]] \\\n  && bodycast_verify_exact_serving_route bodycast-app-candidate \\\n  || fail "worker queue fixtures were requested before the exact candidate route was published"');
     expect(wrapper).toContain('[[ "$app_worker_flag" == 1 ]] || fail');
     expect(queuePrepare).toBeGreaterThan(workerWait);
     expect(sidecarRelease).toBeGreaterThan(queuePrepare);
@@ -430,7 +477,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     ]) expect(wrapper).toContain(event);
     expect(wrapper).toContain('[[ "$persisted_sources" == "1|1|1" ]]');
     expect(reverse).toBeGreaterThan(queueComplete);
-    expect(archive).toBeGreaterThanOrEqual(0);
+    expect(cleanup).toContain("worker-handoff.tsv populated-migration.tsv summary.json");
+    expect(workflow).toContain('"interrupted-cutover.tsv", "worker-handoff.tsv", "populated-migration.tsv", "summary.json"');
     expect(validator).toContain('len(worker_rows) != 6');
     expect(validator).toContain('len(worker_rows[-1]) != 13');
     expect(validator).toContain('worker_rows[0][5] != f"{worker_rows[-1][2]}|0|t|t|{worker_rows[-1][3]}|0|t|t"');
@@ -443,7 +491,6 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('writeFileSync(process.argv[5]');
     expect(wrapper).toContain('h.\\"leaseToken\\" IS NULL, h.\\"leaseUntil\\" IS NULL');
     expect(wrapper).toContain('t.\\"leaseToken\\" IS NULL, t.\\"leaseUntil\\" IS NULL');
-    expect(workflowExpected).toBeGreaterThan(0);
     expect(workflow).toContain('worker_handoff[1][3] != worker_handoff[2][3]');
     expect(workflow).toContain('len(worker_handoff[-1]) != 13');
     expect(workflow).toContain('worker_handoff[-1][9] != worker_handoff[-1][3]');
@@ -451,26 +498,32 @@ describe("isolated deployment rehearsal cycle contract", () => {
   });
 
   it("proves one authenticated session survives both slot rotations and sign-out", () => {
-    const seed = indexOf(wrapper, 'auth_user_id="$(python3 -c');
-    const callback = indexOf(wrapper, '"https://localhost:$https_port/api/auth/email-otp/verify-email"');
-    const passwordSetup = indexOf(wrapper, '"https://localhost:$https_port/api/registration/password-setup"');
-    const login = indexOf(wrapper, '"https://localhost:$https_port/api/account/login"');
-    const baseline = indexOf(wrapper, "assert_auth_session baseline present");
-    const forward = indexOf(wrapper, "assert_auth_session blue-to-green present");
-    const reverse = indexOf(wrapper, "assert_auth_session green-to-blue present");
-    const signOut = indexOf(wrapper, '"https://localhost:$https_port/api/auth/sign-out"');
-    const signedOut = indexOf(wrapper, "assert_auth_session after-sign-out absent");
-    const evidence = indexOf(wrapper, 'with open(auth_path, encoding="utf-8")');
+    const seed = indexOf(entrypoint, 'auth_user_id="$(python3 -c');
+    const callback = indexOf(entrypoint, '"https://localhost:$https_port/api/auth/email-otp/verify-email"');
+    const authSetupCall = indexOf(entrypoint, "setup_rehearsal_auth\n");
+    const workerHandoffCall = indexOf(entrypoint, "run_worker_handoff_scenarios\n");
+    const evidenceCall = indexOf(entrypoint, "finalize_rehearsal_evidence\n");
+    const runtime = readFileSync(resolve("scripts/deploy-rehearsal/runtime.sh"), "utf8").replace(/\r\n/g, "\n");
+    const workerHandoff = readFileSync(resolve("scripts/deploy-rehearsal/worker-handoff.sh"), "utf8").replace(/\r\n/g, "\n");
+    const evidence = readFileSync(resolve("scripts/deploy-rehearsal/evidence.sh"), "utf8").replace(/\r\n/g, "\n");
+    const baseline = indexOf(runtime, "assert_auth_session baseline present");
+    const passwordSetup = indexOf(runtime, '"https://localhost:$https_port/api/registration/password-setup"');
+    const login = indexOf(runtime, '"https://localhost:$https_port/api/account/login"');
+    const forward = indexOf(workerHandoff, "assert_auth_session blue-to-green present");
+    const reverse = indexOf(workerHandoff, "assert_auth_session green-to-blue present");
+    const signOut = indexOf(evidence, '"https://localhost:$https_port/api/auth/sign-out"');
+    const signedOut = indexOf(evidence, "assert_auth_session after-sign-out absent");
+    const evidenceValidation = indexOf(evidence, 'with open(auth_path, encoding="utf-8")');
 
     expect(seed).toBeLessThan(callback);
-    expect(callback).toBeLessThan(baseline);
+    expect(callback).toBeLessThan(authSetupCall);
+    expect(authSetupCall).toBeLessThan(workerHandoffCall);
+    expect(workerHandoffCall).toBeLessThan(evidenceCall);
     expect(baseline).toBeLessThan(passwordSetup);
     expect(passwordSetup).toBeLessThan(login);
-    expect(login).toBeLessThan(forward);
     expect(forward).toBeLessThan(reverse);
-    expect(reverse).toBeLessThan(signOut);
     expect(signOut).toBeLessThan(signedOut);
-    expect(signedOut).toBeLessThan(evidence);
+    expect(signedOut).toBeLessThan(evidenceValidation);
     expect(wrapper).toContain('"https://localhost:$https_port/api/auth/get-session"');
     expect(wrapper).toContain('result?.user?.id !== userId');
     expect(wrapper).toContain('expected_auth_rows = [["callback", "200", "session-created"]');

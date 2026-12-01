@@ -303,7 +303,10 @@ describe("rehearsal versus production OIDC policy", () => {
 });
 describe("rootless Docker CLI selection guard", () => {
   it.skipIf(!python)("clears inherited Docker context/TLS overrides before Docker and requires exact rootless option membership", () => {
-    const source = readFileSync(path.resolve("scripts/deploy-rehearsal.sh"), "utf8");
+    const source = [
+      readFileSync(path.resolve("scripts/deploy-rehearsal.sh"), "utf8"),
+      readFileSync(path.resolve("scripts/deploy-rehearsal/environment.sh"), "utf8"),
+    ].join("\n");
     const unsetAt = source.indexOf("unset DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH");
     const hostAt = source.indexOf('export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"');
     const securityQueryAt = source.indexOf('docker_security_options="$(docker info --format');

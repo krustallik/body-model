@@ -1,0 +1,68 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const migration = readFileSync(resolve("scripts/deploy-rehearsal/migration.sh"), "utf8").replace(/\r\n/g, "\n");
+const bootstrap = readFileSync(resolve("scripts/production-empty-install-bootstrap.mjs"), "utf8").replace(/\r\n/g, "\n");
+const fixture = readFileSync(resolve("prisma/rehearsal-populated-migration-fixture.sql"), "utf8").replace(/\r\n/g, "\n");
+
+function indexOf(fragment) {
+  const index = migration.indexOf(fragment);
+  expect(index, `missing populated migration rehearsal contract: ${fragment}`).toBeGreaterThanOrEqual(0);
+  return index;
+}
+
+describe("populated migration deployment rehearsal contract", () => {
+  it("uses the frozen exact prefix and synthetic profile/raw/V7 fixtures before backup and app start", () => {
+    expect(migration).toContain("run_populated_migration_rehearsal()");
+    expect(migration).toContain("BODYCAST_ISOLATED_REHEARSAL=1");
+    expect(migration).toContain("--isolated-populated-baseline");
+    expect(bootstrap).toContain('mode === "isolated-populated-baseline" ? prefix : tree.migrations');
+    expect(bootstrap).toContain('mode !== "isolated-populated-baseline"');
+    expect(bootstrap).toContain('mode === "test" || mode === "isolated-populated-baseline"');
+    expect(bootstrap).toContain("applyBaselineWithPsql(database, user, sql)");
+    expect(migration).not.toContain("< prisma/empty-install-baseline.sql");
+    expect(fixture).toContain('INSERT INTO public."Profile"');
+    expect(fixture).toContain('INSERT INTO public."DailyHealthData"');
+    expect(fixture).toContain('INSERT INTO public."PhysiologyV7DailyResult"');
+    expect(migration.indexOf("--isolated-populated-baseline")).toBeLessThan(indexOf("rehearsal-populated-migration-fixture.sql"));
+    expect(indexOf("rehearsal-populated-migration-fixture.sql")).toBeLessThan(indexOf("backup-postgres.mjs"));
+    expect(indexOf("backup-postgres.mjs")).toBeLessThan(indexOf("BODYCAST_DEPLOY_SHA=\"$base_sha\""));
+  });
+
+  it("uses the existing encrypted backup verifier and a private disposable restore container", () => {
+    expect(migration).toContain("--label bodycast.environment=nonproduction --label bodycast.disposable=true");
+    expect(migration).toContain("--network gymbeam-internal");
+    expect(migration).not.toContain("--publish");
+    expect(migration).toContain("verify-postgres-restore.mjs");
+    expect(migration).toContain("--confirm-disposable-target nonproduction-disposable");
+  });
+
+  it("fails at the real checked-in V7 trigger DDL, then uses Prisma forward recovery", () => {
+    expect(migration).toContain("readonly FAILURE_MIGRATION=20261128120000_scope_v7_source_invalidation_by_profile");
+    const lock = indexOf("LOCK TABLE public.\\\"HealthSyncSnapshot\\\" IN ACCESS EXCLUSIVE MODE");
+    const deploy = indexOf("db_migrate prisma migrate deploy > \"$failure_log\"");
+    const cancel = indexOf("SELECT pg_cancel_backend($blocked_pid)");
+    const partial = indexOf("partial_ddl=\"$(db_query");
+    const resolve = indexOf("db_migrate prisma migrate resolve --rolled-back \"$FAILURE_MIGRATION\"");
+    const forward = indexOf("db_migrate prisma migrate deploy\n");
+    const verifier = indexOf("--production-schema-postflight");
+    expect(lock).toBeLessThan(deploy);
+    expect(deploy).toBeLessThan(cancel);
+    expect(cancel).toBeLessThan(partial);
+    expect(partial).toBeLessThan(resolve);
+    expect(resolve).toBeLessThan(forward);
+    expect(forward).toBeLessThan(verifier);
+    expect(migration).toContain("logs IS NOT NULL");
+    expect(migration).toContain('[[ "$fingerprint_after" == "$fingerprint_before" ]]');
+    expect(migration).toContain('SET steps = steps WHERE \\"profileId\\" = $profile RETURNING id');
+    expect(migration).toContain('V7 invalidation did not advance exactly once for profile $profile');
+    expect(migration).toContain('\\"invalidationGeneration\\" = 5');
+    expect(migration).toContain('updating profile $profile invalidated untouched profile $other_profile');
+    expect(migration).toContain('updated_profiles="$updated_profiles $profile"');
+    expect(migration).toContain('overwrote profile $other_profile invalidation state');
+    expect(migration.slice(migration.indexOf("assert_base_app_healthy() {"), migration.indexOf("docker compose -f docker-compose.prod.yml --profile tools run")))
+      .not.toContain('updated_profiles="$updated_profiles $profile"');
+    expect(migration).toContain("previous_app_after_migration");
+  });
+});

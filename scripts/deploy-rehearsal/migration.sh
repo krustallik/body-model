@@ -149,7 +149,8 @@ run_populated_migration_rehearsal() (
   printf 'failure_log_sha256\t%s\n' "$(sha256sum "$failure_log" | awk '{print $1}')" >> "$evidence"
   db_migrate prisma migrate resolve --rolled-back "$FAILURE_MIGRATION"
   db_migrate prisma migrate deploy
-  docker compose -f docker-compose.prod.yml --profile tools run --rm --no-deps --entrypoint node migrate \
+  docker compose -f docker-compose.prod.yml --profile tools run --rm --no-deps \
+    --env "BODYCAST_RELEASE_SHA=$release_sha" --entrypoint node migrate \
     /app/scripts/production-empty-install-ledger.mjs --production-schema-postflight
 
   updated_profiles=""

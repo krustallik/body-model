@@ -71,6 +71,10 @@ describe("populated migration deployment rehearsal contract", () => {
     expect(migration.slice(migration.indexOf("assert_base_app_healthy() {"), migration.indexOf("docker compose -f docker-compose.prod.yml --profile tools run")))
       .not.toContain('updated_profiles="$updated_profiles $profile"');
     expect(migration).toContain("previous_app_after_migration");
+    expect(migration).toContain('--env "BODYCAST_RELEASE_SHA=$release_sha"');
+    const postflightCommand = migration.slice(migration.lastIndexOf("docker compose", migration.indexOf("--production-schema-postflight")));
+    expect(postflightCommand.indexOf('--env "BODYCAST_RELEASE_SHA=$release_sha"'))
+      .toBeLessThan(postflightCommand.indexOf("--entrypoint node migrate"));
     expect(migration.match(/docker rm --force --volumes "\$restore_container"/g)).toHaveLength(2);
     expect(cleanup).toContain("stale_anonymous_volumes");
     expect(cleanup).toContain('[[ "$name" =~ ^[a-f0-9]{64}$ ]]');

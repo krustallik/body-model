@@ -367,6 +367,13 @@ begins. Once it is demoted or stopped, there may be a short interval with no wor
 candidate sidecar starts and becomes healthy. Scheduled or queued jobs may therefore start later than
 usual; do not start another worker manually during this interval.
 
+The isolated rehearsal creates one synthetic HealthSync source through the normal profile API-key and
+sync endpoints, initializes the test profile from that synthetic observation, then creates and finishes
+one dynamic Training session through the normal Training APIs. It does this after the prior owner is
+demoted/stopped and before the exact candidate sidecar starts. The evidence records both requested
+generations, the candidate worker SHA/health, worker start/completion events, cleared leases, and the
+persisted Health and Training source rows. Retry attempts may exceed one.
+
 The fixed `bodycast-app-worker-prod` sidecar runs on the private `backend` network with no public
 route or published port. In steady state, both app slots have workers disabled and this sidecar is the
 sole owner. Reverse rotation uses the same sequence with the target slot's immutable image and SHA.

@@ -122,7 +122,9 @@ install -d -m 700 "$REHEARSAL_ROOT" "$REHEARSAL_ROOT/run" "$REHEARSAL_ROOT/state
   "$REHEARSAL_ROOT/routes/live" "$REHEARSAL_ROOT/caddy-admin" "$REHEARSAL_ROOT/caddy-data" "$REHEARSAL_ROOT/caddy-config"
 cleanup_preflight() {
   local status=$?
-  rm -f -- .env "${token_files[@]}" "${auth_cookie_jar:-}" "${auth_response:-}"
+  rm -f -- .env "${token_files[@]}" "${auth_cookie_jar:-}" "${auth_response:-}" \
+    "$REHEARSAL_ROOT/run/profile-api-key.txt" "$REHEARSAL_ROOT/run/profile-api-key-response.json" \
+    "$REHEARSAL_ROOT/run/profile-api-key-curl.conf"
   if [[ "$status" -ne 0 ]]; then
     echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
   else
@@ -199,13 +201,15 @@ cleanup_rehearsal() {
     docker network rm gymbeam-internal >/dev/null || cleanup_status=1
     docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1
   fi
-  rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}" || cleanup_status=1
+  rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}" \
+    "$REHEARSAL_ROOT/run/profile-api-key.txt" "$REHEARSAL_ROOT/run/profile-api-key-response.json" \
+    "$REHEARSAL_ROOT/run/profile-api-key-curl.conf" || cleanup_status=1
   if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
     if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
       -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
       continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
       healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv candidate-start-failure.tsv \
-      database-readiness-failure.tsv interrupted-cutover.tsv summary.json \
+      database-readiness-failure.tsv interrupted-cutover.tsv worker-handoff.tsv summary.json \
       && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
       rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
     else
@@ -299,6 +303,7 @@ rollback_write_log="$REHEARSAL_ROOT/rollback-write-results.tsv"
 candidate_start_failure_log="$REHEARSAL_ROOT/candidate-start-failure.tsv"
 database_readiness_failure_log="$REHEARSAL_ROOT/database-readiness-failure.tsv"
 interrupted_cutover_log="$REHEARSAL_ROOT/interrupted-cutover.tsv"
+worker_handoff_log="$REHEARSAL_ROOT/worker-handoff.tsv"
 auth_user_id="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 auth_email="phase1-rehearsal-${RUN_ID}-${RUN_ATTEMPT}@example.invalid"
 auth_otp="$(python3 -c 'import secrets; print(f"{secrets.randbelow(1_000_000):06d}")')"
@@ -523,6 +528,153 @@ assert_serving_slot() {
   [[ "$observed_sha" == "$DEPLOY_SHA" ]] || fail "$2 does not run the exact candidate SHA"
   curl --fail --silent --show-error --max-time 15 "https://localhost:$https_port/login" >/dev/null \
     || fail "$2 failed the loaded-route HTTP probe"
+}
+
+prepare_worker_handoff_work() {
+  local profile_body key_status sync_status init_status catalog_status session_status exercise_status set_status finish_status profile_status
+  local api_key catalog_id session_id session_exercise_id set_id completed_at profile_id queue_state
+  local health_date="$(date -u -d 'yesterday' +%F)"
+  local profile_body_file="$REHEARSAL_ROOT/run/profile.json"
+  local key_body_file="$REHEARSAL_ROOT/run/profile-api-key.json"
+  local key_response_file="$REHEARSAL_ROOT/run/profile-api-key-response.json"
+  local key_curl_config="$REHEARSAL_ROOT/run/profile-api-key-curl.conf"
+  local sync_body_file="$REHEARSAL_ROOT/run/health-sync.json"
+  local init_body_file="$REHEARSAL_ROOT/run/model-init.json"
+  local catalog_body_file="$REHEARSAL_ROOT/run/catalog.json"
+  local session_body_file="$REHEARSAL_ROOT/run/training-session.json"
+  local exercise_body_file="$REHEARSAL_ROOT/run/session-exercise.json"
+  local set_body_file="$REHEARSAL_ROOT/run/training-set.json"
+  local key_file="$REHEARSAL_ROOT/run/profile-api-key.txt"
+
+  # The old owner is already stopped or demoted to web-only at this point.
+  # Create real synthetic queue work through the existing APIs before the
+  # candidate sidecar starts, so only the new owner can claim it.
+  printf '{"locale":"en","sex":"male","dateOfBirth":"1990-05-10","heightCm":180}' > "$profile_body_file"
+  local profile_status
+  profile_status="$(curl --silent --show-error --max-time 30 --output "$auth_response" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+    --request PUT --data-binary "@$profile_body_file" "https://localhost:$https_port/api/v1/profile")"
+  [[ "$profile_status" == 200 ]] || fail "synthetic profile setup failed with HTTP $profile_status during worker handoff"
+
+  printf '{"name":"Phase 1 worker handoff"}' > "$key_body_file"
+  key_status="$(curl --silent --show-error --max-time 30 --output "$key_response_file" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+    --data-binary "@$key_body_file" "https://localhost:$https_port/api/v1/profile/api-keys")"
+  [[ "$key_status" == 201 ]] || fail "synthetic Profile API key creation failed with HTTP $key_status"
+  chmod 600 "$key_response_file"
+  node --input-type=module - "$key_response_file" "$key_file" <<'NODE'
+import { readFileSync, writeFileSync, chmodSync } from "node:fs";
+const response = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const token = response?.key?.token;
+if (typeof token !== "string" || !token.startsWith("bc_live_")) throw new Error("Synthetic Profile API key is missing.");
+writeFileSync(process.argv[3], token, { mode: 0o600 });
+chmodSync(process.argv[3], 0o600);
+NODE
+  api_key="$(<"$key_file")"
+  printf 'header = "x-api-key: %s"\n' "$api_key" > "$key_curl_config"
+  chmod 600 "$key_curl_config"
+  printf '{"days":[{"date":"%s","weightKg":80,"bodyFatPercent":20,"caloriesKcal":2450,"proteinG":150,"fatG":75,"carbsG":240,"steps":8000}],"timezone":"UTC"}' \
+    "$health_date" > "$sync_body_file"
+  sync_status="$(curl --silent --show-error --max-time 30 --output "$auth_response" \
+    --config "$key_curl_config" --write-out '%{http_code}' \
+    --header 'content-type: application/json' --data-binary "@$sync_body_file" \
+    "https://localhost:$https_port/api/v1/health/sync")"
+  unset api_key
+  [[ "$sync_status" == 200 ]] || fail "synthetic HealthSync write failed with HTTP $sync_status during worker handoff"
+
+  printf '{"action":"initialize"}' > "$init_body_file"
+  init_status="$(curl --silent --show-error --max-time 120 --output "$auth_response" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+    --data-binary "@$init_body_file" "https://localhost:$https_port/api/forecast/action")"
+  [[ "$init_status" == 200 ]] || fail "synthetic model bootstrap failed with HTTP $init_status before worker handoff"
+
+  catalog_status="$(curl --silent --show-error --max-time 30 --output "$catalog_body_file" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    "https://localhost:$https_port/api/v1/training/exercises")"
+  [[ "$catalog_status" == 200 ]] || fail "synthetic Training catalog request failed with HTTP $catalog_status"
+  catalog_id="$(node --input-type=module - "$catalog_body_file" <<'NODE'
+import { readFileSync } from "node:fs";
+const body = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const exercise = body?.exercises?.find((row) => Number.isSafeInteger(row?.id));
+if (!exercise) throw new Error("The fresh-install exercise catalog has no usable synthetic exercise.");
+process.stdout.write(String(exercise.id));
+NODE
+)"
+  session_status="$(curl --silent --show-error --max-time 30 --output "$session_body_file" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+    --data '{"timeZone":"UTC"}' "https://localhost:$https_port/api/v1/training/sessions/start-dynamic")"
+  [[ "$session_status" == 201 ]] || fail "synthetic Training session start failed with HTTP $session_status"
+  session_id="$(node --input-type=module - "$session_body_file" <<'NODE'
+import { readFileSync } from "node:fs";
+const body = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const id = body?.session?.id;
+if (!Number.isSafeInteger(id) || id < 1) throw new Error("Synthetic Training session ID is missing.");
+process.stdout.write(String(id));
+NODE
+)"
+  printf '{"catalogId":%s,"plannedSets":1,"resistanceType":"EXTERNAL_WEIGHT"}' "$catalog_id" > "$exercise_body_file"
+  exercise_status="$(curl --silent --show-error --max-time 30 --output "$session_body_file" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+    --data-binary "@$exercise_body_file" \
+    "https://localhost:$https_port/api/v1/training/sessions/$session_id/exercises")"
+  [[ "$exercise_status" == 201 ]] || fail "synthetic Training exercise creation failed with HTTP $exercise_status"
+  session_exercise_id="$(node --input-type=module - "$session_body_file" <<'NODE'
+import { readFileSync } from "node:fs";
+const body = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const id = body?.session?.exercises?.[0]?.id;
+if (!Number.isSafeInteger(id) || id < 1) throw new Error("Synthetic Training session exercise ID is missing.");
+process.stdout.write(String(id));
+NODE
+)"
+  completed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  printf '{"reps":5,"weightKg":10,"setNumber":1,"completedAt":"%s"}' "$completed_at" > "$set_body_file"
+  set_status="$(curl --silent --show-error --max-time 30 --output "$session_body_file" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    --header 'content-type: application/json' --header "Origin: https://localhost:$https_port" \
+    --header "Idempotency-Key: $(node -e 'process.stdout.write(require("node:crypto").randomUUID())')" \
+    --data-binary "@$set_body_file" \
+    "https://localhost:$https_port/api/v1/training/sessions/$session_id/exercises/$session_exercise_id/sets")"
+  [[ "$set_status" == 201 ]] || fail "synthetic Training set creation failed with HTTP $set_status"
+  set_id="$(node --input-type=module - "$session_body_file" <<'NODE'
+import { readFileSync } from "node:fs";
+const body = JSON.parse(readFileSync(process.argv[2], "utf8"));
+const id = body?.set?.id;
+if (!Number.isSafeInteger(id) || id < 1) throw new Error("Synthetic Training set ID is missing.");
+process.stdout.write(String(id));
+NODE
+)"
+  finish_status="$(curl --silent --show-error --max-time 60 --output "$session_body_file" \
+    --write-out '%{http_code}' --cookie "$auth_cookie_jar" \
+    --header "Origin: https://localhost:$https_port" --data '{}' \
+    "https://localhost:$https_port/api/v1/training/sessions/$session_id/finish")"
+  [[ "$finish_status" == 200 ]] || fail "synthetic Training session finish failed with HTTP $finish_status"
+
+  profile_id="$(docker exec -i bodycast-db-prod sh -lc \
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1"' \
+    sh "SELECT id FROM \"Profile\" WHERE \"userId\" = '$auth_user_id'")"
+  [[ "$profile_id" =~ ^[1-9][0-9]*$ ]] || fail "synthetic profile ID could not be resolved before worker handoff"
+  docker exec -i bodycast-db-prod sh -lc \
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<SQL
+UPDATE "HealthSyncRefreshJob"
+SET "nextAttemptAt" = clock_timestamp()
+WHERE "profileId" = $profile_id AND "requestedGeneration" > "completedGeneration";
+UPDATE "TrainingRefreshJob"
+SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp()
+WHERE "profileId" = $profile_id AND "requestedGeneration" > "completedGeneration";
+SQL
+  queue_state="$(docker exec -i bodycast-db-prod sh -lc \
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtF "|" -c "$1"' \
+    sh "SELECT h.\"requestedGeneration\", h.\"completedGeneration\", h.\"leaseToken\" IS NULL, h.\"leaseUntil\" IS NULL, t.\"requestedGeneration\", t.\"completedGeneration\", t.\"leaseToken\" IS NULL, t.\"leaseUntil\" IS NULL FROM \"HealthSyncRefreshJob\" h JOIN \"TrainingRefreshJob\" t USING (\"profileId\") WHERE h.\"profileId\" = $profile_id")"
+  [[ "$queue_state" =~ ^[1-9][0-9]*\|0\|t\|t\|[1-9][0-9]*\|0\|t\|t$ ]] \
+    || fail "synthetic HealthSync and Training jobs were not both pending before candidate worker start"
+  printf 'prepared\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$profile_id" "$health_date" "$session_id" "$set_id" "$queue_state" "$DEPLOY_SHA" > "$worker_handoff_log"
+  echo "Prepared isolated HealthSync and Training queue work while the previous worker was stopped."
 }
 
 # Fault-inject only the disposable candidate container. The old app and route
@@ -862,12 +1014,154 @@ echo "REHEARSAL_PHASE=cutover-rollback injected_caddy_reload_failure=true app_wr
 
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
-run_attempt forward 5 || fail "forward blue-to-green deployment failed; see forward.log"
+worker_handoff_shim_dir="$REHEARSAL_ROOT/run/worker-handoff-docker-shim"
+worker_handoff_waiting="$REHEARSAL_ROOT/run/worker-handoff-waiting"
+worker_handoff_ready="$REHEARSAL_ROOT/run/worker-handoff-ready"
+worker_handoff_injected="$REHEARSAL_ROOT/run/worker-handoff-injected"
+mkdir -m 700 "$worker_handoff_shim_dir"
+cat > "$worker_handoff_shim_dir/docker" <<'SH'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+if [[ "$BODYCAST_REHEARSAL_INJECT_WORKER_HANDOFF" == 1 \
+  && "$1" == compose \
+  && "$*" == *"--profile worker up -d --no-deps --no-build --force-recreate app-worker"* \
+  && ! -e "$BODYCAST_REHEARSAL_WORKER_HANDOFF_INJECTED" ]]; then
+  touch "$BODYCAST_REHEARSAL_WORKER_HANDOFF_INJECTED"
+  touch "$BODYCAST_REHEARSAL_WORKER_HANDOFF_WAITING"
+  for attempt in $(seq 1 300); do
+    [[ ! -e "$BODYCAST_REHEARSAL_WORKER_HANDOFF_READY" ]] || exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"
+    sleep 1
+  done
+  echo "Timed out waiting for isolated worker-handoff queue fixtures." >&2
+  exit 1
+fi
+exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"
+SH
+chmod 700 "$worker_handoff_shim_dir/docker"
+BODYCAST_REHEARSAL_REAL_DOCKER="$(command -v docker)" \
+BODYCAST_REHEARSAL_INJECT_WORKER_HANDOFF=1 \
+BODYCAST_REHEARSAL_WORKER_HANDOFF_INJECTED="$worker_handoff_injected" \
+BODYCAST_REHEARSAL_WORKER_HANDOFF_WAITING="$worker_handoff_waiting" \
+BODYCAST_REHEARSAL_WORKER_HANDOFF_READY="$worker_handoff_ready" \
+PATH="$worker_handoff_shim_dir:$PATH" run_attempt forward 5 & worker_handoff_pid=$!
+stopper_pid="$worker_handoff_pid"
+worker_handoff_injection_seen=false
+for attempt in $(seq 1 300); do
+  if [[ -f "$worker_handoff_waiting" ]]; then
+    worker_handoff_injection_seen=true
+    break
+  fi
+  if ! kill -0 "$worker_handoff_pid" 2>/dev/null; then break; fi
+  sleep 1
+done
+[[ "$worker_handoff_injection_seen" == true ]] || {
+  echo "Forward deployment output before worker handoff:" >&2
+  tail -n 60 "$REHEARSAL_ROOT/forward.log" >&2 || true
+  fail "the exact candidate worker-start boundary was not reached"
+}
+source scripts/production-route-primitives.sh
+[[ "$(bodycast_current_serving_upstream)" == bodycast-app-candidate ]] \
+  || fail "worker queue fixtures were requested before candidate route publication"
+[[ "$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}')" == "" ]] \
+  || fail "an unexpected worker sidecar exists before candidate ownership transfer"
+for app_container in bodycast-app-prod bodycast-app-candidate; do
+  app_worker_flag="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$app_container" \
+    | sed -n 's/^BODYCAST_DISABLE_BACKGROUND_WORKERS=//p')"
+  [[ "$app_worker_flag" == 1 ]] || fail "both web apps were not worker-disabled during handoff fixture setup"
+done
+prepare_worker_handoff_work
+touch "$worker_handoff_ready"
+if wait "$worker_handoff_pid"; then
+  forward_status=0
+else
+  forward_status=$?
+fi
+stopper_pid=""
+[[ "$forward_status" -eq 0 ]] || fail "forward blue-to-green deployment failed; see forward.log"
 end_ms="$(date +%s%3N)"
 assert_serving_slot bodycast-app-candidate bodycast-app-candidate
 assert_auth_session blue-to-green present
 echo "REHEARSAL_PHASE=blue-to-green slot=bodycast-app-candidate sha=$DEPLOY_SHA start_ms=$start_ms end_ms=$end_ms"
 printf 'blue-to-green\t%s\t%s\n' "$start_ms" "$end_ms" >> "$phase_log"
+
+IFS=$'\t' read -r _ worker_profile_id worker_health_date worker_session_id worker_set_id \
+  worker_queue_state worker_candidate_sha < "$worker_handoff_log"
+IFS='|' read -r health_requested health_completed health_token_null health_until_null \
+  training_requested training_completed training_token_null training_until_null \
+  <<< "$worker_queue_state"
+[[ "$worker_profile_id" =~ ^[1-9][0-9]*$ && "$worker_session_id" =~ ^[1-9][0-9]*$ \
+  && "$worker_set_id" =~ ^[1-9][0-9]*$ && "$worker_candidate_sha" == "$DEPLOY_SHA" ]] \
+  || fail "worker-handoff fixture identifiers are incomplete"
+worker_container_fields="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}|{{.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}|{{range .Config.Env}}{{println .}}{{end}}' bodycast-app-worker-prod)"
+IFS='|' read -r worker_sha worker_image worker_health <<< "${worker_container_fields%%$'\n'*}"
+worker_app_image="$(docker inspect --format '{{.Image}}' bodycast-app-candidate)"
+[[ "$worker_sha" == "$DEPLOY_SHA" && "$worker_image" == "$worker_app_image" && "$worker_health" == healthy \
+  && "$worker_container_fields" == *$'BODYCAST_DISABLE_BACKGROUND_WORKERS=0'* ]] \
+  || fail "candidate worker sidecar identity, readiness, or active role is incorrect"
+worker_queue_complete=false
+for attempt in $(seq 1 300); do
+  worker_queue_state="$(docker exec -i bodycast-db-prod sh -lc \
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtF "|" -c "$1"' \
+    sh "SELECT h.\"requestedGeneration\", h.\"completedGeneration\", h.\"leaseToken\" IS NULL, h.\"leaseUntil\" IS NULL, t.\"requestedGeneration\", t.\"completedGeneration\", t.\"leaseToken\" IS NULL, t.\"leaseUntil\" IS NULL FROM \"HealthSyncRefreshJob\" h JOIN \"TrainingRefreshJob\" t USING (\"profileId\") WHERE h.\"profileId\" = $worker_profile_id")"
+  IFS='|' read -r health_requested health_completed health_token_null health_until_null \
+    training_requested training_completed training_token_null training_until_null \
+    <<< "$worker_queue_state"
+  if [[ "$health_requested" =~ ^[1-9][0-9]*$ && "$health_completed" == "$health_requested" \
+    && "$health_token_null" == t && "$health_until_null" == t \
+    && "$training_requested" =~ ^[1-9][0-9]*$ && "$training_completed" == "$training_requested" \
+    && "$training_token_null" == t && "$training_until_null" == t ]]; then
+    worker_queue_complete=true
+    break
+  fi
+  sleep 2
+done
+[[ "$worker_queue_complete" == true ]] || fail "candidate sidecar did not complete both durable refresh generations within 10 minutes"
+worker_log="$REHEARSAL_ROOT/run/candidate-worker.log"
+worker_events_log="$REHEARSAL_ROOT/run/candidate-worker-events.tsv"
+docker logs bodycast-app-worker-prod > "$worker_log" 2>&1 || fail "candidate worker logs could not be read"
+node --input-type=module - "$worker_log" "$health_requested" "$training_requested" "$worker_events_log" <<'NODE'
+import { readFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
+const lines = readFileSync(process.argv[2], "utf8").split(/\r?\n/);
+const events = lines.flatMap((line) => {
+  try { const row = JSON.parse(line); return typeof row?.event === "string" ? [row] : []; }
+  catch { return []; }
+});
+const healthGeneration = Number(process.argv[3]);
+const trainingGeneration = Number(process.argv[4]);
+const healthStarts = events.filter((row) => row.event === "health_sync_refresh_worker_started"
+  && row.queuedGeneration === healthGeneration);
+const healthStartAttempts = new Set(healthStarts.map((row) => row.attempt));
+const healthDone = events.find((row) => row.event === "health_sync_refresh_worker_completed"
+  && healthStartAttempts.has(row.attempt));
+const trainingStarts = events.filter((row) => row.event === "training_refresh_worker_started"
+  && row.generation === trainingGeneration);
+const trainingStartAttempts = new Set(trainingStarts.map((row) => row.attempt));
+const trainingDone = events.find((row) => row.event === "training_refresh_worker_completed"
+  && row.generation === trainingGeneration && trainingStartAttempts.has(row.attempt));
+if (healthStarts.length === 0 || !healthDone || trainingStarts.length === 0 || !trainingDone) {
+  throw new Error("Exact candidate sidecar logs do not prove both expected queue generations started and completed.");
+}
+const healthStart = healthStarts.find((row) => row.attempt === healthDone.attempt);
+const trainingStart = trainingStarts.find((row) => row.attempt === trainingDone.attempt);
+const records = [
+  ["event", "health-started", healthGeneration, healthStart.attempt],
+  ["event", "health-completed", healthGeneration, healthDone.attempt],
+  ["event", "training-started", trainingGeneration, trainingStart.attempt],
+  ["event", "training-completed", trainingGeneration, trainingDone.attempt],
+];
+writeFileSync(process.argv[5], `${records.map((record) => record.join("\t")).join("\n")}\n`, { mode: 0o600 });
+NODE
+cat "$worker_events_log" >> "$worker_handoff_log"
+persisted_sources="$(docker exec -i bodycast-db-prod sh -lc \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtF "|" -c "$1"' \
+  sh "SELECT (SELECT count(*) FROM \"DailyHealthData\" WHERE \"profileId\" = $worker_profile_id AND \"date\" = '$worker_health_date'), (SELECT count(*) FROM \"StrengthDiarySession\" WHERE \"profileId\" = $worker_profile_id AND id = $worker_session_id AND status = 'COMPLETED'), (SELECT count(*) FROM \"StrengthSet\" s JOIN \"StrengthSessionExercise\" e ON e.id = s.\"sessionExerciseId\" WHERE e.\"profileId\" = $worker_profile_id AND s.id = $worker_set_id)")"
+[[ "$persisted_sources" == "1|1|1" ]] || fail "the synthetic HealthSync or Training source write was not durably preserved"
+printf 'completed\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  "$worker_profile_id" "$health_requested" "$training_requested" "$worker_sha" "$worker_health" \
+  "$health_completed" "$health_token_null" "$health_until_null" \
+  "$training_completed" "$training_token_null" "$training_until_null" "$persisted_sources" >> "$worker_handoff_log"
+echo "REHEARSAL_PHASE=worker-handoff candidate_sha=$worker_sha health_generation=$health_requested training_generation=$training_requested completed=true"
 
 docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"
 start_ms="$(date +%s%3N)"
@@ -907,13 +1201,13 @@ write_digest="$(sha256sum "$REHEARSAL_ROOT/healthcheck-ledger.tsv" | awk '{print
 
 probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
 write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
-python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$interrupted_cutover_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$interrupted_cutover_log" "$worker_handoff_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
 import hashlib
 import os
 import sys
 
-probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, interrupted_cutover_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
+probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, interrupted_cutover_path, worker_handoff_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
 rows = []
 with open(probe_path, encoding="utf-8") as evidence:
     rows = [json.loads(line) for line in evidence if line.strip()]
@@ -1003,11 +1297,35 @@ expected_interrupted = ["interrupted-cutover", "TERM", "143", "prior-route", "bo
                         "true", "recovery-evidence-cleared", "true"]
 if interrupted_rows != [expected_interrupted]:
     raise SystemExit("Interrupted cutover did not restore the healthy parent route and worker owner.")
+with open(worker_handoff_path, encoding="utf-8") as evidence:
+    worker_rows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
+if (len(worker_rows) != 6 or len(worker_rows[0]) != 7 or len(worker_rows[-1]) != 13
+        or worker_rows[0][0] != "prepared" or worker_rows[-1][0] != "completed"
+        or worker_rows[0][1] != worker_rows[-1][1]
+        or worker_rows[0][5] != f"{worker_rows[-1][2]}|0|t|t|{worker_rows[-1][3]}|0|t|t"
+        or worker_rows[0][6] != deploy_sha or worker_rows[-1][4] != deploy_sha
+        or worker_rows[-1][5] != "healthy" or worker_rows[-1][6] != worker_rows[-1][2]
+        or worker_rows[-1][9] != worker_rows[-1][3]
+        or worker_rows[-1][7:9] != ["t", "t"] or worker_rows[-1][10:12] != ["t", "t"]
+        or worker_rows[-1][12] != "1|1|1"):
+    raise SystemExit("Candidate worker sidecar did not complete both expected refresh generations with durable source writes.")
+expected_worker_events = [
+    ["event", "health-started", worker_rows[0][5].split("|")[0]],
+    ["event", "health-completed", worker_rows[0][5].split("|")[0]],
+    ["event", "training-started", worker_rows[0][5].split("|")[3]],
+    ["event", "training-completed", worker_rows[0][5].split("|")[3]],
+]
+if any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
+       for row, expected in zip(worker_rows[1:-1], expected_worker_events)):
+    raise SystemExit("Candidate worker handoff event evidence is missing an expected queue generation/attempt.")
+if worker_rows[1][3] != worker_rows[2][3] or worker_rows[3][3] != worker_rows[4][3]:
+    raise SystemExit("Candidate worker start and completion events do not match the same queue attempts.")
 print(f"REHEARSAL_COMPATIBLE_ROLLBACK=app_write_survived:true elapsed_ms:{rollback_rows[0][7]}")
 print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
 print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
 print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
 files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, interrupted_cutover_path]
+files.append(worker_handoff_path)
 summary = {
     "candidateSha": deploy_sha,
     "baseSha": base_sha,
@@ -1021,6 +1339,9 @@ summary = {
     "candidateStartFailure": start_failure_rows[0][0],
     "databaseReadinessFailure": database_readiness_rows[0][0],
     "interruptedCutover": interrupted_rows[0][0],
+    "workerHandoff": {"profileId": int(worker_rows[-1][1]), "healthGeneration": int(worker_rows[-1][2]),
+                       "trainingGeneration": int(worker_rows[-1][3]), "workerSha": worker_rows[-1][4],
+                       "persistedSources": worker_rows[-1][12]},
     "telemetrySamples": len(telemetry),
     "evidenceSha256": {os.path.basename(path): hashlib.sha256(open(path, "rb").read()).hexdigest() for path in files},
 }
@@ -1028,4 +1349,4 @@ with open(summary_path, "w", encoding="utf-8") as output:
     json.dump(summary, output, sort_keys=True, indent=2)
     output.write("\n")
 PY
-echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue candidate_start_rollback=passed readiness_rollback=passed write_compatible_rollback=passed concurrent_write_preservation=passed auth_session_continuity=passed"
+echo "REHEARSAL_RESULT=PASS sha=$DEPLOY_SHA base=$BASE_SHA https_port=$https_port rotations=blue-to-green,green-to-blue candidate_start_rollback=passed readiness_rollback=passed write_compatible_rollback=passed worker_handoff=passed concurrent_write_preservation=passed auth_session_continuity=passed"

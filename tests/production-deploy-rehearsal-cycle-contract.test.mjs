@@ -213,13 +213,15 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(networkCleanup).toBeGreaterThan(containerCleanup);
     expect(publishNetworkCleanup).toBeGreaterThan(networkCleanup);
     expect(successCleanupEnd).toBeGreaterThan(publishNetworkCleanup);
-    const fileCleanup = indexOf(cleanup, 'rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}" || cleanup_status=1');
+    const fileCleanup = indexOf(cleanup, 'rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}"');
     const evidenceArchive = cleanup.indexOf('tar --sort=name --mtime=\'UTC 1970-01-01\'');
     const evidenceRemovalGuard = cleanup.indexOf('rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1');
     expect(evidenceRemovalGuard).toBeGreaterThan(fileCleanup);
     expect(evidenceArchive).toBeGreaterThan(fileCleanup);
     expect(evidenceRemovalGuard).toBeGreaterThan(evidenceArchive);
     expect(cleanup).toContain('echo "REHEARSAL_CLEANUP=complete"');
+    expect(cleanup).toContain('"$REHEARSAL_ROOT/run/profile-api-key.txt"');
+    expect(cleanup).toContain('"$REHEARSAL_ROOT/run/profile-api-key-curl.conf"');
     expect(cleanup).toContain('echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2');
     expect(cleanup).toContain('echo "REHEARSAL_CLEANUP=INCOMPLETE" >&2');
     expect(cleanup).toContain('[[ "$status" -ne 0 ]] && exit "$status"');
@@ -320,7 +322,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const inject = indexOf(wrapper, '"$BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE" == 1');
     const actualReload = indexOf(wrapper, '"$BODYCAST_REHEARSAL_REAL_DOCKER" "$@" >/dev/null');
     const candidateRouteVerify = indexOf(wrapper, 'bodycast_verify_exact_serving_route bodycast-app-candidate');
-    const candidateWrite = indexOf(wrapper, '/api/v1/training/sessions/start-dynamic');
+    const candidateWrite = wrapper.indexOf('/api/v1/training/sessions/start-dynamic', inject);
     const failureTimestamp = indexOf(wrapper, 'date +%s%3N > "$BODYCAST_REHEARSAL_CUTOVER_FAILURE_AT"');
     const rollbackAttempt = indexOf(wrapper, "run_attempt cutover-rollback 4");
     const priorRoute = wrapper.indexOf(
@@ -358,6 +360,67 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain('"database-readiness-failure.tsv"');
     expect(workflow).toContain('"interrupted-cutover.tsv"');
     expect(workflow).toContain('int(rollback_rows[0][7]) > 30000');
+  });
+
+  it("proves real HealthSync and Training queue work completes on the exact candidate worker sidecar", () => {
+    const prepareStart = indexOf(wrapper, "prepare_worker_handoff_work() {");
+    const prepareEnd = wrapper.indexOf("\n}", prepareStart);
+    const forwardStart = indexOf(wrapper, "worker_handoff_shim_dir=");
+    const workerWait = indexOf(wrapper, '[[ "$worker_handoff_injection_seen" == true ]]');
+    const queuePrepare = indexOf(wrapper, "prepare_worker_handoff_work\n", workerWait);
+    const sidecarRelease = indexOf(wrapper, 'touch "$worker_handoff_ready"', queuePrepare);
+    const queueComplete = indexOf(wrapper, 'worker_queue_complete=true', sidecarRelease);
+    const reverse = indexOf(wrapper, "run_attempt reverse 6");
+    const archive = indexOf(wrapper, "worker-handoff.tsv summary.json");
+    const validatorStart = indexOf(wrapper, 'with open(worker_handoff_path, encoding="utf-8")');
+    const validatorEnd = indexOf(wrapper, 'print(f"REHEARSAL_COMPATIBLE_ROLLBACK=');
+    const validator = wrapper.slice(validatorStart, validatorEnd);
+    const workflowExpected = indexOf(workflow, '"interrupted-cutover.tsv", "worker-handoff.tsv", "summary.json"');
+
+    expect(prepareEnd).toBeGreaterThan(prepareStart);
+    const prepare = wrapper.slice(prepareStart, prepareEnd);
+    expect(prepare).toContain('/api/v1/health/sync');
+    expect(prepare).toContain('/api/v1/training/sessions/$session_id/finish');
+    expect(prepare).toContain('SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp()');
+    expect(prepare).toContain('requestedGeneration" > "completedGeneration"');
+    expect(prepare).not.toContain('--header "x-api-key: $api_key"');
+    expect(prepare).toContain('--config "$key_curl_config"');
+    expect(prepare).toContain('chmod 600 "$key_response_file"');
+    expect(prepare).toContain('[[ "$queue_state" =~ ^[1-9][0-9]*\\|0\\|t\\|t\\|[1-9][0-9]*\\|0\\|t\\|t$ ]]');
+
+    expect(forwardStart).toBeGreaterThan(prepareEnd);
+    expect(wrapper).toContain('"--profile worker up -d --no-deps --no-build --force-recreate app-worker"*');
+    expect(wrapper).toContain('[[ "$(bodycast_current_serving_upstream)" == bodycast-app-candidate ]]');
+    expect(wrapper).toContain('[[ "$app_worker_flag" == 1 ]] || fail');
+    expect(queuePrepare).toBeGreaterThan(workerWait);
+    expect(sidecarRelease).toBeGreaterThan(queuePrepare);
+    expect(queueComplete).toBeGreaterThan(sidecarRelease);
+    for (const event of [
+      '"health_sync_refresh_worker_started"',
+      '"health_sync_refresh_worker_completed"',
+      '"training_refresh_worker_started"',
+      '"training_refresh_worker_completed"',
+    ]) expect(wrapper).toContain(event);
+    expect(wrapper).toContain('[[ "$persisted_sources" == "1|1|1" ]]');
+    expect(reverse).toBeGreaterThan(queueComplete);
+    expect(archive).toBeGreaterThanOrEqual(0);
+    expect(validator).toContain('len(worker_rows) != 6');
+    expect(validator).toContain('len(worker_rows[-1]) != 13');
+    expect(validator).toContain('worker_rows[0][5] != f"{worker_rows[-1][2]}|0|t|t|{worker_rows[-1][3]}|0|t|t"');
+    expect(validator).toContain('worker_rows[-1][7:9] != ["t", "t"]');
+    expect(validator).toContain('worker_rows[-1][10:12] != ["t", "t"]');
+    expect(validator).toContain('expected_worker_events');
+    expect(validator).toContain('worker_rows[1][3] != worker_rows[2][3]');
+    expect(wrapper).toContain('healthStartAttempts.has(row.attempt)');
+    expect(wrapper).toContain('trainingStartAttempts.has(row.attempt)');
+    expect(wrapper).toContain('writeFileSync(process.argv[5]');
+    expect(wrapper).toContain('h.\\"leaseToken\\" IS NULL, h.\\"leaseUntil\\" IS NULL');
+    expect(wrapper).toContain('t.\\"leaseToken\\" IS NULL, t.\\"leaseUntil\\" IS NULL');
+    expect(workflowExpected).toBeGreaterThan(0);
+    expect(workflow).toContain('worker_handoff[1][3] != worker_handoff[2][3]');
+    expect(workflow).toContain('len(worker_handoff[-1]) != 13');
+    expect(workflow).toContain('worker_handoff[-1][9] != worker_handoff[-1][3]');
+    expect(workflow).toContain('worker_handoff[-1][12] != "1|1|1"');
   });
 
   it("proves one authenticated session survives both slot rotations and sign-out", () => {
@@ -469,6 +532,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
       "healthcheck-ledger.tsv",
       "runtime-telemetry.jsonl",
       "auth-session-results.tsv",
+      "worker-handoff.tsv",
       "summary.json",
     ]) {
       expect(wrapper).toContain(name);

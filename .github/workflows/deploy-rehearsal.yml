@@ -519,7 +519,7 @@ jobs:
           expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
                       "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv",
                       "rollback-write-results.tsv", "candidate-start-failure.tsv", "database-readiness-failure.tsv",
-                      "interrupted-cutover.tsv", "summary.json"}
+                      "interrupted-cutover.tsv", "worker-handoff.tsv", "summary.json"}
           root = Path(destination)
           with tarfile.open(archive, "r:gz") as bundle:
               members = bundle.getmembers()
@@ -594,6 +594,28 @@ jobs:
           if (interrupted_rows != [expected_interrupted]
                   or summary.get("interruptedCutover") != expected_interrupted[0]):
               raise SystemExit("Interrupted cutover did not restore the healthy parent route and worker owner.")
+          worker_handoff = [line.split("\t") for line in (root / "worker-handoff.tsv").read_text().splitlines() if line]
+          if (len(worker_handoff) != 6 or len(worker_handoff[0]) != 7 or len(worker_handoff[-1]) != 13
+                  or worker_handoff[0][0] != "prepared" or worker_handoff[-1][0] != "completed"
+                  or worker_handoff[0][1] != worker_handoff[-1][1]
+                  or worker_handoff[0][5] != f"{worker_handoff[-1][2]}|0|t|t|{worker_handoff[-1][3]}|0|t|t"
+                  or worker_handoff[0][6] != candidate_sha or worker_handoff[-1][4] != candidate_sha
+                  or worker_handoff[-1][5] != "healthy"
+                  or worker_handoff[-1][6] != worker_handoff[-1][2]
+                  or worker_handoff[-1][9] != worker_handoff[-1][3]
+                  or worker_handoff[-1][7:9] != ["t", "t"]
+                  or worker_handoff[-1][10:12] != ["t", "t"]
+                  or worker_handoff[-1][12] != "1|1|1"):
+              raise SystemExit("Candidate worker handoff did not complete both expected queue generations with durable source writes.")
+          expected_worker_events = [["event", "health-started", worker_handoff[0][5].split("|")[0]],
+                                    ["event", "health-completed", worker_handoff[0][5].split("|")[0]],
+                                    ["event", "training-started", worker_handoff[0][5].split("|")[3]],
+                                    ["event", "training-completed", worker_handoff[0][5].split("|")[3]]]
+          if any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
+                 for row, expected in zip(worker_handoff[1:-1], expected_worker_events)):
+              raise SystemExit("Candidate worker handoff event evidence is missing an expected queue generation/attempt.")
+          if worker_handoff[1][3] != worker_handoff[2][3] or worker_handoff[3][3] != worker_handoff[4][3]:
+              raise SystemExit("Candidate worker start and completion events do not match the same queue attempts.")
           for row in telemetry:
               database_stats = [int(value) for value in row["database_stats"].split("|")]
               loadavg = [float(value) for value in row["host_loadavg"]]

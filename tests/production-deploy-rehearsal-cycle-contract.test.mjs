@@ -18,8 +18,8 @@ const moduleSource = /^([ \t]*)(?:source|\.)[ \t]+[^\r\n]*scripts\/deploy-rehear
 const sourcedModules = [];
 const wrapper = entrypoint.replace(moduleSource, (sourceLine, indent, moduleName) => {
   sourcedModules.push(`${moduleName}.sh`);
-  const module = readFileSync(resolve(`scripts/deploy-rehearsal/${moduleName}.sh`), "utf8").replace(/\r\n/g, "\n");
-  return `${sourceLine}\n${module.split("\n").map((line) => `${indent}${line}`).join("\n")}`;
+  const moduleText = readFileSync(resolve(`scripts/deploy-rehearsal/${moduleName}.sh`), "utf8").replace(/\r\n/g, "\n");
+  return `${sourceLine}\n${moduleText.split("\n").map((line) => `${indent}${line}`).join("\n")}`;
 });
 const workflow = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
 const compose = readFileSync(resolve("docker-compose.prod.yml"), "utf8").replace(/\r\n/g, "\n");

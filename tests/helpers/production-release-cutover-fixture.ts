@@ -1187,6 +1187,7 @@ export function createFixture(): Fixture {
     "production-migration-manifests.mjs",
     "production-migration-integrity.mjs",
     "production-migration-preflight.mjs",
+    "production-empty-install-ledger.mjs",
     "production-writer-drain.mjs",
     "postgres-client-versions.mjs",
     "postgres-database-identity.mjs",

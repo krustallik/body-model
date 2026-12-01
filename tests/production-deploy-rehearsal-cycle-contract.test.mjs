@@ -169,7 +169,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(readLoop).toBeLessThan(outputClose);
   });
 
-  it("uses Docker status and stats without an inspect race during telemetry sampling", () => {
+  it("rechecks service state when Docker stats races with a container transition", () => {
     const start = indexOf(wrapper, "telemetry_loop() {");
     const end = indexOf(wrapper, "probe_loop & probe_pid=$!");
     const telemetry = wrapper.slice(start, end);
@@ -179,10 +179,13 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(telemetry).toContain('if [[ "${oneoff,,}" == true ]]; then continue; fi');
     expect(telemetry).toContain('container_states+="$container_id|$container_name|$container_running|$container_status"');
     expect(telemetry).toContain('if [[ "$container_running" == running ]]; then');
-    expect(telemetry).not.toContain("docker inspect");
     expect(telemetry).toContain('if ! container_stat="$(docker stats');
     expect(telemetry.split(recheck)).toHaveLength(2);
-    expect(telemetry).toContain('Docker stats failed for service container %.12s (%s) that remains present');
+    expect(telemetry).toContain('current_running="$(docker inspect --format \'{{.State.Running}}\' "$container_id" 2>/dev/null)"');
+    expect(telemetry).toContain('false) continue ;;');
+    expect(telemetry).toContain('true)\n              printf \'Docker stats failed for service container %.12s (%s) that remains running\\n\'');
+    expect(telemetry).toContain('*)\n              printf \'Docker state recheck returned an unknown state for service container %.12s (%s)\\n\'');
+    expect(telemetry).toContain('Docker stats failed for service container %.12s (%s) that remains running');
     expect(telemetry).toContain('"database telemetry query failed" > "$telemetry_failed"');
     expect(telemetry).toContain("return 1");
   });

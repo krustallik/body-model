@@ -435,7 +435,7 @@ telemetry_log="$REHEARSAL_ROOT/runtime-telemetry.jsonl"
 telemetry_loop() {
   while [[ ! -e "$telemetry_stop" ]]; do
     local observed_at cpu_count memory_kib disk_kib loadavg disk_io host_oom_kills systemd_services
-    local database_stats container_stats container_states
+    local database_stats container_stats container_states current_running
     local all_container_rows remaining_ids container_id container_name oneoff container_running container_status container_state container_stat
     observed_at="$(date -u +%s%3N)"
     cpu_count="$(nproc)" || { printf '%s\n' "host CPU count unavailable" > "$telemetry_failed"; return 1; }
@@ -464,8 +464,19 @@ telemetry_loop() {
         if ! container_stat="$(docker stats --no-stream --format '{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}|{{.MemPerc}}|{{.NetIO}}|{{.BlockIO}}' "$container_id" 2>/dev/null)"; then
           remaining_ids="$(docker ps --all --quiet --no-trunc 2>/dev/null)" || { printf '%s\n' "Docker container recheck failed after stats" > "$telemetry_failed"; return 1; }
           if ! grep -Fxq -- "$container_id" <<< "$remaining_ids"; then continue; fi
-          printf 'Docker stats failed for service container %.12s (%s) that remains present\n' "$container_id" "$container_name" > "$telemetry_failed"
-          return 1
+          current_running="$(docker inspect --format '{{.State.Running}}' "$container_id" 2>/dev/null)" \
+            || { printf 'Docker state recheck failed for service container %.12s (%s)\n' "$container_id" "$container_name" > "$telemetry_failed"; return 1; }
+          case "$current_running" in
+            false) continue ;;
+            true)
+              printf 'Docker stats failed for service container %.12s (%s) that remains running\n' "$container_id" "$container_name" > "$telemetry_failed"
+              return 1
+              ;;
+            *)
+              printf 'Docker state recheck returned an unknown state for service container %.12s (%s)\n' "$container_id" "$container_name" > "$telemetry_failed"
+              return 1
+              ;;
+          esac
         fi
         container_stats+="$container_stat"$'\n'
       fi

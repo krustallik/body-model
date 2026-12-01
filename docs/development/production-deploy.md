@@ -137,9 +137,11 @@ app only. A missing or incompatible database blocks the app deployment.
 
 The ordinary deployment path never runs migrations. Read-only compatibility checks block it when
 the database is unavailable, the schema is incompatible, or migrations are pending. For an
-approved schema cutover, the separate migration flow runs first; its exact-SHA marker keeps the new
-app non-serving until V3/V4 readiness. Keep traffic on maintenance from before backup/preflight
-through V3 and V4 readiness.
+approved schema cutover, the separate migration flow runs first and marks the exact app SHA ready
+for an explicitly selected serving dispatch. `serve_schema_ready_release` serves after the
+app-ready schema and application checks; it does not wait for Profile 1 V3/V4 currentness. The
+separate `serve_recovered_v4` mode requires the V4 currentness fence. Keep traffic on maintenance
+from before backup/preflight through the selected serving gate and cutover.
 
 ## Fresh empty PostgreSQL installation
 
@@ -447,9 +449,18 @@ The `ddl-started` marker is the irreversible boundary. Before it exists, the mig
 has not begun and the database schema remains at the prior release. Once it exists, assume the
 schema may have changed even if Prisma did not visibly start. Keep maintenance active, do not
 restart the old app, do not clear the marker automatically, and do not retry migration in place.
-Preserve the failed database. Returning to the old app requires the separately reviewed restore
-procedure to restore and verify the exact pre-DDL backup into a clean database; app rollback does
-not roll back database changes. Without verified restore, leave maintenance active for operator
+Preserve the failed database and use the owner-dispatched
+`.github/workflows/production-database-cutback.yml` recovery path:
+
+- `source-app-only` serves the captured source app only after the workflow verifies the captured
+  database identity, migration history, schema inventory, and compatibility digests and passes its
+  writer-drain checks. It does not restore the database or perform DDL; after serving resumes, the
+  app can make normal application writes.
+- `database-and-app` restores and verifies the signed exact pre-DDL backup into a clean database,
+  then serves the verified source app.
+
+Neither mode is an automatic rollback or permission to restart the old app manually. Without the
+matching owner dispatch and verified recovery evidence, leave maintenance active for operator
 intervention.
 
 Any failed backup, unavailable key, failed isolated restore, unexpected migration history,

@@ -12,6 +12,14 @@ on:
         description: Full 40-character current main SHA
         required: true
         type: string
+      scenario:
+        description: Run the full rehearsal or only the candidate worker handoff with its fresh-install prerequisites
+        required: true
+        default: full
+        type: choice
+        options:
+          - full
+          - worker-handoff
 
 permissions:
   contents: read
@@ -33,6 +41,7 @@ jobs:
       ci_run_attempt: ${{ steps.gate.outputs.ci_run_attempt }}
       ci_run_url: ${{ steps.gate.outputs.ci_run_url }}
       migration_ci_run_url: ${{ steps.gate.outputs.migration_ci_run_url }}
+      scenario: ${{ steps.gate.outputs.scenario }}
     steps:
       - name: Checkout main authorization helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -52,6 +61,7 @@ jobs:
           DISPATCH_SHA: ${{ inputs.commit_sha }}
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
           CONFIRMATION: ${{ inputs.confirm_rehearsal }}
+          SCENARIO: ${{ inputs.scenario }}
         run: |
           set -Eeuo pipefail
           [[ "$REPOSITORY" == "krustallik/body-model" && "$REF" == "refs/heads/main" \
@@ -66,6 +76,9 @@ jobs:
           }
           [[ "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::A full 40-character candidate SHA is required."; exit 1;
+          }
+          [[ "$SCENARIO" == full || "$SCENARIO" == worker-handoff ]] || {
+            echo "::error::The isolated rehearsal scenario is invalid."; exit 1;
           }
 
           gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-rehearsal-run.json"
@@ -130,6 +143,7 @@ jobs:
             echo "ci_run_attempt=$CI_RUN_ATTEMPT"
             echo "ci_run_url=$CI_RUN_URL"
             echo "migration_ci_run_url=$MIGRATION_CI_RUN_URL"
+            echo "scenario=$SCENARIO"
           } >> "$GITHUB_OUTPUT"
           {
             echo "## Isolated deployment rehearsal authorization"
@@ -360,8 +374,10 @@ jobs:
           DEPLOY_PATH="$(printf '%s' "$5" | base64 --decode)"
           CANDIDATE_IMAGE_TAR="$(printf '%s' "$6" | base64 --decode)"
           BASE_IMAGE_TAR="$(printf '%s' "$7" | base64 --decode)"
+          SCENARIO="$(printf '%s' "$8" | base64 --decode)"
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ \
             && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
+            && ( "$SCENARIO" == full || "$SCENARIO" == worker-handoff ) \
             && "$DEPLOY_PATH" == "$HOME/"* \
             && "$CANDIDATE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* \
             && "$BASE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* ]] || exit 2
@@ -406,7 +422,7 @@ jobs:
           trap 'rm -f -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"' EXIT
           APP_HOST=localhost bash scripts/deploy-rehearsal.sh \
             "$DEPLOY_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$BASE_SHA" \
-            "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR"
+            "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR" "$SCENARIO"
           EVIDENCE_ARCHIVE="$HOME/.cache/bodycast-rehearsal/evidence-${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA}.tar.gz"
           [[ -f "$EVIDENCE_ARCHIVE" && ! -L "$EVIDENCE_ARCHIVE" && -s "$EVIDENCE_ARCHIVE" ]] || {
             echo "Successful rehearsal did not preserve its evidence archive." >&2; exit 1;
@@ -418,9 +434,11 @@ jobs:
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
+          SCENARIO_B64="$(printf '%s' '${{ needs.authorize.outputs.scenario }}' | base64 -w0)"
           REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- \
             '$DEPLOY_SHA_B64' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$BASE_SHA_B64' \
-            '$DEPLOY_PATH_B64' '$REMOTE_CANDIDATE_IMAGE_TAR_B64' '$REMOTE_BASE_IMAGE_TAR_B64'"
+            '$DEPLOY_PATH_B64' '$REMOTE_CANDIDATE_IMAGE_TAR_B64' '$REMOTE_BASE_IMAGE_TAR_B64' \
+            '$SCENARIO_B64'"
 
           echo "Starting the isolated deployment rehearsal on the host."
           request_oidc_token() {
@@ -453,7 +471,11 @@ jobs:
           exec {ssh_input_fd}>&"${REHEARSAL_SSH[1]}"
           exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"
           token_phase=0
-          token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback interrupted-cutover cutover-rollback forward reverse)
+          if [[ "${{ needs.authorize.outputs.scenario }}" == worker-handoff ]]; then
+            token_phases=(forward reverse)
+          else
+            token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback interrupted-cutover cutover-rollback forward reverse)
+          fi
           evidence_stream=false
           evidence_started=false
           evidence_finished=false
@@ -475,7 +497,7 @@ jobs:
               [[ "$line" =~ ^[A-Za-z0-9+/=]+$ ]] || { echo "Malformed rehearsal evidence stream." >&2; exit 1; }
               printf '%s' "$line" >> "$EVIDENCE_BASE64"
             elif [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then
-              [[ "$token_phase" -lt 7 ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
+              [[ "$token_phase" -lt "${#token_phases[@]}" ]] || { echo "Unexpected extra rehearsal OIDC token request." >&2; exit 1; }
               phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"
               [[ "$phase" == "${token_phases[$token_phase]}" ]] || {
                 echo "Unexpected rehearsal OIDC phase request." >&2
@@ -500,7 +522,7 @@ jobs:
             echo "Isolated deployment rehearsal SSH command failed." >&2
             exit 1
           fi
-          [[ "$token_phase" -eq 7 ]] || { echo "The rehearsal did not complete all seven OIDC phases." >&2; exit 1; }
+          [[ "$token_phase" -eq "${#token_phases[@]}" ]] || { echo "The rehearsal did not complete all requested OIDC phases." >&2; exit 1; }
           [[ "$evidence_started" == true && "$evidence_finished" == true && "$evidence_stream" == false ]] || {
             echo "The rehearsal did not return its complete evidence archive." >&2; exit 1;
           }
@@ -509,18 +531,22 @@ jobs:
           gzip -t "$EVIDENCE_ARCHIVE"
           EVIDENCE_DIR="$RUNNER_TEMP/bodycast-rehearsal-evidence"
           mkdir -m 700 "$EVIDENCE_DIR"
-          python3 - "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+          python3 - "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR" "$DEPLOY_SHA" "$BASE_SHA" '${{ needs.authorize.outputs.scenario }}' <<'PY'
           import hashlib
           import json
           import sys
           import tarfile
           from pathlib import Path
 
-          archive, destination, candidate_sha, base_sha = sys.argv[1:]
+          archive, destination, candidate_sha, base_sha, scenario = sys.argv[1:]
           expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-windows.tsv",
                       "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv",
-                      "rollback-write-results.tsv", "candidate-start-failure.tsv", "database-readiness-failure.tsv",
-                      "interrupted-cutover.tsv", "worker-handoff.tsv", "populated-migration.tsv", "summary.json"}
+                      "worker-handoff.tsv", "summary.json"}
+          if scenario == "full":
+              expected.update({"rollback-write-results.tsv", "candidate-start-failure.tsv",
+                               "database-readiness-failure.tsv", "interrupted-cutover.tsv", "populated-migration.tsv"})
+          elif scenario != "worker-handoff":
+              raise SystemExit("Unknown isolated rehearsal scenario in evidence validation.")
           root = Path(destination)
           with tarfile.open(archive, "r:gz") as bundle:
               members = bundle.getmembers()
@@ -541,6 +567,61 @@ jobs:
           for name, digest in summary["evidenceSha256"].items():
               if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
                   raise SystemExit(f"Rehearsal evidence checksum mismatch: {name}")
+          if scenario == "worker-handoff":
+              if summary.get("scenario") != scenario or summary.get("candidateSha") != candidate_sha or summary.get("baseSha") != base_sha:
+                  raise SystemExit("Rehearsal evidence does not declare the selected worker-handoff scenario.")
+              worker_handoff = [line.split("\t") for line in (root / "worker-handoff.tsv").read_text().splitlines() if line]
+              if (len(worker_handoff) != 6 or len(worker_handoff[0]) != 7 or len(worker_handoff[-1]) != 13
+                      or worker_handoff[0][0] != "prepared" or worker_handoff[-1][0] != "completed"
+                      or worker_handoff[0][1] != worker_handoff[-1][1]
+                      or worker_handoff[0][5] != f"{worker_handoff[-1][2]}|0|t|t|{worker_handoff[-1][3]}|0|t|t"
+                      or worker_handoff[0][6] != candidate_sha or worker_handoff[-1][4] != candidate_sha
+                      or worker_handoff[-1][5] != "healthy" or worker_handoff[-1][6] != worker_handoff[-1][2]
+                      or worker_handoff[-1][9] != worker_handoff[-1][3]
+                      or worker_handoff[-1][7:9] != ["t", "t"] or worker_handoff[-1][10:12] != ["t", "t"]
+                      or worker_handoff[-1][12] != "1|1|1"):
+                  raise SystemExit("Candidate worker handoff evidence does not prove durable queue completion.")
+              expected_worker_events = [["event", "health-started", worker_handoff[0][5].split("|")[0]],
+                                        ["event", "health-completed", worker_handoff[0][5].split("|")[0]],
+                                        ["event", "training-started", worker_handoff[0][5].split("|")[4]],
+                                        ["event", "training-completed", worker_handoff[0][5].split("|")[4]]]
+              if (any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
+                      for row, expected in zip(worker_handoff[1:-1], expected_worker_events))
+                      or worker_handoff[1][3] != worker_handoff[2][3]
+                      or worker_handoff[3][3] != worker_handoff[4][3]):
+                  raise SystemExit("Candidate worker logs do not prove both expected queue generations started and completed.")
+              worker_summary = summary.get("workerHandoff", {})
+              if (worker_summary.get("profileId") != int(worker_handoff[-1][1])
+                      or worker_summary.get("healthGeneration") != int(worker_handoff[-1][2])
+                      or worker_summary.get("trainingGeneration") != int(worker_handoff[-1][3])
+                      or worker_summary.get("workerSha") != candidate_sha
+                      or worker_summary.get("persistedSources") != "1|1|1"):
+                  raise SystemExit("Worker evidence summary does not match the durable handoff rows.")
+              probes = [json.loads(line) for line in (root / "continuous-probes.jsonl").read_text().splitlines() if line]
+              writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
+              timestamps = [row.get("observed_at_epoch_ms") for row in probes]
+              max_gap = max((b-a for a,b in zip(timestamps,timestamps[1:])), default=0)
+              ledger = (root / "healthcheck-ledger.tsv").read_text().splitlines()
+              windows = [line.split("\t") for line in (root / "deployment-windows.tsv").read_text().splitlines() if line]
+              auth = [line.split("\t") for line in (root / "auth-session-results.tsv").read_text().splitlines() if line]
+              expected_auth = [["callback", "200", "session-created"], ["baseline", "200", "user-match"],
+                               ["password-setup", "200", "completed"], ["login", "200", "user-match"],
+                               ["blue-to-green", "200", "user-match"], ["green-to-blue", "200", "user-match"],
+                               ["sign-out", "200", "accepted"], ["after-sign-out", "200", "null-session"]]
+              telemetry = [json.loads(line) for line in (root / "runtime-telemetry.jsonl").read_text().splitlines() if line]
+              if (not probes or any(row.get("status") != "200" for row in probes)
+                      or any(not isinstance(value, int) or isinstance(value, bool) for value in timestamps)
+                      or any(b <= a for a,b in zip(timestamps,timestamps[1:])) or max_gap > 10000
+                      or summary.get("probeMaxGapMs") != max_gap
+                      or len(writes) != summary.get("syntheticWriteCount") or len(writes) != len(ledger)
+                      or [row[0] for row in windows] != ["blue-to-green", "green-to-blue"]
+                      or any(not any(int(row[1]) <= write["committed_at_epoch_ms"] <= int(row[2]) for write in writes)
+                             for row in windows)
+                      or auth != expected_auth or summary.get("authSessionPhases") != [row[0] for row in expected_auth]
+                      or not telemetry or summary.get("telemetrySamples") != len(telemetry)):
+                  raise SystemExit("Worker scenario availability, durable-write, or rotation evidence is incomplete.")
+              print(f"REHEARSAL_WORKER_EVIDENCE=verified candidate_sha:{candidate_sha}")
+              raise SystemExit(0)
           probes = [json.loads(line) for line in (root / "continuous-probes.jsonl").read_text().splitlines() if line]
           writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
           windows = [line.split("\t", 1)[0] for line in (root / "deployment-windows.tsv").read_text().splitlines() if line]
@@ -610,8 +691,8 @@ jobs:
               raise SystemExit("Candidate worker handoff did not complete both expected queue generations with durable source writes.")
           expected_worker_events = [["event", "health-started", worker_handoff[0][5].split("|")[0]],
                                     ["event", "health-completed", worker_handoff[0][5].split("|")[0]],
-                                    ["event", "training-started", worker_handoff[0][5].split("|")[3]],
-                                    ["event", "training-completed", worker_handoff[0][5].split("|")[3]]]
+                                    ["event", "training-started", worker_handoff[0][5].split("|")[4]],
+                                    ["event", "training-completed", worker_handoff[0][5].split("|")[4]]]
           if any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
                  for row, expected in zip(worker_handoff[1:-1], expected_worker_events)):
               raise SystemExit("Candidate worker handoff event evidence is missing an expected queue generation/attempt.")

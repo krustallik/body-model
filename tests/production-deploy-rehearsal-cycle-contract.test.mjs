@@ -36,6 +36,14 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(sourcedModules).toEqual(rehearsalModules);
     expect(entrypoint).toContain("scripts/deploy-rehearsal/");
     expect(workflow).toContain("scripts/deploy-rehearsal.sh");
+    expect(workflow).toContain("- worker-handoff");
+    expect(entrypoint).toContain('REHEARSAL_SCENARIO="${7:-full}"');
+    expect(entrypoint).toContain('[[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == worker-handoff ]]');
+    expect(entrypoint).toContain('validate_rehearsal_evidence "$REHEARSAL_SCENARIO"');
+    expect(wrapper).toContain('if [[ "$REHEARSAL_SCENARIO" == full ]]; then\n  run_failure_scenarios');
+    expect(wrapper).toContain('validate_worker_handoff_evidence() {');
+    expect(workflow).toContain('token_phases=(forward reverse)');
+    expect(workflow).toContain('scenario == "worker-handoff"');
     for (const [moduleName, scenario] of [
       ["migration.sh", "run_populated_migration_rehearsal"],
       ["failure-scenarios.sh", "run_failure_scenarios"],
@@ -120,13 +128,17 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain('url.searchParams.set("audience", "bodycast-isolated-rehearsal")');
     expect(workflow).toContain("coproc REHEARSAL_SSH {");
     expect(workflow).toContain('token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback interrupted-cutover cutover-rollback forward reverse)');
+    expect(workflow).toContain('token_phases=(forward reverse)');
+    expect(workflow).toContain('SCENARIO="$(printf \'%s\' "$8" | base64 --decode)"');
+    expect(workflow).toContain('"$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR" "$SCENARIO"');
+    expect(workflow).toContain('[[ "$SCENARIO" == full || "$SCENARIO" == worker-handoff ]]');
     expect(workflow).toContain('if [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then');
     expect(workflow).toContain('phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"');
     expect(workflow).toContain('[[ "$phase" == "${token_phases[$token_phase]}" ]]');
     expect(workflow).toContain('OIDC_TOKEN="$(request_oidc_token)"');
     expect(workflow).toContain('printf \'%s\\n\' "$OIDC_TOKEN" >&"$ssh_input_fd"');
     expect(workflow).toContain("unset OIDC_TOKEN");
-    expect(workflow).toContain('[[ "$token_phase" -eq 7 ]]');
+    expect(workflow).toContain('[[ "$token_phase" -eq "${#token_phases[@]}" ]]');
     expect(workflow).not.toContain("OIDC_TOKENS=()");
 
     const requestFunctionStart = indexOf(wrapper, "request_phase_token() {");
@@ -203,6 +215,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflow).toContain("cat > '$REMOTE_BASE_IMAGE_TAR'");
     expect(workflow).toContain("timeout-minutes: 120");
     expect(workflow).toContain("REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB");
+    expect(workflow).toContain("scenario:");
+    expect(workflow).toContain("scenario == \"worker-handoff\"");
   });
 
   it("keeps duplicated SSH coprocess descriptors open through evidence streaming", () => {
@@ -494,8 +508,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     ]) expect(wrapper).toContain(event);
     expect(wrapper).toContain('[[ "$persisted_sources" == "1|1|1" ]]');
     expect(reverse).toBeGreaterThan(queueComplete);
-    expect(cleanup).toContain("worker-handoff.tsv populated-migration.tsv summary.json");
-    expect(workflow).toContain('"interrupted-cutover.tsv", "worker-handoff.tsv", "populated-migration.tsv", "summary.json"');
+    expect(cleanup).toContain("worker-handoff.tsv summary.json");
+    expect(cleanup).toContain("populated-migration.tsv summary.json");
+    expect(workflow).toContain('"interrupted-cutover.tsv", "populated-migration.tsv"');
     expect(validator).toContain('len(worker_rows) != 6');
     expect(validator).toContain('len(worker_rows[-1]) != 13');
     expect(validator).toContain('worker_rows[0][5] != f"{worker_rows[-1][2]}|0|t|t|{worker_rows[-1][3]}|0|t|t"');
@@ -503,6 +518,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(validator).toContain('worker_rows[-1][10:12] != ["t", "t"]');
     expect(validator).toContain('expected_worker_events');
     expect(validator).toContain('worker_rows[1][3] != worker_rows[2][3]');
+    expect(validator).toContain('worker_rows[0][5].split("|")[4]');
+    expect(workflow).toContain('worker_handoff[0][5].split("|")[4]');
+    expect(workflow).toContain('worker_handoff[1][3] != worker_handoff[2][3]');
+    expect(workflow).toContain('worker_summary.get("trainingGeneration") != int(worker_handoff[-1][3])');
     expect(wrapper).toContain('healthStartAttempts.has(row.attempt)');
     expect(wrapper).toContain('trainingStartAttempts.has(row.attempt)');
     expect(wrapper).toContain('writeFileSync(process.argv[5]');
@@ -580,7 +599,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('if len(rows) < 10:');
     expect(wrapper).toContain('if any(row.get("status") != "200" for row in rows):');
 
-    const validatorStart = indexOf(wrapper, 'python3 - "$probe_log"');
+    const fullValidatorStart = indexOf(wrapper, "validate_full_rehearsal_evidence() {");
+    const validatorStart = indexOf(wrapper.slice(fullValidatorStart), 'python3 - "$probe_log"') + fullValidatorStart;
     const validatorEnd = wrapper.indexOf("\nPY\n", validatorStart);
     expect(validatorEnd, "missing inline rehearsal evidence validator").toBeGreaterThan(validatorStart);
     const validator = wrapper.slice(validatorStart, validatorEnd);
@@ -602,7 +622,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
   });
 
   it("accepts exactly 10,000 ms and rejects a 10,001 ms probe gap", () => {
-    const validatorStart = indexOf(wrapper, 'python3 - "$probe_log"');
+    const fullValidatorStart = indexOf(wrapper, "validate_full_rehearsal_evidence() {");
+    const validatorStart = indexOf(wrapper.slice(fullValidatorStart), 'python3 - "$probe_log"') + fullValidatorStart;
     const validatorEnd = wrapper.indexOf("\nPY\n", validatorStart);
     const validator = wrapper.slice(validatorStart, validatorEnd);
     const gapExpression = validator.match(/^max_gap_ms = (.+)$/m)?.[1];

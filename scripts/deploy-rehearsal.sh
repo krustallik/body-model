@@ -3,8 +3,11 @@
 set -Eeuo pipefail
 
 fail() { echo "Isolated deployment rehearsal blocked: $1" >&2; exit 1; }
-[[ "$#" -eq 6 ]] || fail "expected candidate SHA, workflow run, attempt, base SHA, and two image archives"
+[[ "$#" -eq 6 || "$#" -eq 7 ]] || fail "expected candidate SHA, workflow run, attempt, base SHA, two image archives, and optional scenario"
 DEPLOY_SHA="$1" RUN_ID="$2" RUN_ATTEMPT="$3" BASE_SHA="$4" CANDIDATE_TAR="$5" BASE_TAR="$6"
+REHEARSAL_SCENARIO="${7:-full}"
+[[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == worker-handoff ]] || fail "unsupported isolated rehearsal scenario"
+export REHEARSAL_SCENARIO
 [[ "$DEPLOY_SHA" =~ ^[a-f0-9]{40}$ && "$BASE_SHA" =~ ^[a-f0-9]{40}$ \
   && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail "release identity is malformed"
 [[ -f "$CANDIDATE_TAR" && ! -L "$CANDIDATE_TAR" && -s "$CANDIDATE_TAR" \
@@ -152,8 +155,10 @@ NODE
 printf 'callback\t200\tsession-created\n' >> "$auth_log"
 setup_rehearsal_auth
 start_rehearsal_observers
-run_failure_scenarios
-run_cutover_rollback_scenario
+if [[ "$REHEARSAL_SCENARIO" == full ]]; then
+  run_failure_scenarios
+  run_cutover_rollback_scenario
+fi
 run_worker_handoff_scenarios
 finalize_rehearsal_evidence
-validate_rehearsal_evidence
+validate_rehearsal_evidence "$REHEARSAL_SCENARIO"

@@ -91,18 +91,20 @@ done
 [[ "$db_ready" == true ]] || fail "isolated PostgreSQL did not become healthy"
 
 psql_version="$(docker compose -f docker-compose.prod.yml exec -T db psql --version)"
-run_populated_migration_rehearsal "$DEPLOY_SHA" "$BASE_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$REHEARSAL_ROOT" "$psql_version"
-# The populated upgrade is a separate disposable scenario. Recreate only this
-# rehearsal Compose project so subsequent cutover scenarios start empty.
-docker compose -f docker-compose.prod.yml --profile worker down --volumes --remove-orphans >/dev/null
-docker compose -f docker-compose.prod.yml up -d --no-deps db
-db_ready=false
-for attempt in $(seq 1 60); do
-  [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-db-prod)" == healthy ]] \
-    && { db_ready=true; break; }
-  sleep 2
-done
-[[ "$db_ready" == true ]] || fail "fresh isolated PostgreSQL did not become healthy after populated migration rehearsal"
+if [[ "$REHEARSAL_SCENARIO" == full ]]; then
+  run_populated_migration_rehearsal "$DEPLOY_SHA" "$BASE_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$REHEARSAL_ROOT" "$psql_version"
+  # The populated upgrade is a separate disposable scenario. Recreate only this
+  # rehearsal Compose project so subsequent cutover scenarios start empty.
+  docker compose -f docker-compose.prod.yml --profile worker down --volumes --remove-orphans >/dev/null
+  docker compose -f docker-compose.prod.yml up -d --no-deps db
+  db_ready=false
+  for attempt in $(seq 1 60); do
+    [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-db-prod)" == healthy ]] \
+      && { db_ready=true; break; }
+    sleep 2
+  done
+  [[ "$db_ready" == true ]] || fail "fresh isolated PostgreSQL did not become healthy after populated migration rehearsal"
+fi
 docker compose -f docker-compose.prod.yml --profile tools run --rm --no-deps \
   --env "BODYCAST_EMPTY_INSTALL_RUN_ID=$RUN_ID" --env "BODYCAST_EMPTY_INSTALL_RELEASE_SHA=$DEPLOY_SHA" \
   --env "BODYCAST_EMPTY_INSTALL_PSQL_VERSION=$psql_version" \

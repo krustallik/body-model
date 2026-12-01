@@ -188,6 +188,16 @@ artifacts or a failed parent production-image build stop the run before SSH. The
 wrapper rechecks that the supplied base is the candidate's immediate parent
 and that the current `main` tip is still the candidate. The full isolated
 rehearsal runs for schema-changing candidates as well as app-only candidates.
+Choose `scenario=full` for the complete acceptance run. Choose
+`scenario=worker-handoff` only when the populated migration and other full-run
+scenarios already have applicable accepted evidence and the remaining gate is
+candidate HealthSync/Training queue processing. This mode reuses the same
+owner/current-main/exact-CI, OIDC, pinned host, isolated rootless Docker, fresh
+install, candidate/parent image, HTTPS probes, write capture, Auth session,
+cleanup, and evidence checks. It skips only populated-migration, injected
+failure, and standalone rollback scenarios, and returns a worker-specific
+artifact that proves queue completion and durable source rows. It cannot be
+used to claim those skipped scenarios passed.
 
 Configure the protected GitHub environment `bodycast-rehearsal` with these six
 secrets: `REHEARSAL_SSH_PRIVATE_KEY`, `REHEARSAL_SSH_HOST`,
@@ -248,7 +258,8 @@ remain covered by the exact-SHA migration-safety CI integration jobs; this VPS
 path does not invoke production migration authorization or mutate production.
 
 The full rehearsal consumes seven distinct OIDC attestations within the same
-owner-dispatched run. It first stops only the exact candidate container during
+owner-dispatched run. The worker-handoff-only run consumes two, for forward and
+reverse deployment. The full run first stops only the exact candidate container during
 readiness and proves the parent route/app remain healthy, then injects a
 candidate Compose start failure before a container exists and proves that the
 parent route/app remain healthy and no candidate is left behind. It next
@@ -295,13 +306,16 @@ and CPU, memory, network I/O, and block I/O for running containers. Synthetic Po
 size, current and maximum connections, and `HealthCheck` row count. Transient
 Compose one-off tool containers are excluded; they do not represent serving
 apps or workers.
-The evidence artifact contains these runtime samples along with
+The full evidence artifact contains these runtime samples along with
 `continuous-probes.jsonl`, `concurrent-writes.jsonl`,
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
 `auth-session-results.tsv`, `rollback-write-results.tsv`,
 `candidate-start-failure.tsv`, `database-readiness-failure.tsv`,
 `interrupted-cutover.tsv`, `worker-handoff.tsv`, `populated-migration.tsv`,
 and `summary.json` as `rehearsal-evidence.tar.gz`.
+The worker-handoff-only artifact contains the shared probe, write, deployment
+window, telemetry, Auth and worker evidence files plus `summary.json`; it omits
+files for scenarios that were not run.
 
 The host entrypoint remains `scripts/deploy-rehearsal.sh`; the existing
 `deploy-rehearsal.yml` workflow still runs it. The entrypoint sources focused

@@ -73,11 +73,16 @@ cleanup_rehearsal() {
     "$REHEARSAL_ROOT/run/profile-api-key.txt" "$REHEARSAL_ROOT/run/profile-api-key-response.json" \
     "$REHEARSAL_ROOT/run/profile-api-key-curl.conf" || cleanup_status=1
   if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
+    local -a evidence_files=(continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv
+      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv worker-handoff.tsv summary.json)
+    if [[ "$REHEARSAL_SCENARIO" == full ]]; then
+      evidence_files=(continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv
+        healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv
+        candidate-start-failure.tsv database-readiness-failure.tsv interrupted-cutover.tsv worker-handoff.tsv
+        populated-migration.tsv summary.json)
+    fi
     if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
-      -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" \
-      continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv \
-      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv candidate-start-failure.tsv \
-      database-readiness-failure.tsv interrupted-cutover.tsv worker-handoff.tsv populated-migration.tsv summary.json \
+      -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" "${evidence_files[@]}" \
       && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
       rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
     else

@@ -29,7 +29,82 @@ write_digest="$(sha256sum "$REHEARSAL_ROOT/healthcheck-ledger.tsv" | awk '{print
 probe_digest="$(sha256sum "$probe_log" | awk '{print $1}')"
 write_log_digest="$(sha256sum "$writer_log" | awk '{print $1}')"
 }
+validate_worker_handoff_evidence() {
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$telemetry_log" "$auth_log" "$worker_handoff_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+import hashlib
+import json
+import os
+import sys
+
+probe_path, write_path, phase_path, ledger_path, telemetry_path, auth_path, worker_path, summary_path, candidate_sha, base_sha = sys.argv[1:]
+probes = [json.loads(line) for line in open(probe_path, encoding="utf-8") if line.strip()]
+timestamps = [row.get("observed_at_epoch_ms") for row in probes]
+if (not probes or any(row.get("status") != "200" for row in probes)
+        or any(not isinstance(value, int) or isinstance(value, bool) for value in timestamps)
+        or any(right <= left for left, right in zip(timestamps, timestamps[1:]))
+        or max((right - left for left, right in zip(timestamps, timestamps[1:])), default=0) > 10000):
+    raise SystemExit("Worker scenario HTTPS availability evidence is incomplete.")
+writes = [json.loads(line)["committed_at_epoch_ms"] for line in open(write_path, encoding="utf-8") if line.strip()]
+ledger = [line for line in open(ledger_path, encoding="utf-8") if line.strip()]
+windows = [line.rstrip("\n").split("\t") for line in open(phase_path, encoding="utf-8") if line.strip()]
+if ([row[0] for row in windows] != ["blue-to-green", "green-to-blue"] or not writes or len(writes) != len(ledger)
+        or any(not any(int(row[1]) <= value <= int(row[2]) for value in writes) for row in windows)):
+    raise SystemExit("Worker scenario rotations lack persisted writes in both phase windows.")
+telemetry = [json.loads(line) for line in open(telemetry_path, encoding="utf-8") if line.strip()]
+if not telemetry:
+    raise SystemExit("Worker scenario runtime telemetry is missing.")
+auth = [line.rstrip("\n").split("\t") for line in open(auth_path, encoding="utf-8") if line.strip()]
+expected_auth = [["callback", "200", "session-created"], ["baseline", "200", "user-match"],
+                 ["password-setup", "200", "completed"], ["login", "200", "user-match"],
+                 ["blue-to-green", "200", "user-match"], ["green-to-blue", "200", "user-match"],
+                 ["sign-out", "200", "accepted"], ["after-sign-out", "200", "null-session"]]
+if auth != expected_auth:
+    raise SystemExit("Worker scenario Auth/session continuity evidence is incomplete.")
+worker = [line.rstrip("\n").split("\t") for line in open(worker_path, encoding="utf-8") if line.strip()]
+if (len(worker) != 6 or len(worker[0]) != 7 or len(worker[-1]) != 13
+        or worker[0][0] != "prepared" or worker[-1][0] != "completed"
+        or worker[0][1] != worker[-1][1]
+        or worker[0][5] != f"{worker[-1][2]}|0|t|t|{worker[-1][3]}|0|t|t"
+        or worker[0][6] != candidate_sha or worker[-1][4] != candidate_sha
+        or worker[-1][5] != "healthy" or worker[-1][6] != worker[-1][2]
+        or worker[-1][9] != worker[-1][3] or worker[-1][7:9] != ["t", "t"]
+        or worker[-1][10:12] != ["t", "t"] or worker[-1][12] != "1|1|1"):
+    raise SystemExit("Candidate worker did not complete both queued generations with durable source writes.")
+expected_events = [["event", "health-started", worker[0][5].split("|")[0]],
+                   ["event", "health-completed", worker[0][5].split("|")[0]],
+                   ["event", "training-started", worker[0][5].split("|")[4]],
+                   ["event", "training-completed", worker[0][5].split("|")[4]]]
+if any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
+       for row, expected in zip(worker[1:-1], expected_events)):
+    raise SystemExit("Candidate worker logs do not prove both queue generations started and completed.")
+if worker[1][3] != worker[2][3] or worker[3][3] != worker[4][3]:
+    raise SystemExit("Candidate worker start and completion do not belong to the same attempts.")
+files = [probe_path, write_path, phase_path, ledger_path, telemetry_path, auth_path, worker_path]
+summary = {"candidateSha": candidate_sha, "baseSha": base_sha, "scenario": "worker-handoff",
+           "probeCount": len(probes), "probeMaxGapMs": max((b-a for a,b in zip(timestamps,timestamps[1:])), default=0),
+           "syntheticWriteCount": len(writes), "windows": [row[0] for row in windows],
+           "authSessionPhases": [row[0] for row in auth],
+           "workerHandoff": {"profileId": int(worker[-1][1]), "healthGeneration": int(worker[-1][2]),
+                             "trainingGeneration": int(worker[-1][3]), "workerSha": worker[-1][4],
+                             "persistedSources": worker[-1][12]},
+           "telemetrySamples": len(telemetry),
+           "evidenceSha256": {os.path.basename(path): hashlib.sha256(open(path, "rb").read()).hexdigest() for path in files}}
+with open(summary_path, "w", encoding="utf-8") as output:
+    json.dump(summary, output, sort_keys=True, indent=2)
+    output.write("\n")
+print(f"REHEARSAL_WORKER_HANDOFF=health:{worker[-1][2]} training:{worker[-1][3]} durable_sources:{worker[-1][12]}")
+PY
+}
+
 validate_rehearsal_evidence() {
+  if [[ "${1:-full}" == worker-handoff ]]; then
+    validate_worker_handoff_evidence
+    return
+  fi
+  validate_full_rehearsal_evidence
+}
+
+validate_full_rehearsal_evidence() {
 python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$interrupted_cutover_log" "$worker_handoff_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
 import hashlib
@@ -141,8 +216,8 @@ if (len(worker_rows) != 6 or len(worker_rows[0]) != 7 or len(worker_rows[-1]) !=
 expected_worker_events = [
     ["event", "health-started", worker_rows[0][5].split("|")[0]],
     ["event", "health-completed", worker_rows[0][5].split("|")[0]],
-    ["event", "training-started", worker_rows[0][5].split("|")[3]],
-    ["event", "training-completed", worker_rows[0][5].split("|")[3]],
+    ["event", "training-started", worker_rows[0][5].split("|")[4]],
+    ["event", "training-completed", worker_rows[0][5].split("|")[4]],
 ]
 if any(len(row) != 4 or row[:3] != expected or not row[3].isdigit() or int(row[3]) < 1
        for row, expected in zip(worker_rows[1:-1], expected_worker_events)):

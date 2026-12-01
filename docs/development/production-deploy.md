@@ -245,18 +245,23 @@ rehearsal. Populated historical-upgrade and encrypted backup/restore behavior
 remain covered by the exact-SHA migration-safety CI integration jobs; this VPS
 path does not invoke production migration authorization or mutate production.
 
-The full rehearsal consumes five distinct OIDC attestations within the same
-owner-dispatched run: it first stops only the exact candidate container during
+The full rehearsal consumes seven distinct OIDC attestations within the same
+owner-dispatched run. It first stops only the exact candidate container during
 readiness and proves the parent route/app remain healthy, then injects a
 candidate Compose start failure before a container exists and proves that the
 parent route/app remain healthy and no candidate is left behind. It next
-exercises an ambiguous Caddy reload result: the real reload activates the
-candidate route, the candidate accepts a Training session through public HTTPS,
-and the shim reports a non-success status. The deploy path must restore the
-parent route; the exact parent app reads the same session back within 30
-seconds. It then
-completes a BLUE-to-GREEN deployment and a healthy
-GREEN-to-BLUE slot rotation. A synthetic
+disconnects only the candidate from its isolated database network and proves
+database-backed readiness fails closed while the database and parent app remain
+healthy. It interrupts the exact cutover shell with TERM after Caddy loads the
+candidate route; the cutover handler and route reconciler must restore the
+healthy parent route, preserve the parent as worker owner, leave candidate
+workers disabled, and clear recovery marker/staging files. It then exercises
+an ambiguous Caddy reload result: the real reload activates the candidate
+route, the candidate accepts a Training session through public HTTPS, and the
+shim reports a non-success status. The deploy path must restore the parent
+route; the exact parent app reads the same session back within 30 seconds. It
+then completes a BLUE-to-GREEN deployment and a healthy GREEN-to-BLUE slot
+rotation. A synthetic
 PostgreSQL write ledger uses the existing empty-install `HealthCheck` table,
 so rehearsal adds no schema objects. It records committed writes throughout the
 successful slot rotations; the wrapper checks the persisted row count/fingerprint
@@ -287,7 +292,9 @@ apps or workers.
 The evidence artifact contains these runtime samples along with
 `continuous-probes.jsonl`, `concurrent-writes.jsonl`,
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
-`auth-session-results.tsv`, `rollback-write-results.tsv`, and `summary.json`
+`auth-session-results.tsv`, `rollback-write-results.tsv`,
+`candidate-start-failure.tsv`, `database-readiness-failure.tsv`,
+`interrupted-cutover.tsv`, and `summary.json`
 as `rehearsal-evidence.tar.gz`. The workflow verifies the
 archive SHA-256 and uploads the archive as a retained workflow artifact; it
 suppresses the base64 transfer chunks from job logs. Review the downloaded

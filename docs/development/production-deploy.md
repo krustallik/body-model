@@ -245,13 +245,16 @@ rehearsal. Populated historical-upgrade and encrypted backup/restore behavior
 remain covered by the exact-SHA migration-safety CI integration jobs; this VPS
 path does not invoke production migration authorization or mutate production.
 
-The full rehearsal consumes four distinct OIDC attestations within the same
+The full rehearsal consumes five distinct OIDC attestations within the same
 owner-dispatched run: it first stops only the exact candidate container during
-readiness and proves the parent route/app remain healthy, then exercises an
-ambiguous Caddy reload result: the real reload activates the candidate route,
-the candidate accepts a Training session through public HTTPS, and the shim
-reports a non-success status. The deploy path must restore the parent route;
-the exact parent app reads the same session back within 30 seconds. It then
+readiness and proves the parent route/app remain healthy, then injects a
+candidate Compose start failure before a container exists and proves that the
+parent route/app remain healthy and no candidate is left behind. It next
+exercises an ambiguous Caddy reload result: the real reload activates the
+candidate route, the candidate accepts a Training session through public HTTPS,
+and the shim reports a non-success status. The deploy path must restore the
+parent route; the exact parent app reads the same session back within 30
+seconds. It then
 completes a BLUE-to-GREEN deployment and a healthy
 GREEN-to-BLUE slot rotation. A synthetic
 PostgreSQL write ledger uses the existing empty-install `HealthCheck` table,

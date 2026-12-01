@@ -65,14 +65,14 @@ describe("isolated deployment rehearsal cycle contract", () => {
   it("requests a fresh protected rehearsal OIDC token immediately before each deploy phase", () => {
     expect(workflow).toContain('url.searchParams.set("audience", "bodycast-isolated-rehearsal")');
     expect(workflow).toContain("coproc REHEARSAL_SSH {");
-    expect(workflow).toContain('token_phases=(readiness-rollback cutover-rollback forward reverse)');
+    expect(workflow).toContain('token_phases=(readiness-rollback candidate-start-failure cutover-rollback forward reverse)');
     expect(workflow).toContain('if [[ "$line" == REHEARSAL_REQUEST_OIDC_TOKEN=* ]]; then');
     expect(workflow).toContain('phase="${line#REHEARSAL_REQUEST_OIDC_TOKEN=}"');
     expect(workflow).toContain('[[ "$phase" == "${token_phases[$token_phase]}" ]]');
     expect(workflow).toContain('OIDC_TOKEN="$(request_oidc_token)"');
     expect(workflow).toContain('printf \'%s\\n\' "$OIDC_TOKEN" >&"$ssh_input_fd"');
     expect(workflow).toContain("unset OIDC_TOKEN");
-    expect(workflow).toContain('[[ "$token_phase" -eq 4 ]]');
+    expect(workflow).toContain('[[ "$token_phase" -eq 5 ]]');
     expect(workflow).not.toContain("OIDC_TOKENS=()");
 
     const requestFunctionStart = indexOf(wrapper, "request_phase_token() {");
@@ -103,9 +103,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(runAttempt).toContain('[[ ! -e "$rehearsal_token_file" && ! -L "$rehearsal_token_file" ]] || cleanup_status=1');
     expect(runAttempt).toContain('[[ "$cleanup_status" -eq 0 ]] || return 1');
     expect(wrapper).toContain("run_attempt readiness-rollback 0");
-    expect(wrapper).toContain("run_attempt cutover-rollback 1");
-    expect(wrapper).toContain("run_attempt forward 2");
-    expect(wrapper).toContain("run_attempt reverse 3");
+    expect(wrapper).toContain("run_attempt candidate-start-failure 1");
+    expect(wrapper).toContain("run_attempt cutover-rollback 2");
+    expect(wrapper).toContain("run_attempt forward 3");
+    expect(wrapper).toContain("run_attempt reverse 4");
   });
 
   it("requires exact-SHA CI for the candidate and builds the previous app from its exact parent source", () => {
@@ -225,16 +226,19 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const rollbackConfirmed = indexOf(wrapper, '[[ "$readiness_status" -ne 0 ]] || fail');
     const rollbackRouteCheck = indexOf(wrapper, '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]');
     const rollbackMarker = indexOf(wrapper, "REHEARSAL_PHASE=readiness-rollback");
+    const startupFailureAttempt = indexOf(wrapper, "run_attempt candidate-start-failure 1");
+    const startupFailureMarker = indexOf(wrapper, "REHEARSAL_PHASE=candidate-start-failure injected=true prior_slot=bodycast-app-prod candidate_absent=true");
+    const startupFailureEvidence = indexOf(wrapper, '> "$candidate_start_failure_log"');
     const candidateReload = wrapper.indexOf('docker load --input "$CANDIDATE_TAR"', rollbackMarker);
     const candidateRetag = wrapper.indexOf(
       'docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"',
       candidateReload,
     );
-    const writeRollback = indexOf(wrapper, "run_attempt cutover-rollback 1");
+    const writeRollback = indexOf(wrapper, "run_attempt cutover-rollback 2");
     const writeSurvived = indexOf(wrapper, 'REHEARSAL_PHASE=cutover-rollback injected_caddy_reload_failure=true app_write_survived=true');
-    const forwardAttempt = indexOf(wrapper, "run_attempt forward 2");
+    const forwardAttempt = indexOf(wrapper, "run_attempt forward 3");
     const forwardConfirmed = indexOf(wrapper, "assert_serving_slot bodycast-app-candidate bodycast-app-candidate");
-    const reverseAttempt = indexOf(wrapper, "run_attempt reverse 3");
+    const reverseAttempt = indexOf(wrapper, "run_attempt reverse 4");
     const reverseConfirmed = indexOf(wrapper, "assert_serving_slot bodycast-app-prod bodycast-app-prod");
     const reverseMarker = indexOf(wrapper, "REHEARSAL_PHASE=green-to-blue");
     const passed = indexOf(wrapper, "REHEARSAL_RESULT=PASS");
@@ -243,6 +247,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(rollbackConfirmed).toBeLessThan(rollbackRouteCheck);
     expect(rollbackRouteCheck).toBeLessThan(rollbackMarker);
     expect(rollbackMarker).toBeLessThan(writeRollback);
+    expect(rollbackMarker).toBeLessThan(startupFailureAttempt);
+    expect(startupFailureAttempt).toBeLessThan(startupFailureMarker);
+    expect(startupFailureEvidence).toBeLessThan(startupFailureMarker);
+    expect(startupFailureMarker).toBeLessThan(writeRollback);
     expect(rollbackMarker).toBeLessThan(candidateReload);
     expect(candidateReload).toBeLessThan(candidateRetag);
     expect(candidateRetag).toBeLessThan(writeRollback);
@@ -255,6 +263,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(reverseMarker).toBeLessThan(passed);
 
     expect(wrapper).toContain("docker stop --time 0 bodycast-app-candidate");
+    expect(wrapper).toContain('"$*" == *"up --no-build -d --no-deps --force-recreate app-candidate"*');
+    expect(wrapper).toContain('[[ "$start_failure_status" -eq 42 && -f "$start_failure_injected" ]]');
+    expect(wrapper).toContain('> "$candidate_start_failure_log"');
     expect(wrapper).toContain('[[ "$state" == running && "$sha" == "$DEPLOY_SHA" ]]');
     expect(wrapper).toContain('[[ "$(docker inspect --format \'{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}\' bodycast-app-prod)" == healthy ]]');
     expect(wrapper).toContain('observed_sha="$(docker inspect --format \'{{index .Config.Labels "org.bodycast.release-sha"}}\' "$expected_container")"');
@@ -267,7 +278,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const candidateRouteVerify = indexOf(wrapper, 'bodycast_verify_exact_serving_route bodycast-app-candidate');
     const candidateWrite = indexOf(wrapper, '/api/v1/training/sessions/start-dynamic');
     const failureTimestamp = indexOf(wrapper, 'date +%s%3N > "$BODYCAST_REHEARSAL_CUTOVER_FAILURE_AT"');
-    const rollbackAttempt = indexOf(wrapper, "run_attempt cutover-rollback 1");
+    const rollbackAttempt = indexOf(wrapper, "run_attempt cutover-rollback 2");
     const priorRoute = wrapper.indexOf(
       '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]',
       rollbackAttempt,
@@ -294,8 +305,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('exec "$BODYCAST_REHEARSAL_REAL_DOCKER" "$@"');
     expect(wrapper).toContain('BODYCAST_EXPECTED_ROLLBACK_SESSION_ID="$session_id"');
     expect(wrapper).toContain("rollback-write-results.tsv");
+    expect(wrapper).toContain("candidate-start-failure.tsv");
     expect(wrapper).toContain('tail -n 40 "$REHEARSAL_ROOT/cutover-rollback.log"');
     expect(workflow).toContain('"rollback-write-results.tsv"');
+    expect(workflow).toContain('"candidate-start-failure.tsv"');
     expect(workflow).toContain('int(rollback_rows[0][7]) > 30000');
   });
 

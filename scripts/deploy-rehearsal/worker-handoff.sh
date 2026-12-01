@@ -1,4 +1,5 @@
 run_worker_handoff_scenarios() {
+docker load --input "$CANDIDATE_TAR" >/dev/null
 [[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "bodycast-app:$DEPLOY_SHA")" == "$DEPLOY_SHA" ]] \
   || fail "candidate worker image label does not match exact main SHA"
 docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"

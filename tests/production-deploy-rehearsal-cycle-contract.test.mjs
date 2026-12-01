@@ -59,6 +59,10 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(candidateStart).toContain("local docker_real");
     expect(interruptedCutover).toContain("local docker_real");
     expect(cutoverRollback.slice(0, cutoverRollback.indexOf("docker_shim_dir="))).toContain("local docker_real");
+    const workerImageRestore = workerHandoff.indexOf('docker load --input "$CANDIDATE_TAR"');
+    const workerImageCheck = workerHandoff.indexOf('docker image inspect --format', workerImageRestore);
+    expect(workerImageRestore).toBeGreaterThanOrEqual(0);
+    expect(workerImageCheck).toBeGreaterThan(workerImageRestore);
     expect(workerHandoff).toContain('docker image tag "bodycast-app:$DEPLOY_SHA" "bodycast-app-candidate:latest"');
     expect(workerHandoff.slice(0, workerHandoff.indexOf('start_ms="$(date +%s%3N)"')))
       .not.toContain('docker image tag "bodycast-app-candidate:latest" "bodycast-app:$DEPLOY_SHA"');

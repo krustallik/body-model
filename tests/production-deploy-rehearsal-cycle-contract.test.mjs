@@ -224,6 +224,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
   });
 
   it("requires readiness rollback before forward cutover and a healthy reverse slot rotation", () => {
+    expect(wrapper).toContain('tail -n 40 "$REHEARSAL_ROOT/readiness-injection.log"');
+    expect(wrapper).toContain('tail -n 60 "$REHEARSAL_ROOT/readiness-rollback.log"');
     const rollbackAttempt = indexOf(wrapper, "run_attempt readiness-rollback 0");
     const rollbackConfirmed = indexOf(wrapper, '[[ "$readiness_status" -ne 0 ]] || fail');
     const rollbackRouteCheck = indexOf(wrapper, '[[ "$(bodycast_current_serving_upstream)" == bodycast-app-prod ]]');

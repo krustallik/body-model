@@ -541,7 +541,13 @@ run_attempt readiness-rollback 0
 readiness_status=$?
 set -e
 end_ms="$(date +%s%3N)"
-wait "$stopper_pid" || fail "candidate readiness failure was not injected"
+if ! wait "$stopper_pid"; then
+  echo "Candidate readiness injection output:" >&2
+  tail -n 40 "$REHEARSAL_ROOT/readiness-injection.log" >&2 || true
+  echo "Readiness deployment output:" >&2
+  tail -n 60 "$REHEARSAL_ROOT/readiness-rollback.log" >&2 || true
+  fail "candidate readiness failure was not injected"
+fi
 stopper_pid=""
 [[ "$readiness_status" -ne 0 ]] || fail "fault-injected candidate unexpectedly passed readiness"
 source scripts/production-route-primitives.sh

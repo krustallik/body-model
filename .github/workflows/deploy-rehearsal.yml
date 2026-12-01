@@ -444,6 +444,7 @@ jobs:
           }
           coproc REHEARSAL_SSH {
             timeout 35m ssh -p "$REHEARSAL_SSH_PORT" \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
             -i "$BODYCAST_REHEARSAL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" \
             -o ConnectTimeout=10 "$REHEARSAL_SSH_USER@$REHEARSAL_SSH_HOST" "$REMOTE_COMMAND"

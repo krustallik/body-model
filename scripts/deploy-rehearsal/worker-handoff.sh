@@ -99,6 +99,10 @@ for attempt in $(seq 1 300); do
   IFS='|' read -r health_requested health_completed health_token_null health_until_null \
     training_requested training_completed training_token_null training_until_null \
     <<< "$worker_queue_state"
+  if (( attempt == 1 || attempt % 15 == 0 )); then
+    printf 'REHEARSAL_WORKER_QUEUE_PROGRESS health=%s/%s training=%s/%s\n' \
+      "$health_completed" "$health_requested" "$training_completed" "$training_requested"
+  fi
   if [[ "$health_requested" =~ ^[1-9][0-9]*$ && "$health_completed" == "$health_requested" \
     && "$health_token_null" == t && "$health_until_null" == t \
     && "$training_requested" =~ ^[1-9][0-9]*$ && "$training_completed" == "$training_requested" \

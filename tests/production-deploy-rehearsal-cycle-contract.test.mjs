@@ -478,6 +478,9 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).not.toContain("}}|{{range .Config.Env}}");
     expect(wrapper).toContain('worker_disabled=');
     expect(wrapper).toContain('&& "$worker_disabled" == 0');
+    expect(wrapper).toContain("attempt == 1 || attempt % 15 == 0");
+    expect(wrapper).toContain("REHEARSAL_WORKER_QUEUE_PROGRESS health=%s/%s training=%s/%s");
+    expect(workflow).toContain("-o ServerAliveInterval=30 -o ServerAliveCountMax=6");
     expect(wrapper).toContain('[[ "$(bodycast_serving_upstream_from_route_file)" == bodycast-app-candidate ]] \\\n  && bodycast_verify_exact_serving_route bodycast-app-candidate \\\n  || fail "worker queue fixtures were requested before the exact candidate route was published"');
     expect(wrapper).toContain('[[ "$app_worker_flag" == 1 ]] || fail');
     expect(queuePrepare).toBeGreaterThan(workerWait);

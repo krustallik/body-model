@@ -83,11 +83,13 @@ IFS='|' read -r health_requested health_completed health_token_null health_until
 [[ "$worker_profile_id" =~ ^[1-9][0-9]*$ && "$worker_session_id" =~ ^[1-9][0-9]*$ \
   && "$worker_set_id" =~ ^[1-9][0-9]*$ && "$worker_candidate_sha" == "$DEPLOY_SHA" ]] \
   || fail "worker-handoff fixture identifiers are incomplete"
-worker_container_fields="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}|{{.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}|{{range .Config.Env}}{{println .}}{{end}}' bodycast-app-worker-prod)"
+worker_container_fields="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}|{{.Image}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' bodycast-app-worker-prod)"
 IFS='|' read -r worker_sha worker_image worker_health <<< "${worker_container_fields%%$'\n'*}"
 worker_app_image="$(docker inspect --format '{{.Image}}' bodycast-app-candidate)"
+worker_disabled="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' bodycast-app-worker-prod \
+  | sed -n 's/^BODYCAST_DISABLE_BACKGROUND_WORKERS=//p')"
 [[ "$worker_sha" == "$DEPLOY_SHA" && "$worker_image" == "$worker_app_image" && "$worker_health" == healthy \
-  && "$worker_container_fields" == *$'BODYCAST_DISABLE_BACKGROUND_WORKERS=0'* ]] \
+  && "$worker_disabled" == 0 ]] \
   || fail "candidate worker sidecar identity, readiness, or active role is incorrect"
 worker_queue_complete=false
 for attempt in $(seq 1 300); do

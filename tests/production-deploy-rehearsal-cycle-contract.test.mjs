@@ -372,6 +372,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const prepareStart = indexOf(wrapper, "prepare_worker_handoff_work() {");
     const prepareEnd = wrapper.indexOf("\n}", prepareStart);
     const forwardStart = indexOf(wrapper, "worker_handoff_shim_dir=");
+    const forwardAttempt = indexOf(wrapper, 'run_attempt forward 5 <&0 & worker_handoff_pid=$!');
     const workerWait = indexOf(wrapper, '[[ "$worker_handoff_injection_seen" == true ]]');
     const queuePrepare = indexOf(wrapper, "prepare_worker_handoff_work\n", workerWait);
     const sidecarRelease = indexOf(wrapper, 'touch "$worker_handoff_ready"', queuePrepare);
@@ -395,6 +396,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(prepare).toContain('[[ "$queue_state" =~ ^[1-9][0-9]*\\|0\\|t\\|t\\|[1-9][0-9]*\\|0\\|t\\|t$ ]]');
 
     expect(forwardStart).toBeGreaterThan(prepareEnd);
+    expect(forwardAttempt).toBeGreaterThan(forwardStart);
     expect(wrapper).toContain('"--profile worker up -d --no-deps --no-build --force-recreate app-worker"*');
     expect(wrapper).toContain('[[ "$(bodycast_current_serving_upstream)" == bodycast-app-candidate ]]');
     expect(wrapper).toContain('[[ "$app_worker_flag" == 1 ]] || fail');

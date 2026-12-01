@@ -1068,7 +1068,7 @@ BODYCAST_REHEARSAL_INJECT_WORKER_HANDOFF=1 \
 BODYCAST_REHEARSAL_WORKER_HANDOFF_INJECTED="$worker_handoff_injected" \
 BODYCAST_REHEARSAL_WORKER_HANDOFF_WAITING="$worker_handoff_waiting" \
 BODYCAST_REHEARSAL_WORKER_HANDOFF_READY="$worker_handoff_ready" \
-PATH="$worker_handoff_shim_dir:$PATH" run_attempt forward 5 & worker_handoff_pid=$!
+PATH="$worker_handoff_shim_dir:$PATH" run_attempt forward 5 <&0 & worker_handoff_pid=$!
 stopper_pid="$worker_handoff_pid"
 worker_handoff_injection_seen=false
 for attempt in $(seq 1 300); do

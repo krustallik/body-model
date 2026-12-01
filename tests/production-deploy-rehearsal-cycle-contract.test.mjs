@@ -236,8 +236,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflowRunner).toContain('REHEARSAL_REQUEST_ARTIFACT=%s\\n');
     expect(workflowRunner).toContain("artifact_names=(candidate parent)");
     expect(workflowRunner).toContain("[[ \"$artifact\" == \"${artifact_names[$artifact_phase]}\" ]]");
-    expect(workflowRunner).toContain("timeout 45m curl --fail --silent --show-error --location --proto '=https'");
-    expect(workflowRunner).toContain("--max-redirs 2 --max-time 2650 --max-filesize 300000000 --config -");
+    expect(workflowRunner).toContain("timeout 55m curl --fail --silent --show-error --location --proto '=https'");
+    expect(workflowRunner).toContain("--max-redirs 2 --max-time 3250 --max-filesize 300000000 --config -");
     expect(workflowRunner).toContain('sha256sum --check --status');
     expect(workflowRunner).toContain('python3 - "$zip_path" "$partial_path" "$expected_name"');
     expect(workflowRunner).toContain('printf \'%s\\n%s\\n\' "$artifact_url" "$artifact_digest" >&"$ssh_input_fd"');
@@ -245,8 +245,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(workflowRunner).toContain("unset GH_TOKEN CANDIDATE_ARTIFACT_ID CANDIDATE_ARTIFACT_DIGEST BASE_ARTIFACT_ID BASE_ARTIFACT_DIGEST");
     expect(workflowRunner).not.toContain("REMOTE_COMMAND=.*GH_TOKEN");
     expect(workflowRunner).not.toContain("echo \"$CANDIDATE_ARTIFACT_URL\"");
-    expect(workflowRunner).toContain("timeout 105m ssh");
-    expect(workflow).toContain("timeout-minutes: 120");
+    expect(workflowRunner).toContain("timeout 140m ssh");
+    expect(workflow).toContain("timeout-minutes: 160");
     expect(workflow).toContain("REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB");
     expect(workflow).toContain("scenario:");
     expect(workflow).toContain("scenario == \"worker-handoff\"");

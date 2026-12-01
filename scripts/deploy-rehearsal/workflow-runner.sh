@@ -202,8 +202,8 @@ download_image_artifact() {
     echo "The $artifact image artifact response has an invalid identity or path." >&2; return 1;
   }
   printf 'Downloading the %s image artifact directly from GitHub storage.\n' "$artifact"
-  timeout 45m curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --max-redirs 2 --max-time 2650 --max-filesize 300000000 --config - <<CURL_CONFIG
+  timeout 55m curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+    --max-redirs 2 --max-time 3250 --max-filesize 300000000 --config - <<CURL_CONFIG
 url = "$artifact_url"
 output = "$zip_path"
 CURL_CONFIG
@@ -304,7 +304,7 @@ process.stdout.write(payload.value);
 NODE
 }
 coproc REHEARSAL_SSH {
-  timeout 105m ssh -p "$REHEARSAL_SSH_PORT" \
+  timeout 140m ssh -p "$REHEARSAL_SSH_PORT" \
   -o ServerAliveInterval=30 -o ServerAliveCountMax=6 \
   -i "$BODYCAST_REHEARSAL_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \
   -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$BODYCAST_REHEARSAL_KNOWN_HOSTS" \

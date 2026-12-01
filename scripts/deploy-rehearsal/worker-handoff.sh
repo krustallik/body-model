@@ -112,7 +112,35 @@ for attempt in $(seq 1 300); do
   fi
   sleep 2
 done
-[[ "$worker_queue_complete" == true ]] || fail "candidate sidecar did not complete both durable refresh generations within 10 minutes"
+if [[ "$worker_queue_complete" != true ]]; then
+  training_diagnostic="$(docker exec -i bodycast-db-prod sh -lc \
+    'PGPASSWORD="$POSTGRES_PASSWORD" psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -AtF "|" -c "$1"' \
+    sh "SELECT \"requestedGeneration\", \"completedGeneration\", \"attemptCount\", COALESCE(\"lastProgressStage\", ''), COALESCE(\"lastErrorType\", '') FROM \"TrainingRefreshJob\" WHERE \"profileId\" = $worker_profile_id")" \
+    || training_diagnostic="unavailable"
+  printf 'REHEARSAL_TRAINING_REFRESH_DIAGNOSTIC=%s\n' "$training_diagnostic" >&2
+  docker logs --tail 200 bodycast-app-worker-prod 2>&1 | node --input-type=module -e '
+import { readFileSync } from "node:fs";
+const allowedEvents = new Set([
+  "training_refresh_worker_ready", "training_refresh_worker_started",
+  "training_refresh_worker_completed", "training_refresh_worker_failed",
+  "training_refresh_worker_poll_failed", "training_refresh_worker_liveness_audit_failed",
+  "training_refresh_production_generation_not_current",
+]);
+const allowedFields = ["generation", "attempt", "failedStage", "errorType", "sourceChangeCount",
+  "productionCurrent", "latestModeledDate", "invalidationGeneration",
+  "productionPublishedGeneration", "productionStaleFromDate"];
+for (const line of readFileSync(0, "utf8").split(/\r?\n/)) {
+  try {
+    const row = JSON.parse(line);
+    if (!allowedEvents.has(row.event)) continue;
+    const event = { event: row.event };
+    for (const field of allowedFields) if (row[field] !== undefined) event[field] = row[field];
+    console.error(JSON.stringify(event));
+  } catch { /* Ignore non-JSON container log lines. */ }
+}
+' || true
+  fail "candidate sidecar did not complete both durable refresh generations within 10 minutes"
+fi
 worker_log="$REHEARSAL_ROOT/run/candidate-worker.log"
 worker_events_log="$REHEARSAL_ROOT/run/candidate-worker-events.tsv"
 docker logs bodycast-app-worker-prod > "$worker_log" 2>&1 || fail "candidate worker logs could not be read"

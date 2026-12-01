@@ -535,6 +535,12 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('writeFileSync(process.argv[5]');
     expect(wrapper).toContain('h.\\"leaseToken\\" IS NULL, h.\\"leaseUntil\\" IS NULL');
     expect(wrapper).toContain('t.\\"leaseToken\\" IS NULL, t.\\"leaseUntil\\" IS NULL');
+    const failureDiagnostic = indexOf(wrapper, "REHEARSAL_TRAINING_REFRESH_DIAGNOSTIC");
+    const workerTimeout = indexOf(wrapper, 'fail "candidate sidecar did not complete both durable refresh generations within 10 minutes"');
+    expect(failureDiagnostic).toBeLessThan(workerTimeout);
+    expect(wrapper).toContain('COALESCE(\\"lastProgressStage\\", \'\'), COALESCE(\\"lastErrorType\\", \'\')');
+    expect(wrapper).toContain('"training_refresh_worker_failed"');
+    expect(wrapper).toContain('"training_refresh_worker_poll_failed"');
     expect(workflow).toContain('worker_handoff[1][3] != worker_handoff[2][3]');
     expect(workflow).toContain('len(worker_handoff[-1]) != 13');
     expect(workflow).toContain('worker_handoff[-1][9] != worker_handoff[-1][3]');

@@ -125,7 +125,7 @@ run_populated_migration_rehearsal() (
   db_migrate prisma migrate deploy > "$failure_log" 2>&1 &
   migration_pid=$!
   for attempt in $(seq 1 120); do
-    blocked_pid="$(db_query 'SELECT pid FROM pg_stat_activity WHERE wait_event_type = '\''Lock'\'' AND state = '\''active'\'' AND query ILIKE '\''%HealthSyncSnapshot_v7_invalidate_update%'\'' LIMIT 1' || true)"
+    blocked_pid="$(db_query 'SELECT a.pid FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid JOIN pg_class c ON c.oid = l.relation WHERE a.wait_event_type = '\''Lock'\'' AND a.state = '\''active'\'' AND l.locktype = '\''relation'\'' AND NOT l.granted AND c.relname = '\''HealthSyncSnapshot'\'' AND c.relnamespace = '\''public'\''::regnamespace AND a.query LIKE '\''CREATE OR REPLACE FUNCTION physiology_v7_daily_source_trigger(%'\'' LIMIT 1' || true)"
     [[ "$blocked_pid" =~ ^[0-9]+$ ]] && break
     if ! kill -0 "$migration_pid" 2>/dev/null; then break; fi
     sleep 0.25

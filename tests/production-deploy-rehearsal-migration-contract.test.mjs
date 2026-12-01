@@ -49,6 +49,10 @@ describe("populated migration deployment rehearsal contract", () => {
     const verifier = indexOf("--production-schema-postflight");
     expect(lock).toBeLessThan(deploy);
     expect(deploy).toBeLessThan(cancel);
+    expect(migration).toContain("JOIN pg_locks l ON l.pid = a.pid");
+    expect(migration).toContain(String.raw`c.relname = '\''HealthSyncSnapshot'\''`);
+    expect(migration).toContain(String.raw`a.query LIKE '\''CREATE OR REPLACE FUNCTION physiology_v7_daily_source_trigger(%'\''`);
+    expect(migration).not.toContain(String.raw`query ILIKE '\''%HealthSyncSnapshot_v7_invalidate_update%'\''`);
     expect(cancel).toBeLessThan(partial);
     expect(partial).toBeLessThan(resolve);
     expect(resolve).toBeLessThan(forward);

@@ -159,5 +159,47 @@ describe("completed session historical set clocks and energy", () => {
     expect(screen.getByText("час недоступний")).toBeTruthy();
     expect(screen.getByText("#1 8×26kg")).toBeTruthy();
     expect(screen.getByText("#2 8×36kg")).toBeTruthy();
+    expect(screen.getByText("Темп між завершеннями підходів")).toBeTruthy();
+    expect(screen.getByText("Недостатньо достовірних інтервалів")).toBeTruthy();
+  });
+
+  it("shows separate pace means for the two halves of a completed live session", async () => {
+    const session = completedSession();
+    const exercise = session.exercises[0]!;
+    session.exercises = [{
+      ...exercise,
+      sets: [
+        { ...exercise.sets[0]!, id: 1, completedAt: "2026-09-25T15:00:00.000Z" },
+        { ...exercise.sets[0]!, id: 2, completedAt: "2026-09-25T15:02:00.000Z" },
+        { ...exercise.sets[0]!, id: 3, completedAt: "2026-09-25T15:06:00.000Z" },
+        { ...exercise.sets[0]!, id: 4, completedAt: "2026-09-25T15:12:00.000Z" },
+      ],
+    }];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      return Response.json({ session });
+    }));
+
+    render(<SessionClient sessionId={11} />);
+
+    expect(await screen.findByText("Перша половина: 3 хв 0 с (2 інтервали)")).toBeTruthy();
+    expect(screen.getByText("Друга половина: 6 хв 0 с (1 інтервал)")).toBeTruthy();
+    expect(screen.getByText(/Середній інтервал може включати відпочинок і час внесення/)).toBeTruthy();
+  });
+
+  it("does not infer pace for retrospective sessions", async () => {
+    const session = completedSession();
+    session.entryMode = ENTRY_MODE.RETROSPECTIVE;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      return Response.json({ session });
+    }));
+
+    render(<SessionClient sessionId={11} />);
+
+    await screen.findByText("270 активних ккал · Оцінка сили BodyCast");
+    expect(screen.queryByText("Темп між завершеннями підходів")).toBeNull();
   });
 });

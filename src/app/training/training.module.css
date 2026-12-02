@@ -2776,6 +2776,10 @@ a.editMenuItem + .editMenuDanger {
   font-variant-numeric: tabular-nums;
 }
 
+.sessionPaceMeta { grid-column: 1 / -1; }
+.sessionPaceValues { display: grid; gap: 0.2rem; }
+.sessionPaceNote { display: block; margin-top: 0.25rem; color: var(--muted); font-size: 0.72rem; font-weight: 500; line-height: 1.4; }
+
 .candidateList {
   display: grid;
   gap: 0.55rem;

@@ -17,6 +17,7 @@ import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal"
 import { setExecutionOverrideReadSchema, setExecutionOverrideV2Schema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
 import { setExecutionOverrideWriteSchema } from "@/modules/training/training.schema";
 import { sessionPlanCompletion } from "@/modules/training/session-plan-completion";
+import { summarizeLiveSessionPace } from "@/modules/training/session-pace";
 import { shouldAutoAdvanceAfterSet } from "@/modules/training/auto-advance";
 import type {
   ExerciseCatalogDto,
@@ -82,6 +83,30 @@ function setMatchesSavePayload(set: StrengthSetDto, payload: Record<string, unkn
     const actual = key === "loadAccountingOverride" ? persisted[key] ?? null : persisted[key];
     return stableJson(actual) === stableJson(value);
   });
+}
+
+function formatPaceMean(seconds: number, uk: boolean): string {
+  const roundedSeconds = Math.round(seconds);
+  const minutes = Math.floor(roundedSeconds / 60);
+  const remainingSeconds = roundedSeconds % 60;
+  if (minutes === 0) return `${remainingSeconds} ${uk ? "с" : "sec"}`;
+  return uk
+    ? `${minutes} хв ${remainingSeconds} с`
+    : `${minutes} min ${remainingSeconds} sec`;
+}
+
+function formatPaceIntervalCount(count: number, uk: boolean): string {
+  if (!uk) return `${count} ${count === 1 ? "interval" : "intervals"}`;
+  const lastTwoDigits = count % 100;
+  const lastDigit = count % 10;
+  const noun = lastTwoDigits >= 11 && lastTwoDigits <= 14
+    ? "інтервалів"
+    : lastDigit === 1
+      ? "інтервал"
+      : lastDigit >= 2 && lastDigit <= 4
+        ? "інтервали"
+        : "інтервалів";
+  return `${count} ${noun}`;
 }
 
 export async function setCreatePayloadDigest(
@@ -313,6 +338,12 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   const previousExercise = exerciseIndex > 0 ? exercises[exerciseIndex - 1] ?? null : null;
   const nextExercise = exerciseIndex < exercises.length - 1 ? exercises[exerciseIndex + 1] ?? null : null;
   const completion = sessionPlanCompletion(exercises);
+  const sessionPace = useMemo(
+    () => session?.entryMode === "LIVE" && session.status === SESSION_STATUS.COMPLETED
+      ? summarizeLiveSessionPace(session.exercises.flatMap((exercise) => exercise.sets))
+      : null,
+    [session],
+  );
 
   async function persistTerminalCreateOperation(
     operation: StoredSetCreateOperation,
@@ -1763,6 +1794,24 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
                   <dt>{uk ? "Кінець" : "Ended"}</dt>
                   <dd>{session.webEndedAt ? formatClock(session.webEndedAt, intlLocale) : "—"}</dd>
                 </div>
+                {session.entryMode === "LIVE" && session.status === SESSION_STATUS.COMPLETED && (
+                  <div className={styles.sessionPaceMeta}>
+                    <dt>{uk ? "Темп між завершеннями підходів" : "Pace between set completions"}</dt>
+                    <dd>
+                      {sessionPace ? (
+                        <span className={styles.sessionPaceValues}>
+                          <span>{uk ? "Перша половина" : "First half"}: {formatPaceMean(sessionPace.firstHalfMeanSeconds, uk)} ({formatPaceIntervalCount(sessionPace.firstHalfIntervalCount, uk)})</span>
+                          <span>{uk ? "Друга половина" : "Second half"}: {formatPaceMean(sessionPace.secondHalfMeanSeconds, uk)} ({formatPaceIntervalCount(sessionPace.secondHalfIntervalCount, uk)})</span>
+                        </span>
+                      ) : (uk ? "Недостатньо достовірних інтервалів" : "Not enough reliable intervals")}
+                      <span className={styles.sessionPaceNote}>
+                        {uk
+                          ? "Середній інтервал може включати відпочинок і час внесення; це темп тренування, а не тривалість виконання підходу."
+                          : "The average interval may include rest and logging time; it describes training pace, not set duration."}
+                      </span>
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt>{uk ? "Звичайний тоннаж" : "Ordinary tonnage"}</dt>
                   <dd>

@@ -108,7 +108,7 @@ ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
     echo \"REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB=\$(df -Pk '$REMOTE_HOME' | awk 'NR == 2 { print \$4 }')\"; \
     install -d -m 700 -- '$REMOTE_CACHE_PATH'; \
     [[ -d '$REMOTE_CACHE_PATH' && ! -L '$REMOTE_CACHE_PATH' ]]; \
-    [[ "\$(stat -c '%d' '$REMOTE_HOME')" == "\$(stat -c '%d' '$REMOTE_CACHE_PATH')" ]] || { \
+    [[ \"\$(stat -c '%d' '$REMOTE_HOME')\" == \"\$(stat -c '%d' '$REMOTE_CACHE_PATH')\" ]] || { \
       echo 'The rehearsal image cache is not on the measured home filesystem.' >&2; exit 1; }; \
     [[ ! -e '$REMOTE_CANDIDATE_IMAGE_TAR' && ! -L '$REMOTE_CANDIDATE_IMAGE_TAR' ]]; \
     [[ ! -e '$REMOTE_BASE_IMAGE_TAR' && ! -L '$REMOTE_BASE_IMAGE_TAR' ]] && \

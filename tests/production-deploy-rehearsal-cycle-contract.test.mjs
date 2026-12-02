@@ -23,6 +23,7 @@ const wrapper = entrypoint.replace(moduleSource, (sourceLine, indent, moduleName
 });
 const workflowFile = readFileSync(resolve(".github/workflows/deploy-rehearsal.yml"), "utf8").replace(/\r\n/g, "\n");
 const workflowRunner = readFileSync(resolve("scripts/deploy-rehearsal/workflow-runner.sh"), "utf8").replace(/\r\n/g, "\n");
+const migrationSafetyWorkflow = readFileSync(resolve(".github/workflows/production-migration-safety-ci.yml"), "utf8").replace(/\r\n/g, "\n");
 const workflow = `${workflowFile}\n${workflowRunner}`;
 const compose = readFileSync(resolve("docker-compose.prod.yml"), "utf8").replace(/\r\n/g, "\n");
 const runbook = readFileSync(resolve("docs/development/production-deploy.md"), "utf8").replace(/\r\n/g, "\n");
@@ -34,6 +35,12 @@ function indexOf(source, fragment) {
 }
 
 describe("isolated deployment rehearsal cycle contract", () => {
+  it("syntax-checks every rehearsal shell module in the existing safety workflow", () => {
+    expect(migrationSafetyWorkflow).toContain("for script in scripts/deploy-migrate.sh");
+    expect(migrationSafetyWorkflow).toContain('bash -n "$script"');
+    expect(migrationSafetyWorkflow).toContain("scripts/deploy-rehearsal.sh scripts/deploy-rehearsal/*.sh");
+  });
+
   it("keeps runner-side orchestration outside the Actions inline expression block", () => {
     expect(workflowFile).toContain("SCENARIO: ${{ needs.authorize.outputs.scenario }}");
     expect(workflowFile).toContain("run: bash scripts/deploy-rehearsal/workflow-runner.sh");
@@ -265,6 +272,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     const cacheFilesystemCheck = workflowRunner.indexOf("stat -c '%d' '$REMOTE_CACHE_PATH'");
     const remoteDiskPreflight = workflowRunner.indexOf('remote_disk_available_kib >= REHEARSAL_DISK_RESERVE_KIB + REHEARSAL_IMAGE_CACHE_PEAK_KIB');
     const firstArtifactDownload = workflowRunner.indexOf('download_image_artifact candidate');
+    expect(workflowRunner).toContain(String.raw`[[ \"\$(stat -c '%d' '$REMOTE_HOME')\" == \"\$(stat -c '%d' '$REMOTE_CACHE_PATH')\" ]]`);
     expect(imageMemberSizeGuard).toBeGreaterThanOrEqual(0);
     expect(imageMemberSizeGuard).toBeLessThan(imageMemberExtraction);
     expect(remoteDiskPreflight).toBeGreaterThanOrEqual(0);

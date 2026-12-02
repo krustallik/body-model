@@ -63,8 +63,10 @@ describe("Dashboard activity and priority cards", () => {
         loggedSetCount: 8,
       }],
     };
+    const requests: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      requests.push(url);
       if (url.includes("/api/v1/dashboard")) {
         return Response.json({
           today: null,
@@ -72,7 +74,7 @@ describe("Dashboard activity and priority cards", () => {
           recentDays: [],
           recentTrainingDays: [todayFact],
           hasToday: false,
-          lastSync: { at: null, status: null },
+          lastSync: { at: "2026-12-01T10:00:00.000Z", status: null },
           restingHeartRate: { latestBpm: null, timestamp: null },
           sleep: null,
         });
@@ -91,6 +93,12 @@ describe("Dashboard activity and priority cards", () => {
 
     expect((await screen.findByRole("link", { name: "Resume workout" })).getAttribute("href")).toBe("/training/sessions/44?returnTo=%2Fdashboard");
     expect(screen.getByText("Light handling / packing")).toBeTruthy();
+    expect(screen.queryByText("Sync status")).toBeNull();
+    expect(screen.queryByText("Not tracked")).toBeNull();
+    expect(screen.getByText("Latest data update")).toBeTruthy();
+    expect(screen.getAllByText("Today’s record").length).toBeGreaterThan(0);
+    expect(screen.getByText("Today updatedAt")).toBeTruthy();
+    expect(requests.some((url) => url.includes("/api/v1/dashboard"))).toBe(true);
     expect(screen.getByText("Work activity")).toBeTruthy();
     const workout = screen.getByText("Strength Training").closest("details");
     expect(workout).toBeTruthy();

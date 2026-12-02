@@ -32,8 +32,10 @@ import type {
   DailyMetricListQuery,
   UpdateDailyMetricInput,
 } from "./day.schema";
-import type { DailyMetricDto, NightlySleepSummaryDto } from "./day.types";
+import { DAILY_METRIC_FIELDS, type DailyMetricDto, type NightlySleepSummaryDto } from "./day.types";
 import { requireProfileId } from "@/modules/profile/profile-scope";
+import { HISTORY_PAGE_SIZE, historyDateKeyPage } from "./history-pagination";
+import type { HistoryChartDay } from "./history-chart-data";
 
 const dailyMetricSelect = {
   date: true,
@@ -383,17 +385,16 @@ export class DailyMetricRepository {
     return (await this.listWithTrainingFacts(query)).days;
   }
 
-  async listWithTrainingFacts(query: DailyMetricListQuery): Promise<{
+  async listWithTrainingFacts(query: DailyMetricListQuery, selectedTrainingDateKeys?: readonly string[]): Promise<{
     days: DailyMetricDto[];
     trainingDays: TrainingDayFact[];
   }> {
     const records = await this.client.dailyHealthData.findMany({
       where: {
         profileId: this.profileId,
-        date: {
-          ...(query.from ? { gte: query.from } : {}),
-          ...(query.to ? { lte: query.to } : {}),
-        },
+        date: selectedTrainingDateKeys === undefined
+          ? { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lte: query.to } : {}) }
+          : { in: [...selectedTrainingDateKeys] },
       },
       orderBy: { date: "desc" },
       take: query.limit,
@@ -402,12 +403,18 @@ export class DailyMetricRepository {
     });
 
     const dates = records.map(({ date }) => date);
+    const selectedDates = selectedTrainingDateKeys === undefined ? dates : [...selectedTrainingDateKeys];
     const pageDates = records.map(({ date }) => date).sort();
-    const factsRange = query.includeTrainingDays === false && pageDates.length > 0
-      ? { from: pageDates[0], to: pageDates.at(-1) }
+    const trainingRangeDates = selectedTrainingDateKeys === undefined
+      ? pageDates
+      : [...selectedTrainingDateKeys].sort();
+    const factsRange = query.includeTrainingDays === false && trainingRangeDates.length > 0
+      ? { from: trainingRangeDates[0], to: trainingRangeDates.at(-1) }
       : { from: query.from, to: query.to };
     const eventFacts = query.includeTrainingDays === false && pageDates.length === 0
-      ? []
+      ? selectedTrainingDateKeys === undefined || selectedTrainingDateKeys.length === 0
+        ? []
+        : await this.trainingFacts.list(factsRange)
       : await this.trainingFacts.list(factsRange);
     const factByDate = new Map(eventFacts.map((fact) => [fact.date, fact]));
     const trainingDaysByDate = new Map<string, TrainingDayFact>();
@@ -422,6 +429,11 @@ export class DailyMetricRepository {
           if (!trainingDaysByDate.has(date)) trainingDaysByDate.set(date, emptyTrainingDayFact(date));
         }
       }
+    } else if (selectedTrainingDateKeys !== undefined) {
+      const selectedDateSet = new Set(selectedTrainingDateKeys);
+      for (const fact of eventFacts) {
+        if (selectedDateSet.has(fact.date)) trainingDaysByDate.set(fact.date, fact);
+      }
     }
     const trainingDays = [...trainingDaysByDate.values()].sort((left, right) => right.date.localeCompare(left.date));
 
@@ -429,18 +441,18 @@ export class DailyMetricRepository {
       heartRateSample?: { findMany(args: unknown): Promise<Array<{ date: string; timestamp: Date; bpm: number }>> };
       restingHeartRateSample?: { findMany(args: unknown): Promise<Array<{ date: string; timestamp: Date; bpm: number }>> };
     };
-    if (dates.length === 0) {
+    if (selectedDates.length === 0) {
       return { days: [], trainingDays };
     }
 
     const [heartRateRows, restingRows, sleepByDate] = await Promise.all([
       readClient.heartRateSample
-        ? readClient.heartRateSample.findMany({ where: { profileId: this.profileId, date: { in: dates } }, select: { date: true, timestamp: true, bpm: true }, orderBy: { timestamp: "asc" } })
+        ? readClient.heartRateSample.findMany({ where: { profileId: this.profileId, date: { in: selectedDates } }, select: { date: true, timestamp: true, bpm: true }, orderBy: { timestamp: "asc" } })
         : Promise.resolve([] as Array<{ date: string; timestamp: Date; bpm: number }>),
       readClient.restingHeartRateSample
-        ? readClient.restingHeartRateSample.findMany({ where: { profileId: this.profileId, date: { in: dates } }, select: { date: true, timestamp: true, bpm: true }, orderBy: { timestamp: "asc" } })
+        ? readClient.restingHeartRateSample.findMany({ where: { profileId: this.profileId, date: { in: selectedDates } }, select: { date: true, timestamp: true, bpm: true }, orderBy: { timestamp: "asc" } })
         : Promise.resolve([] as Array<{ date: string; timestamp: Date; bpm: number }>),
-      new SleepRepository(this.profileId, this.client).summariesByDates(dates),
+      new SleepRepository(this.profileId, this.client).summariesByDates(selectedDates),
     ]);
     const group = (rows: Array<{ date: string; timestamp: Date; bpm: number }>) => rows.reduce<Map<string, Array<{ timestamp: Date; bpm: number }>>>((result, row) => {
       result.set(row.date, [...(result.get(row.date) ?? []), { timestamp: row.timestamp, bpm: row.bpm }]);
@@ -448,13 +460,137 @@ export class DailyMetricRepository {
     }, new Map());
     const heartRate = group(heartRateRows);
     const restingHeartRate = group(restingRows);
-    const days = records.map((record) => toDto(
+    const dayByDate = new Map(records.map((record) => [record.date, toDto(
       record,
       { heartRate: heartRate.get(record.date) ?? [], restingHeartRate: restingHeartRate.get(record.date) ?? [] },
       sleepByDate.get(record.date) ?? null,
       factByDate.get(record.date) ?? emptyTrainingDayFact(record.date),
-    ));
+    )]));
+    if (selectedTrainingDateKeys !== undefined) {
+      for (const date of selectedTrainingDateKeys) {
+        if (dayByDate.has(date)) continue;
+        const fact = factByDate.get(date) ?? emptyTrainingDayFact(date);
+        const summary = summarizeDayWorkouts({ workouts: rawWorkoutEvents(fact), legacyStrengthTrainingMinutes: null, trainingDayFact: fact });
+        const emptyMetrics = Object.fromEntries(DAILY_METRIC_FIELDS.map((field) => [field, null])) as Record<(typeof DAILY_METRIC_FIELDS)[number], number | null>;
+        const resting = heartRateSummary(restingHeartRate.get(date));
+        dayByDate.set(date, {
+          ...emptyMetrics,
+          date,
+          updatedAt: null,
+          hasHealthRecord: false,
+          workouts: summary.workouts,
+          totalWorkoutMinutes: summary.totalWorkoutMinutes,
+          workoutSource: summary.workoutSource,
+          workoutFeedObserved: null,
+          trainingDayFact: fact,
+          heartRate: heartRateSummary(heartRate.get(date)),
+          restingHeartRate: resting,
+          restingHeartRateBpm: resting.latestBpm,
+          sleepMinutes: sleepByDate.get(date)?.totalSleepMinutes ?? null,
+          sleep: sleepByDate.get(date) ?? null,
+        });
+      }
+    }
+    const days = [...dayByDate.values()].sort((left, right) => right.date.localeCompare(left.date));
     return { days, trainingDays };
+  }
+
+  async historyPage(input: { from?: string; to: string; page: number }): Promise<{
+    days: DailyMetricDto[];
+    trainingDays: TrainingDayFact[];
+    page: number;
+    pageCount: number;
+    totalDateKeys: number;
+    hasPrevious: boolean;
+    hasNext: boolean;
+  }> {
+    const range = { ...(input.from ? { from: input.from } : {}), to: input.to };
+    const [healthRows, trainingDateKeys] = await Promise.all([
+      this.client.dailyHealthData.findMany({
+        where: {
+          profileId: this.profileId,
+          date: {
+            ...(input.from ? { gte: input.from } : {}),
+            lte: input.to,
+          },
+        },
+        distinct: ["date"],
+        orderBy: { date: "desc" },
+        select: { date: true },
+      }),
+      this.trainingFacts.listDateKeys(range),
+    ]);
+    const datePage = historyDateKeyPage({
+      healthDateKeys: healthRows.map(({ date }) => date),
+      trainingDateKeys,
+      requestedPage: input.page,
+      pageSize: HISTORY_PAGE_SIZE,
+    });
+    if (datePage.dateKeys.length === 0) {
+      return {
+        days: [], trainingDays: [], page: datePage.page, pageCount: datePage.pageCount,
+        totalDateKeys: datePage.totalDateKeys, hasPrevious: datePage.hasPrevious, hasNext: datePage.hasNext,
+      };
+    }
+
+    const daysRange = {
+      from: datePage.dateKeys.at(-1)!,
+      to: datePage.dateKeys[0]!,
+      limit: HISTORY_PAGE_SIZE,
+      offset: 0,
+      includeTrainingDays: false as const,
+    };
+    const { days, trainingDays } = await this.listWithTrainingFacts(daysRange, datePage.dateKeys);
+    return {
+      days,
+      trainingDays,
+      page: datePage.page,
+      pageCount: datePage.pageCount,
+      totalDateKeys: datePage.totalDateKeys,
+      hasPrevious: datePage.hasPrevious,
+      hasNext: datePage.hasNext,
+    };
+  }
+
+  async historyChart(input: { from?: string; to: string }): Promise<HistoryChartDay[]> {
+    const [healthRows, trainingDays] = await Promise.all([
+      this.client.dailyHealthData.findMany({
+        where: {
+          profileId: this.profileId,
+          date: { ...(input.from ? { gte: input.from } : {}), lte: input.to },
+        },
+        orderBy: { date: "asc" },
+        select: {
+          date: true, weightKg: true, bodyFatPercent: true, caloriesKcal: true,
+          proteinG: true, fatG: true, carbsG: true, steps: true, walkingDistanceKm: true,
+          restingHeartRateSamples: { select: { timestamp: true, bpm: true }, orderBy: { timestamp: "asc" } },
+        },
+      }),
+      this.trainingFacts.listChartFacts({ from: input.from, to: input.to }),
+    ]);
+    const dates = [...new Set([...healthRows.map(({ date }) => date), ...trainingDays.map(({ date }) => date)])];
+    const sleepByDate = await new SleepRepository(this.profileId, this.client).summariesByDates(dates);
+    const healthByDate = new Map(healthRows.map((row) => [row.date, row]));
+    const trainingByDate = new Map(trainingDays.map((fact) => [fact.date, fact]));
+    return dates.sort((left, right) => left.localeCompare(right)).map((date) => {
+      const health = healthByDate.get(date);
+      const training = trainingByDate.get(date);
+      return {
+        date,
+        weightKg: health?.weightKg ?? null,
+        bodyFatPercent: decimalToNumber(health?.bodyFatPercent ?? null),
+        caloriesKcal: health?.caloriesKcal ?? null,
+        proteinG: health?.proteinG ?? null,
+        fatG: health?.fatG ?? null,
+        carbsG: health?.carbsG ?? null,
+        steps: health?.steps ?? null,
+        walkingDistanceKm: decimalToNumber(health?.walkingDistanceKm ?? null),
+        sleepMinutes: sleepByDate.get(date)?.totalSleepMinutes ?? null,
+        restingHeartRateLatest: health?.restingHeartRateSamples.at(-1)?.bpm ?? null,
+        totalWorkoutMinutes: training ? training.durationMinutes : health ? 0 : null,
+        workoutEventCount: training?.eventCount ?? 0,
+      };
+    });
   }
 
   async trainingDayFactForDate(date: string): Promise<TrainingDayFact> {

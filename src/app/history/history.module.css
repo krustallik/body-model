@@ -781,6 +781,11 @@
 }
 .panelHeader { padding: 1rem 1.1rem; background: color-mix(in srgb, var(--surface-2) 82%, var(--panel-accent) 18%); border-bottom: 1px solid var(--line); }
 .panelHeader p { font-size: 0.78rem; }
+.pagination { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.35rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--line); }
+.pagination button { min-width: 2.5rem; min-height: 2.5rem; padding: 0.45rem 0.65rem; color: var(--text-secondary); background: var(--surface-2); border: 1px solid var(--border); border-radius: 0.55rem; font: inherit; font-size: 0.8rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pagination button[aria-current="page"] { color: var(--ink); background: color-mix(in srgb, var(--primary) 16%, var(--surface-2)); border-color: color-mix(in srgb, var(--primary) 48%, var(--border)); }
+.pagination button:disabled { opacity: 0.45; cursor: not-allowed; }
+.pagination button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .secondaryButton { padding: 0.55rem 0.85rem; background: var(--surface-2); }
 .tableWrap { min-width: 0; overscroll-behavior-inline: contain; scrollbar-color: var(--border-strong) var(--inset); }
 .tableWrap th { color: var(--text-secondary); background: color-mix(in srgb, var(--surface-2) 86%, var(--panel-accent) 14%); font-size: 0.76rem; }
@@ -824,6 +829,8 @@
   .heartRateDayMeta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .panel { overflow: visible; }
   .panelHeader { padding: 0.95rem 1rem; border-bottom: 1px solid var(--line); }
+  .pagination { gap: 0.25rem; padding-inline: 0.55rem; }
+  .pagination button { min-width: 2.7rem; min-height: 2.7rem; }
   .desktopTable { display: none; }
   .mobileDayCards { display: grid; gap: 0.7rem; }
 }

@@ -23,6 +23,7 @@ import {
 import { requireProfileId } from "@/modules/profile/profile-scope";
 
 export type TrainingDayFactRange = { from?: string; to?: string };
+export type TrainingDayChartFact = Pick<TrainingDayFact, "date" | "eventCount" | "durationMinutes">;
 
 const DERIVED_TRAINING_ENERGY_FIELDS = [
   "canonicalEnergyResolution",
@@ -211,6 +212,150 @@ export class TrainingDayFactRepository {
   private readonly profileId: number;
   constructor(profileId: number, private readonly client: PrismaClient = prisma) {
     this.profileId = requireProfileId(profileId);
+  }
+
+  /** Return event dates without loading exercise, set, or energy-detail payloads. */
+  async listDateKeys(range: TrainingDayFactRange = {}): Promise<string[]> {
+    const instantRange = {
+      ...(range.from ? { gte: new Date(`${addCalendarDays(range.from, -2)}T00:00:00.000Z`) } : {}),
+      ...(range.to ? { lt: new Date(`${addCalendarDays(range.to, 3)}T00:00:00.000Z`) } : {}),
+    };
+    const timeFilter = Object.keys(instantRange).length > 0 ? { startAt: instantRange } : {};
+    const diaryTimeFilter = { not: null, ...instantRange };
+    const [workouts, diarySessions, episodes] = await Promise.all([
+      this.client.workout.findMany({
+        where: { profileId: this.profileId, ...timeFilter },
+        select: { id: true, sourceIdentity: true, startAt: true, hiddenFromHistory: true, matchedDiarySession: { select: { id: true } } },
+        orderBy: { startAt: "asc" },
+      }),
+      this.client.strengthDiarySession.findMany({
+        where: {
+          profileId: this.profileId,
+          entryMode: "LIVE",
+          matchedWorkoutId: null,
+          webStartedAt: diaryTimeFilter,
+          OR: [
+            { status: { in: ["ACTIVE", "COMPLETED"] } },
+            { status: "CANCELLED", exercises: { some: { sets: { some: {} } } } },
+          ],
+        } satisfies Prisma.StrengthDiarySessionWhereInput,
+        select: { webStartedAt: true },
+        orderBy: { webStartedAt: "asc" },
+      }),
+      this.client.modelEpisode.findMany({
+        where: { profileId: this.profileId },
+        select: { startDate: true, timezone: true, active: true },
+        orderBy: [{ startDate: "asc" }, { id: "asc" }],
+      }),
+    ]);
+
+    const canonicalWorkouts = new Map<string, (typeof workouts)[number]>();
+    for (const row of workouts) {
+      const identity = row.sourceIdentity.trim() || `workout-id:${row.id}`;
+      const current = canonicalWorkouts.get(identity);
+      if (!current || Number(row.hiddenFromHistory) > Number(current.hiddenFromHistory)
+        || (!current.matchedDiarySession && row.matchedDiarySession)) canonicalWorkouts.set(identity, row);
+    }
+    const dates = new Set<string>();
+    for (const row of canonicalWorkouts.values()) {
+      const { date } = episodeTimeContextForInstantV1(episodes, row.startAt);
+      if ((!range.from || date >= range.from) && (!range.to || date <= range.to)) dates.add(date);
+    }
+    for (const row of diarySessions) {
+      if (row.webStartedAt === null) continue;
+      const { date } = episodeTimeContextForInstantV1(episodes, row.webStartedAt);
+      if ((!range.from || date >= range.from) && (!range.to || date <= range.to)) dates.add(date);
+    }
+    return [...dates].sort((left, right) => right.localeCompare(left));
+  }
+
+  /** Read only the occurrence and duration fields needed by History charts. */
+  async listChartFacts(range: TrainingDayFactRange = {}): Promise<TrainingDayChartFact[]> {
+    const instantRange = {
+      ...(range.from ? { gte: new Date(`${addCalendarDays(range.from, -2)}T00:00:00.000Z`) } : {}),
+      ...(range.to ? { lt: new Date(`${addCalendarDays(range.to, 3)}T00:00:00.000Z`) } : {}),
+    };
+    const timeFilter = Object.keys(instantRange).length > 0 ? { startAt: instantRange } : {};
+    const diaryTimeFilter = { not: null, ...instantRange };
+    const [workouts, diarySessions, episodes] = await Promise.all([
+      this.client.workout.findMany({
+        where: { profileId: this.profileId, ...timeFilter },
+        select: {
+          id: true, sourceIdentity: true, startAt: true, endAt: true,
+          durationMinutes: true, hiddenFromHistory: true,
+          matchedDiarySession: { select: { id: true } },
+        },
+        orderBy: { startAt: "asc" },
+      }),
+      this.client.strengthDiarySession.findMany({
+        where: {
+          profileId: this.profileId,
+          entryMode: "LIVE",
+          matchedWorkoutId: null,
+          webStartedAt: diaryTimeFilter,
+          OR: [
+            { status: { in: ["ACTIVE", "COMPLETED"] } },
+            { status: "CANCELLED", exercises: { some: { sets: { some: {} } } } },
+          ],
+        } satisfies Prisma.StrengthDiarySessionWhereInput,
+        select: { webStartedAt: true, webEndedAt: true },
+        orderBy: { webStartedAt: "asc" },
+      }),
+      this.client.modelEpisode.findMany({
+        where: { profileId: this.profileId },
+        select: { startDate: true, timezone: true, active: true },
+        orderBy: [{ startDate: "asc" }, { id: "asc" }],
+      }),
+    ]);
+
+    const canonicalWorkouts = new Map<string, (typeof workouts)[number]>();
+    for (const row of workouts) {
+      const identity = row.sourceIdentity.trim() || `workout-id:${row.id}`;
+      const current = canonicalWorkouts.get(identity);
+      if (!current || Number(row.hiddenFromHistory) > Number(current.hiddenFromHistory)
+        || (!current.matchedDiarySession && row.matchedDiarySession)) canonicalWorkouts.set(identity, row);
+    }
+
+    const durationsByDate = new Map<string, Array<number | null>>();
+    const hiddenCountsByDate = new Map<string, number>();
+    for (const row of canonicalWorkouts.values()) {
+      const { date } = episodeTimeContextForInstantV1(episodes, row.startAt);
+      if ((range.from && date < range.from) || (range.to && date > range.to)) continue;
+      if (row.hiddenFromHistory) {
+        hiddenCountsByDate.set(date, (hiddenCountsByDate.get(date) ?? 0) + 1);
+        continue;
+      }
+      const duration = typeof row.durationMinutes === "number" && Number.isFinite(row.durationMinutes) && row.durationMinutes > 0
+        ? row.durationMinutes
+        : row.endAt !== null && row.endAt > row.startAt
+          ? (row.endAt.getTime() - row.startAt.getTime()) / 60_000
+          : null;
+      durationsByDate.set(date, [...(durationsByDate.get(date) ?? []), duration]);
+    }
+    for (const row of diarySessions) {
+      if (row.webStartedAt === null) continue;
+      const { date } = episodeTimeContextForInstantV1(episodes, row.webStartedAt);
+      if ((range.from && date < range.from) || (range.to && date > range.to)) continue;
+      const duration = row.webEndedAt !== null && row.webEndedAt > row.webStartedAt
+        ? (row.webEndedAt.getTime() - row.webStartedAt.getTime()) / 60_000
+        : null;
+      durationsByDate.set(date, [...(durationsByDate.get(date) ?? []), duration]);
+    }
+
+    const dates = new Set([...durationsByDate.keys(), ...hiddenCountsByDate.keys()]);
+    return [...dates].sort((left, right) => left.localeCompare(right)).map((date) => {
+      const durations = durationsByDate.get(date) ?? [];
+      const hiddenCount = hiddenCountsByDate.get(date) ?? 0;
+      const eventCount = durations.length + hiddenCount;
+      return {
+        date,
+        eventCount,
+        durationMinutes: eventCount === 0 ? 0
+          : hiddenCount > 0 || durations.some((duration) => duration === null)
+            ? null
+            : durations.reduce<number>((sum, duration) => sum + (duration ?? 0), 0),
+      };
+    });
   }
 
   async list(range: TrainingDayFactRange = {}): Promise<TrainingDayFact[]> {

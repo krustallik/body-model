@@ -32,7 +32,7 @@ vi.mock("@/i18n/i18n-provider", () => ({
 }));
 
 vi.mock("./history-charts", () => ({
-  HistoryCharts: () => <div data-testid="history-charts" />,
+  HistoryCharts: ({ loading }: { loading?: boolean }) => <div data-testid="history-charts" aria-busy={loading} />,
 }));
 
 vi.mock("./heart-rate-day-chart", () => ({
@@ -44,7 +44,7 @@ vi.mock("./sleep-night-chart", () => ({
 }));
 
 vi.mock("@/app/history/history-charts", () => ({
-  HistoryCharts: () => <div data-testid="history-charts" />,
+  HistoryCharts: ({ loading }: { loading?: boolean }) => <div data-testid="history-charts" aria-busy={loading} />,
 }));
 
 vi.mock("@/app/history/heart-rate-day-chart", () => ({
@@ -97,6 +97,27 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function pageBody(
+  days: DailyMetricDto[],
+  trainingDays: TrainingDayFact[] = [],
+  page = 1,
+  totalDateKeys = new Set([
+    ...days.map(({ date }) => date),
+    ...trainingDays.filter(({ eventCount }) => eventCount > 0).map(({ date }) => date),
+  ]).size,
+) {
+  const pageCount = Math.ceil(totalDateKeys / 10);
+  return {
+    days,
+    trainingDays,
+    page: pageCount === 0 ? 1 : Math.min(page, pageCount),
+    pageCount,
+    totalDateKeys,
+    hasPrevious: page > 1,
+    hasNext: pageCount > 0 && page < pageCount,
+  };
+}
+
 function eventFact(date: string, id: string): TrainingDayFact {
   return {
     date,
@@ -131,6 +152,7 @@ function shiftDate(date: string, days: number): string {
 describe("HistoryClient workout cell interaction", () => {
   afterEach(() => {
     cleanup();
+    window.history.replaceState(null, "", "/");
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -185,40 +207,38 @@ describe("HistoryClient workout cell interaction", () => {
     ];
 
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/api/v1/days")) return jsonResponse({
-        days: rows,
-        trainingDays: [{
-          date: "2026-09-04",
-          eventCount: 0,
-          durationMinutes: 0,
-          hiddenEventCount: 0,
-          events: [],
-        }, {
-          date: "2026-09-05",
-          eventCount: 1,
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/history") return jsonResponse(pageBody(rows, [{
+        date: "2026-09-04",
+        eventCount: 0,
+        durationMinutes: 0,
+        hiddenEventCount: 0,
+        events: [],
+      }, {
+        date: "2026-09-05",
+        eventCount: 1,
+        durationMinutes: null,
+        hiddenEventCount: 0,
+        events: [{
+          eventId: "diary:99",
+          source: "diary",
+          type: "Traditional Strength Training",
+          occurrenceAt: "2026-09-05T10:00:00.000Z",
+          endAt: null,
           durationMinutes: null,
-          hiddenEventCount: 0,
-          events: [{
-            eventId: "diary:99",
-            source: "diary",
-            type: "Traditional Strength Training",
-            occurrenceAt: "2026-09-05T10:00:00.000Z",
-            endAt: null,
-            durationMinutes: null,
-            activeEnergyKcal: null,
-            energySource: "unavailable",
-            executionStatus: "in-progress",
-            workoutId: null,
-            diarySessionId: 99,
-            diaryProgramName: "Live session",
-            diaryOnly: true,
-            exerciseDetailAvailability: "no-logged-sets",
-            loggedSetCount: 0,
-          }],
+          activeEnergyKcal: null,
+          energySource: "unavailable",
+          executionStatus: "in-progress",
+          workoutId: null,
+          diarySessionId: 99,
+          diaryProgramName: "Live session",
+          diaryOnly: true,
+          exerciseDetailAvailability: "no-logged-sets",
+          loggedSetCount: 0,
         }],
-      });
-      if (url.includes("/api/v1/work-intervals")) {
+      }]));
+      if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
+      if (url.pathname === "/api/v1/work-intervals") {
         return jsonResponse({ intervals: [{ date: "2026-09-03" }] });
       }
       return jsonResponse({ error: "unexpected" }, 500);
@@ -270,13 +290,12 @@ describe("HistoryClient workout cell interaction", () => {
     expect(screen.getByRole("dialog", { hidden: true })).toBeTruthy();
   });
 
-  it("paginates all Health history without losing or duplicating event-only dates", async () => {
+  it("pages the server-paginated date union independently from the chart range", async () => {
     const healthDates = Array.from({ length: 200 }, (_, index) => {
       const date = new Date(Date.UTC(2025, 0, 1 - index * 5));
       return date.toISOString().slice(0, 10);
     });
-    const healthPages = [healthDates.slice(0, 100), healthDates.slice(100)];
-    const pageBoundaryEventDate = shiftDate(healthDates[100]!, 2);
+    const pageBoundaryEventDate = shiftDate(healthDates[10]!, 2);
     const afterLatestHealthEventDate = shiftDate(healthDates[0]!, 9);
     const noHealthRowsEventDate = shiftDate(healthDates.at(-1)!, -30);
     const allHistoryFacts = [
@@ -284,18 +303,23 @@ describe("HistoryClient workout cell interaction", () => {
       eventFact(pageBoundaryEventDate, "902"),
       eventFact(afterLatestHealthEventDate, "903"),
     ];
+    const allDateKeys = [...new Set([...healthDates, ...allHistoryFacts.map(({ date }) => date)])]
+      .sort((left, right) => right.localeCompare(left));
+    const pageCount = Math.ceil(allDateKeys.length / 10);
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/v1/days") {
-        if (url.searchParams.has("from")) return jsonResponse({ days: [], trainingDays: [] });
-        const offset = Number(url.searchParams.get("offset") ?? 0);
-        const page = offset / 100;
-        return jsonResponse({
-          days: (healthPages[page] ?? []).map((date) => day(date)),
-          trainingDays: offset === 0 ? allHistoryFacts : [],
-        });
+      if (url.pathname === "/api/v1/history") {
+        const page = Number(url.searchParams.get("page") ?? 1);
+        const dateKeys = new Set(allDateKeys.slice((page - 1) * 10, page * 10));
+        return jsonResponse(pageBody(
+          healthDates.filter((date) => dateKeys.has(date)).map((date) => day(date)),
+          allHistoryFacts.filter(({ date }) => dateKeys.has(date)),
+          page,
+          allDateKeys.length,
+        ));
       }
+      if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
       if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
       return jsonResponse({ error: "unexpected" }, 500);
     });
@@ -308,35 +332,159 @@ describe("HistoryClient workout cell interaction", () => {
 
     const desktop = within(screen.getByTestId("desktop-history-table"));
     await waitFor(() => {
-      expect(desktop.getByText(noHealthRowsEventDate)).toBeTruthy();
-      expect(desktop.getByText(pageBoundaryEventDate)).toBeTruthy();
       expect(desktop.getByText(afterLatestHealthEventDate)).toBeTruthy();
-      expect(desktop.getByText(healthDates.at(-1)!)).toBeTruthy();
     });
-
-    const dayRequests = fetchMock.mock.calls
-      .map(([input]) => new URL(String(input), "http://localhost"))
-      .filter((url) => url.pathname === "/api/v1/days" && !url.searchParams.has("from"));
-    expect(dayRequests.map((url) => url.searchParams.get("offset"))).toEqual(["0", "100", "200"]);
-    expect(dayRequests.slice(1).every((url) => url.searchParams.get("includeTrainingDays") === "false")).toBe(true);
-    expect(desktop.getAllByText(pageBoundaryEventDate)).toHaveLength(1);
     expect(desktop.getAllByText(afterLatestHealthEventDate)).toHaveLength(1);
+    expect(desktop.queryByText(noHealthRowsEventDate)).toBeNull();
+    expect(desktop.queryByText(pageBoundaryEventDate)).toBeNull();
+    expect(desktop.getAllByRole("row")).toHaveLength(11);
+    const chartRequestsBeforePageChange = fetchMock.mock.calls
+      .filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history/chart").length;
+
+    await user.click(screen.getAllByRole("button", { name: "Next page" })[0]!);
+    await waitFor(() => expect(desktop.getByText(pageBoundaryEventDate)).toBeTruthy());
+    expect(desktop.getAllByText(pageBoundaryEventDate)).toHaveLength(1);
+    await user.click(screen.getAllByRole("button", { name: "Last page" })[0]!);
+    await waitFor(() => expect(desktop.getByText(noHealthRowsEventDate)).toBeTruthy());
+    expect(desktop.getAllByText(noHealthRowsEventDate)).toHaveLength(1);
+
+    const tableRequests = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "http://localhost"))
+      .filter((url) => url.pathname === "/api/v1/history");
+    expect(tableRequests.map((url) => url.searchParams.get("page"))).toEqual(["1", "1", "2", String(pageCount)]);
+    expect(tableRequests.slice(1).every((url) => url.searchParams.get("from") === null)).toBe(true);
+    expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history/chart")).toHaveLength(chartRequestsBeforePageChange);
     expect(healthDates[0]).toBe("2025-01-01");
     expect(Date.parse(`${healthDates[0]}T00:00:00Z`) - Date.parse(`${healthDates.at(-1)}T00:00:00Z`))
       .toBeGreaterThan(366 * 86_400_000);
+  });
+
+  it("restores the selected range and page from the URL and follows popstate", async () => {
+    window.history.replaceState(null, "", "/history?range=all&page=2");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/history") {
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return jsonResponse(pageBody([day(`2026-01-0${page}`)], [], page, 25));
+      }
+      if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      return jsonResponse({ error: "unexpected" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(<HistoryClient initialRange="all" initialPage={2} />);
+    const table = within(screen.getByTestId("desktop-history-table"));
+    await waitFor(() => expect(table.getByText("2026-01-02")).toBeTruthy());
+    const firstPageRequest = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "http://localhost"))
+      .find((url) => url.pathname === "/api/v1/history");
+    expect(firstPageRequest?.searchParams.get("page")).toBe("2");
+    expect(firstPageRequest?.searchParams.has("from")).toBe(false);
+    expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getAllByRole("button", { name: "2" }).some((button) => button.getAttribute("aria-current") === "page")).toBe(true);
+
+    await user.click(screen.getAllByRole("button", { name: "Next page" })[0]!);
+    await waitFor(() => expect(table.getByText("2026-01-03")).toBeTruthy());
+    expect(new URL(window.location.href).searchParams.get("page")).toBe("3");
+
+    window.history.replaceState(null, "", "/history?range=all&page=2");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await waitFor(() => expect(table.getByText("2026-01-02")).toBeTruthy());
+    expect(table.queryByText("2026-01-03")).toBeNull();
+    expect(fetchMock.mock.calls.some(([input]) => new URL(String(input), "http://localhost").searchParams.get("page") === "2")).toBe(true);
+  });
+
+  it("keeps chart loading tied to the latest range across page-only Back navigation", async () => {
+    let resolveThirtyDayChart!: (response: Response) => void;
+    let resolveSevenDayChart!: (response: Response) => void;
+    const thirtyDayChart = new Promise<Response>((resolve) => { resolveThirtyDayChart = resolve; });
+    const sevenDayChart = new Promise<Response>((resolve) => { resolveSevenDayChart = resolve; });
+    let chartReads = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/history/chart") {
+        chartReads += 1;
+        return chartReads === 1 ? thirtyDayChart : sevenDayChart;
+      }
+      if (url.pathname === "/api/v1/history") {
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return Promise.resolve(jsonResponse(pageBody([day(`2026-01-0${page}`)], [], page, 250)));
+      }
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<HistoryClient />);
+
+    await user.click(screen.getByRole("button", { name: "7 days" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history/chart")).toHaveLength(2));
+    await waitFor(() => expect((screen.getAllByRole("button", { name: "Next page" })[0] as HTMLButtonElement).disabled).toBe(false));
+    await user.click(screen.getAllByRole("button", { name: "Next page" })[0]!);
+    await waitFor(() => expect(new URL(window.location.href).searchParams.get("page")).toBe("2"));
+    window.history.replaceState(null, "", "/history?range=7");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(screen.getByTestId("history-charts").getAttribute("aria-busy")).toBe("true");
+
+    await act(async () => {
+      resolveThirtyDayChart(jsonResponse({ days: [] }));
+      await thirtyDayChart;
+    });
+    expect(screen.getByTestId("history-charts").getAttribute("aria-busy")).toBe("true");
+    await act(async () => {
+      resolveSevenDayChart(jsonResponse({ days: [] }));
+      await sevenDayChart;
+    });
+    await waitFor(() => expect(screen.getByTestId("history-charts").getAttribute("aria-busy")).toBe("false"));
+  });
+
+  it("ignores a stale same-range chart response after refresh", async () => {
+    let resolveOlderChart!: (response: Response) => void;
+    let resolveCurrentChart!: (response: Response) => void;
+    const olderChart = new Promise<Response>((resolve) => { resolveOlderChart = resolve; });
+    const currentChart = new Promise<Response>((resolve) => { resolveCurrentChart = resolve; });
+    let chartReads = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/history/chart") return ++chartReads === 1 ? olderChart : currentChart;
+      if (url.pathname === "/api/v1/history") return Promise.resolve(jsonResponse(pageBody([day("2026-01-01")])));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<HistoryClient />);
+
+    await waitFor(() => expect(chartReads).toBe(1));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(false));
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    await waitFor(() => expect(chartReads).toBe(2));
+    await act(async () => {
+      resolveOlderChart(jsonResponse({ days: [] }));
+      await olderChart;
+    });
+    expect(screen.getByTestId("history-charts").getAttribute("aria-busy")).toBe("true");
+    await act(async () => {
+      resolveCurrentChart(jsonResponse({ days: [] }));
+      await currentChart;
+    });
+    await waitFor(() => expect(screen.getByTestId("history-charts").getAttribute("aria-busy")).toBe("false"));
   });
 
   it("keeps the selected range when the earlier history request resolves later", async () => {
     const staleDate = new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10);
     const selectedDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     let resolveInitial!: (response: Response) => void;
-    const initialDaysResponse = new Promise<Response>((resolve) => { resolveInitial = resolve; });
+    const initialPageResponse = new Promise<Response>((resolve) => { resolveInitial = resolve; });
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/v1/days") {
-        if (url.searchParams.has("from")) return initialDaysResponse;
-        return Promise.resolve(jsonResponse({ days: [day(selectedDate, { weightKg: 80 })], trainingDays: [] }));
+      if (url.pathname === "/api/v1/history") {
+        if (url.searchParams.has("from")) return initialPageResponse;
+        return Promise.resolve(jsonResponse(pageBody([day(selectedDate, { weightKg: 80 })])));
       }
+      if (url.pathname === "/api/v1/history/chart") return Promise.resolve(jsonResponse({ days: [] }));
       if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
@@ -344,7 +492,10 @@ describe("HistoryClient workout cell interaction", () => {
 
     const user = userEvent.setup();
     render(<HistoryClient />);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => {
+      const url = new URL(String(input), "http://localhost");
+      return url.pathname === "/api/v1/history" && url.searchParams.has("from");
+    })).toBe(true));
     await user.click(screen.getByRole("button", { name: "All" }));
 
     const table = within(screen.getByTestId("desktop-history-table"));
@@ -352,13 +503,61 @@ describe("HistoryClient workout cell interaction", () => {
     expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => {
-      resolveInitial(jsonResponse({ days: [day(staleDate, { weightKg: 79 })], trainingDays: [] }));
-      await initialDaysResponse;
+      resolveInitial(jsonResponse(pageBody([day(staleDate, { weightKg: 79 })])));
+      await initialPageResponse;
       await Promise.resolve();
     });
 
     expect(table.getByText(selectedDate)).toBeTruthy();
     expect(table.queryByText(staleDate)).toBeNull();
+  });
+
+  it("clears old rows after the selected page fails", async () => {
+    const oldDate = "2026-10-01";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/history") {
+        return url.searchParams.get("page") === "2"
+          ? jsonResponse({ error: "internal_error" }, 500)
+          : jsonResponse(pageBody([day(oldDate, { hasHealthRecord: true })], [], 1, 20));
+      }
+      if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      return jsonResponse({ error: "unexpected" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<HistoryClient />);
+
+    const table = within(screen.getByTestId("desktop-history-table"));
+    await waitFor(() => expect(table.getByText(oldDate)).toBeTruthy());
+    await user.click(screen.getAllByRole("button", { name: "Next page" })[0]!);
+    await waitFor(() => expect(screen.getByText("Could not load this history page.")).toBeTruthy());
+    expect(screen.queryByTestId("desktop-history-table")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("internal_error");
+  });
+
+  it("replaces an out-of-range URL page before presenting its rows", async () => {
+    window.history.replaceState(null, "", "/history?range=all&page=100");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/history") {
+        return jsonResponse(pageBody([day("2026-01-01")], [], 1, 25));
+      }
+      if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      return jsonResponse({ error: "unexpected" }, 500);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<HistoryClient initialRange="all" initialPage={100} />);
+
+    const table = within(screen.getByTestId("desktop-history-table"));
+    await waitFor(() => expect(table.getByText("2026-01-01")).toBeTruthy());
+    expect(fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "http://localhost"))
+      .filter((url) => url.pathname === "/api/v1/history")
+      .map((url) => url.searchParams.get("page"))).toEqual(["100", "1"]);
+    expect(new URL(window.location.href).searchParams.has("page")).toBe(false);
   });
 
   it("shows the authoritative save response and prevents an older same-range read from overwriting it", async () => {
@@ -386,7 +585,7 @@ describe("HistoryClient workout cell interaction", () => {
       }],
     });
     const saved = { ...original, steps: 9000, updatedAt: `${date}T12:00:00.000Z`, modelPublicationStatus: "stale" as const };
-    let dayReads = 0;
+    let pageReads = 0;
     let resolveOlderRead!: (response: Response) => void;
     const olderRead = new Promise<Response>((resolve) => { resolveOlderRead = resolve; });
     let resolveRevalidation!: (response: Response) => void;
@@ -398,13 +597,14 @@ describe("HistoryClient workout cell interaction", () => {
         patchBody = JSON.parse(String(init.body)) as Record<string, unknown>;
         return Promise.resolve(jsonResponse({ day: saved }));
       }
-      if (url.pathname === "/api/v1/days") {
-        dayReads += 1;
-        if (dayReads === 1) return Promise.resolve(jsonResponse({ days: [original], trainingDays: [] }));
-        if (dayReads === 2) return olderRead;
-        if (dayReads === 3) return revalidation;
-        return Promise.resolve(jsonResponse({ days: [saved], trainingDays: [] }));
+      if (url.pathname === "/api/v1/history") {
+        pageReads += 1;
+        if (pageReads === 1) return Promise.resolve(jsonResponse(pageBody([original])));
+        if (pageReads === 2) return olderRead;
+        if (pageReads === 3) return revalidation;
+        return Promise.resolve(jsonResponse(pageBody([saved])));
       }
+      if (url.pathname === "/api/v1/history/chart") return Promise.resolve(jsonResponse({ days: [] }));
       if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
@@ -415,7 +615,7 @@ describe("HistoryClient workout cell interaction", () => {
     await waitFor(() => expect(table.getByText(date)).toBeTruthy());
 
     await user.click(screen.getByRole("button", { name: "7 days" }));
-    await waitFor(() => expect(dayReads).toBe(2));
+    await waitFor(() => expect(pageReads).toBe(2));
     await user.click(screen.getByRole("button", { name: `Edit ${date}` }));
     const steps = screen.getByLabelText("Steps");
     await user.clear(steps);
@@ -423,20 +623,20 @@ describe("HistoryClient workout cell interaction", () => {
     await user.click(screen.getByRole("button", { name: "Save day" }));
 
     await waitFor(() => expect(patchBody).not.toBeNull());
-    await waitFor(() => expect(dayReads).toBe(3));
+    await waitFor(() => expect(pageReads).toBe(3));
     expect(patchBody).toMatchObject({ steps: "9000" });
     expect(patchBody).not.toHaveProperty("workouts");
     expect(table.getByText("9,000")).toBeTruthy();
     expect(screen.getByRole("status").textContent).toMatch(/publication is waiting to refresh/i);
 
     await act(async () => {
-      resolveOlderRead(jsonResponse({ days: [original], trainingDays: [] }));
+      resolveOlderRead(jsonResponse(pageBody([original])));
       await olderRead;
     });
     expect(table.getByText("9,000")).toBeTruthy();
 
     await act(async () => {
-      resolveRevalidation(jsonResponse({ days: [saved], trainingDays: [] }));
+      resolveRevalidation(jsonResponse(pageBody([saved])));
       await revalidation;
     });
     expect(table.getByText("9,000")).toBeTruthy();
@@ -447,9 +647,10 @@ describe("HistoryClient workout cell interaction", () => {
     const date = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/v1/days" && !init?.method) {
-        return Promise.resolve(jsonResponse({ days: [day(date, { hasHealthRecord: true, weightKg: 80 })], trainingDays: [] }));
+      if (url.pathname === "/api/v1/history" && !init?.method) {
+        return Promise.resolve(jsonResponse(pageBody([day(date, { hasHealthRecord: true, weightKg: 80 })])));
       }
+      if (url.pathname === "/api/v1/history/chart" && !init?.method) return Promise.resolve(jsonResponse({ days: [] }));
       if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
       if (url.pathname === `/api/v1/days/${date}` && init?.method === "DELETE") return Promise.reject(new Error("offline"));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
@@ -480,11 +681,12 @@ describe("HistoryClient workout cell interaction", () => {
     let dayReads = 0;
     const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/v1/days" && !init?.method) {
+      if (url.pathname === "/api/v1/history" && !init?.method) {
         dayReads += 1;
-        if (dayReads === 1) return Promise.resolve(jsonResponse({ days: [day(oldDate, { hasHealthRecord: true, weightKg: 80 })], trainingDays: [] }));
+        if (dayReads === 1) return Promise.resolve(jsonResponse(pageBody([day(oldDate, { hasHealthRecord: true, weightKg: 80 })])));
         return pendingRangeRead;
       }
+      if (url.pathname === "/api/v1/history/chart" && !init?.method) return Promise.resolve(jsonResponse({ days: [] }));
       if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
       if (url.pathname === `/api/v1/days/${oldDate}` && init?.method === "DELETE") return pendingDelete;
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
@@ -514,7 +716,7 @@ describe("HistoryClient workout cell interaction", () => {
     expect((screen.getByRole("button", { name: "Refresh" }) as HTMLButtonElement).disabled).toBe(true);
 
     await act(async () => {
-      resolveRangeRead(jsonResponse({ days: [day(newDate, { hasHealthRecord: true, weightKg: 81 })], trainingDays: [] }));
+      resolveRangeRead(jsonResponse(pageBody([day(newDate, { hasHealthRecord: true, weightKg: 81 })])));
       await pendingRangeRead;
     });
     await waitFor(() => expect(within(screen.getByTestId("desktop-history-table")).getByText(newDate)).toBeTruthy());
@@ -527,10 +729,9 @@ describe("HistoryClient workout cell interaction", () => {
     const measuredDate = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), "http://localhost");
-      if (url.pathname === "/api/v1/days") return jsonResponse({
-        days: [day(unavailableDate, { weightKg: null }), day(measuredDate, { weightKg: 80 })],
-        trainingDays: [],
-      });
+      const metricDays = [day(unavailableDate, { weightKg: null }), day(measuredDate, { weightKg: 80 })];
+      if (url.pathname === "/api/v1/history") return jsonResponse(pageBody(metricDays));
+      if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
       if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
       return jsonResponse({ error: "unexpected" }, 500);
     });

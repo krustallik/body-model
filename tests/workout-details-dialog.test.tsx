@@ -31,14 +31,14 @@ function baseDay(overrides: Partial<DailyMetricDto> = {}): DailyMetricDto {
 }
 
 describe("WorkoutDetailsDialog", () => {
-  it("renders raw and resting heart-rate summaries and a raw chart", () => {
+  it("keeps primary heart-rate samples and chart while omitting the resting summary", () => {
     const html = renderToStaticMarkup(<WorkoutDetailsDialog day={baseDay({
       heartRate: { sampleCount: 2, minBpm: 61, maxBpm: 63, avgBpm: 62, latestBpm: 63, latestTimestamp: "2026-09-16T08:02:00.000Z", samples: [{ timestamp: "2026-09-16T08:00:00.000Z", bpm: 61 }, { timestamp: "2026-09-16T08:02:00.000Z", bpm: 63 }] },
       restingHeartRate: { sampleCount: 1, minBpm: 57, maxBpm: 57, avgBpm: 57, latestBpm: 57, latestTimestamp: "2026-09-16T00:00:00.000Z", samples: [{ timestamp: "2026-09-16T00:00:00.000Z", bpm: 57 }] },
     })} onClose={() => undefined} />);
-    expect(html).toContain("Пульс у спокої");
     expect(html).toContain("Середній");
     expect(html).toContain("62");
+    expect(html).not.toContain("57");
     expect(html).not.toContain("Зразків:");
   });
   it("renders a single workout with active calories", () => {
@@ -124,7 +124,6 @@ describe("WorkoutDetailsDialog", () => {
         onClose={() => undefined}
       />,
     );
-    expect(html).toContain("Подій тренування: 0");
     expect(html).toContain("Події тренування відсутні.");
     expect(html).not.toContain("legacy day field");
     expect(html).not.toContain("–");

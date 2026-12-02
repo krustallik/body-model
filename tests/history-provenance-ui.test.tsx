@@ -54,7 +54,7 @@ function day(overrides: Partial<DailyMetricDto> = {}): DailyMetricDto {
 }
 
 describe("History provenance UI", () => {
-  it("shows missing workout-feed and unavailable energy without inventing zero burn", () => {
+  it("keeps feed coverage distinct from energy provenance and does not invent zero burn", () => {
     const html = renderToStaticMarkup(
       <WorkoutDetailsDialog day={day()} onClose={() => undefined} />,
     );

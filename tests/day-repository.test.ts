@@ -2,6 +2,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
 import { DuplicateDayError } from "@/modules/days/day.errors";
 import { DailyMetricRepository, replayProductionDailyMetricShadowsV1 } from "@/modules/days/day.repository";
+import { emptyTrainingDayFact } from "@/modules/days/training-day-fact-empty";
+import { TrainingDayFactRepository } from "@/modules/days/training-day-fact.repository";
+import { SleepRepository } from "@/modules/health/sleep.repository";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import * as activeEnergyInvalidation from "@/modules/activity/active-energy-invalidation";
 import * as activeEnergyPublication from "@/modules/activity/active-energy-publication";
@@ -466,6 +469,190 @@ describe("DailyMetricRepository", () => {
       includeTrainingDays: false,
     });
     expect(workout.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("pages the union of health and workout-only dates before loading details", async () => {
+    const { repository, dailyHealthData } = fixture();
+    const allDates = Array.from({ length: 15 }, (_, index) => `2026-08-${String(30 - index).padStart(2, "0")}`);
+    const workoutOnlyDates = ["2026-08-28", "2026-08-25", "2026-08-21", "2026-08-17", "2026-08-16"];
+    const healthDates = allDates.filter((date) => !workoutOnlyDates.includes(date));
+    const findMany = dailyHealthData.findMany;
+    findMany.mockImplementation(async (args: unknown) => {
+      const query = args as { distinct?: string[]; where?: { date?: { gte?: string; lte?: string; in?: string[] } }; take?: number };
+      if (query.distinct?.includes("date")) return healthDates.map((date) => ({ date }));
+      const from = query.where?.date?.gte ?? "0000-01-01";
+      const to = query.where?.date?.lte ?? "9999-12-31";
+      return healthDates
+        .filter((date) => !query.where?.date?.in || query.where.date.in.includes(date))
+        .filter((date) => date >= from && date <= to)
+        .sort((left, right) => right.localeCompare(left))
+        .slice(0, query.take ?? 100)
+        .map((date) => ({ ...record, date }));
+    });
+    const dateKeysSpy = vi.spyOn(TrainingDayFactRepository.prototype, "listDateKeys")
+      .mockResolvedValue(workoutOnlyDates);
+    const listSpy = vi.spyOn(TrainingDayFactRepository.prototype, "list")
+      .mockImplementation(async ({ from, to } = {}) => allDates
+        .filter((date) => (!from || date >= from) && (!to || date <= to))
+        .filter((date) => workoutOnlyDates.includes(date))
+        .map((date) => emptyTrainingDayFact(date)));
+
+    try {
+      const firstPage = await repository.historyPage({ from: "2026-08-16", to: "2026-08-30", page: 1 });
+      expect(firstPage).toMatchObject({ page: 1, pageCount: 2, totalDateKeys: 15, hasPrevious: false, hasNext: true });
+      expect(firstPage.days.map(({ date }) => date)).toEqual(allDates.slice(0, 10));
+      expect(firstPage.trainingDays.map(({ date }) => date)).toEqual(["2026-08-28", "2026-08-25", "2026-08-21"]);
+      expect(dailyHealthData.findMany).toHaveBeenNthCalledWith(2, expect.objectContaining({
+        where: expect.objectContaining({ profileId: 1, date: { in: allDates.slice(0, 10) } }),
+        take: 10,
+        skip: 0,
+      }));
+      expect(listSpy).toHaveBeenCalledWith({ from: "2026-08-21", to: "2026-08-30" });
+
+      const lastPage = await repository.historyPage({ from: "2026-08-16", to: "2026-08-30", page: 2 });
+      expect(lastPage).toMatchObject({ page: 2, pageCount: 2, totalDateKeys: 15, hasPrevious: true, hasNext: false });
+      expect(lastPage.trainingDays.map(({ date }) => date)).toEqual(["2026-08-17", "2026-08-16"]);
+    } finally {
+      dateKeysSpy.mockRestore();
+      listSpy.mockRestore();
+    }
+  });
+
+  it("pages a hidden-only workout date while returning aggregate counts without event details", async () => {
+    const { repository, dailyHealthData } = fixture();
+    dailyHealthData.findMany.mockResolvedValue([]);
+    const date = "2026-08-22";
+    const hiddenFact = {
+      date,
+      eventCount: 1,
+      durationMinutes: null,
+      hiddenEventCount: 1,
+      events: [],
+    };
+    const dateKeysRead = vi.spyOn(TrainingDayFactRepository.prototype, "listDateKeys").mockResolvedValue([date]);
+    const factsRead = vi.spyOn(TrainingDayFactRepository.prototype, "list").mockResolvedValue([hiddenFact]);
+
+    try {
+      const result = await repository.historyPage({ from: date, to: date, page: 1 });
+
+      expect(result).toMatchObject({
+        page: 1,
+        pageCount: 1,
+        totalDateKeys: 1,
+        days: [expect.objectContaining({
+          date,
+          workouts: [],
+          totalWorkoutMinutes: null,
+          trainingDayFact: hiddenFact,
+        })],
+        trainingDays: [hiddenFact],
+      });
+      expect(dateKeysRead).toHaveBeenCalledWith({ from: date, to: date });
+      expect(factsRead).toHaveBeenCalledWith({ from: date, to: date });
+    } finally {
+      dateKeysRead.mockRestore();
+      factsRead.mockRestore();
+    }
+  });
+
+  it("loads heart rate and sleep for exact selected training-only keys", async () => {
+    const { repository, dailyHealthData, heartRateSample, restingHeartRateSample } = fixture();
+    dailyHealthData.findMany.mockResolvedValue([]);
+    const date = "2026-08-22";
+    const timestamp = new Date(`${date}T10:00:00.000Z`);
+    heartRateSample.findMany.mockResolvedValue([{ date, timestamp, bpm: 121 }]);
+    restingHeartRateSample.findMany.mockResolvedValue([{ date, timestamp, bpm: 58 }]);
+    const fact = { ...emptyTrainingDayFact(date), eventCount: 1, durationMinutes: 20 };
+    const factRead = vi.spyOn(TrainingDayFactRepository.prototype, "list").mockResolvedValue([fact]);
+    const sleepRead = vi.spyOn(SleepRepository.prototype, "summariesByDates").mockResolvedValue(new Map([[date, {
+      sleepDate: date, sleepStartAt: `${date}T00:00:00.000Z`, sleepEndAt: `${date}T08:00:00.000Z`,
+      totalSleepMinutes: 430, timeInBedMinutes: 480, awakeMinutes: 50, coreMinutes: 200, deepMinutes: 100,
+      remMinutes: 100, unspecifiedSleepMinutes: 30, efficiencyPercent: 89.6, segmentCount: 4,
+      timeInBedProvenance: "inBed-union", sleepDateAttribution: "segment-offset", wakeOffsetMinutes: 0,
+      qualityFlags: [], segments: [],
+    } as never]]));
+
+    try {
+      const result = await repository.listWithTrainingFacts({
+        from: date, to: date, limit: 10, offset: 0, includeTrainingDays: false,
+      }, [date]);
+      expect(dailyHealthData.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: { profileId: 1, date: { in: [date] } },
+      }));
+      expect(heartRateSample.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { profileId: 1, date: { in: [date] } },
+      }));
+      expect(restingHeartRateSample.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { profileId: 1, date: { in: [date] } },
+      }));
+      expect(sleepRead).toHaveBeenCalledWith([date]);
+      expect(factRead).toHaveBeenCalledWith({ from: date, to: date });
+      expect(result.days[0]).toMatchObject({
+        date, hasHealthRecord: false, heartRate: { latestBpm: 121 }, restingHeartRateBpm: 58, sleepMinutes: 430,
+      });
+    } finally {
+      factRead.mockRestore();
+      sleepRead.mockRestore();
+    }
+  });
+
+  it("projects chart values from a single bounded range read", async () => {
+    const { repository, dailyHealthData } = fixture();
+    const date = "2026-08-22";
+    dailyHealthData.findMany.mockResolvedValue([{
+      ...record,
+      date,
+      restingHeartRateSamples: [{ timestamp: new Date(`${date}T20:00:00.000Z`), bpm: 57 }],
+    }]);
+    const trainingFact = { ...emptyTrainingDayFact(date), eventCount: 1, durationMinutes: 45 };
+    const factRead = vi.spyOn(TrainingDayFactRepository.prototype, "listChartFacts").mockResolvedValue([trainingFact]);
+    const sleepRead = vi.spyOn(SleepRepository.prototype, "summariesByDates").mockResolvedValue(new Map([[date, {
+      sleepDate: date, sleepStartAt: `${date}T00:00:00.000Z`, sleepEndAt: `${date}T08:00:00.000Z`,
+      totalSleepMinutes: 420, timeInBedMinutes: 480, awakeMinutes: 60, coreMinutes: 200, deepMinutes: 100,
+      remMinutes: 100, unspecifiedSleepMinutes: 20, efficiencyPercent: 87.5, segmentCount: 4,
+      timeInBedProvenance: "inBed-union", sleepDateAttribution: "segment-offset", wakeOffsetMinutes: 0,
+      qualityFlags: [], segments: [],
+    } as never]]));
+
+    try {
+      const days = await repository.historyChart({ from: date, to: date });
+      expect(dailyHealthData.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { profileId: 1, date: { gte: date, lte: date } },
+        select: expect.not.objectContaining({ workouts: expect.anything(), heartRateSamples: expect.anything() }),
+      }));
+      expect(days).toEqual([expect.objectContaining({
+        date, weightKg: 89.4, bodyFatPercent: 27.4, proteinG: 59, walkingDistanceKm: 0.0125,
+        restingHeartRateLatest: 57, sleepMinutes: 420, totalWorkoutMinutes: 45, workoutEventCount: 1,
+      })]);
+    } finally {
+      factRead.mockRestore();
+      sleepRead.mockRestore();
+    }
+  });
+
+  it("keeps unknown workout duration null when health measurements exist", async () => {
+    const { repository, dailyHealthData } = fixture();
+    const date = "2026-08-22";
+    dailyHealthData.findMany.mockResolvedValue([{
+      ...record,
+      date,
+      restingHeartRateSamples: [],
+    }]);
+    const factRead = vi.spyOn(TrainingDayFactRepository.prototype, "listChartFacts").mockResolvedValue([{
+      date,
+      eventCount: 1,
+      durationMinutes: null,
+    }]);
+    const sleepRead = vi.spyOn(SleepRepository.prototype, "summariesByDates").mockResolvedValue(new Map());
+
+    try {
+      await expect(repository.historyChart({ from: date, to: date })).resolves.toEqual([
+        expect.objectContaining({ date, totalWorkoutMinutes: null, workoutEventCount: 1 }),
+      ]);
+    } finally {
+      factRead.mockRestore();
+      sleepRead.mockRestore();
+    }
   });
 
   it("marks manually created rows without inventing metric values", async () => {

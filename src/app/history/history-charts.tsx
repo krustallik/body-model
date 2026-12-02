@@ -10,13 +10,13 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import type { HistoryChartDay } from "@/modules/days/history-chart-data";
 import type { DailyMetricDto } from "@/modules/days/day.types";
 import {
-  sortDaysChronologically,
-  movementTrainingChartModel,
+  rangeStartDate,
   type HistoryRange,
 } from "@/modules/days/history-chart-data";
-import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
+import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { formatMetric } from "@/modules/days/metric-format";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
 import styles from "./history.module.css";
@@ -197,15 +197,39 @@ function ChartHeading({ title, description }: { title: string; description: stri
   );
 }
 
-export function HistoryCharts({ days, range = 30, loading = false }: { days: DailyMetricDto[]; range?: HistoryRange; loading?: boolean }) {
+export function HistoryCharts({ days, range = 30, loading = false }: { days: Array<HistoryChartDay | DailyMetricDto>; range?: HistoryRange; loading?: boolean }) {
   const { locale } = useI18n();
   const uk = locale === "uk";
-  const chronologicalDays = sortDaysChronologically(days);
-  const restingDays = chronologicalDays.map((day) => ({
-    ...day,
-    restingHeartRateLatest: day.restingHeartRate?.latestBpm ?? null,
+  const today = todayInCalendarTimeZone();
+  const projectedDays: HistoryChartDay[] = days.map((day) => ({
+    date: day.date,
+    weightKg: day.weightKg,
+    bodyFatPercent: day.bodyFatPercent,
+    caloriesKcal: day.caloriesKcal,
+    proteinG: day.proteinG,
+    fatG: day.fatG,
+    carbsG: day.carbsG,
+    steps: day.steps,
+    walkingDistanceKm: day.walkingDistanceKm,
+    sleepMinutes: day.sleepMinutes ?? null,
+    restingHeartRateLatest: "restingHeartRateLatest" in day ? day.restingHeartRateLatest : day.restingHeartRate?.latestBpm ?? null,
+    totalWorkoutMinutes: day.totalWorkoutMinutes,
+    workoutEventCount: "workoutEventCount" in day ? day.workoutEventCount : day.trainingDayFact?.eventCount ?? (day.workoutSource === "workouts" ? day.workouts.length : 0),
   }));
-  const movementTraining = movementTrainingChartModel(days, { range, today: todayInCalendarTimeZone() });
+  const chronologicalDays = projectedDays.sort((left, right) => left.date.localeCompare(right.date));
+  const firstObservedDate = chronologicalDays[0]?.date ?? today;
+  const from = range === "all" ? firstObservedDate : rangeStartDate(range, today);
+  const byDate = new Map(chronologicalDays.map((day) => [day.date, day]));
+  const movementTraining = [];
+  for (let date = from; date <= today; date = addCalendarDays(date, 1)) {
+    const day = byDate.get(date);
+    const eventCount = day?.workoutEventCount ?? 0;
+    movementTraining.push({
+      date,
+      walkingDistanceKm: day?.walkingDistanceKm ?? null,
+      totalWorkoutMinutes: day?.totalWorkoutMinutes ?? (eventCount === 0 ? 0 : null),
+    });
+  }
 
   return (
     <section className={styles.chartsSection} aria-labelledby="charts-heading" aria-busy={loading}>
@@ -245,7 +269,7 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Dai
           loading={loading}
           title={uk ? "Пульс у спокої" : "Resting heart rate"}
           description={uk ? "Останнє значення кожного дня · bpm" : "Latest value on each day · bpm"}
-          days={restingDays}
+          days={chronologicalDays}
           locale={locale}
           series={[{ key: "restingHeartRateLatest", label: uk ? "Пульс у спокої" : "Resting HR", unit: "bpm", color: "#b45f45" }]}
         />
@@ -306,7 +330,7 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Dai
           loading={loading}
           title={uk ? "Рух і тренування" : "Movement & training"}
           description={uk ? "Дистанція ходьби та сумарна тривалість тренувань" : "Walking distance and total workout duration"}
-          days={movementTraining.points}
+          days={movementTraining}
           dualAxis
           locale={locale}
           series={[

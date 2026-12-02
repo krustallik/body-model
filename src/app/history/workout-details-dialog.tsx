@@ -51,13 +51,12 @@ export function WorkoutDetailsDialog({
   }, []);
 
   const titleDate = formatLongDate(day.date, intlLocale);
-  const feedChip = workoutFeedProvenanceChip(day.workoutFeedObserved, locale);
+  const feed = workoutFeedProvenanceChip(day.workoutFeedObserved, locale);
   const eventCount = day.trainingDayFact?.eventCount
     ?? (day.workoutSource === "workouts" ? day.workouts.length : 0);
   const durationMinutes = day.trainingDayFact
     ? day.trainingDayFact.durationMinutes
     : eventCount === 0 ? 0 : day.totalWorkoutMinutes;
-
   return (
     <dialog ref={dialogRef} className={styles.dialog} onCancel={onClose} onClose={onClose}>
       <div className={styles.dialogHeader}>
@@ -68,13 +67,10 @@ export function WorkoutDetailsDialog({
         <button className={styles.closeButton} type="button" aria-label={uk ? "Закрити" : "Close"} onClick={onClose}>×</button>
       </div>
 
-      {feedChip && (
-        <p className={styles.provenanceChip} data-tone={feedChip.tone} title={feedChip.detail}>
-          <span>{feedChip.label}</span>
-          <small>{feedChip.detail}</small>
-        </p>
-      )}
-
+      {feed && <p className={styles.provenanceChip} data-tone={feed.tone} title={feed.detail}>
+        <span>{feed.label}</span>
+        <small>{feed.detail}</small>
+      </p>}
       <p className={styles.provenanceChip} data-tone="info">
         <span>{uk ? `Подій тренування: ${eventCount}` : `Training events: ${eventCount}`}</span>
         <small>{uk
@@ -206,7 +202,6 @@ export function WorkoutDetailsDialog({
         {(day.heartRate ?? EMPTY_HEART_RATE).sampleCount === 0 ? <p className={styles.heartRateEmpty}>{uk ? "Немає даних пульсу" : "No heart rate data"}</p> : (
           <div className={styles.heartRateChart}><ResponsiveContainer width="100%" height="100%"><LineChart data={(day.heartRate ?? EMPTY_HEART_RATE).samples}><XAxis dataKey="timestamp" tickFormatter={(value) => formatClock(String(value), intlLocale)} /><YAxis domain={["auto", "auto"]} /><Tooltip labelFormatter={(value) => formatClock(String(value), intlLocale)} formatter={(value) => [`${value} bpm`, uk ? "Пульс" : "Heart rate"]} /><Line type="monotone" dataKey="bpm" stroke="var(--primary)" strokeWidth={2.5} dot={{ r: 2 }} isAnimationActive={false} /></LineChart></ResponsiveContainer></div>
         )}
-        <HeartRateSummary title={uk ? "Пульс у спокої" : "Resting heart rate"} data={day.restingHeartRate ?? EMPTY_HEART_RATE} uk={uk} intlLocale={intlLocale} />
       </section>
 
       {day.updatedAt && <p className={styles.updatedMeta}>

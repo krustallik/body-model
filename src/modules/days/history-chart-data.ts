@@ -5,6 +5,15 @@ export type HistoryRange = 7 | 30 | 90 | "all";
 
 export type HistoryChartField = DailyMetricField | "totalWorkoutMinutes";
 
+export type HistoryChartDay = Pick<DailyMetricDto,
+  "date" | "weightKg" | "bodyFatPercent" | "caloriesKcal" | "proteinG" | "fatG" | "carbsG"
+  | "steps" | "walkingDistanceKm" | "sleepMinutes"
+> & {
+  restingHeartRateLatest: number | null;
+  totalWorkoutMinutes: number | null;
+  workoutEventCount: number;
+};
+
 export function rangeStartDate(range: Exclude<HistoryRange, "all">, today: string): string {
   const start = new Date(`${today}T00:00:00Z`);
   start.setUTCDate(start.getUTCDate() - (range - 1));

@@ -392,18 +392,15 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
           <div className={styles.sectionHeading}>
             <div>
               <p className={styles.eyebrow}>{uk ? "Актуальність даних" : "Data freshness"}</p>
-              <h2>{uk ? "Стан синхронізації" : "Sync status"}</h2>
+              <h2>{uk ? "Останнє оновлення" : "Latest update"}</h2>
             </div>
           </div>
           <dl>
             <div><dt>{uk ? "Останнє оновлення даних" : "Latest data update"}</dt><dd>{formatDateTime(dashboard.lastSync.at, intlLocale)}</dd></div>
             <div><dt>{uk ? "Запис за сьогодні" : "Today’s record"}</dt><dd>{dashboard.hasToday ? (uk ? "Доступний" : "Available") : (uk ? "Відсутній" : "Missing")}</dd></div>
             <div><dt>{uk ? "Сьогодні оновлено" : "Today updatedAt"}</dt><dd>{formatDateTime(dashboard.today?.updatedAt ?? null, intlLocale)}</dd></div>
-            <div><dt>{uk ? "Статус події синхронізації" : "Sync event status"}</dt><dd>{dashboard.lastSync.status ?? (uk ? "Не відстежується" : "Not tracked")}</dd></div>
           </dl>
-          <p className={styles.syncNote}>{uk ? "Окремі події синхронізації ще не зберігаються; час останнього оновлення взято з денних показників." : "Dedicated sync events are not stored yet; latest update uses daily metrics timestamps."}</p>
         </article>
-
         <article className={styles.historyCard}>
           <div className={styles.sectionHeading}>
             <div>

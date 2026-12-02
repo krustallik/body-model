@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { RESISTANCE, SESSION_INTENT, TRAINING_LIMITS } from "./training.constants";
+import { RESISTANCE, SESSION_INTENT, TRAINING_LIMITS, type ResistanceType } from "./training.constants";
 import { parseNullableNumericInput } from "@/modules/days/day.schema";
-import { loadConfigV1Schema, setExecutionOverrideV1Schema } from "./load-accounting-v1";
+import { loadConfigV1Schema, setExecutionOverrideReadSchema, setExecutionOverrideV1Schema } from "./load-accounting-v1";
 import { isValidTimeZone } from "@/model/time-zone";
 
 /** Write-only guard: historical overrides keep using the permissive read schema. */
@@ -18,10 +18,41 @@ export const setExecutionOverrideWriteV1Schema = setExecutionOverrideV1Schema.su
   }
 });
 
+export const setExecutionOverrideWriteSchema = setExecutionOverrideReadSchema.superRefine((override, ctx) => {
+  const maximum = TRAINING_LIMITS.maxLoadKg;
+  if ((override.additionalLoadKg ?? 0) > maximum
+      || (override.assistanceLoadKg ?? 0) > maximum
+      || ("assistanceLoadKgSigned" in override && Math.abs(override.assistanceLoadKgSigned ?? 0) > maximum)) {
+    ctx.addIssue({ code: "custom", path: ["assistanceLoadKgSigned"], message: `set load must not exceed ${maximum} kg` });
+  }
+});
+
+export function setOverrideMatchesResistanceCategory(
+  override: z.infer<typeof setExecutionOverrideReadSchema>,
+  resistanceType: ResistanceType,
+): boolean {
+  if (resistanceType === RESISTANCE.BODYWEIGHT
+      && "assistanceLoadKgSigned" in override
+      && override.assistanceLoadKgSigned !== undefined) return false;
+  if (resistanceType === RESISTANCE.BODYWEIGHT && override.assistanceLoadKg !== undefined) return false;
+  if (resistanceType === RESISTANCE.ASSISTANCE && override.additionalLoadKg !== undefined) return false;
+
+  const isBodyweight = resistanceType === RESISTANCE.BODYWEIGHT || resistanceType === RESISTANCE.ASSISTANCE;
+  const hasBodyweightLoads = override.additionalLoadKg !== undefined
+    || override.assistanceLoadKg !== undefined
+    || ("assistanceLoadKgSigned" in override && override.assistanceLoadKgSigned !== undefined);
+  if (!isBodyweight && hasBodyweightLoads) return false;
+  if (resistanceType === RESISTANCE.RESISTANCE_BAND
+      && override.loadInput !== undefined && override.loadInput !== "nominal-kg-per-logged-side") return false;
+  if (resistanceType !== RESISTANCE.RESISTANCE_BAND && override.loadInput === "nominal-kg-per-logged-side") return false;
+  return true;
+}
+
 export const ResistanceTypeSchema = z.enum([
   RESISTANCE.EXTERNAL_WEIGHT,
   RESISTANCE.RESISTANCE_BAND,
   RESISTANCE.BODYWEIGHT,
+  RESISTANCE.ASSISTANCE,
 ]);
 
 export const SessionIntentSchema = z.enum([
@@ -45,10 +76,11 @@ const positiveInt = z.number().int().positive();
 export const ProgramExerciseInputSchema = z.object({
   catalogId: positiveInt,
   plannedSets: z.number().int().positive().max(TRAINING_LIMITS.maxPlannedSets),
+  /** Accepted for old clients but ignored; the catalog owns the category. */
+  resistanceType: ResistanceTypeSchema.optional(),
   plannedRepsMin: z.number().int().positive().max(TRAINING_LIMITS.maxReps).nullable().optional(),
   plannedRepsMax: z.number().int().positive().max(TRAINING_LIMITS.maxReps).nullable().optional(),
   plannedRir: z.number().int().min(TRAINING_LIMITS.minRir).max(TRAINING_LIMITS.maxRir).nullable().optional(),
-  resistanceType: ResistanceTypeSchema,
   order: z.number().int().nonnegative().optional(),
 }).strict().refine(
   (exercise) => exercise.plannedRepsMin == null || exercise.plannedRepsMax == null || exercise.plannedRepsMin <= exercise.plannedRepsMax,
@@ -116,7 +148,7 @@ export const UpdateSessionLoadAssessmentSchema = z.object({
 
 const nullableLoad = z.preprocess(
   parseNullableNumericInput,
-  z.number().positive().max(TRAINING_LIMITS.maxLoadKg).nullable().optional(),
+  z.number().nonnegative().max(TRAINING_LIMITS.maxLoadKg).nullable().optional(),
 );
 
 /** ENGINEERING RIR domain 0–10 — not a scientific exclusion threshold. */
@@ -137,7 +169,7 @@ export const CreateSetSchema = z.object({
   setNumber: z.preprocess(parseNullableNumericInput, z.number().int().positive().optional()),
   completedAt: z.string().datetime({ offset: true }).optional(),
   comment: z.string().trim().max(TRAINING_LIMITS.maxSetCommentLength).nullable().optional(),
-  loadAccountingOverride: setExecutionOverrideWriteV1Schema.nullable().optional(),
+  loadAccountingOverride: setExecutionOverrideWriteSchema.nullable().optional(),
 }).strict();
 
 export const UpdateSetSchema = z.object({
@@ -151,7 +183,7 @@ export const UpdateSetSchema = z.object({
   ),
   completedAt: z.string().datetime({ offset: true }).nullable().optional(),
   comment: z.string().trim().max(TRAINING_LIMITS.maxSetCommentLength).nullable().optional(),
-  loadAccountingOverride: setExecutionOverrideWriteV1Schema.nullable().optional(),
+  loadAccountingOverride: setExecutionOverrideWriteSchema.nullable().optional(),
 }).strict().refine(
   (value) => Object.keys(value).length > 0,
   "at least one set field is required",
@@ -184,23 +216,23 @@ export const ChangeSessionProgramSchema = z.object({
 export const CreateSessionExerciseSchema = z.object({
   catalogId: positiveInt,
   plannedSets: z.number().int().nonnegative().max(TRAINING_LIMITS.maxPlannedSets).default(3),
-  resistanceType: ResistanceTypeSchema,
+  /** Accepted for old clients but ignored; the catalog owns the category. */
+  resistanceType: ResistanceTypeSchema.optional(),
   order: z.number().int().nonnegative().optional(),
 }).strict();
 
 export const UpdateSessionExerciseSchema = z.object({
   plannedSets: z.number().int().nonnegative().max(TRAINING_LIMITS.maxPlannedSets).optional(),
+  /** Accepted for old clients but ignored; the persisted category is immutable here. */
   resistanceType: ResistanceTypeSchema.optional(),
-  order: z.number().int().nonnegative().optional(),
-  /**
-   * Required when changing resistanceType on an exercise that already has
-   * incompatible load fields on actual sets — clears those load fields.
-   */
+  /** Legacy compatibility input; confirmation never clears recorded set loads. */
   confirmResistanceChange: z.boolean().optional(),
+  order: z.number().int().nonnegative().optional(),
 }).strict().refine(
   (value) =>
     value.plannedSets !== undefined
     || value.resistanceType !== undefined
+    || value.confirmResistanceChange !== undefined
     || value.order !== undefined,
   "at least one exercise field is required",
 );

@@ -129,7 +129,7 @@ export class ProgramVersionNotFoundError extends TrainingError {
 
 export class ExerciseHasSetsError extends TrainingError {
   constructor() {
-    super("session exercise has actual sets; confirm deletion", "exercise_has_sets");
+    super("session exercise has actual sets and cannot be deleted", "exercise_has_sets");
     this.name = "ExerciseHasSetsError";
   }
 }
@@ -144,7 +144,7 @@ export class TrainingConcurrentMutationError extends TrainingError {
 export class ResistanceChangeBlockedError extends TrainingError {
   constructor() {
     super(
-      "resistance type change requires confirmation to clear incompatible load fields",
+      "resistance category is catalog-owned; recorded set loads cannot be cleared",
       "resistance_change_blocked",
     );
     this.name = "ResistanceChangeBlockedError";

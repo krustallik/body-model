@@ -226,7 +226,9 @@ describe("versioned persisted load-accounting breakdown", () => {
     expect(pullUp.contributions).toContainEqual(expect.objectContaining({
       category: "additionalLoad",
       basis: "additional-load-kg",
-      value: 0,
+      value: null,
+      availability: "unavailable",
+      unavailableReason: "missing-load",
     }));
 
     const massResolutionIdentity = buildMassResolutionIdentity({

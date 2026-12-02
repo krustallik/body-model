@@ -131,6 +131,8 @@ export function resolveExerciseImageSrc(input: {
     const exact = EXERCISE_IMAGE_BY_CATALOG_NAME[name];
     if (exact) return exact;
   }
+  // Null is the deliberate neutral no-image fallback for catalog entries with
+  // no owned or license-verified illustration; callers render their text/card UI.
   return null;
 }
 

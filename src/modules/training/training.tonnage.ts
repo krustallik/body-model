@@ -29,7 +29,7 @@ export function ordinaryExternalWeightTonnageKg(sets: readonly TonnageSetInput[]
   for (const set of sets) {
     if (set.resistanceType !== RESISTANCE.EXTERNAL_WEIGHT) continue;
     if (set.weightKg == null || !Number.isFinite(set.weightKg)) continue;
-    if (set.weightKg <= 0 || set.reps <= 0) continue;
+    if (set.weightKg < 0 || set.reps <= 0) continue;
 
     const factor = set.ordinaryTonnageFactor !== undefined
       ? set.ordinaryTonnageFactor

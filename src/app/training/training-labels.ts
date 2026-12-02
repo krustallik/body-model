@@ -55,6 +55,7 @@ export function resistanceRequiredMessage(uk: boolean, stableKey?: string | null
 export function resistanceLabel(type: ResistanceType, uk: boolean, stableKey?: string | null, exerciseName?: string | null): string {
   if (type === RESISTANCE.EXTERNAL_WEIGHT) return uk ? "Зовнішня вага" : "External weight";
   if (type === RESISTANCE.RESISTANCE_BAND) return resistanceEquipmentLabel(uk, stableKey, exerciseName);
+  if (type === RESISTANCE.ASSISTANCE) return uk ? "Допомога" : "Assistance";
   return uk ? "Власна вага" : "Bodyweight";
 }
 

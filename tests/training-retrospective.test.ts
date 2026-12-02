@@ -78,6 +78,7 @@ function buildDb() {
     strengthSet: {
       findFirst: vi.fn(),
       findMany: vi.fn().mockResolvedValue([]),
+      count: vi.fn().mockResolvedValue(0),
       aggregate: vi.fn().mockResolvedValue({ _max: { setNumber: 0 } }),
       create: vi.fn(),
       update: vi.fn(),
@@ -792,7 +793,22 @@ describe("session-level exercise edits", () => {
     expect(db.strengthSessionExercise.delete).not.toHaveBeenCalled();
   });
 
-  it("removes an exercise with recorded sets once confirmed", async () => {
+  it("rechecks an exercise's set rows under the repository lock before deletion", async () => {
+    db.strengthDiarySession.findFirst.mockResolvedValue(sessionForEdit());
+    db.strengthSessionExercise.findFirst.mockResolvedValue({
+      id: 501, sessionId: 50, sortOrder: 0, plannedSets: 3,
+      resistanceType: RESISTANCE.EXTERNAL_WEIGHT, origin: EXERCISE_ORIGIN.PLANNED, sets: [],
+    });
+    db.strengthSet.count.mockResolvedValue(1);
+
+    await expect(service.deleteSessionExercise(50, 501, { confirm: true }, 1))
+      .rejects.toBeInstanceOf(ExerciseHasSetsError);
+
+    expect(db.strengthSessionExercise.delete).not.toHaveBeenCalled();
+    expect(db.trainingSetCreateOperation.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("keeps recorded sets when deletion is confirmed", async () => {
     db.strengthDiarySession.findFirst
       .mockResolvedValueOnce(sessionForEdit())
       .mockResolvedValueOnce(retrospectiveDetail());
@@ -807,13 +823,11 @@ describe("session-level exercise edits", () => {
     });
     db.strengthSessionExercise.findMany.mockResolvedValue([{ id: 501 }, { id: 502 }]);
 
-    await service.deleteSessionExercise(50, 501, { confirm: true }, 1);
+    await expect(service.deleteSessionExercise(50, 501, { confirm: true }, 1))
+      .rejects.toBeInstanceOf(ExerciseHasSetsError);
 
-    expect(db.strengthSessionExercise.delete).toHaveBeenCalledWith({ where: { id: 501 } });
-    expect(db.strengthSessionExercise.update).toHaveBeenCalledWith({
-      where: { id: 502 },
-      data: { sortOrder: 0 },
-    });
+    expect(db.strengthSessionExercise.delete).not.toHaveBeenCalled();
+    expect(db.trainingSetCreateOperation.updateMany).not.toHaveBeenCalled();
   });
 
   it("blocks a resistance-type change that would strand recorded loads", async () => {
@@ -834,7 +848,7 @@ describe("session-level exercise edits", () => {
     expect(db.strengthSet.updateMany).not.toHaveBeenCalled();
   });
 
-  it("clears — never converts — incompatible loads on a confirmed resistance change", async () => {
+  it("accepts the legacy confirmation flag without changing category or deleting recorded loads", async () => {
     db.strengthDiarySession.findFirst
       .mockResolvedValueOnce(sessionForEdit())
       .mockResolvedValueOnce(retrospectiveDetail());
@@ -854,10 +868,10 @@ describe("session-level exercise edits", () => {
       confirmResistanceChange: true,
     }, 1);
 
-    expect(db.strengthSet.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: [900] }, sessionExerciseId: 501 },
-      data: { weightKg: null },
-    });
+    expect(db.strengthSet.updateMany).not.toHaveBeenCalled();
+    expect(db.strengthSessionExercise.update).not.toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ resistanceType: RESISTANCE.RESISTANCE_BAND }),
+    }));
   });
 
   it("reorders session exercises and bumps the diary revision", async () => {
@@ -1180,10 +1194,33 @@ describe("delete diary session without touching Garmin", () => {
   });
 
   it("hard-deletes the diary and returns the matched workout id untouched", async () => {
-    db.strengthDiarySession.findFirst
-      .mockResolvedValueOnce(retrospectiveDetail())
-      .mockResolvedValueOnce({ id: 50, matchedWorkoutId: 77 });
+    db.strengthDiarySession.findFirst.mockResolvedValue(retrospectiveDetail());
     db.strengthDiarySession.delete.mockResolvedValue({ id: 50 });
+    db.$transaction.mockImplementation(async (callback: (tx: MockDb) => unknown) => {
+      const tx = { ...db };
+      Reflect.deleteProperty(tx, "$transaction");
+      return callback(tx as MockDb);
+    });
+    db.physiologyV7Lifecycle.upsert.mockResolvedValue({
+      profileId: 1,
+      staleFromDate: null,
+      invalidationGeneration: 0,
+      currentThroughDate: null,
+      productionStaleFromDate: null,
+      productionPublishedGeneration: null,
+      unifiedPublishedGeneration: null,
+      ...currentPhysiologyV7Versions,
+    });
+    db.physiologyV7Lifecycle.updateMany.mockResolvedValue({ count: 1 });
+    db.$queryRaw.mockResolvedValue([{
+      profileId: 1,
+      staleFromDate: "2026-09-17",
+      invalidationGeneration: 1,
+      currentThroughDate: null,
+      productionStaleFromDate: "2026-09-17",
+      productionPublishedGeneration: null,
+      unifiedPublishedGeneration: null,
+    }]);
 
     const result = await service.deleteDiarySession(50, 1);
 
@@ -1191,6 +1228,21 @@ describe("delete diary session without touching Garmin", () => {
     expect(db.strengthDiarySession.delete).toHaveBeenCalledWith({ where: { profileId_id: { profileId: 1, id: 50 } } });
     expect(db.workout.findFirst).not.toHaveBeenCalled();
     expect(db.workout.findMany).not.toHaveBeenCalled();
+  });
+
+  it("rechecks an empty diary under the repository lock before cascade deletion", async () => {
+    db.strengthDiarySession.findFirst.mockResolvedValue(retrospectiveDetail({ exercises: [] }));
+    db.strengthSet.count.mockResolvedValue(1);
+    db.$transaction.mockImplementation(async (callback: (tx: MockDb) => unknown) => {
+      const tx = { ...db };
+      Reflect.deleteProperty(tx, "$transaction");
+      return callback(tx as MockDb);
+    });
+
+    await expect(service.deleteDiarySession(50, 1)).rejects.toBeInstanceOf(ExerciseHasSetsError);
+
+    expect(db.strengthDiarySession.delete).not.toHaveBeenCalled();
+    expect(db.trainingSetCreateOperation.updateMany).not.toHaveBeenCalled();
   });
 
   it("refuses to delete an ACTIVE live session", async () => {

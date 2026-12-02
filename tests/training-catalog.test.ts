@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
-import { SEEDED_EXERCISE_NAMES } from "@/modules/training/training.constants";
+import { recommendedResistanceTypeForCatalogStableKey, RESISTANCE, SEEDED_EXERCISE_NAMES } from "@/modules/training/training.constants";
 
 describe("SEEDED_EXERCISE_NAMES", () => {
   it("matches the supported Ukrainian names in the canonical catalog", () => {
-    expect(SEEDED_EXERCISE_NAMES).toHaveLength(50);
+    expect(SEEDED_EXERCISE_NAMES).toHaveLength(52);
     expect([...SEEDED_EXERCISE_NAMES]).toEqual([
       "Жим гантелей на похилій лаві вгору (30°)",
       "Розведення гантелей на горизонтальній лаві",
@@ -38,6 +38,8 @@ describe("SEEDED_EXERCISE_NAMES", () => {
       "Махи гантелями перед собою (почергово)",
       "Махи гантелями в боки (обидві руки)",
       "Тяга прямого грифа до підборіддя стоячи (Barbell Upright Row)",
+      "Згинання кисті зі штангою",
+      "Підтягування з допомогою гумової стрічки",
       "Молоткові згинання стоячи (обидві руки)",
       "Молоткові згинання стоячи (почергово)",
       "Згинання гантелей із супінацією (обидві руки)",
@@ -60,13 +62,23 @@ describe("SEEDED_EXERCISE_NAMES", () => {
   });
 
   it("assigns every supported exercise an explicit immutable ASCII stable key", () => {
-    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(50);
+    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(52);
     expect(CANONICAL_EXERCISE_IDENTITIES.map((exercise) => exercise.displayName))
       .toEqual([...SEEDED_EXERCISE_NAMES]);
 
     const stableKeys = CANONICAL_EXERCISE_IDENTITIES.map((exercise) => exercise.stableKey);
-    expect(new Set(stableKeys)).toHaveLength(50);
+    expect(new Set(stableKeys)).toHaveLength(52);
     expect(stableKeys.every((stableKey) => /^[a-z0-9_]+$/.test(stableKey))).toBe(true);
+  });
+
+  it("assigns bodyweight and assistance categories by stable catalog identity", () => {
+    for (const stableKey of [
+      "pushup_handles", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench",
+      "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
+    ]) expect(recommendedResistanceTypeForCatalogStableKey(stableKey)).toBe(RESISTANCE.BODYWEIGHT);
+    expect(recommendedResistanceTypeForCatalogStableKey("band_assisted_pull_up")).toBe(RESISTANCE.ASSISTANCE);
+    expect(recommendedResistanceTypeForCatalogStableKey("one_arm_cable_triceps_extension")).toBe(RESISTANCE.RESISTANCE_BAND);
+    expect(recommendedResistanceTypeForCatalogStableKey("barbell_wrist_curl")).toBe(RESISTANCE.EXTERNAL_WEIGHT);
   });
 
   it("keeps portable identity independent from database numeric ids and display-name changes", () => {

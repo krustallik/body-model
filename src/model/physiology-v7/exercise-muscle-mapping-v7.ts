@@ -154,6 +154,12 @@ const REGISTRY_ENTRIES: readonly RegistryEntry[] = [
     rationale: "Standard pull-up loads the back; biceps and forearms assist elbow flexion and grip.",
   },
   {
+    stableKey: "band_assisted_pull_up",
+    displayName: "Підтягування з допомогою гумової стрічки",
+    targets: targets(["back"], ["biceps", "forearms"]),
+    rationale: "Band assistance changes external assistance, not the vertical-pull muscle groups.",
+  },
+  {
     stableKey: "hyperextension",
     displayName: "Гіперекстензія",
     targets: targets(["spinal_extensors", "hip_extensors"]),
@@ -177,6 +183,12 @@ const REGISTRY_ENTRIES: readonly RegistryEntry[] = [
     displayName: "Згинання кисті з гантеллю в упорі",
     targets: targets(["forearms"]),
     rationale: "Supported wrist curl isolates the forearms.",
+  },
+  {
+    stableKey: "barbell_wrist_curl",
+    displayName: "Згинання кисті зі штангою",
+    targets: targets(["forearms"]),
+    rationale: "Wrist flexion directly loads the forearm flexor group.",
   },
 ] as const;
 

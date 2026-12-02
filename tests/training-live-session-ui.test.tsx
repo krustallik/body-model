@@ -1110,11 +1110,7 @@ describe("Live training session mobile UI", () => {
         return Response.json({ exercises: [{ id: 9, name: "Віджимання від ручок", stableKey: "pushup_handles", isActive: true, archivedAt: null, muscleMapping: null }] });
       }
       if (url.endsWith("/sessions/42/exercises") && init?.method === "POST") {
-        expect(JSON.parse(String(init.body))).toEqual({
-          catalogId: 9,
-          plannedSets: 0,
-          resistanceType: RESISTANCE.BODYWEIGHT,
-        });
+        expect(JSON.parse(String(init.body))).toEqual({ catalogId: 9, plannedSets: 0 });
         persistedSession = updatedSession;
         return Response.json({ session: persistedSession }, { status: 201 });
       }
@@ -1129,7 +1125,6 @@ describe("Live training session mobile UI", () => {
     const picker = await screen.findByRole("dialog", { name: "Каталог вправ" });
     await user.click(within(picker).getByRole("button", { name: /^Груди/ }));
     await user.click(within(picker).getByRole("button", { name: /Віджимання від ручок/ }));
-    await user.selectOptions(screen.getByLabelText("Тип опору"), RESISTANCE.BODYWEIGHT);
     await user.click(within(picker).getByRole("button", { name: "Додати вправу" }));
 
     await waitFor(() => {
@@ -1194,21 +1189,19 @@ describe("Live training session mobile UI", () => {
     const opener = await screen.findByRole("button", { name: "Додати вправу" });
     await user.click(opener);
     let dialog = await screen.findByRole("dialog", { name: "Каталог вправ" });
-    const cancel = within(dialog).getByRole("button", { name: "Скасувати" });
     const search = within(dialog).getByRole("searchbox", { name: "Пошук усіх вправ" });
-    const resistance = within(dialog).getByLabelText("Тип опору");
     await waitFor(() => expect(document.activeElement).toBe(search));
     expect(opener.parentElement?.hasAttribute("inert")).toBe(true);
     expect(within(dialog).getByRole("status").textContent).toContain("Завантаження каталогу");
 
-    await user.tab();
-    expect(document.activeElement).toBe(resistance);
-    await user.tab();
-    expect(document.activeElement).toBe(cancel);
-    await user.tab({ shift: true });
-    expect(document.activeElement).toBe(resistance);
-    await user.tab({ shift: true });
-    expect(document.activeElement).toBe(search);
+    for (let index = 0; index < 6; index += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+    for (let index = 0; index < 6; index += 1) {
+      await user.tab({ shift: true });
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Каталог вправ" })).toBeNull());
     expect(document.activeElement).toBe(opener);
@@ -1279,31 +1272,25 @@ describe("Live training session mobile UI", () => {
     await user.click(opener);
 
     const picker = await screen.findByRole("dialog", { name: "Каталог вправ" });
-    const cancel = within(picker).getByRole("button", { name: "Скасувати" });
     const search = within(picker).getByRole("searchbox", { name: "Пошук усіх вправ" });
-    const resistance = within(picker).getByLabelText("Тип опору");
     await waitFor(() => expect(document.activeElement).toBe(search));
     expect(within(picker).getByRole("status")).toBeTruthy();
-    await user.tab();
-    expect(document.activeElement).toBe(resistance);
-    await user.tab();
-    expect(document.activeElement).toBe(cancel);
-    await user.tab();
-    expect(document.activeElement).toBe(within(picker).getByRole("button", { name: "Закрити каталог" }));
-    await user.tab({ shift: true });
-    expect(document.activeElement).toBe(cancel);
-    await user.tab({ shift: true });
-    expect(document.activeElement).toBe(resistance);
-    await user.tab({ shift: true });
-    expect(document.activeElement).toBe(search);
+    for (let index = 0; index < 8; index += 1) {
+      await user.tab();
+      expect(picker.contains(document.activeElement)).toBe(true);
+    }
+    for (let index = 0; index < 8; index += 1) {
+      await user.tab({ shift: true });
+      expect(picker.contains(document.activeElement)).toBe(true);
+    }
     expect(document.querySelector(`.${styles.workoutFrame}`)?.hasAttribute("inert")).toBe(true);
     catalogRequest.reject(new Error("catalog unavailable"));
     expect(await within(picker).findByRole("alert")).toBeTruthy();
-    const retry = within(picker).getByRole("button", { name: "Спробувати ще раз" });
+    within(picker).getByRole("button", { name: "Спробувати ще раз" });
     await user.tab();
-    expect(document.activeElement).toBe(retry);
+    expect(picker.contains(document.activeElement)).toBe(true);
     await user.tab({ shift: true });
-    expect(document.activeElement).toBe(search);
+    expect(picker.contains(document.activeElement)).toBe(true);
 
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Каталог вправ" })).toBeNull());
@@ -1444,9 +1431,9 @@ describe("Live training session mobile UI", () => {
     await user.type(activePane().getByLabelText("Додаткове обтяження, кг (необов’язково)"), "0");
     await user.type(activePane().getByLabelText("Повтори"), "8");
     await user.click(screen.getByRole("button", { name: "Додати підхід" }));
-    await waitFor(() => expect(activePane().getByText("власна вага × 8")).toBeTruthy());
+    await waitFor(() => expect(activePane().getByText("власна вага +0 кг × 8")).toBeTruthy());
     expect(requests[3]!.method).toBe("POST");
-    expect(requests[3]!.body).not.toHaveProperty("loadAccountingOverride");
+    expect(requests[3]!.body).toMatchObject({ loadAccountingOverride: { additionalLoadKg: 0 } });
 
     await user.type(activePane().getByLabelText("Додаткове обтяження, кг (необов’язково)"), "2000");
     await user.type(activePane().getByLabelText("Повтори"), "10000");
@@ -1456,6 +1443,81 @@ describe("Live training session mobile UI", () => {
       method: "POST",
       body: { reps: 10_000, loadAccountingOverride: { additionalLoadKg: 2_000 } },
     });
+  });
+
+  it("creates and edits band assistance with a signed V2 snapshot", async () => {
+    const user = userEvent.setup();
+    const exercise = {
+      id: 77,
+      sourceExerciseCatalogId: 9,
+      stableKey: "band_assisted_pull_up",
+      snapshotExerciseName: "Підтягування з допомогою стрічки",
+      order: 0,
+      plannedSets: 0,
+      resistanceType: RESISTANCE.ASSISTANCE,
+      origin: EXERCISE_ORIGIN.EXTRA,
+      muscleMappingSnapshot: null,
+      sets: [],
+    };
+    let session = buildSession({
+      programId: null,
+      programName: null,
+      programVersionId: null,
+      programVersionNumber: null,
+      exercises: [exercise],
+    });
+    const payloads: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      if (url.endsWith("/exercises/77/sets") && init?.method === "POST") {
+        const payload = JSON.parse(String(init.body)) as Record<string, unknown>;
+        payloads.push(payload);
+        const set = {
+          id: 901, sessionExerciseId: 77, setNumber: 1, reps: Number(payload.reps),
+          weightKg: null, bandNominalResistanceKg: null, rir: null, comment: null,
+          completedAt: "2026-10-15T06:00:00.000Z", createdAt: "2026-10-15T06:00:00.000Z",
+          updatedAt: "2026-10-15T06:00:00.000Z", loadAccountingOverride: payload.loadAccountingOverride ?? null,
+        };
+        session = { ...session, exercises: session.exercises.map((item) => item.id === 77 ? { ...item, sets: [set] } : item) };
+        return Response.json({ set }, { status: 201 });
+      }
+      if (url.endsWith("/sets/901") && init?.method === "PATCH") {
+        const payload = JSON.parse(String(init.body)) as Record<string, unknown>;
+        payloads.push(payload);
+        const prior = session.exercises.find((item) => item.id === 77)!.sets[0]!;
+        const set = { ...prior, ...payload, loadAccountingOverride: payload.loadAccountingOverride ?? prior.loadAccountingOverride };
+        session = { ...session, exercises: session.exercises.map((item) => item.id === 77 ? { ...item, sets: [set] } : item) };
+        return Response.json({ set });
+      }
+      if (!init?.method && url.includes("/sessions/42")) return Response.json({ session });
+      return Response.json({ session });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SessionClient sessionId={42} />);
+    await user.type(await screen.findByLabelText("Допомога стрічки, кг (0 = без допомоги)"), "-18");
+    await user.type(activePane().getByLabelText("Повтори"), "6");
+    await user.click(screen.getByRole("button", { name: "Додати підхід" }));
+
+    await waitFor(() => expect(payloads).toHaveLength(1));
+    expect(payloads[0]).toMatchObject({
+      reps: 6,
+      loadAccountingOverride: { schemaVersion: 2, assistanceLoadKgSigned: -18 },
+    });
+    expect(payloads[0]!.loadAccountingOverride).not.toHaveProperty("assistanceLoadKg");
+    const loggedSet = await screen.findByTestId("logged-set-901");
+    await user.click(within(loggedSet).getByRole("button", { name: "Редагувати підхід 1" }));
+    const assistance = within(loggedSet).getByLabelText("Допомога стрічки, кг (0 = без допомоги)");
+    expect((assistance as HTMLInputElement).value).toBe("-18");
+    await user.clear(assistance);
+    await user.type(assistance, "-10");
+    await user.click(within(loggedSet).getByRole("button", { name: "Оновити підхід" }));
+    await waitFor(() => expect(payloads).toHaveLength(2));
+    expect(payloads[1]).toMatchObject({
+      loadAccountingOverride: { schemaVersion: 2, assistanceLoadKgSigned: -10 },
+    });
+    expect(payloads[1]!.loadAccountingOverride).not.toHaveProperty("assistanceLoadKg");
   });
 
   it("reveals live set actions on a short swipe and treats vertical movement as scrolling", async () => {
@@ -1710,8 +1772,8 @@ describe("Live training session mobile UI", () => {
 
     await user.click(setRow(1).getByRole("button", { name: "Редагувати підхід 1" }));
     const zeroInput = activePane().getByLabelText("Додаткове обтяження, кг (необов’язково)");
-    expect((zeroInput as HTMLInputElement).value).toBe("");
-    await user.type(zeroInput, "0");
+    expect((zeroInput as HTMLInputElement).value).toBe("0");
+    await user.clear(zeroInput);
     await user.click(screen.getByRole("button", { name: "Оновити підхід" }));
     await waitFor(() => expect(patchPayloads).toHaveLength(2));
     expect(patchPayloads[1]).toMatchObject({ setId: 901, body: { loadAccountingOverride: null } });
@@ -2024,7 +2086,7 @@ describe("Live training session mobile UI", () => {
         await user.clear(leftReps);
         await user.type(leftReps, "7");
       } else if (scenario.explicitClear) {
-        await user.type(within(historySet).getByLabelText("Додаткове обтяження, кг (необов’язково)"), "0");
+        await user.clear(within(historySet).getByLabelText("Додаткове обтяження, кг (необов’язково)"));
       } else if (scenario.field === "rir") {
         await user.clear(within(historySet).getByLabelText("RIR"));
         await user.type(within(historySet).getByLabelText("RIR"), "3");

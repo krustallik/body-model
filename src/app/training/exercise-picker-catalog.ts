@@ -49,6 +49,7 @@ export const EXERCISE_PICKER_METADATA_BY_STABLE_KEY: Readonly<Record<string, Exe
 
   one_arm_seated_cable_row: metadata("back", ["cable"], { aliases: ["single arm cable row", "seated cable row"] }),
   pull_up: metadata("back", ["bodyweight", "pull-up-bar"], { aliases: ["pull up", "chin up"], execution: "bodyweight" }),
+  band_assisted_pull_up: metadata("back", ["bodyweight", "pull-up-bar", "other"], { aliases: ["band assisted pull up", "assisted pull up with band"], execution: "bodyweight", noteUk: "Допомога стрічки фіксується окремо зі знаком мінус", noteEn: "Band assistance is recorded separately as a negative value" }),
   hyperextension: metadata("back", ["bench"], { aliases: ["back extension", "roman chair"] }),
   one_arm_dumbbell_row_bench_supported: metadata("back", ["dumbbells", "bench"], { aliases: ["one arm dumbbell row", "supported dumbbell row"], execution: "unilateral", repsPerSide: true, noteUk: "Одна рука й одне коліно спираються на лаву", noteEn: "One hand and one knee supported on bench" }),
 
@@ -78,6 +79,7 @@ export const EXERCISE_PICKER_METADATA_BY_STABLE_KEY: Readonly<Record<string, Exe
   one_arm_concentration_curl: metadata("arms", ["dumbbells", "bench"], { subcategory: "biceps", aliases: ["concentration curl", "single arm curl"], execution: "unilateral", repsPerSide: true }),
   incline_seated_rotating_dumbbell_curl: metadata("arms", ["dumbbells", "bench"], { subcategory: "biceps", aliases: ["incline dumbbell curl", "supinating curl"], execution: "alternating", repsPerSide: true }),
   supported_dumbbell_wrist_curl: metadata("arms", ["dumbbells", "bench"], { subcategory: "forearms", aliases: ["wrist curl", "forearm curl"], execution: "unilateral", repsPerSide: true }),
+  barbell_wrist_curl: metadata("arms", ["barbell", "bench"], { subcategory: "forearms", aliases: ["barbell wrist curl", "wrist flexion with barbell"], execution: "simultaneous" }),
   dumbbell_hammer_curl_bilateral: metadata("arms", ["dumbbells"], { subcategory: "biceps", aliases: ["hammer curl both arms", "simultaneous hammer curl"], execution: "simultaneous", noteUk: "Нейтральний хват увесь рух", noteEn: "Neutral grip throughout" }),
   dumbbell_hammer_curl_alternating: metadata("arms", ["dumbbells"], { subcategory: "biceps", aliases: ["alternating hammer curl"], execution: "alternating", repsPerSide: true, noteUk: "Нейтральний хват; по черзі, повтори на кожну руку", noteEn: "Neutral grip; alternating, reps per arm" }),
   dumbbell_supinated_curl_bilateral: metadata("arms", ["dumbbells"], { subcategory: "biceps", aliases: ["supinating dumbbell curl both arms", "simultaneous biceps curl"], execution: "simultaneous" }),

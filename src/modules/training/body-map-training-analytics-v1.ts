@@ -30,6 +30,7 @@ export type BodyMapAnalyticsSetInputV1 = {
   reps: number;
   weightKg: number | null;
   bandNominalResistanceKg: number | null;
+  loadAccountingOverride?: unknown | null;
   rir: number | null;
   restBeforeSeconds?: number | null;
   completedAt: Date | null;
@@ -74,6 +75,8 @@ export type BodyMapAnalyticsSetV1 = {
   reps: number;
   weightKg: number | null;
   bandNominalResistanceKg: number | null;
+  /** Signed assistance; values nearer zero represent less assistance. */
+  assistanceLoadKgSigned: number | null;
   rir: number | null;
   restBeforeSeconds: number | null;
   completedAt: string | null;
@@ -170,6 +173,8 @@ type BodyMapAnalyticsTrendSummaryV1 = {
     currentWeightKg: number | null;
     previousBandNominalResistanceKg: number | null;
     currentBandNominalResistanceKg: number | null;
+    previousAssistanceLoadKgSigned: number | null;
+    currentAssistanceLoadKgSigned: number | null;
     previousReps: number;
     currentReps: number;
     rir: number;
@@ -504,9 +509,11 @@ function compareSetPair(
     || previous.restBeforeSeconds !== current.restBeforeSeconds) return null;
   if (previous.resistanceType === "BODYWEIGHT") return null;
   const previousLoad = previous.resistanceType === "RESISTANCE_BAND"
-    ? previous.bandNominalResistanceKg : previous.weightKg;
+    ? previous.bandNominalResistanceKg
+    : previous.resistanceType === "ASSISTANCE" ? previous.assistanceLoadKgSigned : previous.weightKg;
   const currentLoad = current.resistanceType === "RESISTANCE_BAND"
-    ? current.bandNominalResistanceKg : current.weightKg;
+    ? current.bandNominalResistanceKg
+    : current.resistanceType === "ASSISTANCE" ? current.assistanceLoadKgSigned : current.weightKg;
   if (previousLoad === null || currentLoad === null) return null;
   const loadDelta = currentLoad - previousLoad;
   const repsDelta = current.reps - previous.reps;
@@ -569,6 +576,8 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
         currentWeightKg: set.weightKg,
         previousBandNominalResistanceKg: prior.bandNominalResistanceKg,
         currentBandNominalResistanceKg: set.bandNominalResistanceKg,
+        previousAssistanceLoadKgSigned: prior.assistanceLoadKgSigned,
+        currentAssistanceLoadKgSigned: set.assistanceLoadKgSigned,
         previousReps: prior.reps,
         currentReps: set.reps,
         rir: set.rir,
@@ -599,14 +608,14 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
     status: "improving",
     comparableSessionCount: sessionIds.size,
     comparedSetPairs: directions.length,
-    note: "Recorded load or repetitions increased with the same exercise order, plan, preceding sequence, rest, and reported RIR; lighter or uncertain sessions are excluded.",
+    note: "Recorded load, repetitions, or assistance improved with the same exercise order, plan, preceding sequence, rest, and reported RIR; a less negative assistance value means less assistance. Lighter or uncertain sessions are excluded.",
     evidence: evidence.slice(-5),
   };
   if (directions.every((direction) => direction < 0)) return {
     status: "declining",
     comparableSessionCount: sessionIds.size,
     comparedSetPairs: directions.length,
-    note: "Recorded load or repetitions decreased with the same exercise order, plan, preceding sequence, rest, and reported RIR; lighter or uncertain sessions are excluded.",
+    note: "Recorded load, repetitions, or assistance declined with the same exercise order, plan, preceding sequence, rest, and reported RIR; a more negative assistance value means more assistance. Lighter or uncertain sessions are excluded.",
     evidence: evidence.slice(-5),
   };
   if (directions.every((direction) => direction === 0)) return {
@@ -817,6 +826,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
             reps: set.reps,
             weightKg: set.weightKg,
             bandNominalResistanceKg: set.bandNominalResistanceKg,
+            assistanceLoadKgSigned: assistanceForPerformance(set.loadAccountingOverride),
             rir: set.rir,
             restBeforeSeconds: set.restBeforeSeconds ?? null,
             completedAt: set.completedAt?.toISOString() ?? null,
@@ -1010,6 +1020,18 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
     })),
     groups: groupReports,
   };
+}
+
+function assistanceForPerformance(value: unknown): number | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const override = value as Record<string, unknown>;
+  if (override.schemaVersion === 2) {
+    return typeof override.assistanceLoadKgSigned === "number"
+      && Number.isFinite(override.assistanceLoadKgSigned)
+      && override.assistanceLoadKgSigned <= 0 ? override.assistanceLoadKgSigned : null;
+  }
+  return typeof override.assistanceLoadKg === "number" && Number.isFinite(override.assistanceLoadKg)
+    && override.assistanceLoadKg >= 0 ? -override.assistanceLoadKg : null;
 }
 
 export function bodyMapAnatomyBelongsToGroupV1(anatomyId: AnatomyIdV2, groupId: BodyMapGroupIdV2): boolean {

@@ -49,6 +49,7 @@ function resistanceDescription(exercise: ExerciseCatalogDto, uk: boolean): strin
     return uk ? "Вага тіла · частка не задана" : "Bodyweight · share not set";
   }
   if (resistance === RESISTANCE.BODYWEIGHT) return uk ? "Вага тіла" : "Bodyweight";
+  if (resistance === RESISTANCE.ASSISTANCE) return uk ? "Допомога" : "Assistance";
   if (resistance === RESISTANCE.RESISTANCE_BAND) {
     return usesCableResistanceEquipment(exercise.stableKey, exercise.name)
       ? (uk ? "Опір блока" : "Cable resistance")

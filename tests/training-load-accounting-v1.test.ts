@@ -6,6 +6,8 @@ import {
   calculateLoadAccountingV1,
   LEGACY_LOAD_CONFIGS_V1,
   loadConfigV1Schema,
+  normalizeSetExecutionOverride,
+  signedAssistanceForUi,
   setExecutionOverrideV1Schema,
   summarizePersistedExerciseIdentityV1,
   type IdentityEvidenceV1,
@@ -133,7 +135,7 @@ describe("Stage 01 literal load accounting golden", () => {
 
 describe("versioned config and execution semantics", () => {
   it("accepts per-hand pairs, one implement across both hands, bars, and unilateral work", () => {
-    expect(Object.keys(LEGACY_LOAD_CONFIGS_V1)).toHaveLength(47);
+    expect(Object.keys(LEGACY_LOAD_CONFIGS_V1)).toHaveLength(49);
     expect(loadConfigV1Schema.safeParse(LEGACY_LOAD_CONFIGS_V1.incline_dumbbell_press_30deg).success).toBe(true);
     expect(LEGACY_LOAD_CONFIGS_V1.incline_dumbbell_press_30deg).toMatchObject({
       inventoryCount: 2, loadedSides: 2, loadInput: "per-implement-kg", repsMeaning: "per-side",
@@ -347,6 +349,122 @@ describe("versioned config and execution semantics", () => {
       .toEqual({ "missing-bodyweight-reference": 2 });
   });
 
+  it("reads signed V2 assistance without rewriting the signed persisted snapshot", () => {
+    const raw = { schemaVersion: 2, assistanceLoadKgSigned: -18 } as const;
+    const original = structuredClone(raw);
+    const normalized = normalizeSetExecutionOverride(raw);
+    expect(normalized).toEqual({ assistanceLoadKg: 18 });
+    expect(signedAssistanceForUi(raw)).toBe(-18);
+    expect(signedAssistanceForUi({ assistanceLoadKg: 18 })).toBe(-18);
+    expect(raw).toEqual(original);
+    const result = calculateLoadAccountingV1({
+      localDate: "2026-09-24",
+      exercises: [{ identity: identity("band_assisted_pull_up"), resistanceHint: "bodyweight", sets: [
+        { reps: 6, weightKg: null, bandNominalResistanceKg: null, override: raw },
+      ] }],
+    });
+    expect(result.assistanceLoad).toMatchObject({ value: 108, availability: "available" });
+    expect(result.bodyweight.referenceVolume).toMatchObject({
+      value: null, availability: "unavailable", coverage: { omittedReasons: { "missing-bodyweight-reference": 1 } },
+    });
+    const snapshot = calculateLoadAccountingWithBreakdownV1({
+      sessionId: 56,
+      localDate: "2026-09-24",
+      exercises: [{
+        sessionExerciseId: 13,
+        exerciseOrder: 0,
+        exerciseName: "Band assisted pull up",
+        identity: identity("band_assisted_pull_up"),
+        resistanceHint: "bodyweight",
+        sets: [{ strengthSetId: 100, setNumber: 1, reps: 6, weightKg: null, bandNominalResistanceKg: null, override: raw }],
+      }],
+    });
+    expect(snapshot.breakdown.rows[0]?.override.snapshot).toEqual(raw);
+  });
+
+  it("interprets a legacy external split-squat load as added bodyweight load without rewriting its source snapshot", () => {
+    const legacy = LEGACY_LOAD_CONFIGS_V1.bulgarian_split_squat!;
+    const result = calculateLoadAccountingWithBreakdownV1({
+      sessionId: 55,
+      localDate: "2026-09-24",
+      bodyweightReference: {
+        status: "observed", valueKg: 80, localDate: "2026-09-24",
+        source: "apple-health-shortcut", sourceId: "historical-mass",
+      },
+      exercises: [{
+        sessionExerciseId: 12,
+        exerciseOrder: 0,
+        exerciseName: "Bulgarian split squat",
+        identity: identity("bulgarian_split_squat"),
+        resistanceHint: "bodyweight",
+        configSnapshot: legacy,
+        sets: [{ strengthSetId: 99, setNumber: 1, reps: 8, weightKg: 20, bandNominalResistanceKg: null }],
+      }],
+    });
+
+    expect(result.result.additionalLoad).toMatchObject({ value: 320, availability: "available" });
+    expect(result.result.assistanceLoad).toMatchObject({ value: null, availability: "unavailable" });
+    expect(result.breakdown.rows[0]?.enteredLoad.externalKg).toBe(20);
+    expect(result.breakdown.rows[0]?.config.sourceSnapshot).toEqual(legacy);
+    expect(result.breakdown.rows[0]?.config.effective?.resistanceType).toBe("bodyweight");
+    expect(result.breakdown.rows[0]?.config.provenance).toMatchObject({
+      kind: "legacy-interpretation", version: "bodycast-historical-load-entry-v1-category-adapter-v2",
+    });
+  });
+
+  it("retains historical numeric loads when adapting band and bodyweight snapshots to external loads", () => {
+    const calculate = (
+      stableKey: string,
+      config: NonNullable<typeof LEGACY_LOAD_CONFIGS_V1["pull_up"]>,
+      set: LoadAccountingExerciseInputV1["sets"][number],
+    ) => calculateLoadAccountingWithBreakdownV1({
+      sessionId: 57,
+      localDate: "2026-09-24",
+      exercises: [{
+        sessionExerciseId: 14,
+        exerciseOrder: 0,
+        exerciseName: stableKey,
+        identity: identity(stableKey),
+        resistanceHint: "external",
+        configSnapshot: config,
+        sets: [{ ...set, strengthSetId: 101, setNumber: 1 }],
+      }],
+    });
+    const bandToExternal = calculate("cable_leg_curl", LEGACY_LOAD_CONFIGS_V1.cable_leg_curl!, {
+      reps: 10, weightKg: null, bandNominalResistanceKg: 20,
+    });
+    const bodyweightToExternal = calculate("pull_up", LEGACY_LOAD_CONFIGS_V1.pull_up!, {
+      reps: 10, weightKg: null, bandNominalResistanceKg: null, override: { additionalLoadKg: 15 },
+    });
+
+    expect(bandToExternal.result.externalLoadVolume.value).toBe(200);
+    expect(bandToExternal.breakdown.rows[0]?.enteredLoad.bandNominalKg).toBe(20);
+    expect(bodyweightToExternal.result.externalLoadVolume.value).toBe(150);
+    expect(bodyweightToExternal.breakdown.rows[0]?.config.provenance?.version)
+      .toBe("bodycast-historical-load-entry-v1-category-adapter-v2");
+  });
+
+  it("retains a legacy external split-squat number when the current target category is band", () => {
+    const result = calculateLoadAccountingWithBreakdownV1({
+      sessionId: 58,
+      localDate: "2026-09-24",
+      exercises: [{
+        sessionExerciseId: 15,
+        exerciseOrder: 0,
+        exerciseName: "Bulgarian split squat",
+        identity: identity("bulgarian_split_squat"),
+        resistanceHint: "band-nominal",
+        configSnapshot: LEGACY_LOAD_CONFIGS_V1.bulgarian_split_squat,
+        sets: [{ strengthSetId: 102, setNumber: 1, reps: 8, weightKg: 20, bandNominalResistanceKg: null }],
+      }],
+    });
+
+    expect(result.result.bandNominalIndex.leftSide.value).toBe(160);
+    expect(result.breakdown.rows[0]?.enteredLoad.externalKg).toBe(20);
+    expect(result.breakdown.rows[0]?.config.provenance?.version)
+      .toBe("bodycast-historical-load-entry-v1-category-adapter-v2");
+  });
+
   it("keeps maximum supported BODYWEIGHT loads finite at the maximum repetitions", () => {
     const result = calculateLoadAccountingV1({
       localDate: "2026-09-24",
@@ -358,8 +476,8 @@ describe("versioned config and execution semantics", () => {
       ] }],
     });
 
-    expect(result.additionalLoad).toMatchObject({ value: 20_000_000, availability: "available" });
-    expect(result.assistanceLoad).toMatchObject({ value: 20_000_000, availability: "available" });
+    expect(result.additionalLoad).toMatchObject({ value: 20_000_000, availability: "partial" });
+    expect(result.assistanceLoad).toMatchObject({ value: 20_000_000, availability: "partial" });
     const serialized = JSON.parse(JSON.stringify(result)) as typeof result;
     expect(serialized.additionalLoad.value).toBe(20_000_000);
     expect(serialized.assistanceLoad.value).toBe(20_000_000);

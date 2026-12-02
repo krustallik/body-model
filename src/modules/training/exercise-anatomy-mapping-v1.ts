@@ -1,5 +1,5 @@
 import {
-  CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
+  CANONICAL_EXERCISES_WITHOUT_V1_MAPPING,
   type CanonicalExerciseStableKey,
 } from "./canonical-exercise-identity";
 import { CANONICAL_MUSCLE_GROUPS_V7 } from "@/model/physiology-v7/exercise-muscle-mapping-v7";
@@ -864,7 +864,7 @@ export function validateExerciseAnatomyRegistryV1(
   for (const anatomyId of nodeById.keys()) {
     if (!visualIds.has(anatomyId)) errors.push(`missing visual representation: ${anatomyId}`);
   }
-  const explicitlyUnmapped = new Set<string>(CANONICAL_EXERCISES_WITHOUT_V7_MAPPING);
+  const explicitlyUnmapped = new Set<string>(CANONICAL_EXERCISES_WITHOUT_V1_MAPPING);
   const expected = new Set(expectedStableKeys.filter((key) => !explicitlyUnmapped.has(key)));
   for (const key of expected) if (!EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.has(key as CanonicalExerciseStableKey)) errors.push(`missing canonical exercise mapping ${key}`);
   for (const key of EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.keys()) if (!expected.has(key)) errors.push(`noncanonical exercise mapping ${key}`);

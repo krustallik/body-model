@@ -19,8 +19,8 @@ import {
 describe("ExerciseMuscleMappingV7 registry", () => {
   it("covers mapped canonical stableKeys and declares unsupported anatomy unmapped", () => {
     const coverage = approvedExerciseMuscleMappingCoverageV7();
-    expect(coverage).toEqual({ expected: 13, mapped: 13, missingStableKeys: [] });
-    expect(EXERCISE_MUSCLE_MAPPING_REGISTRY_V7.size).toBe(13);
+    expect(coverage).toEqual({ expected: 15, mapped: 15, missingStableKeys: [] });
+    expect(EXERCISE_MUSCLE_MAPPING_REGISTRY_V7.size).toBe(15);
 
     for (const identity of CANONICAL_EXERCISE_IDENTITIES.filter(({ stableKey }) =>
       !CANONICAL_EXERCISES_WITHOUT_V7_MAPPING.includes(stableKey as (typeof CANONICAL_EXERCISES_WITHOUT_V7_MAPPING)[number]),

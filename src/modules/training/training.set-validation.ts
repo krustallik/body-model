@@ -61,11 +61,11 @@ export function validateSetFields(
   const rirResult = validateRir(input.rir === undefined ? null : input.rir);
   if (!rirResult.ok) return rirResult;
 
-  if (isPresentNumber(weightKg) && weightKg <= 0) {
-    return { ok: false, message: "weightKg must be positive when present" };
+  if (isPresentNumber(weightKg) && weightKg < 0) {
+    return { ok: false, message: "weightKg must not be negative when present" };
   }
-  if (isPresentNumber(band) && band <= 0) {
-    return { ok: false, message: "bandNominalResistanceKg must be positive when present" };
+  if (isPresentNumber(band) && band < 0) {
+    return { ok: false, message: "bandNominalResistanceKg must not be negative when present" };
   }
   if (isPresentNumber(weightKg) && weightKg > TRAINING_LIMITS.maxLoadKg) {
     return { ok: false, message: "weightKg exceeds allowed maximum" };
@@ -106,6 +106,18 @@ export function validateSetFields(
     case RESISTANCE.BODYWEIGHT:
       if (isPresentNumber(weightKg) || isPresentNumber(band)) {
         return { ok: false, message: "BODYWEIGHT sets must not have weightKg or bandNominalResistanceKg" };
+      }
+      return {
+        ok: true,
+        reps: input.reps,
+        weightKg: null,
+        bandNominalResistanceKg: null,
+        rir: rirResult.rir,
+      };
+
+    case RESISTANCE.ASSISTANCE:
+      if (isPresentNumber(weightKg) || isPresentNumber(band)) {
+        return { ok: false, message: "ASSISTANCE sets must not have weightKg or bandNominalResistanceKg" };
       }
       return {
         ok: true,

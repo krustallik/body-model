@@ -4,15 +4,14 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
-import {
-  recommendedResistanceTypeForCatalogStableKey,
-  RESISTANCE,
-  SESSION_STATUS,
-  TRAINING_LIMITS,
-  type ResistanceType,
-} from "@/modules/training/training.constants";
+import { RESISTANCE, SESSION_STATUS, TRAINING_LIMITS } from "@/modules/training/training.constants";
 import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
-import { setExecutionOverrideV1Schema } from "@/modules/training/load-accounting-v1";
+import {
+  setExecutionOverrideReadSchema,
+  setExecutionOverrideV2Schema,
+  signedAssistanceForUi,
+} from "@/modules/training/load-accounting-v1";
+import { setExecutionOverrideWriteSchema } from "@/modules/training/training.schema";
 import type {
   ExerciseCatalogDto,
   StrengthSessionDto,
@@ -27,7 +26,7 @@ import {
   parseExerciseSearchParam,
   resolveFocusedExerciseId,
 } from "../../../exercise-pager";
-import { readApiError, resistanceLabel, resistanceRequiredMessage, trainingSessionTitle } from "../../../training-labels";
+import { readApiError, resistanceRequiredMessage, trainingSessionTitle } from "../../../training-labels";
 import {
   emptySetDraft,
   TrainingExerciseWorkspace,
@@ -176,9 +175,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   const [programId, setProgramId] = useState<number | "" | null>("");
   const [menu, setMenu] = useState<MenuPanel>("closed");
   const [addCatalogId, setAddCatalogId] = useState<number | "">("");
-  const [addResistance, setAddResistance] = useState<ResistanceType>(RESISTANCE.EXTERNAL_WEIGHT);
   const [editPlannedSets, setEditPlannedSets] = useState("3");
-  const [editResistance, setEditResistance] = useState<ResistanceType>(RESISTANCE.EXTERNAL_WEIGHT);
   const [draft, setDraft] = useState(emptySetDraft());
   const [editingSet, setEditingSet] = useState<StrengthSetDto | null>(null);
   const [additionalLoadDirtySetId, setAdditionalLoadDirtySetId] = useState<number | null>(null);
@@ -446,7 +443,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       body: JSON.stringify({
         catalogId: addCatalogId,
         plannedSets: session?.programId === null ? 0 : 3,
-        resistanceType: addResistance,
       }),
     });
     if (next) {
@@ -463,20 +459,24 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
 
   function selectCatalogExercise(catalogId: number | "") {
     setAddCatalogId(catalogId);
-    const selected = catalog.find((item) => item.id === catalogId);
-    setAddResistance(recommendedResistanceTypeForCatalogStableKey(selected?.stableKey));
   }
 
   async function removeExercise(exercise: StrengthSessionExerciseDto) {
     if (sessionActionsBlocked) return;
     const hasSets = exercise.sets.length > 0;
     if (hasSets) {
-      const ok = window.confirm(
-        uk
-          ? "У цієї вправи є підходи. Видалити її разом із підходами?"
-          : "This exercise has sets. Delete it and its sets?",
-      );
-      if (!ok) return;
+      if (session?.programId === null || exercise.plannedSets <= exercise.sets.length) {
+        setError(uk
+          ? "Записані підходи залишаються в історії. Для вільного тренування немає запланованих підходів, які можна пропустити."
+          : "Recorded sets stay in history. This free workout has no planned sets to skip.");
+        return;
+      }
+      const next = await mutate(`/api/v1/training/sessions/${sessionId}/exercises/${exercise.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ plannedSets: exercise.sets.length }),
+      });
+      if (next) setMenu("closed");
+      return;
     }
     const next = await mutate(`/api/v1/training/sessions/${sessionId}/exercises/${exercise.id}`, {
       method: "DELETE",
@@ -505,15 +505,10 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       setError(uk ? "У вільному тренуванні кількість підходів не планується." : "Free workouts do not use planned set counts.");
       return;
     }
-    const resistanceChanged = editResistance !== current.resistanceType;
     const next = await mutate(`/api/v1/training/sessions/${sessionId}/exercises/${current.id}`, {
       method: "PATCH",
       body: JSON.stringify({
         plannedSets: planned,
-        resistanceType: editResistance,
-        ...(resistanceChanged && current.sets.length > 0
-          ? { confirmResistanceChange: true }
-          : {}),
       }),
     });
     if (next) setMenu("closed");
@@ -1045,11 +1040,13 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
         return;
       }
     }
-    const parsedExistingOverride = setExecutionOverrideV1Schema.safeParse(editingSet?.loadAccountingOverride);
+    const parsedExistingOverride = setExecutionOverrideReadSchema.safeParse(editingSet?.loadAccountingOverride);
     const originalOverride = parsedExistingOverride.success ? parsedExistingOverride.data : null;
     const originalAdditionalLoadKg = originalOverride?.additionalLoadKg;
     let additionalLoadKg: number | undefined;
     let additionalLoadChanged = false;
+    let assistanceLoadKgSigned: number | undefined;
+    let assistanceChanged = false;
     if (current.resistanceType === RESISTANCE.BODYWEIGHT) {
       let requestedAdditionalLoadKg: number | undefined;
       if (draft.additionalLoadKg.trim() !== "") {
@@ -1060,7 +1057,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             : "Additional load must be a finite non-negative number.");
           return;
         }
-        if (parsedAdditionalLoadKg > 0) requestedAdditionalLoadKg = parsedAdditionalLoadKg;
+        requestedAdditionalLoadKg = parsedAdditionalLoadKg;
       }
       additionalLoadChanged = (editingSet === null || additionalLoadDirtySetId === editingSet.id)
         && requestedAdditionalLoadKg !== originalAdditionalLoadKg;
@@ -1073,6 +1070,24 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       }
       if (additionalLoadChanged) additionalLoadKg = requestedAdditionalLoadKg;
     }
+    if (current.resistanceType === RESISTANCE.ASSISTANCE) {
+      const text = draft.assistanceLoadKgSigned.trim();
+      const requested = text === "" ? undefined : parseTrainingDecimal(text);
+      if (requested !== undefined && (!Number.isFinite(requested) || requested > 0
+        || Math.abs(requested) > TRAINING_LIMITS.maxLoadKg)) {
+        setError(uk
+          ? `Допомога має бути від −${TRAINING_LIMITS.maxLoadKg} до 0 кг.`
+          : `Assistance must be from −${TRAINING_LIMITS.maxLoadKg} to 0 kg.`);
+        return;
+      }
+      assistanceChanged = requested !== signedAssistanceForUi(editingSet?.loadAccountingOverride);
+      if (assistanceChanged && editingSet?.loadAccountingOverride != null
+          && !setExecutionOverrideV2Schema.safeParse(editingSet.loadAccountingOverride).success) {
+        setError(uk ? "Неможливо безпечно змінити старий запис допомоги." : "This legacy assistance value cannot be safely changed.");
+        return;
+      }
+      assistanceLoadKgSigned = requested;
+    }
     if (additionalLoadChanged && editingSet?.loadAccountingOverride != null && !parsedExistingOverride.success) {
       setError(uk
         ? "Не вдалося безпечно зберегти попередні налаштування цього підходу."
@@ -1083,8 +1098,15 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       setError(uk ? "Не вдалося безпечно зберегти попередні налаштування цього підходу." : "Could not safely preserve this set's existing accounting settings.");
       return;
     }
-    if ((editingSet !== null && parsedExistingOverride.success) || draft.asymmetricRepsEnabled || additionalLoadChanged) {
-      const override = originalOverride ? { ...originalOverride } : {};
+    const originalAsymmetricReps = originalOverride?.reps;
+    const asymmetricChanged = draft.asymmetricRepsEnabled
+      ? !originalAsymmetricReps
+        || originalAsymmetricReps.left !== Number(draft.leftReps)
+        || originalAsymmetricReps.right !== Number(draft.rightReps)
+      : originalAsymmetricReps !== undefined;
+    if (asymmetricChanged || additionalLoadChanged || assistanceChanged) {
+      const override: Record<string, unknown> = originalOverride ? { ...originalOverride } : {};
+      if (current.resistanceType === RESISTANCE.ASSISTANCE && !("schemaVersion" in override)) override.schemaVersion = 2;
       if (draft.asymmetricRepsEnabled) {
         override.reps = {
           kind: "asymmetric-per-side",
@@ -1100,9 +1122,14 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           else delete override.additionalLoadKg;
         }
       }
-      const validatedOverride = setExecutionOverrideV1Schema.safeParse(override);
+      if (current.resistanceType === RESISTANCE.ASSISTANCE && assistanceChanged) {
+        if (assistanceLoadKgSigned === undefined) delete override.assistanceLoadKgSigned;
+        else override.assistanceLoadKgSigned = assistanceLoadKgSigned;
+      }
+      const validatedOverride = setExecutionOverrideWriteSchema.safeParse(override);
       if (!validatedOverride.success) {
-        const assistanceConflict = validatedOverride.error.issues.some((issue) => issue.path.includes("assistanceLoadKg"));
+        const assistanceConflict = validatedOverride.error.issues.some((issue) => issue.path.includes("assistanceLoadKg")
+          || issue.path.includes("assistanceLoadKgSigned"));
         setError(assistanceConflict
           ? (uk
             ? "Підхід не може одночасно мати додаткове обтяження та допомогу."
@@ -1341,14 +1368,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
                   {catalog.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
                 </select>
               </label>
-              <label className={styles.liveField}>
-                <span>{uk ? "Тип опору" : "Resistance type"}</span>
-                <select value={addResistance} onChange={(event) => setAddResistance(event.target.value as ResistanceType)}>
-                  <option value={RESISTANCE.EXTERNAL_WEIGHT}>{resistanceLabel(RESISTANCE.EXTERNAL_WEIGHT, uk)}</option>
-                  <option value={RESISTANCE.RESISTANCE_BAND}>{resistanceLabel(RESISTANCE.RESISTANCE_BAND, uk, catalog.find((item) => item.id === addCatalogId)?.stableKey, catalog.find((item) => item.id === addCatalogId)?.name)}</option>
-                  <option value={RESISTANCE.BODYWEIGHT}>{resistanceLabel(RESISTANCE.BODYWEIGHT, uk)}</option>
-                </select>
-              </label>
               <div className={styles.denseCardActions}>
                 <button type="button" className={styles.liveSave} disabled={sessionActionsBlocked || typeof addCatalogId !== "number"} onClick={() => void addExercise()}>
                   {uk ? "Додати вправу" : "Add exercise"}
@@ -1382,7 +1401,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             disabled={sessionActionsBlocked}
             onClick={() => {
               setAddCatalogId("");
-              setAddResistance(RESISTANCE.EXTERNAL_WEIGHT);
               setMenu("add");
             }}
           >
@@ -1394,7 +1412,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             disabled={sessionActionsBlocked}
             onClick={() => {
               setEditPlannedSets(String(current.plannedSets));
-              setEditResistance(current.resistanceType);
               setMenu("editExercise");
             }}
           >
@@ -1412,7 +1429,9 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             disabled={sessionActionsBlocked}
             onClick={() => void removeExercise(current)}
           >
-            {uk ? "Видалити вправу" : "Delete exercise"}
+            {current.sets.length > 0
+              ? (uk ? "Завершити · пропустити решту" : "Finish · skip remaining")
+              : (uk ? "Видалити вправу" : "Delete exercise")}
           </button>
           {session.status !== SESSION_STATUS.ACTIVE && (
             <button
@@ -1463,18 +1482,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
               ))}
             </select>
           </label>
-          <label className={styles.liveField}>
-            <span>{uk ? "Опір" : "Resistance"}</span>
-            <select
-              value={addResistance}
-              disabled={sessionActionsBlocked}
-              onChange={(event) => setAddResistance(event.target.value as ResistanceType)}
-            >
-              <option value={RESISTANCE.EXTERNAL_WEIGHT}>{resistanceLabel(RESISTANCE.EXTERNAL_WEIGHT, uk)}</option>
-              <option value={RESISTANCE.RESISTANCE_BAND}>{resistanceLabel(RESISTANCE.RESISTANCE_BAND, uk, catalog.find((item) => item.id === addCatalogId)?.stableKey, catalog.find((item) => item.id === addCatalogId)?.name)}</option>
-              <option value={RESISTANCE.BODYWEIGHT}>{resistanceLabel(RESISTANCE.BODYWEIGHT, uk)}</option>
-            </select>
-          </label>
           <div className={styles.editMenuActions}>
             <button type="button" className={styles.liveSecondary} onClick={() => setMenu("root")}>
               {uk ? "Назад" : "Back"}
@@ -1495,18 +1502,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           <label className={styles.liveField}>
             <span>{session.programId === null ? (uk ? "Підходи не плануються" : "No planned set count") : (uk ? "Заплановані підходи" : "Planned sets")}</span>
             <input inputMode="numeric" min={session.programId === null ? 0 : 1} value={editPlannedSets} onChange={(event) => setEditPlannedSets(event.target.value)} disabled={session.programId === null || sessionActionsBlocked} />
-          </label>
-          <label className={styles.liveField}>
-            <span>{uk ? "Тип опору" : "Resistance"}</span>
-            <select
-              value={editResistance}
-              disabled={sessionActionsBlocked}
-              onChange={(event) => setEditResistance(event.target.value as ResistanceType)}
-            >
-              <option value={RESISTANCE.EXTERNAL_WEIGHT}>{resistanceLabel(RESISTANCE.EXTERNAL_WEIGHT, uk)}</option>
-              <option value={RESISTANCE.RESISTANCE_BAND}>{resistanceLabel(RESISTANCE.RESISTANCE_BAND, uk, current.stableKey, current.snapshotExerciseName)}</option>
-              <option value={RESISTANCE.BODYWEIGHT}>{resistanceLabel(RESISTANCE.BODYWEIGHT, uk)}</option>
-            </select>
           </label>
           <div className={styles.editMenuActions}>
             <button type="button" className={styles.liveSecondary} onClick={() => setMenu("root")}>
@@ -1579,7 +1574,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
               disabled={sessionActionsBlocked}
             onClick={() => {
               setAddCatalogId("");
-              setAddResistance(RESISTANCE.EXTERNAL_WEIGHT);
               setMenu("add");
             }}
           >
@@ -1590,7 +1584,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             className={styles.workoutDesktopActionBtn}
             onClick={() => {
               setEditPlannedSets(String(current.plannedSets));
-              setEditResistance(current.resistanceType);
               setMenu("editExercise");
             }}
           >
@@ -1612,7 +1605,9 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             disabled={sessionActionsBlocked}
             onClick={() => void removeExercise(current)}
           >
-            {uk ? "Видалити вправу" : "Delete exercise"}
+            {current.sets.length > 0
+              ? (uk ? "Завершити · пропустити решту" : "Finish · skip remaining")
+              : (uk ? "Видалити вправу" : "Delete exercise")}
           </button>
           {session.status !== SESSION_STATUS.ACTIVE && (
             <button
@@ -1636,7 +1631,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       }}
       onSaveSet={() => void saveSet()}
       onBeginEditSet={(set) => {
-        const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+        const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
         const asymmetricReps = parsedOverride.success ? parsedOverride.data.reps : undefined;
         setAdditionalLoadDirtySetId(null);
         setEditingSet(set);
@@ -1646,9 +1641,12 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           leftReps: asymmetricReps ? String(asymmetricReps.left) : "",
           rightReps: asymmetricReps ? String(asymmetricReps.right) : "",
           weightKg: set.weightKg == null ? "" : String(set.weightKg),
-          additionalLoadKg: parsedOverride.success && (parsedOverride.data.additionalLoadKg ?? 0) > 0
+          additionalLoadKg: parsedOverride.success && parsedOverride.data.additionalLoadKg !== undefined
             ? String(parsedOverride.data.additionalLoadKg)
             : "",
+          assistanceLoadKgSigned: signedAssistanceForUi(set.loadAccountingOverride) === undefined
+            ? ""
+            : String(signedAssistanceForUi(set.loadAccountingOverride)),
           bandNominalResistanceKg: set.bandNominalResistanceKg == null
             ? ""
             : String(set.bandNominalResistanceKg),

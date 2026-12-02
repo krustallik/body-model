@@ -292,8 +292,7 @@ function BreakdownRow({
     && item.category !== "bandNominalLeftSide"
     && item.category !== "bandNominalRightSide"
     && item.category !== "bodyweightSets"
-    && item.category !== "bodyweightRepetitions"
-    && !((item.category === "additionalLoad" || item.category === "assistanceLoad") && item.value === 0));
+    && item.category !== "bodyweightRepetitions");
   const applicableBand = band.filter((item) => item.unavailableReason !== "asymmetric-side-breakdown");
   const availableBand = applicableBand.filter((item) => item.availability === "available" && item.value !== null);
   const unavailableBand = applicableBand.filter((item) => item.availability === "unavailable");

@@ -72,7 +72,6 @@ describe("/api/v1/training/programs", () => {
       exercises: [{
         catalogId: 3,
         plannedSets: 3,
-        resistanceType: RESISTANCE.BODYWEIGHT,
       }],
     };
     const response = await CREATE(jsonRequest(base, "POST", body));
@@ -88,14 +87,7 @@ describe("/api/v1/training/programs", () => {
     },
     {
       name: "missing name",
-      body: { exercises: [{ catalogId: 1, plannedSets: 3, resistanceType: RESISTANCE.EXTERNAL_WEIGHT }] },
-    },
-    {
-      name: "invalid resistance",
-      body: {
-        name: "X",
-        exercises: [{ catalogId: 1, plannedSets: 3, resistanceType: "CABLE" }],
-      },
+      body: { exercises: [{ catalogId: 1, plannedSets: 3 }] },
     },
   ])("rejects create ($name) without mutation", async ({ body }) => {
     const response = await CREATE(jsonRequest(base, "POST", body));
@@ -103,11 +95,21 @@ describe("/api/v1/training/programs", () => {
     expect(trainingService.createProgram).not.toHaveBeenCalled();
   });
 
+  it("accepts legacy resistance fields while forwarding catalog exercise selection", async () => {
+    const body = {
+      name: "X",
+      exercises: [{ catalogId: 1, plannedSets: 3, resistanceType: "BODYWEIGHT" }],
+    };
+    const response = await CREATE(jsonRequest(base, "POST", body));
+    expect(response.status).toBe(201);
+    expect(trainingService.createProgram).toHaveBeenCalledWith(body, 1);
+  });
+
   it("maps catalog miss on create to 400", async () => {
     trainingService.createProgram.mockRejectedValue(new CatalogExerciseNotFoundError());
     const response = await CREATE(jsonRequest(base, "POST", {
       name: "X",
-      exercises: [{ catalogId: 99, plannedSets: 3, resistanceType: RESISTANCE.EXTERNAL_WEIGHT }],
+      exercises: [{ catalogId: 99, plannedSets: 3 }],
     }));
     expect(response.status).toBe(400);
     await expect(response.json()).resolves.toEqual({ error: "catalog_not_found" });

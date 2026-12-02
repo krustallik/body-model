@@ -301,6 +301,27 @@
   gap: 0.35rem;
 }
 
+.reorderButton {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border: 1px solid var(--border-strong, #384640);
+  border-radius: 0.65rem;
+  background: var(--surface-2, #171d1b);
+  color: var(--text-primary, #eef2f0);
+  font: inherit;
+  cursor: pointer;
+}
+
+.reorderButton:focus-visible {
+  outline: 2px solid var(--primary, #4db890);
+  outline-offset: 2px;
+}
+
+.reorderButton:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .primaryButton {
   padding: 0.8rem 1.05rem;
   color: var(--training-primary-ink);

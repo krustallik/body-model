@@ -50,6 +50,11 @@ describe("validateSetFields", () => {
     });
   });
 
+  it("preserves explicit zero loads for external and band sets", () => {
+    expect(validateSetFields(RESISTANCE.EXTERNAL_WEIGHT, { reps: 1, weightKg: 0 }).ok).toBe(true);
+    expect(validateSetFields(RESISTANCE.RESISTANCE_BAND, { reps: 1, bandNominalResistanceKg: 0 }).ok).toBe(true);
+  });
+
   it("accepts BODYWEIGHT with reps only", () => {
     expect(validateSetFields(RESISTANCE.BODYWEIGHT, {
       reps: 20,
@@ -103,7 +108,7 @@ describe("external load accounting + ordinary tonnage", () => {
 
   it("covers every canonical stableKey with explicit load-accounting semantics", () => {
     const coverage = approvedExternalLoadAccountingCoverageV1();
-    expect(coverage).toEqual({ expected: 50, mapped: 50, missingStableKeys: [] });
+    expect(coverage).toEqual({ expected: 52, mapped: 52, missingStableKeys: [] });
     for (const identity of CANONICAL_EXERCISE_IDENTITIES) {
       expect(lookupExternalLoadAccountingV1(identity.stableKey)).not.toBeNull();
     }

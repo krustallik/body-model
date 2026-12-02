@@ -15,7 +15,7 @@ import type {
   StrengthSetDto,
 } from "@/modules/training/training.types";
 import type { UpdateSetInput } from "@/modules/training/training.schema";
-import { setExecutionOverrideV1Schema } from "@/modules/training/load-accounting-v1";
+import { setExecutionOverrideReadSchema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
 import { RESISTANCE } from "@/modules/training/training.constants";
 import { ExercisePane } from "./training-exercise-pane";
 import {
@@ -33,6 +33,7 @@ export type SetDraft = {
   rightReps: string;
   weightKg: string;
   additionalLoadKg: string;
+  assistanceLoadKgSigned: string;
   bandNominalResistanceKg: string;
   rir: string;
   restBeforeSeconds: string;
@@ -134,6 +135,7 @@ export function emptySetDraft(): SetDraft {
     rightReps: "",
     weightKg: "",
     additionalLoadKg: "",
+    assistanceLoadKgSigned: "",
     bandNominalResistanceKg: "",
     rir: "",
     restBeforeSeconds: "",
@@ -461,15 +463,17 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
 
   function copyHistorySet(set: ExerciseHistorySetDto) {
     if (busy || mutationUncertain) return;
-    const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+    const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
     onDraftChange({
       ...draft,
       reps: String(set.reps),
       additionalLoadKg: exercise.resistanceType === RESISTANCE.BODYWEIGHT
         && parsedOverride.success
-        && (parsedOverride.data.additionalLoadKg ?? 0) > 0
+        && parsedOverride.data.additionalLoadKg !== undefined
         ? String(parsedOverride.data.additionalLoadKg)
         : "",
+      assistanceLoadKgSigned: signedAssistanceForUi(set.loadAccountingOverride) === undefined
+        ? "" : String(signedAssistanceForUi(set.loadAccountingOverride)),
       weightKg: set.weightKg == null ? draft.weightKg : String(set.weightKg),
       bandNominalResistanceKg: set.bandNominalResistanceKg == null
         ? draft.bandNominalResistanceKg

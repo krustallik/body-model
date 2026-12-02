@@ -30,6 +30,7 @@ function matchesResistance(config: LoadConfigV1 | null, resistanceType: Resistan
     (resistanceType === RESISTANCE.EXTERNAL_WEIGHT && config.resistanceType === "external")
     || (resistanceType === RESISTANCE.RESISTANCE_BAND && config.resistanceType === "band-nominal")
     || (resistanceType === RESISTANCE.BODYWEIGHT && config.resistanceType === "bodyweight")
+    || (resistanceType === RESISTANCE.ASSISTANCE && config.resistanceType === "bodyweight")
   );
 }
 
@@ -50,7 +51,7 @@ function modeFor(config: LoadConfigV1 | null, resistanceType: ResistanceType): C
     if (config.accountingKind === "bodyweight-reference-per-movement") return "bodyweight-per-movement";
   }
   if (resistanceType === RESISTANCE.RESISTANCE_BAND) return "band-logged-side";
-  if (resistanceType === RESISTANCE.BODYWEIGHT) return "bodyweight-per-movement";
+  if (resistanceType === RESISTANCE.BODYWEIGHT || resistanceType === RESISTANCE.ASSISTANCE) return "bodyweight-per-movement";
   return "external-whole-setup";
 }
 
@@ -62,7 +63,7 @@ function initialLoadedSides(config: LoadConfigV1 | null, resistanceType: Resista
 
 function defaultEquipment(resistanceType: ResistanceType): string {
   if (resistanceType === RESISTANCE.RESISTANCE_BAND) return "resistance-band";
-  if (resistanceType === RESISTANCE.BODYWEIGHT) return "bodyweight";
+  if (resistanceType === RESISTANCE.BODYWEIGHT || resistanceType === RESISTANCE.ASSISTANCE) return "bodyweight";
   return "external-load";
 }
 

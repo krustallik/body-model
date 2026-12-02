@@ -4,7 +4,7 @@ import {
   LOAD_ACCOUNTING_BREAKDOWN_SCHEMA_V1,
   LOAD_ACCOUNTING_METHOD_V1,
   loadConfigV1Schema,
-  setExecutionOverrideV1Schema,
+  setExecutionOverrideReadSchema,
   type LoadAccountingBreakdownCategoryV1,
   type LoadAccountingBreakdownBasisV1,
   type LoadAccountingBreakdownUnitV1,
@@ -265,7 +265,7 @@ const breakdownRowSchema = z.object({
     ]).nullable(),
   }).strict(),
   override: z.object({
-    snapshot: setExecutionOverrideV1Schema.nullable(),
+    snapshot: setExecutionOverrideReadSchema.nullable(),
     status: z.enum(["absent", "valid", "invalid"]),
   }).strict(),
   mechanics: z.object({

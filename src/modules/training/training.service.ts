@@ -11,6 +11,7 @@ import {
   MATCH_STATUS,
   MATCH_THRESHOLDS,
   RESISTANCE,
+  recommendedResistanceTypeForCatalogStableKey,
   SESSION_STATUS,
   type ExerciseOrigin,
   type ResistanceType,
@@ -63,10 +64,11 @@ import type {
   UpdateSetInput,
   UpdateCatalogLoadAccountingConfigInput,
 } from "./training.schema";
-import { setExecutionOverrideWriteV1Schema } from "./training.schema";
+import { setExecutionOverrideWriteSchema, setOverrideMatchesResistanceCategory } from "./training.schema";
 import { validateSetFields } from "./training.set-validation";
 import {
   LEGACY_LOAD_INTERPRETATION_V1,
+  catalogLoadConfigV2ForStableKey,
   legacyLoadConfigForIdentityV1,
   loadConfigV1Schema,
   type LoadConfigV1,
@@ -507,26 +509,7 @@ function assertSessionEditable(status: string): void {
   }
 }
 
-/**
- * Load columns that stop being meaningful under a new resistance type.
- * Never converts weightKg ↔ bandNominalResistanceKg — the values are cleared
- * so the user re-enters them in the correct semantics.
- */
-function incompatibleLoadColumns(
-  target: ResistanceType,
-  sets: ReadonlyArray<{
-    weightKg: Prisma.Decimal | null;
-    bandNominalResistanceKg: Prisma.Decimal | null;
-  }>,
-): { clearWeightKg: boolean; clearBandNominalResistanceKg: boolean } {
-  const hasWeight = sets.some((set) => set.weightKg != null);
-  const hasBand = sets.some((set) => set.bandNominalResistanceKg != null);
-  return {
-    clearWeightKg: hasWeight && target !== RESISTANCE.EXTERNAL_WEIGHT,
-    clearBandNominalResistanceKg: hasBand && target !== RESISTANCE.RESISTANCE_BAND,
-  };
-}
-
+/** Catalog-owned category is resolved when a program snapshot is created. */
 function normalizeProgramExercises(
   exercises: CreateProgramInput["exercises"],
 ): OrderedProgramExerciseWrite[] {
@@ -537,7 +520,7 @@ function normalizeProgramExercises(
     plannedRepsMin: exercise.plannedRepsMin ?? null,
     plannedRepsMax: exercise.plannedRepsMax ?? null,
     plannedRir: exercise.plannedRir ?? null,
-    resistanceType: exercise.resistanceType,
+    resistanceType: exercise.resistanceType ?? RESISTANCE.EXTERNAL_WEIGHT,
     loadAccountingConfigSnapshot: null,
   }));
 }
@@ -1260,7 +1243,19 @@ export class TrainingService {
       }
       config = parsed.data;
     } else {
-      config = legacyConfigForStableKey(catalog.stableKey);
+      config = catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey);
+    }
+    const category = recommendedResistanceTypeForCatalogStableKey(catalog.stableKey);
+    if (input.resistanceType !== undefined && input.resistanceType !== category) {
+      throw new SetValidationError("exercise resistance category must match its catalog entry");
+    }
+    const expectedAccountingType = category === RESISTANCE.RESISTANCE_BAND ? "band-nominal"
+      : category === RESISTANCE.EXTERNAL_WEIGHT ? "external" : "bodyweight";
+    if (stored === null && config?.resistanceType !== expectedAccountingType) {
+      config = catalogLoadConfigV2ForStableKey(catalog.stableKey);
+    }
+    if (config && config.resistanceType !== expectedAccountingType) {
+      throw new SetValidationError("catalog category and load accounting configuration do not match");
     }
 
     await this.repo.addSessionExercise({
@@ -1269,7 +1264,7 @@ export class TrainingService {
       sourceExerciseCatalogId: catalog.id,
       snapshotExerciseName: catalog.name,
       plannedSets: input.plannedSets,
-      resistanceType: input.resistanceType,
+      resistanceType: category,
       origin: EXERCISE_ORIGIN.EXTRA,
       muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1(catalog.stableKey),
       loadAccountingConfigSnapshot: persistedJson(config),
@@ -1300,16 +1295,9 @@ export class TrainingService {
 
     const exercise = await this.repo.findSessionExerciseDetail(sessionId, exerciseId, profileId);
     if (!exercise) throw new SessionExerciseNotFoundError();
-
-    let clear = { clearWeightKg: false, clearBandNominalResistanceKg: false };
-    if (input.resistanceType !== undefined && input.resistanceType !== exercise.resistanceType) {
-      clear = incompatibleLoadColumns(input.resistanceType, exercise.sets);
-      if (
-        (clear.clearWeightKg || clear.clearBandNominalResistanceKg)
-        && !input.confirmResistanceChange
-      ) {
-        throw new ResistanceChangeBlockedError();
-      }
+    if (input.resistanceType !== undefined && input.resistanceType !== exercise.resistanceType
+        && !input.confirmResistanceChange) {
+      throw new ResistanceChangeBlockedError();
     }
 
     await this.repo.updateSessionExercise({
@@ -1317,10 +1305,7 @@ export class TrainingService {
       sessionId,
       exerciseId,
       plannedSets: input.plannedSets,
-      resistanceType: input.resistanceType,
       expectedAccountingInputRevision: session.accountingInputRevision,
-      clearWeightKg: clear.clearWeightKg,
-      clearBandNominalResistanceKg: clear.clearBandNominalResistanceKg,
       order: input.order,
       orderedExerciseIds: session.exercises.map((item) => item.id),
     });
@@ -1334,6 +1319,8 @@ export class TrainingService {
     input: DeleteSessionExerciseInput = {},
     profileId: number,
   ): Promise<StrengthSessionDto> {
+    // Kept for API compatibility; confirmation never authorizes set deletion.
+    void input;
     const session = await this.repo.findSessionForEdit(sessionId, profileId);
     if (!session) throw new SessionNotFoundError();
     assertSessionEditable(session.status);
@@ -1342,8 +1329,8 @@ export class TrainingService {
     if (!exercise) {
       throw new SessionExerciseNotFoundError();
     }
-    // Recorded sets are user-entered history: never drop them without consent.
-    if (exercise.sets.length > 0 && !input.confirm) throw new ExerciseHasSetsError();
+    // Recorded set rows are immutable history and are never cascade-deleted.
+    if (exercise.sets.length > 0) throw new ExerciseHasSetsError();
 
     await this.repo.deleteSessionExercise({
       profileId,
@@ -1445,8 +1432,12 @@ export class TrainingService {
     }
     const override = input.loadAccountingOverride === undefined || input.loadAccountingOverride === null
       ? null
-      : setExecutionOverrideWriteV1Schema.safeParse(input.loadAccountingOverride);
+      : setExecutionOverrideWriteSchema.safeParse(input.loadAccountingOverride);
     if (override !== null && !override.success) throw new SetValidationError("invalid load accounting override");
+    if (override !== null && override.success
+        && !setOverrideMatchesResistanceCategory(override.data, exercise.resistanceType as ResistanceType)) {
+      throw new SetValidationError("load accounting override does not match the exercise category");
+    }
 
     try {
       const created = await this.repo.createSet({
@@ -1528,9 +1519,13 @@ export class TrainingService {
       ? undefined
       : input.loadAccountingOverride === null
         ? null
-        : setExecutionOverrideWriteV1Schema.safeParse(input.loadAccountingOverride);
+        : setExecutionOverrideWriteSchema.safeParse(input.loadAccountingOverride);
     if (override !== undefined && override !== null && !override.success) {
       throw new SetValidationError("invalid load accounting override");
+    }
+    if (override !== undefined && override !== null && override.success
+        && !setOverrideMatchesResistanceCategory(override.data, existing.sessionExercise.resistanceType as ResistanceType)) {
+      throw new SetValidationError("load accounting override does not match the exercise category");
     }
 
     const updated = await this.repo.updateSet({
@@ -2141,9 +2136,25 @@ export class TrainingService {
         }
         config = parsed.data;
       } else {
-        config = legacyConfigForStableKey(catalog.stableKey);
+        config = catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey);
       }
-      return { ...exercise, loadAccountingConfigSnapshot: persistedJson(config) };
+      const resistanceType = recommendedResistanceTypeForCatalogStableKey(catalog.stableKey);
+      if (exercise.resistanceType !== undefined && exercise.resistanceType !== resistanceType) {
+        throw new SetValidationError("exercise resistance category must match its catalog entry");
+      }
+      const expectedAccountingType = resistanceType === RESISTANCE.RESISTANCE_BAND ? "band-nominal"
+        : resistanceType === RESISTANCE.EXTERNAL_WEIGHT ? "external" : "bodyweight";
+      if (stored === null && config?.resistanceType !== expectedAccountingType) {
+        config = catalogLoadConfigV2ForStableKey(catalog.stableKey);
+      }
+      if (config && config.resistanceType !== expectedAccountingType) {
+        throw new SetValidationError("catalog category and load accounting configuration do not match");
+      }
+      return {
+        ...exercise,
+        resistanceType,
+        loadAccountingConfigSnapshot: persistedJson(config),
+      };
     });
   }
 }

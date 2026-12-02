@@ -81,6 +81,8 @@ const REGISTRY_ENTRIES: readonly RegistryEntry[] = [
   { stableKey: "one_arm_concentration_curl", accounting: unilateralBothSides },
   { stableKey: "incline_seated_rotating_dumbbell_curl", accounting: bilateralPerImplement },
   { stableKey: "supported_dumbbell_wrist_curl", accounting: unilateralBothSides },
+  { stableKey: "barbell_wrist_curl", accounting: { entryBasis: "total-external-load", setExecution: "single-total-load", ordinaryTonnageFactor: 1 } },
+  { stableKey: "band_assisted_pull_up", accounting: notApplicable },
   { stableKey: "bulgarian_split_squat", accounting: unilateralDumbbellPairBothSides },
   { stableKey: "forward_dumbbell_lunge", accounting: unilateralDumbbellPairBothSides },
   { stableKey: "goblet_squat", accounting: { entryBasis: "total-external-load", setExecution: "single-total-load", ordinaryTonnageFactor: 1 } },

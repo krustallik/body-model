@@ -170,6 +170,58 @@ export const setExecutionOverrideV1Schema = z.object({
 
 export type SetExecutionOverrideV1 = z.infer<typeof setExecutionOverrideV1Schema>;
 
+/** New signed assistance meaning; V1 positive-magnitude snapshots stay readable as-is. */
+export const setExecutionOverrideV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  inventoryCount: z.union([z.literal(1), z.literal(2)]).optional(),
+  loadedSides: z.union([z.literal(1), z.literal(2)]).optional(),
+  execution: z.enum(["simultaneous", "alternating", "unilateral"]).optional(),
+  loadInput: z.enum(["per-implement-kg", "complete-setup-kg", "nominal-kg-per-logged-side"]).optional(),
+  repsMeaning: z.enum(["per-side", "per-movement", "per-logged-side"]).optional(),
+  implementsPerMovement: z.union([z.literal(1), z.literal(2)]).optional(),
+  reps: asymmetricRepsSchema.optional(),
+  additionalLoadKg: z.number().finite().nonnegative().optional(),
+  assistanceLoadKg: z.never().optional(),
+  assistanceLoadKgSigned: z.number().finite().max(0).optional(),
+  equipmentSetupId: z.string().trim().min(1).max(80).optional(),
+}).strict().superRefine((override, context) => {
+  if ((override.additionalLoadKg ?? 0) > 0 && (override.assistanceLoadKgSigned ?? 0) < 0) {
+    context.addIssue({ code: "custom", path: ["assistanceLoadKgSigned"], message: "a set cannot be both additionally loaded and assisted" });
+  }
+});
+
+export const setExecutionOverrideReadSchema = z.union([
+  setExecutionOverrideV1Schema,
+  setExecutionOverrideV2Schema,
+]);
+
+export type SetExecutionOverrideV2 = z.infer<typeof setExecutionOverrideV2Schema>;
+export type SetExecutionOverride = SetExecutionOverrideV1 | SetExecutionOverrideV2;
+
+export function signedAssistanceForUi(value: unknown): number | undefined {
+  const parsed = setExecutionOverrideReadSchema.safeParse(value);
+  if (!parsed.success) return undefined;
+  if ("schemaVersion" in parsed.data) return parsed.data.assistanceLoadKgSigned;
+  return parsed.data.assistanceLoadKg === undefined ? undefined : -Math.abs(parsed.data.assistanceLoadKg);
+}
+
+/** Normalize only for calculation; callers keep the persisted V1/V2 JSON untouched. */
+export function normalizeSetExecutionOverride(value: unknown): SetExecutionOverrideV1 | null {
+  if (value == null) return null;
+  const parsed = setExecutionOverrideReadSchema.safeParse(value);
+  if (!parsed.success) return null;
+  if ("schemaVersion" in parsed.data) {
+    const assistanceLoadKgSigned = parsed.data.assistanceLoadKgSigned;
+    const common = Object.fromEntries(Object.entries(parsed.data).filter(([key]) =>
+      key !== "schemaVersion" && key !== "assistanceLoadKgSigned" && key !== "assistanceLoadKg"));
+    return {
+      ...common,
+      assistanceLoadKg: assistanceLoadKgSigned === undefined ? undefined : Math.abs(assistanceLoadKgSigned),
+    } as SetExecutionOverrideV1;
+  }
+  return parsed.data;
+}
+
 export type IdentityStatusV1 =
   | "canonical-snapshot"
   | "known-legacy"
@@ -340,6 +392,14 @@ export const LEGACY_LOAD_CONFIGS_V1: Readonly<Partial<Record<
   one_arm_concentration_curl: immutableConfig(legacyPerSide()),
   incline_seated_rotating_dumbbell_curl: immutableConfig(legacyDumbbellPair("alternating")),
   supported_dumbbell_wrist_curl: immutableConfig(legacyPerSide()),
+  barbell_wrist_curl: immutableConfig({
+    ...common(1, 2, "simultaneous", "barbell", "barbell-wrist-curl"),
+    accountingKind: "external-complete-setup-per-movement",
+    resistanceType: "external",
+    loadInput: "complete-setup-kg",
+    repsMeaning: "per-movement",
+  }),
+  band_assisted_pull_up: immutableConfig(legacyBodyweight("pull-up-bar", "band-assisted", 1)),
   bulgarian_split_squat: immutableConfig(legacyDumbbellPairPerSide("split-squat-dumbbell-pair")),
   forward_dumbbell_lunge: immutableConfig(legacyDumbbellPairPerSide("lunge-dumbbell-pair")),
   goblet_squat: immutableConfig(legacySingleDumbbellPerMovement("goblet-hold")),
@@ -422,9 +482,40 @@ export const LEGACY_LOAD_CONFIGS_V1: Readonly<Partial<Record<
     loadInput: "complete-setup-kg",
     repsMeaning: "per-movement",
   }),
-  // These bodyweight variants have different mechanical advantages. Keep their
-  // reference-load fraction unset until a user chooses it in the load editor.
 });
+
+const CATALOG_SEMANTIC_CONFIG_VERSION_V2 = "bodycast-catalog-load-semantics-v2";
+/** New snapshots use catalog category meaning; historical fallback remains V1. */
+const catalogBodyweight = (equipmentId: string, setupId: string): Readonly<LoadConfigV1> =>
+  immutableConfig(legacyBodyweight(equipmentId, setupId, undefined, CATALOG_SEMANTIC_CONFIG_VERSION_V2));
+const catalogBodyweightPerSide = (equipmentId: string, setupId: string): Readonly<LoadConfigV1> =>
+  immutableConfig({
+    ...common(1, 2, "unilateral", equipmentId, setupId),
+    configVersion: CATALOG_SEMANTIC_CONFIG_VERSION_V2,
+    accountingKind: "bodyweight-reference-per-side",
+    resistanceType: "bodyweight",
+    loadInput: "bodyweight-reference",
+    repsMeaning: "per-side",
+  });
+
+export const CATALOG_LOAD_CONFIGS_V2: Readonly<Partial<Record<
+  CanonicalExerciseStableKey,
+  Readonly<LoadConfigV1>
+>>> = Object.freeze({
+  pushup_handles: catalogBodyweight("push-up-handles", "pair"),
+  knee_push_up_floor: catalogBodyweight("bodyweight", "knees-floor"),
+  knee_push_up_hands_bench: catalogBodyweight("bodyweight", "knees-floor-hands-bench"),
+  incline_push_up_hands_bench: catalogBodyweight("bodyweight", "straight-leg-hands-bench"),
+  bulgarian_split_squat: catalogBodyweightPerSide("bodyweight", "rear-foot-elevated-split-squat"),
+  goblet_squat: catalogBodyweight("bodyweight", "goblet-squat"),
+  front_foot_elevated_split_squat: catalogBodyweightPerSide("bodyweight", "front-foot-elevated-split-squat"),
+  band_assisted_pull_up: catalogBodyweight("pull-up-bar", "band-assisted"),
+});
+
+export function catalogLoadConfigV2ForStableKey(stableKey: string | null | undefined): LoadConfigV1 | null {
+  if (!stableKey || !Object.hasOwn(CATALOG_LOAD_CONFIGS_V2, stableKey)) return null;
+  return CATALOG_LOAD_CONFIGS_V2[stableKey as CanonicalExerciseStableKey] ?? null;
+}
 
 export type ConfigProvenanceV1 = {
   kind: "exercise-config" | "program-snapshot" | "session-snapshot"
@@ -595,7 +686,7 @@ export type LoadAccountingBreakdownRowV1 = {
     unavailableReason: OmitReason | null;
   };
   override: {
-    snapshot: SetExecutionOverrideV1 | null;
+    snapshot: SetExecutionOverride | null;
     status: "absent" | "valid" | "invalid";
   };
   mechanics: {
@@ -731,8 +822,9 @@ export function legacyLoadConfigForIdentityV1(input: IdentityEvidenceV1): {
 
 function parsedOverride(value: unknown): SetExecutionOverrideV1 | null | "invalid" {
   if (value == null) return null;
-  const result = setExecutionOverrideV1Schema.safeParse(value);
-  return result.success ? result.data : "invalid";
+  const parsed = setExecutionOverrideReadSchema.safeParse(value);
+  if (!parsed.success) return "invalid";
+  return normalizeSetExecutionOverride(parsed.data) ?? "invalid";
 }
 
 function repsForSet(
@@ -779,29 +871,102 @@ type ResolvedExercise = {
   config: LoadConfigV1 | null;
   provenance: ConfigProvenanceV1 | null;
   omittedReason: OmitReason | null;
+  legacyLoadAdapter: "external-to-bodyweight" | "bodyweight-to-external" | "band-to-external" | "external-to-band" | null;
 };
+
+function legacyConfigForCategoryAdapter(
+  source: LoadConfigV1,
+  target: ResistanceTypeV1,
+): { config: LoadConfigV1; adapter: NonNullable<ResolvedExercise["legacyLoadAdapter"]> } | null {
+  if (target === "external" && source.resistanceType === "bodyweight") {
+    const base = { ...source };
+    delete base.bodyweightFraction;
+    const config = loadConfigV1Schema.safeParse({
+      ...base,
+      accountingKind: source.repsMeaning === "per-side"
+        ? "external-per-implement-per-side" : "external-per-implement-per-movement",
+      resistanceType: "external",
+      loadInput: source.repsMeaning === "per-side" ? "per-implement-kg" : "per-implement-kg",
+      ...(source.repsMeaning === "per-movement" ? { implementsPerMovement: 1 } : {}),
+    });
+    return config.success ? { config: config.data, adapter: "bodyweight-to-external" } : null;
+  }
+  if (target === "external" && source.resistanceType === "band-nominal") {
+    const config = loadConfigV1Schema.safeParse({
+      ...source,
+      accountingKind: source.repsMeaning === "per-side"
+        ? "external-per-implement-per-side" : "external-complete-setup-per-movement",
+      resistanceType: "external",
+      loadInput: source.repsMeaning === "per-side" ? "per-implement-kg" : "complete-setup-kg",
+      repsMeaning: source.repsMeaning === "per-side" ? "per-side" : "per-movement",
+    });
+    return config.success ? { config: config.data, adapter: "band-to-external" } : null;
+  }
+  if (target === "band-nominal" && source.resistanceType === "external" && source.repsMeaning === "per-side") {
+    const config = loadConfigV1Schema.safeParse({
+      ...source,
+      accountingKind: "band-nominal-per-side",
+      resistanceType: "band-nominal",
+      loadInput: "nominal-kg-per-logged-side",
+    });
+    return config.success ? { config: config.data, adapter: "external-to-band" } : null;
+  }
+  return null;
+}
 
 function resolveExercise(input: LoadAccountingExerciseInputV1): ResolvedExercise {
   if (input.configSnapshot !== undefined && input.configSnapshot !== null) {
     const parsed = loadConfigV1Schema.safeParse(input.configSnapshot);
     if (!parsed.success) {
-      return { config: null, provenance: null, omittedReason: "invalid-configuration" };
+      return { config: null, provenance: null, omittedReason: "invalid-configuration", legacyLoadAdapter: null };
+    }
+    const catalogBodyweightConfig = catalogLoadConfigV2ForStableKey(input.identity.stableKey);
+    if (parsed.data.configVersion === LEGACY_LOAD_INTERPRETATION_V1
+        && parsed.data.resistanceType === "external"
+        && input.resistanceHint === "bodyweight"
+        && catalogBodyweightConfig?.resistanceType === "bodyweight") {
+      return {
+        config: catalogBodyweightConfig as LoadConfigV1,
+        provenance: {
+          kind: "legacy-interpretation",
+          version: "bodycast-historical-load-entry-v1-category-adapter-v2",
+          stableKey: input.identity.stableKey ?? undefined,
+        },
+        omittedReason: null,
+        legacyLoadAdapter: "external-to-bodyweight",
+      };
+    }
+    if (parsed.data.configVersion === LEGACY_LOAD_INTERPRETATION_V1
+        && input.resistanceHint !== null && input.resistanceHint !== undefined
+        && parsed.data.resistanceType !== input.resistanceHint) {
+      const adapted = legacyConfigForCategoryAdapter(parsed.data, input.resistanceHint);
+      if (!adapted) return { config: null, provenance: null, omittedReason: "invalid-configuration", legacyLoadAdapter: null };
+      return {
+        config: adapted.config,
+        provenance: {
+          kind: "legacy-interpretation",
+          version: "bodycast-historical-load-entry-v1-category-adapter-v2",
+          stableKey: input.identity.stableKey ?? undefined,
+        },
+        omittedReason: null,
+        legacyLoadAdapter: adapted.adapter,
+      };
     }
     const provenance = input.configProvenance ?? {
       kind: "session-snapshot" as const,
       version: parsed.data.configVersion,
       stableKey: input.identity.stableKey ?? undefined,
     };
-    return { config: parsed.data, provenance, omittedReason: null };
+    return { config: parsed.data, provenance, omittedReason: null, legacyLoadAdapter: null };
   }
   const legacy = legacyLoadConfigForIdentityV1(input.identity);
   if (legacy.config && legacy.provenance) {
-    return { config: legacy.config, provenance: legacy.provenance, omittedReason: null };
+    return { config: legacy.config, provenance: legacy.provenance, omittedReason: null, legacyLoadAdapter: null };
   }
   const reason: OmitReason = input.identity.status === "ambiguous"
     ? "ambiguous-identity"
     : input.identity.status === "unverified" ? "unverified-identity" : "unknown-identity";
-  return { config: null, provenance: null, omittedReason: reason };
+  return { config: null, provenance: null, omittedReason: reason, legacyLoadAdapter: null };
 }
 
 function effectiveConfig(
@@ -1081,9 +1246,10 @@ function calculateLoadAccountingCoreV1(
         for (const target of targets) omitWithBreakdown(target, "invalid-configuration", row, resolved.config, resolved.provenance);
         continue;
       }
+      const rawOverride = set.override == null ? null : setExecutionOverrideReadSchema.safeParse(set.override);
       const parsed = parsedOverride(set.override);
       if (row) row.override = {
-        snapshot: parsed === "invalid" ? null : parsed,
+        snapshot: rawOverride === null ? null : rawOverride.success ? rawOverride.data : null,
         status: parsed === "invalid" ? "invalid" : parsed ? "valid" : "absent",
       };
       if (parsed === "invalid") {
@@ -1091,6 +1257,13 @@ function calculateLoadAccountingCoreV1(
         continue;
       }
       const override = parsed;
+      const adaptedSourceFieldsConflict = (resolved.legacyLoadAdapter === "external-to-band"
+        || resolved.legacyLoadAdapter === "band-to-external")
+        && set.weightKg !== null && set.bandNominalResistanceKg !== null;
+      if (adaptedSourceFieldsConflict) {
+        for (const target of targets) omitWithBreakdown(target, "invalid-load", row, resolved.config, resolved.provenance);
+        continue;
+      }
       const config = effectiveConfig(resolved.config, override);
       if (!config) {
         for (const target of targets) omitWithBreakdown(target, "invalid-set-override", row, resolved.config, resolved.provenance);
@@ -1129,16 +1302,25 @@ function calculateLoadAccountingCoreV1(
           implementsPerMovement: implementsPerMovementForBreakdown(config),
           effectiveMultiplier: multiplier,
         };
-        if (set.weightKg === null || !Number.isFinite(set.weightKg)) {
+        if (resolved.legacyLoadAdapter === "bodyweight-to-external"
+            && (override?.assistanceLoadKg !== undefined || override?.additionalLoadKg === undefined)) {
+          omitWithBreakdown(external, override?.assistanceLoadKg !== undefined ? "invalid-set-override" : "missing-load", row, config, provenance);
+          continue;
+        }
+        const externalLoadKg = resolved.legacyLoadAdapter === "band-to-external"
+          ? set.bandNominalResistanceKg
+          : resolved.legacyLoadAdapter === "bodyweight-to-external"
+            ? override?.additionalLoadKg ?? null : set.weightKg;
+        if (externalLoadKg === null || !Number.isFinite(externalLoadKg)) {
           omitWithBreakdown(external, "missing-load", row, config, provenance);
           continue;
         }
-        if (set.weightKg <= 0) {
+        if (externalLoadKg < 0) {
           omitWithBreakdown(external, "invalid-load", row, config, provenance);
           continue;
         }
         contributeWithBreakdown(
-          external, set.weightKg * actualReps * multiplier, provenance, row, config, multiplier,
+          external, externalLoadKg * actualReps * multiplier, provenance, row, config, multiplier,
         );
       } else if (config.resistanceType === "band-nominal") {
         if (row) row.mechanics = {
@@ -1151,14 +1333,15 @@ function calculateLoadAccountingCoreV1(
         const bandLoadTargets = config.repsMeaning === "per-side"
           ? [bandLeft, bandRight]
           : [bandLoggedSide];
-        if (set.bandNominalResistanceKg === null
-            || !Number.isFinite(set.bandNominalResistanceKg)) {
+        const bandLoadKg = resolved.legacyLoadAdapter === "external-to-band"
+          ? set.weightKg : set.bandNominalResistanceKg;
+        if (bandLoadKg === null || !Number.isFinite(bandLoadKg)) {
           for (const target of bandLoadTargets) {
             omitWithBreakdown(target, "missing-load", row, config, provenance);
           }
           continue;
         }
-        if (set.bandNominalResistanceKg < 0) {
+        if (bandLoadKg < 0) {
           for (const target of bandLoadTargets) {
             omitWithBreakdown(target, "invalid-load", row, config, provenance);
           }
@@ -1171,11 +1354,11 @@ function calculateLoadAccountingCoreV1(
           }
           omitWithBreakdown(bandLoggedSide, "asymmetric-side-breakdown", row, config, provenance);
           contributeWithBreakdown(
-            bandLeft, set.bandNominalResistanceKg * override.reps.left,
+              bandLeft, bandLoadKg * override.reps.left,
             provenance, row, config, 1,
           );
           contributeWithBreakdown(
-            bandRight, set.bandNominalResistanceKg * override.reps.right,
+              bandRight, bandLoadKg * override.reps.right,
             provenance, row, config, 1,
           );
         } else {
@@ -1190,16 +1373,16 @@ function calculateLoadAccountingCoreV1(
             // side as a separate nominal-band category, while the session UI
             // may display their sum as the two-sided total.
             contributeWithBreakdown(
-              bandLeft, set.bandNominalResistanceKg * set.reps, provenance, row, config, 1,
+              bandLeft, bandLoadKg * set.reps, provenance, row, config, 1,
             );
             contributeWithBreakdown(
-              bandRight, set.bandNominalResistanceKg * set.reps, provenance, row, config, 1,
+              bandRight, bandLoadKg * set.reps, provenance, row, config, 1,
             );
           } else {
             omitWithBreakdown(bandLeft, "asymmetric-side-breakdown", row, config, provenance);
             omitWithBreakdown(bandRight, "asymmetric-side-breakdown", row, config, provenance);
             contributeWithBreakdown(
-              bandLoggedSide, set.bandNominalResistanceKg * set.reps, provenance, row, config, 1,
+              bandLoggedSide, bandLoadKg * set.reps, provenance, row, config, 1,
             );
           }
         }
@@ -1249,10 +1432,19 @@ function calculateLoadAccountingCoreV1(
             bodyweightReferenceVolume, "missing-bodyweight-reference", row, config, provenance,
           );
         }
-        const additionalLoadKg = override?.additionalLoadKg ?? 0;
-        const assistanceLoadKg = override?.assistanceLoadKg ?? 0;
-        contributeWithBreakdown(additional, additionalLoadKg * actualReps, provenance, row, config, 1);
-        contributeWithBreakdown(assistance, assistanceLoadKg * actualReps, provenance, row, config, 1);
+        const additionalLoadKg = override?.additionalLoadKg
+          ?? (resolved.legacyLoadAdapter === "external-to-bodyweight" ? set.weightKg ?? undefined : undefined);
+        const assistanceLoadKg = override?.assistanceLoadKg;
+        if (additionalLoadKg === undefined) {
+          omitWithBreakdown(additional, "missing-load", row, config, provenance);
+        } else {
+          contributeWithBreakdown(additional, additionalLoadKg * actualReps, provenance, row, config, 1);
+        }
+        if (assistanceLoadKg === undefined) {
+          omitWithBreakdown(assistance, "missing-load", row, config, provenance);
+        } else {
+          contributeWithBreakdown(assistance, assistanceLoadKg * actualReps, provenance, row, config, 1);
+        }
       }
     }
   }

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   ProgramExerciseInputSchema,
+  CreateSessionExerciseSchema,
+  UpdateSessionExerciseSchema,
   StartDynamicSessionSchema,
   StartSessionSchema,
 } from "@/modules/training/training.schema";
-import { RESISTANCE, SESSION_INTENT } from "@/modules/training/training.constants";
+import { SESSION_INTENT } from "@/modules/training/training.constants";
 
 describe("training plan and session context schemas", () => {
   it("accepts explicit rep/RIR targets and an easy or deload intent", () => {
@@ -14,7 +16,6 @@ describe("training plan and session context schemas", () => {
       plannedRepsMin: 6,
       plannedRepsMax: 10,
       plannedRir: 3,
-      resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
     }).success).toBe(true);
 
     expect(StartSessionSchema.safeParse({
@@ -32,13 +33,11 @@ describe("training plan and session context schemas", () => {
       plannedRepsMin: 12,
       plannedRepsMax: 8,
       plannedRir: 3,
-      resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
     }).success).toBe(false);
     expect(ProgramExerciseInputSchema.safeParse({
       catalogId: 1,
       plannedSets: 4,
       plannedRir: 11,
-      resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
     }).success).toBe(false);
     expect(StartDynamicSessionSchema.safeParse({ trainingWeekNumber: 53 }).success).toBe(false);
   });
@@ -49,7 +48,12 @@ describe("training plan and session context schemas", () => {
     expect(ProgramExerciseInputSchema.safeParse({
       catalogId: 1,
       plannedSets: 3,
-      resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
     }).success).toBe(true);
+  });
+
+  it("accepts legacy resistance fields for compatibility while services derive categories from catalog", () => {
+    expect(ProgramExerciseInputSchema.safeParse({ catalogId: 1, plannedSets: 3, resistanceType: "BODYWEIGHT" }).success).toBe(true);
+    expect(CreateSessionExerciseSchema.safeParse({ catalogId: 1, plannedSets: 3, resistanceType: "EXTERNAL_WEIGHT" }).success).toBe(true);
+    expect(UpdateSessionExerciseSchema.safeParse({ plannedSets: 3, resistanceType: "RESISTANCE_BAND" }).success).toBe(true);
   });
 });

@@ -16,7 +16,8 @@ import type {
   StrengthSetDto,
 } from "@/modules/training/training.types";
 import type { UpdateSetInput } from "@/modules/training/training.schema";
-import { setExecutionOverrideV1Schema } from "@/modules/training/load-accounting-v1";
+import { setExecutionOverrideReadSchema, setExecutionOverrideV2Schema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
+import { setExecutionOverrideWriteSchema } from "@/modules/training/training.schema";
 import { resolveExerciseImageSrc } from "./exercise-images";
 import { resolveExerciseInfo } from "./exercise-info";
 import { formatLoadKg, formatSetCompletionClock, resistanceInputLabel, resistanceLabel, resistanceLoadValueLabel, resistanceRequiredMessage, setCompletionTimestampIso, trainingSessionTitle } from "./training-labels";
@@ -47,12 +48,18 @@ function setLoadLabel(
     return resistanceLoadValueLabel(set.bandNominalResistanceKg, uk, exercise.stableKey, exercise.snapshotExerciseName);
   }
   const bodyweightLabel = uk ? "власна вага" : "bodyweight";
-  const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+  const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
   const additionalLoadKg = parsedOverride.success ? parsedOverride.data.additionalLoadKg : undefined;
+  if (exercise.resistanceType === RESISTANCE.ASSISTANCE) {
+    const signed = signedAssistanceForUi(set.loadAccountingOverride);
+    return signed === undefined
+      ? (uk ? "допомога не записана" : "assistance not recorded")
+      : `${uk ? "допомога" : "assistance"} ${formatLoadKg(signed, uk ? "uk-UA" : "en-US")} ${uk ? "кг" : "kg"}`;
+  }
   return exercise.resistanceType === RESISTANCE.BODYWEIGHT
     && typeof additionalLoadKg === "number"
     && Number.isFinite(additionalLoadKg)
-    && additionalLoadKg > 0
+    && additionalLoadKg >= 0
     ? `${bodyweightLabel} +${formatLoadKg(additionalLoadKg, uk ? "uk-UA" : "en-US")} ${uk ? "кг" : "kg"}`
     : bodyweightLabel;
 }
@@ -71,12 +78,18 @@ function historyLoadLabel(
     return resistanceLoadValueLabel(set.bandNominalResistanceKg, uk, stableKey, exerciseName);
   }
   const bodyweightLabel = uk ? "власна вага" : "bodyweight";
-  const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+  if (resistanceType === RESISTANCE.ASSISTANCE) {
+    const signed = signedAssistanceForUi(set.loadAccountingOverride);
+    return signed === undefined
+      ? (uk ? "допомога не записана" : "assistance not recorded")
+      : `${uk ? "допомога" : "assistance"} ${formatLoadKg(signed, uk ? "uk-UA" : "en-US")} ${uk ? "кг" : "kg"}`;
+  }
+  const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
   const additionalLoadKg = parsedOverride.success ? parsedOverride.data.additionalLoadKg : undefined;
   return resistanceType === RESISTANCE.BODYWEIGHT
     && typeof additionalLoadKg === "number"
     && Number.isFinite(additionalLoadKg)
-    && additionalLoadKg > 0
+    && additionalLoadKg >= 0
     ? `${bodyweightLabel} +${formatLoadKg(additionalLoadKg, uk ? "uk-UA" : "en-US")} ${uk ? "кг" : "kg"}`
     : bodyweightLabel;
 }
@@ -149,6 +162,7 @@ type HistoricalSetDraft = {
   rightReps: string;
   weightKg: string;
   additionalLoadKg: string;
+  assistanceLoadKgSigned: string;
   bandNominalResistanceKg: string;
   rir: string;
   restBeforeSeconds: string;
@@ -156,7 +170,7 @@ type HistoricalSetDraft = {
 };
 
 function historicalSetDraft(set: ExerciseHistorySetDto): HistoricalSetDraft {
-  const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+  const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
   const asymmetric = parsedOverride.success ? parsedOverride.data.reps : undefined;
   return {
     reps: String(set.reps),
@@ -164,9 +178,11 @@ function historicalSetDraft(set: ExerciseHistorySetDto): HistoricalSetDraft {
     leftReps: asymmetric ? String(asymmetric.left) : "",
     rightReps: asymmetric ? String(asymmetric.right) : "",
     weightKg: set.weightKg == null ? "" : String(set.weightKg),
-    additionalLoadKg: parsedOverride.success && (parsedOverride.data.additionalLoadKg ?? 0) > 0
+    additionalLoadKg: parsedOverride.success && parsedOverride.data.additionalLoadKg !== undefined
       ? String(parsedOverride.data.additionalLoadKg)
       : "",
+    assistanceLoadKgSigned: signedAssistanceForUi(set.loadAccountingOverride) === undefined
+      ? "" : String(signedAssistanceForUi(set.loadAccountingOverride)),
     bandNominalResistanceKg: set.bandNominalResistanceKg == null ? "" : String(set.bandNominalResistanceKg),
     rir: set.rir == null ? "" : String(set.rir),
     restBeforeSeconds: set.restBeforeSeconds == null ? "" : String(set.restBeforeSeconds),
@@ -218,7 +234,7 @@ function HistoricalSetRow({
   const [deleteIntent, setDeleteIntent] = useState(false);
   const override = set.loadAccountingOverride == null
     ? null
-    : setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+    : setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
   const canPreserveOverride = override === null || override.success;
   const asymmetricCurrent = override?.success ? override.data.reps : undefined;
 
@@ -286,6 +302,8 @@ function HistoricalSetRow({
     const originalAdditionalLoadKg = originalOverride?.additionalLoadKg;
     let additionalLoadKg: number | undefined;
     let additionalLoadChanged = false;
+    let assistanceLoadKgSigned: number | undefined;
+    let assistanceChanged = false;
     if (entry.resistanceType === RESISTANCE.BODYWEIGHT) {
       let requestedAdditionalLoadKg: number | undefined;
       if (draft.additionalLoadKg.trim() !== "") {
@@ -296,7 +314,7 @@ function HistoricalSetRow({
             : "Additional load must be a finite non-negative number.");
           return;
         }
-        if (parsedAdditionalLoadKg > 0) requestedAdditionalLoadKg = parsedAdditionalLoadKg;
+        requestedAdditionalLoadKg = parsedAdditionalLoadKg;
       }
       additionalLoadChanged = additionalLoadDirty && requestedAdditionalLoadKg !== originalAdditionalLoadKg;
       if (additionalLoadChanged && requestedAdditionalLoadKg !== undefined
@@ -308,6 +326,23 @@ function HistoricalSetRow({
       }
       if (additionalLoadChanged) additionalLoadKg = requestedAdditionalLoadKg;
     }
+    if (entry.resistanceType === RESISTANCE.ASSISTANCE) {
+      const text = draft.assistanceLoadKgSigned.trim();
+      const requested = text === "" ? undefined : parseTrainingDecimal(text);
+      if (requested !== undefined && (!Number.isFinite(requested) || requested > 0
+        || Math.abs(requested) > TRAINING_LIMITS.maxLoadKg)) {
+        setError(uk ? `Допомога має бути від −${TRAINING_LIMITS.maxLoadKg} до 0 кг.` : `Assistance must be from −${TRAINING_LIMITS.maxLoadKg} to 0 kg.`);
+        return;
+      }
+      const original = signedAssistanceForUi(set.loadAccountingOverride);
+      assistanceChanged = requested !== original;
+      if (assistanceChanged && set.loadAccountingOverride != null
+          && !setExecutionOverrideV2Schema.safeParse(set.loadAccountingOverride).success) {
+        setError(uk ? "Неможливо безпечно змінити старий запис допомоги." : "This legacy assistance value cannot be safely changed.");
+        return;
+      }
+      assistanceLoadKgSigned = requested;
+    }
     if (additionalLoadChanged && set.loadAccountingOverride != null && !override?.success) {
       setError(uk
         ? "Не вдалося безпечно зберегти попередні налаштування цього підходу."
@@ -316,21 +351,28 @@ function HistoricalSetRow({
     }
     if (entry.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
       const weightKg = parseTrainingDecimal(draft.weightKg);
-      if (!Number.isFinite(weightKg) || weightKg <= 0) {
+      if (!Number.isFinite(weightKg) || weightKg < 0) {
         setError(uk ? "Вкажіть вагу." : "Enter a load.");
         return;
       }
       payload.weightKg = weightKg;
     } else if (entry.resistanceType === RESISTANCE.RESISTANCE_BAND) {
       const bandNominalResistanceKg = parseTrainingDecimal(draft.bandNominalResistanceKg);
-      if (!Number.isFinite(bandNominalResistanceKg) || bandNominalResistanceKg <= 0) {
+      if (!Number.isFinite(bandNominalResistanceKg) || bandNominalResistanceKg < 0) {
         setError(resistanceRequiredMessage(uk, stableKey, exerciseName));
         return;
       }
       payload.bandNominalResistanceKg = bandNominalResistanceKg;
     }
-    if (override?.success || draft.asymmetric || additionalLoadChanged) {
-      const nextOverride = originalOverride ? { ...originalOverride } : {};
+    const originalAsymmetricReps = originalOverride?.reps;
+    const asymmetricChanged = draft.asymmetric
+      ? !originalAsymmetricReps
+        || originalAsymmetricReps.left !== left
+        || originalAsymmetricReps.right !== right
+      : originalAsymmetricReps !== undefined;
+    if (asymmetricChanged || additionalLoadChanged || assistanceChanged) {
+      const nextOverride: Record<string, unknown> = originalOverride ? { ...originalOverride } : {};
+      if (entry.resistanceType === RESISTANCE.ASSISTANCE && !("schemaVersion" in nextOverride)) nextOverride.schemaVersion = 2;
       if (draft.asymmetric) {
         nextOverride.reps = { kind: "asymmetric-per-side", left, right };
       } else {
@@ -342,7 +384,11 @@ function HistoricalSetRow({
           else delete nextOverride.additionalLoadKg;
         }
       }
-      const validatedOverride = setExecutionOverrideV1Schema.safeParse(nextOverride);
+      if (entry.resistanceType === RESISTANCE.ASSISTANCE && assistanceChanged) {
+        if (assistanceLoadKgSigned === undefined) delete nextOverride.assistanceLoadKgSigned;
+        else nextOverride.assistanceLoadKgSigned = assistanceLoadKgSigned;
+      }
+      const validatedOverride = setExecutionOverrideWriteSchema.safeParse(nextOverride);
       if (!validatedOverride.success) {
         const assistanceConflict = validatedOverride.error.issues.some((issue) => issue.path.includes("assistanceLoadKg"));
         setError(assistanceConflict
@@ -528,6 +574,7 @@ function HistoricalSetRow({
           </> : <label><span>{uk ? "Повтори" : "Reps"}</span><input ref={firstEditorRef} disabled={busy || mutationBlocked} inputMode="numeric" value={draft.reps} onChange={(event) => setDraft((current) => ({ ...current, reps: event.target.value }))} /></label>}
           {entry.resistanceType === RESISTANCE.EXTERNAL_WEIGHT && <label><span>{uk ? "Вага, кг" : "Weight, kg"}</span><input disabled={busy || mutationBlocked} inputMode="decimal" value={draft.weightKg} onChange={(event) => setDraft((current) => ({ ...current, weightKg: event.target.value }))} /></label>}
           {entry.resistanceType === RESISTANCE.BODYWEIGHT && <label><span>{uk ? "Додаткове обтяження, кг (необов’язково)" : "Additional load, kg (optional)"}</span><input disabled={busy || mutationBlocked} inputMode="decimal" autoComplete="off" placeholder={uk ? "опційно" : "optional"} value={draft.additionalLoadKg} onChange={(event) => { setAdditionalLoadDirty(true); setDraft((current) => ({ ...current, additionalLoadKg: event.target.value })); }} /></label>}
+          {entry.resistanceType === RESISTANCE.ASSISTANCE && <label><span>{uk ? "Допомога стрічки, кг (0 = без допомоги)" : "Band assistance, kg (0 = no assistance)"}</span><input disabled={busy || mutationBlocked} inputMode="decimal" autoComplete="off" placeholder="−0" value={draft.assistanceLoadKgSigned} onChange={(event) => setDraft((current) => ({ ...current, assistanceLoadKgSigned: event.target.value }))} /></label>}
           {entry.resistanceType === RESISTANCE.RESISTANCE_BAND && <label><span>{resistanceInputLabel(uk, stableKey, exerciseName)}</span><input disabled={busy || mutationBlocked} inputMode="decimal" value={draft.bandNominalResistanceKg} onChange={(event) => setDraft((current) => ({ ...current, bandNominalResistanceKg: event.target.value }))} /></label>}
           {asymmetricCurrent !== undefined && <p>{uk ? "Асиметричні повтори збережуться окремо для кожної сторони." : "Asymmetric reps stay stored separately for each side."}</p>}
           <label><span>RIR</span><input disabled={busy || mutationBlocked} inputMode="numeric" value={draft.rir} onChange={(event) => setDraft((current) => ({ ...current, rir: event.target.value }))} /></label>
@@ -664,7 +711,7 @@ function LiveLoggedSetRow({
   }
 
   const clockIso = setCompletionTimestampIso(set);
-  const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+  const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
   const asymmetricReps = parsedOverride.success ? parsedOverride.data.reps : undefined;
 
   return (
@@ -713,6 +760,7 @@ function LiveLoggedSetRow({
               {exercise.resistanceType === RESISTANCE.EXTERNAL_WEIGHT && <label className={styles.liveField}><span>{externalWeightEntryLabel(exercise.stableKey, uk)}</span><input disabled={busy || saveBlocked} inputMode="decimal" autoComplete="off" value={draft.weightKg} onChange={(event) => onDraftChange({ ...draft, weightKg: event.target.value })} /></label>}
               {exercise.resistanceType === RESISTANCE.RESISTANCE_BAND && <label className={styles.liveField}><span>{resistanceInputLabel(uk, exercise.stableKey, exercise.snapshotExerciseName)}</span><input disabled={busy || saveBlocked} inputMode="decimal" autoComplete="off" value={draft.bandNominalResistanceKg} onChange={(event) => onDraftChange({ ...draft, bandNominalResistanceKg: event.target.value })} /></label>}
               {exercise.resistanceType === RESISTANCE.BODYWEIGHT && <label className={styles.liveField}><span>{uk ? "Додаткове обтяження, кг (необов’язково)" : "Additional load, kg (optional)"}</span><input disabled={busy || saveBlocked} inputMode="decimal" autoComplete="off" placeholder={uk ? "опційно" : "optional"} value={draft.additionalLoadKg} onChange={(event) => onDraftChange({ ...draft, additionalLoadKg: event.target.value })} /></label>}
+              {exercise.resistanceType === RESISTANCE.ASSISTANCE && <label className={styles.liveField}><span>{uk ? "Допомога стрічки, кг (0 = без допомоги)" : "Band assistance, kg (0 = no assistance)"}</span><input disabled={busy || saveBlocked} inputMode="decimal" autoComplete="off" placeholder="−0" value={draft.assistanceLoadKgSigned} onChange={(event) => onDraftChange({ ...draft, assistanceLoadKgSigned: event.target.value })} /></label>}
               {asymmetricReps ? <>
                 <label className={styles.liveField}><span>{uk ? "Повтори зліва" : "Left reps"}</span><input disabled={busy || saveBlocked} inputMode="numeric" value={draft.leftReps} onChange={(event) => onDraftChange({ ...draft, leftReps: event.target.value })} /></label>
                 <label className={styles.liveField}><span>{uk ? "Повтори справа" : "Right reps"}</span><input disabled={busy || saveBlocked} inputMode="numeric" value={draft.rightReps} onChange={(event) => onDraftChange({ ...draft, rightReps: event.target.value })} /></label>
@@ -949,6 +997,20 @@ export function ExercisePane(props: ExercisePaneProps) {
                     ...paneDraft,
                     additionalLoadKg: event.target.value,
                   })}
+                />
+              </label>
+            )}
+            {exercise.resistanceType === RESISTANCE.ASSISTANCE && (
+              <label className={styles.liveField}>
+                <span>{uk ? "Допомога стрічки, кг (0 = без допомоги)" : "Band assistance, kg (0 = no assistance)"}</span>
+                <input
+                  inputMode="decimal"
+                  autoComplete="off"
+                  tabIndex={interactive ? 0 : -1}
+                  readOnly={!interactive || busy || mutationUncertain}
+                  placeholder="−0"
+                  value={paneDraft.assistanceLoadKgSigned}
+                  onChange={(event) => onDraftChange({ ...paneDraft, assistanceLoadKgSigned: event.target.value })}
                 />
               </label>
             )}

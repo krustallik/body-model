@@ -491,14 +491,14 @@ describe("TrainingService programs", () => {
     expect(refreshDependencies).not.toHaveBeenCalled();
   });
 
-  it("creates a program with version 1, order, planned sets, and resistance types", async () => {
+  it("derives program resistance categories from catalog identities", async () => {
     db.exerciseCatalog.findMany.mockResolvedValue([catalogA, catalogB, catalogC]);
     db.trainingProgram.create.mockResolvedValue({ id: 10 });
     db.trainingProgramVersion.create.mockResolvedValue({ id: 101 });
     db.trainingProgram.update.mockResolvedValue({});
     db.trainingProgram.findFirst.mockResolvedValue(programRecord(1, [
       { catalogId: 1, name: catalogA.name, plannedSets: 3, resistanceType: RESISTANCE.EXTERNAL_WEIGHT, sortOrder: 0 },
-      { catalogId: 2, name: catalogB.name, plannedSets: 4, resistanceType: RESISTANCE.RESISTANCE_BAND, sortOrder: 1 },
+      { catalogId: 2, name: catalogB.name, plannedSets: 4, resistanceType: RESISTANCE.EXTERNAL_WEIGHT, sortOrder: 1 },
       { catalogId: 3, name: catalogC.name, plannedSets: 3, resistanceType: RESISTANCE.BODYWEIGHT, sortOrder: 2 },
     ]));
 
@@ -506,7 +506,7 @@ describe("TrainingService programs", () => {
       name: "Моє тренування",
       exercises: [
         { catalogId: 1, plannedSets: 3, resistanceType: RESISTANCE.EXTERNAL_WEIGHT },
-        { catalogId: 2, plannedSets: 4, resistanceType: RESISTANCE.RESISTANCE_BAND },
+        { catalogId: 2, plannedSets: 4, resistanceType: RESISTANCE.EXTERNAL_WEIGHT },
         { catalogId: 3, plannedSets: 3, resistanceType: RESISTANCE.BODYWEIGHT },
       ],
     }, 1);
@@ -515,12 +515,26 @@ describe("TrainingService programs", () => {
     expect(program.exercises.map((e) => e.order)).toEqual([0, 1, 2]);
     expect(program.exercises.map((e) => e.resistanceType)).toEqual([
       RESISTANCE.EXTERNAL_WEIGHT,
-      RESISTANCE.RESISTANCE_BAND,
+      RESISTANCE.EXTERNAL_WEIGHT,
       RESISTANCE.BODYWEIGHT,
     ]);
     expect(db.trainingProgramVersion.create).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ versionNumber: 1 }),
     }));
+    expect(db.trainingProgramVersion.create.mock.calls[0]?.[0].data.exercises.create.map((exercise: { resistanceType: string }) => exercise.resistanceType)).toEqual([
+      RESISTANCE.EXTERNAL_WEIGHT,
+      RESISTANCE.EXTERNAL_WEIGHT,
+      RESISTANCE.BODYWEIGHT,
+    ]);
+  });
+
+  it("rejects a program category that conflicts with the catalog identity", async () => {
+    db.exerciseCatalog.findMany.mockResolvedValue([catalogA]);
+    await expect(service.createProgram({
+      name: "Tampered category",
+      exercises: [{ catalogId: 1, plannedSets: 3, resistanceType: RESISTANCE.BODYWEIGHT }],
+    }, 1)).rejects.toBeInstanceOf(SetValidationError);
+    expect(db.trainingProgram.create).not.toHaveBeenCalled();
   });
 
   it("edits by creating a new version and never mutates old version exercises", async () => {
@@ -561,7 +575,7 @@ describe("TrainingService programs", () => {
 
     const updated = await service.updateProgram(10, {
       exercises: [
-        { catalogId: 2, plannedSets: 2, resistanceType: RESISTANCE.RESISTANCE_BAND, order: 0 },
+        { catalogId: 2, plannedSets: 2, resistanceType: RESISTANCE.EXTERNAL_WEIGHT, order: 0 },
         { catalogId: 1, plannedSets: 4, resistanceType: RESISTANCE.EXTERNAL_WEIGHT, order: 1 },
       ],
     }, 1);
@@ -882,9 +896,72 @@ describe("TrainingService live session", () => {
     expect(db.strengthSet.update).not.toHaveBeenCalled();
   });
 
+  it("rejects bodyweight load overrides on an external category", async () => {
+    db.strengthSessionExercise.findFirst.mockResolvedValue({
+      id: 501, sessionId: 50, resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
+      session: { id: 50, status: SESSION_STATUS.ACTIVE }, sets: [],
+    });
+    await expect(service.createSet(50, 501, {
+      reps: 10, weightKg: 20, loadAccountingOverride: { additionalLoadKg: 5 },
+    }, 1)).rejects.toBeInstanceOf(SetValidationError);
+    expect(db.strengthSet.create).not.toHaveBeenCalled();
+  });
+
+  it("rejects category-mismatched assistance and additional-load overrides at the service boundary", async () => {
+    db.strengthSessionExercise.findFirst.mockResolvedValue({
+      id: 501, sessionId: 50, resistanceType: RESISTANCE.BODYWEIGHT,
+      session: { id: 50, status: SESSION_STATUS.ACTIVE }, sets: [],
+    });
+    await expect(service.createSet(50, 501, {
+      reps: 8,
+      weightKg: null,
+      loadAccountingOverride: { schemaVersion: 2, assistanceLoadKgSigned: -10 },
+    }, 1)).rejects.toBeInstanceOf(SetValidationError);
+    await expect(service.createSet(50, 501, {
+      reps: 8,
+      weightKg: null,
+      loadAccountingOverride: { assistanceLoadKg: 10 },
+    }, 1)).rejects.toBeInstanceOf(SetValidationError);
+    expect(db.strengthSet.create).not.toHaveBeenCalled();
+
+    db.strengthSessionExercise.findFirst.mockResolvedValue({
+      id: 501, sessionId: 50, resistanceType: RESISTANCE.ASSISTANCE,
+      session: { id: 50, status: SESSION_STATUS.ACTIVE }, sets: [],
+    });
+    await expect(service.createSet(50, 501, {
+      reps: 8,
+      weightKg: null,
+      loadAccountingOverride: { additionalLoadKg: 0 },
+    }, 1)).rejects.toBeInstanceOf(SetValidationError);
+    expect(db.strengthSet.create).not.toHaveBeenCalled();
+
+    db.strengthSet.findFirst.mockResolvedValue({
+      id: 900,
+      setNumber: 1,
+      reps: 8,
+      weightKg: null,
+      bandNominalResistanceKg: null,
+      rir: null,
+      comment: null,
+      completedAt: new Date("2026-09-17T16:10:00Z"),
+      createdAt: new Date("2026-09-17T16:09:00Z"),
+      updatedAt: new Date("2026-09-17T16:12:00Z"),
+      loadAccountingOverride: null,
+      sessionExercise: {
+        id: 501,
+        resistanceType: RESISTANCE.BODYWEIGHT,
+        session: { id: 50, status: SESSION_STATUS.ACTIVE },
+      },
+    });
+    await expect(service.updateSet(50, 900, {
+      loadAccountingOverride: { assistanceLoadKg: 10 },
+    }, 1)).rejects.toBeInstanceOf(SetValidationError);
+    expect(db.strengthSet.update).not.toHaveBeenCalled();
+  });
+
   it("preserves a legacy raw override when service and repository receive an omitted override PATCH", async () => {
     const rawOverride = {
-      additionalLoadKg: 2_500,
+      assistanceLoadKg: 20,
       equipmentSetupId: "rings",
       inventoryCount: 2,
     };

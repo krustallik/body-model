@@ -12,11 +12,10 @@ import {
   RESISTANCE,
   SESSION_STATUS,
   TRAINING_LIMITS,
-  recommendedResistanceTypeForCatalogStableKey,
-  type ResistanceType,
 } from "@/modules/training/training.constants";
 import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
-import { setExecutionOverrideV1Schema } from "@/modules/training/load-accounting-v1";
+import { setExecutionOverrideReadSchema, setExecutionOverrideV2Schema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
+import { setExecutionOverrideWriteSchema } from "@/modules/training/training.schema";
 import { sessionPlanCompletion } from "@/modules/training/session-plan-completion";
 import { shouldAutoAdvanceAfterSet } from "@/modules/training/auto-advance";
 import type {
@@ -173,7 +172,6 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   const [exercisePickerError, setExercisePickerError] = useState<string | null>(null);
   const [exerciseCatalog, setExerciseCatalog] = useState<ExerciseCatalogDto[]>([]);
   const [catalogExerciseId, setCatalogExerciseId] = useState<number | "">("");
-  const [newExerciseResistance, setNewExerciseResistance] = useState<ResistanceType>(RESISTANCE.EXTERNAL_WEIGHT);
   const [loadingExerciseCatalog, setLoadingExerciseCatalog] = useState(false);
   const [finishOffer, setFinishOffer] = useState(false);
   const [autoAdvanceNonce, setAutoAdvanceNonce] = useState(0);
@@ -703,7 +701,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       }
     }
     const editingSet = current.sets.find((set) => set.id === editingSetId);
-    const parsedExistingOverride = setExecutionOverrideV1Schema.safeParse(editingSet?.loadAccountingOverride);
+    const parsedExistingOverride = setExecutionOverrideReadSchema.safeParse(editingSet?.loadAccountingOverride);
     const originalOverride = parsedExistingOverride.success ? parsedExistingOverride.data : null;
     const originalAdditionalLoadKg = originalOverride?.additionalLoadKg;
     let additionalLoadKg: number | undefined;
@@ -718,7 +716,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             : "Additional load must be a finite non-negative number.");
           return;
         }
-        if (parsedAdditionalLoadKg > 0) requestedAdditionalLoadKg = parsedAdditionalLoadKg;
+        requestedAdditionalLoadKg = parsedAdditionalLoadKg;
       }
       additionalLoadChanged = (editingSetId === null || additionalLoadDirtySetId === editingSetId)
         && requestedAdditionalLoadKg !== originalAdditionalLoadKg;
@@ -731,17 +729,58 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       }
       if (additionalLoadChanged) additionalLoadKg = requestedAdditionalLoadKg;
     }
-    if (additionalLoadChanged && editingSet?.loadAccountingOverride != null && !parsedExistingOverride.success) {
+    if (current.resistanceType === RESISTANCE.ASSISTANCE) {
+      const assistanceText = draft.assistanceLoadKgSigned.trim();
+      const requestedAssistance = assistanceText === "" ? undefined : parseTrainingDecimal(assistanceText);
+      if (requestedAssistance !== undefined
+          && (!Number.isFinite(requestedAssistance) || requestedAssistance > 0
+            || Math.abs(requestedAssistance) > TRAINING_LIMITS.maxLoadKg)) {
+        setError(uk
+          ? `Допомога має бути числом від −${TRAINING_LIMITS.maxLoadKg} до 0 кг.`
+          : `Assistance must be a value from −${TRAINING_LIMITS.maxLoadKg} to 0 kg.`);
+        return;
+      }
+      const rawOverride = editingSet?.loadAccountingOverride;
+      const existingV2 = rawOverride == null ? null : setExecutionOverrideV2Schema.safeParse(rawOverride);
+      if (rawOverride != null && !existingV2?.success) {
+        setError(uk
+          ? "Неможливо безпечно змінити старий запис допомоги. Збережені значення залишено без змін."
+          : "This legacy assistance entry cannot be safely changed. Its saved value was left unchanged.");
+        return;
+      }
+      const nextOverride: Record<string, unknown> = existingV2?.success ? { ...existingV2.data } : { schemaVersion: 2 };
+      if (draft.asymmetricRepsEnabled) nextOverride.reps = {
+        kind: "asymmetric-per-side", left: Number(draft.leftReps), right: Number(draft.rightReps),
+      };
+      else delete nextOverride.reps;
+      if (requestedAssistance === undefined) delete nextOverride.assistanceLoadKgSigned;
+      else nextOverride.assistanceLoadKgSigned = requestedAssistance;
+      const validated = setExecutionOverrideV2Schema.safeParse(nextOverride);
+      if (!validated.success) {
+        setError(uk ? "Не вдалося перевірити допомогу для цього підходу." : "Could not validate assistance for this set.");
+        return;
+      }
+      const hasData = validated.data.assistanceLoadKgSigned !== undefined || validated.data.reps !== undefined;
+      const nextRaw = hasData ? validated.data : null;
+      if (JSON.stringify(nextRaw) !== JSON.stringify(rawOverride ?? null)) payload.loadAccountingOverride = nextRaw;
+    }
+    if (current.resistanceType !== RESISTANCE.ASSISTANCE && additionalLoadChanged && editingSet?.loadAccountingOverride != null && !parsedExistingOverride.success) {
       setError(uk
         ? "Не вдалося безпечно зберегти попередні налаштування цього підходу."
         : "Could not safely preserve this set's existing accounting settings.");
       return;
     }
-    if (draft.asymmetricRepsEnabled && editingSet && editingSet.loadAccountingOverride != null && !parsedExistingOverride.success) {
+    if (current.resistanceType !== RESISTANCE.ASSISTANCE && draft.asymmetricRepsEnabled && editingSet && editingSet.loadAccountingOverride != null && !parsedExistingOverride.success) {
       setError(uk ? "Не вдалося безпечно зберегти попередні налаштування цього підходу." : "Could not safely preserve this set's existing accounting settings.");
       return;
     }
-    if ((editingSetId !== null && parsedExistingOverride.success) || draft.asymmetricRepsEnabled || additionalLoadChanged) {
+    const originalAsymmetricReps = originalOverride?.reps;
+    const asymmetricChanged = draft.asymmetricRepsEnabled
+      ? !originalAsymmetricReps
+        || originalAsymmetricReps.left !== Number(draft.leftReps)
+        || originalAsymmetricReps.right !== Number(draft.rightReps)
+      : originalAsymmetricReps !== undefined;
+    if (current.resistanceType !== RESISTANCE.ASSISTANCE && (asymmetricChanged || additionalLoadChanged)) {
       const override = originalOverride ? { ...originalOverride } : {};
       if (draft.asymmetricRepsEnabled) {
         override.reps = {
@@ -758,7 +797,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           else delete override.additionalLoadKg;
         }
       }
-      const validatedOverride = setExecutionOverrideV1Schema.safeParse(override);
+      const validatedOverride = setExecutionOverrideWriteSchema.safeParse(override);
       if (!validatedOverride.success) {
         const assistanceConflict = validatedOverride.error.issues.some((issue) => issue.path.includes("assistanceLoadKg"));
         setError(assistanceConflict
@@ -784,7 +823,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     }
     if (current.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
       const weightKg = parseTrainingDecimal(draft.weightKg);
-      if (!Number.isFinite(weightKg) || weightKg <= 0) {
+      if (!Number.isFinite(weightKg) || weightKg < 0) {
         setError(uk ? "Вкажіть вагу (кг)." : "Enter weight (kg).");
         return;
       }
@@ -1093,7 +1132,6 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         body: JSON.stringify({
           catalogId: catalogExerciseId,
           plannedSets: session.programId === null ? 0 : 3,
-          resistanceType: newExerciseResistance,
         }),
       });
       if (!response.ok) {
@@ -1152,7 +1190,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   }
 
   function beginEdit(set: StrengthSetDto) {
-    const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+    const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
     const asymmetricReps = parsedOverride.success ? parsedOverride.data.reps : undefined;
     setAdditionalLoadDirtySetId(null);
     setEditingSetId(set.id);
@@ -1162,9 +1200,11 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       leftReps: asymmetricReps ? String(asymmetricReps.left) : "",
       rightReps: asymmetricReps ? String(asymmetricReps.right) : "",
       weightKg: set.weightKg === null ? "" : String(set.weightKg),
-      additionalLoadKg: parsedOverride.success && (parsedOverride.data.additionalLoadKg ?? 0) > 0
+      additionalLoadKg: parsedOverride.success && parsedOverride.data.additionalLoadKg !== undefined
         ? String(parsedOverride.data.additionalLoadKg)
         : "",
+      assistanceLoadKgSigned: signedAssistanceForUi(set.loadAccountingOverride) === undefined
+        ? "" : String(signedAssistanceForUi(set.loadAccountingOverride)),
       bandNominalResistanceKg: set.bandNominalResistanceKg === null
         ? ""
         : String(set.bandNominalResistanceKg),
@@ -1447,22 +1487,11 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             error={exercisePickerError}
             onSelect={(exercise) => {
               setCatalogExerciseId(exercise.id);
-              setNewExerciseResistance(recommendedResistanceTypeForCatalogStableKey(exercise.stableKey));
             }}
             onConfirm={() => void addCatalogExercise()}
             onClose={closeExercisePicker}
             onRetry={() => setExercisePickerError(null)}
             confirmLabel={uk ? "Додати вправу" : "Add exercise"}
-            footerContent={(
-              <label className={styles.liveField}>
-                <span>{uk ? "Тип опору" : "Resistance type"}</span>
-                <select value={newExerciseResistance} onChange={(event) => setNewExerciseResistance(event.target.value as ResistanceType)}>
-                  <option value={RESISTANCE.EXTERNAL_WEIGHT}>{resistanceLabel(RESISTANCE.EXTERNAL_WEIGHT, uk)}</option>
-                  <option value={RESISTANCE.RESISTANCE_BAND}>{resistanceLabel(RESISTANCE.RESISTANCE_BAND, uk, exerciseCatalog.find((item) => item.id === catalogExerciseId)?.stableKey, exerciseCatalog.find((item) => item.id === catalogExerciseId)?.name)}</option>
-                  <option value={RESISTANCE.BODYWEIGHT}>{resistanceLabel(RESISTANCE.BODYWEIGHT, uk)}</option>
-                </select>
-              </label>
-            )}
           />
         )}
       </main>
@@ -1587,22 +1616,11 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
               error={exercisePickerError}
               onSelect={(exercise) => {
                 setCatalogExerciseId(exercise.id);
-                setNewExerciseResistance(recommendedResistanceTypeForCatalogStableKey(exercise.stableKey));
               }}
               onConfirm={() => void addCatalogExercise()}
               onClose={closeExercisePicker}
               onRetry={() => setExercisePickerError(null)}
               confirmLabel={uk ? "Додати вправу" : "Add exercise"}
-              footerContent={(
-                <label className={styles.liveField}>
-                  <span>{uk ? "Тип опору" : "Resistance type"}</span>
-                  <select value={newExerciseResistance} onChange={(event) => setNewExerciseResistance(event.target.value as ResistanceType)}>
-                    <option value={RESISTANCE.EXTERNAL_WEIGHT}>{resistanceLabel(RESISTANCE.EXTERNAL_WEIGHT, uk)}</option>
-                    <option value={RESISTANCE.RESISTANCE_BAND}>{resistanceLabel(RESISTANCE.RESISTANCE_BAND, uk, exerciseCatalog.find((item) => item.id === catalogExerciseId)?.stableKey, exerciseCatalog.find((item) => item.id === catalogExerciseId)?.name)}</option>
-                    <option value={RESISTANCE.BODYWEIGHT}>{resistanceLabel(RESISTANCE.BODYWEIGHT, uk)}</option>
-                  </select>
-                </label>
-              )}
             />
           )}
           {finishOffer && (
@@ -1887,16 +1905,21 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
                         .slice()
                         .sort((a, b) => a.setNumber - b.setNumber)
                         .map((set) => {
-                          const parsedOverride = setExecutionOverrideV1Schema.safeParse(set.loadAccountingOverride);
+                          const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
                           const additionalLoadKg = parsedOverride.success
                             ? parsedOverride.data.additionalLoadKg
                             : undefined;
+                          const assistanceLoadKgSigned = signedAssistanceForUi(set.loadAccountingOverride);
                           const load = exercise.resistanceType === RESISTANCE.EXTERNAL_WEIGHT && set.weightKg !== null
                             ? `${set.weightKg}kg`
                             : exercise.resistanceType === RESISTANCE.RESISTANCE_BAND && set.bandNominalResistanceKg !== null
                               ? resistanceLoadValueLabel(set.bandNominalResistanceKg, uk, exercise.stableKey, exercise.snapshotExerciseName)
+                              : exercise.resistanceType === RESISTANCE.ASSISTANCE
+                                ? assistanceLoadKgSigned === undefined
+                                  ? (uk ? "допомога не записана" : "assistance not recorded")
+                                  : `${uk ? "допомога" : "assistance"} ${formatLoadKg(assistanceLoadKgSigned, intlLocale)} ${uk ? "кг" : "kg"}`
                               : exercise.resistanceType === RESISTANCE.BODYWEIGHT
-                                ? additionalLoadKg !== undefined && additionalLoadKg > 0
+                                ? additionalLoadKg !== undefined && additionalLoadKg >= 0
                                   ? `${uk ? "власна вага" : "bodyweight"} +${formatLoadKg(additionalLoadKg, intlLocale)} ${uk ? "кг" : "kg"}`
                                   : (uk ? "власна вага" : "bodyweight")
                                 : "";

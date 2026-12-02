@@ -9,19 +9,23 @@ export const RESISTANCE = {
   EXTERNAL_WEIGHT: "EXTERNAL_WEIGHT",
   RESISTANCE_BAND: "RESISTANCE_BAND",
   BODYWEIGHT: "BODYWEIGHT",
+  ASSISTANCE: "ASSISTANCE",
 } as const;
 
 export type ResistanceType = (typeof RESISTANCE)[keyof typeof RESISTANCE];
 
 /**
- * New program/session entries retain an editable resistance selector. These
- * canonical defaults reflect the recorded load source; users can still choose
- * a different supported resistance type for a variation.
+ * Catalog identity determines the exercise category. Band provenance remains
+ * in load-accounting configuration; assistance is distinct from bodyweight.
  */
 export function recommendedResistanceTypeForCatalogStableKey(
   stableKey: string | null | undefined,
 ): ResistanceType {
-  if (["pull_up", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench"]
+  if (stableKey === "band_assisted_pull_up") return RESISTANCE.ASSISTANCE;
+  if ([
+    "pull_up", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench", "pushup_handles",
+    "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
+  ]
     .includes(stableKey ?? "")) return RESISTANCE.BODYWEIGHT;
   if ([
     "one_arm_cable_triceps_extension",

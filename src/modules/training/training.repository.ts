@@ -15,6 +15,7 @@ import {
   MATCH_METHOD,
   MATCH_STATUS,
   RESISTANCE,
+  recommendedResistanceTypeForCatalogStableKey,
   SESSION_STATUS,
   TRAINING_LIMITS,
   type DiaryCompleteness,
@@ -39,6 +40,7 @@ import {
   SetCreateOperationConflictError,
   SetCreateOperationTombstonedError,
   SetCreateOperationUnresolvedError,
+  ExerciseHasSetsError,
   TrainingConcurrentMutationError,
 } from "./training.errors";
 import { invalidateActiveEnergySourcesInTransactionV1 } from "@/modules/activity/active-energy-invalidation";
@@ -568,9 +570,13 @@ async function resolveSessionBodyweightReference(
   const unavailable: BodyweightReferenceV1 = {
     status: "unavailable", valueKg: null, localDate, source: null, sourceId: null,
   };
-  if (!record.exercises.some((exercise) => (
-    exercise.resistanceType === RESISTANCE.BODYWEIGHT && exercise.sets.length > 0
-  ))) return unavailable;
+  if (!record.exercises.some((exercise) => {
+    const stableKey = historicalExerciseStableKey(exercise.muscleMappingSnapshot, exercise.sourceExerciseCatalog?.stableKey);
+    const catalogCategory = recommendedResistanceTypeForCatalogStableKey(stableKey);
+    return (catalogCategory === RESISTANCE.BODYWEIGHT || catalogCategory === RESISTANCE.ASSISTANCE
+      || exercise.resistanceType === RESISTANCE.BODYWEIGHT || exercise.resistanceType === RESISTANCE.ASSISTANCE)
+      && exercise.sets.length > 0;
+  })) return unavailable;
   return resolveSessionHistoricalMassReferenceV1(profileId, db, localDate, timeZone);
 }
 
@@ -597,6 +603,9 @@ function calculateSessionLoadAccounting(
         ? "canonical-snapshot"
         : identityClass === "legacy" ? "known-legacy"
           : identityClass === "custom" ? "custom" : "ambiguous";
+      const catalogCategory = identityClass === "canonical" || identityClass === "legacy"
+        ? recommendedResistanceTypeForCatalogStableKey(stableKey)
+        : exercise.resistanceType as ResistanceType;
       const config = exercise.loadAccountingConfigSnapshot;
       const configParsed = config == null ? null : loadConfigV1Schema.safeParse(config);
       const configValue = configParsed?.success ? configParsed.data : config;
@@ -613,8 +622,8 @@ function calculateSessionLoadAccounting(
         exerciseOrder: exercise.sortOrder,
         exerciseName: exercise.snapshotExerciseName,
         identity: { status: identity, stableKey },
-        resistanceHint: exercise.resistanceType === "RESISTANCE_BAND" ? "band-nominal" as const
-          : exercise.resistanceType === "BODYWEIGHT" ? "bodyweight" as const
+        resistanceHint: catalogCategory === RESISTANCE.RESISTANCE_BAND ? "band-nominal" as const
+          : catalogCategory === RESISTANCE.BODYWEIGHT || catalogCategory === RESISTANCE.ASSISTANCE ? "bodyweight" as const
             : "external" as const,
         configSnapshot: configValue,
         configProvenance: provenance,
@@ -2576,21 +2585,11 @@ export class TrainingRepository {
         select: { id: true },
       });
       if (!ownedExercise) throw new TrainingConcurrentMutationError();
-      await assertSessionExerciseIds(tx, input.sessionId, profileId, input.orderedExerciseIds);
-      const deletedSets = await tx.strengthSet.findMany({
-        where: { sessionExerciseId: input.exerciseId, sessionExercise: { session: { profileId } } },
-        select: { id: true },
+      const committedSetCount = await tx.strengthSet.count({
+        where: { sessionExerciseId: input.exerciseId },
       });
-      if (deletedSets.length > 0) {
-        await tx.trainingSetCreateOperation.updateMany({
-          where: {
-            profileId,
-            canonicalSetId: { in: deletedSets.map(({ id }) => id) },
-            state: "COMMITTED",
-          },
-          data: { state: "TOMBSTONED" },
-        });
-      }
+      if (committedSetCount > 0) throw new ExerciseHasSetsError();
+      await assertSessionExerciseIds(tx, input.sessionId, profileId, input.orderedExerciseIds);
       await tx.strengthSessionExercise.delete({ where: { id: input.exerciseId } });
       const remaining = input.orderedExerciseIds.filter((id) => id !== input.exerciseId);
       await parkExerciseOrder(tx, remaining);
@@ -2610,7 +2609,7 @@ export class TrainingRepository {
         trainingChildDeletionPublicationSourceKey("exercise", input.sessionId, input.exerciseId),
         {
           operationKind: "training_exercise_deleted",
-          affectedSetIds: deletedSets.map(({ id }) => id),
+          affectedSetIds: [],
         },
       );
       return session.revision;
@@ -3239,6 +3238,11 @@ export class TrainingRepository {
           matchedWorkout: { select: { id: true, sourceIdentity: true, startAt: true, endAt: true } },
         },
       });
+      if (!session) return;
+      const committedSetCount = await tx.strengthSet.count({
+        where: { sessionExercise: { sessionId } },
+      });
+      if (committedSetCount > 0) throw new ExerciseHasSetsError();
       let trainingEvidence: TrainingSourceChangeEvidence | null = null;
       if (session) {
         if (session.status === SESSION_STATUS.COMPLETED) {

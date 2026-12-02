@@ -6,17 +6,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useState } from "react";
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
-import {
-  recommendedResistanceTypeForCatalogStableKey,
-  RESISTANCE,
-  type ResistanceType,
-} from "@/modules/training/training.constants";
+import { recommendedResistanceTypeForCatalogStableKey } from "@/modules/training/training.constants";
 import type { ExerciseCatalogDto, TrainingProgramDto } from "@/modules/training/training.types";
 import { ExerciseLoadConfigEditor } from "./exercise-load-config-editor";
 import { resolveExerciseImageSrc } from "./exercise-images";
 import { ExercisePicker } from "./exercise-picker";
 import { EXERCISE_PICKER_URL_PARAMS, openExercisePickerUrl, resolveExercisePickerMovement, updateExercisePickerUrl, useExercisePickerOpenFromUrl } from "./exercise-picker-url-state";
-import { readApiError, resistanceLabel } from "./training-labels";
+import { readApiError } from "./training-labels";
 import { safeTrainingReturnHref } from "./training-url-state";
 import styles from "./training.module.css";
 
@@ -28,7 +24,6 @@ type DraftExercise = {
   plannedRepsMin: number | null;
   plannedRepsMax: number | null;
   plannedRir: number | null;
-  resistanceType: ResistanceType;
 };
 
 function newKey(): string {
@@ -61,7 +56,6 @@ export function ProgramEditorClient({
   const [catalog, setCatalog] = useState<ExerciseCatalogDto[]>([]);
   const [addCatalogId, setAddCatalogId] = useState<string>("");
   const [addPlannedSets, setAddPlannedSets] = useState("3");
-  const [addResistance, setAddResistance] = useState<ResistanceType>(RESISTANCE.EXTERNAL_WEIGHT);
   const exercisePickerOpen = useExercisePickerOpenFromUrl();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -110,7 +104,6 @@ export function ProgramEditorClient({
                 plannedRepsMin: exercise.plannedRepsMin ?? null,
                 plannedRepsMax: exercise.plannedRepsMax ?? null,
                 plannedRir: exercise.plannedRir ?? null,
-                resistanceType: exercise.resistanceType,
               })));
           }
         }
@@ -144,7 +137,6 @@ export function ProgramEditorClient({
         plannedRepsMin: null,
         plannedRepsMax: null,
         plannedRir: null,
-        resistanceType: addResistance,
       },
     ]);
     setError(null);
@@ -153,8 +145,6 @@ export function ProgramEditorClient({
 
   function selectCatalogExercise(catalogId: string) {
     setAddCatalogId(catalogId);
-    const selected = catalog.find((item) => item.id === Number(catalogId));
-    setAddResistance(recommendedResistanceTypeForCatalogStableKey(selected?.stableKey));
   }
 
   function openExercisePicker() {
@@ -212,7 +202,6 @@ export function ProgramEditorClient({
         plannedRepsMin: exercise.plannedRepsMin,
         plannedRepsMax: exercise.plannedRepsMax,
         plannedRir: exercise.plannedRir,
-        resistanceType: exercise.resistanceType,
         order,
       })),
     };
@@ -269,8 +258,8 @@ export function ProgramEditorClient({
           <h1>{isEdit ? (uk ? "Редагувати програму" : "Edit program") : (uk ? "Нова програма" : "New program")}</h1>
           <p className={styles.intro}>
             {uk
-              ? "Вправи з каталогу API. Порядок — стрілками вгору/вниз."
-              : "Exercises come from the catalog API. Reorder with up/down."}
+              ? "Вправи з каталогу API. Переставляйте перетягуванням або кнопками зі стрілками."
+              : "Exercises come from the catalog API. Drag to reorder or use the arrow buttons."}
           </p>
         </div>
         <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
@@ -308,7 +297,14 @@ export function ProgramEditorClient({
                   snapshotExerciseName: exercise.catalogName,
                 });
                 return (
-                  <article className={styles.exerciseRow} key={exercise.key}>
+                  <article
+                    className={styles.exerciseRow}
+                    key={exercise.key}
+                    draggable
+                    onDragStart={(event) => { event.dataTransfer.setData("text/plain", String(index)); event.dataTransfer.effectAllowed = "move"; }}
+                    onDragOver={(event) => event.preventDefault()}
+                    onDrop={(event) => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (Number.isInteger(from) && from !== index) { setExercises((current) => { const next = current.slice(); const [moved] = next.splice(from, 1); if (moved) next.splice(index, 0, moved); return next; }); } }}
+                  >
                     <div className={styles.exerciseRowHeader}>
                       <div className={styles.programExerciseIdentity}>
                         {imageSrc && (
@@ -317,13 +313,13 @@ export function ProgramEditorClient({
                         <strong>{exercise.catalogName}</strong>
                       </div>
                       <div className={styles.rowActions}>
-                        <button className={styles.textButton} type="button" onClick={() => moveExercise(index, -1)} disabled={index === 0}>
+                        <button aria-label={uk ? `Перемістити ${exercise.catalogName} вище` : `Move ${exercise.catalogName} up`} className={styles.reorderButton} type="button" onClick={() => moveExercise(index, -1)} disabled={index === 0}>
                           ↑
                         </button>
-                        <button className={styles.textButton} type="button" onClick={() => moveExercise(index, 1)} disabled={index === exercises.length - 1}>
+                        <button aria-label={uk ? `Перемістити ${exercise.catalogName} нижче` : `Move ${exercise.catalogName} down`} className={styles.reorderButton} type="button" onClick={() => moveExercise(index, 1)} disabled={index === exercises.length - 1}>
                           ↓
                         </button>
-                        <button className={styles.textButton} type="button" onClick={() => removeExercise(index)}>
+                        <button className={styles.dangerButton} type="button" onClick={() => removeExercise(index)}>
                           {uk ? "Прибрати" : "Remove"}
                         </button>
                       </div>
@@ -343,22 +339,6 @@ export function ProgramEditorClient({
                             )));
                           }}
                         />
-                      </label>
-                      <label className={styles.field}>
-                        <span>{uk ? "Опір" : "Resistance"}</span>
-                        <select
-                          value={exercise.resistanceType}
-                          onChange={(event) => {
-                            const resistanceType = event.target.value as ResistanceType;
-                            setExercises((current) => current.map((item, i) => (
-                              i === index ? { ...item, resistanceType } : item
-                            )));
-                          }}
-                        >
-                          <option value={RESISTANCE.EXTERNAL_WEIGHT}>{resistanceLabel(RESISTANCE.EXTERNAL_WEIGHT, uk)}</option>
-                          <option value={RESISTANCE.RESISTANCE_BAND}>{resistanceLabel(RESISTANCE.RESISTANCE_BAND, uk, catalogExercise?.stableKey, catalogExercise?.name ?? exercise.catalogName)}</option>
-                          <option value={RESISTANCE.BODYWEIGHT}>{resistanceLabel(RESISTANCE.BODYWEIGHT, uk)}</option>
-                        </select>
                       </label>
                       <label className={styles.field}>
                         <span>{uk ? "Повторення від" : "Reps from"}</span>
@@ -389,12 +369,12 @@ export function ProgramEditorClient({
                       </label>
                     </div>
                     <ExerciseLoadConfigEditor
-                      key={`${exercise.key}-${exercise.resistanceType}`}
+                      key={exercise.key}
                       catalogId={exercise.catalogId}
                       configuration={catalogExercise?.loadAccountingConfig}
                       stableKey={catalogExercise?.stableKey}
                       exerciseName={catalogExercise?.name ?? exercise.catalogName}
-                      resistanceType={exercise.resistanceType}
+                      resistanceType={recommendedResistanceTypeForCatalogStableKey(catalogExercise?.stableKey)}
                       uk={uk}
                       onSaved={(configuration) => {
                         setCatalog((items) => items.map((item) => item.id === exercise.catalogId
@@ -445,14 +425,6 @@ export function ProgramEditorClient({
               <label className={styles.field}>
                 <span>{uk ? "Планові підходи" : "Planned sets"}</span>
                 <input type="number" min={1} max={50} value={addPlannedSets} onChange={(event) => setAddPlannedSets(event.target.value)} />
-              </label>
-              <label className={styles.field}>
-                <span>{uk ? "Тип опору" : "Resistance type"}</span>
-                <select value={addResistance} onChange={(event) => setAddResistance(event.target.value as ResistanceType)}>
-                  <option value={RESISTANCE.EXTERNAL_WEIGHT}>{resistanceLabel(RESISTANCE.EXTERNAL_WEIGHT, uk)}</option>
-                  <option value={RESISTANCE.RESISTANCE_BAND}>{resistanceLabel(RESISTANCE.RESISTANCE_BAND, uk, catalog.find((item) => item.id === Number(addCatalogId))?.stableKey, catalog.find((item) => item.id === Number(addCatalogId))?.name)}</option>
-                  <option value={RESISTANCE.BODYWEIGHT}>{resistanceLabel(RESISTANCE.BODYWEIGHT, uk)}</option>
-                </select>
               </label>
             </div>
           )}

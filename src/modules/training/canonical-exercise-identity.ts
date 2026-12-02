@@ -18,6 +18,8 @@ export const ADDITIONAL_CANONICAL_EXERCISE_IDENTITIES = [
   { stableKey: "dumbbell_front_raise_alternating", displayName: "Махи гантелями перед собою (почергово)" },
   { stableKey: "dumbbell_lateral_raise_bilateral", displayName: "Махи гантелями в боки (обидві руки)" },
   { stableKey: "barbell_upright_row", displayName: "Тяга прямого грифа до підборіддя стоячи (Barbell Upright Row)" },
+  { stableKey: "barbell_wrist_curl", displayName: "Згинання кисті зі штангою" },
+  { stableKey: "band_assisted_pull_up", displayName: "Підтягування з допомогою гумової стрічки" },
   { stableKey: "dumbbell_hammer_curl_bilateral", displayName: "Молоткові згинання стоячи (обидві руки)" },
   { stableKey: "dumbbell_hammer_curl_alternating", displayName: "Молоткові згинання стоячи (почергово)" },
   { stableKey: "dumbbell_supinated_curl_bilateral", displayName: "Згинання гантелей із супінацією (обидві руки)" },
@@ -99,6 +101,13 @@ export const CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
   "lying_ez_bar_triceps_extension_incline_30",
   "overhead_ez_bar_triceps_extension_seated_90",
   "overhead_ez_bar_triceps_extension_seated_30",
+] as const;
+
+/** V1's richer anatomy evidence registry has explicit no-map dispositions for new V7 mappings. */
+export const CANONICAL_EXERCISES_WITHOUT_V1_MAPPING = [
+  ...CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
+  "band_assisted_pull_up",
+  "barbell_wrist_curl",
 ] as const;
 
 export type CanonicalExerciseStableKey = (typeof CANONICAL_EXERCISE_IDENTITIES)[number]["stableKey"];

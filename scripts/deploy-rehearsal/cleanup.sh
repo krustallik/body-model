@@ -63,6 +63,8 @@ cleanup_rehearsal() {
   if [[ -n "${telemetry_failed:-}" && -f "$telemetry_failed" ]] \
     && grep -q '^DISK_BUDGET_FAILED ' "$telemetry_failed"; then
     disk_budget_exceeded=true
+    IFS= read -r disk_budget_failure < "$telemetry_failed" || disk_budget_failure="unknown"
+    printf 'REHEARSAL_DISK_BUDGET_FAILED=%s\n' "$disk_budget_failure" >&2
   fi
   for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${disk_budget_pid:-}" "${stopper_pid:-}"; do
     [[ -n "$pid" ]] && kill "$pid" >/dev/null 2>&1 || true

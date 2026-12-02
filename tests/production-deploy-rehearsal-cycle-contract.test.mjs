@@ -387,6 +387,7 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('echo "REHEARSAL_CLEANUP=DEFERRED_ACTIVE_DOCKER_WRITER" >&2');
     expect(wrapper).toContain("trap 'exit 143' TERM");
     expect(wrapper).toContain("grep -q '^DISK_BUDGET_FAILED '");
+    expect(wrapper).toContain("REHEARSAL_DISK_BUDGET_FAILED=%s\\n");
     expect(wrapper).toContain('"$disk_budget_exceeded" == true');
     expect(wrapper).toContain('docker image prune --all --force');
     expect(wrapper).toContain('docker builder prune --all --force');

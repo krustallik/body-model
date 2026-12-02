@@ -741,18 +741,35 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('--write-out \'%{http_code}\' --cookie "$auth_cookie_jar" --cookie-jar "$auth_cookie_jar"');
   });
 
-  it("parses the final column of populated-migration control-failure evidence", () => {
-    const parser = workflowRunner.match(/^\s+controlled_failure = next\(.+\)$/m)?.[0]?.trim();
-    expect(parser).toBeDefined();
-    expect(workflowRunner).toContain('controlled_failure[-1] != "partial_ddl_absent_verified:true"');
-
+  it("accepts complete migration evidence and rejects an invalid controlled-failure sentinel", () => {
+    const validator = workflowRunner.match(/python3 - "\$EVIDENCE_ARCHIVE"[\s\S]*?<<'PY'\r?\n([\s\S]*?)\r?\nPY/)?.[1];
+    expect(validator).toBeDefined();
     const python = process.platform === "win32" ? "python" : "python3";
-    const result = spawnSync(python, ["-c", [
-      'rows = [["controlled_failure", "20261128120000_scope_v7_source_invalidation_by_profile\\tblocked_pid:42\\tpartial_ddl_absent_verified:true"]]',
-      parser,
-      'if not controlled_failure or controlled_failure[-1] != "partial_ddl_absent_verified:true": raise SystemExit(1)',
-    ].join("\n")], { encoding: "utf8" });
+    const source = [
+      "import hashlib, json, pathlib, sys, tarfile, tempfile",
+      `validator = ${JSON.stringify(validator)}`,
+      'candidate = "a" * 40; base = "b" * 40',
+      'auth = [["callback", "200", "session-created"], ["baseline", "200", "user-match"], ["password-setup", "200", "completed"], ["login", "200", "user-match"], ["sign-out", "200", "accepted"], ["after-sign-out", "200", "null-session"]]',
+      'files = {"continuous-probes.jsonl": json.dumps({"status":"200","observed_at_epoch_ms":1000})+"\\n", "concurrent-writes.jsonl": json.dumps({"committed_at_epoch_ms":1001})+"\\n", "healthcheck-ledger.tsv":"write\\t1001\\n", "runtime-telemetry.jsonl":json.dumps({"sample":1})+"\\n", "auth-session-results.tsv":"\\n".join("\\t".join(row) for row in auth)+"\\n", "populated-migration.tsv": "\\n".join([f"candidate_sha\\t{candidate}", f"base_sha\\t{base}", "baseline_through\\t20261122140000_session_load_assessment", "raw_provenance_before_sha256\\t"+"c"*64, "raw_provenance_after_sha256\\t"+"c"*64, "encrypted_backup_restore\\tverified", "controlled_failure\\t20261128120000_scope_v7_source_invalidation_by_profile\\tblocked_pid:42\\tpartial_ddl_absent_verified:true", "v7_profile_invalidation\\tverified for profiles 1,2,3", "forward_recovery\\tverified", "previous_app_after_migration\\thealthy"])+"\\n"}',
+      'summary = {"scenario":"migration", "candidateSha":candidate, "baseSha":base, "probeCount":1, "probeMaxGapMs":0, "syntheticWriteCount":1, "telemetrySamples":1, "authSessionPhases":[row[0] for row in auth], "evidenceSha256":{name:hashlib.sha256(value.encode()).hexdigest() for name,value in files.items()}}',
+      'files["summary.json"] = json.dumps(summary)+"\\n"',
+      'def run(root):',
+      '    archive, dest = root/"evidence.tar.gz", root/"validated"; dest.mkdir(exist_ok=True)',
+      '    with tarfile.open(archive, "w:gz") as bundle:',
+      '        for name, value in files.items():',
+      '            path=root/name; path.write_bytes(value.encode()); bundle.add(path, arcname=name)',
+      '    sys.argv=["validator", str(archive), str(dest), candidate, base, "migration"]',
+      '    try: exec(compile(validator, "workflow-runner.sh", "exec"), globals()); return ""',
+      '    except SystemExit as error: return "" if error.code == 0 else str(error)',
+      'with tempfile.TemporaryDirectory() as directory:',
+      '    root=pathlib.Path(directory); failure=run(root); assert not failure, failure',
+      '    files["populated-migration.tsv"] = files["populated-migration.tsv"].replace("partial_ddl_absent_verified:true", "partial_ddl_absent_verified:false")',
+      '    summary["evidenceSha256"]["populated-migration.tsv"] = hashlib.sha256(files["populated-migration.tsv"].encode()).hexdigest(); files["summary.json"] = json.dumps(summary)+"\\n"',
+      '    failure=run(root); assert "controlled_failure" in failure, failure',
+    ].join("\n");
+    const result = spawnSync(python, ["-c", source], { encoding: "utf8" });
     expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("REHEARSAL_SCENARIO_EVIDENCE=verified scenario:migration candidate_sha:");
   });
 
   it("requires durable concurrent writes and validates timestamped HTTPS probes with bounded gaps", () => {

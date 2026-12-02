@@ -135,15 +135,21 @@ if scenario == "migration":
     values = dict(rows)
     before = values.get("raw_provenance_before_sha256", "")
     after = values.get("raw_provenance_after_sha256", "")
-    if (values.get("candidate_sha") != candidate_sha or values.get("base_sha") != base_sha
-            or values.get("baseline_through") != "20261122140000_session_load_assessment"
-            or not re.fullmatch(r"[a-f0-9]{64}", before) or before != after
-            or values.get("encrypted_backup_restore") != "verified"
-            or not any(row[0] == "controlled_failure" and row[-1] == "partial_ddl_absent_verified:true" for row in rows)
-            or values.get("v7_profile_invalidation") != "verified for profiles 1,2,3"
-            or values.get("forward_recovery") != "verified"
-            or values.get("previous_app_after_migration") != "healthy"):
-        raise SystemExit("Standalone populated-migration evidence is incomplete or inconsistent.")
+    controlled_failure = next((row[1].split("\t") for row in rows if row[0] == "controlled_failure"), [])
+    migration_checks = {
+        "candidate_sha": values.get("candidate_sha") == candidate_sha,
+        "base_sha": values.get("base_sha") == base_sha,
+        "baseline_through": values.get("baseline_through") == "20261122140000_session_load_assessment",
+        "raw_provenance_fingerprint": bool(re.fullmatch(r"[a-f0-9]{64}", before)) and before == after,
+        "encrypted_backup_restore": values.get("encrypted_backup_restore") == "verified",
+        "controlled_failure": bool(controlled_failure) and controlled_failure[-1] == "partial_ddl_absent_verified:true",
+        "v7_profile_invalidation": values.get("v7_profile_invalidation") == "verified for profiles 1,2,3",
+        "forward_recovery": values.get("forward_recovery") == "verified",
+        "previous_app_after_migration": values.get("previous_app_after_migration") == "healthy",
+    }
+    failed_checks = [name for name, passed in migration_checks.items() if not passed]
+    if failed_checks:
+        raise SystemExit("Standalone populated-migration evidence failed: " + ", ".join(failed_checks))
     files = [probe_path, write_path, ledger_path, telemetry_path, auth_path, migration_path]
 elif scenario == "failures":
     expected_rows = {

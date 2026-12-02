@@ -900,6 +900,13 @@ export class TrainingService {
     if (typeof this.repo.finishInactiveSessions !== "function") return;
     const expired = await this.repo.finishInactiveSessions({ profileId, now });
     for (const candidate of expired) {
+      if (candidate.action === "delete-empty") {
+        // The profile lock in deleteDiarySession serializes empty-session
+        // deletion with createSet. If a set won the race, the next lazy-expiry trigger will
+        // evaluate the now non-empty session from its completion timestamp.
+        await this.repo.deleteDiarySession(candidate.id, profileId, { onlyIfEmptyActiveLive: true });
+        continue;
+      }
       try {
         await this.repo.materializeAccounting({
           sessionId: candidate.id,
@@ -907,6 +914,7 @@ export class TrainingService {
           mode: "ordinary",
           idempotencyKey: `inactivity-finalize:${candidate.id}:${candidate.endAt.toISOString()}`,
           finalizeAt: candidate.endAt,
+          expectedLastSetAt: candidate.lastSetAt,
         });
       } catch (error) {
         // If another request finalized it, the idempotent operation/current
@@ -1595,9 +1603,23 @@ export class TrainingService {
   async finishSession(
     sessionId: number,
     profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.getSession(sessionId, profileId);
+  ): Promise<StrengthSessionDto | null> {
+    let session = await this.repo.getSession(sessionId, profileId);
     if (!session) throw new SessionNotFoundError();
+
+    if (session.status === SESSION_STATUS.ACTIVE
+        && session.exercises.every((exercise) => exercise.sets.length === 0)) {
+      const emptyDeletion = await this.repo.deleteDiarySession(sessionId, profileId, { onlyIfEmptyActiveLive: true });
+      if (emptyDeletion.deleted) return null;
+      session = await this.repo.getSession(sessionId, profileId);
+      if (!session) throw new SessionNotFoundError();
+      if (session.status === SESSION_STATUS.ACTIVE
+          && session.exercises.every((exercise) => exercise.sets.length === 0)) {
+        // A still-pending create operation is not an empty session. Let the
+        // client retry after the existing idempotent write resolves.
+        throw new SetCreateOperationUnresolvedError();
+      }
+    }
 
     if (session.status === SESSION_STATUS.COMPLETED) {
       // Idempotent finish: re-run matcher only while still PENDING/AUTO-eligible.

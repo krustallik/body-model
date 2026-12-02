@@ -40,6 +40,7 @@ type MockDb = {
     findUnique: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
+    delete: ReturnType<typeof vi.fn>;
   };
   strengthSessionExercise: {
     findFirst: ReturnType<typeof vi.fn>;
@@ -51,6 +52,7 @@ type MockDb = {
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
     delete: ReturnType<typeof vi.fn>;
+    count: ReturnType<typeof vi.fn>;
   };
   workout: {
     findFirst: ReturnType<typeof vi.fn>;
@@ -67,6 +69,7 @@ type MockDb = {
     create: ReturnType<typeof vi.fn>;
     update: ReturnType<typeof vi.fn>;
     updateMany: ReturnType<typeof vi.fn>;
+    count: ReturnType<typeof vi.fn>;
   };
   $executeRaw: ReturnType<typeof vi.fn>;
   $transaction: ReturnType<typeof vi.fn>;
@@ -93,6 +96,7 @@ function buildDb(): MockDb {
       findUnique: vi.fn(),
       create: vi.fn(),
       update: vi.fn().mockResolvedValue({ accountingInputRevision: 2 }),
+      delete: vi.fn(),
     },
     strengthSessionExercise: { findFirst: vi.fn(), findUnique: vi.fn().mockResolvedValue({ sessionId: 50 }) },
     strengthSet: {
@@ -101,6 +105,7 @@ function buildDb(): MockDb {
       create: vi.fn(),
       update: vi.fn(),
       delete: vi.fn(),
+      count: vi.fn().mockResolvedValue(0),
     },
     workout: {
       findFirst: vi.fn(),
@@ -129,6 +134,7 @@ function buildDb(): MockDb {
       create: vi.fn().mockResolvedValue({}),
       update: vi.fn().mockResolvedValue({}),
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
+      count: vi.fn().mockResolvedValue(0),
     },
     $executeRaw: vi.fn().mockResolvedValue(1),
     $transaction: vi.fn(),
@@ -274,6 +280,33 @@ function sessionDetail(overrides: Record<string, unknown> = {}) {
     ],
     ...overrides,
   };
+}
+
+function withRecordedSet(session: ReturnType<typeof sessionDetail>) {
+  return {
+    ...session,
+    exercises: session.exercises.map((exercise, index) => index === 0 ? {
+      ...exercise,
+      sets: [{
+        id: 901,
+        sessionExerciseId: exercise.id,
+        setNumber: 1,
+        reps: 8,
+        weightKg: decimal(40),
+        bandNominalResistanceKg: null,
+        rir: null,
+        comment: null,
+        completedAt: new Date("2026-09-17T16:10:00Z"),
+        createdAt: new Date("2026-09-17T16:11:00Z"),
+        updatedAt: new Date("2026-09-17T16:11:00Z"),
+      }],
+    } : exercise),
+  };
+}
+
+function requireFinishedSession<T>(session: T | null): T {
+  if (session === null) throw new Error("a recorded workout must return its completed session");
+  return session;
 }
 
 describe("canonical Strength active-energy reads", () => {
@@ -681,6 +714,96 @@ describe("TrainingService live session", () => {
     repo = new TrainingRepository(db as never);
     vi.spyOn(repo, "materializeAccounting").mockResolvedValue(1);
     service = new TrainingService(db as never, repo);
+  });
+
+  it("deletes an empty active live session on manual finish", async () => {
+    const active = sessionDetail();
+    const repository = {
+      getSession: vi.fn().mockResolvedValue(active),
+      deleteDiarySession: vi.fn().mockResolvedValue({ deleted: true, matchedWorkoutId: null }),
+      materializeAccounting: vi.fn(),
+    };
+    const serviceWithEmptySession = new TrainingService(prisma, repository as never);
+
+    await expect(serviceWithEmptySession.finishSession(50, 1)).resolves.toBeNull();
+    expect(repository.deleteDiarySession).toHaveBeenCalledWith(50, 1, { onlyIfEmptyActiveLive: true });
+    expect(repository.materializeAccounting).not.toHaveBeenCalled();
+  });
+
+  it("deletes only an empty active live session under the set-writer profile lock", async () => {
+    db.strengthDiarySession.findFirst
+      .mockResolvedValueOnce({ id: 50, matchedWorkoutId: null })
+      .mockResolvedValueOnce({
+        profileId: 1,
+        status: SESSION_STATUS.ACTIVE,
+        entryMode: ENTRY_MODE.LIVE,
+        effectiveAccountingAt: null,
+        accountingTimeZone: null,
+        webStartedAt: new Date("2026-09-17T16:02:00Z"),
+        createdAt: new Date("2026-09-17T16:02:00Z"),
+        matchedWorkoutId: null,
+        matchStatus: MATCH_STATUS.PENDING,
+        matchMethod: null,
+        matchedAt: null,
+        matchedWorkout: null,
+      });
+
+    const result = await repo.deleteDiarySession(50, 1, { onlyIfEmptyActiveLive: true });
+
+    expect(result).toEqual({ deleted: true, matchedWorkoutId: null });
+    expect(db.$executeRaw).toHaveBeenCalled();
+    expect(db.strengthDiarySession.delete).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an empty session when a set-create operation is still pending", async () => {
+    db.strengthDiarySession.findFirst
+      .mockResolvedValueOnce({ id: 50, matchedWorkoutId: null })
+      .mockResolvedValueOnce({
+        profileId: 1,
+        status: SESSION_STATUS.ACTIVE,
+        entryMode: ENTRY_MODE.LIVE,
+        effectiveAccountingAt: null,
+        accountingTimeZone: null,
+        webStartedAt: new Date("2026-09-17T16:02:00Z"),
+        createdAt: new Date("2026-09-17T16:02:00Z"),
+        matchedWorkoutId: null,
+        matchStatus: MATCH_STATUS.PENDING,
+        matchMethod: null,
+        matchedAt: null,
+        matchedWorkout: null,
+      });
+    db.trainingSetCreateOperation.count.mockResolvedValue(1);
+
+    const result = await repo.deleteDiarySession(50, 1, { onlyIfEmptyActiveLive: true });
+
+    expect(result).toEqual({ deleted: false, matchedWorkoutId: null });
+    expect(db.strengthSet.count).not.toHaveBeenCalled();
+    expect(db.strengthDiarySession.delete).not.toHaveBeenCalled();
+  });
+
+  it("keeps a set if it wins the race with empty-session expiry", async () => {
+    db.strengthDiarySession.findFirst
+      .mockResolvedValueOnce({ id: 50, matchedWorkoutId: null })
+      .mockResolvedValueOnce({
+        profileId: 1,
+        status: SESSION_STATUS.ACTIVE,
+        entryMode: ENTRY_MODE.LIVE,
+        effectiveAccountingAt: null,
+        accountingTimeZone: null,
+        webStartedAt: new Date("2026-09-17T16:02:00Z"),
+        createdAt: new Date("2026-09-17T16:02:00Z"),
+        matchedWorkoutId: null,
+        matchStatus: MATCH_STATUS.PENDING,
+        matchMethod: null,
+        matchedAt: null,
+        matchedWorkout: null,
+      });
+    db.strengthSet.count.mockResolvedValue(1);
+
+    const result = await repo.deleteDiarySession(50, 1, { onlyIfEmptyActiveLive: true });
+
+    expect(result).toEqual({ deleted: false, matchedWorkoutId: null });
+    expect(db.strengthDiarySession.delete).not.toHaveBeenCalled();
   });
 
   it("enforces one ACTIVE session", async () => {
@@ -1127,8 +1250,8 @@ describe("TrainingService live session", () => {
     db.strengthDiarySession.findFirst.mockResolvedValue(completed);
     db.workout.findMany.mockResolvedValue([]);
 
-    const first = await service.finishSession(50, 1);
-    const second = await service.finishSession(50, 1);
+    const first = requireFinishedSession(await service.finishSession(50, 1));
+    const second = requireFinishedSession(await service.finishSession(50, 1));
     expect(first.status).toBe(SESSION_STATUS.COMPLETED);
     expect(first.matchStatus).toBe(MATCH_STATUS.PENDING);
     expect(second.matchStatus).toBe(MATCH_STATUS.PENDING);
@@ -1138,7 +1261,7 @@ describe("TrainingService live session", () => {
   });
 
   it("returns the committed completed session without awaiting dependent publication", async () => {
-    const active = sessionDetail({ matchMethod: MATCH_METHOD.MANUAL });
+    const active = withRecordedSet(sessionDetail({ matchMethod: MATCH_METHOD.MANUAL }));
     const completed = sessionDetail({
       status: SESSION_STATUS.COMPLETED,
       webEndedAt: new Date("2026-09-17T17:18:00Z"),
@@ -1158,7 +1281,7 @@ describe("TrainingService live session", () => {
       stalePublication,
     );
 
-    const result = await serviceWithStalePublication.finishSession(50, 1);
+    const result = requireFinishedSession(await serviceWithStalePublication.finishSession(50, 1));
 
     expect(result.status).toBe(SESSION_STATUS.COMPLETED);
     expect(repository.materializeAccounting).toHaveBeenCalledTimes(2);
@@ -1189,7 +1312,7 @@ describe("TrainingService matching cases", () => {
   }
 
   it("case 1/3: finish with unique strong Garmin strength → MATCHED AUTO", async () => {
-    const active = sessionDetail();
+    const active = withRecordedSet(sessionDetail());
     const matched = sessionDetail({
       status: SESSION_STATUS.COMPLETED,
       webEndedAt: new Date("2026-09-17T17:18:00Z"),
@@ -1230,7 +1353,7 @@ describe("TrainingService matching cases", () => {
     }]);
     db.strengthDiarySession.update.mockResolvedValue({});
 
-    const result = await service.finishSession(50, 1);
+    const result = requireFinishedSession(await service.finishSession(50, 1));
     expect(result.matchStatus).toBe(MATCH_STATUS.MATCHED);
     expect(result.matchMethod).toBe(MATCH_METHOD.AUTO);
     expect(result.matchedWorkoutId).toBe(77);
@@ -1421,7 +1544,7 @@ describe("TrainingService matching cases", () => {
       matchedDiarySession: { id: 50 },
     }]);
 
-    const again = await service.finishSession(50, 1);
+    const again = requireFinishedSession(await service.finishSession(50, 1));
     expect(again.matchedWorkoutId).toBe(77);
     expect(db.strengthDiarySession.update).not.toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ matchedWorkoutId: 77 }),
@@ -1429,7 +1552,7 @@ describe("TrainingService matching cases", () => {
   });
 
   it("case 9: finish without candidate stays PENDING not UNMATCHED", async () => {
-    const active = sessionDetail();
+    const active = withRecordedSet(sessionDetail());
     const pending = sessionDetail({
       status: SESSION_STATUS.COMPLETED,
       webEndedAt: new Date("2026-09-17T17:18:00Z"),
@@ -1442,7 +1565,7 @@ describe("TrainingService matching cases", () => {
     db.workout.findMany.mockResolvedValue([]);
     db.strengthDiarySession.update.mockResolvedValue({});
 
-    const result = await service.finishSession(50, 1);
+    const result = requireFinishedSession(await service.finishSession(50, 1));
     expect(result.matchStatus).toBe(MATCH_STATUS.PENDING);
     expect(result.matchMethod).toBeNull();
   });

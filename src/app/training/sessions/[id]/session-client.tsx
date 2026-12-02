@@ -1259,7 +1259,11 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         setError(apiError);
         return;
       }
-      const body = await response.json() as { session?: StrengthSessionDto };
+      const body = await response.json() as { session?: StrengthSessionDto | null; removed?: boolean };
+      if (body.removed === true) {
+        router.push(completedReturnHref());
+        return;
+      }
       if (body.session && routeToCompletedSession(body.session)) return;
       if (await readCompletedSession()) return;
       setError(uk

@@ -19,7 +19,9 @@ export async function POST(
 
   try {
     const session = await trainingService.finishSession(parsed.data.id, principal.profileId);
-    return Response.json({ session });
+    return session
+      ? Response.json({ session })
+      : Response.json({ session: null, removed: true });
   } catch (error) {
     return trainingErrorResponse(error) ?? trainingInternalError();
   }

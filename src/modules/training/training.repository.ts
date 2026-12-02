@@ -45,7 +45,7 @@ import {
 } from "./training.errors";
 import { invalidateActiveEnergySourcesInTransactionV1 } from "@/modules/activity/active-energy-invalidation";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
-import { evaluateSessionInactivity } from "./session-inactivity";
+import { evaluateSessionInactivity, latestRecordedSetAt } from "./session-inactivity";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { resolveTransientWaterV2CanonicalEventInstant } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
 import {
@@ -1394,21 +1394,41 @@ export class TrainingRepository {
     return hideSessionDerivedResultsWhileTrainingRefreshIsPending(this.db, profileId, trainingFence, session);
   }
 
-  async finishInactiveSessions(input: { profileId: number; now?: Date }): Promise<Array<{ id: number; endAt: Date }>> {
+  async finishInactiveSessions(input: { profileId: number; now?: Date }): Promise<Array<
+    | { id: number; action: "finish"; endAt: Date; lastSetAt: Date }
+    | { id: number; action: "delete-empty" }
+  >> {
     const profileId = requireProfileId(input.profileId);
     const now = input.now ?? new Date();
     const rows = (await this.db.strengthDiarySession.findMany({
       where: { profileId, status: SESSION_STATUS.ACTIVE },
-      select: { id: true, exercises: { select: { sets: { select: { completedAt: true, createdAt: true } } } } },
+      select: {
+        id: true,
+        entryMode: true,
+        webStartedAt: true,
+        createdAt: true,
+        exercises: { select: { sets: { select: { completedAt: true, createdAt: true } } } },
+      },
     })) ?? [];
-    const expired: Array<{ id: number; endAt: Date }> = [];
+    const expired: Array<
+      | { id: number; action: "finish"; endAt: Date; lastSetAt: Date }
+      | { id: number; action: "delete-empty" }
+    > = [];
     for (const row of rows) {
-      const lastSetAt = row.exercises.flatMap((exercise) => exercise.sets)
-        .map((set) => set.completedAt ?? set.createdAt)
-        .sort((left, right) => right.getTime() - left.getTime())[0] ?? null;
-      const decision = evaluateSessionInactivity({ status: SESSION_STATUS.ACTIVE, lastSetAt, now });
-      if (decision.action !== "finish") continue;
-      expired.push({ id: row.id, endAt: decision.endAt });
+      if (row.entryMode !== ENTRY_MODE.LIVE) continue;
+      const sets = row.exercises.flatMap((exercise) => exercise.sets);
+      const lastSetAt = latestRecordedSetAt(sets);
+      const decision = evaluateSessionInactivity({
+        status: SESSION_STATUS.ACTIVE,
+        lastSetAt,
+        startedAt: row.webStartedAt ?? row.createdAt,
+        now,
+      });
+      if (decision.action === "finish") {
+        expired.push({ id: row.id, action: decision.action, endAt: decision.endAt, lastSetAt: decision.lastSetAt });
+      } else if (decision.action === "delete-empty") {
+        expired.push({ id: row.id, action: decision.action });
+      }
     }
     return expired;
   }
@@ -1679,6 +1699,8 @@ export class TrainingRepository {
     mode?: "ordinary" | "refresh";
     idempotencyKey?: string;
     finalizeAt?: Date;
+    /** Inactivity candidates finalize only if the last set is still unchanged. */
+    expectedLastSetAt?: Date;
     /** Source context for any durable replay evidence emitted by a completed snapshot refresh. */
     deadlineMode?: TrainingRefreshDeadlineMode;
     /** Health day whose changed bodyweight caused this completed snapshot refresh. */
@@ -1714,6 +1736,13 @@ export class TrainingRepository {
         where: { id: record.id, profileId }, select: sessionDetailSelect,
       });
       if (!locked) throw new Error("session missing during accounting materialization");
+      const completionAt = input.finalizeAt
+        ? latestRecordedSetAt(locked.exercises.flatMap((exercise) => exercise.sets))
+        : null;
+      if (input.finalizeAt && completionAt === null) throw new StaleAccountingCandidateError();
+      if (input.expectedLastSetAt && completionAt?.getTime() !== input.expectedLastSetAt.getTime()) {
+        throw new StaleAccountingCandidateError();
+      }
       const duplicate = await tx.strengthSessionAccountingOperation.findUnique({
         where: { sessionId_idempotencyKey: { sessionId: record.id, idempotencyKey: operationKey } },
         select: { requestDigest: true, status: true, resultSnapshotRevision: true },
@@ -1728,7 +1757,7 @@ export class TrainingRepository {
       if (input.finalizeAt) {
         const finalized = await tx.strengthDiarySession.updateMany({
           where: { id: record.id, profileId, status: SESSION_STATUS.ACTIVE },
-          data: { status: SESSION_STATUS.COMPLETED, webEndedAt: input.finalizeAt },
+          data: { status: SESSION_STATUS.COMPLETED, webEndedAt: completionAt! },
         });
         if (finalized.count > 0) {
           await invalidateStrengthSessionActiveEnergyInTransaction(tx, record.id, undefined, {
@@ -1881,6 +1910,13 @@ export class TrainingRepository {
         },
       });
       if (!locked) throw new Error("session missing during accounting materialization");
+      const completionAt = input.finalizeAt
+        ? latestRecordedSetAt(locked.exercises.flatMap((exercise) => exercise.sets))
+        : null;
+      if (input.finalizeAt && completionAt === null) throw new StaleAccountingCandidateError();
+      if (input.expectedLastSetAt && completionAt?.getTime() !== input.expectedLastSetAt.getTime()) {
+        throw new StaleAccountingCandidateError();
+      }
       const lockedEffectiveAt = locked.effectiveAccountingAt
         ?? locked.matchedWorkout?.startAt
         ?? locked.webStartedAt
@@ -1899,7 +1935,7 @@ export class TrainingRepository {
         if (input.finalizeAt) {
           const finalized = await tx.strengthDiarySession.updateMany({
             where: { id: record.id, profileId, status: SESSION_STATUS.ACTIVE },
-            data: { status: SESSION_STATUS.COMPLETED, webEndedAt: input.finalizeAt },
+            data: { status: SESSION_STATUS.COMPLETED, webEndedAt: completionAt! },
           });
           if (finalized.count > 0) {
             await invalidateStrengthSessionActiveEnergyInTransaction(tx, record.id, undefined, {
@@ -1974,7 +2010,7 @@ export class TrainingRepository {
           currentSnapshotRevision: snapshotRevision,
           ...(input.finalizeAt ? {
             status: SESSION_STATUS.COMPLETED,
-            webEndedAt: input.finalizeAt,
+            webEndedAt: completionAt!,
           } : {}),
         },
       });
@@ -3217,8 +3253,10 @@ export class TrainingRepository {
   async deleteDiarySession(
     sessionId: number,
     profileId: number,
-  ): Promise<{ deleted: true; matchedWorkoutId: number | null }> {
+    options: { onlyIfEmptyActiveLive?: boolean } = {},
+  ): Promise<{ deleted: boolean; matchedWorkoutId: number | null }> {
     profileId = requireProfileId(profileId);
+    const onlyIfEmptyActiveLive = options.onlyIfEmptyActiveLive === true;
     const existing = await this.db.strengthDiarySession.findFirst({
       where: { id: sessionId, profileId },
       select: { id: true, matchedWorkoutId: true },
@@ -3227,22 +3265,34 @@ export class TrainingRepository {
       return { deleted: true, matchedWorkoutId: null };
     }
     const matchedWorkoutId = existing.matchedWorkoutId;
-    await this.db.$transaction(async (tx) => {
+    const deleted = await this.db.$transaction(async (tx) => {
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(profileId);
       const session = await tx.strengthDiarySession.findFirst({
         where: { id: sessionId, profileId },
         select: {
-          profileId: true, status: true, effectiveAccountingAt: true, accountingTimeZone: true,
+          profileId: true, status: true, entryMode: true, effectiveAccountingAt: true, accountingTimeZone: true,
           webStartedAt: true, createdAt: true, matchedWorkoutId: true,
           matchStatus: true, matchMethod: true, matchedAt: true,
           matchedWorkout: { select: { id: true, sourceIdentity: true, startAt: true, endAt: true } },
         },
       });
-      if (!session) return;
+      if (!session) return true;
+      if (onlyIfEmptyActiveLive && (
+        session.status !== SESSION_STATUS.ACTIVE || session.entryMode !== ENTRY_MODE.LIVE
+      )) return false;
+      if (onlyIfEmptyActiveLive) {
+        const pendingOperationCount = await tx.trainingSetCreateOperation.count({
+          where: { profileId, sessionId, state: "PENDING" },
+        });
+        if (pendingOperationCount > 0) return false;
+      }
       const committedSetCount = await tx.strengthSet.count({
         where: { sessionExercise: { sessionId } },
       });
-      if (committedSetCount > 0) throw new ExerciseHasSetsError();
+      if (committedSetCount > 0) {
+        if (onlyIfEmptyActiveLive) return false;
+        throw new ExerciseHasSetsError();
+      }
       let trainingEvidence: TrainingSourceChangeEvidence | null = null;
       if (session) {
         if (session.status === SESSION_STATUS.COMPLETED) {
@@ -3280,8 +3330,9 @@ export class TrainingRepository {
       }
       await tx.strengthDiarySession.delete({ where: { profileId_id: { profileId, id: sessionId } } });
       if (trainingEvidence) await enqueueTrainingSourceChangeInTransaction(tx, trainingEvidence);
+      return true;
     });
-    return { deleted: true, matchedWorkoutId };
+    return { deleted, matchedWorkoutId: deleted ? matchedWorkoutId : null };
   }
 
   async applyMatchResult(input: {

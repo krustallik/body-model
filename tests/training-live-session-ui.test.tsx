@@ -959,6 +959,31 @@ describe("Live training session mobile UI", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("returns to the caller when manual finish confirms an empty-session deletion", async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      if (url.includes("/match-candidates")) return Response.json({ candidates: [] });
+      if (url === "/api/v1/training/sessions/42" && method === "GET") return Response.json({ session: buildSession() });
+      if (url.endsWith("/finish") && method === "POST") return Response.json({ session: null, removed: true });
+      return Response.json({ session: buildSession() });
+    }));
+    searchParams.set("returnTo", "/dashboard");
+
+    render(<SessionClient sessionId={42} />);
+    await screen.findByText("ТИСНИ");
+    await user.click(screen.getByRole("button", { name: "Меню сесії" }));
+    await user.click(within(screen.getByRole("dialog", { name: "Дії" })).getByRole("button", { name: "Завершити тренування" }));
+    await user.click(screen.getByRole("button", { name: "Завершити" }));
+
+    await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/dashboard"));
+    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("returns to the safe Training Hub URL with an active-session refresh", async () => {
     const user = userEvent.setup();
     const active = buildSession();

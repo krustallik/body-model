@@ -3268,6 +3268,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
         completedAt: `${futureDate}T12:30:00.000Z`,
       }, profileId);
       const completed = await trainingService.finishSession(session.id, profileId);
+      if (!completed) throw new Error("a session with recorded sets must finish as a workout");
       expect(completed.matchStatus).toBe("PENDING");
 
       const day = { date: futureDate, weightKg: 79.5, caloriesKcal: 2_180, proteinG: 158, fatG: 68, carbsG: 218 };

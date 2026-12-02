@@ -85,6 +85,7 @@ describe("Training post-commit publication recovery on isolated PostgreSQL", () 
     const original = await prisma.strengthSet.findUniqueOrThrow({ where: { id: created.id } });
 
     const finished = await training.finishSession(session.id, profileId);
+    if (!finished) throw new Error("a session with recorded sets must finish as a workout");
     expect(finished.status).toBe("COMPLETED");
     const queuedAfterFinish = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId } });
     expect(queuedAfterFinish.requestedGeneration).toBeGreaterThan(queuedAfterFinish.completedGeneration);

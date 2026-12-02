@@ -1129,6 +1129,7 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
       await service.createSet(session.id, session.exercises[0]!.id, { reps: 10 }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
       await service.createSet(session.id, session.exercises[1]!.id, { reps: 8, weightKg: 20 }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
       const finished = await service.finishSession(session.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      if (!finished) throw new Error("a session with recorded sets must finish as a workout");
       expect(finished.status).toBe("COMPLETED");
       expect(finished.loadAccountingV1?.bodyweight.reference).toMatchObject({ status: "unavailable", valueKg: null });
       expect(finished.loadAccountingV1?.bodyweight.referenceVolume).toMatchObject({ value: null, availability: "unavailable" });
@@ -1587,6 +1588,7 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
       }, 1);
       expect(set).toMatchObject({ reps: 12, loadAccountingOverride: null });
       const finished = await service.finishSession(active.id, 1);
+      if (!finished) throw new Error("a session with recorded sets must finish as a workout");
       expect(finished.loadAccountingV1?.bandNominalIndex.leftSide.value).toBe(240);
       expect(finished.loadAccountingV1?.bandNominalIndex.rightSide.value).toBe(240);
       expect(finished.loadAccountingV1?.bandNominalIndex.perLoggedSide.value).toBe(0);
@@ -1785,6 +1787,7 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
         } } },
       });
       const finished = await service.finishSession(session.id, 1);
+      if (!finished) throw new Error("a session with recorded sets must finish as a workout");
       expect(finished.status).toBe("COMPLETED");
       expect(finished.webEndedAt).not.toBeNull();
 

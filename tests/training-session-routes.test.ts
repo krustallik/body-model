@@ -543,6 +543,13 @@ describe("/api/v1/training/sessions", () => {
     expect(trainingService.finishSession).toHaveBeenCalledWith(42, 42);
   });
 
+  it("confirms deletion when finishing an empty session", async () => {
+    trainingService.finishSession.mockResolvedValue(null);
+    const response = await FINISH(new Request(`${base}/42/finish`, { method: "POST" }), sessionCtx("42"));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ session: null, removed: true });
+  });
+
   it("repeated finish stays a successful contract call (idempotent service semantics)", async () => {
     const completed = {
       ...session,

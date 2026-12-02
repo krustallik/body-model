@@ -108,6 +108,8 @@ ssh -p "$REHEARSAL_SSH_PORT" -i "$BODYCAST_REHEARSAL_SSH_KEY" \
     echo \"REHEARSAL_HOST_HOME_DISK_AVAILABLE_KIB=\$(df -Pk '$REMOTE_HOME' | awk 'NR == 2 { print \$4 }')\"; \
     install -d -m 700 -- '$REMOTE_CACHE_PATH'; \
     [[ -d '$REMOTE_CACHE_PATH' && ! -L '$REMOTE_CACHE_PATH' ]]; \
+    [[ "\$(stat -c '%d' '$REMOTE_HOME')" == "\$(stat -c '%d' '$REMOTE_CACHE_PATH')" ]] || { \
+      echo 'The rehearsal image cache is not on the measured home filesystem.' >&2; exit 1; }; \
     [[ ! -e '$REMOTE_CANDIDATE_IMAGE_TAR' && ! -L '$REMOTE_CANDIDATE_IMAGE_TAR' ]]; \
     [[ ! -e '$REMOTE_BASE_IMAGE_TAR' && ! -L '$REMOTE_BASE_IMAGE_TAR' ]] && \
     [[ ! -e '$REMOTE_CANDIDATE_IMAGE_ZIP' && ! -L '$REMOTE_CANDIDATE_IMAGE_ZIP' ]] && \
@@ -146,7 +148,8 @@ CANDIDATE_IMAGE_PARTIAL="$(printf '%s' "${11}" | base64 --decode)"
 BASE_IMAGE_PARTIAL="$(printf '%s' "${12}" | base64 --decode)"
 [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ \
   && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ \
-  && ( "$SCENARIO" == full || "$SCENARIO" == worker-handoff ) \
+  && ( "$SCENARIO" == full || "$SCENARIO" == migration || "$SCENARIO" == failures \
+    || "$SCENARIO" == cutover-rollback || "$SCENARIO" == worker-handoff ) \
   && "$DEPLOY_PATH" == "$HOME/"* \
   && "$CANDIDATE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* \
   && "$BASE_IMAGE_TAR" == "$HOME/.cache/bodycast-rehearsal/"* \
@@ -186,6 +189,14 @@ git checkout --detach "$DEPLOY_SHA"
   && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
   echo "Could not prepare a clean exact-candidate rehearsal checkout." >&2; exit 1;
 }
+source scripts/deploy-rehearsal/environment.sh
+remote_disk_available_kib="$(df -Pk "$HOME" | awk 'NR == 2 { print $4 }')"
+[[ "$remote_disk_available_kib" =~ ^[0-9]+$ ]] \
+  && (( remote_disk_available_kib >= REHEARSAL_DISK_RESERVE_KIB + REHEARSAL_IMAGE_CACHE_PEAK_KIB )) || {
+  echo "The isolated rehearsal host needs a 10 GiB disk reserve and 900 MiB image-cache allowance before transfer." >&2
+  exit 1
+}
+unset remote_disk_available_kib
 
 cleanup_image_artifacts() {
   rm -f -- "$CANDIDATE_IMAGE_TAR" "$BASE_IMAGE_TAR" "$CANDIDATE_IMAGE_ZIP" \
@@ -194,7 +205,7 @@ cleanup_image_artifacts() {
 trap cleanup_image_artifacts EXIT
 download_image_artifact() {
   local artifact="$1" expected_name="$2" zip_path="$3" image_path="$4" partial_path="$5"
-  local artifact_url artifact_digest
+  local artifact_url artifact_digest image_max_bytes=300000000
   printf 'REHEARSAL_REQUEST_ARTIFACT=%s\n' "$artifact"
   IFS= read -r artifact_url && IFS= read -r artifact_digest || {
     echo "The runner did not provide the signed URL for the $artifact image artifact." >&2; return 1;
@@ -207,28 +218,31 @@ download_image_artifact() {
   }
   printf 'Downloading the %s image artifact directly from GitHub storage.\n' "$artifact"
   timeout 55m curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --max-redirs 2 --max-time 3250 --max-filesize 300000000 --config - <<CURL_CONFIG
+    --max-redirs 2 --max-time 3250 --max-filesize "$image_max_bytes" --config - <<CURL_CONFIG
 url = "$artifact_url"
 output = "$zip_path"
 CURL_CONFIG
   printf '%s  %s\n' "${artifact_digest#sha256:}" "$zip_path" | sha256sum --check --status || {
     echo "The $artifact image artifact checksum does not match GitHub metadata." >&2; return 1;
   }
-  python3 - "$zip_path" "$partial_path" "$expected_name" <<'PY'
+  python3 - "$zip_path" "$partial_path" "$expected_name" "$image_max_bytes" <<'PY'
 import shutil
 import sys
 import zipfile
 from pathlib import Path
 
-archive_path, destination, expected_name = sys.argv[1:]
+archive_path, destination, expected_name, max_member_bytes = sys.argv[1:]
+max_member_bytes = int(max_member_bytes)
 try:
     with zipfile.ZipFile(archive_path) as archive:
         members = archive.infolist()
         if len(members) != 1 or members[0].filename != expected_name or members[0].is_dir():
             raise SystemExit("The image artifact contains unexpected or ambiguous files.")
+        if members[0].file_size <= 0 or members[0].file_size > max_member_bytes:
+            raise SystemExit("The image archive exceeds the rehearsal disk budget.")
         with archive.open(members[0]) as source, open(destination, "xb") as target:
             shutil.copyfileobj(source, target, 4 * 1024 * 1024)
-        if Path(destination).stat().st_size != members[0].file_size or members[0].file_size <= 0:
+        if Path(destination).stat().st_size != members[0].file_size:
             raise SystemExit("The image archive extraction was incomplete.")
 except (OSError, zipfile.BadZipFile, RuntimeError) as error:
     raise SystemExit(f"Could not extract the exact image artifact: {type(error).__name__}.")
@@ -320,11 +334,13 @@ exec {ssh_output_fd}<&"${REHEARSAL_SSH[0]}"
 token_phase=0
 artifact_phase=0
 artifact_names=(candidate parent)
-if [[ "$SCENARIO" == worker-handoff ]]; then
-  token_phases=(forward reverse)
-else
-  token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback interrupted-cutover cutover-rollback forward reverse)
-fi
+case "$SCENARIO" in
+  full) token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback interrupted-cutover cutover-rollback forward reverse) ;;
+  failures) token_phases=(readiness-rollback candidate-start-failure database-readiness-rollback interrupted-cutover) ;;
+  cutover-rollback) token_phases=(cutover-rollback) ;;
+  worker-handoff) token_phases=(forward reverse) ;;
+  migration) token_phases=() ;;
+esac
 evidence_stream=false
 evidence_started=false
 evidence_finished=false
@@ -410,6 +426,7 @@ mkdir -m 700 "$EVIDENCE_DIR"
 python3 - "$EVIDENCE_ARCHIVE" "$EVIDENCE_DIR" "$DEPLOY_SHA" "$BASE_SHA" "$SCENARIO" <<'PY'
 import hashlib
 import json
+import re
 import sys
 import tarfile
 from pathlib import Path
@@ -419,9 +436,21 @@ expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "deployment-wi
             "healthcheck-ledger.tsv", "runtime-telemetry.jsonl", "auth-session-results.tsv",
             "worker-handoff.tsv", "summary.json"}
 if scenario == "full":
-    expected.update({"rollback-write-results.tsv", "candidate-start-failure.tsv",
+    expected.update({"rollback-write-results.tsv", "readiness-rollback.tsv", "candidate-start-failure.tsv",
                      "database-readiness-failure.tsv", "interrupted-cutover.tsv", "populated-migration.tsv"})
-elif scenario != "worker-handoff":
+elif scenario == "worker-handoff":
+    pass
+elif scenario == "migration":
+    expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "healthcheck-ledger.tsv",
+                "runtime-telemetry.jsonl", "auth-session-results.tsv", "populated-migration.tsv", "summary.json"}
+elif scenario == "failures":
+    expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "healthcheck-ledger.tsv",
+                "runtime-telemetry.jsonl", "auth-session-results.tsv", "readiness-rollback.tsv",
+                "candidate-start-failure.tsv", "database-readiness-failure.tsv", "interrupted-cutover.tsv", "summary.json"}
+elif scenario == "cutover-rollback":
+    expected = {"continuous-probes.jsonl", "concurrent-writes.jsonl", "healthcheck-ledger.tsv",
+                "runtime-telemetry.jsonl", "auth-session-results.tsv", "rollback-write-results.tsv", "summary.json"}
+else:
     raise SystemExit("Unknown isolated rehearsal scenario in evidence validation.")
 root = Path(destination)
 with tarfile.open(archive, "r:gz") as bundle:
@@ -443,6 +472,63 @@ if set(summary.get("evidenceSha256", {})) != expected - {"summary.json"}:
 for name, digest in summary["evidenceSha256"].items():
     if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest:
         raise SystemExit(f"Rehearsal evidence checksum mismatch: {name}")
+if scenario in {"migration", "failures", "cutover-rollback"}:
+    if summary.get("scenario") != scenario:
+        raise SystemExit("Rehearsal evidence does not declare the selected standalone scenario.")
+    probes = [json.loads(line) for line in (root / "continuous-probes.jsonl").read_text().splitlines() if line]
+    writes = [json.loads(line) for line in (root / "concurrent-writes.jsonl").read_text().splitlines() if line]
+    ledger = (root / "healthcheck-ledger.tsv").read_text().splitlines()
+    telemetry = [json.loads(line) for line in (root / "runtime-telemetry.jsonl").read_text().splitlines() if line]
+    auth = [line.split("\t") for line in (root / "auth-session-results.tsv").read_text().splitlines() if line]
+    expected_auth = [["callback", "200", "session-created"], ["baseline", "200", "user-match"],
+                     ["password-setup", "200", "completed"], ["login", "200", "user-match"],
+                     ["sign-out", "200", "accepted"], ["after-sign-out", "200", "null-session"]]
+    times = [row.get("observed_at_epoch_ms") for row in probes]
+    max_gap = max((right-left for left,right in zip(times,times[1:])), default=0)
+    if (not probes or any(row.get("status") != "200" for row in probes)
+            or any(not isinstance(value, int) or isinstance(value, bool) for value in times)
+            or any(right <= left for left, right in zip(times, times[1:]))
+            or max_gap > 10000
+            or not writes or len(writes) != len(ledger) or not telemetry or auth != expected_auth
+            or summary.get("probeCount") != len(probes)
+            or summary.get("probeMaxGapMs") != max_gap
+            or summary.get("syntheticWriteCount") != len(writes)
+            or summary.get("telemetrySamples") != len(telemetry)
+            or summary.get("authSessionPhases") != [row[0] for row in expected_auth]):
+        raise SystemExit("Standalone scenario availability, persisted writes, Auth, or telemetry evidence is incomplete.")
+    if scenario == "migration":
+        rows = [line.split("\t", 1) for line in (root / "populated-migration.tsv").read_text().splitlines() if line]
+        values = dict(rows)
+        before, after = values.get("raw_provenance_before_sha256", ""), values.get("raw_provenance_after_sha256", "")
+        if (values.get("candidate_sha") != candidate_sha or values.get("base_sha") != base_sha
+                or values.get("baseline_through") != "20261122140000_session_load_assessment"
+                or not re.fullmatch(r"[a-f0-9]{64}", before) or before != after
+                or values.get("encrypted_backup_restore") != "verified"
+                or not any(row[0] == "controlled_failure" and row[-1] == "partial_ddl_absent_verified:true" for row in rows)
+                or values.get("v7_profile_invalidation") != "verified for profiles 1,2,3"
+                or values.get("forward_recovery") != "verified"
+                or values.get("previous_app_after_migration") != "healthy"):
+            raise SystemExit("Standalone populated-migration evidence is incomplete or inconsistent.")
+    elif scenario == "failures":
+        expected_rows = {
+            "readiness-rollback.tsv": ["readiness-rollback", "passed", "injected_candidate_failure=true", "prior_slot=bodycast-app-prod"],
+            "candidate-start-failure.tsv": ["candidate-start-failure", "injected", "42", "parent-route", "bodycast-app-prod", "parent-healthy", "true", "candidate-absent", "true"],
+            "database-readiness-failure.tsv": ["database-readiness-failure", "injected", "candidate-db-network-disconnected", "parent-route", "bodycast-app-prod", "parent-healthy", "true", "db-healthy", "true", "db-select-1", "true", "candidate-absent", "true"],
+            "interrupted-cutover.tsv": ["interrupted-cutover", "TERM", "143", "prior-route", "bodycast-app-prod", "route-restored", "true", "parent-healthy", "true", "worker-owner-preserved", "true", "recovery-evidence-cleared", "true"],
+        }
+        for name, expected_row in expected_rows.items():
+            rows = [line.split("\t") for line in (root / name).read_text().splitlines() if line]
+            if rows != [expected_row]:
+                raise SystemExit(f"Standalone failure evidence is incomplete: {name}")
+    else:
+        rows = [line.split("\t") for line in (root / "rollback-write-results.tsv").read_text().splitlines() if line]
+        if (len(rows) != 1 or len(rows[0]) != 8 or rows[0][0:2] != ["cutover-rollback", "201"]
+                or not rows[0][2].isdigit() or rows[0][3:5] != ["read-back", "200"]
+                or any(not value.isdigit() for value in rows[0][5:8])
+                or int(rows[0][6]) - int(rows[0][5]) != int(rows[0][7]) or int(rows[0][7]) > 30000):
+            raise SystemExit("Standalone cutover/rollback evidence is incomplete.")
+    print(f"REHEARSAL_SCENARIO_EVIDENCE=verified scenario:{scenario} candidate_sha:{candidate_sha}")
+    raise SystemExit(0)
 if scenario == "worker-handoff":
     if summary.get("scenario") != scenario or summary.get("candidateSha") != candidate_sha or summary.get("baseSha") != base_sha:
         raise SystemExit("Rehearsal evidence does not declare the selected worker-handoff scenario.")
@@ -523,6 +609,10 @@ if len(writes) != summary.get("syntheticWriteCount") or len(writes) != len((root
     raise SystemExit("Raw write log does not match the persisted synthetic database ledger.")
 if windows != ["blue-to-green", "green-to-blue"] or len(telemetry) != summary.get("telemetrySamples") or not telemetry:
     raise SystemExit("Rehearsal windows or runtime telemetry are incomplete.")
+readiness_rows = [line.split("\t") for line in (root / "readiness-rollback.tsv").read_text().splitlines() if line]
+expected_readiness = ["readiness-rollback", "passed", "injected_candidate_failure=true", "prior_slot=bodycast-app-prod"]
+if readiness_rows != [expected_readiness] or summary.get("readinessRollback") != expected_readiness[0]:
+    raise SystemExit("Candidate readiness failure did not preserve the exact healthy parent route/app.")
 rollback_rows = [line.split("\t") for line in (root / "rollback-write-results.tsv").read_text().splitlines() if line]
 if (len(rollback_rows) != 1 or len(rollback_rows[0]) != 8
         or rollback_rows[0][0:2] != ["cutover-rollback", "201"]

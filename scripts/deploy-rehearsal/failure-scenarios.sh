@@ -41,6 +41,8 @@ source scripts/production-route-primitives.sh
   || fail "prior app lost readiness during candidate failure"
 [[ -z "$(docker ps --all --filter 'name=^/bodycast-app-candidate$' --format '{{.Names}}')" ]] \
   || fail "failed candidate was not removed after readiness rollback"
+printf 'readiness-rollback\tpassed\tinjected_candidate_failure=true\tprior_slot=bodycast-app-prod\n' \
+  > "$readiness_failure_log"
 echo "REHEARSAL_PHASE=readiness-rollback injected_candidate_failure=true prior_slot=bodycast-app-prod start_ms=$start_ms end_ms=$end_ms"
 }
 

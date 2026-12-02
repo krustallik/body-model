@@ -6,8 +6,12 @@ fail() { echo "Isolated deployment rehearsal blocked: $1" >&2; exit 1; }
 [[ "$#" -eq 6 || "$#" -eq 7 ]] || fail "expected candidate SHA, workflow run, attempt, base SHA, two image archives, and optional scenario"
 DEPLOY_SHA="$1" RUN_ID="$2" RUN_ATTEMPT="$3" BASE_SHA="$4" CANDIDATE_TAR="$5" BASE_TAR="$6"
 REHEARSAL_SCENARIO="${7:-full}"
-[[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == worker-handoff ]] || fail "unsupported isolated rehearsal scenario"
+[[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == migration \
+  || "$REHEARSAL_SCENARIO" == failures || "$REHEARSAL_SCENARIO" == cutover-rollback \
+  || "$REHEARSAL_SCENARIO" == worker-handoff ]] || fail "unsupported isolated rehearsal scenario"
 export REHEARSAL_SCENARIO
+REHEARSAL_ENTRYPOINT_PID="$BASHPID"
+readonly REHEARSAL_ENTRYPOINT_PID
 [[ "$DEPLOY_SHA" =~ ^[a-f0-9]{40}$ && "$BASE_SHA" =~ ^[a-f0-9]{40}$ \
   && "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail "release identity is malformed"
 [[ -f "$CANDIDATE_TAR" && ! -L "$CANDIDATE_TAR" && -s "$CANDIDATE_TAR" \
@@ -40,6 +44,7 @@ cleanup_previous_rehearsal
   && -z "$(docker network ls --filter name=^gymbeam-internal$ --quiet)" \
   && -z "$(docker network ls --filter name=^bodycast-rehearsal-publish$ --quiet)" \
   && -z "$(docker volume ls --quiet)" ]] || fail "the rehearsal Docker daemon is not empty"
+capture_rehearsal_disk_budget
 
 token_files=()
 rehearsal_token_file=""
@@ -90,6 +95,9 @@ route_header="$REHEARSAL_ROOT/routes/route-header"
 prepare_caddy_config
 
 trap cleanup_rehearsal EXIT
+trap 'exit 143' TERM
+telemetry_failed="$REHEARSAL_ROOT/run/telemetry-failed"
+start_rehearsal_disk_budget_monitor
 
 prepare_runtime_environment
 
@@ -98,6 +106,7 @@ auth_cookie_jar="$REHEARSAL_ROOT/auth-cookie-jar.txt"
 auth_response="$REHEARSAL_ROOT/auth-response.json"
 rollback_write_log="$REHEARSAL_ROOT/rollback-write-results.tsv"
 candidate_start_failure_log="$REHEARSAL_ROOT/candidate-start-failure.tsv"
+readiness_failure_log="$REHEARSAL_ROOT/readiness-rollback.tsv"
 database_readiness_failure_log="$REHEARSAL_ROOT/database-readiness-failure.tsv"
 interrupted_cutover_log="$REHEARSAL_ROOT/interrupted-cutover.tsv"
 worker_handoff_log="$REHEARSAL_ROOT/worker-handoff.tsv"
@@ -155,10 +164,14 @@ NODE
 printf 'callback\t200\tsession-created\n' >> "$auth_log"
 setup_rehearsal_auth
 start_rehearsal_observers
-if [[ "$REHEARSAL_SCENARIO" == full ]]; then
+if [[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == failures ]]; then
   run_failure_scenarios
+fi
+if [[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == cutover-rollback ]]; then
   run_cutover_rollback_scenario
 fi
-run_worker_handoff_scenarios
+if [[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == worker-handoff ]]; then
+  run_worker_handoff_scenarios
+fi
 finalize_rehearsal_evidence
 validate_rehearsal_evidence "$REHEARSAL_SCENARIO"

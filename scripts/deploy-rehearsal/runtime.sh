@@ -164,6 +164,11 @@ run_attempt() {
   local phase="$1" token_index="$2" log_path="$REHEARSAL_ROOT/$1.log"
   local status=0 cleanup_status=0
   local receipt_file="$BODYCAST_REHEARSAL_RUNTIME_DIRECTORY/bodycast-migration-free-receipt.${RUN_ID}.${RUN_ATTEMPT}"
+  local deploy_pgid_file="$REHEARSAL_ROOT/run/deploy-pgid"
+  local deploy_start_file="$REHEARSAL_ROOT/run/deploy-start"
+  local deploy_pgid="" launch_ready=false attempt
+  rm -f -- "$deploy_pgid_file"
+  rm -f -- "$deploy_start_file"
   request_phase_token "$phase" "$token_index"
   if [[ -n "${BODYCAST_REHEARSAL_CUTOVER_DIAGNOSTIC:-}" ]]; then
     local docker_shim_matches=0
@@ -172,15 +177,43 @@ run_attempt() {
       "$phase" "$docker_shim_matches" "${BODYCAST_REHEARSAL_INJECT_CUTOVER_FAILURE:-0}" \
       >> "$BODYCAST_REHEARSAL_CUTOVER_DIAGNOSTIC"
   fi
-  if BODYCAST_CI_IMAGE_TAR="$CANDIDATE_TAR" BODYCAST_CI_IMAGE_PRELOADED=1 \
+  printf 'starting\n' > "$deploy_pgid_file"
+  BODYCAST_CI_IMAGE_TAR="$CANDIDATE_TAR" BODYCAST_CI_IMAGE_PRELOADED=1 \
     BODYCAST_MIGRATION_FREE_CANDIDATE=1 BODYCAST_NON_SERVING_DEPLOY=1 \
     BODYCAST_RELEASE_WORKFLOW_RUN_ID="$RUN_ID" BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="$RUN_ATTEMPT" \
     BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE="$rehearsal_token_file" \
-    DEPLOY_SHA="$DEPLOY_SHA" bash scripts/deploy.sh > "$log_path" 2>&1; then
+    DEPLOY_SHA="$DEPLOY_SHA" REHEARSAL_DEPLOY_PGID_FILE="$deploy_pgid_file" \
+    REHEARSAL_DEPLOY_START_FILE="$deploy_start_file" \
+    setsid --wait bash -c '
+      printf "%s\n" "$$" > "$REHEARSAL_DEPLOY_PGID_FILE"
+      for attempt in {1..100}; do
+        [[ -e "$REHEARSAL_DEPLOY_START_FILE" ]] && exec bash scripts/deploy.sh
+        sleep 0.05
+      done
+      exit 1
+    ' > "$log_path" 2>&1 &
+  local deploy_wait_pid=$!
+  for attempt in {1..100}; do
+    [[ -e "$telemetry_failed" ]] && break
+    if IFS= read -r deploy_pgid < "$deploy_pgid_file" 2>/dev/null \
+      && [[ "$deploy_pgid" =~ ^[0-9]+$ ]]; then
+      launch_ready=true
+      break
+    fi
+    kill -0 "$deploy_wait_pid" >/dev/null 2>&1 || break
+    sleep 0.05
+  done
+  if [[ "$launch_ready" == true && ! -e "$telemetry_failed" ]]; then
+    printf 'start\n' > "$deploy_start_file"
+  else
+    stop_rehearsal_deploy_group || cleanup_status=1
+  fi
+  if wait "$deploy_wait_pid"; then
     status=0
   else
     status=$?
   fi
+  rm -f -- "$deploy_pgid_file" "$deploy_start_file" || cleanup_status=1
   rm -f -- "$receipt_file" || cleanup_status=1
   [[ ! -e "$receipt_file" && ! -L "$receipt_file" ]] || cleanup_status=1
   rm -f -- "$rehearsal_token_file" || cleanup_status=1

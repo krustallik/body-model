@@ -7,13 +7,15 @@ signout_status="$(curl --insecure --silent --show-error --max-time 15 --output "
 printf 'sign-out\t200\taccepted\n' >> "$auth_log"
 assert_auth_session after-sign-out absent
 
-touch "$probe_stop" "$writer_stop" "$telemetry_stop"
+touch "$probe_stop" "$writer_stop" "$telemetry_stop" "$disk_budget_stop"
 wait "$probe_pid" || fail "continuous HTTP probe stopped unexpectedly"
 probe_pid=""
 wait "$writer_pid" || fail "concurrent-write capture stopped unexpectedly"
 writer_pid=""
 wait "$telemetry_pid" || fail "runtime resource/DB telemetry stopped unexpectedly: $(<"$telemetry_failed")"
 telemetry_pid=""
+wait "$disk_budget_pid" || fail "isolated rehearsal exceeded its Docker disk budget: $(<"$telemetry_failed")"
+disk_budget_pid=""
 [[ ! -e "$writer_failed" ]] || fail "synthetic concurrent writer failed"
 [[ ! -e "$telemetry_failed" ]] || fail "runtime resource/DB telemetry failed: $(<"$telemetry_failed")"
 write_summary="$(docker compose -f docker-compose.prod.yml exec -T db sh -lc \
@@ -96,22 +98,110 @@ print(f"REHEARSAL_WORKER_HANDOFF=health:{worker[-1][2]} training:{worker[-1][3]}
 PY
 }
 
+validate_standalone_rehearsal_evidence() {
+python3 - "$REHEARSAL_SCENARIO" "$probe_log" "$writer_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" \
+  "$telemetry_log" "$auth_log" "$readiness_failure_log" "$candidate_start_failure_log" \
+  "$database_readiness_failure_log" "$interrupted_cutover_log" "$rollback_write_log" \
+  "$REHEARSAL_ROOT/populated-migration.tsv" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+import hashlib
+import json
+import os
+import re
+import sys
+
+(scenario, probe_path, write_path, ledger_path, telemetry_path, auth_path, readiness_path,
+ start_failure_path, database_failure_path, interrupted_path, rollback_path, migration_path,
+ summary_path, candidate_sha, base_sha) = sys.argv[1:]
+probes = [json.loads(line) for line in open(probe_path, encoding="utf-8") if line.strip()]
+timestamps = [row.get("observed_at_epoch_ms") for row in probes]
+if (not probes or any(row.get("status") != "200" for row in probes)
+        or any(not isinstance(value, int) or isinstance(value, bool) for value in timestamps)
+        or any(right <= left for left, right in zip(timestamps, timestamps[1:]))
+        or max((right - left for left, right in zip(timestamps, timestamps[1:])), default=0) > 10000):
+    raise SystemExit("Standalone scenario HTTPS availability evidence is incomplete.")
+writes = [json.loads(line)["committed_at_epoch_ms"] for line in open(write_path, encoding="utf-8") if line.strip()]
+ledger = [line for line in open(ledger_path, encoding="utf-8") if line.strip()]
+telemetry = [json.loads(line) for line in open(telemetry_path, encoding="utf-8") if line.strip()]
+auth = [line.rstrip("\n").split("\t") for line in open(auth_path, encoding="utf-8") if line.strip()]
+expected_auth = [["callback", "200", "session-created"], ["baseline", "200", "user-match"],
+                 ["password-setup", "200", "completed"], ["login", "200", "user-match"],
+                 ["sign-out", "200", "accepted"], ["after-sign-out", "200", "null-session"]]
+if not writes or len(writes) != len(ledger) or not telemetry or auth != expected_auth:
+    raise SystemExit("Standalone scenario persisted-write, telemetry, or Auth evidence is incomplete.")
+
+if scenario == "migration":
+    with open(migration_path, encoding="utf-8") as evidence:
+        rows = [line.rstrip("\n").split("\t", 1) for line in evidence if line.strip()]
+    values = dict(rows)
+    before = values.get("raw_provenance_before_sha256", "")
+    after = values.get("raw_provenance_after_sha256", "")
+    if (values.get("candidate_sha") != candidate_sha or values.get("base_sha") != base_sha
+            or values.get("baseline_through") != "20261122140000_session_load_assessment"
+            or not re.fullmatch(r"[a-f0-9]{64}", before) or before != after
+            or values.get("encrypted_backup_restore") != "verified"
+            or not any(row[0] == "controlled_failure" and row[-1] == "partial_ddl_absent_verified:true" for row in rows)
+            or values.get("v7_profile_invalidation") != "verified for profiles 1,2,3"
+            or values.get("forward_recovery") != "verified"
+            or values.get("previous_app_after_migration") != "healthy"):
+        raise SystemExit("Standalone populated-migration evidence is incomplete or inconsistent.")
+    files = [probe_path, write_path, ledger_path, telemetry_path, auth_path, migration_path]
+elif scenario == "failures":
+    expected_rows = {
+        readiness_path: ["readiness-rollback", "passed", "injected_candidate_failure=true", "prior_slot=bodycast-app-prod"],
+        start_failure_path: ["candidate-start-failure", "injected", "42", "parent-route", "bodycast-app-prod", "parent-healthy", "true", "candidate-absent", "true"],
+        database_failure_path: ["database-readiness-failure", "injected", "candidate-db-network-disconnected", "parent-route", "bodycast-app-prod", "parent-healthy", "true", "db-healthy", "true", "db-select-1", "true", "candidate-absent", "true"],
+        interrupted_path: ["interrupted-cutover", "TERM", "143", "prior-route", "bodycast-app-prod", "route-restored", "true", "parent-healthy", "true", "worker-owner-preserved", "true", "recovery-evidence-cleared", "true"],
+    }
+    for path, expected in expected_rows.items():
+        rows = [line.rstrip("\n").split("\t") for line in open(path, encoding="utf-8") if line.strip()]
+        if rows != [expected]:
+            raise SystemExit(f"Standalone failure evidence is incomplete: {os.path.basename(path)}")
+    files = [probe_path, write_path, ledger_path, telemetry_path, auth_path, readiness_path,
+             start_failure_path, database_failure_path, interrupted_path]
+elif scenario == "cutover-rollback":
+    rows = [line.rstrip("\n").split("\t") for line in open(rollback_path, encoding="utf-8") if line.strip()]
+    if (len(rows) != 1 or len(rows[0]) != 8 or rows[0][0:2] != ["cutover-rollback", "201"]
+            or not rows[0][2].isdigit() or rows[0][3:5] != ["read-back", "200"]
+            or not rows[0][5].isdigit() or not rows[0][6].isdigit() or not rows[0][7].isdigit()
+            or int(rows[0][6]) - int(rows[0][5]) != int(rows[0][7]) or int(rows[0][7]) > 30000):
+        raise SystemExit("Standalone cutover/rollback write and recovery evidence is incomplete.")
+    files = [probe_path, write_path, ledger_path, telemetry_path, auth_path, rollback_path]
+else:
+    raise SystemExit("Unsupported standalone rehearsal evidence scenario.")
+
+summary = {"candidateSha": candidate_sha, "baseSha": base_sha, "scenario": scenario,
+           "probeCount": len(probes),
+           "probeMaxGapMs": max((right - left for left, right in zip(timestamps, timestamps[1:])), default=0),
+           "syntheticWriteCount": len(writes), "telemetrySamples": len(telemetry),
+           "authSessionPhases": [row[0] for row in auth],
+           "evidenceSha256": {os.path.basename(path): hashlib.sha256(open(path, "rb").read()).hexdigest() for path in files}}
+with open(summary_path, "w", encoding="utf-8") as output:
+    json.dump(summary, output, sort_keys=True, indent=2)
+    output.write("\n")
+print(f"REHEARSAL_SCENARIO_EVIDENCE=verified scenario:{scenario} candidate_sha:{candidate_sha}")
+PY
+}
+
 validate_rehearsal_evidence() {
   if [[ "${1:-full}" == worker-handoff ]]; then
     validate_worker_handoff_evidence
+    return
+  fi
+  if [[ "${1:-full}" != full ]]; then
+    validate_standalone_rehearsal_evidence
     return
   fi
   validate_full_rehearsal_evidence
 }
 
 validate_full_rehearsal_evidence() {
-python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$interrupted_cutover_log" "$worker_handoff_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
+python3 - "$probe_log" "$writer_log" "$phase_log" "$REHEARSAL_ROOT/healthcheck-ledger.tsv" "$write_summary" "$write_digest" "$probe_digest" "$write_log_digest" "$telemetry_log" "$auth_log" "$rollback_write_log" "$readiness_failure_log" "$candidate_start_failure_log" "$database_readiness_failure_log" "$interrupted_cutover_log" "$worker_handoff_log" "$REHEARSAL_ROOT/summary.json" "$DEPLOY_SHA" "$BASE_SHA" <<'PY'
 import json
 import hashlib
 import os
 import sys
 
-probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, interrupted_cutover_path, worker_handoff_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
+probe_path, write_path, phase_path, database_ledger_path, database_count, write_digest, probe_digest, write_log_digest, telemetry_path, auth_path, rollback_path, readiness_path, start_failure_path, database_readiness_path, interrupted_cutover_path, worker_handoff_path, summary_path, deploy_sha, base_sha = sys.argv[1:]
 rows = []
 with open(probe_path, encoding="utf-8") as evidence:
     rows = [json.loads(line) for line in evidence if line.strip()]
@@ -162,6 +252,11 @@ expected_auth_rows = [["callback", "200", "session-created"],
                       ["after-sign-out", "200", "null-session"]]
 if auth_rows != expected_auth_rows:
     raise SystemExit("Synthetic authenticated session continuity evidence is incomplete.")
+with open(readiness_path, encoding="utf-8") as evidence:
+    readiness_rows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
+expected_readiness = ["readiness-rollback", "passed", "injected_candidate_failure=true", "prior_slot=bodycast-app-prod"]
+if readiness_rows != [expected_readiness]:
+    raise SystemExit("Candidate readiness failure did not preserve the exact healthy parent route/app.")
 with open(phase_path, encoding="utf-8") as evidence:
     windows = [line.rstrip("\n").split("\t") for line in evidence if line.strip()]
 expected_phases = ["blue-to-green", "green-to-blue"]
@@ -228,7 +323,7 @@ print(f"REHEARSAL_COMPATIBLE_ROLLBACK=app_write_survived:true elapsed_ms:{rollba
 print(f"REHEARSAL_HTTP_PROBES=count:{len(rows)} failed:0 max_gap_ms:{max_gap_ms} cadence_seconds:1")
 print(f"REHEARSAL_CONCURRENT_WRITES=count:{database_count} db_sha256:{write_digest} log_sha256:{write_log_digest} phase_windows:2/2")
 print(f"REHEARSAL_PROBE_EVIDENCE=sha256:{probe_digest}")
-files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path, start_failure_path, database_readiness_path, interrupted_cutover_path]
+files = [probe_path, write_path, phase_path, database_ledger_path, telemetry_path, auth_path, rollback_path, readiness_path, start_failure_path, database_readiness_path, interrupted_cutover_path]
 files.extend([worker_handoff_path, os.path.join(os.path.dirname(summary_path), "populated-migration.tsv")])
 summary = {
     "candidateSha": deploy_sha,
@@ -240,6 +335,7 @@ summary = {
     "databaseLedgerSha256": write_digest,
     "windows": [window[0] for window in windows],
     "authSessionPhases": [row[0] for row in auth_rows],
+    "readinessRollback": readiness_rows[0][0],
     "candidateStartFailure": start_failure_rows[0][0],
     "databaseReadinessFailure": database_readiness_rows[0][0],
     "interruptedCutover": interrupted_rows[0][0],

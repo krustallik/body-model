@@ -36,6 +36,8 @@ cleanup_previous_rehearsal() {
       || fail "anonymous rehearsal volume is still attached to a container: $name"
     docker volume rm "$name" >/dev/null || fail "could not remove stale anonymous rehearsal volume: $name"
   done
+  docker image prune --all --force >/dev/null || fail "could not remove unused images from the dedicated rehearsal daemon"
+  docker builder prune --all --force >/dev/null || fail "could not remove stale build cache from the dedicated rehearsal daemon"
   if (( ${#containers[@]} + ${#stale_networks[@]} + ${#volumes[@]} + ${#stale_anonymous_volumes[@]} > 0 )); then
     printf 'REHEARSAL_STALE_RESOURCES_CLEANED=containers:%s networks:%s volumes:%s\n' \
       "${#containers[@]}" "${#stale_networks[@]}" "${#volumes[@]}"
@@ -57,35 +59,69 @@ cleanup_preflight() {
 
 cleanup_rehearsal() {
   local status=$? cleanup_status=0
-  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${stopper_pid:-}"; do
+  local disk_budget_exceeded=false
+  if [[ -n "${telemetry_failed:-}" && -f "$telemetry_failed" ]] \
+    && grep -q '^DISK_BUDGET_FAILED ' "$telemetry_failed"; then
+    disk_budget_exceeded=true
+  fi
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${disk_budget_pid:-}" "${stopper_pid:-}"; do
     [[ -n "$pid" ]] && kill "$pid" >/dev/null 2>&1 || true
   done
-  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${stopper_pid:-}"; do
+  for pid in "${probe_pid:-}" "${writer_pid:-}" "${telemetry_pid:-}" "${disk_budget_pid:-}" "${stopper_pid:-}"; do
     [[ -n "$pid" ]] && wait "$pid" >/dev/null 2>&1 || true
   done
-  if [[ "$status" -eq 0 ]]; then
+  local writers_stopped=true
+  stop_rehearsal_deploy_group || writers_stopped=false
+  stop_rehearsal_descendants "$REHEARSAL_ENTRYPOINT_PID" || writers_stopped=false
+  if [[ "$writers_stopped" != true ]]; then
+    echo "REHEARSAL_CLEANUP=DEFERRED_ACTIVE_DOCKER_WRITER" >&2
+    echo "REHEARSAL_EVIDENCE=$REHEARSAL_ROOT" >&2
+    [[ "$status" -ne 0 ]] && exit "$status"
+    exit 1
+  fi
+  if [[ "$status" -eq 0 || "$disk_budget_exceeded" == true ]]; then
     docker compose -f docker-compose.prod.yml --profile worker down --volumes --remove-orphans >/dev/null || cleanup_status=1
     docker rm --force gymbeam-caddy >/dev/null || cleanup_status=1
     docker network rm gymbeam-internal >/dev/null || cleanup_status=1
     docker network rm bodycast-rehearsal-publish >/dev/null || cleanup_status=1
+    docker image prune --all --force >/dev/null || cleanup_status=1
+    docker builder prune --all --force >/dev/null || cleanup_status=1
   fi
   rm -f -- .env "${token_files[@]}" "${route_header:-}" "${auth_cookie_jar:-}" "${auth_response:-}" \
     "$REHEARSAL_ROOT/run/profile-api-key.txt" "$REHEARSAL_ROOT/run/profile-api-key-response.json" \
     "$REHEARSAL_ROOT/run/profile-api-key-curl.conf" || cleanup_status=1
   if [[ "$status" -eq 0 && "$cleanup_status" -eq 0 ]]; then
-    local -a evidence_files=(continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv
-      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv worker-handoff.tsv summary.json)
-    if [[ "$REHEARSAL_SCENARIO" == full ]]; then
-      evidence_files=(continuous-probes.jsonl concurrent-writes.jsonl deployment-windows.tsv
-        healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv rollback-write-results.tsv
-        candidate-start-failure.tsv database-readiness-failure.tsv interrupted-cutover.tsv worker-handoff.tsv
-        populated-migration.tsv summary.json)
-    fi
+    local -a evidence_files=(continuous-probes.jsonl concurrent-writes.jsonl
+      healthcheck-ledger.tsv runtime-telemetry.jsonl auth-session-results.tsv summary.json)
+    case "$REHEARSAL_SCENARIO" in
+      full)
+        evidence_files+=(deployment-windows.tsv rollback-write-results.tsv readiness-rollback.tsv
+          candidate-start-failure.tsv database-readiness-failure.tsv interrupted-cutover.tsv
+          worker-handoff.tsv populated-migration.tsv)
+        ;;
+      migration) evidence_files+=(populated-migration.tsv) ;;
+      failures) evidence_files+=(readiness-rollback.tsv candidate-start-failure.tsv
+        database-readiness-failure.tsv interrupted-cutover.tsv) ;;
+      cutover-rollback) evidence_files+=(rollback-write-results.tsv) ;;
+      worker-handoff) evidence_files+=(deployment-windows.tsv worker-handoff.tsv) ;;
+      *) cleanup_status=1 ;;
+    esac
     if tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
       -czf "$EVIDENCE_ARCHIVE" -C "$REHEARSAL_ROOT" "${evidence_files[@]}" \
       && chmod 600 -- "$EVIDENCE_ARCHIVE"; then
       rm -rf -- "$REHEARSAL_ROOT" || cleanup_status=1
     else
+      cleanup_status=1
+    fi
+  fi
+  if [[ "$status" -eq 0 || "$disk_budget_exceeded" == true ]]; then
+    local disk_available_kib
+    disk_available_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')"
+    if [[ "$disk_available_kib" =~ ^[0-9]+$ ]] \
+      && (( disk_available_kib >= REHEARSAL_DISK_RESERVE_KIB )); then
+      printf 'REHEARSAL_DISK_RESERVE=verified available_kib:%s\n' "$disk_available_kib"
+    else
+      echo "REHEARSAL_DISK_RESERVE=FAILED available_kib=${disk_available_kib:-unknown}" >&2
       cleanup_status=1
     fi
   fi

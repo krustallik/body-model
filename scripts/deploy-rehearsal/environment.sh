@@ -1,5 +1,228 @@
+readonly REHEARSAL_DISK_BUDGET_KIB=5242880
+readonly REHEARSAL_DISK_RESERVE_KIB=10485760
+readonly REHEARSAL_DISK_MIN_START_KIB=$((REHEARSAL_DISK_BUDGET_KIB + REHEARSAL_DISK_RESERVE_KIB))
+readonly REHEARSAL_IMAGE_CACHE_PEAK_KIB=921600
+
+rehearsal_disk_budget_allows() {
+  local start_kib="$1" current_kib="$2"
+  [[ "$start_kib" =~ ^[0-9]+$ && "$current_kib" =~ ^[0-9]+$ ]] || return 1
+  (( current_kib <= start_kib + REHEARSAL_DISK_BUDGET_KIB ))
+}
+
+stop_rehearsal_deploy_group() {
+  local deploy_pgid attempt
+  local deploy_pgid_file="$REHEARSAL_ROOT/run/deploy-pgid"
+  if [[ -f "$deploy_pgid_file" ]]; then
+    for attempt in {1..50}; do
+      IFS= read -r deploy_pgid < "$deploy_pgid_file" || return 1
+      [[ "$deploy_pgid" != starting ]] && break
+      sleep 0.1
+    done
+    if [[ ! "$deploy_pgid" =~ ^[0-9]+$ ]]; then
+      [[ "$deploy_pgid" == starting && ! -e "$REHEARSAL_ROOT/run/deploy-start" ]] || return 1
+      rm -f -- "$deploy_pgid_file"
+      return 0
+    fi
+    kill -TERM -- "-$deploy_pgid" >/dev/null 2>&1 || true
+    for attempt in {1..50}; do
+      if ! kill -0 -- "-$deploy_pgid" >/dev/null 2>&1; then
+        rm -f -- "$deploy_pgid_file"
+        return 0
+      fi
+      sleep 0.1
+    done
+    kill -KILL -- "-$deploy_pgid" >/dev/null 2>&1 || true
+    for attempt in {1..50}; do
+      kill -0 -- "-$deploy_pgid" >/dev/null 2>&1 || break
+      sleep 0.1
+    done
+    kill -0 -- "-$deploy_pgid" >/dev/null 2>&1 && return 1
+    rm -f -- "$deploy_pgid_file"
+  fi
+  return 0
+}
+
+rehearsal_child_pids() {
+  local parent="$1" protected_pid="${2:-}" scanner_pid="${3:-}" children child pgrep_status
+  if children="$(pgrep -P "$parent" 2>/dev/null)"; then
+    [[ -n "$children" ]] || return 1
+    while IFS= read -r child; do
+      [[ "$child" =~ ^[0-9]+$ ]] || return 1
+      [[ "$child" == "$protected_pid" || "$child" == "$scanner_pid" ]] || printf '%s\n' "$child"
+    done <<< "$children"
+  else
+    pgrep_status=$?
+    [[ "$pgrep_status" -eq 1 ]] && return 0
+    return 1
+  fi
+}
+
+rehearsal_process_is_active() {
+  local process_info process_status parent process_state
+  if process_info="$(ps -o ppid=,stat= -p "$1" 2>/dev/null)"; then
+    [[ -n "$process_info" ]] || { [[ -e "/proc/$1" ]] && return 2 || return 1; }
+    read -r parent process_state <<< "$process_info"
+    [[ -z "${2:-}" || "$parent" == "$2" ]] || return 2
+    [[ "$process_state" != Z* ]]
+  else
+    process_status=$?
+    [[ -e "/proc/$1" ]] && return 2
+    return 1
+  fi
+}
+
+rehearsal_stop_process() {
+  local process_pid="$1" parent_pid="$2" protected_pid="$3" scanner_pid="$4"
+  local children child attempt process_status
+  if rehearsal_process_is_active "$process_pid" "$parent_pid"; then
+    :
+  else
+    process_status=$?
+    [[ "$process_status" -eq 1 ]] && return 0
+    return 1
+  fi
+  for attempt in {1..50}; do
+    children="$(rehearsal_child_pids "$process_pid" "$protected_pid" "$scanner_pid")" || return 1
+    [[ -n "$children" ]] || break
+    while IFS= read -r child; do
+      [[ "$child" =~ ^[0-9]+$ ]] || return 1
+      [[ "$child" == "$protected_pid" || "$child" == "$scanner_pid" ]] && return 1
+      rehearsal_stop_process "$child" "$process_pid" "$protected_pid" "$scanner_pid" || return 1
+    done <<< "$children"
+  done
+  children="$(rehearsal_child_pids "$process_pid" "$protected_pid" "$scanner_pid")" || return 1
+  [[ -z "$children" ]] || return 1
+  if rehearsal_process_is_active "$process_pid" "$parent_pid"; then
+    kill -TERM "$process_pid" >/dev/null 2>&1 || true
+  else
+    process_status=$?
+    [[ "$process_status" -eq 1 ]] && return 0
+    return 1
+  fi
+  for attempt in {1..50}; do
+    children="$(rehearsal_child_pids "$process_pid" "$protected_pid" "$scanner_pid")" || return 1
+    if [[ -n "$children" ]]; then
+      while IFS= read -r child; do
+        [[ "$child" =~ ^[0-9]+$ ]] || return 1
+        [[ "$child" == "$protected_pid" || "$child" == "$scanner_pid" ]] && return 1
+        rehearsal_stop_process "$child" "$process_pid" "$protected_pid" "$scanner_pid" || return 1
+      done <<< "$children"
+    fi
+    if rehearsal_process_is_active "$process_pid" "$parent_pid"; then
+      sleep 0.1
+    else
+      process_status=$?
+      [[ "$process_status" -eq 1 ]] && return 0
+      return 1
+    fi
+  done
+  children="$(rehearsal_child_pids "$process_pid" "$protected_pid" "$scanner_pid")" || return 1
+  [[ -z "$children" ]] || return 1
+  kill -KILL "$process_pid" >/dev/null 2>&1 || true
+  for attempt in {1..50}; do
+    children="$(rehearsal_child_pids "$process_pid" "$protected_pid" "$scanner_pid")" || return 1
+    [[ -z "$children" ]] || return 1
+    if rehearsal_process_is_active "$process_pid" "$parent_pid"; then
+      sleep 0.1
+    else
+      process_status=$?
+      [[ "$process_status" -eq 1 ]] && return 0
+      return 1
+    fi
+  done
+  return 1
+}
+
+stop_rehearsal_descendants() (
+  local root_pid="$1" protected_pid="${2:-}" scanner_pid="$BASHPID"
+  local children child attempt
+  for attempt in {1..50}; do
+    children="$(rehearsal_child_pids "$root_pid" "$protected_pid" "$scanner_pid")" || return 1
+    [[ -n "$children" ]] || return 0
+    while IFS= read -r child; do
+      [[ "$child" =~ ^[0-9]+$ ]] || return 1
+      [[ "$child" == "$protected_pid" || "$child" == "$scanner_pid" ]] && continue
+      rehearsal_stop_process "$child" "$root_pid" "$protected_pid" "$scanner_pid" || return 1
+    done <<< "$children"
+  done
+  children="$(rehearsal_child_pids "$root_pid" "$protected_pid" "$scanner_pid")" || return 1
+  [[ -z "$children" ]]
+)
+
+stop_rehearsal_writers() {
+  local running_containers container_id writers_stopped=true monitor_pid="$BASHPID" entrypoint_stop_sent=false entrypoint_stopped=false process_state
+  if kill -STOP "$REHEARSAL_ENTRYPOINT_PID" >/dev/null 2>&1; then
+    entrypoint_stop_sent=true
+    for _ in {1..50}; do
+      process_state="$(ps -o stat= -p "$REHEARSAL_ENTRYPOINT_PID" 2>/dev/null | tr -d '[:space:]')"
+      if [[ "$process_state" == *T* ]]; then
+        entrypoint_stopped=true
+        break
+      fi
+      sleep 0.1
+    done
+  fi
+  if [[ "$entrypoint_stopped" == true ]]; then
+    stop_rehearsal_deploy_group || writers_stopped=false
+    stop_rehearsal_descendants "$REHEARSAL_ENTRYPOINT_PID" "$monitor_pid" || writers_stopped=false
+  else
+    writers_stopped=false
+  fi
+  [[ "$writers_stopped" == true ]] || : > "$REHEARSAL_ROOT/run/writer-stop-incomplete"
+  if [[ "$entrypoint_stop_sent" == true ]]; then
+    kill -TERM "$REHEARSAL_ENTRYPOINT_PID" >/dev/null 2>&1 || true
+    kill -CONT "$REHEARSAL_ENTRYPOINT_PID" >/dev/null 2>&1 || true
+  else
+    kill -TERM "$REHEARSAL_ENTRYPOINT_PID" >/dev/null 2>&1 || true
+  fi
+  [[ "$writers_stopped" == true ]] || return 1
+  running_containers="$(docker ps --quiet 2>/dev/null || true)"
+  if [[ -n "$running_containers" ]]; then
+    while IFS= read -r container_id; do
+      [[ "$container_id" =~ ^[a-f0-9]+$ ]] && docker kill "$container_id" >/dev/null 2>&1 || true
+    done <<< "$running_containers"
+  fi
+}
+
+capture_rehearsal_disk_budget() {
+  local disk_available_kib docker_usage_kib
+  disk_available_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')"
+  [[ "$disk_available_kib" =~ ^[0-9]+$ ]] \
+    && (( disk_available_kib >= REHEARSAL_DISK_MIN_START_KIB )) \
+    || fail "isolated rehearsal needs a 5 GiB disk budget plus 10 GiB reserve after stale-resource cleanup"
+  docker_usage_kib="$(du -sk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 1 { print $1 }')"
+  [[ "$docker_usage_kib" =~ ^[0-9]+$ ]] || fail "isolated Docker disk usage could not be measured"
+  REHEARSAL_DOCKER_USAGE_START_KIB="$docker_usage_kib"
+}
+
+start_rehearsal_disk_budget_monitor() {
+  disk_budget_stop="$REHEARSAL_ROOT/run/stop-disk-budget"
+  telemetry_failed="$REHEARSAL_ROOT/run/telemetry-failed"
+  disk_budget_loop() {
+    while [[ ! -e "$disk_budget_stop" ]]; do
+      local disk_usage_kib disk_available_kib
+      disk_usage_kib="$(du -sk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 1 { print $1 }')" || disk_usage_kib=""
+      disk_available_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')" || disk_available_kib=""
+      if [[ ! "$disk_available_kib" =~ ^[0-9]+$ ]] \
+        || ! rehearsal_disk_budget_allows "$REHEARSAL_DOCKER_USAGE_START_KIB" "$disk_usage_kib" \
+        || (( disk_available_kib < REHEARSAL_DISK_RESERVE_KIB )); then
+        printf 'DISK_BUDGET_FAILED baseline_docker_kib=%s current_docker_kib=%s current_free_kib=%s budget_kib=%s reserve_kib=%s\n' \
+          "$REHEARSAL_DOCKER_USAGE_START_KIB" "$disk_usage_kib" "$disk_available_kib" \
+          "$REHEARSAL_DISK_BUDGET_KIB" "$REHEARSAL_DISK_RESERVE_KIB" > "$telemetry_failed"
+        stop_rehearsal_writers
+        return 1
+      fi
+      sleep 2
+    done
+  }
+  disk_budget_loop & disk_budget_pid=$!
+}
+
 verify_rehearsal_host() {
 HOME_REAL="$(realpath -e "$HOME")"
+command -v setsid >/dev/null 2>&1 || fail "the isolated rehearsal host requires the standard setsid utility"
+command -v pgrep >/dev/null 2>&1 && command -v ps >/dev/null 2>&1 \
+  || fail "the isolated rehearsal host requires standard procps process inspection"
 [[ "$PWD" == "$HOME_REAL/"* && "$(realpath -e "$PWD")" == "$PWD" ]] || fail "checkout is outside the dedicated rehearsal home or is noncanonical"
 [[ "$(id -un)" == "bodycast-rehearsal" && "$(id -u)" != "0" ]] || fail "the isolated rehearsal must run as the unprivileged bodycast-rehearsal account"
 [[ ! -L "$HOME_REAL/.cache" && ! -L "$HOME_REAL/.cache/bodycast-rehearsal" ]] || fail "rehearsal cache parent is a symlink"
@@ -26,13 +249,16 @@ docker_root="$(docker info --format '{{.DockerRootDir}}')" || fail "rootless Doc
 [[ "$docker_root" == "$HOME_REAL/"* && -d "$docker_root" && ! -L "$docker_root" \
   && "$(realpath -e "$docker_root")" == "$docker_root" ]] \
   || fail "Docker data root is outside the dedicated rehearsal home"
+[[ "$(stat -c '%d' "$HOME_REAL")" == "$(stat -c '%d' "$docker_root")" ]] \
+  || fail "Docker data root is not on the disk budget filesystem"
+REHEARSAL_DOCKER_ROOT="$docker_root"
 memory_available_kib="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
 disk_available_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')"
 cpu_count="$(nproc)"
 [[ "$memory_available_kib" =~ ^[0-9]+$ && "$disk_available_kib" =~ ^[0-9]+$ \
   && "$cpu_count" =~ ^[0-9]+$ ]] || fail "host resource availability could not be measured"
-(( memory_available_kib >= 4194304 && disk_available_kib >= 10485760 && cpu_count >= 2 )) \
-  || fail "isolated rehearsal requires at least 4 GiB available memory, 10 GiB home disk, and 2 CPUs"
+(( memory_available_kib >= 4194304 && disk_available_kib >= REHEARSAL_DISK_RESERVE_KIB && cpu_count >= 2 )) \
+  || fail "isolated rehearsal requires 4 GiB available memory, a 10 GiB disk reserve, and 2 CPUs before stale-resource cleanup"
 printf 'REHEARSAL_HOST_RESOURCES=memory_mib:%s disk_mib:%s cpu:%s\n' \
   "$((memory_available_kib / 1024))" "$((disk_available_kib / 1024))" "$cpu_count"
 REHEARSAL_ROOT="$HOME_REAL/.cache/bodycast-rehearsal/${RUN_ID}-${RUN_ATTEMPT}-${DEPLOY_SHA:0:12}"
@@ -91,7 +317,7 @@ done
 [[ "$db_ready" == true ]] || fail "isolated PostgreSQL did not become healthy"
 
 psql_version="$(docker compose -f docker-compose.prod.yml exec -T db psql --version)"
-if [[ "$REHEARSAL_SCENARIO" == full ]]; then
+if [[ "$REHEARSAL_SCENARIO" == full || "$REHEARSAL_SCENARIO" == migration ]]; then
   run_populated_migration_rehearsal "$DEPLOY_SHA" "$BASE_SHA" "$RUN_ID" "$RUN_ATTEMPT" "$REHEARSAL_ROOT" "$psql_version"
   # The populated upgrade is a separate disposable scenario. Recreate only this
   # rehearsal Compose project so subsequent cutover scenarios start empty.

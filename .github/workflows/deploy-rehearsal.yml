@@ -13,12 +13,15 @@ on:
         required: true
         type: string
       scenario:
-        description: Run the full rehearsal or only the candidate worker handoff with its fresh-install prerequisites
+        description: Run the full rehearsal or one isolated migration, failure, cutover/rollback, or worker scenario
         required: true
         default: full
         type: choice
         options:
           - full
+          - migration
+          - failures
+          - cutover-rollback
           - worker-handoff
 
 permissions:
@@ -80,7 +83,8 @@ jobs:
           [[ "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || {
             echo "::error::A full 40-character candidate SHA is required."; exit 1;
           }
-          [[ "$SCENARIO" == full || "$SCENARIO" == worker-handoff ]] || {
+          [[ "$SCENARIO" == full || "$SCENARIO" == migration || "$SCENARIO" == failures \
+            || "$SCENARIO" == cutover-rollback || "$SCENARIO" == worker-handoff ]] || {
             echo "::error::The isolated rehearsal scenario is invalid."; exit 1;
           }
 

@@ -43,6 +43,12 @@ In the **Production app deploy** workflow, enter the full 40-character current
 matches both the dispatch SHA and the fetched current `main` tip; a short SHA or
 non-main revision is rejected.
 
+Before any app deploy, both exact-current-main-SHA push workflows must be
+successful: `BodyCast CI/CD` (`.github/workflows/ci.yml`) and `Production
+migration safety CI` (`.github/workflows/production-migration-safety-ci.yml`).
+The app deployment workflow checks both runs for the exact SHA; a green result
+from only one workflow is insufficient.
+
 The exact-SHA `BodyCast CI/CD` push run builds the production app image once,
 labels it with `org.bodycast.release-sha`, and retains an artifact scoped to the
 exact workflow run attempt for 90 days. The deploy authorization selects the
@@ -195,16 +201,19 @@ run before rehearsal startup. The host
 wrapper rechecks that the supplied base is the candidate's immediate parent
 and that the current `main` tip is still the candidate. The full isolated
 rehearsal runs for schema-changing candidates as well as app-only candidates.
-Choose `scenario=full` for the complete acceptance run. Choose
-`scenario=worker-handoff` only when the populated migration and other full-run
-scenarios already have applicable accepted evidence and the remaining gate is
-candidate HealthSync/Training queue processing. This mode reuses the same
-owner/current-main/exact-CI, OIDC, pinned host, isolated rootless Docker, fresh
-install, candidate/parent image, HTTPS probes, write capture, Auth session,
-cleanup, and evidence checks. It skips only populated-migration, injected
-failure, and standalone rollback scenarios, and returns a worker-specific
-artifact that proves queue completion and durable source rows. It cannot be
-used to claim those skipped scenarios passed.
+Choose `scenario=full` for the complete acceptance run. For focused follow-up,
+the same workflow accepts `scenario=migration`, `scenario=failures`,
+`scenario=cutover-rollback`, or `scenario=worker-handoff`. Each uses the same
+owner/current-main/exact-CI, OIDC, pinned host, isolated rootless Docker,
+fresh-install app/Auth setup, HTTPS probes, write capture, cleanup, and
+evidence verification. `migration` runs the populated backup/restore,
+controlled-failure, forward-recovery, and raw/provenance checks; `failures`
+runs all four readiness/start/interruption cases; `cutover-rollback` runs the
+candidate-write and route rollback case; `worker-handoff` runs HealthSync and
+Training queue ownership in both slot directions. The runner validates and
+uploads only the selected slice's evidence. A focused run cannot claim skipped
+scenarios passed; use `full` when the complete acceptance matrix has no current
+applicable evidence.
 
 Configure the protected GitHub environment `bodycast-rehearsal` with these six
 secrets: `REHEARSAL_SSH_PRIVATE_KEY`, `REHEARSAL_SSH_HOST`,
@@ -227,9 +236,33 @@ the wrapper verifies that any leftovers belong to fixed rehearsal resource
 names, removes only those known containers/networks and the dedicated synthetic
 PostgreSQL volume, then confirms the daemon is empty. Unknown resource names
 block cleanup without deleting anything. It also requires at least 4 GiB
-available memory, at least 10 GiB available disk under
-the rehearsal home, and at least two CPUs. The cache, runtime state, route
-files, Caddy data and per-run workspace are kept under that home. The app is
+available memory, at least 15 GiB available disk on the shared home/Docker
+filesystem after stale-resource cleanup, and at least two CPUs. Before
+transfer, the remote runner verifies that its cache shares that filesystem
+and requires a 10 GiB disk reserve plus a 900 MiB temporary image-cache
+allowance. After transfer, the host rechecks the 10 GiB reserve, cleans known
+stale resources, then requires 15 GiB before starting the rehearsal.
+Each compressed artifact and extracted Docker image archive is capped at 300
+MB, limiting temporary cache use to 900 MB. After known stale resources are
+removed, the wrapper records Docker data-root usage. A monitor starts before
+loading images, building the migrator, bootstrapping PostgreSQL, or starting
+apps; every two seconds it checks added Docker data-root usage against 5 GiB
+and shared-filesystem free space against 10 GiB. This is a sampled guard, not
+an OS filesystem quota. Each deployment attempt runs in its own session/process
+group; on a detected breach the guard terminates that exact group and waits for
+it to exit. It also stops and checks the remaining rehearsal-owned process tree
+from the leaves upward, covering Docker CLI plugins, migration subprocesses
+and runtime preparation commands before it kills remaining running containers
+and signals the entrypoint. If process inspection fails or a writer cannot be
+confirmed stopped, cleanup preserves rehearsal resources and evidence rather
+than deleting a volume under a possible writer. Successful or
+confirmed-overrun cleanup removes only the
+isolated containers, networks and synthetic database volume, prunes unused
+images/build cache, and reports the post-cleanup free-space check. Failure logs
+remain available for diagnosis.
+Successful cleanup also prunes that daemon's unused images/build cache. The cache,
+runtime state, route files, Caddy data and per-run workspace are kept under that
+home. The app is
 bound only to a dynamically selected `127.0.0.1` port with `APP_HOST=localhost`.
 The app and database remain on Docker internal networks without host-published
 ports. Rootless Docker does not publish a host port for a container attached
@@ -265,8 +298,9 @@ remain covered by the exact-SHA migration-safety CI integration jobs; this VPS
 path does not invoke production migration authorization or mutate production.
 
 The full rehearsal consumes seven distinct OIDC attestations within the same
-owner-dispatched run. The worker-handoff-only run consumes two, for forward and
-reverse deployment. The full run first stops only the exact candidate container during
+owner-dispatched run. `failures` consumes four, `cutover-rollback` one,
+`worker-handoff` two for forward and reverse deployment, and `migration` none.
+The full run first stops only the exact candidate container during
 readiness and proves the parent route/app remain healthy, then injects a
 candidate Compose start failure before a container exists and proves that the
 parent route/app remain healthy and no candidate is left behind. It next
@@ -316,13 +350,17 @@ apps or workers.
 The full evidence artifact contains these runtime samples along with
 `continuous-probes.jsonl`, `concurrent-writes.jsonl`,
 `deployment-windows.tsv`, `healthcheck-ledger.tsv`, `runtime-telemetry.jsonl`,
-`auth-session-results.tsv`, `rollback-write-results.tsv`,
+`auth-session-results.tsv`, `rollback-write-results.tsv`, `readiness-rollback.tsv`,
 `candidate-start-failure.tsv`, `database-readiness-failure.tsv`,
 `interrupted-cutover.tsv`, `worker-handoff.tsv`, `populated-migration.tsv`,
 and `summary.json` as `rehearsal-evidence.tar.gz`.
-The worker-handoff-only artifact contains the shared probe, write, deployment
-window, telemetry, Auth and worker evidence files plus `summary.json`; it omits
-files for scenarios that were not run.
+Focused artifacts contain shared probe, write, persisted-row, telemetry, Auth
+and summary evidence plus only the selected scenario's evidence. They omit
+files for scenarios that were not run. The migration packet adds
+`populated-migration.tsv`; the failure packet adds the readiness, candidate
+start, database-readiness and interrupted-cutover records; the rollback packet
+adds `rollback-write-results.tsv`; the worker packet adds its two slot windows
+and `worker-handoff.tsv`.
 
 The host entrypoint remains `scripts/deploy-rehearsal.sh`; the existing
 `deploy-rehearsal.yml` workflow invokes `scripts/deploy-rehearsal/workflow-runner.sh`
@@ -487,6 +525,15 @@ Preserve the failed database and use the owner-dispatched
 Neither mode is an automatic rollback or permission to restart the old app manually. Without the
 matching owner dispatch and verified recovery evidence, leave maintenance active for operator
 intervention.
+
+To dispatch the reviewed cutback workflow, select `main` and provide all four
+inputs: the full current `main` SHA as `current_main_sha`, the failed migration
+workflow run ID as `failed_migration_run_id`, the matching `recovery_mode`, and
+the exact confirmation for that mode. Use `source-app-only` with
+`RECOVER_PRE_DDL_SOURCE_APP`; use `database-and-app` with
+`RESTORE_PRE_DDL_DATABASE`. The workflow also requires owner dispatch and both
+successful exact-SHA CI runs. Do not retry a failed recovery dispatch by guess;
+inspect its run and evidence first.
 
 Any failed backup, unavailable key, failed isolated restore, unexpected migration history,
 unknown writer, stale SHA, failed signature, partial migration, unhealthy app, or missing V3/V4

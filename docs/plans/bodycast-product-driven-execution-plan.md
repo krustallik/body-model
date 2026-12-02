@@ -1,7 +1,7 @@
 # BodyCast — продуктовий план виконання та мінімального рефакторингу
 
 **Статус:** план прийнято до виконання; Phase 1 readiness прийнята на `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; execution blocks виконуються за §4.
-**Канонічний Master Plan та execution ledger:** вихідний Phase 1 baseline — `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; формальний Phase 1 independent PASS записаний у task-state `bodycast-architecture-execution-20261123-425129`. Локальний `main` на `2506ae0` включає M1, P1, L1, H1, T2 та оновлення цього плану; він на 13 commits попереду останнього перевіреного `origin/main` SHA `62c9c59`. Точний SHA CI для цих локальних змін не виконаний; push не дозволений на цьому етапі. Продуктовий план зберігається в єдиному канонічному main worktree; застаріла копія на `425129f` не є джерелом істини.
+**Канонічний Master Plan та execution ledger:** вихідний Phase 1 baseline — `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; формальний Phase 1 independent PASS записаний у task-state `bodycast-architecture-execution-20261123-425129`. Канонічний local `main` містить M1, P1, L1, H1, T2 та оновлення цього плану і перебуває попереду останнього перевіреного `origin/main` SHA `62c9c59`. Точний SHA CI для цих локальних змін не виконаний; push не дозволений на цьому етапі. Продуктовий план зберігається в єдиному канонічному main worktree; застаріла копія на `425129f` не є джерелом істини.
 **Документ:** оновлюється наявний продуктовий план; окремий паралельний план не створюється.
 
 ## 1. Рішення й обмеження плану
@@ -23,7 +23,7 @@
 
 | Тема | Стан і evidence |
 |---|---|
-| Актуальний код | **CURRENT:** canonical local `main` is `2506ae0`, 13 commits ahead of last read-only observed `origin/main` at `62c9c59`; M1, P1, L1, H1 and T2 are locally integrated. Exact-SHA CI/push remains pending; product blocks are not externally accepted until required gates complete. Product analysis of unchanged surfaces reuses the accepted `62c9c59` baseline; each block records its own delta/checkpoint. |
+| Актуальний код | **CURRENT:** canonical local `main` includes the latest locally integrated M1, P1, L1, H1 and T2 checkpoints and is ahead of last read-only observed `origin/main` at `62c9c59`; exact-SHA CI/push remains pending. Product blocks are not externally accepted until required gates complete. Product analysis of unchanged surfaces reuses the accepted `62c9c59` baseline; each block records its own delta/checkpoint. |
 | Task worktree | **CURRENT:** окреме застаріле дерево на 425129f, відстає на 314 комітів; уже містить dirty/untracked файли. Вони не є змінами цього плану і мають лишитися недоторканими. Перед майбутнім виконанням треба повторно перевірити власника worktree, актуальну гілку, SHA та path overlap. |
 | Master Plan | **CURRENT:** canonical refactoring-master-plan.md з C:\Users\wowan\.codex\task-state\bodycast-architecture-execution-20261123-425129 звірений зі станом main 62c9c59. Застарілу незакомічену копію з попереднього worktree не використовувати як єдине джерело істини. |
 | Execution ledger | **CURRENT:** execution-ledger.md з того самого canonical task-state прочитаний разом із Master Plan; він містить окремі Stage 1A–1E докази та checkpoint state. Локальні/неповні нотатки його не підміняють. |

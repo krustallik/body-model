@@ -1,7 +1,7 @@
 # BodyCast — продуктовий план виконання та мінімального рефакторингу
 
-**Статус:** план прийнято до виконання; Phase 1 readiness прийнята на `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; execution blocks виконуються за §4.  
-**Канонічний Master Plan та execution ledger:** востаннє звірені з baseline SHA `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; формальний Phase 1 independent PASS записаний у task-state `bodycast-architecture-execution-20261123-425129`. M1 commit `121f51b3576f579fe4148637b7f17ce53e2b3a84` fast-forward інтегрований лише в локальний `main`; read-only `git ls-remote` підтвердив, що `origin/main` лишився на `62c9c59`. Exact-SHA CI та зовнішній push очікують окремого дозволу на push. Продуктовий план зберігається в єдиному канонічному main worktree; застаріла копія на `425129f` не є джерелом істини.  
+**Статус:** план прийнято до виконання; Phase 1 readiness прийнята на `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; execution blocks виконуються за §4.
+**Канонічний Master Plan та execution ledger:** востаннє звірені з baseline SHA `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; формальний Phase 1 independent PASS записаний у task-state `bodycast-architecture-execution-20261123-425129`. M1 commit `121f51b3576f579fe4148637b7f17ce53e2b3a84` fast-forward інтегрований лише в локальний `main`; read-only `git ls-remote` підтвердив, що `origin/main` лишився на `62c9c59`. Exact-SHA CI та зовнішній push очікують окремого дозволу на push. Продуктовий план зберігається в єдиному канонічному main worktree; застаріла копія на `425129f` не є джерелом істини.
 **Документ:** оновлюється наявний продуктовий план; окремий паралельний план не створюється.
 
 ## 1. Рішення й обмеження плану

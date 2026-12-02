@@ -244,13 +244,15 @@ allowance. After transfer, the host rechecks the 10 GiB reserve, cleans known
 stale resources, then requires 15 GiB before starting the rehearsal.
 Each compressed artifact and extracted Docker image archive is capped at 300
 MB, limiting temporary cache use to 900 MB. After known stale resources are
-removed, the wrapper records Docker data-root usage. A monitor starts before
-loading images, building the migrator, bootstrapping PostgreSQL, or starting
-apps; every two seconds it checks added Docker data-root usage against 5 GiB
-and shared-filesystem free space against 10 GiB. This is a sampled guard, not
-an OS filesystem quota. Each deployment attempt runs in its own session/process
-group; on a detected breach the guard terminates that exact group and waits for
-it to exit. It also stops and checks the remaining rehearsal-owned process tree
+removed, the wrapper records free space on the shared home/Docker filesystem.
+A monitor starts before loading images, building the migrator, bootstrapping
+PostgreSQL, or starting apps; every two seconds it checks the free-space drop
+against a 5 GiB budget and the remaining space against 10 GiB. This conservative
+sampled guard also counts concurrent writes by other processes on that
+filesystem; it is not an OS filesystem quota. Each deployment attempt runs in
+its own session/process group; on a detected breach the guard terminates that
+exact group and waits for it to exit. It also stops and checks the remaining
+rehearsal-owned process tree
 from the leaves upward, covering Docker CLI plugins, migration subprocesses
 and runtime preparation commands before it kills remaining running containers
 and signals the entrypoint. If process inspection fails or a writer cannot be

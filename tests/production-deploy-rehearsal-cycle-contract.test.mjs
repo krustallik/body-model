@@ -339,9 +339,11 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain("REHEARSAL_DISK_MIN_START_KIB=$((REHEARSAL_DISK_BUDGET_KIB + REHEARSAL_DISK_RESERVE_KIB))");
     expect(wrapper).toContain('disk_available_kib >= REHEARSAL_DISK_RESERVE_KIB && cpu_count >= 2');
     expect(wrapper).toContain('stat -c \'%d\' "$HOME_REAL")" == "$(stat -c \'%d\' "$docker_root")"');
-    expect(wrapper).toContain('du -sk "$REHEARSAL_DOCKER_ROOT"');
+    expect(wrapper).toContain('disk_available_kib="$(df -Pk "$REHEARSAL_DOCKER_ROOT" | awk \'NR == 2 { print $4 }\')"');
+    expect(wrapper).not.toContain('du -sk "$REHEARSAL_DOCKER_ROOT"');
     expect(wrapper).toContain('disk_available_kib >= REHEARSAL_DISK_MIN_START_KIB');
-    expect(wrapper).toContain('rehearsal_disk_budget_allows "$REHEARSAL_DOCKER_USAGE_START_KIB" "$disk_usage_kib"');
+    expect(wrapper).toContain('(( current_available_kib >= start_available_kib - REHEARSAL_DISK_BUDGET_KIB ))');
+    expect(wrapper).toContain('rehearsal_disk_budget_allows "$REHEARSAL_DISK_AVAILABLE_START_KIB" "$disk_available_kib"');
     expect(wrapper).toContain('disk_available_kib < REHEARSAL_DISK_RESERVE_KIB');
     expect(wrapper).toContain("setsid --wait bash -c '");
     expect(wrapper).toContain('printf \'starting\\n\' > "$deploy_pgid_file"');

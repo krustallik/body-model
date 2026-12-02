@@ -4,9 +4,9 @@ readonly REHEARSAL_DISK_MIN_START_KIB=$((REHEARSAL_DISK_BUDGET_KIB + REHEARSAL_D
 readonly REHEARSAL_IMAGE_CACHE_PEAK_KIB=921600
 
 rehearsal_disk_budget_allows() {
-  local start_kib="$1" current_kib="$2"
-  [[ "$start_kib" =~ ^[0-9]+$ && "$current_kib" =~ ^[0-9]+$ ]] || return 1
-  (( current_kib <= start_kib + REHEARSAL_DISK_BUDGET_KIB ))
+  local start_available_kib="$1" current_available_kib="$2"
+  [[ "$start_available_kib" =~ ^[0-9]+$ && "$current_available_kib" =~ ^[0-9]+$ ]] || return 1
+  (( current_available_kib >= start_available_kib - REHEARSAL_DISK_BUDGET_KIB ))
 }
 
 stop_rehearsal_deploy_group() {
@@ -185,14 +185,12 @@ stop_rehearsal_writers() {
 }
 
 capture_rehearsal_disk_budget() {
-  local disk_available_kib docker_usage_kib
-  disk_available_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')"
+  local disk_available_kib
+  disk_available_kib="$(df -Pk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 2 { print $4 }')"
   [[ "$disk_available_kib" =~ ^[0-9]+$ ]] \
     && (( disk_available_kib >= REHEARSAL_DISK_MIN_START_KIB )) \
     || fail "isolated rehearsal needs a 5 GiB disk budget plus 10 GiB reserve after stale-resource cleanup"
-  docker_usage_kib="$(du -sk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 1 { print $1 }')"
-  [[ "$docker_usage_kib" =~ ^[0-9]+$ ]] || fail "isolated Docker disk usage could not be measured"
-  REHEARSAL_DOCKER_USAGE_START_KIB="$docker_usage_kib"
+  REHEARSAL_DISK_AVAILABLE_START_KIB="$disk_available_kib"
 }
 
 start_rehearsal_disk_budget_monitor() {
@@ -200,14 +198,13 @@ start_rehearsal_disk_budget_monitor() {
   telemetry_failed="$REHEARSAL_ROOT/run/telemetry-failed"
   disk_budget_loop() {
     while [[ ! -e "$disk_budget_stop" ]]; do
-      local disk_usage_kib disk_available_kib
-      disk_usage_kib="$(du -sk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 1 { print $1 }')" || disk_usage_kib=""
-      disk_available_kib="$(df -Pk "$HOME_REAL" | awk 'NR == 2 { print $4 }')" || disk_available_kib=""
+      local disk_available_kib
+      disk_available_kib="$(df -Pk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 2 { print $4 }')" || disk_available_kib=""
       if [[ ! "$disk_available_kib" =~ ^[0-9]+$ ]] \
-        || ! rehearsal_disk_budget_allows "$REHEARSAL_DOCKER_USAGE_START_KIB" "$disk_usage_kib" \
+        || ! rehearsal_disk_budget_allows "$REHEARSAL_DISK_AVAILABLE_START_KIB" "$disk_available_kib" \
         || (( disk_available_kib < REHEARSAL_DISK_RESERVE_KIB )); then
-        printf 'DISK_BUDGET_FAILED baseline_docker_kib=%s current_docker_kib=%s current_free_kib=%s budget_kib=%s reserve_kib=%s\n' \
-          "$REHEARSAL_DOCKER_USAGE_START_KIB" "$disk_usage_kib" "$disk_available_kib" \
+        printf 'DISK_BUDGET_FAILED baseline_free_kib=%s current_free_kib=%s budget_kib=%s reserve_kib=%s\n' \
+          "$REHEARSAL_DISK_AVAILABLE_START_KIB" "$disk_available_kib" \
           "$REHEARSAL_DISK_BUDGET_KIB" "$REHEARSAL_DISK_RESERVE_KIB" > "$telemetry_failed"
         stop_rehearsal_writers
         return 1

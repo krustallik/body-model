@@ -499,12 +499,13 @@ if scenario in {"migration", "failures", "cutover-rollback"}:
     if scenario == "migration":
         rows = [line.split("\t", 1) for line in (root / "populated-migration.tsv").read_text().splitlines() if line]
         values = dict(rows)
+        controlled_failure = next((row[1].split("\t") for row in rows if row[0] == "controlled_failure"), [])
         before, after = values.get("raw_provenance_before_sha256", ""), values.get("raw_provenance_after_sha256", "")
         if (values.get("candidate_sha") != candidate_sha or values.get("base_sha") != base_sha
                 or values.get("baseline_through") != "20261122140000_session_load_assessment"
                 or not re.fullmatch(r"[a-f0-9]{64}", before) or before != after
                 or values.get("encrypted_backup_restore") != "verified"
-                or not any(row[0] == "controlled_failure" and row[-1] == "partial_ddl_absent_verified:true" for row in rows)
+                or not controlled_failure or controlled_failure[-1] != "partial_ddl_absent_verified:true"
                 or values.get("v7_profile_invalidation") != "verified for profiles 1,2,3"
                 or values.get("forward_recovery") != "verified"
                 or values.get("previous_app_after_migration") != "healthy"):

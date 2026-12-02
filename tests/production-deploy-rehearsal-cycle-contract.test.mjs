@@ -741,6 +741,20 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(wrapper).toContain('--write-out \'%{http_code}\' --cookie "$auth_cookie_jar" --cookie-jar "$auth_cookie_jar"');
   });
 
+  it("parses the final column of populated-migration control-failure evidence", () => {
+    const parser = workflowRunner.match(/^\s+controlled_failure = next\(.+\)$/m)?.[0]?.trim();
+    expect(parser).toBeDefined();
+    expect(workflowRunner).toContain('controlled_failure[-1] != "partial_ddl_absent_verified:true"');
+
+    const python = process.platform === "win32" ? "python" : "python3";
+    const result = spawnSync(python, ["-c", [
+      'rows = [["controlled_failure", "20261128120000_scope_v7_source_invalidation_by_profile\\tblocked_pid:42\\tpartial_ddl_absent_verified:true"]]',
+      parser,
+      'if not controlled_failure or controlled_failure[-1] != "partial_ddl_absent_verified:true": raise SystemExit(1)',
+    ].join("\n")], { encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it("requires durable concurrent writes and validates timestamped HTTPS probes with bounded gaps", () => {
     expect(wrapper).toContain('INSERT INTO \\"HealthCheck\\" DEFAULT VALUES');
     expect(wrapper).toContain('printf \'{"committed_at_epoch_ms":%s}\\n\'');

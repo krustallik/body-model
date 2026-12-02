@@ -1,4 +1,4 @@
-readonly REHEARSAL_DISK_BUDGET_KIB=5242880
+readonly REHEARSAL_DISK_BUDGET_KIB=10485760
 readonly REHEARSAL_DISK_RESERVE_KIB=10485760
 readonly REHEARSAL_DISK_MIN_START_KIB=$((REHEARSAL_DISK_BUDGET_KIB + REHEARSAL_DISK_RESERVE_KIB))
 readonly REHEARSAL_IMAGE_CACHE_PEAK_KIB=921600
@@ -186,10 +186,11 @@ stop_rehearsal_writers() {
 
 capture_rehearsal_disk_budget() {
   local disk_available_kib
-  disk_available_kib="$(df -Pk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 2 { print $4 }')"
+  disk_available_kib="$(df -Pk "$REHEARSAL_DOCKER_ROOT" | awk 'NR == 2 { print $4 }')" \
+    || fail "could not inspect available rehearsal disk space"
   [[ "$disk_available_kib" =~ ^[0-9]+$ ]] \
     && (( disk_available_kib >= REHEARSAL_DISK_MIN_START_KIB )) \
-    || fail "isolated rehearsal needs a 5 GiB disk budget plus 10 GiB reserve after stale-resource cleanup"
+    || fail "isolated rehearsal needs a 10 GiB growth budget plus 10 GiB reserve after stale-resource cleanup"
   REHEARSAL_DISK_AVAILABLE_START_KIB="$disk_available_kib"
 }
 
@@ -204,7 +205,7 @@ start_rehearsal_disk_budget_monitor() {
         || ! rehearsal_disk_budget_allows "$REHEARSAL_DISK_AVAILABLE_START_KIB" "$disk_available_kib" \
         || (( disk_available_kib < REHEARSAL_DISK_RESERVE_KIB )); then
         printf 'DISK_BUDGET_FAILED baseline_free_kib=%s current_free_kib=%s budget_kib=%s reserve_kib=%s\n' \
-          "$REHEARSAL_DISK_AVAILABLE_START_KIB" "$disk_available_kib" \
+          "$REHEARSAL_DISK_AVAILABLE_START_KIB" "${disk_available_kib:-unknown}" \
           "$REHEARSAL_DISK_BUDGET_KIB" "$REHEARSAL_DISK_RESERVE_KIB" > "$telemetry_failed"
         stop_rehearsal_writers
         return 1

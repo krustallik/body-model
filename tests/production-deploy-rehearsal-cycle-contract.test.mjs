@@ -332,8 +332,8 @@ describe("isolated deployment rehearsal cycle contract", () => {
     expect(telemetry).toContain("return 1");
   });
 
-  it("caps rehearsal disk growth and preserves a host reserve", () => {
-    expect(wrapper).toContain("readonly REHEARSAL_DISK_BUDGET_KIB=5242880");
+  it("bounds rehearsal disk growth while preserving the host reserve", () => {
+    expect(wrapper).toContain("readonly REHEARSAL_DISK_BUDGET_KIB=10485760");
     expect(wrapper).toContain("readonly REHEARSAL_DISK_RESERVE_KIB=10485760");
     expect(wrapper).toContain("readonly REHEARSAL_IMAGE_CACHE_PEAK_KIB=921600");
     expect(wrapper).toContain("REHEARSAL_DISK_MIN_START_KIB=$((REHEARSAL_DISK_BUDGET_KIB + REHEARSAL_DISK_RESERVE_KIB))");

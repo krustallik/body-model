@@ -236,20 +236,20 @@ the wrapper verifies that any leftovers belong to fixed rehearsal resource
 names, removes only those known containers/networks and the dedicated synthetic
 PostgreSQL volume, then confirms the daemon is empty. Unknown resource names
 block cleanup without deleting anything. It also requires at least 4 GiB
-available memory, at least 15 GiB available disk on the shared home/Docker
+available memory, at least 20 GiB available disk on the shared home/Docker
 filesystem after stale-resource cleanup, and at least two CPUs. Before
 transfer, the remote runner verifies that its cache shares that filesystem
 and requires a 10 GiB disk reserve plus a 900 MiB temporary image-cache
 allowance. After transfer, the host rechecks the 10 GiB reserve, cleans known
-stale resources, then requires 15 GiB before starting the rehearsal.
+stale resources, then requires 20 GiB before starting the rehearsal.
 Each compressed artifact and extracted Docker image archive is capped at 300
 MB, limiting temporary cache use to 900 MB. After known stale resources are
-removed, the wrapper records free space on the shared home/Docker filesystem.
-A monitor starts before loading images, building the migrator, bootstrapping
-PostgreSQL, or starting apps; every two seconds it checks the free-space drop
-against a 5 GiB budget and the remaining space against 10 GiB. This conservative
-sampled guard also counts concurrent writes by other processes on that
-filesystem; it is not an OS filesystem quota. Each deployment attempt runs in
+removed, the wrapper requires at least 20 GiB free on the shared home/Docker
+filesystem, then rechecks free space every two seconds while loading images,
+building the migrator, bootstrapping PostgreSQL, or running apps. It allows up
+to 10 GiB of rehearsal growth while preserving a 10 GiB reserve. This measured
+growth bound counts concurrent writes by other processes on that filesystem;
+it is not an OS filesystem quota. Each deployment attempt runs in
 its own session/process group; on a detected breach the guard terminates that
 exact group and waits for it to exit. It also stops and checks the remaining
 rehearsal-owned process tree

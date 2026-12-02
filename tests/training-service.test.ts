@@ -18,6 +18,10 @@ import {
 import { TrainingRepository } from "@/modules/training/training.repository";
 import { TrainingService } from "@/modules/training/training.service";
 import { currentPhysiologyV7Versions } from "@/modules/model-episodes/physiology-v7-persistence";
+import {
+  buildCanonicalStrengthTrainingInputV7,
+  canonicalStrengthTrainingInputV7Fingerprint,
+} from "@/modules/model-episodes/strength-training-input-v7";
 import * as relativeMuscleShadowService from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import * as unifiedPublicationService from "@/modules/model-episodes/unified-experimental-physiology-state.service";
 
@@ -701,6 +705,80 @@ describe("TrainingService snapshot immutability", () => {
       "Жим гантелей сидячи",
       "Гіперекстензія",
     ]);
+  });
+
+  it("keeps historical V7 input identity when the current program version advances", async () => {
+    const db = buildDb();
+    const historical = sessionDetail({
+      status: SESSION_STATUS.COMPLETED,
+      webEndedAt: new Date("2026-09-17T17:18:00Z"),
+      programVersionId: 101,
+      programVersion: { id: 101, versionNumber: 1 },
+      program: { id: 10, name: "Upper v1" },
+      exercises: sessionDetail().exercises.map((exercise, index) => index === 0
+        ? {
+            ...exercise,
+            sets: [{
+              id: 901,
+              sessionExerciseId: exercise.id,
+              setNumber: 1,
+              reps: 8,
+              weightKg: decimal(34),
+              bandNominalResistanceKg: null,
+              rir: 2,
+              restBeforeSeconds: null,
+              comment: null,
+              completedAt: new Date("2026-09-17T16:30:00Z"),
+              createdAt: new Date("2026-09-17T16:30:00Z"),
+              updatedAt: new Date("2026-09-17T16:30:00Z"),
+              loadAccountingOverride: null,
+            }],
+          }
+        : exercise),
+    });
+    let currentProgramName = "Upper v1";
+    db.strengthDiarySession.findFirst.mockImplementation(async () => ({
+      ...historical,
+      program: { id: 10, name: currentProgramName },
+    }));
+    const exercises = [
+      { catalogId: 1, name: catalogA.name, plannedSets: 3, resistanceType: RESISTANCE.EXTERNAL_WEIGHT, sortOrder: 0 },
+      { catalogId: 2, name: catalogB.name, plannedSets: 3, resistanceType: RESISTANCE.RESISTANCE_BAND, sortOrder: 1 },
+    ];
+    db.trainingProgram.findFirst
+      .mockResolvedValueOnce(programRecord(1, exercises))
+      .mockResolvedValueOnce(programRecord(1, exercises))
+      .mockResolvedValueOnce({ ...programRecord(2, exercises), name: "Renamed current program" });
+    db.trainingProgramVersion.create.mockResolvedValue({ id: 102 });
+    db.trainingProgram.update.mockImplementation(async (args: { data: { name: string } }) => {
+      currentProgramName = args.data.name;
+      return {};
+    });
+
+    const service = new TrainingService(db as never, new TrainingRepository(db as never));
+    const before = await service.getSession(50, 1, { readOnly: true });
+    expect(before).not.toBeNull();
+    const beforeFingerprint = canonicalStrengthTrainingInputV7Fingerprint(
+      buildCanonicalStrengthTrainingInputV7({ session: before!, heartRateSamples: [] }),
+    );
+
+    const renamed = await service.updateProgram(10, { name: "Renamed current program" }, 1);
+    const after = await service.getSession(50, 1, { readOnly: true });
+    expect(renamed.currentVersionNumber).toBe(2);
+    expect(db.trainingProgramVersion.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ versionNumber: 2 }),
+    }));
+    expect(db.trainingProgram.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ name: "Renamed current program", currentVersionId: 102 }),
+    }));
+    expect(after?.programVersionId).toBe(101);
+    expect(after?.programVersionNumber).toBe(1);
+    expect(after?.programName).toBe("Renamed current program");
+    const afterFingerprint = canonicalStrengthTrainingInputV7Fingerprint(
+      buildCanonicalStrengthTrainingInputV7({ session: after!, heartRateSamples: [] }),
+    );
+    expect(afterFingerprint).toBe(beforeFingerprint);
+    expect(db.strengthDiarySession.update).not.toHaveBeenCalled();
   });
 });
 

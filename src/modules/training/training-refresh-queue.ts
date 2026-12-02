@@ -6,6 +6,15 @@ import { getTrainingRefreshWorkerLease } from "./training-refresh-worker-context
 export type TrainingRefreshDatabaseClient = PrismaClient | Prisma.TransactionClient;
 type TransactionClient = Prisma.TransactionClient;
 
+export function isManualModelRecalculationGenerationPending(input: {
+  requestedGeneration: number;
+  completedGeneration: number;
+  manualRecalculationGeneration: number;
+}): boolean {
+  return input.manualRecalculationGeneration > input.completedGeneration
+    && input.manualRecalculationGeneration <= input.requestedGeneration;
+}
+
 export type TrainingRefreshDeadlineMode = "training-debounce" | "health-fast" | "stepper-fast";
 
 export type TrainingSourceChangeEvidence = {
@@ -129,6 +138,71 @@ export async function enqueueTrainingSourceChangeInTransaction(
       newModelDates: [...new Set(input.newModelDates ?? [])].sort(),
     },
   });
+  return job.requestedGeneration;
+}
+
+/** Queue an explicit full model refresh without fabricating a source mutation. */
+export async function enqueueManualModelRecalculationInTransaction(
+  tx: TransactionClient,
+  input: { profileId: number; dirtyFromDate: string },
+): Promise<number> {
+  await new PhysiologyV7PersistenceRepository(tx).lockProfile(input.profileId);
+  const [pendingJob] = await tx.$queryRaw<Array<{
+    requestedGeneration: number;
+    completedGeneration: number;
+    manualRecalculationGeneration: number;
+  }>>(Prisma.sql`
+    SELECT "requestedGeneration", "completedGeneration", "manualRecalculationGeneration"
+    FROM "TrainingRefreshJob"
+    WHERE "profileId" = ${input.profileId}
+    FOR UPDATE
+  `);
+  if (pendingJob && isManualModelRecalculationGenerationPending(pendingJob)) {
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "TrainingRefreshJob"
+      SET "dueAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN clock_timestamp() ELSE "dueAt" END,
+          "nextAttemptAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN clock_timestamp() ELSE "nextAttemptAt" END,
+          "attemptCount" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN 0 ELSE "attemptCount" END,
+          "lastAttemptAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN NULL ELSE "lastAttemptAt" END,
+          "lastErrorType" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN NULL ELSE "lastErrorType" END,
+          "lastErrorAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN NULL ELSE "lastErrorAt" END,
+          "lastProgressStage" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN 'queued' ELSE "lastProgressStage" END,
+          "lastProgressAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN clock_timestamp() ELSE "lastProgressAt" END,
+          "updatedAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN clock_timestamp() ELSE "updatedAt" END
+      WHERE "profileId" = ${input.profileId}
+    `);
+    return pendingJob.requestedGeneration;
+  }
+  const [job] = await tx.$queryRaw<Array<{ requestedGeneration: number }>>(Prisma.sql`
+    INSERT INTO "TrainingRefreshJob" AS existing (
+      "profileId", "requestedGeneration", "completedGeneration", "manualRecalculationGeneration",
+      "dueAt", "dirtyFromDate", "nextAttemptAt", "attemptCount",
+      "lastProgressStage", "lastProgressAt", "createdAt", "updatedAt"
+    ) VALUES (
+      ${input.profileId}, 1, 0, 1, clock_timestamp(), ${input.dirtyFromDate},
+      clock_timestamp(), 0, 'queued', clock_timestamp(), clock_timestamp(), clock_timestamp()
+    )
+    ON CONFLICT ("profileId") DO UPDATE SET
+      "requestedGeneration" = existing."requestedGeneration" + 1,
+      "manualRecalculationGeneration" = existing."requestedGeneration" + 1,
+      "dueAt" = clock_timestamp(),
+      "dirtyFromDate" = CASE
+        WHEN existing."dirtyFromDate" IS NULL THEN EXCLUDED."dirtyFromDate"
+        ELSE LEAST(existing."dirtyFromDate", EXCLUDED."dirtyFromDate")
+      END,
+      "leaseToken" = NULL,
+      "leaseUntil" = NULL,
+      "nextAttemptAt" = clock_timestamp(),
+      "attemptCount" = 0,
+      "lastAttemptAt" = NULL,
+      "lastErrorType" = NULL,
+      "lastErrorAt" = NULL,
+      "lastProgressStage" = 'queued',
+      "lastProgressAt" = clock_timestamp(),
+      "updatedAt" = clock_timestamp()
+    RETURNING "requestedGeneration"
+  `);
+  if (!job) throw new Error("Manual model recalculation queue upsert returned no generation");
   return job.requestedGeneration;
 }
 

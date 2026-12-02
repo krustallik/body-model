@@ -9,6 +9,7 @@ const recovery = vi.hoisted(() => ({
 }));
 const engine = vi.hoisted(() => ({ recoverHistoricalTrajectories: vi.fn() }));
 const visibility = vi.hoisted(() => ({ readFence: vi.fn(), hasBlocks: vi.fn() }));
+const profileLock = vi.hoisted(() => ({ lock: vi.fn() }));
 
 vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
   ModelEpisodeRepository: class { constructor() { return episodes; } },
@@ -19,6 +20,7 @@ vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({
 vi.mock("@/modules/model-recovery/trajectory-recovery", () => engine);
 vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", () => ({
   PhysiologyV7PersistenceRepository: class {
+    lockProfile = profileLock.lock;
     readUnifiedPublicationFence = visibility.readFence;
     hasUnifiedPublicationBlocks = visibility.hasBlocks;
   },
@@ -39,10 +41,15 @@ import {
   resolvedRecoveryConfig,
 } from "@/modules/model-recovery/recovery-fingerprint";
 import { RECOVERY_ALGORITHM_VERSION } from "@/modules/model-recovery/recovery.types";
+import {
+  runWithTrainingRefreshWorkerLease,
+  TrainingRefreshWorkerLeaseLostError,
+} from "@/modules/training/training-refresh-worker-context";
 import { persistedEpisodeFixture, sourceDay, stableSourceDays } from "./model-episode-fixtures";
 
 const clientMock = {
-  $transaction: vi.fn(async (callback: (transaction: object) => unknown) => callback({})),
+  transactionClient: {} as Record<string, unknown>,
+  $transaction: vi.fn(async (callback: (transaction: object) => unknown) => callback(clientMock.transactionClient)),
 };
 const client = clientMock as unknown as PrismaClient;
 const now = new Date("2026-08-11T10:00:00.000Z");
@@ -62,7 +69,9 @@ function episodeGapSources() {
 describe("historical recovery application service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    clientMock.transactionClient = {};
     recovery.markAllStale.mockResolvedValue(undefined);
+    profileLock.lock.mockResolvedValue(undefined);
     recovery.persist.mockResolvedValue({ id: 9, status: "recovered", stale: false });
     recovery.latestStatus.mockResolvedValue(null);
     visibility.readFence.mockResolvedValue({ invalidationGeneration: 1, updatedAt: "2026-08-11T10:00:00.000Z" });
@@ -113,6 +122,19 @@ describe("historical recovery application service", () => {
       sourceFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/),
     }));
     expect(result).toMatchObject({ status: "ok", recovery: { id: 9 } });
+  });
+
+  it("rejects recovery writes when the durable Training worker lease is no longer current", async () => {
+    const queryRaw = vi.fn().mockResolvedValue([{ owned: false }]);
+    clientMock.transactionClient = { $queryRaw: queryRaw };
+    await expect(runWithTrainingRefreshWorkerLease(
+      { profileId: 1, requestedGeneration: 7, leaseToken: "lease-7" },
+      () => recoverModelEpisode({ profileId: 1, episodeId: 1, seed: 1, now }, client),
+    )).rejects.toBeInstanceOf(TrainingRefreshWorkerLeaseLostError);
+    expect(profileLock.lock).toHaveBeenCalledWith(1);
+    expect(queryRaw).toHaveBeenCalledOnce();
+    expect(episodes.getById).not.toHaveBeenCalled();
+    expect(recovery.persist).not.toHaveBeenCalled();
   });
 
   it("returns not-required and stales old runs when continuity is complete", async () => {

@@ -13,11 +13,14 @@ import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/
 import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import { recalculateActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
 import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
+import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
+import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
 import { TrainingRepository } from "./training.repository";
 import { recordExperimentalStrengthGlycogenDemandShadowBySessionId } from "./experimental-strength-glycogen-demand-shadow.service";
 import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
 import {
   enqueueTrainingSourceChangeInTransaction,
+  isManualModelRecalculationGenerationPending,
   readTrainingSourceChanges,
   trainingRefreshWorkerOwnsGeneration,
 } from "./training-refresh-queue";
@@ -37,6 +40,7 @@ const LIVENESS_AUDIT_INTERVAL_MS = 60_000;
 const STUCK_AFTER_MS = 10 * 60_000;
 
 type ClaimedTrainingRefreshJob = TrainingRefreshWorkerLease & Readonly<{
+  manualRecalculation: boolean;
   dirtyFromDate: string | null;
   dirtyToDate: string | null;
   affectedSessionIds: number[];
@@ -51,6 +55,8 @@ type QueueJobRow = {
   dirtyToDate: string | null;
   affectedSessionIds: number[];
   attemptCount: number;
+  manualRecalculationGeneration: number;
+  completedGeneration: number;
   leaseToken: string | null;
 };
 
@@ -148,8 +154,8 @@ async function claimNextTrainingRefreshJob(): Promise<ClaimedTrainingRefreshJob 
       // Keep the established writer lock order: one profile lock, then its job row.
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(candidate.profileId);
       const rows = await tx.$queryRaw<QueueJobRow[]>`
-        SELECT "profileId", "requestedGeneration", "dirtyFromDate", "dirtyToDate",
-          "affectedSessionIds", "attemptCount", "leaseToken"
+        SELECT "profileId", "requestedGeneration", "completedGeneration", "manualRecalculationGeneration",
+          "dirtyFromDate", "dirtyToDate", "affectedSessionIds", "attemptCount", "leaseToken"
         FROM "TrainingRefreshJob"
         WHERE "profileId" = ${candidate.profileId}
           AND "requestedGeneration" > "completedGeneration"
@@ -176,8 +182,8 @@ async function claimNextTrainingRefreshJob(): Promise<ClaimedTrainingRefreshJob 
           AND "dueAt" <= clock_timestamp()
           AND "nextAttemptAt" <= clock_timestamp()
           AND ("leaseUntil" IS NULL OR "leaseUntil" <= clock_timestamp())
-        RETURNING "profileId", "requestedGeneration", "dirtyFromDate", "dirtyToDate",
-          "affectedSessionIds", "attemptCount", "leaseToken"
+        RETURNING "profileId", "requestedGeneration", "completedGeneration", "manualRecalculationGeneration",
+          "dirtyFromDate", "dirtyToDate", "affectedSessionIds", "attemptCount", "leaseToken"
       `;
       const claimedRow = claimed[0];
       if (!claimedRow) return null;
@@ -189,6 +195,11 @@ async function claimNextTrainingRefreshJob(): Promise<ClaimedTrainingRefreshJob 
         dirtyToDate: claimedRow.dirtyToDate,
         affectedSessionIds: claimedRow.affectedSessionIds,
         attemptCount: claimedRow.attemptCount,
+        manualRecalculation: isManualModelRecalculationGenerationPending({
+          requestedGeneration: claimedRow.requestedGeneration,
+          completedGeneration: claimedRow.completedGeneration,
+          manualRecalculationGeneration: claimedRow.manualRecalculationGeneration,
+        }),
         leaseToken,
         sourceChanges,
       };
@@ -527,7 +538,9 @@ function enumerateDates(fromDate: string, toDate: string): string[] {
 }
 
 async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: TrainingRefreshWorkerHooks): Promise<void> {
-  if (job.sourceChanges.length === 0) throw new Error("Training refresh generation has no durable source-change evidence");
+  if (job.sourceChanges.length === 0 && !job.manualRecalculation) {
+    throw new Error("Training refresh generation has no durable source-change evidence");
+  }
   if (job.sourceChanges.some((change) => change.schemaVersion !== 1 || !change.evidenceComplete)) {
     throw new Error("Training refresh source-change evidence is incomplete or unsupported");
   }
@@ -540,7 +553,7 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
   const hasScopedEvidence = job.sourceChanges.length > 0
     || job.affectedSessionIds.length > 0
     || affectedWorkoutIds.length > 0;
-  const candidateScope = hasScopedEvidence && job.sourceChanges.every((change) =>
+  const candidateScope = !job.manualRecalculation && hasScopedEvidence && job.sourceChanges.every((change) =>
     change.affectedSessionIds.length > 0 || change.affectedWorkoutIds.length > 0)
     ? { strengthSessionIds: affectedSessionIds, workoutIds: affectedWorkoutIds }
     : undefined;
@@ -735,6 +748,20 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
       expectedFromDate: token.fromDate,
     });
     if (!cleared) throw new Error("Health day publication block changed before exact-token clear");
+  }
+
+  await markTrainingRefreshProgress(job, "model-recovery", hooks);
+  const modelStatus = await getModelStatus(job.profileId, production.episodeId);
+  if (modelStatus.recoveryRequired) {
+    try {
+      await recoverModelEpisode({ profileId: job.profileId, episodeId: production.episodeId, seed: 20_260_824 });
+    } catch (error) {
+      if (!(error instanceof ModelRecoveryEvidenceError)) throw error;
+      logEvent("info", "training_refresh_recovery_evidence_insufficient", {
+        generation: job.requestedGeneration,
+        episodeId: production.episodeId,
+      });
+    }
   }
 
   await markTrainingRefreshProgress(job, "unified-publication", hooks);

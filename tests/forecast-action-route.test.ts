@@ -2,114 +2,108 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/modules/auth/access", async () => (await import("./helpers/mock-verified-profile-auth")).mockProfileAuth);
 
-const services = vi.hoisted(() => ({
-  initializeNewModelEpisode: vi.fn(),
-  recalculateModelEpisode: vi.fn(),
-  getModelStatus: vi.fn(),
-  recoverModelEpisode: vi.fn(),
+const database = vi.hoisted(() => ({
+  transaction: vi.fn(),
+  activeEpisode: vi.fn(),
+  refreshJob: vi.fn(),
 }));
-vi.mock("@/modules/model-episodes/model-episode.service", () => ({
-  initializeNewModelEpisode: services.initializeNewModelEpisode,
-  recalculateModelEpisode: services.recalculateModelEpisode,
-  getModelStatus: services.getModelStatus,
-}));
-const unified = vi.hoisted(() => ({ rebuild: vi.fn() }));
-vi.mock("@/modules/model-episodes/unified-experimental-physiology-state.service", () => ({
-  rebuildUnifiedExperimentalPhysiologyStateV1: unified.rebuild,
-}));
-vi.mock("@/modules/model-recovery/model-recovery.service", () => ({
-  recoverModelEpisode: services.recoverModelEpisode,
+vi.mock("@/lib/db/prisma", () => ({
+  prisma: {
+    $transaction: database.transaction,
+    modelEpisode: { findFirst: database.activeEpisode },
+    trainingRefreshJob: { findUnique: database.refreshJob },
+  },
 }));
 
-import { POST } from "@/app/api/forecast/action/route";
+const services = vi.hoisted(() => ({ initializeNewModelEpisode: vi.fn() }));
+vi.mock("@/modules/model-episodes/model-episode.service", () => services);
+const queue = vi.hoisted(() => ({ enqueue: vi.fn() }));
+vi.mock("@/modules/training/training-refresh-queue", () => ({
+  enqueueManualModelRecalculationInTransaction: queue.enqueue,
+}));
 
-function request(): Request {
+import { GET, POST } from "@/app/api/forecast/action/route";
+
+function request(action = "recalculate"): Request {
   return new Request("http://localhost/api/forecast/action", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ action: "recalculate" }),
+    body: JSON.stringify({ action }),
   });
 }
 
-describe("forecast action recalculation route", () => {
+describe("forecast action durable recalculation route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    services.getModelStatus.mockResolvedValue({ productionCurrent: false, latestModeledDate: null });
+    database.transaction.mockImplementation(async (callback: (tx: object) => unknown) => callback({}));
+    database.activeEpisode.mockResolvedValue({ startDate: "2041-03-01" });
+    queue.enqueue.mockResolvedValue(7);
+    services.initializeNewModelEpisode.mockResolvedValue({
+      id: 41, profileId: 1, modelVersion: "v1", startDate: "2041-03-01",
+    });
   });
 
-  it("recovers the unchanged active episode after candidate rejection and gates overlap with 429", async () => {
-    let enteredRecovery!: () => void;
-    const recoveryStarted = new Promise<void>((resolve) => { enteredRecovery = resolve; });
-    let finishRecovery!: () => void;
-    const recoveryHold = new Promise<void>((resolve) => { finishRecovery = resolve; });
-    const activeEpisodeId = 41;
-
-    // The service represents candidate rejection by returning the existing
-    // active episode. PostgreSQL integration coverage asserts its identity,
-    // start date, and persisted state remain unchanged.
-    services.recalculateModelEpisode.mockResolvedValue({
-      status: "ok",
-      episodeId: activeEpisodeId,
-      recoveryRequired: true,
-    });
-    services.recoverModelEpisode.mockImplementation(async () => {
-      enteredRecovery();
-      await recoveryHold;
-      return { status: "recovered", episodeId: activeEpisodeId };
-    });
-    services.getModelStatus.mockResolvedValue({
-      episodeStartDate: "2041-03-01",
-      latestModeledDate: "2041-03-30",
-      productionCurrent: true,
-    });
-
-    const firstRequest = POST(request());
-    await recoveryStarted;
-    let overlappingResponse: Response;
-    try {
-      overlappingResponse = await POST(request());
-    } finally {
-      finishRecovery();
-    }
-
-    const response = await firstRequest;
-    expect(services.recalculateModelEpisode).toHaveBeenCalledTimes(1);
-    expect(services.recalculateModelEpisode).toHaveBeenCalledWith({ profileId: 1 });
-    expect(services.recoverModelEpisode).toHaveBeenCalledWith({
+  it("queues a full refresh against the authenticated profile and returns immediately", async () => {
+    const response = await POST(request());
+    expect(response.status).toBe(202);
+    await expect(response.json()).resolves.toEqual({ status: "queued", generation: 7 });
+    expect(database.activeEpisode).toHaveBeenCalledWith(expect.objectContaining({
+      where: { profileId: 1, active: true },
+    }));
+    expect(queue.enqueue).toHaveBeenCalledWith(expect.any(Object), {
       profileId: 1,
-      seed: 20_260_824,
-      episodeId: activeEpisodeId,
+      dirtyFromDate: "2041-03-01",
     });
-    expect(services.getModelStatus).toHaveBeenCalledWith(1, activeEpisodeId);
-    expect(unified.rebuild).toHaveBeenCalledWith({
+  });
+
+  it("queues the first model materialization after initialization", async () => {
+    const response = await POST(request("initialize"));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ status: "queued", generation: 7, episodeId: 41 });
+    expect(services.initializeNewModelEpisode).toHaveBeenCalledWith({ profileId: 1 });
+    expect(queue.enqueue).toHaveBeenCalledWith(expect.any(Object), {
       profileId: 1,
-      fromDate: "2041-03-01",
-      toDate: "2041-03-30",
+      dirtyFromDate: "2041-03-01",
     });
-    expect(overlappingResponse.status).toBe(429);
-    expect(overlappingResponse.headers.get("Retry-After")).toBe("1");
-    await expect(overlappingResponse.json()).resolves.toEqual({ error: "operation_in_progress" });
+  });
+
+  it("keeps the existing per-process overlap gate while the request is committing", async () => {
+    let enterQueue!: () => void;
+    let releaseQueue!: () => void;
+    const entered = new Promise<void>((resolve) => { enterQueue = resolve; });
+    const waiting = new Promise<void>((resolve) => { releaseQueue = resolve; });
+    queue.enqueue.mockImplementationOnce(async () => {
+      enterQueue();
+      await waiting;
+      return 7;
+    });
+    const first = POST(request());
+    await entered;
+    const overlap = await POST(request());
+    releaseQueue();
+    expect(overlap.status).toBe(429);
+    expect(await first).toHaveProperty("status", 202);
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes a profile-scoped persisted retry status", async () => {
+    database.refreshJob.mockResolvedValue({
+      requestedGeneration: 8,
+      completedGeneration: 7,
+      lastProgressStage: "retry-wait",
+      lastProgressAt: new Date("2041-03-01T10:00:00Z"),
+      lastErrorType: "DatabaseError",
+      nextAttemptAt: new Date("2041-03-01T10:01:00Z"),
+    });
+    const response = await GET(new Request("http://localhost/api/forecast/action"));
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toMatchObject({
-      episodeId: activeEpisodeId,
-      recoveryRequired: true,
-      recovery: { status: "recovered", episodeId: activeEpisodeId },
-      modelPublicationStatus: "current",
+      state: "retry-wait",
+      generation: 8,
+      completedGeneration: 7,
+      errorType: "DatabaseError",
+      retryAt: "2041-03-01T10:01:00.000Z",
     });
-  });
-
-  it("does not publish Unified state when production generation is stale", async () => {
-    services.recalculateModelEpisode.mockResolvedValue({ status: "ok", episodeId: 42, recoveryRequired: false });
-    services.getModelStatus.mockResolvedValue({
-      episodeStartDate: "2041-03-01",
-      latestModeledDate: "2041-03-30",
-      productionCurrent: false,
-    });
-
-    const response = await POST(request());
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({ modelPublicationStatus: "stale" });
-    expect(unified.rebuild).not.toHaveBeenCalled();
+    expect(database.refreshJob).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 1 } }));
   });
 });

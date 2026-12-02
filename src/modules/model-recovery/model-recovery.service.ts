@@ -24,6 +24,7 @@ import {
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
 } from "@/modules/training/training-refresh-queue";
+import { assertTrainingRefreshWorkerLeaseInTransaction } from "@/modules/training/training-refresh-worker-context";
 
 export class TrainingRefreshVisibilityPendingError extends Error {
   constructor() {
@@ -50,6 +51,9 @@ export async function recoverModelEpisode(
   client: PrismaClient = prisma,
 ) {
   return client.$transaction(async (transaction) => {
+    const profilePersistence = new PhysiologyV7PersistenceRepository(transaction);
+    await profilePersistence.lockProfile(input.profileId);
+    await assertTrainingRefreshWorkerLeaseInTransaction(transaction, input.profileId);
     const episodes = new ModelEpisodeRepository(input.profileId, transaction);
     const recovery = new ModelRecoveryRepository(transaction);
     const episode = input.episodeId === undefined
@@ -62,6 +66,7 @@ export async function recoverModelEpisode(
 
     const latestCompletedDate = latestCompletedLocalDate(input.now ?? new Date(), episode.timezone);
     if (episode.startDate > latestCompletedDate) {
+      await assertTrainingRefreshWorkerLeaseInTransaction(transaction, input.profileId);
       await recovery.markAllStale(episode.id);
       return { status: "not-required" as const, episodeId: episode.id, recoveryRequired: false };
     }
@@ -76,6 +81,7 @@ export async function recoverModelEpisode(
     });
     const continuity = analyzeStateContinuity(days, episode.ecfPolicy);
     if (continuity.unknownIntervals.length === 0) {
+      await assertTrainingRefreshWorkerLeaseInTransaction(transaction, input.profileId);
       await recovery.markAllStale(episode.id);
       return { status: "not-required" as const, episodeId: episode.id, recoveryRequired: false };
     }
@@ -135,6 +141,7 @@ export async function recoverModelEpisode(
       );
     }
     const sourceFingerprint = recoverySourceFingerprint({ episode, days, donorDays });
+    await assertTrainingRefreshWorkerLeaseInTransaction(transaction, input.profileId);
     const persisted = await recovery.persist({
       episodeId: episode.id,
       firstUnknownDate,

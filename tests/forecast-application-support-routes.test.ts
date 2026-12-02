@@ -14,7 +14,9 @@ const v7Persistence = vi.hoisted(() => ({
   readDay: vi.fn(),
 }));
 const unifiedState = vi.hoisted(() => ({ rebuild: vi.fn() }));
+const actionDatabase = vi.hoisted(() => ({ transaction: vi.fn(), activeEpisode: vi.fn(), refreshJob: vi.fn() }));
 const trainingRefresh = vi.hoisted(() => ({
+  enqueueManualModelRecalculationInTransaction: vi.fn(),
   isTrainingRefreshPending: vi.fn(),
   readTrainingRefreshVisibilityFence: vi.fn(),
   trainingRefreshFenceChanged: vi.fn(),
@@ -37,6 +39,13 @@ vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", async (
   };
 });
 vi.mock("@/modules/training/training-refresh-queue", () => trainingRefresh);
+vi.mock("@/lib/db/prisma", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/db/prisma")>();
+  Object.assign(actual.prisma, { $transaction: actionDatabase.transaction });
+  Object.assign(actual.prisma.modelEpisode, { findFirst: actionDatabase.activeEpisode });
+  Object.assign(actual.prisma.trainingRefreshJob, { findUnique: actionDatabase.refreshJob });
+  return actual;
+});
 
 import { GET } from "@/app/api/forecast/context/route";
 import { POST } from "@/app/api/forecast/action/route";
@@ -58,6 +67,9 @@ describe("forecast context route", () => {
     trainingRefresh.isTrainingRefreshPending.mockReturnValue(false);
     trainingRefresh.trainingRefreshWorkerOwnsGeneration.mockResolvedValue(false);
     trainingRefresh.trainingRefreshFenceChanged.mockResolvedValue(false);
+    trainingRefresh.enqueueManualModelRecalculationInTransaction.mockResolvedValue(1);
+    actionDatabase.transaction.mockImplementation(async (callback: (tx: object) => unknown) => callback({}));
+    actionDatabase.activeEpisode.mockResolvedValue({ startDate: "2026-09-15" });
     modelServices.getModelStatus.mockResolvedValue({ productionCurrent: false, latestModeledDate: null });
     v7Persistence.readDay.mockResolvedValue({
       status: "missing",
@@ -185,16 +197,23 @@ describe("forecast recovery and recalculation route", () => {
     vi.clearAllMocks();
     authAccess.getSessionPrincipal.mockResolvedValue({ profileId: 1, userId: "user-1", method: "session" });
     modelServices.getModelStatus.mockResolvedValue({ productionCurrent: false, latestModeledDate: null });
+    actionDatabase.transaction.mockImplementation(async (callback: (tx: object) => unknown) => callback({}));
+    actionDatabase.activeEpisode.mockResolvedValue({ startDate: "2026-09-15" });
+    trainingRefresh.enqueueManualModelRecalculationInTransaction.mockResolvedValue(1);
   });
 
-  it("rejects unknown actions and delegates supported actions", async () => {
+  it("rejects unknown actions, keeps recovery synchronous, and queues model recalculation", async () => {
     expect((await POST(actionRequest("unknown"))).status).toBe(400);
     recoveryServices.recoverModelEpisode.mockResolvedValue({ quality: "healthy" });
     expect((await POST(actionRequest("recover"))).status).toBe(200);
     expect(recoveryServices.recoverModelEpisode).toHaveBeenCalledWith({ profileId: 1, seed: 20_260_824 });
-    modelServices.recalculateModelEpisode.mockResolvedValue({ status: "complete" });
-    expect((await POST(actionRequest("recalculate"))).status).toBe(200);
-    expect(modelServices.recalculateModelEpisode).toHaveBeenCalledWith({ profileId: 1 });
+    const queued = await POST(actionRequest("recalculate"));
+    expect(queued.status).toBe(202);
+    expect(await queued.json()).toMatchObject({ status: "queued", generation: 1 });
+    expect(trainingRefresh.enqueueManualModelRecalculationInTransaction).toHaveBeenCalledWith(expect.any(Object), {
+      profileId: 1,
+      dirtyFromDate: "2026-09-15",
+    });
     expect(recoveryServices.recoverModelEpisode).toHaveBeenCalledTimes(1);
     modelServices.initializeNewModelEpisode.mockResolvedValue({
       id: 12,
@@ -204,58 +223,24 @@ describe("forecast recovery and recalculation route", () => {
     const initialized = await POST(actionRequest("initialize"));
     expect(initialized.status).toBe(200);
     expect(await initialized.json()).toEqual({
-      status: "ok",
+      status: "queued",
+      generation: 1,
       episodeId: 12,
       modelVersion: "bodycast-physiology-v5",
       startDate: "2026-09-15",
     });
     expect(modelServices.initializeNewModelEpisode).toHaveBeenCalledWith({ profileId: 1 });
-    expect(modelServices.recalculateModelEpisode).toHaveBeenLastCalledWith({ profileId: 1 });
-  });
-
-  it("runs recovery automatically after recalculate when a gap remains", async () => {
-    modelServices.recalculateModelEpisode.mockResolvedValue({
-      status: "ok",
-      episodeId: 20,
-      recoveryRequired: true,
-      daysPersisted: 17,
-    });
-    recoveryServices.recoverModelEpisode.mockResolvedValue({
-      status: "ok",
-      recovery: { status: "recovered", observationCount: 2 },
-    });
-    const response = await POST(actionRequest("recalculate"));
-    expect(response.status).toBe(200);
-    expect(recoveryServices.recoverModelEpisode).toHaveBeenCalledWith({
+    expect(trainingRefresh.enqueueManualModelRecalculationInTransaction).toHaveBeenLastCalledWith(expect.any(Object), {
       profileId: 1,
-      seed: 20_260_824,
-      episodeId: 20,
-    });
-    expect(await response.json()).toMatchObject({
-      episodeId: 20,
-      recoveryRequired: true,
-      recovery: { status: "ok", recovery: { status: "recovered" } },
+      dirtyFromDate: "2026-09-15",
     });
   });
 
-  it("keeps recalculate successful when automatic recovery lacks evidence", async () => {
-    modelServices.recalculateModelEpisode.mockResolvedValue({
-      status: "ok",
-      episodeId: 21,
-      recoveryRequired: true,
-    });
-    recoveryServices.recoverModelEpisode.mockRejectedValueOnce(
-      new ModelRecoveryEvidenceError("Need more observations"),
-    );
+  it("queues the latest generation after a refresh request", async () => {
+    trainingRefresh.enqueueManualModelRecalculationInTransaction.mockResolvedValue(2);
     const response = await POST(actionRequest("recalculate"));
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      episodeId: 21,
-      recovery: {
-        status: "insufficient_recovery_evidence",
-        message: "Need more observations",
-      },
-    });
+    expect(response.status).toBe(202);
+    expect(await response.json()).toEqual({ status: "queued", generation: 2 });
   });
 
   it("keeps evidence errors actionable and unexpected errors private", async () => {
@@ -263,7 +248,7 @@ describe("forecast recovery and recalculation route", () => {
     const evidence = await POST(actionRequest("recover"));
     expect(evidence.status).toBe(422);
     expect(await evidence.json()).toMatchObject({ error: "insufficient_recovery_evidence", message: "Need more observations" });
-    modelServices.recalculateModelEpisode.mockRejectedValueOnce(new Error("database secret"));
+    trainingRefresh.enqueueManualModelRecalculationInTransaction.mockRejectedValueOnce(new Error("database secret"));
     const unexpected = await POST(actionRequest("recalculate"));
     expect(unexpected.status).toBe(500);
     expect(await unexpected.json()).toEqual({ error: "recalculation_failed" });

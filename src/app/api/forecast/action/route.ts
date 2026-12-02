@@ -1,10 +1,5 @@
 import { readJson } from "@/modules/days/day.http";
-import {
-  getModelStatus,
-  initializeNewModelEpisode,
-  recalculateModelEpisode,
-} from "@/modules/model-episodes/model-episode.service";
-import { rebuildUnifiedExperimentalPhysiologyStateV1 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
+import { initializeNewModelEpisode } from "@/modules/model-episodes/model-episode.service";
 import {
   EpisodeInitializationError,
   ModelEpisodeNotFoundError,
@@ -17,64 +12,38 @@ import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { tryAcquireOperation } from "@/lib/operation-gate";
 import { ActiveEnergyConvergenceBusyError } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { getSessionPrincipal } from "@/modules/auth/access";
+import { prisma } from "@/lib/db/prisma";
+import { enqueueManualModelRecalculationInTransaction } from "@/modules/training/training-refresh-queue";
 
 export const dynamic = "force-dynamic";
 
 const FORECAST_ACTIONS = new Set(["recover", "recalculate", "initialize"]);
 const DEFAULT_RECOVERY_SEED = 20_260_824;
 
-async function recalculateThenRecover(profileId: number, now?: Date) {
-  const result = await recalculateModelEpisode({ profileId, ...(now ? { now } : {}) });
-  const {
-    activeEnergyModelChangedDays: _activeEnergyModelChangedDays,
-    sourceReplayChanged: _sourceReplayChanged,
-    ...responseResult
-  } = result;
-  void _activeEnergyModelChangedDays;
-  void _sourceReplayChanged;
-  let response: typeof responseResult & { recovery?: unknown } = responseResult;
-  if (result.recoveryRequired) {
-    try {
-      const recovery = await recoverModelEpisode({
-        seed: DEFAULT_RECOVERY_SEED,
-        episodeId: result.episodeId,
-        profileId,
-        ...(now ? { now } : {}),
-      });
-      response = { ...responseResult, recovery };
-    } catch (error) {
-      if (error instanceof ModelRecoveryEvidenceError) {
-        response = {
-          ...responseResult,
-          recovery: {
-            status: "insufficient_recovery_evidence" as const,
-            message: error.message,
-          },
-        };
-      } else {
-        throw error;
-      }
-    }
-  }
-
-  try {
-    const current = await getModelStatus(profileId, result.episodeId);
-    if (!current.productionCurrent || current.latestModeledDate === null) {
-      return { ...response, modelPublicationStatus: "stale" as const };
-    }
-    await rebuildUnifiedExperimentalPhysiologyStateV1({
-      profileId,
-      fromDate: current.episodeStartDate,
-      toDate: current.latestModeledDate,
-    });
-    return { ...response, modelPublicationStatus: "current" as const };
-  } catch (error) {
-    logEvent("warn", "model_recalculation_unified_publication_failed", {
-      stage: "forecast-action-unified-publication",
-      ...errorDiagnosticFields(error),
-    });
-    return { ...response, modelPublicationStatus: "stale" as const };
-  }
+export async function GET(request: Request): Promise<Response> {
+  const principal = await getSessionPrincipal(request);
+  if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const job = await prisma.trainingRefreshJob.findUnique({
+    where: { profileId: principal.profileId },
+    select: {
+      requestedGeneration: true, completedGeneration: true, lastProgressStage: true,
+      lastProgressAt: true, lastErrorType: true, nextAttemptAt: true,
+    },
+  });
+  if (!job) return Response.json({ state: "idle" });
+  const pending = job.requestedGeneration > job.completedGeneration;
+  const state = !pending ? "complete"
+    : job.lastProgressStage === "retry-wait" ? "retry-wait"
+      : job.lastProgressStage === "claimed" || job.lastProgressStage?.includes("-") ? "running" : "queued";
+  return Response.json({
+    state,
+    generation: job.requestedGeneration,
+    completedGeneration: job.completedGeneration,
+    stage: job.lastProgressStage,
+    updatedAt: job.lastProgressAt?.toISOString() ?? null,
+    errorType: pending ? job.lastErrorType : null,
+    retryAt: state === "retry-wait" ? job.nextAttemptAt.toISOString() : null,
+  });
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -95,19 +64,29 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (action === "initialize") {
       const episode = await initializeNewModelEpisode({ profileId: principal.profileId, ...(now ? { now } : {}) });
-      // Initialization creates the active episode and freezes its assumptions;
-      // immediately materialize the available history so Diagnostics is
-      // populated on the same click, including insufficient-history bootstrap
-      // episodes.
-      await recalculateModelEpisode({ profileId: principal.profileId, ...(now ? { now } : {}) });
+      const generation = await prisma.$transaction(async (tx) => enqueueManualModelRecalculationInTransaction(tx, {
+        profileId: principal.profileId,
+        dirtyFromDate: episode.startDate,
+      }));
       return Response.json({
-        status: "ok",
+        status: "queued",
+        generation,
         episodeId: episode.id,
         modelVersion: episode.modelVersion,
         startDate: episode.startDate,
       });
     }
-    return Response.json(await recalculateThenRecover(principal.profileId, now));
+    const episode = await prisma.modelEpisode.findFirst({
+      where: { profileId: principal.profileId, active: true },
+      orderBy: [{ startDate: "asc" }, { id: "asc" }],
+      select: { startDate: true },
+    });
+    if (!episode) return Response.json({ error: "no_active_episode" }, { status: 404 });
+    const generation = await prisma.$transaction(async (tx) => enqueueManualModelRecalculationInTransaction(tx, {
+      profileId: principal.profileId,
+      dirtyFromDate: episode.startDate,
+    }));
+    return Response.json({ status: "queued", generation }, { status: 202 });
   } catch (error) {
     if (error instanceof ActiveEnergyConvergenceBusyError) {
       return Response.json({ error: "model_refresh_pending" }, { status: 503, headers: { "Retry-After": "3" } });

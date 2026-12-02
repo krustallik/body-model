@@ -281,6 +281,35 @@ function limitationCopy(id: DiagnosticsDto["limitations"][number]["id"], uk: boo
   return values[id];
 }
 
+function refreshStageLabel(stage: string | null, uk: boolean): string | null {
+  if (!stage) return null;
+  const labels: Record<string, readonly [string, string]> = {
+    queued: ["У черзі", "Queued"],
+    claimed: ["Почато", "Started"],
+    "invalidate-replay-suffix": ["Підготовка діапазону моделі", "Preparing model range"],
+    "active-energy-production-convergence": ["Перерахунок Active Energy", "Recalculating Active Energy"],
+    "active-energy-candidate-refresh": ["Оновлення оцінок навантаження", "Refreshing load estimates"],
+    "training-glycogen-demand": ["Оновлення потреб силових тренувань", "Updating strength-training demand"],
+    "stepper-glycogen-demand": ["Оновлення потреб крокового тренажера", "Updating stepper demand"],
+    "glycogen-state-suffix": ["Оновлення стану глікогену", "Updating glycogen state"],
+    "glycogen-state-replay": ["Перерахунок глікогену", "Replaying glycogen state"],
+    "relative-muscle-suffix": ["Оновлення м'язових траєкторій", "Updating muscle trajectories"],
+    "relative-muscle-suffix-published": ["Публікація м'язових траєкторій", "Publishing muscle trajectories"],
+    "relative-muscle-suffix-replay": ["Перерахунок м'язових траєкторій", "Replaying muscle trajectories"],
+    "ffm-hypertrophy-suffix": ["Оновлення складу тіла та гіпертрофії", "Updating body composition and hypertrophy"],
+    "clear-exact-training-blocks": ["Завершення оновлення тренувань", "Finishing Training publication"],
+    "model-recovery": ["Оцінка відновлення", "Estimating recovery"],
+    "unified-publication": ["Публікація узгоджених результатів", "Publishing current results"],
+    "unified-publication-candidate-computation": ["Підготовка результатів", "Preparing published results"],
+    "acknowledge-generation": ["Завершення", "Finishing"],
+    "recovered-null-due-at": ["Відновлення завдання оновлення", "Recovering the refresh request"],
+    "stalled-lease-revoked": ["Безпечний повтор завдання", "Safely retrying the refresh"],
+    "recovered-from-source-journal": ["Відновлення оновлення джерел", "Recovering source refresh"],
+  };
+  const label = labels[stage];
+  return label ? label[uk ? 0 : 1] : null;
+}
+
 export function DiagnosticsClient() {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
@@ -291,10 +320,12 @@ export function DiagnosticsClient() {
   const [noActiveModel, setNoActiveModel] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   const [actionComplete, setActionComplete] = useState<RecalculationPublicationStatus | null>(null);
+  const [awaitingCompletionRead, setAwaitingCompletionRead] = useState(false);
   const actionRef = useRef(false);
   const actionControllerRef = useRef<AbortController | null>(null);
   const [readAttempt, setReadAttempt] = useState(0);
   const [refreshPending, setRefreshPending] = useState(false);
+  const [refreshStage, setRefreshStage] = useState<string | null>(null);
 
   const loadDiagnostics = useCallback(async (signal?: AbortSignal) => {
     const response = await fetchCurrentModelRead("/api/diagnostics", {
@@ -313,9 +344,19 @@ export function DiagnosticsClient() {
   useEffect(() => {
     const controller = new AbortController();
     loadDiagnostics(controller.signal)
-      .then((next) => { if (!controller.signal.aborted) { setData(next); setError(null); setRefreshPending(false); } })
+      .then((next) => { if (!controller.signal.aborted) {
+        setData(next);
+        setError(null);
+        setRefreshPending(false);
+        if (awaitingCompletionRead) {
+          setActionComplete("current");
+          setAwaitingCompletionRead(false);
+        }
+      } })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
+        setAwaitingCompletionRead(false);
+        if (cause instanceof ModelRefreshPendingError) setActionComplete(null);
         const failure = cause as DiagnosticsRequestError;
         if (failure.name === "NoActiveModelDiagnosticsError") {
           setData(EMPTY_DIAGNOSTICS);
@@ -326,7 +367,52 @@ export function DiagnosticsClient() {
           : cause instanceof Error ? cause.message : String(cause));
       });
     return () => { controller.abort(); actionControllerRef.current?.abort(); };
-  }, [loadDiagnostics, readAttempt, uk]);
+  }, [awaitingCompletionRead, loadDiagnostics, readAttempt, uk]);
+
+  useEffect(() => {
+    if (!refreshPending) return;
+    const controller = new AbortController();
+    const startedAt = Date.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      if (controller.signal.aborted) return;
+      if (Date.now() - startedAt >= 5 * 60_000) {
+        setError(uk ? "Розрахунок ще триває. Стан можна перевірити пізніше." : "The calculation is still running. Check its status again later.");
+        setRefreshPending(false);
+        return;
+      }
+      try {
+        const response = await fetch("/api/forecast/action", { signal: controller.signal });
+        if (!response.ok) throw new Error("Could not read model recalculation status");
+        const status = await response.json() as { state?: string; stage?: string | null; errorType?: string | null };
+        setRefreshStage(status.stage ?? null);
+        if (status.state === "complete") {
+          setRefreshPending(false);
+          setRefreshStage(null);
+          setAwaitingCompletionRead(true);
+          setReadAttempt((value) => value + 1);
+          return;
+        }
+        if (status.state === "retry-wait") {
+          setError(uk
+            ? "Розрахунок тимчасово не завершився. Повторіть перерахунок пізніше."
+            : "The calculation did not finish yet. Retry it later.");
+          setRefreshPending(false);
+          setRefreshStage(null);
+          return;
+        }
+      } catch (cause: unknown) {
+        if (!controller.signal.aborted) {
+          setError(cause instanceof Error ? cause.message : String(cause));
+          setRefreshPending(false);
+        }
+        return;
+      }
+      timer = setTimeout(() => { void poll(); }, 1_500);
+    };
+    timer = setTimeout(() => { void poll(); }, 1_000);
+    return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer); };
+  }, [refreshPending, uk]);
 
   async function runModelAction(action: "initialize" | "recalculate") {
     if (actionRef.current) return;
@@ -358,7 +444,13 @@ export function DiagnosticsClient() {
           ? initializationFailureMessage(body.reason ?? body.message, locale)
           : (uk ? "Не вдалося перерахувати модель." : "Could not recalculate the model."));
       }
-      const result = await response.json().catch(() => null) as { modelPublicationStatus?: unknown } | null;
+      const result = await response.json().catch(() => null) as { status?: unknown; modelPublicationStatus?: unknown } | null;
+      if (result?.status === "queued") {
+        setNoActiveModel(false);
+        setRefreshStage("queued");
+        setRefreshPending(true);
+        return;
+      }
       const publicationStatus: RecalculationPublicationStatus = result?.modelPublicationStatus === "current"
         ? "current"
         : result?.modelPublicationStatus === "stale" ? "stale" : "unknown";
@@ -400,7 +492,7 @@ export function DiagnosticsClient() {
   const actionLabel = noActiveModel ? noActiveCopy.primaryAction : recalculateCopy.action;
   const actionLoadingLabel = noActiveModel ? noActiveCopy.loadingAction : recalculateCopy.loadingAction;
 
-  return <main className={styles.page}>
+  return <main className={styles.page} aria-busy={refreshPending || recalculating}>
     <div className={styles.topbar}><Link className={styles.brand} href="/dashboard">BodyCast<span>{uk ? "Прозорість моделі" : "Model transparency"}</span></Link><AppNav active="diagnostics" /></div>
     <header className={styles.hero}>
       <div><p className={styles.eyebrow}>{uk ? "Діагностика · не оцінка здоров’я" : "Diagnostics · not a health score"}</p><h1>{uk ? "Що модель знає — і чого не знає." : "What the model knows—and what it does not."}</h1><p>{uk ? "Тут кілька окремих перевірок: дані, підлаштування під вас, пропуски й прогноз. Одного спільного бала немає." : "There are several separate checks: data, tuning to you, gaps, and forecast. There is no single overall score."}</p></div>
@@ -408,18 +500,17 @@ export function DiagnosticsClient() {
     {data && <aside className={styles.accuracyNotice} role="note"><strong>{accuracyEvidence.title}</strong><span>{accuracyEvidence.detail}</span></aside>}
     {!data && !error && <section className={styles.loading} aria-live="polite">{refreshPending ? (uk ? "Модель оновлюється. Перевіряємо готовність…" : "Model updating. Checking readiness…") : (uk ? "Завантажуємо стан моделі…" : "Loading model status…")}</section>}
     {error && <section className={styles.error} role="status"><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : noActiveModel ? (uk ? "Модель ще не створена" : "Model not created yet") : (uk ? "Діагностика недоступна" : "Diagnostics unavailable")}</strong><span>{error}</span><div className={styles.actions}>
-      {!noActiveModel && <button type="button" disabled={recalculating} onClick={() => { setError(null); setReadAttempt((value) => value + 1); }}>{uk ? "Повторити перевірку" : "Check again"}</button>}
-      <button type="button" disabled={recalculating} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button><Link href="/dashboard">{uk ? "Перейти до огляду" : "Go to dashboard"}</Link><Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
+      {!noActiveModel && <button type="button" disabled={recalculating || refreshPending} onClick={() => { setError(null); setReadAttempt((value) => value + 1); }}>{uk ? "Повторити перевірку" : "Check again"}</button>}
+      <button type="button" disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button><Link href="/dashboard">{uk ? "Перейти до огляду" : "Go to dashboard"}</Link><Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
     {data && <>
-      {refreshPending && !error && <p role="status" aria-live="polite">{uk ? "Модель оновлюється. Перевіряємо готовність…" : "Model updating. Checking readiness…"}</p>}
       <section className={styles.recalculateBanner} aria-label={actionLabel}>
         <div><strong>{diagnosticsRecalculateTitle({ noActiveModel, needsRecalculation, daysModeled: data.dataContinuity.modeledDayCount }, locale)}<HelpTip>{uk ? "Кнопка бере записи з таблиці «Історія», заново рахує фізіологічну модель, зберігає результат і за потреби сама оцінює стан після пропуску для Діагностики, Прогнозу та Цілі. Самі записи здоров’я вона не змінює." : "This reads Health History, recalculates the physiology model, saves results, and when needed estimates state after a data gap for Diagnostics, Forecast, and Goal. It does not edit health records."}</HelpTip></strong><span>{noActiveModel ? noActiveCopy.detail : recalculateCopy.hint}</span>{error && noActiveModel && <span>{error}</span>}</div>
         <button type="button" className={needsRecalculation || noActiveModel ? styles.recalculatePrimary : styles.recalculateSecondary} disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button>
       </section>
-      {recalculating ? (
+      {recalculating || (refreshPending && !error) ? (
         <section className={styles.actionProgress} role="status" aria-live="polite" aria-busy="true">
           <span className={styles.actionProgressMarker} aria-hidden="true" />
-          <div><strong>{uk ? "Перераховуємо модель" : "Recalculating the model"}</strong><span>{uk ? "Запит ще виконується. Не запускайте його повторно." : "The request is still running. There is no need to submit it again."}</span></div>
+          <div><strong>{uk ? "Перераховуємо модель" : "Recalculating the model"}</strong><span>{uk ? "Розрахунок триває на сервері й завершиться, навіть якщо закрити цю сторінку." : "The calculation continues on the server if you leave this page."}{refreshStageLabel(refreshStage, uk) ? ` · ${refreshStageLabel(refreshStage, uk)}` : ""}</span></div>
         </section>
       ) : actionComplete ? (
         <p className={styles.actionComplete} role="status" aria-live="polite">{recalculateCompletionMessage(actionComplete, locale)}</p>

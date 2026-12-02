@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const profileRepository = vi.hoisted(() => ({
   get: vi.fn(),
   update: vi.fn(),
+  patchHealthSyncPreferences: vi.fn(),
 }));
 const authAccess = vi.hoisted(() => ({
   getSessionPrincipal: vi.fn().mockResolvedValue({ profileId: 42, userId: "user-42", method: "session" }),
@@ -13,7 +14,7 @@ const authAccess = vi.hoisted(() => ({
 vi.mock("@/modules/profile/profile.repository", () => ({ profileRepository }));
 vi.mock("@/modules/auth/access", () => authAccess);
 
-import { GET, PUT } from "@/app/api/v1/profile/route";
+import { GET, PATCH, PUT } from "@/app/api/v1/profile/route";
 
 const url = "http://localhost/api/v1/profile";
 const profile = {
@@ -36,6 +37,14 @@ function request(body: unknown): Request {
   });
 }
 
+function patchRequest(body: unknown): Request {
+  return new Request(url, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
 describe("/api/v1/profile", () => {
   beforeEach(() => {
     vi.useRealTimers();
@@ -43,6 +52,7 @@ describe("/api/v1/profile", () => {
     authAccess.isTrustedOrigin.mockReturnValue(true);
     profileRepository.get.mockReset();
     profileRepository.update.mockReset();
+    profileRepository.patchHealthSyncPreferences.mockReset();
   });
 
   it("returns null before a profile is created", async () => {
@@ -59,6 +69,32 @@ describe("/api/v1/profile", () => {
     await expect(response.json()).resolves.toMatchObject({
       profile: { targetWeightKg: 81.4, targetDate: "2027-06-01" },
     });
+  });
+
+  it("patches one preference for the authenticated profile without accepting a profile id", async () => {
+    profileRepository.patchHealthSyncPreferences.mockResolvedValue(profile);
+    const response = await PATCH(patchRequest({ healthSyncPreferences: { steps: false } }));
+
+    expect(response.status).toBe(200);
+    expect(profileRepository.patchHealthSyncPreferences).toHaveBeenCalledWith(42, { steps: false });
+    expect(await response.json()).toMatchObject({ profile });
+  });
+
+  it.each([
+    ["profile id spoof", { profileId: 99, healthSyncPreferences: { steps: false } }],
+    ["unknown preference", { healthSyncPreferences: { steps: false, hideBloodPressure: true } }],
+    ["unknown top-level field", { healthSyncPreferences: { steps: false }, userId: "another-user" }],
+  ])("rejects %s", async (_label, body) => {
+    const response = await PATCH(patchRequest(body));
+    expect(response.status).toBe(400);
+    expect(profileRepository.patchHealthSyncPreferences).not.toHaveBeenCalled();
+  });
+
+  it("uses the authenticated profile and rejects unauthenticated preference writes", async () => {
+    authAccess.getSessionPrincipal.mockResolvedValueOnce(null);
+    const response = await PATCH(patchRequest({ healthSyncPreferences: { steps: false } }));
+    expect(response.status).toBe(401);
+    expect(profileRepository.patchHealthSyncPreferences).not.toHaveBeenCalled();
   });
 
   it("updates the authenticated profile and parses decimal comma", async () => {

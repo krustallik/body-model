@@ -1,10 +1,34 @@
 import { z } from "zod";
 import { CalendarDateSchema, parseNullableNumericInput } from "@/modules/days/day.schema";
+import { type HealthSyncPreferences, type HealthSyncPreferenceKey } from "./profile.preferences";
 
 const todayDate = () => new Date().toISOString().slice(0, 10);
 
 export const SexSchema = z.enum(["male", "female"]);
 export const LocaleSchema = z.enum(["uk", "en"]);
+
+export const HealthSyncPreferencesSchema = z.object({
+  weight: z.boolean(),
+  bodyFatPercent: z.boolean(),
+  calories: z.boolean(),
+  protein: z.boolean(),
+  fat: z.boolean(),
+  carbs: z.boolean(),
+  steps: z.boolean(),
+  walkingSpeed: z.boolean(),
+  walkingDistance: z.boolean(),
+  trainingMinutes: z.boolean(),
+  sleepDuration: z.boolean(),
+  restingHeartRate: z.boolean(),
+  watchForStrengthTraining: z.boolean(),
+}).strict();
+
+export const HealthSyncPreferencesPatchSchema = z.object({
+  healthSyncPreferences: HealthSyncPreferencesSchema.partial(),
+}).strict();
+
+export type { HealthSyncPreferences, HealthSyncPreferenceKey };
+export type HealthSyncPreferencesPatch = z.infer<typeof HealthSyncPreferencesPatchSchema>["healthSyncPreferences"];
 
 const requiredNumeric = (schema: z.ZodNumber) =>
   z.preprocess(parseNullableNumericInput, schema);

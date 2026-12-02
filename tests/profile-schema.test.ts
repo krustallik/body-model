@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ProfileInputSchema } from "@/modules/profile/profile.schema";
+import {
+  HealthSyncPreferencesPatchSchema,
+  ProfileInputSchema,
+} from "@/modules/profile/profile.schema";
+import { HEALTH_SYNC_PREFERENCE_DEFAULTS } from "@/modules/profile/profile.preferences";
 
 const validProfile = {
   sex: "male",
@@ -75,5 +79,26 @@ describe("ProfileInputSchema", () => {
     const result = ProfileInputSchema.safeParse({ ...validProfile, dateOfBirth: "2026-08-23" });
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error.issues[0]?.path).toEqual(["dateOfBirth"]);
+  });
+});
+
+describe("HealthSyncPreferencesPatchSchema", () => {
+  it("accepts one known preference so other values can remain unchanged", () => {
+    expect(HealthSyncPreferencesPatchSchema.parse({ healthSyncPreferences: { steps: false } }))
+      .toEqual({ healthSyncPreferences: { steps: false } });
+  });
+
+  it("rejects unknown preference and top-level keys", () => {
+    expect(HealthSyncPreferencesPatchSchema.safeParse({
+      healthSyncPreferences: { steps: false, hideBloodPressure: true },
+    }).success).toBe(false);
+    expect(HealthSyncPreferencesPatchSchema.safeParse({
+      healthSyncPreferences: { steps: false }, profileId: 99,
+    }).success).toBe(false);
+  });
+
+  it("defines exactly thirteen inert preferences with include-all defaults", () => {
+    expect(Object.keys(HEALTH_SYNC_PREFERENCE_DEFAULTS)).toHaveLength(13);
+    expect(Object.values(HEALTH_SYNC_PREFERENCE_DEFAULTS).every(Boolean)).toBe(true);
   });
 });

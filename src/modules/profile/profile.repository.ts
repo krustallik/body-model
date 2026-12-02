@@ -1,6 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-import type { ProfileInput } from "./profile.schema";
+import {
+  HealthSyncPreferencesSchema,
+  type HealthSyncPreferencesPatch,
+  type ProfileInput,
+} from "./profile.schema";
+import { HEALTH_SYNC_PREFERENCE_DEFAULTS } from "./profile.preferences";
 import type { ProfileDto } from "./profile.types";
 
 const profileSelect = {
@@ -12,6 +17,7 @@ const profileSelect = {
   targetWeightKg: true,
   targetDate: true,
   autoAdvanceExercises: true,
+  healthSyncPreferences: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.ProfileSelect;
@@ -24,6 +30,7 @@ function calendarDate(value: Date | null): string | null {
 }
 
 function toDto(record: ProfileRecord): ProfileDto {
+  const parsedPreferences = HealthSyncPreferencesSchema.safeParse(record.healthSyncPreferences);
   return {
     id: record.id,
     locale: record.locale as ProfileDto["locale"],
@@ -33,6 +40,9 @@ function toDto(record: ProfileRecord): ProfileDto {
     targetWeightKg: record.targetWeightKg?.toNumber() ?? null,
     targetDate: record.targetDate ? calendarDate(record.targetDate) : null,
     autoAdvanceExercises: record.autoAdvanceExercises ?? false,
+    healthSyncPreferences: parsedPreferences.success
+      ? parsedPreferences.data
+      : { ...HEALTH_SYNC_PREFERENCE_DEFAULTS },
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };
@@ -75,6 +85,21 @@ export class ProfileRepository {
       select: profileSelect,
     });
     return toDto(record);
+  }
+
+  async patchHealthSyncPreferences(
+    profileId: number,
+    patch: HealthSyncPreferencesPatch,
+  ): Promise<ProfileDto | null> {
+    if (Object.keys(patch).length === 0) return this.get(profileId);
+    const updated = await this.client.$executeRaw(Prisma.sql`
+      UPDATE "Profile"
+      SET "healthSyncPreferences" = "healthSyncPreferences" || ${JSON.stringify(patch)}::jsonb,
+          "updatedAt" = CURRENT_TIMESTAMP
+      WHERE "id" = ${profileId}
+    `);
+    if (updated === 0) return null;
+    return this.get(profileId);
   }
 }
 

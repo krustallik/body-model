@@ -120,4 +120,37 @@ describe("ProfileClient goal ownership", () => {
     expect(routerState.replace).toHaveBeenCalledWith("/login");
     expect(routerState.refresh).toHaveBeenCalledOnce();
   });
+
+  it("shows inert HealthSync preferences and saves one profile-scoped toggle", async () => {
+    const preferences = {
+      weight: true, bodyFatPercent: true, calories: true, protein: true, fat: true, carbs: true,
+      steps: true, walkingSpeed: true, walkingDistance: true, trainingMinutes: true, sleepDuration: true,
+      restingHeartRate: true, watchForStrengthTraining: true,
+    };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/profile" && init?.method === "PATCH") {
+        const patch = JSON.parse(String(init.body)) as { healthSyncPreferences: Partial<typeof preferences> };
+        return Response.json({ profile: { ...legacyProfile, healthSyncPreferences: { ...preferences, ...patch.healthSyncPreferences } } });
+      }
+      if (url === "/api/v1/profile") return Response.json({ profile: { ...legacyProfile, healthSyncPreferences: preferences } });
+      if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      throw new Error(`unexpected ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const user = userEvent.setup();
+    render(<ProfileClient />);
+    expect(await screen.findByText(/do not yet change data imports or display/i)).toBeTruthy();
+    expect(screen.getAllByRole("switch")).toHaveLength(13);
+    const steps = screen.getByRole("switch", { name: "Steps" });
+    expect((steps as HTMLInputElement).checked).toBe(true);
+    await user.click(steps);
+
+    expect(await screen.findByText("Preference saved.")).toBeTruthy();
+    expect((steps as HTMLInputElement).checked).toBe(false);
+    expect(fetchMock).toHaveBeenCalledWith("/api/v1/profile", expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ healthSyncPreferences: { steps: false } }),
+    }));
+  });
 });

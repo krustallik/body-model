@@ -22,6 +22,7 @@ model Profile {
   targetWeightKg                                    Decimal?                                     @db.Decimal(6, 2)
   targetDate                                        DateTime?                                    @db.Date
   autoAdvanceExercises                              Boolean                                      @default(false)
+  healthSyncPreferences                            Json                                         @default("{\"weight\":true,\"bodyFatPercent\":true,\"calories\":true,\"protein\":true,\"fat\":true,\"carbs\":true,\"steps\":true,\"walkingSpeed\":true,\"walkingDistance\":true,\"trainingMinutes\":true,\"sleepDuration\":true,\"restingHeartRate\":true,\"watchForStrengthTraining\":true}")
   createdAt                                         DateTime                                     @default(now())
   updatedAt                                         DateTime                                     @updatedAt
   modelEpisodes                                     ModelEpisode[]

@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildExerciseMuscleMappingSnapshotV7 } from "@/model/physiology-v7/exercise-muscle-mapping-v7";
 import { createUnavailablePhysiologyRuntimeStateV7 } from "@/model/physiology-v7/daily-runtime-v7";
@@ -66,10 +66,16 @@ describe("v7 production rebuild from durable PostgreSQL sources", () => {
   afterAll(async () => {
     await clean();
     if (originalProfile) {
+      const restoredProfile = {
+        ...originalProfile,
+        healthSyncPreferences: originalProfile.healthSyncPreferences === null
+          ? Prisma.JsonNull
+          : originalProfile.healthSyncPreferences as Prisma.InputJsonValue,
+      };
       await prisma.profile.upsert({
         where: { id: profileId },
-        create: originalProfile,
-        update: originalProfile,
+        create: restoredProfile,
+        update: restoredProfile,
       });
     } else {
       await prisma.profile.deleteMany({ where: { id: profileId } });

@@ -1138,7 +1138,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     expect(reclaimed.leaseToken).not.toBe(firstLeaseToken);
   }, 90_000);
 
-  it("republishes the active V4 snapshot after a successful model recalculation", async () => {
+  it("republishes the active V4 snapshot after the request signal is aborted", async () => {
     await prepareCurrentForecastV2(now);
     const health = await prisma.dailyHealthData.findUniqueOrThrow({
       where: { profileId_date: { profileId: 1, date: finalDate } },
@@ -1191,11 +1191,16 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       process.env.BODYCAST_QA_NOW = now.toISOString();
       let response: Response;
       try {
-        response = await postForecastAction(new Request("http://localhost/api/forecast/action", {
+        const clientRequest = new AbortController();
+        const pendingResponse = postForecastAction(new Request("http://localhost/api/forecast/action", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ action: "recalculate" }),
+          signal: clientRequest.signal,
         }));
+        setTimeout(() => clientRequest.abort(), 0);
+        response = await pendingResponse;
+        expect(clientRequest.signal.aborted).toBe(true);
       } finally {
         if (previousQaMode === undefined) delete process.env.BODYCAST_QA_MODE;
         else process.env.BODYCAST_QA_MODE = previousQaMode;
@@ -1204,14 +1209,16 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       }
 
       expect(response.status).toBe(202);
-      const queued = await response.json() as { status: string; generation: number };
-      expect(queued).toMatchObject({ status: "queued" });
+      expect(response.body).not.toBeNull();
+      await response.body?.cancel();
+      const queued = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+      expect(queued.requestedGeneration).toBeGreaterThan(queued.completedGeneration);
       const realNow = new Date();
       vi.setSystemTime(now);
       try {
         expect(await processNextTrainingRefreshJob()).toBe(true);
         const refreshJob = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
-        expect(refreshJob.completedGeneration).toBe(queued.generation);
+        expect(refreshJob.completedGeneration).toBe(queued.requestedGeneration);
       } finally {
         vi.setSystemTime(realNow);
       }

@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { recordRefactorObservation } from "./refactor-comparator/capture";
 import { resolveExerciseInfo } from "@/app/training/exercise-info";
+import { resolveExerciseImageSrc } from "@/app/training/exercise-images";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
 import { BODY_MAP_MEMBERSHIP_V2 } from "@/modules/training/body-map-catalog-v2";
 import {
@@ -11,9 +12,12 @@ import {
 } from "@/modules/training/exercise-anatomy-mapping-v1";
 import {
   EXERCISE_ANATOMY_MAPPING_REGISTRY_V3,
+  EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
   EXERCISE_ANATOMY_MAPPING_V3_VERSION,
+  buildExerciseAnatomySnapshotV3,
   validateExerciseAnatomyMappingRegistryV3,
 } from "@/modules/training/exercise-anatomy-mapping-v3";
+import { resolveBodyMapExerciseMappingV3 } from "@/modules/training/resolve-body-map-exercise-mapping-v3";
 import { projectExerciseAnatomyToBodyMapV2, projectStoredExerciseMappingToBodyMapV2 } from "@/modules/training/body-map-training-exposure-v2";
 import { buildExerciseMuscleMappingSnapshotV7 } from "@/model/physiology-v7/exercise-muscle-mapping-v7";
 
@@ -85,6 +89,53 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
       expect.objectContaining({ groupId: "hamstrings", anatomyId: "hamstrings", exposure: "direct" }),
     ]));
     expect(legacySnapshot).toEqual(before);
+  });
+
+  it("keeps pull-up direct exposure limited to latissimus and preserves old v3 snapshots", () => {
+    for (const stableKey of ["pull_up", "band_assisted_pull_up"] as const) {
+      const current = EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get(stableKey)!;
+      expect(current.mappingVersion).toBe(EXERCISE_ANATOMY_MAPPING_V3_VERSION);
+      expect(current.targets.filter(({ role }) => role === "primary-mover").map(({ anatomyId }) => anatomyId)).toEqual([
+        "latissimus_dorsi",
+      ]);
+      expect(current.targets.find(({ anatomyId }) => anatomyId === "trapezius_middle")?.role).toBe("secondary-mover");
+    }
+
+    const currentSnapshot = buildExerciseAnatomySnapshotV3("band_assisted_pull_up")!;
+    const legacySnapshot = {
+      ...currentSnapshot,
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
+      targets: [
+        { anatomyId: "latissimus_dorsi", role: "primary-mover", coverage: "partial" },
+        { anatomyId: "trapezius_middle", role: "primary-mover", coverage: "partial" },
+        ...["biceps_brachii", "brachialis", "brachioradialis", "forearm_flexor_region"].map((anatomyId) => ({
+          anatomyId, role: "secondary-mover", coverage: "partial",
+        })),
+      ],
+    };
+    const legacyBefore = structuredClone(legacySnapshot);
+    const resolved = resolveBodyMapExerciseMappingV3({ anatomyMappingSnapshotV3: legacySnapshot });
+    expect(resolved).toMatchObject({
+      stableKey: "band_assisted_pull_up",
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_VERSION,
+      targets: expect.arrayContaining([
+        { anatomyId: "latissimus_dorsi", role: "primary-mover", coverage: "partial" },
+        { anatomyId: "trapezius_middle", role: "secondary-mover", coverage: "partial" },
+      ]),
+    });
+    expect(legacySnapshot).toEqual(legacyBefore);
+  });
+
+  it("uses owned exact-variant exercise illustrations and preserves the custom no-image fallback", () => {
+    expect(resolveExerciseImageSrc({ stableKey: "barbell_wrist_curl", catalogName: "Згинання кисті зі штангою" })).toBe("/training/exercises/barbell-wrist-curl.svg");
+    expect(resolveExerciseImageSrc({ stableKey: "band_assisted_pull_up", catalogName: "Підтягування з допомогою гумової стрічки" })).toBe("/training/exercises/band-assisted-pull-up.svg");
+    for (const imagePath of ["/training/exercises/barbell-wrist-curl.svg", "/training/exercises/band-assisted-pull-up.svg"]) {
+      expect(existsSync(resolve(process.cwd(), "public", imagePath.slice(1))), imagePath).toBe(true);
+    }
+    expect(resolveExerciseImageSrc({ snapshotExerciseName: "Unknown custom lift" })).toBeNull();
+    expect(resolveExerciseInfo({ catalogName: "Згинання кисті зі штангою" })).toMatchObject({
+      primaryMusclesUk: "згиначі передпліччя (широка група)",
+    });
   });
 
   it("keeps arbitrary custom exercises unavailable instead of inferring by display name", () => {

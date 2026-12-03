@@ -5,7 +5,8 @@ import {
 import type { AnatomyIdV2 } from "./body-map-catalog-v2";
 
 /** Current qualitative exercise-to-anatomy crosswalk; it is not a muscle-dose model. */
-export const EXERCISE_ANATOMY_MAPPING_V3_VERSION = "bodycast-exercise-anatomy-mapping-v3.0.0" as const;
+export const EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION = "bodycast-exercise-anatomy-mapping-v3.0.0" as const;
+export const EXERCISE_ANATOMY_MAPPING_V3_VERSION = "bodycast-exercise-anatomy-mapping-v3.1.0" as const;
 export const EXERCISE_ANATOMY_TAXONOMY_V3_VERSION = "bodycast-anatomy-taxonomy-v2" as const;
 export const EXERCISE_ANATOMY_SNAPSHOT_V3_CONTRACT = "bodycast-exercise-anatomy-snapshot-v3" as const;
 export const EXERCISE_ANATOMY_SNAPSHOT_V3_PROPERTY = "anatomyMappingSnapshotV3" as const;
@@ -18,7 +19,7 @@ export type ExerciseAnatomyMappingV3Target = {
   coverage: "partial";
 };
 export type ExerciseAnatomyMappingV3 = {
-  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION;
+  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION;
   taxonomyVersion: typeof EXERCISE_ANATOMY_TAXONOMY_V3_VERSION;
   stableKey: CanonicalExerciseStableKey;
   coverage: "partial";
@@ -27,7 +28,7 @@ export type ExerciseAnatomyMappingV3 = {
 };
 export type ExerciseAnatomySnapshotV3 = {
   contractVersion: typeof EXERCISE_ANATOMY_SNAPSHOT_V3_CONTRACT;
-  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION;
+  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION;
   taxonomyVersion: typeof EXERCISE_ANATOMY_TAXONOMY_V3_VERSION;
   stableKey: CanonicalExerciseStableKey;
   availability: "available";
@@ -51,8 +52,8 @@ const definitions = [
   { stableKey: "one_arm_cable_triceps_extension", primary: ["triceps_brachii"] },
   { stableKey: "bent_over_one_arm_dumbbell_triceps_extension", primary: ["triceps_brachii"] },
   { stableKey: "one_arm_seated_cable_row", primary: ["latissimus_dorsi", "trapezius_middle", "rhomboid_region"], secondary: ["biceps_brachii", "deltoid_posterior"] },
-  { stableKey: "pull_up", primary: ["latissimus_dorsi", "trapezius_middle"], secondary: ["biceps_brachii", "brachialis", "brachioradialis", "forearm_flexor_region"] },
-  { stableKey: "band_assisted_pull_up", primary: ["latissimus_dorsi", "trapezius_middle"], secondary: ["biceps_brachii", "brachialis", "brachioradialis", "forearm_flexor_region"] },
+  { stableKey: "pull_up", primary: ["latissimus_dorsi"], secondary: ["trapezius_middle", "biceps_brachii", "brachialis"] },
+  { stableKey: "band_assisted_pull_up", primary: ["latissimus_dorsi"], secondary: ["trapezius_middle", "biceps_brachii"] },
   { stableKey: "hyperextension", primary: ["erector_spinae", "gluteus_maximus", "hamstrings"] },
   { stableKey: "one_arm_concentration_curl", primary: ["biceps_brachii"], secondary: ["brachialis", "brachioradialis"] },
   { stableKey: "incline_seated_rotating_dumbbell_curl", primary: ["biceps_brachii"], secondary: ["brachialis"] },
@@ -149,17 +150,42 @@ export function buildExerciseAnatomySnapshotV3(stableKey: string | null | undefi
   };
 }
 
+function buildPreviousExerciseAnatomySnapshotV3(stableKey: string): ExerciseAnatomySnapshotV3 | null {
+  const current = buildExerciseAnatomySnapshotV3(stableKey);
+  if (!current) return null;
+  const previousTargets = stableKey === "pull_up" || stableKey === "band_assisted_pull_up"
+    ? [
+        { anatomyId: "latissimus_dorsi", role: "primary-mover" as const, coverage: "partial" as const },
+        { anatomyId: "trapezius_middle", role: "primary-mover" as const, coverage: "partial" as const },
+        ...["biceps_brachii", "brachialis", "brachioradialis", "forearm_flexor_region"].map((anatomyId) => ({
+          anatomyId,
+          role: "secondary-mover" as const,
+          coverage: "partial" as const,
+        })),
+      ]
+    : current.targets;
+  return {
+    ...current,
+    mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
+    targets: previousTargets,
+  };
+}
+
 export function parseExerciseAnatomySnapshotV3(value: unknown): ExerciseAnatomySnapshotV3 | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
+  const expected = raw.mappingVersion === EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION
+    ? (typeof raw.stableKey === "string" ? buildPreviousExerciseAnatomySnapshotV3(raw.stableKey) : null)
+    : (raw.mappingVersion === EXERCISE_ANATOMY_MAPPING_V3_VERSION && typeof raw.stableKey === "string"
+      ? buildExerciseAnatomySnapshotV3(raw.stableKey)
+      : null);
   if (raw.contractVersion !== EXERCISE_ANATOMY_SNAPSHOT_V3_CONTRACT
-    || raw.mappingVersion !== EXERCISE_ANATOMY_MAPPING_V3_VERSION
+    || !expected
+    || raw.mappingVersion !== expected.mappingVersion
     || raw.taxonomyVersion !== EXERCISE_ANATOMY_TAXONOMY_V3_VERSION
     || raw.availability !== "available"
     || raw.coverage !== "partial"
     || typeof raw.stableKey !== "string") return null;
-  const expected = buildExerciseAnatomySnapshotV3(raw.stableKey);
-  if (!expected) return null;
   const movement = raw.movementConvention && typeof raw.movementConvention === "object" && !Array.isArray(raw.movementConvention)
     ? raw.movementConvention as Record<string, unknown>
     : null;

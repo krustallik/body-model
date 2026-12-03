@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" role="img" aria-labelledby="title desc">
+  <title id="title">Barbell wrist curl</title>
+  <desc id="desc">Original BodyCast exercise illustration: supported forearms with hands flexing a straight barbell through the wrists.</desc>
+  <rect width="480" height="320" rx="24" fill="#f2f0eb"/>
+  <path d="M78 242h324" fill="none" stroke="#d9d4ca" stroke-linecap="round" stroke-width="4"/>
+  <path d="M103 224h274l-20 24H123z" fill="#4c5965" stroke="#343b45" stroke-linejoin="round" stroke-width="7"/>
+  <path d="M136 220c20-12 42-19 67-22l27 21-7 29-80-2zM344 220c-20-12-42-19-67-22l-27 21 7 29 80-2z" fill="#d5a887" stroke="#343b45" stroke-linejoin="round" stroke-width="7"/>
+  <path d="m182 200 25-42q7-11 20-8l24 7q13 4 11 17l-5 38-35 13z" fill="#4c5965" stroke="#343b45" stroke-linejoin="round" stroke-width="7"/>
+  <path d="m298 200-25-42q-7-11-20-8l-24 7q-13 4-11 17l5 38 35 13z" fill="#4c5965" stroke="#343b45" stroke-linejoin="round" stroke-width="7"/>
+  <path d="m213 166 4 24m50-24-4 24" fill="none" stroke="#d5a887" stroke-linecap="round" stroke-width="10"/>
+  <path d="M122 171h236" fill="none" stroke="#343b45" stroke-linecap="round" stroke-width="12"/>
+  <path d="M113 148v47m-14-39v31m268-39v47m14-39v31" fill="none" stroke="#6e7881" stroke-linecap="round" stroke-width="9"/>
+  <path d="M220 118q20-14 40 0m-37-11-8 11m45-11 8 11" fill="none" stroke="#c96f5c" stroke-linecap="round" stroke-width="5"/>
+  <path d="M240 128v13" fill="none" stroke="#c96f5c" stroke-linecap="round" stroke-width="4"/>
+</svg>

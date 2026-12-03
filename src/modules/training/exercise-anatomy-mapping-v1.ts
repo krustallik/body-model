@@ -206,6 +206,7 @@ export type AnatomyEvidenceDomainV1 =
   | "anatomy-reference"
   | "exercise-biomechanics"
   | "acute-emg"
+  | "acute-performance"
   | "longitudinal-adaptation";
 
 export type AnatomyEvidenceSourceV1 = {
@@ -236,6 +237,8 @@ export const ANATOMY_EVIDENCE_SOURCES_V1: readonly AnatomyEvidenceSourceV1[] = [
   { id: "row-review-pmid-42647355", title: "Electromyographic Analysis of Latissimus Dorsi Activation During Common Resistance Training Exercises: A Narrative Review", url: "https://pubmed.ncbi.nlm.nih.gov/42647355/", domain: "acute-emg", limitations: "Narrative review of heterogeneous EMG studies; does not identify the user's exact one-arm row trajectory." },
   { id: "pullup-pmid-32715526", title: "Avoiding high-risk rotator cuff loading: Muscle force during three pull-up techniques", url: "https://pubmed.ncbi.nlm.nih.gov/32715526/", domain: "exercise-biomechanics", limitations: "Compares three specific pull-up variants; the user's logged grip and technique are unknown." },
   { id: "pullup-pmid-28011412", title: "Electromyographic analysis of muscle activation during pull-up variations", url: "https://pubmed.ncbi.nlm.nih.gov/28011412/", domain: "acute-emg", limitations: "Small acute comparison of grip variants; cannot be applied as a head-specific or hypertrophy score." },
+  { id: "wrist-curl-jstage-2025", title: "The effect of angular velocity of the wrist curl on the muscle activity of the flexor pronator muscles", url: "https://www.jstage.jst.go.jp/article/jelbow/32/2/32_320239/_pdf/-char/ja", domain: "acute-emg", limitations: "Surface EMG in 12 healthy men during supinated dumbbell wrist curls; measured FCR, FCU, and FDS at specified speeds. It does not test barbell curls, individual training dose, or long-term adaptation." },
+  { id: "band-assisted-pullup-jasc", title: "The effects of elastic band assistance during pull-ups", url: "https://www.strengthandconditioning.org/jasc-31-3/3828-original-scientific-research-study-the-effects-of-elastic-band-assistance-during-pull-ups", domain: "acute-performance", limitations: "Compared repetitions to volitional fatigue across two band arrangements and unassisted pull-ups; it did not measure muscle activity or adaptation." },
   { id: "back-extension-pmid-28451436", title: "Loading conditions in the spine, hip and knee during different executions of back extension exercises", url: "https://pubmed.ncbi.nlm.nih.gov/28451436/", domain: "exercise-biomechanics", limitations: "Contrasts dynamic hip and dynamic spine execution; the historical exercise record does not identify either form." },
   { id: "extension-pmid-26504276", title: "Comparison of trunk and hip muscle activity during different degrees of lumbar and hip extension", url: "https://pubmed.ncbi.nlm.nih.gov/26504276/", domain: "acute-emg", limitations: "Small acute study comparing specific extension techniques; not a hypertrophy estimate." },
   { id: "curl-pmc-10054060", title: "Biceps Brachii and Brachioradialis Excitation in Biceps Curl Exercise: Different Handgrips, Different Synergy", url: "https://pmc.ncbi.nlm.nih.gov/articles/PMC10054060/", domain: "acute-emg", limitations: "Compares defined grip conditions; logged variants do not establish grip/rotation timing or head-specific growth." },
@@ -297,6 +300,8 @@ const A = {
   row: "row-review-pmid-42647355",
   pullup: "pullup-pmid-32715526",
   pullupEmg: "pullup-pmid-28011412",
+  wristCurlEmg: "wrist-curl-jstage-2025",
+  bandPullupPerformance: "band-assisted-pullup-jasc",
   backExtension: "back-extension-pmid-28451436",
   extensionEmg: "extension-pmid-26504276",
   curl: "curl-pmc-10054060",
@@ -452,6 +457,20 @@ const mutableExerciseAnatomyEntries: Map<
     supportedRegionalAssociations: [],
     unresolvedDetails: ["No grip-specific, lat-versus-arm, or head-specific ranking."],
   }],
+  ["band_assisted_pull_up", {
+    mappingVersion: EXERCISE_ANATOMY_MAPPING_V1_VERSION,
+    taxonomyVersion: ANATOMY_TAXONOMY_V1_VERSION,
+    stableKey: "band_assisted_pull_up",
+    coverage: "partial",
+    movementConvention: convention("band-assisted-pull-up-v1", ["pull-up on a bar with elastic-band assistance"], ["band arrangement and assistance amount", "grip orientation/width", "top/bottom range", "scapular strategy", "tempo"]),
+    targets: [
+      target("latissimus_dorsi", "primary-mover", "partial", [A.row, A.pullup, A.pullupEmg], "Transferred only as a broad pull-up movement association; band-assisted muscle activity was not measured."),
+      target("trapezius", "stabilizer", "parent-only", [A.deltoid, A.pullup, A.pullupEmg], "General scapular participation is supported for tested pull-up variants; assistance-specific distribution and regional loading are unknown."),
+      target("biceps_brachii", "secondary-mover", "partial", [A.elbowFlexors, A.pullupEmg], "Broad elbow-flexor association transferred from unassisted grip variants; band-assisted activity and relative contribution are unknown."),
+    ],
+    supportedRegionalAssociations: [],
+    unresolvedDetails: [`The elastic-band comparison (${A.bandPullupPerformance}) measured repetitions to fatigue, not muscle activity or adaptation.`, "Do not infer assistance-specific muscle distribution, dose, or hypertrophy."],
+  }],
   ["hyperextension", {
     mappingVersion: EXERCISE_ANATOMY_MAPPING_V1_VERSION,
     taxonomyVersion: ANATOMY_TAXONOMY_V1_VERSION,
@@ -505,6 +524,16 @@ const mutableExerciseAnatomyEntries: Map<
     targets: [target("forearm_flexor_region", "primary-mover", "supported", [A.forearm], "Wrist flexion is associated with the forearm flexor region; individual flexor muscles are not separated.")],
     supportedRegionalAssociations: [],
     unresolvedDetails: ["No individual flexor muscle or precise wrist/finger contribution is assigned."],
+  }],
+  ["barbell_wrist_curl", {
+    mappingVersion: EXERCISE_ANATOMY_MAPPING_V1_VERSION,
+    taxonomyVersion: ANATOMY_TAXONOMY_V1_VERSION,
+    stableKey: "barbell_wrist_curl",
+    coverage: "partial",
+    movementConvention: convention("barbell-wrist-curl-v1", ["wrist curl with a barbell"], ["forearm support and rotation", "bar grip width", "range of motion", "finger contribution"]),
+    targets: [target("forearm_flexor_region", "primary-mover", "partial", [A.forearm, A.wristCurlEmg], "The study supports a broad forearm-flexor-region association in supinated dumbbell wrist curls; barbell-specific and individual-muscle effects are not established.")],
+    supportedRegionalAssociations: [],
+    unresolvedDetails: ["Evidence transfers from a supinated dumbbell wrist-curl task; this barbell variant was not directly measured.", "Do not assign separate FCR/FCU/FDS scores or claim hypertrophy."],
   }],
 ]);
 

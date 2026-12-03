@@ -106,8 +106,6 @@ export const CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
 /** V1's richer anatomy evidence registry has explicit no-map dispositions for new V7 mappings. */
 export const CANONICAL_EXERCISES_WITHOUT_V1_MAPPING = [
   ...CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
-  "band_assisted_pull_up",
-  "barbell_wrist_curl",
 ] as const;
 
 export type CanonicalExerciseStableKey = (typeof CANONICAL_EXERCISE_IDENTITIES)[number]["stableKey"];

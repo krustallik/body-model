@@ -29,7 +29,7 @@ import {
 describe("versioned exercise anatomy mapping v1", () => {
   it("covers each canonical stable key and validates taxonomy, crosswalk, and evidence references", () => {
     expect(validateExerciseAnatomyRegistryV1(CANONICAL_EXERCISE_IDENTITIES.map(({ stableKey }) => stableKey))).toEqual([]);
-    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.size).toBe(13);
+    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.size).toBe(15);
     expect(ANATOMY_ANALYTICS_GROUP_IDS_V1).toEqual([
       "chest", "deltoids", "triceps", "back", "biceps", "forearms", "spinal_extensors", "hip_extensors",
     ]);
@@ -83,6 +83,29 @@ describe("versioned exercise anatomy mapping v1", () => {
 
     const triceps = EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.get("one_arm_cable_triceps_extension")!;
     expect(triceps.targets.map(({ anatomyId }) => anatomyId)).toEqual(["triceps_brachii"]);
+  });
+
+  it("maps the new wrist-curl and band-assisted pull-up variants with explicit evidence limits", () => {
+    const wristCurl = EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.get("barbell_wrist_curl")!;
+    expect(wristCurl.targets).toEqual([
+      expect.objectContaining({
+        anatomyId: "forearm_flexor_region",
+        role: "primary-mover",
+        coverage: "partial",
+        evidenceIds: expect.arrayContaining(["wrist-curl-jstage-2025"]),
+      }),
+    ]);
+    expect(wristCurl.unresolvedDetails).toContain("Evidence transfers from a supinated dumbbell wrist-curl task; this barbell variant was not directly measured.");
+
+    const bandPullUp = EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.get("band_assisted_pull_up")!;
+    expect(bandPullUp.targets.map(({ anatomyId, role }) => [anatomyId, role])).toEqual([
+      ["latissimus_dorsi", "primary-mover"],
+      ["trapezius", "stabilizer"],
+      ["biceps_brachii", "secondary-mover"],
+    ]);
+    expect(bandPullUp.unresolvedDetails.join(" ")).toContain("band-assisted-pullup-jasc");
+    expect(bandPullUp.unresolvedDetails.join(" ")).toContain("not muscle activity");
+    expect(ANATOMY_EVIDENCE_SOURCES_V1.find(({ id }) => id === "band-assisted-pullup-jasc")?.domain).toBe("acute-performance");
   });
 
   it("does not resolve custom exercises by display-name similarity", () => {

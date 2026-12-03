@@ -15,6 +15,7 @@ import {
   EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
   EXERCISE_ANATOMY_MAPPING_V3_VERSION,
   buildExerciseAnatomySnapshotV3,
+  parseExerciseAnatomySnapshotV3,
   validateExerciseAnatomyMappingRegistryV3,
 } from "@/modules/training/exercise-anatomy-mapping-v3";
 import { resolveBodyMapExerciseMappingV3 } from "@/modules/training/resolve-body-map-exercise-mapping-v3";
@@ -35,6 +36,17 @@ const publicManifest = JSON.parse(readFileSync(
 )) as PublicManifest;
 
 describe("complete exercise-to-Body Map anatomy mapping v3", () => {
+  it("keeps the read-only registry Map interface enumerable through forEach", () => {
+    const visited = new Map<string, string>();
+    EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.forEach((value, key, map) => {
+      expect(map).toBe(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3);
+      visited.set(key, value.stableKey);
+    });
+
+    expect(visited.size).toBe(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.size);
+    expect(visited.get("hyperextension")).toBe("hyperextension");
+  });
+
   it("maps every canonical local exercise to primary anatomy represented by the actual 3D manifest", () => {
     expect(validateExerciseAnatomyMappingRegistryV3()).toEqual([]);
     expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.size).toBe(CANONICAL_EXERCISE_IDENTITIES.length);
@@ -144,6 +156,21 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
       ]),
     });
     expect(legacySnapshot).toEqual(legacyBefore);
+  });
+
+  it("parses previous-version snapshots for unchanged exercises and rejects array movement metadata", () => {
+    const currentSnapshot = buildExerciseAnatomySnapshotV3("hyperextension")!;
+    const previousSnapshot = {
+      ...currentSnapshot,
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
+    };
+
+    expect(parseExerciseAnatomySnapshotV3(previousSnapshot)).toMatchObject({
+      stableKey: "hyperextension",
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
+      targets: currentSnapshot.targets,
+    });
+    expect(parseExerciseAnatomySnapshotV3({ ...currentSnapshot, movementConvention: [] })).toBeNull();
   });
 
   it("uses owned exact-variant exercise illustrations and preserves the custom no-image fallback", () => {

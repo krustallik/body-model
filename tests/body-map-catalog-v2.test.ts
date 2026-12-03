@@ -102,7 +102,7 @@ describe("Body Map catalog, navigation and exposure contracts v2", () => {
     expect(fixture.find(({ groupId }) => groupId === "deltoids")?.status).toBe("recorded-indirect");
     expect(fixture.find(({ groupId }) => groupId === "quadriceps")?.status).toBe("no-recorded-mapped-exposure");
     expect(fixture.find(({ groupId }) => groupId === "rotator_cuff")?.status).toBe("unavailable");
-    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.size).toBe(13);
+    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V1.size).toBe(15);
   });
 
   it("keeps unknown anatomy mapping coverage out of the zero-activity state", () => {

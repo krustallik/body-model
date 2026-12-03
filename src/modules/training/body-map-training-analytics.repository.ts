@@ -21,7 +21,9 @@ export async function readBodyMapTrainingAnalyticsV1(
   months?: BodyMapAnalyticsMonthsV1,
 ): Promise<BodyMapTrainingAnalyticsResponseV1> {
   const modelEpisodes = new ModelEpisodeRepository(profileId);
-  const activeEpisode = await modelEpisodes.getActive();
+  // Episode timezone improves date-only boundaries, but its lookup is not a
+  // prerequisite for the underlying training analytics.
+  const activeEpisode = await modelEpisodes.getActive().catch(() => null);
   const calendarTimeZone = activeEpisode?.timezone ?? DEFAULT_TIME_ZONE;
   const periodStart = bodyMapAnalyticsWindowStartV1({ now, weeks, months });
   // Preserve the existing 12-week per-user baseline needed to classify lighter sessions.

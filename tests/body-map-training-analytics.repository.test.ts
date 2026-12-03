@@ -131,6 +131,20 @@ describe("Body Map analytics repository", () => {
     expect(mocks.health.mock.calls[0]?.[0].where.date).toEqual({ gte: "2026-03-05", lte: "2026-04-02" });
   });
 
+  it("keeps training analytics available when active episode lookup fails", async () => {
+    mocks.activeEpisode.mockRejectedValue(new Error("episode store unavailable"));
+
+    const result = await readBodyMapTrainingAnalyticsV1(41, 4, new Date("2026-09-10T00:00:00.000Z"));
+
+    expect(result.sessions.map(({ id }) => id)).toEqual([41]);
+    expect(result.energyBalanceContext).toMatchObject({
+      status: "unavailable",
+      reason: "model-energy-not-current",
+      sourceEpisodeId: null,
+    });
+    expect(mocks.sessions).toHaveBeenCalledOnce();
+  });
+
   it("reads a post-session assessment independently from the legacy training intent", async () => {
     mocks.sessions.mockResolvedValue([{
       id: 42,

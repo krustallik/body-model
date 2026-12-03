@@ -59,6 +59,77 @@ function makeExternalPayload() {
 }
 
 describe("versioned persisted load-accounting breakdown", () => {
+  it("requires persisted session, exercise, and set identities before producing a breakdown", () => {
+    const validExercise = {
+      sessionExerciseId: 101,
+      exerciseOrder: 0,
+      exerciseName: "Hyperextension",
+      identity: { status: "known-legacy" as const, stableKey: "hyperextension" },
+      resistanceHint: "external" as const,
+      configSnapshot: LEGACY_LOAD_CONFIGS_V1.hyperextension,
+      sets: [{ strengthSetId: 201, setNumber: 1, reps: 2, weightKg: 5, bandNominalResistanceKg: null }],
+    };
+    const run = (sessionId: number, exercise = validExercise) => calculateLoadAccountingWithBreakdownV1({
+      sessionId,
+      localDate: "2026-09-24",
+      exercises: [exercise],
+    });
+
+    expect(() => run(0)).toThrow("Stage 02 breakdown requires a persisted session id");
+    expect(() => run(91.5)).toThrow("Stage 02 breakdown requires a persisted session id");
+    expect(() => run(91, { ...validExercise, sessionExerciseId: 0 })).toThrow("Stage 02 breakdown requires persisted exercise identity and order");
+    expect(() => run(91, { ...validExercise, exerciseOrder: -1 })).toThrow("Stage 02 breakdown requires persisted exercise identity and order");
+    expect(() => run(91, { ...validExercise, exerciseName: "   " })).toThrow("Stage 02 breakdown requires persisted exercise identity and order");
+    expect(() => run(91, { ...validExercise, sets: [{ ...validExercise.sets[0]!, strengthSetId: 0 }] }))
+      .toThrow("Stage 02 breakdown requires persisted set identity and order");
+    expect(() => run(91, { ...validExercise, sets: [{ ...validExercise.sets[0]!, setNumber: 0 }] }))
+      .toThrow("Stage 02 breakdown requires persisted set identity and order");
+  });
+
+  it("preserves as-of model reference provenance and whether its uncertainty was reported", () => {
+    const localDate = "2026-09-24";
+    const reference = {
+      status: "model-estimated" as const,
+      valueKg: 81,
+      localDate,
+      source: "bodycast-as-of-model" as const,
+      sourceId: "model-result-42",
+      modelVersion: "bodyweight-reference-v2",
+      uncertainty: { standardDeviationKg: 2.5 },
+    };
+    const calculate = (uncertainty: unknown | null) => calculateLoadAccountingWithBreakdownV1({
+      sessionId: 92,
+      localDate,
+      bodyweightReference: { ...reference, uncertainty },
+      exercises: [{
+        sessionExerciseId: 102,
+        exerciseOrder: 0,
+        exerciseName: "Pull Up",
+        identity: { status: "known-legacy", stableKey: "pull_up" },
+        resistanceHint: "bodyweight",
+        configSnapshot: LEGACY_LOAD_CONFIGS_V1.pull_up,
+        sets: [{ strengthSetId: 202, setNumber: 1, reps: 6, weightKg: null, bandNominalResistanceKg: null }],
+      }],
+    });
+
+    for (const [uncertainty, uncertaintyStatus] of [[reference.uncertainty, "reported"], [null, "not-reported"]] as const) {
+      const result = calculate(uncertainty);
+      expect(result.result.bodyweight.referenceVolume.provenance).toContainEqual(expect.objectContaining({
+        kind: "bodycast-as-of-model",
+        version: "bodyweight-reference-v2",
+        sourceId: "model-result-42",
+        localDate,
+        uncertaintyStatus,
+        stableKey: "pull_up",
+      }));
+      expect(result.breakdown.rows[0]?.contributions).toContainEqual(expect.objectContaining({
+        category: "bodyweightReferenceVolume",
+        availability: "available",
+        value: 486,
+      }));
+    }
+  });
+
   it("marks overflowing legacy additional load unavailable in both the aggregate and per-set breakdown", () => {
     const legacyOverride = { additionalLoadKg: 1e308 };
     const calculated = calculateLoadAccountingWithBreakdownV1({
@@ -299,6 +370,61 @@ describe("versioned persisted load-accounting breakdown", () => {
     expect(row.contributions.some(({ category }) => category === "bandNominalPerLoggedSide")).toBe(false);
     expect(calculated.result.bandNominalIndex.leftSide.value! + calculated.result.bandNominalIndex.rightSide.value!)
       .toBe(480);
+  });
+
+  it("keeps asymmetric band contributions and marks missing reps unavailable", () => {
+    const config = LEGACY_LOAD_CONFIGS_V1.cable_leg_curl;
+    const calculated = calculateLoadAccountingWithBreakdownV1({
+      sessionId: 93,
+      localDate: "2026-09-24",
+      exercises: [{
+        sessionExerciseId: 103,
+        exerciseOrder: 0,
+        exerciseName: "Cable Leg Curl",
+        identity: { status: "known-legacy", stableKey: "cable_leg_curl" },
+        resistanceHint: "band-nominal",
+        configSnapshot: config,
+        sets: [
+          {
+            strengthSetId: 203,
+            setNumber: 1,
+            reps: 12,
+            weightKg: null,
+            bandNominalResistanceKg: 20,
+            override: {
+              repsMeaning: "per-side",
+              reps: { kind: "asymmetric-per-side", left: 12, right: 10 },
+            },
+          },
+          {
+            strengthSetId: 204,
+            setNumber: 2,
+            reps: null,
+            weightKg: null,
+            bandNominalResistanceKg: 20,
+          },
+        ],
+      }],
+    });
+
+    expect(calculated.result.bandNominalIndex.leftSide.value).toBe(240);
+    expect(calculated.result.bandNominalIndex.rightSide.value).toBe(200);
+    expect(calculated.breakdown.rows[0]?.contributions).toEqual(expect.arrayContaining([
+      expect.objectContaining({ category: "bandNominalLeftSide", value: 240, availability: "available" }),
+      expect.objectContaining({ category: "bandNominalRightSide", value: 200, availability: "available" }),
+    ]));
+    expect(calculated.breakdown.rows[1]?.contributions).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        category: "bandNominalPerLoggedSide",
+        value: null,
+        availability: "unavailable",
+        unavailableReason: "missing-repetitions",
+      }),
+    ]));
+    expect(calculated.result.bandNominalIndex.perLoggedSide.coverage.omittedReasons)
+      .toEqual({ "asymmetric-side-breakdown": 1, "missing-repetitions": 1 });
+    expect(calculated.result.bandNominalIndex.leftSide.coverage.omittedReasons).toEqual({});
+    expect(calculated.result.bandNominalIndex.rightSide.coverage.omittedReasons).toEqual({});
   });
 
   it.each([

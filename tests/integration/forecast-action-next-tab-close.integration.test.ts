@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { PrismaClient } from "@prisma/client";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
@@ -94,7 +94,19 @@ async function stopNextServer(): Promise<void> {
   });
 }
 
-describe.sequential("Forecast action through Next.js after a real Chromium tab closes", () => {
+async function attemptCleanup(
+  errors: unknown[],
+  description: string,
+  cleanup: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await cleanup();
+  } catch (error) {
+    errors.push(new Error(`Cleanup failed: ${description}`, { cause: error }));
+  }
+}
+
+describe.sequential("Next.js requests after real Chromium tabs close", () => {
   beforeAll(async () => {
     const identity = await prisma.$queryRaw<Array<{ databaseName: string; databaseUser: string }>>`
       SELECT current_database() AS "databaseName", current_user AS "databaseUser"
@@ -201,31 +213,39 @@ describe.sequential("Forecast action through Next.js after a real Chromium tab c
   }, 150_000);
 
   afterAll(async () => {
-    await stopNextServer();
-    await browser?.close();
-    if (profileId !== null) {
-      await prisma.trainingSourceChange.deleteMany({ where: { profileId } });
-      await prisma.trainingRefreshJob.deleteMany({ where: { profileId } });
-      await prisma.physiologyV7DailyResult.deleteMany({ where: { profileId } });
-      await prisma.physiologyV7ShadowDiagnostic.deleteMany({ where: { profileId } });
-      await prisma.fatWeightShadowV1Result.deleteMany({ where: { profileId } });
-      await prisma.experimentalFatWeightUncertaintyShadow.deleteMany({ where: { profileId } });
-      await prisma.experimentalGlycogenRepletionShadow.deleteMany({ where: { profileId } });
-      await prisma.experimentalGlycogenAssociatedWaterShadow.deleteMany({ where: { profileId } });
-      await prisma.experimentalGlycogenStateShadow.deleteMany({ where: { profileId } });
-      await prisma.experimentalSkeletalMuscleDeltaShadow.deleteMany({ where: { profileId } });
-      await prisma.experimentalCessationDetrainingShadow.deleteMany({ where: { profileId } });
-      await prisma.experimentalLocalHypertrophyResponseShadow.deleteMany({ where: { profileId } });
-      await prisma.experimentalFfmRetentionShadow.deleteMany({ where: { profileId } });
-      await prisma.unifiedExperimentalPhysiologyState.deleteMany({ where: { profileId } });
-      await prisma.unifiedExperimentalPhysiologyStateV2.deleteMany({ where: { profileId } });
-      await prisma.modelEpisode.deleteMany({ where: { profileId } });
-      await prisma.dailyHealthData.deleteMany({ where: { profileId } });
-      await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
-      await prisma.profile.delete({ where: { id: profileId } });
+    const cleanupErrors: unknown[] = [];
+    try {
+      await attemptCleanup(cleanupErrors, "stop Next.js server", stopNextServer);
+      await attemptCleanup(cleanupErrors, "close Chromium browser", async () => browser?.close());
+      if (profileId !== null) {
+        const cleanupProfileId = profileId;
+        await attemptCleanup(cleanupErrors, "delete training source changes", async () => prisma.trainingSourceChange.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete training refresh jobs", async () => prisma.trainingRefreshJob.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete V7 daily results", async () => prisma.physiologyV7DailyResult.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete V7 shadow diagnostics", async () => prisma.physiologyV7ShadowDiagnostic.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete fat-weight shadow results", async () => prisma.fatWeightShadowV1Result.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete fat-weight uncertainty shadows", async () => prisma.experimentalFatWeightUncertaintyShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete glycogen repletion shadows", async () => prisma.experimentalGlycogenRepletionShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete glycogen water shadows", async () => prisma.experimentalGlycogenAssociatedWaterShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete glycogen state shadows", async () => prisma.experimentalGlycogenStateShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete skeletal muscle shadows", async () => prisma.experimentalSkeletalMuscleDeltaShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete cessation detraining shadows", async () => prisma.experimentalCessationDetrainingShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete local hypertrophy shadows", async () => prisma.experimentalLocalHypertrophyResponseShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete FFM retention shadows", async () => prisma.experimentalFfmRetentionShadow.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete unified physiology state", async () => prisma.unifiedExperimentalPhysiologyState.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete unified physiology v2 state", async () => prisma.unifiedExperimentalPhysiologyStateV2.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete model episodes", async () => prisma.modelEpisode.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete synthetic daily health rows", async () => prisma.dailyHealthData.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete V7 lifecycle", async () => prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup(cleanupErrors, "delete synthetic profile", async () => prisma.profile.delete({ where: { id: cleanupProfileId } }));
+      }
+      await attemptCleanup(cleanupErrors, "delete synthetic user", async () => prisma.user.deleteMany({ where: { id: userId } }));
+    } finally {
+      await attemptCleanup(cleanupErrors, "disconnect Prisma", () => prisma.$disconnect());
     }
-    await prisma.user.deleteMany({ where: { id: userId } });
-    await prisma.$disconnect();
+    if (cleanupErrors.length > 0) {
+      throw new AggregateError(cleanupErrors, "Next.js/Chromium integration teardown did not fully clean up");
+    }
   });
 
   it("commits and completes the requested generation after Chromium closes the requesting page", async () => {
@@ -299,4 +319,167 @@ describe.sequential("Forecast action through Next.js after a real Chromium tab c
     expect(completed.completedGeneration).toBe(queued.requestedGeneration);
     expect(completed.manualRecalculationGeneration).toBe(queued.requestedGeneration);
   }, 180_000);
+
+  it("keeps an empty live session after tab close until the next lazy-expiry request", async () => {
+    if (!origin || !browser || profileId === null) throw new Error("E2E fixture was not initialized");
+    const fixtureProfileId = profileId;
+
+    const catalogStableKey = `t2_browser_expiry_${userId.replaceAll("-", "")}`;
+    const programName = "Synthetic empty-session expiry program";
+    let programId: number | null = null;
+    let startingPage: Page | null = null;
+    let nextPage: Page | null = null;
+    let sessionId: number | null = null;
+    let testError: unknown;
+    const sessionLifecycleWrites: string[] = [];
+
+    const cookieOptions = authCookies.map((cookie) => {
+      const separator = cookie.indexOf("=");
+      return {
+        name: cookie.slice(0, separator),
+        value: cookie.slice(separator + 1),
+        url: origin!,
+        httpOnly: true,
+        sameSite: "Lax" as const,
+      };
+    });
+
+    try {
+      const { TrainingService } = await import("@/modules/training/training.service");
+      const service = new TrainingService(prisma);
+      const catalog = await prisma.exerciseCatalog.create({
+        data: {
+          profileId: fixtureProfileId,
+          name: "Synthetic empty-session expiry exercise",
+          stableKey: catalogStableKey,
+        },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: programName,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, fixtureProfileId);
+      programId = program.id;
+
+      startingPage = await browser.newPage();
+      await startingPage.context().addCookies(cookieOptions);
+      await startingPage.goto(origin);
+      const started = await startingPage.evaluate(async (programId) => {
+        const response = await fetch("/api/v1/training/sessions/start", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ programId, timeZone: "UTC" }),
+        });
+        return { status: response.status, body: await response.json() as { session?: { id: number } } };
+      }, program.id);
+      expect(started.status).toBe(201);
+      sessionId = started.body.session?.id ?? null;
+      expect(sessionId).toEqual(expect.any(Number));
+
+      const beforeClose = await prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: sessionId! },
+        select: {
+          profileId: true,
+          status: true,
+          entryMode: true,
+          webStartedAt: true,
+          exercises: { select: { sets: { select: { id: true } } } },
+        },
+      });
+      expect(beforeClose).toMatchObject({
+        profileId: fixtureProfileId,
+        status: "ACTIVE",
+        entryMode: "LIVE",
+        webStartedAt: expect.any(Date),
+        exercises: [{ sets: [] }],
+      });
+
+      await startingPage.goto(`${origin}/training/sessions/${sessionId}`);
+      await startingPage.getByRole("heading", { name: new RegExp(programName) }).waitFor();
+      expect(new URL(startingPage.url()).pathname).toBe(`/training/sessions/${sessionId}`);
+      startingPage.on("request", (request) => {
+        const requestPath = new URL(request.url()).pathname;
+        if (
+          request.method() !== "GET"
+          && requestPath.startsWith(`/api/v1/training/sessions/${sessionId}`)
+        ) {
+          sessionLifecycleWrites.push(`${request.method()} ${requestPath}`);
+        }
+      });
+
+      await startingPage.close({ runBeforeUnload: true });
+      expect(startingPage.isClosed()).toBe(true);
+      expect(sessionLifecycleWrites).toEqual([]);
+
+      // Age the persisted server timestamp instead of waiting 30 minutes. Since
+      // the browser is closed, no browser timer can clean this row up; lazy
+      // expiry must wait for the next ordinary authenticated session request.
+      await prisma.strengthDiarySession.update({
+        where: { id: sessionId! },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+      expect(await prisma.strengthDiarySession.findUnique({
+        where: { id: sessionId! },
+        select: { status: true },
+      })).toEqual({ status: "ACTIVE" });
+
+      nextPage = await browser.newPage();
+      try {
+        await nextPage.context().addCookies(cookieOptions);
+        const response = await nextPage.goto(`${origin}/api/v1/training/sessions/${sessionId}`);
+        expect(response?.status()).toBe(404);
+        await expect(prisma.strengthDiarySession.findUnique({
+          where: { id: sessionId! },
+          select: { id: true },
+        })).resolves.toBeNull();
+        expect(await prisma.strengthSessionExercise.count({ where: { sessionId: sessionId! } })).toBe(0);
+      } finally {
+        await nextPage.close();
+        nextPage = null;
+      }
+    } catch (error) {
+      testError = error;
+    }
+
+    const cleanupErrors: unknown[] = [];
+    await attemptCleanup(cleanupErrors, "close lazy-expiry second page", async () => {
+      if (nextPage && !nextPage.isClosed()) await nextPage.close();
+    });
+    await attemptCleanup(cleanupErrors, "close lazy-expiry starting page", async () => {
+      if (startingPage && !startingPage.isClosed()) await startingPage.close();
+    });
+
+    let cleanupProgramId = programId;
+    if (cleanupProgramId === null) {
+      try {
+        cleanupProgramId = (await prisma.trainingProgram.findFirst({
+          where: { profileId: fixtureProfileId, name: programName },
+          select: { id: true },
+        }))?.id ?? null;
+      } catch (error) {
+        cleanupErrors.push(new Error("Cleanup failed: find partially created synthetic program", { cause: error }));
+      }
+    }
+    if (cleanupProgramId !== null) {
+      await attemptCleanup(cleanupErrors, "delete lazy-expiry sessions", async () => prisma.strengthDiarySession.deleteMany({
+        where: { profileId: fixtureProfileId, programId: cleanupProgramId! },
+      }));
+    } else if (sessionId !== null) {
+      await attemptCleanup(cleanupErrors, "delete lazy-expiry session", async () => prisma.strengthDiarySession.deleteMany({
+        where: { id: sessionId!, profileId: fixtureProfileId },
+      }));
+    }
+    await attemptCleanup(cleanupErrors, "delete synthetic training program", async () => prisma.trainingProgram.deleteMany({
+      where: { profileId: fixtureProfileId, name: programName },
+    }));
+    await attemptCleanup(cleanupErrors, "delete synthetic exercise catalog row", async () => prisma.exerciseCatalog.deleteMany({
+      where: { profileId: fixtureProfileId, stableKey: catalogStableKey },
+    }));
+
+    if (cleanupErrors.length > 0) {
+      if (testError !== undefined) cleanupErrors.unshift(new Error("T2 browser acceptance test failed", { cause: testError }));
+      throw new AggregateError(cleanupErrors, "T2 browser acceptance test or teardown failed");
+    }
+    if (testError !== undefined) throw testError;
+  }, 90_000);
 });

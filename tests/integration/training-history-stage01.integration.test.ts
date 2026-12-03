@@ -1151,6 +1151,93 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
     }
   });
 
+  it("preserves a first set that commits after empty-session expiry is selected", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    let sessionId: number | null = null;
+    let releaseExpiry!: () => void;
+    let markExpiryCandidate!: () => void;
+    const expiryReleased = new Promise<void>((resolve) => { releaseExpiry = resolve; });
+    const expiryCandidateSelected = new Promise<void>((resolve) => { markExpiryCandidate = resolve; });
+    let expiryRequest: Promise<Awaited<ReturnType<TrainingService["getSession"]>>> | null = null;
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-empty-expiry-race-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+      const empty = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionId = empty.id;
+      const exerciseId = empty.exercises[0]!.id;
+      await db.strengthDiarySession.update({
+        where: { id: empty.id },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+
+      class PausedExpiryRepository extends TrainingRepository {
+        override async finishInactiveSessions(input: { profileId: number; now?: Date }) {
+          const candidates = await super.finishInactiveSessions(input);
+          if (candidates.some(({ id, action }) => id === empty.id && action === "delete-empty")) {
+            markExpiryCandidate();
+            await expiryReleased;
+          }
+          return candidates;
+        }
+      }
+
+      const expiryService = new TrainingService(db, new PausedExpiryRepository(db));
+      expiryRequest = expiryService.getSession(empty.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          expiryCandidateSelected,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("expired empty-session candidate was not selected")), 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+
+      const createdSet = await service.createSet(empty.id, exerciseId, {
+        reps: 12,
+        weightKg: 10,
+        completedAt: new Date().toISOString(),
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID, `stage02-empty-expiry-race-${empty.id}`);
+      releaseExpiry();
+      const resumed = await expiryRequest;
+
+      expect(createdSet.reps).toBe(12);
+      expect(resumed?.status).toBe("ACTIVE");
+      expect(resumed?.exercises.flatMap(({ sets }) => sets).map(({ id }) => id)).toContain(createdSet.id);
+      expect(await db.strengthDiarySession.findUnique({
+        where: { id: empty.id },
+        select: { status: true },
+      })).toEqual({ status: "ACTIVE" });
+      expect(await db.strengthSet.count({ where: { id: createdSet.id } })).toBe(1);
+      expect(await db.trainingSetCreateOperation.findFirst({
+        where: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, sessionId: empty.id },
+        select: { state: true },
+      })).toEqual({ state: "COMMITTED" });
+      expect((await service.getSession(empty.id, TRAINING_HISTORY_STAGE01_PROFILE_ID))?.status).toBe("ACTIVE");
+    } finally {
+      releaseExpiry();
+      if (expiryRequest) await expiryRequest.catch(() => null);
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionId === null ? [] : [sessionId],
+      });
+      if (sessionId !== null) await db.strengthDiarySession.deleteMany({ where: { id: sessionId } });
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  }, 90_000);
+
   it("finishes with unavailable bodyweight mass while preserving external metrics", async () => {
     const db = prisma!;
     let programId: number | null = null;

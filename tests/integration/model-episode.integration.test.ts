@@ -1097,56 +1097,127 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
 
   it("republishes the active V4 snapshot after a successful model recalculation", async () => {
     await prepareCurrentForecastV2(now);
-    await prisma.$transaction(async (tx) => {
-      const lifecycle = new PhysiologyV7PersistenceRepository(tx);
-      await lifecycle.lockProfile(1);
-      await lifecycle.invalidateUnifiedPublication(1);
+    const health = await prisma.dailyHealthData.findUniqueOrThrow({
+      where: { profileId_date: { profileId: 1, date: finalDate } },
     });
-    expect(await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } }))
-      .toMatchObject({ unifiedPublishedGeneration: null, unifiedPublishedRolloutEpoch: null });
-
-    const previousQaMode = process.env.BODYCAST_QA_MODE;
-    const previousQaNow = process.env.BODYCAST_QA_NOW;
-    process.env.BODYCAST_QA_MODE = "1";
-    process.env.BODYCAST_QA_NOW = now.toISOString();
-    let response: Response;
+    const suffix = Date.now();
+    const workout = await prisma.workout.create({
+      data: {
+        profileId: 1,
+        dailyHealthDataId: health.id,
+        sourceIdentity: `m1-recalculation-${suffix}`,
+        type: TRADITIONAL_STRENGTH_TRAINING_TYPE,
+        startAt: new Date("2041-03-30T08:00:00.000Z"),
+        endAt: new Date("2041-03-30T08:30:00.000Z"),
+        durationMinutes: 30,
+        activeEnergyKcal: 240,
+      },
+    });
     try {
-      response = await postForecastAction(new Request("http://localhost/api/forecast/action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "recalculate" }),
-      }));
-    } finally {
-      if (previousQaMode === undefined) delete process.env.BODYCAST_QA_MODE;
-      else process.env.BODYCAST_QA_MODE = previousQaMode;
-      if (previousQaNow === undefined) delete process.env.BODYCAST_QA_NOW;
-      else process.env.BODYCAST_QA_NOW = previousQaNow;
-    }
+      await materializeActiveEnergyCandidatesV1(1);
+      const sourceBefore = await inventoryV4RecoveryRawSourcesV1(prisma);
+      const eventBefore = await prisma.activeEnergyCanonicalEvent.findFirstOrThrow({
+        where: { profileId: 1, aliases: { some: { sourceType: "workout", sourceId: String(workout.id) } } },
+        include: { candidates: true },
+      });
+      expect(eventBefore.isStale).toBe(false);
+      expect(eventBefore.currentSource).toBe("device-kcal");
+      expect(eventBefore.candidates.map(({ source }) => source)).toEqual(["device-kcal"]);
+      const publicationBeforeDetails = {
+        resolutionFingerprint: eventBefore.currentResolutionFingerprint,
+        resolutionRevision: eventBefore.resolutionRevision,
+        source: eventBefore.currentSource,
+        kcal: eventBefore.currentKcal,
+        candidates: eventBefore.candidates.map(({ source, sourceIdentity, sourceFingerprint, availability, valueKcal }) => ({
+          source, sourceIdentity, sourceFingerprint, availability, valueKcal,
+        })).sort((left, right) => left.sourceIdentity.localeCompare(right.sourceIdentity)),
+      };
+      const publicationBefore = stableSha256(JSON.stringify(publicationBeforeDetails));
 
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toMatchObject({
-      episodeId,
-      modelPublicationStatus: "current",
-    });
-    const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
-    expect(lifecycle).toMatchObject({
-      unifiedTargetRevision: expect.stringContaining("unified-experimental-physiology-state-v4"),
-      unifiedRolloutEpoch: 1,
-      unifiedPublishedRolloutEpoch: 1,
-      unifiedPublishedGeneration: lifecycle.invalidationGeneration,
-      productionPublishedGeneration: lifecycle.invalidationGeneration,
-      productionStaleFromDate: null,
-    });
-    await expect(verifyUnifiedV4ReadyForTraffic({ profileId: 1 })).resolves.toMatchObject({ rolloutEpoch: 1 });
-    const forecast = await forecastModelEpisode({ profileId: 1,
-      episodeId,
-      horizonDays: 30,
-      seed: 88,
-      scenario: fixedForecastScenario,
-      config: { pathCount: 32 },
-      now,
-    }, prisma);
-    expect(forecast).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
+      await prisma.$transaction(async (tx) => {
+        const lifecycle = new PhysiologyV7PersistenceRepository(tx);
+        await lifecycle.lockProfile(1);
+        await lifecycle.invalidateUnifiedPublication(1);
+      });
+      expect(await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } }))
+        .toMatchObject({ unifiedPublishedGeneration: null, unifiedPublishedRolloutEpoch: null });
+
+      const previousQaMode = process.env.BODYCAST_QA_MODE;
+      const previousQaNow = process.env.BODYCAST_QA_NOW;
+      process.env.BODYCAST_QA_MODE = "1";
+      process.env.BODYCAST_QA_NOW = now.toISOString();
+      let response: Response;
+      try {
+        response = await postForecastAction(new Request("http://localhost/api/forecast/action", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "recalculate" }),
+        }));
+      } finally {
+        if (previousQaMode === undefined) delete process.env.BODYCAST_QA_MODE;
+        else process.env.BODYCAST_QA_MODE = previousQaMode;
+        if (previousQaNow === undefined) delete process.env.BODYCAST_QA_NOW;
+        else process.env.BODYCAST_QA_NOW = previousQaNow;
+      }
+
+      expect(response.status).toBe(202);
+      const queued = await response.json() as { status: string; generation: number };
+      expect(queued).toMatchObject({ status: "queued" });
+      const realNow = new Date();
+      vi.setSystemTime(now);
+      try {
+        expect(await processNextTrainingRefreshJob()).toBe(true);
+        const refreshJob = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+        expect(refreshJob.completedGeneration).toBe(queued.generation);
+      } finally {
+        vi.setSystemTime(realNow);
+      }
+      const sourceAfter = await inventoryV4RecoveryRawSourcesV1(prisma);
+      expect(sourceAfter.sourceFingerprint).toBe(sourceBefore.sourceFingerprint);
+      const eventAfter = await prisma.activeEnergyCanonicalEvent.findFirstOrThrow({
+        where: { profileId: 1, aliases: { some: { sourceType: "workout", sourceId: String(workout.id) } } },
+        include: { candidates: true },
+      });
+      const publicationAfterDetails = {
+        resolutionFingerprint: eventAfter.currentResolutionFingerprint,
+        resolutionRevision: eventAfter.resolutionRevision,
+        source: eventAfter.currentSource,
+        kcal: eventAfter.currentKcal,
+        candidates: eventAfter.candidates.map(({ source, sourceIdentity, sourceFingerprint, availability, valueKcal }) => ({
+          source, sourceIdentity, sourceFingerprint, availability, valueKcal,
+        })).sort((left, right) => left.sourceIdentity.localeCompare(right.sourceIdentity)),
+      };
+      const publicationAfter = stableSha256(JSON.stringify(publicationAfterDetails));
+      expect(eventAfter.isStale).toBe(false);
+      expect(eventAfter.currentSource).toBe("bodycast-strength-met-fallback");
+      expect(eventAfter.resolutionRevision).toBeGreaterThan(eventBefore.resolutionRevision);
+      expect(publicationAfterDetails).not.toEqual(publicationBeforeDetails);
+      expect(publicationAfter).not.toBe(publicationBefore);
+      const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
+      expect(lifecycle).toMatchObject({
+        unifiedTargetRevision: expect.stringContaining("unified-experimental-physiology-state-v4"),
+        unifiedRolloutEpoch: 1,
+        unifiedPublishedRolloutEpoch: 1,
+        unifiedPublishedGeneration: lifecycle.invalidationGeneration,
+        productionPublishedGeneration: lifecycle.invalidationGeneration,
+        productionStaleFromDate: null,
+      });
+      await expect(verifyUnifiedV4ReadyForTraffic({ profileId: 1 })).resolves.toMatchObject({ rolloutEpoch: 1 });
+      const forecast = await forecastModelEpisode({ profileId: 1,
+        episodeId,
+        horizonDays: 30,
+        seed: 88,
+        scenario: fixedForecastScenario,
+        config: { pathCount: 32 },
+        now,
+      }, prisma);
+      expect(forecast).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
+    } finally {
+      await prisma.activeEnergyCanonicalEvent.deleteMany({
+        where: { profileId: 1, aliases: { some: { workoutId: workout.id } } },
+      });
+      await prisma.workout.deleteMany({ where: { id: workout.id } });
+    }
   });
 
   it("uses only current production and Unified generations for the Forecast V1 historical anchor", async () => {

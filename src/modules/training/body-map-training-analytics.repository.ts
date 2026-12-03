@@ -20,11 +20,14 @@ export async function readBodyMapTrainingAnalyticsV1(
   now = new Date(),
   months?: BodyMapAnalyticsMonthsV1,
 ): Promise<BodyMapTrainingAnalyticsResponseV1> {
+  const modelEpisodes = new ModelEpisodeRepository(profileId);
+  const activeEpisode = await modelEpisodes.getActive();
+  const calendarTimeZone = activeEpisode?.timezone ?? DEFAULT_TIME_ZONE;
   const periodStart = bodyMapAnalyticsWindowStartV1({ now, weeks, months });
   // Preserve the existing 12-week per-user baseline needed to classify lighter sessions.
   const lookback = new Date(periodStart.getTime() - 12 * 7 * 86_400_000);
-  const dateOnlyFrom = bodyMapLocalDateV1(lookback, DEFAULT_TIME_ZONE);
-  const dateOnlyTo = bodyMapLocalDateV1(now, DEFAULT_TIME_ZONE);
+  const dateOnlyFrom = bodyMapLocalDateV1(lookback, calendarTimeZone);
+  const dateOnlyTo = bodyMapLocalDateV1(now, calendarTimeZone);
   const rows = await prisma.strengthDiarySession.findMany({
     where: {
       profileId,
@@ -86,6 +89,7 @@ export async function readBodyMapTrainingAnalyticsV1(
     weeks,
     months,
     now,
+    calendarTimeZone,
     sessions: rows.map((row) => ({
       id: row.id,
       entryMode: row.entryMode,
@@ -126,8 +130,8 @@ export async function readBodyMapTrainingAnalyticsV1(
   });
 
   const sessionById = new Map(rows.map((row) => [row.id, row]));
-  const periodFromDate = analytics.period.from.slice(0, 10);
-  const periodToDate = analytics.period.to.slice(0, 10);
+  const periodFromDate = bodyMapLocalDateV1(new Date(analytics.period.from), calendarTimeZone);
+  const periodToDate = bodyMapLocalDateV1(new Date(analytics.period.to), calendarTimeZone);
   const [healthRows, sleepByDateAndZone, energySource] = await Promise.all([
     prisma.dailyHealthData.findMany({
       where: { profileId, date: { gte: periodFromDate, lte: periodToDate } },
@@ -137,7 +141,9 @@ export async function readBodyMapTrainingAnalyticsV1(
       const datesByTimeZone = new Map<string, Set<string>>();
       for (const item of analytics.sessions) {
         const source = sessionById.get(item.id);
-        const timeZone = source?.accountingTimeZone || "UTC";
+        const timeZone = source?.entryMode === "MANUAL_RETROSPECTIVE"
+          ? calendarTimeZone
+          : source?.accountingTimeZone || "UTC";
         const dates = datesByTimeZone.get(timeZone) ?? new Set<string>();
         dates.add(item.sessionDate);
         datesByTimeZone.set(timeZone, dates);
@@ -150,10 +156,8 @@ export async function readBodyMapTrainingAnalyticsV1(
     })(),
     (async () => {
       try {
-        const episodes = new ModelEpisodeRepository(profileId);
-        const activeEpisode = await episodes.getActive();
         if (!activeEpisode) return { activeEpisodeId: null, modeledDays: [], modelHistoryCurrent: false };
-        const history = await episodes.history({
+        const history = await modelEpisodes.history({
           episodeId: activeEpisode.id,
           from: periodFromDate,
           to: periodToDate,
@@ -167,15 +171,17 @@ export async function readBodyMapTrainingAnalyticsV1(
     })(),
   ]);
   const energyBalanceContext = summarizeBodyMapEnergyBalanceContextV1({
-    periodFrom: analytics.period.from,
-    periodTo: analytics.period.to,
+    periodFrom: periodFromDate,
+    periodTo: periodToDate,
     ...energySource,
     nutritionDays: healthRows,
   });
   const healthByDate = new Map(healthRows.map((row) => [row.date, row]));
   const sessionContexts = analytics.sessions.map((item) => {
     const session = sessionById.get(item.id);
-    const timeZone = session?.accountingTimeZone ?? null;
+    const timeZone = session?.entryMode === "MANUAL_RETROSPECTIVE"
+      ? calendarTimeZone
+      : session?.accountingTimeZone ?? null;
     const sleep = sleepByDateAndZone.get(`${timeZone || "UTC"}|${item.sessionDate}`);
     const health = healthByDate.get(item.sessionDate);
     const hasNutrition = health?.caloriesKcal != null || health?.proteinG != null;

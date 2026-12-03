@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   sessions: vi.fn(),
   health: vi.fn(),
   sleep: vi.fn(),
+  activeEpisode: vi.fn(),
 }));
 
 vi.mock("@/lib/db/prisma", () => ({
@@ -23,7 +24,7 @@ vi.mock("@/modules/health/sleep.repository", () => ({
 
 vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
   ModelEpisodeRepository: class {
-    async getActive() { return null; }
+    async getActive() { return mocks.activeEpisode(); }
     async history() { return null; }
   },
 }));
@@ -38,6 +39,7 @@ describe("Body Map analytics repository", () => {
     mocks.sessions.mockReset();
     mocks.health.mockReset();
     mocks.sleep.mockReset();
+    mocks.activeEpisode.mockReset().mockResolvedValue(null);
     mocks.sessions.mockResolvedValue([{
       id: 41,
       effectiveAccountingAt: new Date(`${sessionDate}T12:00:00.000Z`),
@@ -85,6 +87,48 @@ describe("Body Map analytics repository", () => {
       entryMode: { not: "MANUAL_RETROSPECTIVE" },
       createdAt: expect.objectContaining({ gte: expect.any(Date), lte: expect.any(Date) }),
     }));
+  });
+
+  it("uses the profile's active model timezone for retrospective query and projection bounds", async () => {
+    mocks.activeEpisode.mockResolvedValue({ id: 8, timezone: "America/Adak" });
+    const manualSession = (id: number, trainingLocalDate: string) => ({
+      id,
+      entryMode: "MANUAL_RETROSPECTIVE",
+      trainingLocalDate,
+      effectiveAccountingAt: null,
+      matchedWorkout: null,
+      webStartedAt: null,
+      createdAt: new Date("2026-04-02T23:29:00.000Z"),
+      accountingTimeZone: null,
+      sessionIntent: null,
+      sessionLoadAssessment: null,
+      trainingBlockLabel: null,
+      trainingWeekNumber: null,
+      exercises: [],
+    });
+    mocks.sessions.mockResolvedValue([
+      manualSession(43, "2026-03-05"),
+      manualSession(44, "2026-04-02"),
+      manualSession(45, "2026-04-03"),
+    ]);
+
+    const result = await readBodyMapTrainingAnalyticsV1(41, 4, new Date("2026-04-02T23:30:00.000Z"));
+
+    const where = mocks.sessions.mock.calls[0]?.[0].where;
+    const retrospective = where.OR.find((clause: Record<string, unknown>) => clause.entryMode === "MANUAL_RETROSPECTIVE");
+    expect(retrospective.trainingLocalDate.gte).toBe("2025-12-11");
+    expect(retrospective.trainingLocalDate.lte).toBe("2026-04-02");
+    // Mar 5/Apr 2 are the Adak range edges. Apr 3 would fit the default
+    // Europe/Bratislava range, but is tomorrow in this profile's active zone.
+    expect(result.sessions.map(({ id, sessionDate }) => ({ id, sessionDate }))).toEqual([
+      { id: 43, sessionDate: "2026-03-05" },
+      { id: 44, sessionDate: "2026-04-02" },
+    ]);
+    expect(result.sessionContexts.map(({ sessionId, timeZone }) => ({ sessionId, timeZone }))).toEqual([
+      { sessionId: 43, timeZone: "America/Adak" },
+      { sessionId: 44, timeZone: "America/Adak" },
+    ]);
+    expect(mocks.health.mock.calls[0]?.[0].where.date).toEqual({ gte: "2026-03-05", lte: "2026-04-02" });
   });
 
   it("reads a post-session assessment independently from the legacy training intent", async () => {

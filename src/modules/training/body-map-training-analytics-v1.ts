@@ -333,7 +333,12 @@ function sessionDate(session: BodyMapAnalyticsSessionInputV1): string {
     : bodyMapLocalDateV1(eventInstant(session), session.accountingTimeZone);
 }
 
-function withinAnalyticsWindow(session: BodyMapAnalyticsSessionInputV1, from: Date, to: Date): boolean {
+function withinAnalyticsWindow(
+  session: BodyMapAnalyticsSessionInputV1,
+  from: Date,
+  to: Date,
+  calendarTimeZone: string,
+): boolean {
   if (!isDateOnlyManualSession(session)) {
     const instant = eventInstant(session);
     return instant >= from && instant <= to;
@@ -341,9 +346,8 @@ function withinAnalyticsWindow(session: BodyMapAnalyticsSessionInputV1, from: Da
   // Date-only history is compared against the app's calendar dates at both
   // range edges. It is never inferred from the row's entry timestamp.
   const date = session.trainingLocalDate!;
-  const timeZone = session.accountingTimeZone ?? DEFAULT_TIME_ZONE;
-  return date >= bodyMapLocalDateV1(from, timeZone)
-    && date <= bodyMapLocalDateV1(to, timeZone);
+  return date >= bodyMapLocalDateV1(from, calendarTimeZone)
+    && date <= bodyMapLocalDateV1(to, calendarTimeZone);
 }
 
 export function bodyMapAnalyticsWeeksForMonthsV1(months: BodyMapAnalyticsMonthsV1): BodyMapAnalyticsWeeksV1 {
@@ -734,12 +738,14 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
   weeks: BodyMapAnalyticsWeeksV1;
   months?: BodyMapAnalyticsMonthsV1;
   now: Date;
+  calendarTimeZone?: string;
 }): BodyMapTrainingAnalyticsV1 {
   const to = input.now;
   const from = bodyMapAnalyticsWindowStartV1(input);
+  const calendarTimeZone = input.calendarTimeZone ?? DEFAULT_TIME_ZONE;
   const assessmentLookback = new Date(from.getTime() - 12 * 7 * 86_400_000);
   const sourceSessions = input.sessions
-    .filter((session) => withinAnalyticsWindow(session, assessmentLookback, to))
+    .filter((session) => withinAnalyticsWindow(session, assessmentLookback, to, calendarTimeZone))
     .sort((left, right) => sessionDate(left).localeCompare(sessionDate(right))
       || (isDateOnlyManualSession(left) || isDateOnlyManualSession(right)
         ? left.id - right.id
@@ -748,7 +754,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
   for (const [index, session] of sourceSessions.entries()) {
     loadAssessmentBySession.set(session.id, inferSessionLoadAssessment(session, sourceSessions.slice(0, index), loadAssessmentBySession));
   }
-  const sessions = sourceSessions.filter((session) => withinAnalyticsWindow(session, from, to));
+  const sessions = sourceSessions.filter((session) => withinAnalyticsWindow(session, from, to, calendarTimeZone));
   const { phaseBySession, phaseContext } = trainingPhases(sessions);
   const events: Parameters<typeof deriveBodyMapExposureV2>[0]["events"][number][] = [];
   const groups = new Map<BodyMapGroupIdV2, MutableGroup>();

@@ -1354,6 +1354,18 @@ describe("reconciliation confirm/reject PostgreSQL", () => {
         activeEnergyKcal: 250,
       },
     });
+    const duplicateGroupGarmin = await prisma.workout.create({
+      data: { profileId: 1,
+        dailyHealthDataId: otherDay.id,
+        sourceIdentity: "ext:recon-e2e-garmin-3",
+        externalId: "recon-e2e-garmin-3",
+        type: STAIR_CLIMBING_TYPE,
+        startAt: new Date("2091-05-01T09:00:00.000Z"),
+        endAt: new Date("2091-05-01T10:00:00.000Z"),
+        durationMinutes: 60,
+        activeEnergyKcal: 245,
+      },
+    });
     await persistStepperReconciliationV1(prisma, { profileId: 1,
       from: "2091-05-01",
       to: "2091-05-01",
@@ -1362,8 +1374,16 @@ describe("reconciliation confirm/reject PostgreSQL", () => {
     const other = await prisma.stepperReconciliationCandidate.findFirstOrThrow({
       where: { manualWorkoutId: otherManual.id, garminWorkoutId: otherGarmin.id },
     });
+    const groupCandidatesBeforeReject = await prisma.stepperReconciliationCandidate.findMany({
+      where: { groupId: other.groupId },
+      select: { manualWorkoutId: true, garminWorkoutId: true },
+    });
+    expect(groupCandidatesBeforeReject).toHaveLength(2);
+    expect(groupCandidatesBeforeReject.map((candidate) => candidate.garminWorkoutId).sort((a, b) => a - b))
+      .toEqual([otherGarmin.id, duplicateGroupGarmin.id].sort((a, b) => a - b));
     const beforeReject = await lifecycleFreshness();
-    await rejectStepperReconciliationV1(prisma, { profileId: 1, groupId: other.groupId });
+    await expect(rejectStepperReconciliationV1(prisma, { profileId: 1, groupId: other.groupId }))
+      .resolves.toEqual([otherManual.id, otherGarmin.id, duplicateGroupGarmin.id].sort((left, right) => left - right));
     const afterReject = await lifecycleFreshness();
     expect(afterReject?.invalidationGeneration ?? 0)
       .toBeGreaterThan(beforeReject?.invalidationGeneration ?? 0);

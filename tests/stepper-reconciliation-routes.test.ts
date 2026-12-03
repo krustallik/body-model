@@ -1,22 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/modules/auth/access", async () => (await import("./helpers/mock-verified-profile-auth")).mockProfileAuth);
-
 const routeMocks = vi.hoisted(() => ({
+  auth: {
+    getSessionPrincipal: vi.fn(),
+    isTrustedOrigin: vi.fn(),
+    originRejected: vi.fn(() => Response.json({ error: "origin_not_allowed" }, { status: 403 })),
+  },
   prisma: {
     stepperReconciliationCandidate: { findMany: vi.fn() },
   },
   confirm: vi.fn(),
   reject: vi.fn(),
+  rejectAndPublish: vi.fn(),
   activateVisibility: vi.fn(),
   recordShadow: vi.fn(),
   publishActiveEnergy: vi.fn(),
 }));
 
+vi.mock("@/modules/auth/access", () => routeMocks.auth);
 vi.mock("@/lib/db/prisma", () => ({ prisma: routeMocks.prisma }));
 vi.mock("@/modules/training/stepper-reconciliation.service", () => ({
   confirmStepperReconciliationV1: routeMocks.confirm,
   rejectStepperReconciliationV1: routeMocks.reject,
+}));
+vi.mock("@/modules/training/stepper-reconciliation-action.service", () => ({
+  rejectStepperReconciliationAndPublishV1: routeMocks.rejectAndPublish,
 }));
 vi.mock("@/modules/model-episodes/selection-v1-episode-ops", () => ({
   activateConfirmedReconciliationVisibilityV1: routeMocks.activateVisibility,
@@ -40,9 +48,12 @@ const jsonRequest = (body: unknown) => new Request("http://localhost/api/v1/trai
 describe("Stepper reconciliation write routes", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    routeMocks.auth.getSessionPrincipal.mockResolvedValue({ profileId: 1, userId: "test-user-1", method: "session" });
+    routeMocks.auth.isTrustedOrigin.mockReturnValue(true);
     routeMocks.prisma.stepperReconciliationCandidate.findMany.mockResolvedValue([]);
     routeMocks.confirm.mockResolvedValue(undefined);
     routeMocks.reject.mockResolvedValue(undefined);
+    routeMocks.rejectAndPublish.mockResolvedValue({ modelPublicationStatus: "current" });
     routeMocks.activateVisibility.mockResolvedValue(undefined);
     routeMocks.recordShadow.mockResolvedValue(undefined);
     routeMocks.publishActiveEnergy.mockResolvedValue(true);
@@ -168,53 +179,51 @@ describe("Stepper reconciliation write routes", () => {
       error: "validation_error",
       details: [expect.objectContaining({ path: ["groupId"], code: "too_small" })],
     });
-    expect(routeMocks.prisma.stepperReconciliationCandidate.findMany).not.toHaveBeenCalled();
-    expect(routeMocks.reject).not.toHaveBeenCalled();
+    expect(routeMocks.rejectAndPublish).not.toHaveBeenCalled();
   });
 
-  it("rejects only the requested group and never activates visibility", async () => {
-    routeMocks.prisma.stepperReconciliationCandidate.findMany.mockResolvedValue([
-      { manualWorkoutId: 31, garminWorkoutId: 44 },
-      { manualWorkoutId: 31, garminWorkoutId: 45 },
-    ]);
+  it("rejects an unauthenticated rejection before calling the Training action", async () => {
+    routeMocks.auth.getSessionPrincipal.mockResolvedValueOnce(null);
 
+    const response = await reject(jsonRequest({ groupId: 70 }));
+
+    expect(response.status).toBe(401);
+    await expect(response.json()).resolves.toEqual({ error: "unauthorized" });
+    expect(routeMocks.auth.isTrustedOrigin).not.toHaveBeenCalled();
+    expect(routeMocks.rejectAndPublish).not.toHaveBeenCalled();
+  });
+
+  it("rejects an untrusted origin before calling the Training action", async () => {
+    routeMocks.auth.isTrustedOrigin.mockReturnValueOnce(false);
+
+    const response = await reject(jsonRequest({ groupId: 70 }));
+
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: "origin_not_allowed" });
+    expect(routeMocks.rejectAndPublish).not.toHaveBeenCalled();
+  });
+
+  it("delegates the requested profile-scoped group and never activates visibility", async () => {
     const response = await reject(jsonRequest({ groupId: 70 }));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true, modelPublicationStatus: "current" });
-    expect(routeMocks.prisma.stepperReconciliationCandidate.findMany).toHaveBeenCalledExactlyOnceWith({
-      where: { profileId: 1, groupId: 70 },
-      select: { manualWorkoutId: true, garminWorkoutId: true },
-    });
-    expect(routeMocks.reject).toHaveBeenCalledExactlyOnceWith(routeMocks.prisma, { profileId: 1, groupId: 70 });
+    expect(routeMocks.rejectAndPublish).toHaveBeenCalledExactlyOnceWith({ profileId: 1, groupId: 70 });
     expect(routeMocks.activateVisibility).not.toHaveBeenCalled();
-    expect(routeMocks.recordShadow).toHaveBeenCalledExactlyOnceWith({
-      workoutIds: [31, 44, 45],
-      profileId: 1,
-    });
-    expect(routeMocks.publishActiveEnergy).toHaveBeenCalledExactlyOnceWith({
-      profileId: 1,
-      activeEnergyCandidateScope: { strengthSessionIds: [], workoutIds: [31, 44, 45] },
-    });
   });
 
   it("reports stale publication after a persisted reconciliation rejection", async () => {
-    routeMocks.prisma.stepperReconciliationCandidate.findMany.mockResolvedValue([
-      { manualWorkoutId: 31, garminWorkoutId: 44 },
-    ]);
-    routeMocks.publishActiveEnergy.mockResolvedValueOnce(false);
+    routeMocks.rejectAndPublish.mockResolvedValueOnce({ modelPublicationStatus: "stale" });
 
     const response = await reject(jsonRequest({ groupId: 70 }));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true, modelPublicationStatus: "stale" });
-    expect(routeMocks.reject).toHaveBeenCalledExactlyOnceWith(routeMocks.prisma, { profileId: 1, groupId: 70 });
-    expect(routeMocks.recordShadow).toHaveBeenCalledOnce();
-    expect(routeMocks.publishActiveEnergy).toHaveBeenCalledOnce();
+    expect(routeMocks.rejectAndPublish).toHaveBeenCalledExactlyOnceWith({ profileId: 1, groupId: 70 });
   });
 
   it("does not emit shadow or publication side effects when group rejection fails", async () => {
-    routeMocks.reject.mockRejectedValueOnce(new Error("database write failed"));
+    routeMocks.rejectAndPublish.mockRejectedValueOnce(new Error("database write failed"));
 
     const response = await reject(jsonRequest({ groupId: 70 }));
 

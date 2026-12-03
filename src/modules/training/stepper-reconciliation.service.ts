@@ -424,8 +424,8 @@ export async function confirmStepperReconciliationV1(
 export async function rejectStepperReconciliationV1(
   client: PrismaClient,
   input: { profileId: number; groupId: number },
-): Promise<void> {
-  await client.$transaction(async (transaction) => {
+): Promise<number[]> {
+  return client.$transaction(async (transaction) => {
     const profileId = requireProfileId(input.profileId);
     await new PhysiologyV7PersistenceRepository(transaction).lockProfile(profileId);
     const group = await transaction.stepperReconciliationGroup.findUnique({
@@ -433,6 +433,10 @@ export async function rejectStepperReconciliationV1(
       select: { id: true },
     });
     if (group === null) throw new Error("stepper reconciliation group not found");
+    const candidates = await transaction.stepperReconciliationCandidate.findMany({
+      where: { profileId, groupId: input.groupId },
+      select: { manualWorkoutId: true, garminWorkoutId: true },
+    });
     await transaction.stepperReconciliationCandidate.updateMany({
       where: { profileId, groupId: input.groupId },
       data: { candidateStatus: "rejected" },
@@ -442,8 +446,11 @@ export async function rejectStepperReconciliationV1(
       data: { status: "rejected", provisionalWorkoutId: null, evaluationRevision: { increment: 1 } },
     });
     await invalidateReconciliationGroupEnergyInTransactionV1(transaction, input.groupId);
+    return [...new Set(candidates.flatMap((pair) => [pair.manualWorkoutId, pair.garminWorkoutId]))]
+      .sort((left, right) => left - right);
   });
 }
+
 
 export function reconciliationStepsFromManual(input: {
   synchronizedSteps: number | null;

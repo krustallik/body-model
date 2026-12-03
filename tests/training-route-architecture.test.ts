@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest";
 const TRAINING_API_ROOT = path.join(process.cwd(), "src/app/api/v1/training");
 const KNOWN_LEGACY_PRISMA_ROUTES = new Set([
   "stepper-reconciliation/confirm/route.ts",
-  "stepper-reconciliation/reject/route.ts",
 ]);
 
 function listRouteFiles(directory: string, parent = ""): string[] {
@@ -69,7 +68,7 @@ function importsPrismaClient(source: string, containingFile: string): boolean {
 }
 
 describe("Training API route architecture", () => {
-  it("keeps direct Prisma imports limited to the documented reconciliation debt", () => {
+  it("keeps direct Prisma imports limited to the documented confirmation debt", () => {
     const directImports = listRouteFiles(TRAINING_API_ROOT)
       .filter((route) => {
         const absoluteRoute = path.join(TRAINING_API_ROOT, route);

@@ -86,6 +86,7 @@ function buildDb() {
       delete: vi.fn(),
     },
     trainingSetCreateOperation: {
+      count: vi.fn().mockResolvedValue(0),
       findUnique: vi.fn().mockResolvedValue(null),
       create: vi.fn().mockResolvedValue({}),
       update: vi.fn().mockResolvedValue({}),

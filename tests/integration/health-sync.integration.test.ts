@@ -157,10 +157,12 @@ async function restoreHealthState(state: Awaited<ReturnType<typeof saveHealthSta
   }
 }
 
-async function releaseHealthState(state: Awaited<ReturnType<typeof saveHealthState>>, date: string): Promise<void> {
-  await prisma.healthSyncSnapshot.deleteMany({ where: { date } });
-  await prisma.healthActivityInterval.deleteMany({ where: { date } });
-  await deleteDailyHealthRows(prisma, date);
+async function releaseHealthState(state: Awaited<ReturnType<typeof saveHealthState>>, dateOrDates: string | readonly string[]): Promise<void> {
+  for (const date of typeof dateOrDates === "string" ? [dateOrDates] : dateOrDates) {
+    await prisma.healthSyncSnapshot.deleteMany({ where: { date } });
+    await prisma.healthActivityInterval.deleteMany({ where: { date } });
+    await deleteDailyHealthRows(prisma, date);
+  }
   await restoreHealthState(state);
 }
 
@@ -1782,6 +1784,7 @@ describe("Apple Health sync with PostgreSQL", () => {
 
   it("completes Training edits through Health coordination, stale-worker fencing, and restart recovery", async () => {
     const date = "2026-10-01";
+    const secondDate = addCalendarDays(date, 8);
     const priorHealth = await saveHealthState();
     const priorTraining = await saveTrainingRefreshState();
     const priorActiveEpisodes = await prisma.modelEpisode.findMany({
@@ -1789,8 +1792,11 @@ describe("Apple Health sync with PostgreSQL", () => {
     });
     let modelFixture: Awaited<ReturnType<typeof preparePublishedModelForHealthWorker>> | null = null;
     let sessionId: number | null = null;
+    let secondSessionId: number | null = null;
     let activeSessionId: number | null = null;
+    let restoreAccountingSpy: (() => void) | null = null;
     const operationId = randomUUID();
+    const secondOperationId = randomUUID();
     try {
       await prisma.healthSyncRefreshJob.deleteMany({ where: { profileId: 1 } });
       await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
@@ -1826,6 +1832,31 @@ describe("Apple Health sync with PostgreSQL", () => {
       const createdSet = await trainingService.createSet(session.id, exerciseId, { reps: 10 }, 1, operationId);
       const initialRawSet = await prisma.strengthSet.findUniqueOrThrow({ where: { id: createdSet.id } });
 
+      const secondSession = await trainingRepository.createSessionSnapshot({
+        profileId: 1,
+        programId: null,
+        programVersionId: null,
+        status: SESSION_STATUS.COMPLETED,
+        entryMode: ENTRY_MODE.RETROSPECTIVE,
+        webStartedAt: null,
+        webEndedAt: null,
+        effectiveAccountingAt: new Date(`${secondDate}T15:00:00.000Z`),
+        accountingTimeZone: "Europe/Bratislava",
+        accountingTimeZoneProvenance: "integration-test",
+        exercises: [{
+          sourceExerciseCatalogId: null,
+          snapshotExerciseName: "Synthetic Bodyweight Press Two",
+          sortOrder: 0,
+          plannedSets: 1,
+          resistanceType: RESISTANCE.BODYWEIGHT,
+          origin: "EXTRA",
+          muscleMappingSnapshot: Prisma.JsonNull,
+          loadAccountingConfigSnapshot: null,
+        }],
+      });
+      secondSessionId = secondSession.id;
+      await trainingService.createSet(secondSession.id, secondSession.exercises[0]!.id, { reps: 8 }, 1, secondOperationId);
+
       await trainingService.updateSet(session.id, createdSet.id, { reps: 2 }, 1);
       const primaryCommit = await prisma.strengthSet.findUniqueOrThrow({ where: { id: createdSet.id } });
       expect(primaryCommit.reps).toBe(2);
@@ -1853,7 +1884,10 @@ describe("Apple Health sync with PostgreSQL", () => {
 
       // Health can finish its own dependencies while Training owns final
       // publication, avoiding a mutual wait on their durable source blocks.
-      const healthResponse = await POST(syncRequest([{ date, steps: 9_321 }]));
+      const healthResponse = await POST(syncRequest([
+        { date, steps: 9_321, weightKg: 77.3 },
+        { date: secondDate, steps: 9_322, weightKg: 78.1 },
+      ]));
       expect(healthResponse.status).toBe(200);
       await prisma.healthSyncRefreshJob.update({ where: { profileId: 1 }, data: { nextAttemptAt: new Date(0) } });
       await expect(processNextHealthSyncRefreshJob()).resolves.toBe(true);
@@ -1863,6 +1897,28 @@ describe("Apple Health sync with PostgreSQL", () => {
       trainingQueue = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(trainingQueue.completedGeneration).toBeLessThan(trainingQueue.requestedGeneration);
       expect(trainingQueue.dueAt).toEqual(trainingDueAtBeforeHealth);
+      const healthStrengthHandoff = await prisma.trainingSourceChange.findFirstOrThrow({
+        where: {
+          profileId: 1,
+          operationKind: "health-strength-input-refresh",
+          newModelDates: { has: date },
+        },
+      });
+      const secondWeightHandoff = await prisma.trainingSourceChange.findFirstOrThrow({
+        where: {
+          profileId: 1,
+          operationKind: "health-strength-input-refresh",
+          newModelDates: { has: secondDate },
+        },
+      });
+      expect(healthStrengthHandoff.affectedSessionIds).toEqual(expect.arrayContaining([session.id, secondSession.id]));
+      expect(secondWeightHandoff.affectedSessionIds).toContain(secondSession.id);
+      expect(secondWeightHandoff.affectedSessionIds).not.toContain(session.id);
+      for (const [handoff, handoffDate] of [[healthStrengthHandoff, date], [secondWeightHandoff, secondDate]] as const) {
+        expect(handoff.newModelDates).toEqual([handoffDate]);
+        expect(handoff.oldModelDates).toEqual([handoffDate]);
+        expect(handoff.publicationBlockSourceKeys).toEqual(handoff.affectedSessionIds.map(String));
+      }
 
       const activeSession = await trainingRepository.createSessionSnapshot({
         profileId: 1,
@@ -1931,7 +1987,29 @@ describe("Apple Health sync with PostgreSQL", () => {
       await prisma.trainingRefreshJob.update({ where: { profileId: 1 }, data: {
         leaseUntil: new Date(Date.now() - 1_000), nextAttemptAt: new Date(0),
       } });
+      const requestedGenerationBeforeRefresh = crashedLease.requestedGeneration;
+      const accountingSpy = vi.spyOn(Object.getPrototypeOf(trainingRepository), "materializeAccounting");
+      restoreAccountingSpy = () => accountingSpy.mockRestore();
       await expect(processNextTrainingRefreshJob()).resolves.toBe(true);
+      const deferredRefreshCalls = accountingSpy.mock.calls
+        .map(([input]) => input as {
+          sessionId: number;
+          profileId: number;
+          mode?: string;
+          deadlineMode?: string;
+          dependentHealthDate?: string;
+        })
+        .filter((input) => input?.dependentHealthDate === date || input?.dependentHealthDate === secondDate);
+      expect(deferredRefreshCalls.filter((input) => input.dependentHealthDate === date).map((input) => input.sessionId).sort((a, b) => a - b))
+        .toEqual([...healthStrengthHandoff.affectedSessionIds].sort((a, b) => a - b));
+      expect(deferredRefreshCalls.filter((input) => input.dependentHealthDate === secondDate).map((input) => input.sessionId).sort((a, b) => a - b))
+        .toEqual([...secondWeightHandoff.affectedSessionIds].sort((a, b) => a - b));
+      expect(deferredRefreshCalls).toEqual(expect.arrayContaining([
+        expect.objectContaining({ profileId: 1, mode: "refresh", deadlineMode: "health-fast", dependentHealthDate: date }),
+        expect.objectContaining({ profileId: 1, mode: "refresh", deadlineMode: "health-fast", dependentHealthDate: secondDate }),
+      ]));
+      restoreAccountingSpy();
+      restoreAccountingSpy = null;
       currentTrainingQueue = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       for (let recoveryAttempt = 0;
           recoveryAttempt < 3 && currentTrainingQueue.completedGeneration < currentTrainingQueue.requestedGeneration;
@@ -1949,18 +2027,22 @@ describe("Apple Health sync with PostgreSQL", () => {
         lastErrorAt: currentTrainingQueue.lastErrorAt,
       })).toBe(currentTrainingQueue.requestedGeneration);
       expect(currentTrainingQueue.completedGeneration).toBe(currentTrainingQueue.requestedGeneration);
+      expect(currentTrainingQueue.requestedGeneration).toBe(requestedGenerationBeforeRefresh);
       expect((await prisma.strengthSet.findUniqueOrThrow({ where: { id: createdSet.id } })).reps).toBe(4);
       expect(await getModelStatus(1, modelFixture.episodeId)).toMatchObject({ productionCurrent: true });
       expect(await prisma.unifiedPublicationBlock.count({ where: { profileId: 1 } })).toBe(0);
     } finally {
+      restoreAccountingSpy?.();
       if (activeSessionId !== null) await prisma.strengthDiarySession.deleteMany({ where: { id: activeSessionId, profileId: 1 } });
+      if (secondSessionId !== null) await prisma.strengthDiarySession.deleteMany({ where: { id: secondSessionId, profileId: 1 } });
       if (sessionId !== null) await prisma.strengthDiarySession.deleteMany({ where: { id: sessionId, profileId: 1 } });
       await prisma.trainingSetCreateOperation.deleteMany({ where: { profileId: 1, operationId } });
+      await prisma.trainingSetCreateOperation.deleteMany({ where: { profileId: 1, operationId: secondOperationId } });
       if (modelFixture) await removePublishedModelForHealthWorker(modelFixture);
       for (const episode of priorActiveEpisodes) {
         await prisma.modelEpisode.update({ where: { id: episode.id }, data: { active: true, deactivatedAt: episode.deactivatedAt } });
       }
-      await releaseHealthState(priorHealth, date);
+      await releaseHealthState(priorHealth, [date, secondDate]);
       await restoreTrainingRefreshState(priorTraining);
     }
   }, 900_000);

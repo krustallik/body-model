@@ -50,6 +50,10 @@ import { evaluateSessionInactivity, latestRecordedSetAt } from "./session-inacti
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { resolveTransientWaterV2CanonicalEventInstant } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
 import {
+  assertTrainingRefreshWorkerLeaseInTransaction,
+  getTrainingRefreshWorkerLease,
+} from "./training-refresh-worker-context";
+import {
   activeEnergyConvergenceFenceChanged,
   enqueueTrainingSourceChangeInTransaction,
   isTrainingRefreshPending,
@@ -2024,7 +2028,13 @@ export class TrainingRepository {
       if (input.finalizeAt || locked.status === SESSION_STATUS.COMPLETED) {
         // Active diary snapshots are not model inputs. Invalidate only after
         // a real completion transition or when refreshing a completed source.
+        const workerOwnedHealthRefresh = input.dependentHealthDate !== undefined
+          && getTrainingRefreshWorkerLease() !== undefined;
+        if (workerOwnedHealthRefresh) {
+          await assertTrainingRefreshWorkerLeaseInTransaction(tx, profileId);
+        }
         await invalidateStrengthSessionActiveEnergyInTransaction(tx, record.id, undefined, {
+          ...(workerOwnedHealthRefresh ? { recordSourceChange: false } : {}),
           ...(input.deadlineMode === undefined ? {} : { deadlineMode: input.deadlineMode }),
           ...(input.dependentHealthDate === undefined ? {} : {
             operationKind: "health_weight_accounting_refresh",
@@ -3485,7 +3495,10 @@ export class TrainingRepository {
       const committedSetCount = await tx.strengthSet.count({
         where: { sessionExercise: { sessionId } },
       });
-      if (onlyIfEmptyActiveLive && committedSetCount > 0) return false;
+      if (committedSetCount > 0) {
+        if (onlyIfEmptyActiveLive) return false;
+        throw new ExerciseHasSetsError();
+      }
       let trainingEvidence: TrainingSourceChangeEvidence | null = null;
       if (session) {
         if (session.status === SESSION_STATUS.COMPLETED) {

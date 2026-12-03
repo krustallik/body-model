@@ -79,7 +79,7 @@ fi
 
 tables_output="$(run_psql --command "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename;")"
 if [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
-  tables="$(printf '%s\n' "$tables_output" | tr -d '\r' | grep -Fvx 'BodyCompositionReferenceMeasurement' || true)"
+  tables="$(printf '%s\n' "$tables_output" | tr -d '\r' | grep -Fvx -e 'BodyCompositionReferenceMeasurement' -e 'PhysiologyV7Lifecycle' || true)"
 else
   tables="$tables_output"
 fi
@@ -174,10 +174,11 @@ fingerprint_digest="$(
     printf 'excluded-ownership-columns:ActivationRollbackEntry.profileId,ActiveEnergyCandidate.profileId,ActiveEnergyResolutionRevision.profileId,DailyHealthData.profileId,ExerciseLoadConfiguration.profileId,HealthActivityInterval.profileId,HealthMetricSample.profileId,HealthSyncAudit.profileId,HealthSyncSnapshot.profileId,Profile.userId,ProgramExercise.profileId,StepperReconciliationCandidate.profileId,StrengthSessionExercise.profileId,TrainingProgramVersion.profileId,WorkInterval.profileId,Workout.profileId\n'
     printf 'excluded-owned-sequences:profile_id_seq\n'
   elif [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
-    printf 'bodycast-training-session-context-source-fingerprint-v1\n'
-    printf 'excluded-unrelated-table:BodyCompositionReferenceMeasurement\n'
+    printf 'bodycast-training-session-context-source-fingerprint-v2\n'
+    printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,PhysiologyV7Lifecycle\n'
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
+    printf 'excluded-operational-columns:Profile.healthSyncPreferences,TrainingRefreshJob.manualRecalculationGeneration\n'
   else
     printf 'bodycast-logical-data-fingerprint-v1\n'
   fi
@@ -189,7 +190,8 @@ fingerprint_digest="$(
     if [[ ( "$fingerprint_mode" == "v4-replay-inputs" && ( "$table" == "PhysiologyV7Lifecycle" \
       || "$table" == "UnifiedExperimentalPhysiologyStateV2" || "$table" == "ExperimentalTransientExerciseWaterShadow" \
       || "$table" == "UnifiedPublicationBlock" || "$table" == "_prisma_migrations" ) ) \
-      || ( "$fingerprint_mode" == "training-session-context-source-inputs" && "$table" == "_prisma_migrations" ) \
+      || ( "$fingerprint_mode" == "training-session-context-source-inputs" && ( "$table" == "_prisma_migrations" \
+      || "$table" == "PhysiologyV7Lifecycle" || "$table" == "BodyCompositionReferenceMeasurement" ) ) \
       || ( "$fingerprint_mode" == "auth-multiuser-source-inputs" && ( "$table" == "User" || "$table" == "Session" \
       || "$table" == "Account" || "$table" == "Verification" || "$table" == "ProfileApiKey" \
       || "$table" == "AuthRateLimitBucket" || "$table" == "PhysiologyV7Lifecycle" \
@@ -214,6 +216,8 @@ fingerprint_digest="$(
         ProgramExercise|StrengthSessionExercise) projection="(to_jsonb(row_value) - 'plannedRepsMin' - 'plannedRepsMax' - 'plannedRir')" ;;
         StrengthDiarySession) projection="(to_jsonb(row_value) - 'sessionIntent' - 'trainingBlockLabel' - 'trainingWeekNumber' - 'sessionLoadAssessment')" ;;
         StrengthSet) projection="(to_jsonb(row_value) - 'restBeforeSeconds')" ;;
+        Profile) projection="(to_jsonb(row_value) - 'healthSyncPreferences')" ;;
+        TrainingRefreshJob) projection="(to_jsonb(row_value) - 'manualRecalculationGeneration')" ;;
         *) projection="to_jsonb(row_value)" ;;
       esac
       run_psql --command "COPY (SELECT ${projection}::text FROM public.\"${table}\" AS row_value ORDER BY ${projection}::text) TO STDOUT;"
@@ -238,7 +242,7 @@ fingerprint_digest="$(
       if [[ "$fingerprint_mode" == "v4-replay-stable-state" ]]; then
         sequence_owners="'UnifiedExperimentalPhysiologyStateV2'"
       else
-        sequence_owners="'BodyCompositionReferenceMeasurement'"
+        sequence_owners="'BodyCompositionReferenceMeasurement', 'PhysiologyV7Lifecycle'"
       fi
     fi
     run_psql --command "COPY (SELECT s.schemaname || '.' || s.sequencename || ':' || COALESCE(s.last_value::text, 'null')

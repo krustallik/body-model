@@ -17,6 +17,7 @@ import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recov
 import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
 import { TrainingRepository } from "./training.repository";
 import { recordExperimentalStrengthGlycogenDemandShadowBySessionId } from "./experimental-strength-glycogen-demand-shadow.service";
+import { recordExperimentalStrengthEnergyShadowBySessionId } from "./experimental-strength-energy-shadow.service";
 import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
 import {
   enqueueTrainingSourceChangeInTransaction,
@@ -582,6 +583,33 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
   await new PhysiologyV7PersistenceRepository().invalidate(job.profileId, dirtyFromDate);
 
   await markTrainingRefreshProgress(job, "active-energy-production-convergence", hooks);
+  // Health can hand a weight edit to this Training generation while Health
+  // itself is pending. Rebuild the affected accounting snapshots before the
+  // ordinary Active Energy pass, preserving the date-specific fast deadline.
+  const deferredWeightSessionsByDate = new Map<string, Set<number>>();
+  for (const change of job.sourceChanges.filter((sourceChange) =>
+    sourceChange.operationKind === "health-strength-input-refresh")) {
+    const dates = dateList([change]);
+    for (const sessionId of uniqueIntegers(change.affectedSessionIds)) {
+      for (const date of dates) {
+        const sessionIds = deferredWeightSessionsByDate.get(date) ?? new Set<number>();
+        sessionIds.add(sessionId);
+        deferredWeightSessionsByDate.set(date, sessionIds);
+      }
+    }
+  }
+  for (const [healthDate, sessionIds] of [...deferredWeightSessionsByDate].sort(([left], [right]) => left.localeCompare(right))) {
+    for (const sessionId of [...sessionIds].sort((left, right) => left - right)) {
+      await assertTrainingRefreshLease(job);
+      await recordExperimentalStrengthEnergyShadowBySessionId({
+        sessionId,
+        profileId: job.profileId,
+        refreshAccounting: true,
+        accountingRefreshDeadlineMode: "health-fast",
+        accountingRefreshHealthDate: healthDate,
+      });
+    }
+  }
   const production = await recalculateActiveEnergyChangesV1({
     profileId: job.profileId,
     requireDependentStages: true,

@@ -21,7 +21,10 @@ import { invalidateUnifiedRelativeMuscleSuffixV1, rebuildUnifiedExperimentalPhys
 import * as unifiedStateService from "@/modules/model-episodes/unified-experimental-physiology-state.service";
 import { PhysiologyV7ConcurrentSourceChangeError, PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { isProductionGenerationCurrentV1, isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
-import { healthSyncRepositoryForProfile } from "@/modules/health/health.repository";
+import {
+  healthSyncRepositoryForProfile,
+  listStrengthSessionIdsAffectedByHeartRateSamples,
+} from "@/modules/health/health.repository";
 import { syncHealthData } from "@/modules/health/health.service";
 import { processNextHealthSyncRefreshJob } from "@/modules/health/health-sync-refresh-worker";
 import * as glycogenStateShadowService from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
@@ -2052,7 +2055,14 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       const staleSession = await trainingRepository.getSession(session.id, profileId);
       expect(staleSession).not.toBeNull();
 
-      const heartRateTimestamp = `${dates[1]}T17:45:00.000Z`;
+      const heartRateTimestamp = `${dates[1]}T17:15:00.000Z`;
+      const persistedSessionInterval = await prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: session.id }, select: { webStartedAt: true, webEndedAt: true },
+      });
+      expect(persistedSessionInterval.webStartedAt).not.toBeNull();
+      expect(persistedSessionInterval.webEndedAt).not.toBeNull();
+      expect(new Date(heartRateTimestamp).getTime()).toBeGreaterThanOrEqual(persistedSessionInterval.webStartedAt!.getTime());
+      expect(new Date(heartRateTimestamp).getTime()).toBeLessThanOrEqual(persistedSessionInterval.webEndedAt!.getTime());
       fixtureHeartRateTimestamps.add(heartRateTimestamp);
       await expect(recordExperimentalStrengthEnergyShadow({
         session: staleSession!,
@@ -2074,6 +2084,10 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
           expect(await prisma.heartRateSample.count({
             where: { profileId, timestamp: new Date(heartRateTimestamp), bpm: 142 },
           })).toBe(1);
+          const affected = await prisma.$transaction((tx) => listStrengthSessionIdsAffectedByHeartRateSamples(
+            tx, profileId, [new Date(heartRateTimestamp)],
+          ));
+          expect(affected.sessionIds).toContain(session.id);
         },
       })).rejects.toBeInstanceOf(StaleStrengthEnergySourceError);
 

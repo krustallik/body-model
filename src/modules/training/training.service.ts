@@ -502,26 +502,47 @@ export async function enqueueHealthStrengthRefreshForTraining(input: {
 }): Promise<number[]> {
   const sessionIds = new Set(input.sessionIds);
   const weightDates = input.dates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
+  const sessionsByWeightDate = new Map<string, number[]>();
   for (const { date } of weightDates) {
     const ids = await listExperimentalStrengthEnergySessionsForWeightDate({
       date, profileId: input.profileId, refreshHistoricalAsOfFallback: true,
     });
+    sessionsByWeightDate.set(date, ids);
     for (const id of ids) sessionIds.add(id);
   }
   const affectedSessionIds = [...sessionIds].sort((left, right) => left - right);
   if (affectedSessionIds.length === 0) return [];
   const eventInstants = [...new Set(input.eventInstants)].sort();
-  const modelDates = [...new Set(weightDates.map(({ date }) => date))].sort();
-  await prisma.$transaction((tx) => enqueueTrainingSourceChangeInTransaction(tx, {
-    profileId: input.profileId,
-    operationKind: "health-strength-input-refresh",
-    affectedSessionIds,
-    oldEventInstants: eventInstants,
-    newEventInstants: eventInstants,
-    oldModelDates: modelDates,
-    newModelDates: modelDates,
-    deadlineMode: "health-fast",
-  }));
+  await prisma.$transaction(async (tx) => {
+    if (input.sessionIds.length > 0) {
+      await enqueueTrainingSourceChangeInTransaction(tx, {
+        profileId: input.profileId,
+        operationKind: "health-strength-input-refresh",
+        affectedSessionIds: input.sessionIds,
+        publicationBlockSourceKeys: input.sessionIds.map(String),
+        oldEventInstants: eventInstants,
+        newEventInstants: eventInstants,
+        oldModelDates: [],
+        newModelDates: [],
+        deadlineMode: "health-fast",
+      });
+    }
+    // Keep each changed weight date paired with only the sessions whose
+    // accounting can depend on that observation. The worker consumes these
+    // durable rows within the same coalesced generation range.
+    for (const [date, ids] of [...sessionsByWeightDate].sort(([left], [right]) => left.localeCompare(right))) {
+      if (ids.length === 0) continue;
+      await enqueueTrainingSourceChangeInTransaction(tx, {
+        profileId: input.profileId,
+        operationKind: "health-strength-input-refresh",
+        affectedSessionIds: ids,
+        publicationBlockSourceKeys: ids.map(String),
+        oldModelDates: [date],
+        newModelDates: [date],
+        deadlineMode: "health-fast",
+      });
+    }
+  });
   return affectedSessionIds;
 }
 

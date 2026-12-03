@@ -305,4 +305,214 @@ describe("empty live training session lifecycle PostgreSQL integration", () => {
     }
   }, 90_000);
 
+  it("preserves a first set when it commits after manual finish reads an empty session", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    let sessionId: number | null = null;
+    let releaseFinish!: () => void;
+    const finishReleased = new Promise<void>((resolve) => { releaseFinish = resolve; });
+    const finishReadEmpty = deferred();
+    let finishRequest: ReturnType<TrainingService["finishSession"]> | null = null;
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-empty-finish-set-wins-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+      const empty = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionId = empty.id;
+      const exerciseId = empty.exercises[0]!.id;
+
+      class PausedDeleteRepository extends TrainingRepository {
+        override async deleteDiarySession(
+          id: number,
+          profileId: number,
+          options: { onlyIfEmptyActiveLive?: boolean } = {},
+        ) {
+          if (id === empty.id && options.onlyIfEmptyActiveLive) {
+            finishReadEmpty.resolve();
+            await finishReleased;
+          }
+          return super.deleteDiarySession(id, profileId, options);
+        }
+      }
+
+      const finishService = new TrainingService(db, new PausedDeleteRepository(db));
+      finishRequest = finishService.finishSession(empty.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          finishReadEmpty.promise,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("manual finish did not read the empty session")), 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+
+      const createdSet = await service.createSet(empty.id, exerciseId, {
+        reps: 12,
+        weightKg: 10,
+        completedAt: new Date().toISOString(),
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID, `stage02-empty-finish-set-wins-${empty.id}`);
+      releaseFinish();
+      const finished = await finishRequest;
+
+      expect(finished?.status).toBe("COMPLETED");
+      expect(finished?.exercises.flatMap(({ sets }) => sets).map(({ id }) => id)).toContain(createdSet.id);
+      expect(await db.strengthDiarySession.findUnique({
+        where: { id: empty.id },
+        select: { status: true },
+      })).toEqual({ status: "COMPLETED" });
+      expect(await db.strengthSet.count({ where: { id: createdSet.id } })).toBe(1);
+      expect(await db.trainingSetCreateOperation.findFirst({
+        where: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, sessionId: empty.id },
+        select: { state: true },
+      })).toEqual({ state: "COMMITTED" });
+    } finally {
+      releaseFinish();
+      if (finishRequest) await finishRequest.catch(() => null);
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionId === null ? [] : [sessionId],
+      });
+      if (sessionId !== null) await db.strengthDiarySession.deleteMany({ where: { id: sessionId } });
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  }, 90_000);
+
+  it("rejects a stale set writer when manual finish wins the profile-lock race", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    let sessionId: number | null = null;
+    let finishRequest: ReturnType<TrainingService["finishSession"]> | null = null;
+    let staleSetRequest: Promise<{ kind: "created"; set: unknown } | { kind: "rejected"; error: unknown }> | null = null;
+    let restoreLockSpy: (() => void) | null = null;
+    let releaseFinishDelete!: () => void;
+    const finishDeleteReleased = new Promise<void>((resolve) => { releaseFinishDelete = resolve; });
+    const finishLockAcquired = deferred();
+    const staleWriterWaiting = deferred();
+    let finishTransactionClient: unknown = null;
+    const originalLockProfile = PhysiologyV7PersistenceRepository.prototype.lockProfile;
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-empty-finish-delete-wins-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+      const empty = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionId = empty.id;
+      const exerciseId = empty.exercises[0]!.id;
+
+      const lockSpy = vi.spyOn(PhysiologyV7PersistenceRepository.prototype, "lockProfile").mockImplementation(async function (
+        this: PhysiologyV7PersistenceRepository,
+        profileId: number,
+      ) {
+        const client = (this as unknown as { client: unknown }).client;
+        if (finishTransactionClient === null) {
+          finishTransactionClient = client;
+          await originalLockProfile.call(this, profileId);
+          finishLockAcquired.resolve();
+          await finishDeleteReleased;
+          return;
+        }
+        if (client !== finishTransactionClient) staleWriterWaiting.resolve();
+        await originalLockProfile.call(this, profileId);
+      });
+      restoreLockSpy = () => lockSpy.mockRestore();
+
+      finishRequest = service.finishSession(empty.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          finishLockAcquired.promise,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("manual finish did not acquire the profile lock")), 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+
+      const operationId = `stage02-manual-finish-stale-writer-${empty.id}`;
+      const staleSetPayload = { reps: 12, weightKg: 10, completedAt: new Date().toISOString() };
+      staleSetRequest = service.createSet(empty.id, exerciseId, staleSetPayload, TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId).then(
+        (set) => ({ kind: "created" as const, set }),
+        (error: unknown) => ({ kind: "rejected" as const, error }),
+      );
+      timeout = null;
+      try {
+        await Promise.race([
+          staleWriterWaiting.promise,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("stale set writer did not reach the profile lock")), 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      let advisoryWaitObserved = false;
+      const advisoryWaitDeadline = Date.now() + 5_000;
+      while (Date.now() < advisoryWaitDeadline) {
+        const waiting = await db.$queryRaw<Array<{ pid: number }>>`
+          SELECT pid
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND pid <> pg_backend_pid()
+            AND wait_event_type = 'Lock'
+            AND wait_event = 'advisory'
+            AND query ILIKE '%pg_advisory_xact_lock%'
+        `;
+        if (waiting.length > 0) {
+          advisoryWaitObserved = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(advisoryWaitObserved).toBe(true);
+
+      releaseFinishDelete();
+      const [finished, staleSetResult] = await Promise.all([finishRequest, staleSetRequest]);
+      expect(finished).toBeNull();
+      expect(staleSetResult.kind).toBe("rejected");
+      if (staleSetResult.kind !== "rejected") throw new Error("a stale writer unexpectedly created a set");
+      expect(String(staleSetResult.error)).toContain("session exercise not found");
+      expect(await db.strengthDiarySession.findUnique({ where: { id: empty.id }, select: { id: true } })).toBeNull();
+      expect(await db.strengthSessionExercise.findUnique({ where: { id: exerciseId }, select: { id: true } })).toBeNull();
+      expect(await db.strengthSet.count({ where: { sessionExercise: { sessionId: empty.id } } })).toBe(0);
+      expect(await db.trainingSetCreateOperation.count({
+        where: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId },
+      })).toBe(0);
+      await expect(service.createSet(empty.id, exerciseId, staleSetPayload, TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId))
+        .rejects.toThrow("session exercise not found");
+      expect(await db.trainingSetCreateOperation.count({
+        where: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId },
+      })).toBe(0);
+    } finally {
+      releaseFinishDelete();
+      restoreLockSpy?.();
+      if (finishRequest) await finishRequest.catch(() => null);
+      if (staleSetRequest) await staleSetRequest.catch(() => null);
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionId === null ? [] : [sessionId],
+      });
+      if (sessionId !== null) await db.strengthDiarySession.deleteMany({ where: { id: sessionId } });
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  }, 90_000);
+
 });

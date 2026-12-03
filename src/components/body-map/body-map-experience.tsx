@@ -1195,6 +1195,7 @@ function FullBodyScene({
 
   useEffect(() => {
     const selected = new Set(selectedVisualRegionIds);
+    const subregionSelected = selected.size > 0;
     for (const mesh of [...selectableMeshes.values()].flat()) {
       const region = mesh.userData.bodyMapRegion as ManifestRegion | undefined;
       if (!region) continue;
@@ -1213,8 +1214,12 @@ function FullBodyScene({
         if (baseColor instanceof THREE.Color) material.color.copy(baseColor);
         if (baseEmissive instanceof THREE.Color) material.emissive.copy(baseEmissive);
         material.emissiveIntensity = material.userData.bodyMapBaseEmissiveIntensity ?? 0;
-        const groupHovered = hoveredGroupId !== null && region.bodyMapGroupIds.includes(hoveredGroupId);
-        const groupSelected = selectedGroupId !== null && region.bodyMapGroupIds.includes(selectedGroupId);
+        const groupHovered = hoveredGroupId !== null
+          && region.bodyMapGroupIds.includes(hoveredGroupId)
+          && (!subregionSelected || selectedChild);
+        const groupSelected = selectedGroupId !== null
+          && region.bodyMapGroupIds.includes(selectedGroupId)
+          && (!subregionSelected || selectedChild);
         if (groupHovered && !groupSelected) {
           material.color.lerp(GROUP_HOVER_COLOR, 0.74);
           material.emissive.set(0x1b7354);

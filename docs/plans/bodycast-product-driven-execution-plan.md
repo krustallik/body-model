@@ -1,7 +1,7 @@
 # BodyCast — продуктовий план виконання та мінімального рефакторингу
 
-**Статус:** план прийнято до виконання; Phase 1 readiness прийнята на `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; execution blocks виконуються за §4.
-**Канонічний Master Plan та execution ledger:** вихідний Phase 1 baseline — `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; формальний Phase 1 independent PASS записаний у task-state `bodycast-architecture-execution-20261123-425129`. Канонічний local `main` містить M1, P1, L1, H1, T2 та оновлення цього плану і перебуває попереду останнього перевіреного `origin/main` SHA `62c9c59`. Точний SHA CI для цих локальних змін не виконаний; push не дозволений на цьому етапі. Продуктовий план зберігається в єдиному канонічному main worktree; застаріла копія на `425129f` не є джерелом істини.
+**Статус:** план у виконанні; Phase 1 readiness прийнята на `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; execution blocks виконуються за §4.
+**Канонічний Master Plan та execution ledger:** вихідний Phase 1 baseline — `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; формальний Phase 1 independent PASS записаний у task-state `bodycast-architecture-execution-20261123-425129`. Останній локальний A1 checkpoint у canonical `main` — `4d61b3a`; він містить локальні M1, P1, L1, H1, T2 та A1 зміни й на 18 комітів попереду останнього перевіреного `origin/main` SHA `62c9c59`. Точний SHA CI для локальних змін не виконаний; push не дозволений. Продуктовий план зберігається в єдиному канонічному main worktree; застаріла копія на `425129f` не є джерелом істини.
 **Документ:** оновлюється наявний продуктовий план; окремий паралельний план не створюється.
 
 ## 1. Рішення й обмеження плану
@@ -23,7 +23,7 @@
 
 | Тема | Стан і evidence |
 |---|---|
-| Актуальний код | **CURRENT:** canonical local `main` includes the latest locally integrated M1, P1, L1, H1 and T2 checkpoints and is ahead of last read-only observed `origin/main` at `62c9c59`; exact-SHA CI/push remains pending. Product blocks are not externally accepted until required gates complete. Product analysis of unchanged surfaces reuses the accepted `62c9c59` baseline; each block records its own delta/checkpoint. |
+| Актуальний код | **CURRENT:** canonical local `main` at the latest A1 code checkpoint `4d61b3a` includes locally integrated M1, P1, L1, H1, T2 and A1 checkpoints and is 18 commits ahead of last read-only observed `origin/main` at `62c9c59`; exact-SHA CI/push remains pending. Product blocks are not externally accepted until required gates complete. Product analysis of unchanged surfaces reuses the accepted `62c9c59` baseline; each block records its own delta/checkpoint. |
 | Task worktree | **CURRENT:** окреме застаріле дерево на 425129f, відстає на 314 комітів; уже містить dirty/untracked файли. Вони не є змінами цього плану і мають лишитися недоторканими. Перед майбутнім виконанням треба повторно перевірити власника worktree, актуальну гілку, SHA та path overlap. |
 | Master Plan | **CURRENT:** canonical refactoring-master-plan.md з C:\Users\wowan\.codex\task-state\bodycast-architecture-execution-20261123-425129 звірений зі станом main 62c9c59. Застарілу незакомічену копію з попереднього worktree не використовувати як єдине джерело істини. |
 | Execution ledger | **CURRENT:** execution-ledger.md з того самого canonical task-state прочитаний разом із Master Plan; він містить окремі Stage 1A–1E докази та checkpoint state. Локальні/неповні нотатки його не підміняють. |
@@ -339,6 +339,8 @@ M1 diagnosis має найвищий пріоритет і не залежить
 - **Comparator/rollback:** frozen mappings дають той самий mapping output; нові variants перевіряються новими fixtures. Rollback каталогу не ламає читання вже створених entries.
 - **Size:** L; частково паралельний з L1 лише при path separation.
 
+**CURRENT execution checkpoint:** A1 code commit `719b361` was cherry-picked into canonical local `main` as `b237282`; audited fixes commit `652773b` was integrated as `4d61b3a`. It adds evidence-limited V1 mappings for band-assisted pull-up (general pull-up transfer; band comparison measured repetitions, not muscle activity) and barbell wrist curl (broad forearm-flexor region transferred from a supinated dumbbell study); no V7 physiology or taxonomy changed. V3 is versioned to `v3.1.0`, with exact v3.0 snapshots still accepted and projected to current qualitative roles without rewriting stored JSON. Legacy unavailable V1 snapshots for these new stable keys remain readable. Two original in-repository SVG illustrations depict the exact variants; no external image/license dependency. User-facing exercise descriptions are narrowed to supported claims. Focused V1/V2/V3 and image suites passed 4 files / 32 tests on candidate and integrated main; targeted ESLint and `git diff --check` passed. The first independent review requested two fixes; both were applied, and the focused independent re-audit returned **PASS**. No database or production state was touched. Exact-SHA CI is pending; the broader audit of every exercise↔taxonomy/mesh mapping remains open, so A1 is **PARTIAL**.
+
 ### H1 — History optimization та вузький UI cleanup
 
 - **Мінімальний refactor:** до змін зафіксувати client request waterfall, query count/durations, DB query plans, server response time, payload bytes, hydration/render time, model reads і page transitions. Залишити chart-range loader окремим від table paging.
@@ -477,7 +479,7 @@ Comparator gates за типом:
 
 ## 11. План прийнятої перевірки та звітування
 
-До першого implementation:
+Перед наступними execution blocks та фінальним прийманням:
 
 - повторити Stage 0 перед блоком та актуалізувати P0 facts з canonical main SHA і ledger; фінальний Phase 1 cumulative audit використати як одноразову readiness evidence;
 - для кожного блока підписати exact file allowlist, current baseline ID, comparator tests, owner decision dependencies, isolated DB need and rollback point;
@@ -505,3 +507,5 @@ Comparator gates за типом:
 ## 13. Незалежний read-only аудит
 
 **Історія focused independent read-only audit — 2026-12-02.** Попередній audit плану пройшов; повторний audit виявив і допоміг виправити два plan gaps (L1 bodyweight для push-up/squat variants; T1 dynamic-session/`plannedSets: 0`) та точність worktree status. Focused plan re-audit завершився **PASS**: ID, stage dispositions, Stage 1B scoped reuse, pace/empty-session rules, owner gates і 10A/10B межі узгоджені. Окремо P0 cumulative Phase 1 audit завершився **PASS** на exact `62c9c59` (reviewer thread `01a2302a-f2f9-7713-a266-ef7b4cb6ab12`, message `msg_0eda657da3aaad96016b0fc3936ddc87d295a3d9b604fc6d6f`) після closure cleanup gate; цей verdict внесений до canonical ledger і Master Plan. Аудитори не редагували код і не запускали тести.
+
+**Історія A1 focused implementation re-audit — 2026-12-03.** Незалежний reviewer перевірив commit `719b361` і знайшов дві конкретні проблеми: раніше валідні `unregistered-stable-key` V1 snapshots для двох щойно відображених canonical keys відхилялися, а band-assisted pull-up SVG не показував чітко хват/якір стрічки. Fix `652773b` додав вузький compatibility allowlist, snapshot immutability та combined BodyMap projection tests, і перемалював хват/якір. На виправлений exact diff reviewer повернув **PASS**. Read-only reviewer не редагував файли й не запускав тести. Перевірка не була повним аудитом усіх exercise↔taxonomy/mesh mapping-ів; це лишається відкритою частиною A1.

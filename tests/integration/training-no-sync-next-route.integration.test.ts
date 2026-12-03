@@ -252,6 +252,8 @@ describe.sequential(
             NODE_ENV: "development",
             DATABASE_URL: nextDatabaseUrl.toString(),
             IOS_SHORTCUT_API_KEY: "t3-isolated-test-only-shortcut-key",
+            LEGACY_IOS_SHORTCUT_ENABLED: "true",
+            AUTH_PROFILE_ONE_OWNER_EMAIL: ownerEmail,
             BETTER_AUTH_SECRET: authSecret,
             BETTER_AUTH_URL: origin,
             AUTH_TRUSTED_ORIGINS: origin,
@@ -308,10 +310,45 @@ describe.sequential(
             await prisma.workout.deleteMany({
               where: { profileId: ownerProfileId, id: workoutId },
             });
-          if (dailyHealthDataId !== null)
+          if (dailyHealthDataId !== null) {
+            const syncedDay = await prisma.dailyHealthData.findUnique({
+              where: { id: dailyHealthDataId },
+              select: { date: true },
+            });
+            if (syncedDay) {
+              await prisma.healthSyncSnapshot.deleteMany({
+                where: { profileId: ownerProfileId, date: syncedDay.date },
+              });
+              await prisma.healthMetricSample.deleteMany({
+                where: { profileId: ownerProfileId, date: syncedDay.date },
+              });
+              await prisma.heartRateSample.deleteMany({
+                where: { profileId: ownerProfileId, date: syncedDay.date },
+              });
+              await prisma.restingHeartRateSample.deleteMany({
+                where: { profileId: ownerProfileId, date: syncedDay.date },
+              });
+            }
+            await prisma.healthSyncSnapshot.updateMany({
+              where: { profileId: ownerProfileId, dailyHealthDataId },
+              data: { dailyHealthDataId: null },
+            });
+            await prisma.healthMetricSample.updateMany({
+              where: { profileId: ownerProfileId, dailyHealthDataId },
+              data: { dailyHealthDataId: null },
+            });
+            await prisma.heartRateSample.updateMany({
+              where: { profileId: ownerProfileId, dailyHealthDataId },
+              data: { dailyHealthDataId: null },
+            });
+            await prisma.restingHeartRateSample.updateMany({
+              where: { profileId: ownerProfileId, dailyHealthDataId },
+              data: { dailyHealthDataId: null },
+            });
             await prisma.dailyHealthData.deleteMany({
               where: { profileId: ownerProfileId, id: dailyHealthDataId },
             });
+          }
           if (programId !== null)
             await prisma.trainingProgram.deleteMany({
               where: { profileId: ownerProfileId, id: programId },
@@ -418,35 +455,58 @@ describe.sequential(
           effectiveAccountingAt: startAt,
         },
       });
-      const day = await prisma.dailyHealthData.create({
-        data: {
-          profileId: ownerProfileId,
-          date,
-          rawPayload: { source: "synthetic-t3-late-garmin-route-test" },
-          workoutFeedObserved: true,
+      const lateGarminResponse = await fetch(
+        `${routeOrigin}/api/v1/health/sync`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-api-key": "t3-isolated-test-only-shortcut-key",
+            "x-forwarded-for": "192.0.2.195",
+          },
+          body: JSON.stringify({
+            timezone: "UTC",
+            days: [
+              {
+                date,
+                workouts: [
+                  {
+                    externalId: "t3-no-sync-late-garmin-route-test",
+                    type: "Traditional Strength Training",
+                    startAt: `${date}T10:05:00.000Z`,
+                    endAt: `${date}T10:55:00.000Z`,
+                    durationMinutes: 50,
+                    activeEnergyKcal: 280,
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      );
+      expect(lateGarminResponse.status).toBe(200);
+      await expect(lateGarminResponse.json()).resolves.toMatchObject({
+        created: 1,
+        updated: 0,
+      });
+      const ingestedDay = await prisma.dailyHealthData.findUniqueOrThrow({
+        where: {
+          profileId_date: { profileId: ownerProfileId, date },
         },
         select: { id: true },
       });
-      dailyHealthDataId = day.id;
-      const workout = await prisma.workout.create({
-        data: {
+      dailyHealthDataId = ingestedDay.id;
+      const lateGarmin = await prisma.workout.findFirstOrThrow({
+        where: {
           profileId: ownerProfileId,
-          dailyHealthDataId: day.id,
-          sourceIdentity: "ext:t3-no-sync-late-garmin-route-test",
           externalId: "t3-no-sync-late-garmin-route-test",
-          type: "Traditional Strength Training",
-          startAt: new Date(`${date}T10:05:00.000Z`),
-          endAt: new Date(`${date}T10:55:00.000Z`),
         },
-        select: { id: true },
+        select: { id: true, sourceIdentity: true, activeEnergyKcal: true },
       });
-      workoutId = workout.id;
-
-      const { TrainingService } =
-        await import("@/modules/training/training.service");
-      await new TrainingService(prisma).afterHealthSyncMatch(date, {
-        profileId: ownerProfileId,
-        timezone: "UTC",
+      workoutId = lateGarmin.id;
+      expect(lateGarmin).toMatchObject({
+        sourceIdentity: "ext:t3-no-sync-late-garmin-route-test",
+        activeEnergyKcal: 280,
       });
       const afterLateWorkout =
         await prisma.strengthDiarySession.findUniqueOrThrow({
@@ -462,14 +522,16 @@ describe.sequential(
         matchMethod: "MANUAL",
         matchedWorkoutId: null,
       });
-      await expect(
-        new TrainingService(prisma).listMatchCandidates(
-          sessionId,
-          ownerProfileId,
-        ),
-      ).resolves.toEqual([
-        expect.objectContaining({ id: workout.id, alreadyMatched: false }),
-      ]);
+      const reviewCandidates = await fetch(
+        `${routeOrigin}/api/v1/training/sessions/${sessionId}/match-candidates`,
+        { headers: { cookie: ownerCookie } },
+      );
+      expect(reviewCandidates.status).toBe(200);
+      await expect(reviewCandidates.json()).resolves.toEqual({
+        candidates: [
+          expect.objectContaining({ id: lateGarmin.id, alreadyMatched: false }),
+        ],
+      });
     }, 30_000);
   },
 );

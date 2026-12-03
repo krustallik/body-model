@@ -385,7 +385,7 @@ describe("HistoryClient workout cell interaction", () => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/history") return historyResponse;
       if (url.pathname === "/api/v1/history/chart") return chartResponse;
-      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ dates: [] }));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
     vi.stubGlobal("fetch", fetchMock);

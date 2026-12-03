@@ -283,7 +283,7 @@ function rawWorkoutEvents(fact: TrainingDayFact) {
   return fact.events.map((event) => ({
     id: event.workoutId ?? undefined,
     type: event.type,
-    startAt: new Date(event.occurrenceAt),
+    startAt: event.occurrenceAt === null ? null : new Date(event.occurrenceAt),
     endAt: event.endAt === null ? null : new Date(event.endAt),
     durationMinutes: event.durationMinutes,
     activeEnergyKcal: event.activeEnergyKcal,

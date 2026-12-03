@@ -373,6 +373,7 @@ function groupBreakdownRows(rows: LoadAccountingBreakdownRowV1[]) {
     }));
 }
 export function SessionAccountingPanel({ session, uk, onMaterialize, onRefresh, refreshing = false, error = null }: Props) {
+  const dateOnly = session.entryMode === "MANUAL_RETROSPECTIVE";
   const reportedState = session.materializationState ?? (session.loadAccountingV1 ? "current" : "missing");
   const state = reportedState === "current" && !session.loadAccountingV1 ? "error" : reportedState;
   const accounting = state === "current" ? session.loadAccountingV1 : undefined;
@@ -392,6 +393,9 @@ export function SessionAccountingPanel({ session, uk, onMaterialize, onRefresh, 
         <span className={styles.accountingState} data-state={state}>{stateText}</span>
       </div>
       <div className={styles.panelBody}>
+        {dateOnly && <p className={styles.accountingStateHint}>{uk
+          ? "У ручного запису збережена лише дата; часовий знімок навантаження недоступний."
+          : "Manual entries store only a date; time-based load accounting is unavailable."}</p>}
         {error && <p className={styles.accountingError} role="alert">{error}</p>}
         {(state === "missing" || state === "stale" || state === "error") && (
           <p className={styles.accountingStateHint}>
@@ -454,7 +458,7 @@ export function SessionAccountingPanel({ session, uk, onMaterialize, onRefresh, 
             </div>
           </>
         )}
-        {(state === "missing" ? onMaterialize : onRefresh) && state !== "pending" && (
+        {!dateOnly && (state === "missing" ? onMaterialize : onRefresh) && state !== "pending" && (
           <div className={styles.accountingRefreshRow}>
             <button
               type="button"

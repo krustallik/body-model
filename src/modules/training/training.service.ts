@@ -847,6 +847,11 @@ export class TrainingService {
     profileId: number,
     idempotencyKey?: string,
   ) {
+    const current = await this.repo.getSession(sessionId, profileId);
+    if (!current) throw new SessionNotFoundError();
+    if (current.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE) {
+      throw new SetValidationError("date-only manual sessions do not have time-based accounting snapshots");
+    }
     const revision = await this.repo.materializeAccounting({
       sessionId, profileId, mode: "ordinary", idempotencyKey,
     });
@@ -860,6 +865,11 @@ export class TrainingService {
     profileId: number,
     idempotencyKey?: string,
   ) {
+    const current = await this.repo.getSession(sessionId, profileId);
+    if (!current) throw new SessionNotFoundError();
+    if (current.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE) {
+      throw new SetValidationError("date-only manual sessions do not have time-based accounting snapshots");
+    }
     const revision = await this.repo.materializeAccounting({
       sessionId, profileId, mode: "refresh", idempotencyKey,
     });
@@ -875,6 +885,11 @@ export class TrainingService {
   ) {
     if (input.timeZone !== undefined && !isValidTimeZone(input.timeZone)) {
       throw new SetValidationError("invalid session accounting timezone");
+    }
+    const existing = await this.repo.getSession(sessionId, profileId);
+    if (!existing) throw new SessionNotFoundError();
+    if (existing.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE) {
+      throw new SetValidationError("date-only manual sessions do not have an event-time accounting context");
     }
     await this.repo.updateAccountingContext({
       sessionId,
@@ -1010,6 +1025,51 @@ export class TrainingService {
       }
       throw error;
     }
+  }
+
+  async createManualRetrospectiveSession(input: {
+    programId: number | null;
+    trainingLocalDate: string;
+    profileId: number;
+  }): Promise<StrengthSessionDto> {
+    const profileId = requireProfileId(input.profileId);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.trainingLocalDate)) {
+      throw new SetValidationError("trainingLocalDate must be a calendar date");
+    }
+    if (input.programId === null) {
+      return this.repo.createManualRetrospectiveSession({
+        profileId,
+        programId: null,
+        programVersionId: null,
+        trainingLocalDate: input.trainingLocalDate,
+        exercises: [],
+      });
+    }
+    const program = await this.repo.loadProgramForStart(input.programId, profileId);
+    if (!program || !program.currentVersion || !program.currentVersionId) throw new ProgramNotFoundError();
+    if (program.archivedAt) throw new ProgramArchivedError();
+    if (program.currentVersion.exercises.length === 0) throw new ProgramNotFoundError();
+    return this.repo.createManualRetrospectiveSession({
+      profileId,
+      programId: program.id,
+      programVersionId: program.currentVersion.id,
+      trainingLocalDate: input.trainingLocalDate,
+      exercises: program.currentVersion.exercises.map((exercise) => ({
+        sourceExerciseCatalogId: exercise.exerciseCatalog.id,
+        snapshotExerciseName: exercise.exerciseCatalog.name,
+        sortOrder: exercise.sortOrder,
+        plannedSets: exercise.plannedSets,
+        plannedRepsMin: exercise.plannedRepsMin,
+        plannedRepsMax: exercise.plannedRepsMax,
+        plannedRir: exercise.plannedRir,
+        resistanceType: exercise.resistanceType as ResistanceType,
+        muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1(exercise.exerciseCatalog.stableKey),
+        loadAccountingConfigSnapshot: persistedJson(validatedProgramSnapshot(
+          exercise.loadAccountingConfigSnapshot,
+          exercise.exerciseCatalog.stableKey,
+        )),
+      })),
+    });
   }
 
   listHistoricalStrengthWorkouts(
@@ -1606,6 +1666,7 @@ export class TrainingService {
   ): Promise<StrengthSessionDto | null> {
     let session = await this.repo.getSession(sessionId, profileId);
     if (!session) throw new SessionNotFoundError();
+    if (session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE) return session;
 
     if (session.status === SESSION_STATUS.ACTIVE
         && session.exercises.every((exercise) => exercise.sets.length === 0)) {
@@ -1956,6 +2017,7 @@ export class TrainingService {
   ): Promise<ActiveEnergyPublicationStatusV1 | undefined> {
     const session = await this.repo.getSession(sessionId, profileId);
     if (!session) throw new SessionNotFoundError();
+    if (session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE) return undefined;
     noteTrainingSourceChange({
       sessionId,
       revision,
@@ -1989,6 +2051,7 @@ export class TrainingService {
       && session.status !== SESSION_STATUS.CANCELLED
     ) return undefined;
     const revision = await this.repo.incrementSessionRevision(session.id, profileId);
+    if (session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE) return undefined;
     noteTrainingSourceChange({
       sessionId: session.id,
       revision,

@@ -7,7 +7,7 @@ export type DayWorkoutPresentation = {
   type: string;
   canonicalType: string | null;
   classification: "traditional-strength-training" | "stair-climbing" | "other";
-  startAt: string;
+  startAt: string | null;
   endAt: string | null;
   durationMinutes: number | null;
   activeEnergyKcal: number | null;
@@ -21,6 +21,8 @@ export type DayWorkoutPresentation = {
   linkedTrainingProgramName: string | null;
   exerciseDetailAvailability?: "logged-sets" | "no-logged-sets" | "unavailable";
   loggedSetCount?: number | null;
+  /** True when only the calendar date is known. */
+  dateOnly?: boolean;
 };
 
 export type DayWorkoutSummary = {
@@ -33,7 +35,7 @@ export type DayWorkoutSummary = {
 export type RawWorkoutRow = {
   id?: number;
   type: string;
-  startAt: Date | string;
+  startAt: Date | string | null;
   endAt: Date | string | null;
   durationMinutes: number | null;
   activeEnergyKcal: number | null;
@@ -49,7 +51,8 @@ export type RawWorkoutRow = {
   loggedSetCount?: number | null;
 };
 
-function toIso(value: Date | string): string {
+function toIso(value: Date | string | null): string | null {
+  if (value === null) return null;
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
@@ -92,6 +95,7 @@ export function summarizeDayWorkouts(input: {
       linkedTrainingProgramName: linked?.program?.name ?? null,
       exerciseDetailAvailability: workout.exerciseDetailAvailability,
       loggedSetCount: workout.loggedSetCount,
+      dateOnly: workout.startAt === null,
     };
   });
 

@@ -645,8 +645,11 @@ model StrengthDiarySession {
   /**
    * LIVE = started from web "Start Workout".
    * RETROSPECTIVE = created from an existing Garmin Workout (historical backfill).
+   * MANUAL_RETROSPECTIVE = manually recorded calendar date; never an event timestamp.
    */
   entryMode                                String                                    @default("LIVE") @db.VarChar(20)
+  /** Calendar date supplied by the user for manual retrospective entries; never an event instant. */
+  trainingLocalDate                        String?                                   @db.VarChar(10)
   /**
    * Live web session timestamps. Null for RETROSPECTIVE — occurrence time comes
    * from matchedWorkout, not a faked Start Workout press.

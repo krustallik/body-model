@@ -374,6 +374,10 @@ export class TrainingDayFactRepository {
       not: null,
       ...instantRange,
     };
+    const dateOnlyFilter = {
+      ...(range.from ? { gte: range.from } : {}),
+      ...(range.to ? { lte: range.to } : {}),
+    };
     const readClient = this.client as unknown as {
       workout?: { findMany?: unknown };
       strengthDiarySession?: { findMany?: unknown };
@@ -430,18 +434,24 @@ export class TrainingDayFactRepository {
       readClient.strengthDiarySession?.findMany ? this.client.strengthDiarySession.findMany({
         where: {
           profileId: this.profileId,
-          entryMode: "LIVE",
-          matchedWorkoutId: null,
-          webStartedAt: diaryTimeFilter,
           OR: [
-            { status: { in: ["ACTIVE", "COMPLETED"] } },
-            { status: "CANCELLED", exercises: { some: { sets: { some: {} } } } },
+            {
+              entryMode: "LIVE",
+              matchedWorkoutId: null,
+              webStartedAt: diaryTimeFilter,
+              OR: [
+                { status: { in: ["ACTIVE", "COMPLETED"] } },
+                { status: "CANCELLED", exercises: { some: { sets: { some: {} } } } },
+              ],
+            },
+            { entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: dateOnlyFilter },
           ],
         } satisfies Prisma.StrengthDiarySessionWhereInput,
         select: {
           id: true,
           status: true,
           entryMode: true,
+          trainingLocalDate: true,
           revision: true,
           webStartedAt: true,
           webEndedAt: true,
@@ -504,6 +514,11 @@ export class TrainingDayFactRepository {
       dates.add(context.date);
     }
     for (const row of diarySessions) {
+      if (row.entryMode === "MANUAL_RETROSPECTIVE" && row.trainingLocalDate) {
+        diaryModelDates.set(row.id, { date: row.trainingLocalDate, timeZone: DEFAULT_TIME_ZONE });
+        dates.add(row.trainingLocalDate);
+        continue;
+      }
       if (row.webStartedAt === null) continue;
       const context = episodeTimeContextForInstantV1(episodes, row.webStartedAt);
       diaryModelDates.set(row.id, { date: context.date, timeZone: context.timeZone });
@@ -564,8 +579,9 @@ export class TrainingDayFactRepository {
         {
           ...(row as Parameters<typeof diarySource>[0]),
           modelDate: diaryModelDates.get(row.id)?.date ?? null,
-          activeEnergyMassReference: massReferences.get(row.id) ?? null,
-          canonicalEnergyResolution: activeEnergyByAlias.get(`strength-session:${row.id}`) ?? null,
+          activeEnergyMassReference: row.entryMode === "MANUAL_RETROSPECTIVE" ? null : massReferences.get(row.id) ?? null,
+          canonicalEnergyResolution: row.entryMode === "MANUAL_RETROSPECTIVE"
+            ? null : activeEnergyByAlias.get(`strength-session:${row.id}`) ?? null,
         },
         weightsByDate,
         sortedWeightDates,

@@ -59,7 +59,8 @@ function workCategoryCopy(category: string, uk: boolean): string {
   return labels[category as OccupationalCategory];
 }
 
-function eventTime(instant: string, locale: string): string {
+function eventTime(instant: string | null, locale: string, uk = false): string {
+  if (instant === null) return uk ? "Час не записано" : "Time unavailable";
   return new Intl.DateTimeFormat(locale, {
     hour: "2-digit",
     minute: "2-digit",
@@ -318,7 +319,9 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                     <details className={styles.todayWorkout} key={event.eventId}>
                       <summary>
                         <span>{displayWorkoutType({ type: event.type, canonicalType: null })}</span>
-                        <time dateTime={event.occurrenceAt}>{eventTime(event.occurrenceAt, intlLocale)}</time>
+                        {event.occurrenceAt === null
+                          ? <span>{eventTime(null, intlLocale, uk)}</span>
+                          : <time dateTime={event.occurrenceAt}>{eventTime(event.occurrenceAt, intlLocale, uk)}</time>}
                       </summary>
                       <dl>
                         <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk)}</dd></div>

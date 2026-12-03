@@ -116,8 +116,9 @@ export function WorkoutDetailsDialog({
               ) : null}
               <strong>{displayWorkoutType(workout)}</strong>
               <p>
-                {formatClock(workout.startAt, intlLocale)}
-                {workout.endAt === null ? "" : ` – ${formatClock(workout.endAt, intlLocale)}`}
+                {workout.startAt === null
+                  ? (uk ? "Дата без зафіксованого часу" : "Date recorded; time unavailable")
+                  : `${formatClock(workout.startAt, intlLocale)}${workout.endAt === null ? "" : ` – ${formatClock(workout.endAt, intlLocale)}`}`}
               </p>
               {workout.executionStatus === "partial" && (
                 <p className={styles.provenanceChip} data-tone="info">

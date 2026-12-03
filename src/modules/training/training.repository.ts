@@ -340,6 +340,7 @@ const sessionDetailSelect = {
   profileId: true,
   status: true,
   entryMode: true,
+  trainingLocalDate: true,
   revision: true,
   accountingInputRevision: true,
   effectiveAccountingAt: true,
@@ -475,7 +476,9 @@ function decimalToNumber(value: Prisma.Decimal | null): number | null {
 
 /** Narrow VarChar enum columns to their union type, defaulting to the legacy value. */
 function asEntryMode(value: string): EntryMode {
-  return value === ENTRY_MODE.RETROSPECTIVE ? ENTRY_MODE.RETROSPECTIVE : ENTRY_MODE.LIVE;
+  if (value === ENTRY_MODE.RETROSPECTIVE) return ENTRY_MODE.RETROSPECTIVE;
+  if (value === ENTRY_MODE.MANUAL_RETROSPECTIVE) return ENTRY_MODE.MANUAL_RETROSPECTIVE;
+  return ENTRY_MODE.LIVE;
 }
 
 function asExerciseOrigin(value: string): ExerciseOrigin {
@@ -667,6 +670,7 @@ export function toSessionDto(
     id: record.id,
     status: record.status as SessionStatus,
     entryMode: asEntryMode(record.entryMode),
+    trainingLocalDate: record.trainingLocalDate,
     revision: record.revision,
     programId: record.programId,
     programName: record.program?.name ?? null,
@@ -677,7 +681,9 @@ export function toSessionDto(
     trainingWeekNumber: record.trainingWeekNumber ?? null,
     webStartedAt: record.webStartedAt?.toISOString() ?? null,
     webEndedAt: record.webEndedAt?.toISOString() ?? null,
-    effectiveAccountingAt: effectiveAccountingInstant(record).toISOString(),
+    effectiveAccountingAt: record.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE
+      ? null
+      : effectiveAccountingInstant(record).toISOString(),
     accountingTimeZone: record.accountingTimeZone ?? DEFAULT_TIME_ZONE,
     accountingTimeZoneProvenance: record.accountingTimeZoneProvenance ?? "legacy-default",
     matchStatus: record.matchStatus as MatchStatus,
@@ -1561,7 +1567,7 @@ export class TrainingRepository {
   async updateAccountingContext(input: {
     sessionId: number;
     profileId: number;
-    effectiveAccountingAt?: Date;
+    effectiveAccountingAt?: Date | null;
     timeZone?: string;
   }): Promise<void> {
     const profileId = requireProfileId(input.profileId);
@@ -2045,10 +2051,11 @@ export class TrainingRepository {
     programVersionId: number | null;
     status?: SessionStatus;
     entryMode?: EntryMode;
+    trainingLocalDate?: string | null;
     /** Explicit null keeps a RETROSPECTIVE session free of faked live times. */
     webStartedAt?: Date | null;
     webEndedAt?: Date | null;
-    effectiveAccountingAt?: Date;
+    effectiveAccountingAt?: Date | null;
     accountingTimeZone?: string;
     accountingTimeZoneProvenance?: string;
     sessionIntent?: SessionIntent | null;
@@ -2075,9 +2082,9 @@ export class TrainingRepository {
   }): Promise<StrengthSessionDto> {
     const profileId = requireProfileId(input.profileId);
     const webStartedAt = input.webStartedAt === undefined ? new Date() : input.webStartedAt;
-    const effectiveAccountingAt = input.effectiveAccountingAt
-      ?? webStartedAt
-      ?? new Date();
+    const effectiveAccountingAt = input.effectiveAccountingAt === undefined
+      ? webStartedAt ?? new Date()
+      : input.effectiveAccountingAt;
     const accountingTimeZone = input.accountingTimeZone ?? DEFAULT_TIME_ZONE;
     const accountingTimeZoneProvenance = input.accountingTimeZoneProvenance ?? "legacy-default";
     const created = await this.db.$transaction(async (tx) => {
@@ -2092,6 +2099,7 @@ export class TrainingRepository {
         trainingBlockLabel: input.trainingBlockLabel ?? null,
         trainingWeekNumber: input.trainingWeekNumber ?? null,
         entryMode: input.entryMode ?? ENTRY_MODE.LIVE,
+        trainingLocalDate: input.trainingLocalDate ?? null,
         webStartedAt,
         webEndedAt: input.webEndedAt ?? null,
         effectiveAccountingAt,
@@ -2120,7 +2128,8 @@ export class TrainingRepository {
       },
         select: { id: true },
       });
-      if ((input.status ?? SESSION_STATUS.ACTIVE) === SESSION_STATUS.COMPLETED) {
+      if ((input.status ?? SESSION_STATUS.ACTIVE) === SESSION_STATUS.COMPLETED
+          && input.entryMode !== ENTRY_MODE.MANUAL_RETROSPECTIVE) {
         await blockCompletedStrengthUnifiedInTransaction(tx, row.id);
       }
       return row;
@@ -2169,6 +2178,46 @@ export class TrainingRepository {
       effectiveAccountingAt: input.effectiveAccountingAt,
       accountingTimeZone: DEFAULT_TIME_ZONE,
       accountingTimeZoneProvenance: "legacy-default",
+      exercises: input.exercises.map((exercise) => ({
+        ...exercise,
+        origin: EXERCISE_ORIGIN.PLANNED,
+      })),
+    });
+  }
+
+  /** Manual history uses a date-only value; it has no fabricated occurrence instant or Garmin link. */
+  async createManualRetrospectiveSession(input: {
+    profileId: number;
+    programId: number | null;
+    programVersionId: number | null;
+    trainingLocalDate: string;
+    exercises: Array<{
+      sourceExerciseCatalogId: number | null;
+      snapshotExerciseName: string;
+      sortOrder: number;
+      plannedSets: number;
+      plannedRepsMin?: number | null;
+      plannedRepsMax?: number | null;
+      plannedRir?: number | null;
+      resistanceType: ResistanceType;
+      muscleMappingSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
+      loadAccountingConfigSnapshot: Prisma.InputJsonValue | null;
+    }>;
+  }): Promise<StrengthSessionDto> {
+    return this.createSessionSnapshot({
+      profileId: input.profileId,
+      programId: input.programId,
+      programVersionId: input.programVersionId,
+      status: SESSION_STATUS.COMPLETED,
+      entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
+      trainingLocalDate: input.trainingLocalDate,
+      webStartedAt: null,
+      webEndedAt: null,
+      effectiveAccountingAt: null,
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedWorkoutId: null,
+      matchedAt: null,
       exercises: input.exercises.map((exercise) => ({
         ...exercise,
         origin: EXERCISE_ORIGIN.PLANNED,

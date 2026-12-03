@@ -10,7 +10,6 @@ import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { summarizeDayWorkouts } from "@/modules/days/day-workout-presentation";
 import type { TrainingDayFact } from "@/modules/days/training-day-fact";
 import { HISTORY_MAX_PAGE } from "@/modules/days/history-pagination";
-import { DEFAULT_TIME_ZONE, instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
 import {
   rangeStartDate,
   sortDaysNewestFirst,
@@ -29,12 +28,9 @@ import { HistoryDayCard } from "./history-day-card";
 import styles from "./history.module.css";
 
 type FormValues = Record<DailyMetricField, string> & { date: string };
-type WorkoutForm = { id?: number; type: string; startAt: string; durationMinutes: string; activeEnergyKcal: string };
 type EditorState = {
   mode: "create" | "edit";
   values: FormValues;
-  workouts: WorkoutForm[];
-  legacyWorkoutFields: boolean;
 } | null;
 
 const metricFields: Array<{
@@ -160,33 +156,6 @@ function editForm(day: DailyMetricDto): FormValues {
     ["date", day.date],
     ...metricFields.map(({ key }) => [key, day[key] === null ? "" : String(day[key])]),
   ]) as FormValues;
-}
-
-function toLocalDateTime(iso: string): string {
-  const local = instantToLocalDateTime(new Date(iso), DEFAULT_TIME_ZONE);
-  return `${local.date}T${local.time}`;
-}
-
-function localDateTimeInputToIso(value: string): string {
-  const separator = value.indexOf("T");
-  if (separator < 1) throw new RangeError("local date and time are required");
-  return localDateTimeToInstant(value.slice(0, separator), value.slice(separator + 1), DEFAULT_TIME_ZONE).toISOString();
-}
-
-function workoutForm(day: DailyMetricDto): WorkoutForm[] {
-  return day.workouts.filter((workout) => workout.manualEditable === true).map((workout) => ({
-    ...(workout.id === undefined ? {} : { id: workout.id }),
-    type: workout.type,
-    startAt: toLocalDateTime(workout.startAt),
-    durationMinutes: workout.durationMinutes === null
-      ? workout.endAt === null ? "" : String(Math.max(1, Math.round((new Date(workout.endAt).getTime() - new Date(workout.startAt).getTime()) / 60_000)))
-      : String(workout.durationMinutes),
-    activeEnergyKcal: workout.activeEnergyKcal === null ? "" : String(workout.activeEnergyKcal),
-  }));
-}
-
-function newWorkout(date: string): WorkoutForm {
-  return { type: "", startAt: `${date}T12:00`, durationMinutes: "", activeEnergyKcal: "" };
 }
 
 async function responseError(response: Response, uk = false): Promise<string> {
@@ -461,9 +430,6 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
     setEditor({
       mode: "edit",
       values: editForm(day),
-      workouts: workoutForm(day),
-      legacyWorkoutFields: (day.trainingDayFact?.eventCount ?? (day.workoutSource === "workouts" ? 1 : 0)) === 0
-        && day.strengthTrainingMinutes !== null,
     });
   }
 
@@ -513,7 +479,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
         </div>
         <button className={styles.primaryButton} type="button" onClick={() => {
           const values = emptyForm();
-          setEditor({ mode: "create", values, workouts: [], legacyWorkoutFields: false });
+          setEditor({ mode: "create", values });
         }}>
           {uk ? "Додати день" : "Add day"}
         </button>
@@ -716,9 +682,6 @@ function DayDialog({ editor, onClose, onSaved }: {
   const uk = locale === "uk";
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [values, setValues] = useState(editor.values);
-  const [workouts, setWorkouts] = useState(editor.workouts);
-  const [workoutsDirty, setWorkoutsDirty] = useState(false);
-  const [legacyWorkoutFields, setLegacyWorkoutFields] = useState(editor.legacyWorkoutFields);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -731,13 +694,6 @@ function DayDialog({ editor, onClose, onSaved }: {
     setValues((current) => ({ ...current, [key]: value }));
   }
 
-  function setWorkout(index: number, key: keyof WorkoutForm, value: string) {
-    setWorkoutsDirty(true);
-    setWorkouts((current) => current.map((workout, workoutIndex) => (
-      workoutIndex === index ? { ...workout, [key]: value } : workout
-    )));
-  }
-
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
@@ -745,36 +701,14 @@ function DayDialog({ editor, onClose, onSaved }: {
 
     const metrics = Object.fromEntries([
       ...formMetricFields.map(({ key }) => [key, values[key].trim() || null]),
-      ...(legacyWorkoutFields ? [
-        ["strengthTrainingMinutes", values.strengthTrainingMinutes.trim() || null],
-        ["activeEnergyKcal", values.activeEnergyKcal.trim() || null],
-      ] : []),
     ]);
-    let workoutPayload: Record<string, unknown>;
-    try {
-      workoutPayload = legacyWorkoutFields || !workoutsDirty ? {} : {
-        workouts: workouts.map((workout) => ({
-          ...(workout.id === undefined ? {} : { id: workout.id }),
-          type: workout.type.trim(),
-          startAt: localDateTimeInputToIso(workout.startAt),
-          durationMinutes: workout.durationMinutes.trim(),
-          activeEnergyKcal: workout.activeEnergyKcal.trim() || null,
-        })),
-      };
-    } catch {
-      setFormError(uk
-        ? "Цей місцевий час не існує або повторюється під час переходу на літній/зимовий час."
-        : "This local time is nonexistent or ambiguous during a daylight-saving transition.");
-      setSaving(false);
-      return;
-    }
     const isCreate = editor.mode === "create";
     const response = await fetch(
       isCreate ? "/api/v1/days" : `/api/v1/days/${encodeURIComponent(values.date)}`,
       {
         method: isCreate ? "POST" : "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(isCreate ? { date: values.date, ...metrics, ...workoutPayload } : { ...metrics, ...workoutPayload }),
+        body: JSON.stringify(isCreate ? { date: values.date, ...metrics } : { ...metrics }),
       },
     );
 
@@ -825,55 +759,22 @@ function DayDialog({ editor, onClose, onSaved }: {
           ))}
         </div>
 
-        {legacyWorkoutFields ? (
-          <section className={styles.legacyWorkoutSection}>
+        <section className={styles.workoutEditor} aria-labelledby="manual-training-title">
+          <div className={styles.workoutEditorHeader}>
             <div>
-              <strong>{uk ? "Легасі-запис тренування" : "Legacy workout record"}</strong>
-              <p>{uk ? "Цей старий запис містить лише денну суму. Можна виправити її або перетворити на окреме тренування." : "This older record only has a daily total. You can correct it or convert it into one workout."}</p>
+              <strong id="manual-training-title">{uk ? "Запис тренування" : "Training entry"}</strong>
+              <p>{uk ? "Збережеться лише вибрана дата; невідомі час і тривалість не вигадуються." : "Only the selected date is stored; unknown time and duration are not inferred."}</p>
             </div>
-            <div className={styles.formGrid}>
-              {(["strengthTrainingMinutes", "activeEnergyKcal"] as const).map((key) => (
-                <label className={styles.field} key={key}>
-                  <span>{localizedMetricLabel(key, uk)}</span>
-                  <input type="text" inputMode="decimal" value={values[key]} placeholder={uk ? "Необов’язково" : "Optional"} onChange={(event) => setValue(key, event.target.value)} />
-                </label>
-              ))}
-            </div>
-            <button className={styles.secondaryButton} type="button" onClick={() => {
-              setWorkouts([{
-                type: uk ? "Силове тренування" : "Strength training",
-                startAt: `${values.date}T12:00`,
-                durationMinutes: values.strengthTrainingMinutes,
-                activeEnergyKcal: values.activeEnergyKcal,
-              }]);
-              setWorkoutsDirty(true);
-              setLegacyWorkoutFields(false);
-            }}>{uk ? "Перетворити на окреме тренування" : "Convert to an individual workout"}</button>
-          </section>
-        ) : (
-          <section className={styles.workoutEditor}>
-            <div className={styles.workoutEditorHeader}>
-              <div>
-                <strong>{uk ? "Тренування" : "Workouts"}</strong>
-                <p>{uk ? "Кожне тренування має свою тривалість і активну енергію." : "Each workout has its own duration and active energy."}</p>
-              </div>
-              <button className={styles.secondaryButton} type="button" onClick={() => { setWorkouts((current) => [...current, newWorkout(values.date)]); setWorkoutsDirty(true); }}>{uk ? "Додати тренування" : "Add workout"}</button>
-            </div>
-            {workouts.length === 0 ? <p className={styles.workoutEmpty}>{uk ? "Тренувань за цей день немає." : "There are no workouts for this day."}</p> : (
-              <div className={styles.workoutRows}>
-                {workouts.map((workout, index) => (
-                  <div className={styles.workoutRow} key={`${index}-${workout.startAt}`}>
-                    <label className={styles.field}><span>{uk ? "Тип" : "Type"}</span><input type="text" required value={workout.type} placeholder={uk ? "Напр. силове" : "E.g. strength training"} onChange={(event) => setWorkout(index, "type", event.target.value)} /></label>
-                    <label className={styles.field}><span>{uk ? "Початок" : "Start"}</span><input type="datetime-local" required value={workout.startAt} onChange={(event) => setWorkout(index, "startAt", event.target.value)} /></label>
-                    <label className={styles.field}><span>{uk ? "Тривалість (хв)" : "Duration (min)"}</span><input type="text" required inputMode="decimal" value={workout.durationMinutes} onChange={(event) => setWorkout(index, "durationMinutes", event.target.value)} /></label>
-                    <label className={styles.field}><span>{uk ? "Активна енергія (ккал)" : "Active energy (kcal)"}</span><input type="text" inputMode="decimal" value={workout.activeEnergyKcal} placeholder={uk ? "Необов’язково" : "Optional"} onChange={(event) => setWorkout(index, "activeEnergyKcal", event.target.value)} /></label>
-                    <button className={styles.deleteWorkoutButton} type="button" onClick={() => { setWorkouts((current) => current.filter((_, workoutIndex) => workoutIndex !== index)); setWorkoutsDirty(true); }}>{uk ? "Прибрати" : "Remove"}</button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
+          </div>
+          <div className={styles.dialogActions}>
+            <a className={styles.secondaryButton} href={`/training/manual-retrospective?date=${encodeURIComponent(values.date)}&mode=program`}>
+              {uk ? "Записати за програмою" : "Record by program"}
+            </a>
+            <a className={styles.secondaryButton} href={`/training/manual-retrospective?date=${encodeURIComponent(values.date)}&mode=none`}>
+              {uk ? "Записати без програми" : "Record without a program"}
+            </a>
+          </div>
+        </section>
 
         <p className={styles.formHint}>{uk ? "Порожнє поле або 0 означає, що запису немає. У таблиці показується —." : "An empty field or 0 means no record. The table displays —."}</p>
         <div className={styles.dialogActions}>

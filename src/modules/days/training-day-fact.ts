@@ -29,7 +29,8 @@ export type TrainingDayEventFact = {
   eventId: string;
   source: "workout" | "diary" | "matched";
   type: string;
-  occurrenceAt: string;
+  /** Null for date-only manual history; never infer a clock time from createdAt. */
+  occurrenceAt: string | null;
   modelDate?: string;
   endAt: string | null;
   durationMinutes: number | null;
@@ -411,7 +412,9 @@ export function resolveTrainingDayFacts(input: {
 
   const byDate = new Map<string, { events: TrainingDayEventFact[]; hiddenEventCount: number }>();
   const add = (event: TrainingDayEventFact, hidden: boolean) => {
-    const date = event.modelDate ?? instantToLocalDateTime(new Date(event.occurrenceAt), timeZone).date;
+    const date = event.modelDate
+      ?? (event.occurrenceAt === null ? null : instantToLocalDateTime(new Date(event.occurrenceAt), timeZone).date);
+    if (date === null) return;
     const day = byDate.get(date) ?? { events: [], hiddenEventCount: 0 };
     if (hidden) day.hiddenEventCount += 1;
     else day.events.push(event);
@@ -506,6 +509,27 @@ export function resolveTrainingDayFacts(input: {
   }
 
   for (const session of input.diarySessions) {
+    if (session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE && session.modelDate) {
+      add({
+        eventId: `diary:${session.id}`,
+        source: "diary",
+        type: "Traditional Strength Training",
+        occurrenceAt: null,
+        modelDate: session.modelDate,
+        endAt: null,
+        durationMinutes: null,
+        activeEnergyKcal: null,
+        energySource: "unavailable",
+        executionStatus: "completed",
+        workoutId: null,
+        diarySessionId: session.id,
+        diaryProgramName: session.programName,
+        diaryOnly: true,
+        exerciseDetailAvailability: session.loggedSetCount > 0 ? "logged-sets" : "no-logged-sets",
+        loggedSetCount: session.loggedSetCount,
+      }, false);
+      continue;
+    }
     if (session.entryMode !== "LIVE" || session.webStartedAt === null || session.matchedWorkoutId != null) continue;
     const eligible = session.status === "ACTIVE" || session.status === "COMPLETED"
       || (session.status === "CANCELLED" && session.loggedSetCount > 0);
@@ -554,7 +578,7 @@ export function resolveTrainingDayFacts(input: {
   return [...byDate.entries()]
     .sort(([left], [right]) => right.localeCompare(left))
     .map(([date, value]) => makeFact(date, value.events.sort((left, right) => {
-      const time = right.occurrenceAt.localeCompare(left.occurrenceAt);
+      const time = (right.occurrenceAt ?? "").localeCompare(left.occurrenceAt ?? "");
       return time !== 0 ? time : right.eventId.localeCompare(left.eventId);
     }), value.hiddenEventCount));
 }

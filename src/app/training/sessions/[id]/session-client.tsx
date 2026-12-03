@@ -1727,16 +1727,18 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           <p className={styles.eyebrow}>{uk ? "Сесія щоденника" : "Diary session"}</p>
           <h1>{trainingSessionTitle(session.programName, uk)}</h1>
           <p className={styles.intro}>
-            <span>
-              {formatDateTime(session.matchedWorkout?.startAt ?? session.webStartedAt, intlLocale)}
-              {" · "}
-              {formatDurationMinutes(
-                session.matchedWorkout?.startAt ?? session.webStartedAt,
-                session.matchedWorkout?.endAt ?? session.webEndedAt,
-                intlLocale,
-                uk,
-              )}
-            </span>
+            {session.entryMode === "MANUAL_RETROSPECTIVE"
+              ? <span>{session.trainingLocalDate ?? "—"} · {uk ? "дата без часу" : "date only"}</span>
+              : <span>
+                {formatDateTime(session.matchedWorkout?.startAt ?? session.webStartedAt, intlLocale)}
+                {" · "}
+                {formatDurationMinutes(
+                  session.matchedWorkout?.startAt ?? session.webStartedAt,
+                  session.matchedWorkout?.endAt ?? session.webEndedAt,
+                  intlLocale,
+                  uk,
+                )}
+              </span>}
             {completion.percent != null && (
               <span className={planCompletionPillClass(completion.percent, styles)}>
                 {uk

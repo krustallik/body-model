@@ -82,7 +82,7 @@ function createHeartRateDay(date: string, index: number, random: () => number, w
   if (index % 29 === 13) return { ...EMPTY_HEART_RATE, samples: [] };
   const start = instant(date, "00:00").getTime();
   const end = instant(date, "23:30").getTime();
-  const workoutStart = workout ? Date.parse(workout.startAt) : null;
+  const workoutStart = workout?.startAt ? Date.parse(workout.startAt) : null;
   const workoutEnd = workout?.endAt ? Date.parse(workout.endAt) : null;
   const samples = Array.from({ length: 48 }, (_, sampleIndex) => {
     const timestamp = new Date(start + ((end - start) * sampleIndex) / 47);

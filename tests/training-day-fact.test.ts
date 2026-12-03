@@ -101,6 +101,30 @@ describe("TrainingDayFact resolver", () => {
       .toEqual(["completed", "in-progress"]);
   });
 
+  it("keeps manual retrospective history on its calendar date without inventing timestamps, duration, or energy", () => {
+    const facts = resolveTrainingDayFacts({
+      workouts: [],
+      diarySessions: [diary({
+        entryMode: "MANUAL_RETROSPECTIVE",
+        webStartedAt: null,
+        webEndedAt: null,
+        matchedWorkoutId: null,
+        modelDate: "2026-10-12",
+        loggedSetCount: 3,
+      })],
+    });
+    expect(facts).toHaveLength(1);
+    expect(facts[0]).toMatchObject({ date: "2026-10-12", eventCount: 1, durationMinutes: null });
+    expect(facts[0]?.events[0]).toMatchObject({
+      occurrenceAt: null,
+      endAt: null,
+      activeEnergyKcal: null,
+      energySource: "unavailable",
+      diaryOnly: true,
+      loggedSetCount: 3,
+    });
+  });
+
   it("counts cancelled sessions only when a recorded set remains", () => {
     const facts = resolveTrainingDayFacts({
       workouts: [],

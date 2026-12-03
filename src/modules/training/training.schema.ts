@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { RESISTANCE, SESSION_INTENT, TRAINING_LIMITS, type ResistanceType } from "./training.constants";
-import { parseNullableNumericInput } from "@/modules/days/day.schema";
+import { CalendarDateSchema, parseNullableNumericInput } from "@/modules/days/day.schema";
 import { loadConfigV1Schema, setExecutionOverrideReadSchema, setExecutionOverrideV1Schema } from "./load-accounting-v1";
 import { isValidTimeZone } from "@/model/time-zone";
 
@@ -133,6 +133,11 @@ export const StartDynamicSessionSchema = z.object({
   sessionIntent: SessionIntentSchema.nullable().optional(),
   trainingBlockLabel: z.string().trim().max(80).nullable().optional(),
   trainingWeekNumber: z.number().int().min(1).max(52).nullable().optional(),
+}).strict();
+
+export const CreateManualRetrospectiveSchema = z.object({
+  programId: positiveInt.nullable(),
+  trainingLocalDate: CalendarDateSchema,
 }).strict();
 
 export const UpdateSessionAccountingContextSchema = z.object({

@@ -150,6 +150,8 @@ export type StrengthSessionDto = {
   id: number;
   status: SessionStatus;
   entryMode: EntryMode;
+  /** User-entered profile-local calendar date for date-only manual history. */
+  trainingLocalDate?: string | null;
   revision: number;
   /** Null for a dynamic live session that has no program template. */
   programId: number | null;

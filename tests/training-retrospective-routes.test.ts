@@ -4,6 +4,7 @@ vi.mock("@/modules/auth/access", async () => (await import("./helpers/mock-verif
 
 const trainingService = vi.hoisted(() => ({
   createSessionFromWorkout: vi.fn(),
+  createManualRetrospectiveSession: vi.fn(),
   bulkCreateSessionsFromWorkouts: vi.fn(),
   listHistoricalStrengthWorkouts: vi.fn(),
   countHistoricalStrengthWorkouts: vi.fn(),
@@ -19,6 +20,7 @@ const trainingService = vi.hoisted(() => ({
 vi.mock("@/modules/training/training.service", () => ({ trainingService }));
 
 import * as FromWorkoutRoute from "@/app/api/v1/training/sessions/from-workout/route";
+import * as ManualRetrospectiveRoute from "@/app/api/v1/training/sessions/manual-retrospective/route";
 import * as FromWorkoutsRoute from "@/app/api/v1/training/sessions/from-workouts/route";
 import * as HistoricalWorkoutsRoute from "@/app/api/v1/training/workouts/historical/route";
 import * as ChangeProgramRoute from "@/app/api/v1/training/sessions/[id]/program/route";
@@ -100,6 +102,50 @@ const exerciseCtx = (id: string, exerciseId: string) => ({
 describe("Training retrospective API contracts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  describe("POST /sessions/manual-retrospective", () => {
+    it("creates a date-only session with or without a program", async () => {
+      trainingService.createManualRetrospectiveSession.mockResolvedValue({
+        ...session,
+        entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
+        trainingLocalDate: "2026-10-12",
+        effectiveAccountingAt: null,
+        webStartedAt: null,
+        webEndedAt: null,
+        matchedWorkoutId: null,
+      });
+      const response = await ManualRetrospectiveRoute.POST(jsonRequest(
+        "http://localhost/api/v1/training/sessions/manual-retrospective",
+        "POST",
+        { programId: null, trainingLocalDate: "2026-10-12" },
+      ));
+      expect(response.status).toBe(201);
+      expect(trainingService.createManualRetrospectiveSession).toHaveBeenCalledWith({
+        programId: null,
+        trainingLocalDate: "2026-10-12",
+        profileId: 1,
+      });
+      await expect(response.json()).resolves.toMatchObject({
+        session: {
+          entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
+          trainingLocalDate: "2026-10-12",
+          effectiveAccountingAt: null,
+          webStartedAt: null,
+          matchedWorkoutId: null,
+        },
+      });
+    });
+
+    it("rejects an invalid calendar date without mutation", async () => {
+      const response = await ManualRetrospectiveRoute.POST(jsonRequest(
+        "http://localhost/api/v1/training/sessions/manual-retrospective",
+        "POST",
+        { programId: 7, trainingLocalDate: "2026-02-30" },
+      ));
+      expect(response.status).toBe(400);
+      expect(trainingService.createManualRetrospectiveSession).not.toHaveBeenCalled();
+    });
   });
 
   describe("POST /sessions/from-workout", () => {

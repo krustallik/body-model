@@ -20,7 +20,8 @@ export type DayWorkoutDto = {
   type: string;
   canonicalType: string | null;
   classification: "traditional-strength-training" | "stair-climbing" | "other";
-  startAt: string;
+  /** Null when the event is known only by its calendar date. */
+  startAt: string | null;
   endAt: string | null;
   durationMinutes: number | null;
   activeEnergyKcal: number | null;
@@ -37,6 +38,7 @@ export type DayWorkoutDto = {
   executionStatus?: import("./training-day-fact").TrainingEventExecutionStatus;
   exerciseDetailAvailability?: import("./training-day-fact").ExerciseDetailAvailability;
   loggedSetCount?: number | null;
+  dateOnly?: boolean;
 };
 
 export type HeartRateSampleDto = { timestamp: string; bpm: number };

@@ -72,6 +72,7 @@ export type MatchMethod = (typeof MATCH_METHOD)[keyof typeof MATCH_METHOD];
 export const ENTRY_MODE = {
   LIVE: "LIVE",
   RETROSPECTIVE: "RETROSPECTIVE",
+  MANUAL_RETROSPECTIVE: "MANUAL_RETROSPECTIVE",
 } as const;
 
 export type EntryMode = (typeof ENTRY_MODE)[keyof typeof ENTRY_MODE];

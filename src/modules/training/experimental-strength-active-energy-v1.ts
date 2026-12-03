@@ -254,7 +254,7 @@ export function extractExperimentalStrengthActiveEnergyFeaturesV1(input: {
   const bandSetCount = sets.filter(({ exercise }) =>
     exercise.resistanceType === "RESISTANCE_BAND").length;
   const densityScale = engineeringLiveDensityScaleV1({
-    entryMode: session.entryMode,
+    entryMode: session.entryMode === "LIVE" ? "LIVE" : "RETROSPECTIVE",
     timingQuality,
     interCompletionMedianSeconds,
   });
@@ -266,7 +266,7 @@ export function extractExperimentalStrengthActiveEnergyFeaturesV1(input: {
   });
   return {
     sessionId: session.id,
-    entryMode: session.entryMode,
+    entryMode: session.entryMode === "LIVE" ? "LIVE" : "RETROSPECTIVE",
     bodyMassKg: input.bodyMassKg,
     elapsedMinutes,
     completedSetCount,

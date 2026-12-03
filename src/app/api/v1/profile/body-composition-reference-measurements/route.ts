@@ -1,0 +1,70 @@
+import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local-demo-mode";
+import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
+import { readJson, validationResponse } from "@/modules/days/day.http";
+import { CalendarDateSchema } from "@/modules/days/day.schema";
+import {
+  BodyCompositionReferenceMeasurementInputSchema,
+} from "@/modules/body-composition/reference-measurement.schema";
+import {
+  BodyCompositionReferenceConflictError,
+  bodyCompositionReferenceMeasurementRepository,
+} from "@/modules/body-composition/reference-measurement.repository";
+import { z } from "zod";
+
+export const dynamic = "force-dynamic";
+
+const AsOfQuerySchema = z.object({
+  measuredOnThrough: CalendarDateSchema.optional(),
+  enteredBefore: z.string().datetime({ offset: true }).optional(),
+}).strict().refine((query) => query.measuredOnThrough === undefined
+  ? query.enteredBefore === undefined
+  : query.enteredBefore !== undefined, {
+  message: "measuredOnThrough and enteredBefore must be provided together",
+});
+
+export async function GET(request: Request): Promise<Response> {
+  if (isLocalDemoMode()) return Response.json({ measurements: [] }, { headers: { "cache-control": "no-store" } });
+  const principal = await getSessionPrincipal(request);
+  if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const params = Object.fromEntries(new URL(request.url).searchParams.entries());
+  const parsedQuery = AsOfQuerySchema.safeParse(params);
+  if (!parsedQuery.success) return validationResponse(parsedQuery.error);
+  try {
+    return Response.json({
+      measurements: await bodyCompositionReferenceMeasurementRepository.list(
+        principal.profileId,
+        parsedQuery.data.measuredOnThrough === undefined
+          ? undefined
+          : {
+            measuredOnThrough: parsedQuery.data.measuredOnThrough,
+            enteredBefore: parsedQuery.data.enteredBefore!,
+          },
+      ),
+    }, { headers: { "cache-control": "no-store" } });
+  } catch {
+    return Response.json({ error: "internal_error" }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  if (isLocalDemoMode()) return localDemoReadOnlyResponse();
+  if (!isTrustedOrigin(request)) return originRejected();
+  const principal = await getSessionPrincipal(request);
+  if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
+  const parsed = BodyCompositionReferenceMeasurementInputSchema.safeParse(body);
+  if (!parsed.success) return validationResponse(parsed.error);
+  try {
+    const result = await bodyCompositionReferenceMeasurementRepository.create(principal.profileId, parsed.data);
+    return Response.json({ measurement: result.measurement }, {
+      status: result.created ? 201 : 200,
+      headers: { "cache-control": "no-store" },
+    });
+  } catch (error) {
+    if (error instanceof BodyCompositionReferenceConflictError) {
+      return Response.json({ error: "reference_measurement_conflict" }, { status: 409 });
+    }
+    return Response.json({ error: "internal_error" }, { status: 500 });
+  }
+}

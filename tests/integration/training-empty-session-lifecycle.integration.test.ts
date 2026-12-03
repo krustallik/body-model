@@ -65,11 +65,31 @@ describe("empty live training session lifecycle PostgreSQL integration", () => {
       expect(await db.strengthDiarySession.findUnique({ where: { id: expired.id }, select: { id: true } })).toBeNull();
       expect(await db.strengthSessionExercise.count({ where: { sessionId: expired.id } })).toBe(0);
       expect(await service.getSession(expired.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
-      const explicitlyFinished = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
-      sessionIds.push(explicitlyFinished.id);
-      expect(await service.finishSession(explicitlyFinished.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
-      expect(await db.strengthDiarySession.findUnique({ where: { id: explicitlyFinished.id }, select: { id: true } })).toBeNull();
-      expect(await service.getSession(explicitlyFinished.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+
+      const createdAtFallback = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(createdAtFallback.id);
+      await db.strengthDiarySession.update({
+        where: { id: createdAtFallback.id },
+        data: { webStartedAt: null, createdAt: new Date(Date.now() - 31 * 60_000) },
+      });
+      expect(await service.getSession(createdAtFallback.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+      expect(await db.strengthDiarySession.findUnique({ where: { id: createdAtFallback.id }, select: { id: true } })).toBeNull();
+
+      const webStartedAtWins = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(webStartedAtWins.id);
+      await db.strengthDiarySession.update({
+        where: { id: webStartedAtWins.id },
+        data: {
+          createdAt: new Date(Date.now() - 31 * 60_000),
+          webStartedAt: new Date(Date.now() - 5 * 60_000),
+        },
+      });
+      expect((await service.getSession(webStartedAtWins.id, TRAINING_HISTORY_STAGE01_PROFILE_ID))?.status).toBe("ACTIVE");
+      expect(await db.strengthDiarySession.findUnique({ where: { id: webStartedAtWins.id }, select: { id: true } }))
+        .toEqual({ id: webStartedAtWins.id });
+      expect(await service.finishSession(webStartedAtWins.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+      expect(await db.strengthDiarySession.findUnique({ where: { id: webStartedAtWins.id }, select: { id: true } })).toBeNull();
+      expect(await service.getSession(webStartedAtWins.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
     } finally {
       await clearFixtureUnifiedPublicationBlocks({
         db,

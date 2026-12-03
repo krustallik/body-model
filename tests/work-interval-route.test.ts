@@ -36,6 +36,14 @@ describe("work interval routes", () => {
     await expect(response.json()).resolves.toEqual({ intervals: [dto] });
   });
 
+  it("lists all intervals when no date is supplied", async () => {
+    repository.list.mockResolvedValue([dto]);
+    const response = await GET(new Request("http://localhost/api/v1/work-intervals"));
+    expect(response.status).toBe(200);
+    expect(repository.list).toHaveBeenCalledWith(1, undefined);
+    await expect(response.json()).resolves.toEqual({ intervals: [dto] });
+  });
+
   it("lists a bounded batch of dates through one profile-scoped repository call", async () => {
     repository.listDates.mockResolvedValue(["2026-08-23"]);
     const response = await GET(new Request(

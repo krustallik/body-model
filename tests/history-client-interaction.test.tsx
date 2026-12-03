@@ -246,7 +246,7 @@ describe("HistoryClient workout cell interaction", () => {
       }]));
       if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
       if (url.pathname === "/api/v1/work-intervals") {
-        return jsonResponse({ intervals: [{ date: "2026-09-03" }] });
+        return jsonResponse({ dates: ["2026-09-03"] });
       }
       return jsonResponse({ error: "unexpected" }, 500);
     }));
@@ -327,7 +327,7 @@ describe("HistoryClient workout cell interaction", () => {
         ));
       }
       if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
-      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ dates: [] });
       return jsonResponse({ error: "unexpected" }, 500);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -423,7 +423,7 @@ describe("HistoryClient workout cell interaction", () => {
         return jsonResponse(pageBody([day(`2026-01-0${page}`)], [], page, 25));
       }
       if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
-      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ dates: [] });
       return jsonResponse({ error: "unexpected" }, 500);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -467,7 +467,7 @@ describe("HistoryClient workout cell interaction", () => {
         const page = Number(url.searchParams.get("page") ?? 1);
         return Promise.resolve(jsonResponse(pageBody([day(`2026-01-0${page}`)], [], page, 250)));
       }
-      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ dates: [] }));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -505,7 +505,7 @@ describe("HistoryClient workout cell interaction", () => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/history/chart") return ++chartReads === 1 ? olderChart : currentChart;
       if (url.pathname === "/api/v1/history") return Promise.resolve(jsonResponse(pageBody([day("2026-01-01")])));
-      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ dates: [] }));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -540,7 +540,7 @@ describe("HistoryClient workout cell interaction", () => {
         return Promise.resolve(jsonResponse(pageBody([day(selectedDate, { weightKg: 80 })])));
       }
       if (url.pathname === "/api/v1/history/chart") return Promise.resolve(jsonResponse({ days: [] }));
-      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ dates: [] }));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -577,7 +577,7 @@ describe("HistoryClient workout cell interaction", () => {
           : jsonResponse(pageBody([day(oldDate, { hasHealthRecord: true })], [], 1, 20));
       }
       if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
-      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ dates: [] });
       return jsonResponse({ error: "unexpected" }, 500);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -600,7 +600,7 @@ describe("HistoryClient workout cell interaction", () => {
         return jsonResponse(pageBody([day("2026-01-01")], [], 1, 25));
       }
       if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
-      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ dates: [] });
       return jsonResponse({ error: "unexpected" }, 500);
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -660,7 +660,7 @@ describe("HistoryClient workout cell interaction", () => {
         return Promise.resolve(jsonResponse(pageBody([saved])));
       }
       if (url.pathname === "/api/v1/history/chart") return Promise.resolve(jsonResponse({ days: [] }));
-      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ dates: [] }));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -706,7 +706,7 @@ describe("HistoryClient workout cell interaction", () => {
         return Promise.resolve(jsonResponse(pageBody([day(date, { hasHealthRecord: true, weightKg: 80 })])));
       }
       if (url.pathname === "/api/v1/history/chart" && !init?.method) return Promise.resolve(jsonResponse({ days: [] }));
-      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ dates: [] }));
       if (url.pathname === `/api/v1/days/${date}` && init?.method === "DELETE") return Promise.reject(new Error("offline"));
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
@@ -742,7 +742,7 @@ describe("HistoryClient workout cell interaction", () => {
         return pendingRangeRead;
       }
       if (url.pathname === "/api/v1/history/chart" && !init?.method) return Promise.resolve(jsonResponse({ days: [] }));
-      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ dates: [] }));
       if (url.pathname === `/api/v1/days/${oldDate}` && init?.method === "DELETE") return pendingDelete;
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
@@ -787,7 +787,7 @@ describe("HistoryClient workout cell interaction", () => {
       const metricDays = [day(unavailableDate, { weightKg: null }), day(measuredDate, { weightKg: 80 })];
       if (url.pathname === "/api/v1/history") return jsonResponse(pageBody(metricDays));
       if (url.pathname === "/api/v1/history/chart") return jsonResponse({ days: [] });
-      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ intervals: [] });
+      if (url.pathname === "/api/v1/work-intervals") return jsonResponse({ dates: [] });
       return jsonResponse({ error: "unexpected" }, 500);
     });
     vi.stubGlobal("fetch", fetchMock);

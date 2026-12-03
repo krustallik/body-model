@@ -4,7 +4,7 @@ vi.mock("@/modules/auth/access", async () => (await import("./helpers/mock-verif
 
 const { repository } = vi.hoisted(() => ({
   repository: {
-    list: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(),
+    list: vi.fn(), listDates: vi.fn(), create: vi.fn(), update: vi.fn(), delete: vi.fn(),
   },
 }));
 vi.mock("@/modules/work-intervals/work-interval.repository", () => ({
@@ -37,13 +37,13 @@ describe("work interval routes", () => {
   });
 
   it("lists a bounded batch of dates through one profile-scoped repository call", async () => {
-    repository.list.mockResolvedValue([dto]);
+    repository.listDates.mockResolvedValue(["2026-08-23"]);
     const response = await GET(new Request(
       "http://localhost/api/v1/work-intervals?dates=2026-08-23%2C2026-08-24",
     ));
     expect(response.status).toBe(200);
-    expect(repository.list).toHaveBeenCalledWith(1, ["2026-08-23", "2026-08-24"]);
-    await expect(response.json()).resolves.toEqual({ intervals: [dto] });
+    expect(repository.listDates).toHaveBeenCalledWith(1, ["2026-08-23", "2026-08-24"]);
+    await expect(response.json()).resolves.toEqual({ dates: ["2026-08-23"] });
   });
 
   it("creates an interval", async () => {

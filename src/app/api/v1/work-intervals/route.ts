@@ -17,10 +17,13 @@ export async function GET(request: Request): Promise<Response> {
     Object.fromEntries(new URL(request.url).searchParams),
   );
   if (!query.success) return validationResponse(query.error);
-  if (isLocalDemoMode()) return Response.json({ intervals: [] });
+  if (isLocalDemoMode()) return Response.json(query.data.dates ? { dates: [] } : { intervals: [] });
   try {
+    if (query.data.dates) {
+      return Response.json({ dates: await workIntervalRepository.listDates(principal.profileId, query.data.dates) });
+    }
     return Response.json({
-      intervals: await workIntervalRepository.list(principal.profileId, query.data.dates ?? query.data.date),
+      intervals: await workIntervalRepository.list(principal.profileId, query.data.date),
     });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });

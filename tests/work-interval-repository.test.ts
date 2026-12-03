@@ -44,6 +44,7 @@ function fixture(options: { overlap?: boolean; existing?: boolean } = {}) {
   const client = {
     workInterval: {
       findMany: vi.fn().mockResolvedValue([record]),
+      groupBy: vi.fn().mockResolvedValue([{ date: "2026-08-23" }]),
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
     $transaction: vi.fn((callback: (tx: typeof transaction) => unknown) => callback(transaction)),
@@ -70,13 +71,14 @@ describe("work interval repository", () => {
     expect(client.workInterval.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { profileId: 1 } }));
   });
 
-  it("lists a date batch in one query scoped to the requested profile", async () => {
+  it("lists distinct dates in one profile-scoped query without loading interval details", async () => {
     const { repository, client } = fixture();
-    await repository.list(42, ["2026-08-23", "2026-08-24"]);
-    expect(client.workInterval.findMany).toHaveBeenCalledTimes(1);
-    expect(client.workInterval.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    await expect(repository.listDates(42, ["2026-08-23", "2026-08-24"])).resolves.toEqual(["2026-08-23"]);
+    expect(client.workInterval.groupBy).toHaveBeenCalledTimes(1);
+    expect(client.workInterval.groupBy).toHaveBeenCalledWith(expect.objectContaining({
       where: { profileId: 42, date: { in: ["2026-08-23", "2026-08-24"] } },
-      orderBy: [{ startAt: "asc" }, { id: "asc" }],
+      by: ["date"],
+      orderBy: { date: "asc" },
     }));
   });
 

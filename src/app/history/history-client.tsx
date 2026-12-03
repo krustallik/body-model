@@ -237,8 +237,8 @@ async function fetchWorkActivityDates(dates: readonly string[], signal?: AbortSi
     const query = new URLSearchParams({ dates: uniqueDates.join(",") });
     const response = await fetch(`/api/v1/work-intervals?${query}`, { cache: "no-store", signal });
     if (!response.ok) return null;
-    const body = await response.json() as { intervals?: Array<{ date?: unknown }> };
-    return new Set((body.intervals ?? []).flatMap(({ date }) => typeof date === "string" ? [date] : []));
+    const body = await response.json() as { dates?: unknown[] };
+    return new Set((body.dates ?? []).filter((date): date is string => typeof date === "string"));
   } catch {
     return null;
   }

@@ -394,8 +394,16 @@ describe.sequential("Next.js requests after real Chromium tabs close", () => {
         exercises: [{ sets: [] }],
       });
 
-      await startingPage.goto(`${origin}/training/sessions/${sessionId}`);
-      await startingPage.getByRole("heading", { name: new RegExp(programName) }).waitFor();
+      const sessionPageResponse = await startingPage.goto(`${origin}/training/sessions/${sessionId}`);
+      if (!sessionPageResponse || !sessionPageResponse.ok()) {
+        throw new Error(`Session page navigation failed (${sessionPageResponse?.status() ?? "no response"}): ${nextOutput}`);
+      }
+      await startingPage.locator("h1").first().waitFor({ timeout: 30_000 }).catch(async (error: unknown) => {
+        const pageText = await startingPage!.locator("body").innerText().catch(() => "<body unavailable>");
+        throw new Error(`Session page did not mount its header; URL=${startingPage!.url()} body=${pageText} Next=${nextOutput}`, { cause: error });
+      });
+      expect(await startingPage.locator("h1").first().innerText())
+        .toContain("Synthetic empty-session expiry exercise");
       expect(new URL(startingPage.url()).pathname).toBe(`/training/sessions/${sessionId}`);
       startingPage.on("request", (request) => {
         const requestPath = new URL(request.url()).pathname;

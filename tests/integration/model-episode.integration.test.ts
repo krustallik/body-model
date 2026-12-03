@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -1094,6 +1097,46 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     })).toEqual(beforeStates);
     expect(await prisma.modelRecoveryRun.count({ where: { episodeId } })).toBe(0);
   });
+
+  it("reclaims a durable worker claim after the owning process exits", async () => {
+    await prisma.trainingRefreshJob.create({
+      data: {
+        profileId: 1,
+        requestedGeneration: 1,
+        completedGeneration: 0,
+        dueAt: new Date("2000-01-01T00:00:00.000Z"),
+        nextAttemptAt: new Date("2000-01-01T00:00:00.000Z"),
+      },
+    });
+    const workerUrl = pathToFileURL(resolve(process.cwd(), "src/modules/training/training-refresh-worker.ts")).href;
+    const runWorkerAndExitAfterClaim = () => spawnSync(process.execPath, [
+      "--import", "tsx", "--input-type=module", "-e",
+      `const worker = await import(${JSON.stringify(workerUrl)}); await worker.default.processNextTrainingRefreshJob({ afterClaim: () => process.exit(0) }); process.exit(2);`,
+    ], { cwd: process.cwd(), env: process.env, encoding: "utf8", timeout: 30_000 });
+
+    const firstExit = runWorkerAndExitAfterClaim();
+    expect(firstExit.error?.message).toBeUndefined();
+    expect(firstExit.status, firstExit.stderr).toBe(0);
+    const firstClaim = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+    expect(firstClaim).toMatchObject({ requestedGeneration: 1, completedGeneration: 0, attemptCount: 1 });
+    expect(firstClaim.leaseToken).toBeTruthy();
+    const firstLeaseToken = firstClaim.leaseToken;
+
+    await prisma.trainingRefreshJob.update({
+      where: { profileId: 1 },
+      data: {
+        leaseUntil: new Date("2000-01-01T00:00:00.000Z"),
+        lastProgressAt: new Date("2000-01-01T00:00:00.000Z"),
+      },
+    });
+    const restartedWorker = runWorkerAndExitAfterClaim();
+    expect(restartedWorker.error?.message).toBeUndefined();
+    expect(restartedWorker.status, restartedWorker.stderr).toBe(0);
+    const reclaimed = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+    expect(reclaimed).toMatchObject({ requestedGeneration: 1, completedGeneration: 0, attemptCount: 2 });
+    expect(reclaimed.leaseToken).toBeTruthy();
+    expect(reclaimed.leaseToken).not.toBe(firstLeaseToken);
+  }, 90_000);
 
   it("republishes the active V4 snapshot after a successful model recalculation", async () => {
     await prepareCurrentForecastV2(now);

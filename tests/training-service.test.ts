@@ -1574,6 +1574,50 @@ describe("TrainingService matching cases", () => {
     expect(db.strengthDiarySession.update).not.toHaveBeenCalled();
   });
 
+  it("keeps a no-sync decision final while exposing a later Garmin workout for manual review", async () => {
+    const unmatched = sessionDetail({
+      status: SESSION_STATUS.COMPLETED,
+      entryMode: ENTRY_MODE.LIVE,
+      webStartedAt: new Date("2026-09-17T16:02:00Z"),
+      webEndedAt: new Date("2026-09-17T17:18:00Z"),
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedWorkoutId: null,
+      matchedAt: new Date("2026-09-17T17:20:00Z"),
+    });
+    db.strengthDiarySession.findMany.mockResolvedValue([unmatched]);
+    db.workout.findMany.mockResolvedValue([{
+      id: 99,
+      type: "Traditional Strength Training",
+      startAt: new Date("2026-09-17T16:04:00Z"),
+      endAt: new Date("2026-09-17T17:17:00Z"),
+      durationMinutes: 73,
+      activeEnergyKcal: 500,
+      externalId: "late-garmin-workout",
+      matchedDiarySession: null,
+    }]);
+    const reviewRepository = {
+      getSession: vi.fn().mockResolvedValue(unmatched),
+      findWorkoutsNearInterval: vi.fn().mockResolvedValue([{}]),
+      toMatchCandidateDtos: vi.fn().mockReturnValue([{
+        id: 99,
+        type: "Traditional Strength Training",
+        alreadyMatched: false,
+      }]),
+    };
+    const reviewService = new TrainingService({} as never, reviewRepository as never);
+
+    await service.afterHealthSyncMatch("2026-09-17", { profileId: 1, timezone: "UTC" });
+    expect(db.strengthDiarySession.update).not.toHaveBeenCalled();
+    expect(db.workout.findMany).not.toHaveBeenCalled();
+
+    await expect(reviewService.listMatchCandidates(50, 1)).resolves.toEqual([
+      expect.objectContaining({ id: 99 }),
+    ]);
+    expect(reviewRepository.findWorkoutsNearInterval).toHaveBeenCalledTimes(1);
+    expect(reviewRepository.getSession).toHaveBeenCalledWith(50, 1);
+  });
+
   it("case 7: same Garmin workout cannot link to two diary sessions", async () => {
     db.strengthDiarySession.findFirst.mockResolvedValue(sessionDetail({
       status: SESSION_STATUS.COMPLETED,

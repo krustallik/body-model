@@ -297,7 +297,7 @@ try {
   const routeResponse = await page.goto(`${baseUrl}/body-map`, { waitUntil: "domcontentloaded" });
   assert.equal(routeResponse?.status(), 200, "public Body Map route should render");
   await page.getByTestId("body-map-training-analytics").waitFor({ state: "visible" });
-  await page.getByText("Записана робота за період", { exact: true }).waitFor({ state: "visible" });
+  await page.getByText("ПРОГРЕС ТРЕНУВАНЬ", { exact: true }).waitFor({ state: "visible" });
   await page.waitForFunction(() => {
     const viewport = document.querySelector('[data-testid="glb-viewport"]');
     return viewport?.getAttribute("data-renderer-available") === "true"

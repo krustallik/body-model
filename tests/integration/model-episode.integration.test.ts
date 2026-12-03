@@ -889,7 +889,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     expect(repeated.episodeId).toBe(episodeId);
   });
 
-  it("continues route recovery on the existing active episode after rejecting a replacement", async () => {
+  it("queues recalculation on the existing active episode when recovery is required", async () => {
     const candidateNow = new Date("2041-03-31T10:00:00.000Z");
     await prisma.modelEpisode.update({ where: { id: episodeId }, data: { startDate: "2041-03-02" } });
     await recalculateModelEpisode({ profileId: 1, episodeId, now: candidateNow }, prisma);
@@ -922,10 +922,12 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       else process.env.BODYCAST_QA_NOW = previousQaNow;
     }
 
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(202);
     const payload = await response.json();
-    expect(payload).toMatchObject({ episodeId, recoveryRequired: true });
-    expect(payload).toHaveProperty("recovery");
+    expect(payload).toMatchObject({ status: "queued", generation: expect.any(Number) });
+    const queuedJob = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+    expect(queuedJob.requestedGeneration).toBe(payload.generation);
+    expect(queuedJob.completedGeneration).toBeLessThan(queuedJob.requestedGeneration);
 
     const after = await prisma.modelEpisode.findUniqueOrThrow({ where: { id: episodeId } });
     expect(after).toMatchObject({ id: before.id, startDate: before.startDate, active: true });

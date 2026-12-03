@@ -7,7 +7,7 @@ process.env.DATABASE_URL = databaseUrl;
 
 const { prisma } = await import("@/lib/db/prisma");
 const { TrainingService } = await import("@/modules/training/training.service");
-const { LEGACY_LOAD_CONFIGS_V1, calculateLoadAccountingV1 } = await import("@/modules/training/load-accounting-v1");
+const { CATALOG_LOAD_CONFIGS_V2, LEGACY_LOAD_CONFIGS_V1, calculateLoadAccountingV1 } = await import("@/modules/training/load-accounting-v1");
 const { CANONICAL_EXERCISE_IDENTITIES } = await import("@/modules/training/canonical-exercise-identity");
 
 const profileId = 1;
@@ -19,6 +19,7 @@ const newKeys = [
   "dumbbell_russian_twist",
 ] as const;
 const newKeySet = new Set<string>(newKeys);
+const bodyweightKeys = new Set<string>(["bulgarian_split_squat", "goblet_squat"]);
 const service = new TrainingService(prisma);
 const migrationSql = readFileSync(
   "prisma/migrations/20261017120000_add_five_training_exercises/migration.sql",
@@ -79,7 +80,7 @@ describe("five-exercise additive catalog migration on isolated PostgreSQL", () =
       exercises: newKeys.map((key, order) => ({
         catalogId: idByKey.get(key)!,
         plannedSets: 3,
-        resistanceType: "EXTERNAL_WEIGHT" as const,
+        resistanceType: bodyweightKeys.has(key) ? "BODYWEIGHT" as const : "EXTERNAL_WEIGHT" as const,
         order,
       })),
     };
@@ -88,7 +89,10 @@ describe("five-exercise additive catalog migration on isolated PostgreSQL", () =
     expect(created.exercises).toHaveLength(5);
     for (const exercise of created.exercises) {
       const stableKey = rows.find(({ id }) => id === exercise.catalogId)?.stableKey;
-      expect(exercise.loadAccountingConfigSnapshot).toEqual(LEGACY_LOAD_CONFIGS_V1[stableKey as typeof newKeys[number]]);
+      expect(exercise.loadAccountingConfigSnapshot).toEqual(
+        CATALOG_LOAD_CONFIGS_V2[stableKey as typeof newKeys[number]]
+          ?? LEGACY_LOAD_CONFIGS_V1[stableKey as typeof newKeys[number]],
+      );
     }
 
     const edited = await service.updateProgram(created.id, {
@@ -105,13 +109,12 @@ describe("five-exercise additive catalog migration on isolated PostgreSQL", () =
     });
     expect(unilateral).toHaveLength(2);
     for (const exercise of unilateral) {
-      expect(exercise.loadAccountingConfigSnapshot).toMatchObject({
-        accountingKind: "external-per-implement-pair-per-side",
-        inventoryCount: 2,
-        loadedSides: 2,
-        execution: "unilateral",
-        repsMeaning: "per-side",
-      });
+      const key = rows.find(({ id }) => id === exercise.catalogId)?.stableKey;
+      expect(exercise.loadAccountingConfigSnapshot).toMatchObject(key === "bulgarian_split_squat"
+        ? { accountingKind: "bodyweight-reference-per-side", inventoryCount: 1, loadedSides: 2,
+          execution: "unilateral", repsMeaning: "per-side" }
+        : { accountingKind: "external-per-implement-pair-per-side", inventoryCount: 2, loadedSides: 2,
+          execution: "unilateral", repsMeaning: "per-side" });
     }
     const load = calculateLoadAccountingV1({
       localDate: "2042-03-15",
@@ -122,7 +125,7 @@ describe("five-exercise additive catalog migration on isolated PostgreSQL", () =
         sets: [{ reps: 6, weightKg: 11, bandNominalResistanceKg: null }],
       })),
     });
-    expect(load.externalLoadVolume.value).toBe(528);
+    expect(load.externalLoadVolume.value).toBe(264);
     expect(CANONICAL_EXERCISE_IDENTITIES.filter(({ stableKey }) => newKeySet.has(stableKey))).toHaveLength(5);
   });
 });

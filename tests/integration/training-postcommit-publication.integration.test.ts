@@ -394,7 +394,12 @@ describe("Training post-commit publication recovery on isolated PostgreSQL", () 
     const alternate = exercise.resistanceType === RESISTANCE.RESISTANCE_BAND
       ? RESISTANCE.EXTERNAL_WEIGHT
       : RESISTANCE.RESISTANCE_BAND;
-    await training.updateSessionExercise(sessionId, exercise.id, { resistanceType: alternate, confirmResistanceChange: true }, profileId);
+    // Simulate a concurrent persisted resistance change. The service edit path
+    // does not mutate resistanceType; this test targets createSet's stale-input guard.
+    await prisma.strengthSessionExercise.update({
+      where: { id: exercise.id },
+      data: { resistanceType: alternate },
+    });
     const operationId = randomUUID();
     const setCountBefore = await prisma.strengthSet.count({ where: { sessionExerciseId: exercise.id } });
     const rejected = await repository.createSet({

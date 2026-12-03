@@ -203,15 +203,25 @@ describe("DiagnosticsClient body-composition card", () => {
   });
 
   it("recovers pending diagnostics automatically without posting a recalculation", async () => {
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.json({ refreshPending: true }))
-      .mockResolvedValueOnce(Response.json(diagnosticsDto()));
+    let diagnosticsReads = 0;
+    const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      expect(init?.method).toBeUndefined();
+      if (path === "/api/diagnostics") {
+        diagnosticsReads += 1;
+        return Response.json(diagnosticsReads === 1 ? { refreshPending: true } : diagnosticsDto());
+      }
+      if (path === "/api/forecast/action") return Response.json({ state: "complete" });
+      throw new Error(`Unexpected diagnostics request: ${path}`);
+    });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
     expect(await screen.findByText("Модель оновлюється. Перевіряємо готовність…")).toBeTruthy();
     expect(await screen.findByText("89.4 kg", {}, { timeout: 5000 })).toBeTruthy();
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(fetch.mock.calls.every(([, init]) => !init?.method)).toBe(true);
+    expect(diagnosticsReads).toBe(2);
+    expect(fetch.mock.calls.map(([input]) => String(input))).toEqual([
+      "/api/diagnostics", "/api/forecast/action", "/api/diagnostics",
+    ]);
   }, 6000);
 
   it("explains modeled expenditure periods, completion status, and omits the misleading today estimate", async () => {

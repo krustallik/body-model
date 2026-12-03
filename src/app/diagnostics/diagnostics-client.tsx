@@ -320,9 +320,9 @@ export function DiagnosticsClient() {
   const [noActiveModel, setNoActiveModel] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
   const [actionComplete, setActionComplete] = useState<RecalculationPublicationStatus | null>(null);
-  const [awaitingCompletionRead, setAwaitingCompletionRead] = useState(false);
   const actionRef = useRef(false);
   const actionControllerRef = useRef<AbortController | null>(null);
+  const completionReadPendingRef = useRef(false);
   const [readAttempt, setReadAttempt] = useState(0);
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshStage, setRefreshStage] = useState<string | null>(null);
@@ -348,14 +348,14 @@ export function DiagnosticsClient() {
         setData(next);
         setError(null);
         setRefreshPending(false);
-        if (awaitingCompletionRead) {
+        if (completionReadPendingRef.current) {
+          completionReadPendingRef.current = false;
           setActionComplete("current");
-          setAwaitingCompletionRead(false);
         }
       } })
       .catch((cause: unknown) => {
         if (controller.signal.aborted) return;
-        setAwaitingCompletionRead(false);
+        completionReadPendingRef.current = false;
         if (cause instanceof ModelRefreshPendingError) setActionComplete(null);
         const failure = cause as DiagnosticsRequestError;
         if (failure.name === "NoActiveModelDiagnosticsError") {
@@ -367,7 +367,7 @@ export function DiagnosticsClient() {
           : cause instanceof Error ? cause.message : String(cause));
       });
     return () => { controller.abort(); actionControllerRef.current?.abort(); };
-  }, [awaitingCompletionRead, loadDiagnostics, readAttempt, uk]);
+  }, [loadDiagnostics, readAttempt, uk]);
 
   useEffect(() => {
     if (!refreshPending) return;
@@ -389,7 +389,7 @@ export function DiagnosticsClient() {
         if (status.state === "complete") {
           setRefreshPending(false);
           setRefreshStage(null);
-          setAwaitingCompletionRead(true);
+          completionReadPendingRef.current = true;
           setReadAttempt((value) => value + 1);
           return;
         }

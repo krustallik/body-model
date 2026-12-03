@@ -11,3 +11,10 @@ export class ForecastUnavailableError extends Error {
     this.name = "ForecastUnavailableError";
   }
 }
+
+export class ForecastContextTrainingRefreshPendingError extends Error {
+  constructor() {
+    super("training_refresh_pending");
+    this.name = "ForecastContextTrainingRefreshPendingError";
+  }
+}

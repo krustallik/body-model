@@ -7,6 +7,15 @@ const repositories = vi.hoisted(() => ({
   loadSources: vi.fn(),
   loadCurrentEnsemble: vi.fn(),
 }));
+const forecastContextMocks = vi.hoisted(() => ({
+  getModelStatus: vi.fn(),
+  getModelHistory: vi.fn(),
+  readDay: vi.fn(),
+  readFence: vi.fn(),
+  pending: vi.fn(),
+  fenceChanged: vi.fn(),
+  workerOwns: vi.fn(),
+}));
 
 vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
   ModelEpisodeRepository: class {
@@ -20,10 +29,26 @@ vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({
     loadCurrentEnsemble = repositories.loadCurrentEnsemble;
   },
 }));
+vi.mock("@/modules/model-episodes/model-episode.service", () => ({
+  getModelStatus: forecastContextMocks.getModelStatus,
+  getModelHistory: forecastContextMocks.getModelHistory,
+}));
+vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", () => ({
+  PhysiologyV7PersistenceRepository: class {
+    readDay = forecastContextMocks.readDay;
+  },
+}));
+vi.mock("@/modules/training/training-refresh-queue", () => ({
+  readTrainingRefreshVisibilityFence: forecastContextMocks.readFence,
+  isTrainingRefreshPending: forecastContextMocks.pending,
+  trainingRefreshFenceChanged: forecastContextMocks.fenceChanged,
+  trainingRefreshWorkerOwnsGeneration: forecastContextMocks.workerOwns,
+}));
 
 import { buildSimulationDays } from "@/modules/model-episodes/simulation-input-builder";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
-import { forecastModelEpisode } from "@/modules/model-forecast/model-forecast.service";
+import { forecastModelEpisode, getForecastContext } from "@/modules/model-forecast/model-forecast.service";
+import { ForecastContextTrainingRefreshPendingError } from "@/modules/model-forecast/model-forecast.errors";
 import { recoverySourceFingerprint } from "@/modules/model-recovery/recovery-fingerprint";
 import { DEFAULT_RECOVERY_CONFIG } from "@/modules/model-recovery/recovery.types";
 import { persistedEpisodeFixture, sourceDay, stableSourceDays } from "./model-episode-fixtures";
@@ -135,9 +160,96 @@ function mockConditionedRecovery(
 describe("forecast application service", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    forecastContextMocks.readFence.mockResolvedValue(null);
+    forecastContextMocks.pending.mockReturnValue(false);
+    forecastContextMocks.fenceChanged.mockResolvedValue(false);
+    forecastContextMocks.workerOwns.mockResolvedValue(false);
+    forecastContextMocks.readDay.mockResolvedValue(null);
     repositories.getActive.mockResolvedValue(episode);
     repositories.getById.mockResolvedValue(episode);
     repositories.loadCurrentEnsemble.mockResolvedValue(null);
+  });
+
+  it("composes bounded context, local completion date, filtered observations, and localized provenance", async () => {
+    forecastContextMocks.getModelStatus.mockResolvedValue({
+      latestModeledDate: "2026-09-28",
+      timezone: "Europe/Bratislava",
+    });
+    forecastContextMocks.getModelHistory.mockResolvedValue({
+      days: [{
+        date: "2026-09-28", endWeightKg: 80, filteredWeightKg: 79.6,
+        fatMassKg: 16, leanTissueKg: 60, glycogenKg: 0.5,
+        dataQuality: "observed", nutritionSource: "observed", missingFields: [],
+        updatedAt: "private-timestamp", fatWeightShadow: 17.25, shadowFat: 17.5,
+        sourceQuality: { workoutFeedObserved: true },
+      }],
+      unknownIntervals: [{ from: "2026-09-01", to: "2026-09-02" }],
+    });
+    forecastContextMocks.readDay.mockResolvedValue({ status: "missing", result: null });
+    const dailyHealthData = { findMany: vi.fn().mockResolvedValue([
+      { date: "2026-09-28", weightKg: 80 },
+      { date: "2026-09-29", weightKg: null },
+      { date: "2026-09-30", weightKg: 0 },
+    ]) };
+    const client = { dailyHealthData } as never;
+
+    const result = await getForecastContext({
+      profileId: 1,
+      locale: "uk",
+      now: new Date("2026-09-29T22:00:00.000Z"),
+    }, client);
+
+    expect(result.latestCompletedLocalDate).toBe("2026-09-29");
+    expect(forecastContextMocks.getModelHistory).toHaveBeenCalledWith({
+      profileId: 1, from: "2026-07-31", to: "2026-09-28", limit: 60, offset: 0,
+    }, client);
+    expect(dailyHealthData.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { profileId: 1, date: { gte: "2026-07-31", lte: expect.any(String) } },
+    }));
+    expect(result.history).toMatchObject([{
+      date: "2026-09-28",
+      modeledWeightKg: 80,
+      glycogenAssociatedMassKg: 1.85,
+      workoutFeedObserved: true,
+    }]);
+    expect(result.observedWeights).toEqual([{ date: "2026-09-28", weightKg: 80 }]);
+    expect(result.unknownIntervals).toEqual([{ from: "2026-09-01", to: "2026-09-02" }]);
+    expect(result.provenance.latestDay?.dataQuality?.label).toBe("Спостережено");
+    expect(result.provenance.latestDay?.nutrition?.label).toBe("Харчування спостережене");
+    expect(JSON.stringify(result)).not.toMatch(/updatedAt|fatWeightShadow|shadowFat|FatWeightShadow/i);
+    expect(forecastContextMocks.workerOwns).toHaveBeenCalledWith(client, 1, undefined);
+  });
+
+  it("keeps V7 and observed-weight reads best effort while preserving worker-owned pending generations", async () => {
+    forecastContextMocks.getModelStatus.mockResolvedValue({ latestModeledDate: "2026-09-28", timezone: "UTC" });
+    forecastContextMocks.getModelHistory.mockResolvedValue({ days: [], unknownIntervals: [] });
+    forecastContextMocks.readFence.mockResolvedValue({ requestedGeneration: 5, completedGeneration: 4 });
+    forecastContextMocks.pending.mockReturnValue(true);
+    forecastContextMocks.workerOwns.mockResolvedValue(true);
+    forecastContextMocks.readDay.mockRejectedValue(new Error("unavailable"));
+    const client = { dailyHealthData: { findMany: vi.fn().mockRejectedValue(new Error("unavailable")) } } as never;
+
+    const result = await getForecastContext({ profileId: 1, locale: "en", now }, client);
+
+    expect(result.observedWeights).toEqual([]);
+    expect(result.provenance.v7Cache).toMatchObject({ tone: "unavailable" });
+    expect(forecastContextMocks.fenceChanged).toHaveBeenCalledWith(client, 1, { requestedGeneration: 5, completedGeneration: 4 });
+  });
+
+  it("fails closed for unowned pending generations and changed fences", async () => {
+    forecastContextMocks.getModelStatus.mockResolvedValue({ latestModeledDate: null, timezone: "UTC" });
+    forecastContextMocks.getModelHistory.mockResolvedValue({ days: [], unknownIntervals: [] });
+    forecastContextMocks.readFence.mockResolvedValue({ requestedGeneration: 5 });
+    forecastContextMocks.pending.mockReturnValue(true);
+    forecastContextMocks.workerOwns.mockResolvedValue(false);
+    const client = { dailyHealthData: { findMany: vi.fn().mockResolvedValue([]) } } as never;
+    await expect(getForecastContext({ profileId: 1, locale: "en", now }, client))
+      .rejects.toBeInstanceOf(ForecastContextTrainingRefreshPendingError);
+
+    forecastContextMocks.pending.mockReturnValue(false);
+    forecastContextMocks.fenceChanged.mockResolvedValue(true);
+    await expect(getForecastContext({ profileId: 1, locale: "en", now }, client))
+      .rejects.toBeInstanceOf(ForecastContextTrainingRefreshPendingError);
   });
 
   it("forecasts fully resolved history without requiring recovery or mutating repositories", async () => {

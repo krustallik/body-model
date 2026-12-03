@@ -1,9 +1,11 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { getModelHistory, getModelStatus } from "@/modules/model-episodes/model-episode.service";
 import {
   isTrainingRefreshPending,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
+  trainingRefreshWorkerOwnsGeneration,
 } from "@/modules/training/training-refresh-queue";
 import { isOccupationalCategory } from "@/model/occupational-activity";
 import {
@@ -16,7 +18,8 @@ import {
   NoActiveModelEpisodeError,
 } from "@/modules/model-episodes/model-episode.errors";
 import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
-import type { BuiltSimulationDay, PersistedEpisode } from "@/modules/model-episodes/model-episode.types";
+import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
+import type { BuiltSimulationDay, ModelDaySourceQuality, PersistedEpisode } from "@/modules/model-episodes/model-episode.types";
 import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { buildSimulationDays, eligibleHistoricalDonors } from "@/modules/model-episodes/simulation-input-builder";
 import { analyzeStateContinuity } from "@/modules/model-episodes/unknown-intervals";
@@ -30,7 +33,17 @@ import { forecastScenarioFingerprint, forecastSourceFingerprint } from "./foreca
 import { runForecastWithInternalArtifacts, type ForecastInternalArtifacts } from "./forecast-engine";
 import type { ForecastModelRequest } from "./model-forecast.schema";
 import { UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION } from "@/model/unified-experimental-physiology-v1/contracts";
-import { calculateGlycogenAssociatedWaterKg } from "@/model/body-composition/state";
+import { calculateGlycogenAssociatedMassKg, calculateGlycogenAssociatedWaterKg } from "@/model/body-composition/state";
+import { minimumGoalDate } from "@/modules/model-target-solver/goal-date";
+import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
+import {
+  dataQualityChip,
+  nutritionSourceChip,
+  physiologyV7CacheChip,
+  physiologyV7CompartmentChips,
+  workoutFeedProvenanceChip,
+} from "@/modules/provenance/provenance-presentation";
+import { ForecastContextTrainingRefreshPendingError } from "./model-forecast.errors";
 import {
   DEFAULT_FORECAST_CONFIG,
   EXPERIMENTAL_FORECAST_V2_VERSION,
@@ -42,6 +55,102 @@ import {
   type ForecastScenario,
   type ForecastVariabilityEvidence,
 } from "./forecast.types";
+
+type ForecastContextHistoryDay = {
+  date: string;
+  endWeightKg: number | null;
+  filteredWeightKg: number | null;
+  fatMassKg: number | null;
+  leanTissueKg: number | null;
+  glycogenKg: number | null;
+  dataQuality: string;
+  nutritionSource: string;
+  sourceQuality: ModelDaySourceQuality | null;
+  missingFields: string[];
+};
+
+/** Composes the profile-scoped, current forecast context consumed by the UI. */
+export async function getForecastContext(input: {
+  profileId: number;
+  locale: "en" | "uk";
+  now?: Date;
+}, client: PrismaClient = prisma) {
+  const trainingFence = await readTrainingRefreshVisibilityFence(client, input.profileId);
+  const status = await getModelStatus(input.profileId, undefined, client);
+  const history = await getModelHistory({
+    profileId: input.profileId,
+    from: status.latestModeledDate ? addCalendarDays(status.latestModeledDate, -59) : undefined,
+    to: status.latestModeledDate ?? undefined,
+    limit: 60,
+    offset: 0,
+  }, client);
+  const days = history.days as ForecastContextHistoryDay[];
+  const latestCompletedDate = latestCompletedLocalDate(
+    input.now ?? new Date(),
+    status.timezone ?? DEFAULT_TIME_ZONE,
+  );
+  const forecastStartDate = minimumGoalDate(latestCompletedDate);
+  const observedWeights = await client.dailyHealthData.findMany({
+    where: status.latestModeledDate
+      ? { profileId: input.profileId, date: { gte: addCalendarDays(status.latestModeledDate, -59), lte: forecastStartDate } }
+      : { profileId: input.profileId, date: { lte: forecastStartDate } },
+    orderBy: { date: "asc" },
+    select: { date: true, weightKg: true },
+  }).catch(() => [] as Array<{ date: string; weightKg: number | null }>);
+  const latestDate = status.latestModeledDate;
+  const latestDay = latestDate === null
+    ? null
+    : days.find((day) => day.date === latestDate) ?? null;
+  const v7 = latestDate === null
+    ? null
+    : await new PhysiologyV7PersistenceRepository(client).readDay(input.profileId, latestDate).catch(() => null);
+  const workerOwnsGeneration = await trainingRefreshWorkerOwnsGeneration(
+    client,
+    input.profileId,
+    trainingFence?.requestedGeneration,
+  );
+  if ((isTrainingRefreshPending(trainingFence) && !workerOwnsGeneration)
+      || await trainingRefreshFenceChanged(client, input.profileId, trainingFence)) {
+    throw new ForecastContextTrainingRefreshPendingError();
+  }
+  const v7Status = v7 === null ? "missing" as const : v7.status;
+  const v7Result = v7?.result ?? null;
+  return {
+    status,
+    latestCompletedLocalDate: latestCompletedDate,
+    history: days.map((day) => ({
+      date: day.date,
+      modeledWeightKg: day.endWeightKg,
+      filteredWeightKg: day.filteredWeightKg,
+      fatMassKg: day.fatMassKg,
+      leanTissueKg: day.leanTissueKg,
+      glycogenAssociatedMassKg: day.glycogenKg === null
+        ? null
+        : calculateGlycogenAssociatedMassKg(day.glycogenKg),
+      dataQuality: day.dataQuality,
+      nutritionSource: day.nutritionSource,
+      workoutFeedObserved: day.sourceQuality?.workoutFeedObserved ?? null,
+      missingFields: day.missingFields,
+    })),
+    observedWeights: observedWeights
+      .filter((day) => day.weightKg !== null && Number.isFinite(day.weightKg) && day.weightKg > 0)
+      .map((day) => ({ date: day.date, weightKg: day.weightKg })),
+    unknownIntervals: history.unknownIntervals,
+    provenance: {
+      v7Cache: physiologyV7CacheChip(v7Status, input.locale),
+      v7Compartments: physiologyV7CompartmentChips(v7Result, input.locale),
+      latestDay: latestDay === null ? null : {
+        date: latestDay.date,
+        dataQuality: dataQualityChip(latestDay.dataQuality, input.locale),
+        nutrition: nutritionSourceChip(latestDay.nutritionSource, input.locale),
+        workoutFeed: workoutFeedProvenanceChip(
+          latestDay.sourceQuality?.workoutFeedObserved ?? null,
+          input.locale,
+        ),
+      },
+    },
+  };
+}
 
 const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const recordValue = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value)

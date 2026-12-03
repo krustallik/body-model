@@ -345,6 +345,9 @@ jobs:
       - name: Run Auth/multi-user PostgreSQL integration
         run: npm run test:integration -- tests/integration/auth-multiuser.integration.test.ts
 
+      - name: Verify T3 no-sync through authenticated Next route
+        run: npm run test:integration -- tests/integration/training-no-sync-next-route.integration.test.ts
+
       - name: Install Chromium for real Next.js disconnect proof
         run: npx playwright install --with-deps chromium
 

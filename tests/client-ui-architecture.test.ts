@@ -54,6 +54,15 @@ function findPersistenceImports(sourceFile: ts.SourceFile): string[] {
       }
     }
 
+    if (
+      ts.isImportTypeNode(node) &&
+      ts.isLiteralTypeNode(node.argument) &&
+      ts.isStringLiteralLike(node.argument.literal) &&
+      isPersistenceModule(node.argument.literal.text)
+    ) {
+      found.push(node.argument.literal.text);
+    }
+
     if (ts.isCallExpression(node)) {
       const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
       const isRequire =
@@ -62,7 +71,7 @@ function findPersistenceImports(sourceFile: ts.SourceFile): string[] {
       if (
         (isDynamicImport || isRequire) &&
         argument &&
-        ts.isStringLiteral(argument) &&
+        ts.isStringLiteralLike(argument) &&
         isPersistenceModule(argument.text)
       ) {
         found.push(argument.text);
@@ -102,18 +111,24 @@ describe("client UI architecture", () => {
         '"use strict";',
         '"use client";',
         'import type { Row } from "../../modules/training/workout.repository.ts";',
+        'type RepositoryRow = import("@/modules/profile/profile.repository").ProfileRow;',
         'import { prisma } from "@/lib/db/prisma";',
         'import { PrismaClient } from "@prisma/client";',
         'const load = () => import("@/modules/profile/profile.repository");',
+        'const loadFromTemplate = () => import(`@/modules/profile/profile.repository`);',
+        'const loadWithRequireTemplate = require(`@/modules/training/workout.repository`);',
       ].join("\n"),
     );
 
     expect(isClientModule(fixture)).toBe(true);
     expect(findPersistenceImports(fixture)).toEqual([
       "../../modules/training/workout.repository.ts",
+      "@/modules/profile/profile.repository",
       "@/lib/db/prisma",
       "@prisma/client",
       "@/modules/profile/profile.repository",
+      "@/modules/profile/profile.repository",
+      "@/modules/training/workout.repository",
     ]);
   });
 });

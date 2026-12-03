@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+  prisma,
   afterHealthSyncMatch,
   healthSyncRepository,
   MockPrismaHealthSyncRepository,
   rebuildAuthoritativeRelativeMuscleTrajectory,
+  enqueueHealthStrengthRefreshForTraining,
   recordExperimentalStepperActiveEnergyShadowsForWorkouts,
   recordExperimentalStepperActiveEnergyShadowsForMassWindow,
+  recordExperimentalStrengthShadowsForChangedInputs,
   recordExperimentalStrengthShadowsForWeightDates,
   persistStepperReconciliationV1,
   recordExperimentalStepperGlycogenDemandShadowsForLocalDate,
@@ -22,13 +25,17 @@ const {
     pruneOlderThan = vi.fn().mockResolvedValue({ deletedDays: 0, deletedSnapshots: 0 });
   }
   const healthSyncRepository = new MockPrismaHealthSyncRepository();
+  const prisma = { trainingRefreshJob: { findUnique: vi.fn().mockResolvedValue(null) } };
   return {
+    prisma,
     afterHealthSyncMatch: vi.fn().mockResolvedValue(true),
+    enqueueHealthStrengthRefreshForTraining: vi.fn().mockResolvedValue([]),
     healthSyncRepository,
     MockPrismaHealthSyncRepository,
     rebuildAuthoritativeRelativeMuscleTrajectory: vi.fn().mockResolvedValue(undefined),
     recordExperimentalStepperActiveEnergyShadowsForWorkouts: vi.fn().mockResolvedValue(undefined),
     recordExperimentalStepperActiveEnergyShadowsForMassWindow: vi.fn().mockResolvedValue([]),
+    recordExperimentalStrengthShadowsForChangedInputs: vi.fn().mockResolvedValue([]),
     recordExperimentalStrengthShadowsForWeightDates: vi.fn().mockResolvedValue([]),
     persistStepperReconciliationV1: vi.fn().mockResolvedValue({ groupIds: [], affectedWorkoutIds: [], displayedSteps: null, potentialDuplication: false }),
     recordExperimentalStepperGlycogenDemandShadowsForLocalDate: vi.fn().mockResolvedValue(undefined),
@@ -42,6 +49,8 @@ const {
 
 vi.mock("@/modules/training/training.service", () => ({
   trainingService: { afterHealthSyncMatch },
+  enqueueHealthStrengthRefreshForTraining,
+  recordExperimentalStrengthShadowsForChangedInputs,
   recordExperimentalStrengthShadowsForWeightDates,
 }));
 vi.mock("@/modules/health/health.repository", () => ({
@@ -49,7 +58,7 @@ vi.mock("@/modules/health/health.repository", () => ({
   healthSyncRepository,
 }));
 vi.mock("@/lib/db/prisma", () => ({
-  prisma: { trainingRefreshJob: { findUnique: async () => null } },
+  prisma,
 }));
 vi.mock("@/modules/profile/experimental-stepper-active-energy-shadow.service", () => ({
   recordExperimentalStepperActiveEnergyShadowsForWorkouts,
@@ -82,6 +91,7 @@ describe("health sync authoritative muscle suffix rebuild", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     afterHealthSyncMatch.mockResolvedValue(true);
+    prisma.trainingRefreshJob.findUnique.mockResolvedValue(null);
     publishActiveEnergyChangesV1.mockResolvedValue(true);
     healthSyncRepository.syncDay.mockImplementation(async (day: { date: string }) => ({
       date: day.date,
@@ -93,7 +103,9 @@ describe("health sync authoritative muscle suffix rebuild", () => {
     });
     recordExperimentalStepperActiveEnergyShadowsForWorkouts.mockResolvedValue(undefined);
     recordExperimentalStepperActiveEnergyShadowsForMassWindow.mockResolvedValue([]);
+    recordExperimentalStrengthShadowsForChangedInputs.mockResolvedValue([]);
     recordExperimentalStrengthShadowsForWeightDates.mockResolvedValue([]);
+    enqueueHealthStrengthRefreshForTraining.mockResolvedValue([]);
   });
 
   it("replays the authoritative muscle suffix once after the chronological batch, not per day", async () => {
@@ -110,7 +122,7 @@ describe("health sync authoritative muscle suffix rebuild", () => {
       groupIds: [], affectedWorkoutIds: reconciliationCall++ === 0 ? [101] : [], displayedSteps: null, potentialDuplication: false,
     }));
     recordExperimentalStepperActiveEnergyShadowsForMassWindow.mockResolvedValue([103]);
-    recordExperimentalStrengthShadowsForWeightDates.mockResolvedValue([201, 202]);
+    recordExperimentalStrengthShadowsForChangedInputs.mockResolvedValue([201, 202]);
     const publicationLifecycle = {
       readUnifiedPublicationBlockToken: vi.fn(async ({ sourceKey }: { sourceKey: string }) => ({ revision: 1, fromDate: sourceKey })),
       blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
@@ -146,9 +158,10 @@ describe("health sync authoritative muscle suffix rebuild", () => {
       { workoutIds: [104], profileId: 1 },
       { workoutIds: [102], profileId: 1 },
     ]);
-    expect(recordExperimentalStrengthShadowsForWeightDates).toHaveBeenCalledTimes(1);
-    expect(recordExperimentalStrengthShadowsForWeightDates).toHaveBeenCalledWith({
+    expect(recordExperimentalStrengthShadowsForChangedInputs).toHaveBeenCalledTimes(1);
+    expect(recordExperimentalStrengthShadowsForChangedInputs).toHaveBeenCalledWith({
       profileId: 1,
+      sessionIds: [],
       dates: [
         { date: "2026-09-21", action: "created", weightSourceChanged: true },
         { date: "2026-09-22", action: "created", weightSourceChanged: true, affectedWorkoutIds: [104] },
@@ -179,9 +192,64 @@ describe("health sync authoritative muscle suffix rebuild", () => {
     const result = await syncHealthData({ days: [{ date: "2026-09-23" }] }, healthSyncRepository as never,
       undefined, undefined, undefined, { publicationLifecycle: publicationLifecycle as never });
 
-    expect(recordExperimentalStrengthShadowsForWeightDates).not.toHaveBeenCalled();
+    expect(recordExperimentalStrengthShadowsForChangedInputs).not.toHaveBeenCalled();
     expect(recordExperimentalStepperActiveEnergyShadowsForMassWindow).not.toHaveBeenCalled();
     expect(result.modelPublicationStatus).toBe("current");
+  });
+
+  it("refreshes only completed sessions whose interval contains newly synced HR samples", async () => {
+    healthSyncRepository.syncDay.mockResolvedValueOnce({
+      date: "2026-09-23", action: "updated", affectedStrengthSessionIds: [201],
+    });
+    recordExperimentalStrengthShadowsForChangedInputs.mockResolvedValue([201]);
+    const publicationLifecycle = {
+      readUnifiedPublicationBlockToken: vi.fn(async ({ sourceKey }: { sourceKey: string }) => ({ revision: 1, fromDate: sourceKey })),
+      blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
+      clearUnifiedPublicationBlock: vi.fn().mockResolvedValue(true),
+      hasUnifiedPublicationBlocks: vi.fn().mockResolvedValue(false),
+      readUnifiedPublicationFence: vi.fn().mockResolvedValue({ invalidationGeneration: 1, updatedAt: "2026-09-23T00:00:00.000Z" }),
+      restoreUnifiedPublicationBlocksIfCurrent: vi.fn().mockResolvedValue(false),
+    };
+
+    const result = await syncHealthData({ days: [{ date: "2026-09-23" }] }, healthSyncRepository as never,
+      undefined, undefined, undefined, { publicationLifecycle: publicationLifecycle as never });
+
+    expect(recordExperimentalStrengthShadowsForChangedInputs).toHaveBeenCalledWith({
+      profileId: 1, dates: [], sessionIds: [201],
+    });
+    expect(publishActiveEnergyChangesV1).toHaveBeenCalledWith(expect.objectContaining({
+      activeEnergyCandidateScope: { strengthSessionIds: [201], workoutIds: [] },
+    }));
+    expect(result.modelPublicationStatus).toBe("current");
+  });
+
+  it("durably hands Health strength candidates to the existing pending Training generation", async () => {
+    const repository = new MockPrismaHealthSyncRepository();
+    repository.syncDay.mockResolvedValueOnce({
+      date: "2026-09-23", action: "updated", affectedStrengthSessionIds: [201],
+      affectedStrengthSessionEventInstants: ["2026-09-23T17:45:00.000Z"],
+    });
+    prisma.trainingRefreshJob.findUnique.mockResolvedValue({ requestedGeneration: 2, completedGeneration: 1 });
+    const publicationLifecycle = {
+      readUnifiedPublicationBlockToken: vi.fn(async ({ sourceKey }: { sourceKey: string }) => ({ revision: 1, fromDate: sourceKey })),
+      blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
+      clearUnifiedPublicationBlock: vi.fn().mockResolvedValue(true),
+      hasUnifiedPublicationBlocks: vi.fn().mockResolvedValue(false),
+      readUnifiedPublicationFence: vi.fn().mockResolvedValue({ invalidationGeneration: 1, updatedAt: "2026-09-23T00:00:00.000Z" }),
+      restoreUnifiedPublicationBlocksIfCurrent: vi.fn().mockResolvedValue(false),
+    };
+
+    const result = await syncHealthData({ days: [{ date: "2026-09-23" }] }, repository as never,
+      undefined, undefined, undefined, { publicationLifecycle: publicationLifecycle as never });
+
+    expect(enqueueHealthStrengthRefreshForTraining).toHaveBeenCalledWith({
+      profileId: 1,
+      dates: [],
+      sessionIds: [201],
+      eventInstants: ["2026-09-23T17:45:00.000Z"],
+    });
+    expect(recordExperimentalStrengthShadowsForChangedInputs).not.toHaveBeenCalled();
+    expect(result.modelPublicationStatus).toBe("stale");
   });
 
   it("keeps publication deferred after source persistence", async () => {

@@ -102,7 +102,10 @@ import { recalculateActiveEnergyChangesV1, type ActiveEnergyPublicationStatusV1 
 import { isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
 import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { strengthSessionSourceFingerprintV1 } from "./strength-publication-v1";
-import type { TrainingRefreshDeadlineMode } from "./training-refresh-queue";
+import {
+  enqueueTrainingSourceChangeInTransaction,
+  type TrainingRefreshDeadlineMode,
+} from "./training-refresh-queue";
 import { sha256Canonical } from "./persisted-load-accounting-v1";
 import type {
   HistoricalStrengthWorkoutDto,
@@ -441,9 +444,10 @@ export async function recordExperimentalStrengthShadowsForWeightDate(input: {
   });
 }
 
-/** Materialize every affected candidate before one shared Health batch replay. */
-export async function recordExperimentalStrengthShadowsForWeightDates(input: {
+/** Materialize every changed Health-derived strength input before one shared replay. */
+export async function recordExperimentalStrengthShadowsForChangedInputs(input: {
   dates: readonly { date: string; weightSourceChanged?: boolean }[];
+  sessionIds: readonly number[];
   profileId: number;
 }): Promise<number[]> {
   const profileId = input.profileId;
@@ -457,6 +461,9 @@ export async function recordExperimentalStrengthShadowsForWeightDates(input: {
         sessions.set(id, { refreshAccounting: date.weightSourceChanged === true, healthDate: date.date });
       }
     }
+  }
+  for (const id of input.sessionIds) {
+    if (!sessions.has(id)) sessions.set(id, { refreshAccounting: false, healthDate: "" });
   }
   if (sessions.size === 0) return [];
   const affectedWorkoutIds = new Set<number>();
@@ -484,6 +491,46 @@ export async function recordExperimentalStrengthShadowsForWeightDates(input: {
     });
   }
   return [...sessions.keys()];
+}
+
+/** Hand Health-derived strength candidates to the existing durable Training owner while its generation is pending. */
+export async function enqueueHealthStrengthRefreshForTraining(input: {
+  dates: readonly { date: string; weightSourceChanged?: boolean }[];
+  sessionIds: readonly number[];
+  eventInstants: readonly string[];
+  profileId: number;
+}): Promise<number[]> {
+  const sessionIds = new Set(input.sessionIds);
+  const weightDates = input.dates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
+  for (const { date } of weightDates) {
+    const ids = await listExperimentalStrengthEnergySessionsForWeightDate({
+      date, profileId: input.profileId, refreshHistoricalAsOfFallback: true,
+    });
+    for (const id of ids) sessionIds.add(id);
+  }
+  const affectedSessionIds = [...sessionIds].sort((left, right) => left - right);
+  if (affectedSessionIds.length === 0) return [];
+  const eventInstants = [...new Set(input.eventInstants)].sort();
+  const modelDates = [...new Set(weightDates.map(({ date }) => date))].sort();
+  await prisma.$transaction((tx) => enqueueTrainingSourceChangeInTransaction(tx, {
+    profileId: input.profileId,
+    operationKind: "health-strength-input-refresh",
+    affectedSessionIds,
+    oldEventInstants: eventInstants,
+    newEventInstants: eventInstants,
+    oldModelDates: modelDates,
+    newModelDates: modelDates,
+    deadlineMode: "health-fast",
+  }));
+  return affectedSessionIds;
+}
+
+/** Materialize candidates affected by weight-source changes before one shared Health batch replay. */
+export function recordExperimentalStrengthShadowsForWeightDates(input: {
+  dates: readonly { date: string; weightSourceChanged?: boolean }[];
+  profileId: number;
+}): Promise<number[]> {
+  return recordExperimentalStrengthShadowsForChangedInputs({ ...input, sessionIds: [] });
 }
 
 function isStrengthWorkout(type: string): boolean {
@@ -619,6 +666,15 @@ function legacyConfigForStableKey(stableKey: string | null): LoadConfigV1 | null
   if (!stableKey) return null;
   const resolved = legacyLoadConfigForIdentityV1({ status: "known-legacy", stableKey });
   return resolved.config ?? null;
+}
+
+function catalogResistanceType(stableKey: string | null, config: LoadConfigV1 | null): ResistanceType {
+  if (stableKey !== null) return recommendedResistanceTypeForCatalogStableKey(stableKey);
+  switch (config?.resistanceType) {
+    case "band-nominal": return RESISTANCE.RESISTANCE_BAND;
+    case "bodyweight": return RESISTANCE.BODYWEIGHT;
+    default: return RESISTANCE.EXTERNAL_WEIGHT;
+  }
 }
 
 function validatedProgramSnapshot(value: unknown, stableKey: string | null): LoadConfigV1 | null {
@@ -1106,7 +1162,6 @@ export class TrainingService {
     } else {
       const [catalog] = await this.repo.findCatalogByIds([input.catalogExerciseId], profileId);
       if (!catalog || !catalog.isActive) throw new CatalogExerciseNotFoundError();
-      resistanceType = recommendedResistanceTypeForCatalogStableKey(catalog.stableKey);
       const stored = catalog.currentLoadAccountingConfig?.configuration ?? null;
       let config: LoadConfigV1 | null = stored === null
         ? catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey)
@@ -1118,6 +1173,7 @@ export class TrainingService {
         }
         config = parsed.data;
       }
+      resistanceType = catalogResistanceType(catalog.stableKey, config);
       exercises = [{
         sourceExerciseCatalogId: catalog.id,
         snapshotExerciseName: catalog.name,
@@ -1406,7 +1462,7 @@ export class TrainingService {
     } else {
       config = catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey);
     }
-    const category = recommendedResistanceTypeForCatalogStableKey(catalog.stableKey);
+    const category = catalogResistanceType(catalog.stableKey, config);
     if (input.resistanceType !== undefined && input.resistanceType !== category) {
       throw new SetValidationError("exercise resistance category must match its catalog entry");
     }
@@ -2339,7 +2395,7 @@ export class TrainingService {
       } else {
         config = catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey);
       }
-      const resistanceType = recommendedResistanceTypeForCatalogStableKey(catalog.stableKey);
+      const resistanceType = catalogResistanceType(catalog.stableKey, config);
       if (exercise.resistanceType !== undefined && exercise.resistanceType !== resistanceType) {
         throw new SetValidationError("exercise resistance category must match its catalog entry");
       }

@@ -326,6 +326,7 @@ describe("Training retrospective API contracts", () => {
       const response = await SessionExercisesRoute.POST(
         jsonRequest("http://localhost/api/v1/training/sessions/88/exercises", "POST", {
           catalogId: 4,
+          plannedSets: -1,
         }),
         idCtx("88"),
       );

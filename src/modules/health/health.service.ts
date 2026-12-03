@@ -9,7 +9,10 @@ import {
   recordExperimentalStepperActiveEnergyShadowsForMassWindow,
   recordExperimentalStepperActiveEnergyShadowsForWorkouts,
 } from "@/modules/profile/experimental-stepper-active-energy-shadow.service";
-import { recordExperimentalStrengthShadowsForWeightDates } from "@/modules/training/training.service";
+import {
+  enqueueHealthStrengthRefreshForTraining,
+  recordExperimentalStrengthShadowsForChangedInputs,
+} from "@/modules/training/training.service";
 import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
 import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
 import { recordExperimentalLocalHypertrophyResponseShadow } from "@/modules/model-episodes/experimental-local-hypertrophy-response-shadow.service";
@@ -181,10 +184,20 @@ export async function syncHealthData(
       ...(previous?.affectedWorkoutIds ?? []),
       ...(result.affectedWorkoutIds ?? []),
     ])].sort((left, right) => left - right);
+    const affectedStrengthSessionIds = [...new Set([
+      ...(previous?.affectedStrengthSessionIds ?? []),
+      ...(result.affectedStrengthSessionIds ?? []),
+    ])].sort((left, right) => left - right);
+    const affectedStrengthSessionEventInstants = [...new Set([
+      ...(previous?.affectedStrengthSessionEventInstants ?? []),
+      ...(result.affectedStrengthSessionEventInstants ?? []),
+    ])].sort();
     datesByCalendarDay.set(result.date, {
       ...result,
       ...(previous?.weightSourceChanged || result.weightSourceChanged ? { weightSourceChanged: true } : {}),
       ...(affectedWorkoutIds.length > 0 ? { affectedWorkoutIds } : {}),
+      ...(affectedStrengthSessionIds.length > 0 ? { affectedStrengthSessionIds } : {}),
+      ...(affectedStrengthSessionEventInstants.length > 0 ? { affectedStrengthSessionEventInstants } : {}),
     });
   }
   const chronologicalDates = [...datesByCalendarDay.values()]
@@ -309,11 +322,29 @@ export async function syncHealthData(
       stage: "strength-active-energy-shadow-refresh",
       reason: "training-refresh-pending",
     });
+    const weightChangedDates = chronologicalDates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
+    const affectedStrengthSessionIds = [...new Set(chronologicalDates.flatMap(({ affectedStrengthSessionIds }) => affectedStrengthSessionIds ?? []))];
+    const affectedStrengthSessionEventInstants = [...new Set(chronologicalDates.flatMap(({ affectedStrengthSessionEventInstants }) => affectedStrengthSessionEventInstants ?? []))];
+    try {
+      await stageTimer.run("strength-active-energy-shadow-handoff", () => enqueueHealthStrengthRefreshForTraining({
+        profileId,
+        dates: weightChangedDates,
+        sessionIds: affectedStrengthSessionIds,
+        eventInstants: affectedStrengthSessionEventInstants,
+      }));
+    } catch (error) {
+      for (const date of chronologicalDates) markRequiredFailure(date.date);
+      logEvent("warn", "experimental_strength_active_energy_handoff_failed", {
+        stage: "strength-active-energy-shadow-handoff",
+        ...errorDiagnosticFields(error),
+      });
+    }
   } else if (isPersistentRepository) {
     const weightChangedDates = chronologicalDates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
+    const affectedStrengthSessionIds = [...new Set(chronologicalDates.flatMap(({ affectedStrengthSessionIds }) => affectedStrengthSessionIds ?? []))];
     try {
-      const refreshedSessionIds = weightChangedDates.length === 0 ? [] : await stageTimer.run("strength-active-energy-shadow", () =>
-        recordExperimentalStrengthShadowsForWeightDates({ dates: weightChangedDates, profileId }));
+      const refreshedSessionIds = weightChangedDates.length === 0 && affectedStrengthSessionIds.length === 0 ? [] : await stageTimer.run("strength-active-energy-shadow", () =>
+        recordExperimentalStrengthShadowsForChangedInputs({ dates: weightChangedDates, sessionIds: affectedStrengthSessionIds, profileId }));
       for (const sessionId of refreshedSessionIds) activeEnergySessionIds.add(sessionId);
     } catch (error) {
       for (const date of chronologicalDates) markRequiredFailure(date.date);

@@ -9,7 +9,11 @@ import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { runWithHealthSyncRefreshWorkerLease } from "./health-sync-worker-context";
 import { pruneExpiredHealthSyncAudits } from "./health-sync-audit";
-import { APPLE_HEALTH_SHORTCUT_SOURCE, healthSyncRepositoryForProfile } from "./health.repository";
+import {
+  APPLE_HEALTH_SHORTCUT_SOURCE,
+  healthSyncRepositoryForProfile,
+  listStrengthSessionIdsAffectedByHeartRateSamples,
+} from "./health.repository";
 import { syncHealthData } from "./health.service";
 import type { TimestampedHealthMetricSample } from "./normalize-shortcut-range-payload";
 import { isTrainingRefreshPending, readTrainingRefreshVisibilityFence } from "@/modules/training/training-refresh-queue";
@@ -262,6 +266,14 @@ async function refreshPendingHealthSyncWork(
     });
     metricSamplesByDate.set(sample.date, samples);
   }
+  const heartRateSamples = await prisma.heartRateSample.findMany({
+    where: { profileId: job.profileId, date: { in: dates } },
+    select: { timestamp: true },
+    orderBy: { timestamp: "asc" },
+  });
+  const affectedStrength = await listStrengthSessionIdsAffectedByHeartRateSamples(
+    prisma, job.profileId, heartRateSamples.map(({ timestamp }) => timestamp),
+  );
 
   let healthDependenciesComplete = false;
   await syncHealthData(
@@ -275,6 +287,8 @@ async function refreshPendingHealthSyncWork(
         date,
         action: "updated",
         ...(weightSourceChangedDates.includes(date) ? { weightSourceChanged: true } : {}),
+        ...(affectedStrength.sessionIds.length > 0 ? { affectedStrengthSessionIds: affectedStrength.sessionIds } : {}),
+        ...(affectedStrength.eventInstants.length > 0 ? { affectedStrengthSessionEventInstants: affectedStrength.eventInstants } : {}),
       })),
       timezoneByDate,
       measurementDates: weightSourceChangedDates,

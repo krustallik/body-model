@@ -1,15 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { prisma, queryRaw, syncHealthData, blockUnifiedPublication } = vi.hoisted(() => ({
+const { prisma, queryRaw, syncHealthData, blockUnifiedPublication, listStrengthSessionIdsAffectedByHeartRateSamples } = vi.hoisted(() => ({
   queryRaw: vi.fn(),
   syncHealthData: vi.fn(),
   blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
+  listStrengthSessionIdsAffectedByHeartRateSamples: vi.fn().mockResolvedValue({ sessionIds: [], eventInstants: [] }),
   prisma: {
     $transaction: vi.fn(),
     healthSyncRefreshJob: { updateMany: vi.fn() },
     unifiedPublicationBlock: { findMany: vi.fn(), count: vi.fn() },
     healthSyncSnapshot: { findMany: vi.fn() },
     healthMetricSample: { findMany: vi.fn() },
+    heartRateSample: { findMany: vi.fn() },
     physiologyV7Lifecycle: { findUnique: vi.fn() },
   },
 }));
@@ -19,6 +21,7 @@ vi.mock("@/modules/health/health.repository", () => ({
   APPLE_HEALTH_SHORTCUT_SOURCE: "apple-health-shortcut",
   healthSyncRepository: {},
   healthSyncRepositoryForProfile: (profileId: number) => ({ profileId }),
+  listStrengthSessionIdsAffectedByHeartRateSamples,
 }));
 vi.mock("@/modules/health/health.service", () => ({ syncHealthData }));
 vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", () => ({
@@ -87,6 +90,8 @@ describe("durable Health sync refresh worker", () => {
     prisma.unifiedPublicationBlock.count.mockResolvedValue(0);
     prisma.healthSyncSnapshot.findMany.mockResolvedValue([{ date: "2040-01-01", timezone: "Europe/Bratislava" }]);
     prisma.healthMetricSample.findMany.mockResolvedValue([]);
+    prisma.heartRateSample.findMany.mockResolvedValue([]);
+    listStrengthSessionIdsAffectedByHeartRateSamples.mockResolvedValue({ sessionIds: [], eventInstants: [] });
     prisma.physiologyV7Lifecycle.findUnique.mockImplementation(async ({ select }: { select: Record<string, boolean> }) => {
       if (select.profileId) return { profileId: 1 };
       lifecycleStateReads += 1;
@@ -120,6 +125,25 @@ describe("durable Health sync refresh worker", () => {
       where: expect.objectContaining({ profileId: 1, leaseToken: expect.any(String), requestedGeneration: 3 }),
       data: expect.objectContaining({ completedGeneration: 3, fromDate: null, toDate: null }),
     }));
+  });
+
+  it("replays completed strength sessions affected by HR inputs during deferred refresh", async () => {
+    const sampleAt = new Date("2040-01-01T10:00:00.000Z");
+    prisma.heartRateSample.findMany.mockResolvedValue([{ timestamp: sampleAt }]);
+    listStrengthSessionIdsAffectedByHeartRateSamples.mockResolvedValue({
+      sessionIds: [201], eventInstants: [sampleAt.toISOString()],
+    });
+
+    await expect(processNextHealthSyncRefreshJob()).resolves.toBe(true);
+
+    expect(listStrengthSessionIdsAffectedByHeartRateSamples).toHaveBeenCalledWith(prisma, 1, [sampleAt]);
+    expect(syncHealthData).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, undefined,
+      expect.anything(), expect.objectContaining({
+        persistedDates: [{
+          date: "2040-01-01", action: "updated", affectedStrengthSessionIds: [201],
+          affectedStrengthSessionEventInstants: [sampleAt.toISOString()],
+        }],
+      }));
   });
 
   it("keeps the durable job retryable when a dependent refresh fails after persistence", async () => {

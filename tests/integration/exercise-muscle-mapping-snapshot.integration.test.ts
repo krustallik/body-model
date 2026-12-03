@@ -91,7 +91,7 @@ describe("V7 and anatomy mapping snapshots with PostgreSQL", () => {
         {
           catalogId: custom.id,
           plannedSets: 2,
-          resistanceType: RESISTANCE.BODYWEIGHT,
+          resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
         },
       ],
     }, profileId);
@@ -152,7 +152,7 @@ describe("V7 and anatomy mapping snapshots with PostgreSQL", () => {
         {
           catalogId: custom.id,
           plannedSets: 2,
-          resistanceType: RESISTANCE.BODYWEIGHT,
+          resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
         },
       ],
     }, profileId);

@@ -278,7 +278,7 @@
       "databaseStateSuiteIds": ["postgres-model-episode-history-forecast"],
       "inputFiles": [
         { "path": "tests/workout-activity-v6-e2e-oracle.test.ts", "sha256": "b153381e183853707e7c9caab617848a0a1f09b408eb11770c32c6e69379076c" },
-        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "5dc868b83d3c63d7a3941440edbfbbfeba41de0e2e9a54cafd544b33c8641338" }
+        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "bc8058f8554ac76249f21612a6394bea6fb19f5265f743f4cca1e64113f12f47" }
       ]
     },
     {
@@ -322,7 +322,7 @@
       "databaseStateSuiteIds": ["postgres-health-sync-contracts", "postgres-auth-multiuser", "postgres-training-postcommit-publication"],
       "inputFiles": [
         { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "a729ab848503ff5c70cb1e1cd8a08ec8ec75c8cab3e9445843972f1ac92a5cff" },
-        { "path": "tests/integration/training-postcommit-publication.integration.test.ts", "sha256": "a0307d8643a0a17b2a632a85a2e5ed1156d81603a529ceef91aa4c52ee801fd8" }
+        { "path": "tests/integration/training-postcommit-publication.integration.test.ts", "sha256": "4f283948c11bd1a6b4eb4e4953fa6c738d370b76af77c4cc1c4f4cf8a24e0efb" }
       ]
     },
     {
@@ -334,7 +334,7 @@
       "inputFiles": [
         { "path": "tests/model-forecast-service.test.ts", "sha256": "f98f8730efb16e691cb1630425ae8d28eb5b06f0251cd0e9de39bf5026dabc08" },
         { "path": "tests/calendar-range.test.ts", "sha256": "dd68375caf224bcc3a69b8af928c51ab75fc4bf541398b1624a0d33db2a6bc9e" },
-        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "5dc868b83d3c63d7a3941440edbfbbfeba41de0e2e9a54cafd544b33c8641338" }
+        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "bc8058f8554ac76249f21612a6394bea6fb19f5265f743f4cca1e64113f12f47" }
       ]
     },
     {
@@ -355,7 +355,7 @@
       "observationIds": ["BODYMAP-ANALYTICS-01/authenticated-api", "BODYMAP-ANALYTICS-01/postgres-projection"],
       "databaseStateSuiteIds": ["postgres-bodymap-training-analytics"],
       "inputFiles": [
-        { "path": "tests/body-map-training-analytics.repository.test.ts", "sha256": "8fd3743e6b1ac019cf3fe3e90812c2e4db77f1cbcb1fd7adff76663bc435e2ad" },
+        { "path": "tests/body-map-training-analytics.repository.test.ts", "sha256": "2a9a6829319f5003ebdcbea7748ad67976890b1aa85ed91752949869bcfb1d66" },
         { "path": "tests/integration/body-map-training-analytics.integration.test.ts", "sha256": "4004b0e0dc2c2b89e8a53097f74749de1e72718168751341041c2d35e7841a98" }
       ]
     },
@@ -366,7 +366,7 @@
       "observationIds": ["BODYMAP-PERFORMANCE-01/repeated-progress"],
       "databaseStateSuiteIds": [],
       "inputFiles": [
-        { "path": "tests/body-map-training-performance-v1.test.ts", "sha256": "40ad8d47fe6f6e06693f89f446a9583dc1d3794761e7080c8a72e2d0ec9561a1" }
+        { "path": "tests/body-map-training-performance-v1.test.ts", "sha256": "2ad21b06ba186bf91ac94b8f5fa3aeeaea8be8c6cd464a85f973ae4b3901315d" }
       ]
     },
     {
@@ -387,10 +387,10 @@
       "observationIds": ["BODYMAP-MAPPING-V3-01/legacy-projection"],
       "databaseStateSuiteIds": ["postgres-exercise-mapping-snapshots"],
       "inputFiles": [
-        { "path": "tests/exercise-anatomy-mapping-v1.test.ts", "sha256": "ce8a291674421d30be8af4c1b9be5100b2758e68215d0592c402bc126324a69f" },
+        { "path": "tests/exercise-anatomy-mapping-v1.test.ts", "sha256": "f3b57b60bb1af78711bc1453d341b20e12ddb0ec42ace4ba61a7b4d39fe4cf56" },
         { "path": "tests/exercise-anatomy-mapping-v2.test.ts", "sha256": "23f75cab5b892457c98965481a31608dfee90258021f1e4ab8499d6448af937a" },
-        { "path": "tests/exercise-anatomy-mapping-v3.test.ts", "sha256": "94c43cda685828e1bf04a4d3d33b394ac0959cc5711e1c86d6c7914dac05e831" },
-        { "path": "tests/integration/exercise-muscle-mapping-snapshot.integration.test.ts", "sha256": "940566079bc1160f904f950df9e668302d9f598feae3ea824f90bed7e83d7d0d" }
+        { "path": "tests/exercise-anatomy-mapping-v3.test.ts", "sha256": "59d008ea1fec2a7d04196f59c2dbdd3eb993d4881aff711b0e7928d06c7ceb70" },
+        { "path": "tests/integration/exercise-muscle-mapping-snapshot.integration.test.ts", "sha256": "8f926c331c2b5fe24fcdc957c84a85df9384d5c0fe52648579541da8f27a230f" }
       ]
     },
     {
@@ -430,7 +430,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": ["postgres-training-history-stage01"],
       "inputFiles": [
-        { "path": "tests/integration/training-history-stage01.integration.test.ts", "sha256": "9f4b203b60c63160b31db26ef689a28066373cdcea8887c0b60215abe315605d" },
+        { "path": "tests/integration/training-history-stage01.integration.test.ts", "sha256": "3b88a6bb688e97f61b27d983eced1220bfc6ca726ad3410e062c49aed6872cd3" },
         { "path": "src/modules/training/testing/stage01-persistence.ts", "sha256": "06bde385e0551a5068f7bfdeebbcde78fde1af56fa4d75080f12f96f35589e72" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "08ff2adb3d4c79cfce96305af1f70a91ec84de668e045804c7db41bf33c326ec" }
       ]
@@ -444,7 +444,7 @@
       "inputFiles": [
         { "path": "scripts/refactor/comparator-core.mjs", "sha256": "5d456c25e4bd94b3586490f44ad69cf603972c5078f4a9684802662e8da1ba9d" },
         { "path": "scripts/refactor/database-evidence.mjs", "sha256": "80e6a9322c3a2e282c25499bb5198b43cecdc15febad72062e1a37b098cfb8ee" },
-        { "path": "tests/integration/training-history-stage01.integration.test.ts", "sha256": "9f4b203b60c63160b31db26ef689a28066373cdcea8887c0b60215abe315605d" },
+        { "path": "tests/integration/training-history-stage01.integration.test.ts", "sha256": "3b88a6bb688e97f61b27d983eced1220bfc6ca726ad3410e062c49aed6872cd3" },
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "2ec1fa11fab99902731d5a8dd93cc179c22fab2bdda908fd93321846a555a2ba" },
         { "path": "tests/refactor-comparator/database-evidence.test.ts", "sha256": "ba9b861a652225d1c1a68d815835589e8cd8126646bfbb7b3e3eacc595314202" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "69c1bfebdafc61e63c5f8ccb4fb8a7df9a8736e327efb3b9ad493ee4dad62e61" }
@@ -470,7 +470,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": ["postgres-unified-physiology-state"],
       "inputFiles": [
-        { "path": "tests/integration/unified-experimental-physiology-state.integration.test.ts", "sha256": "193995ea2d9eba96059e6edafbff6d3d533bcb87d1741879e93473907dde4a48" },
+        { "path": "tests/integration/unified-experimental-physiology-state.integration.test.ts", "sha256": "29cd10e3dee6c5a0676b29288a0374b1ef2a196f98ca20b18696d48dc6d80c50" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "17c7f1e392df9182e44938dfba78f4d9585ca81badf926c0b633efa7725ac208" }
       ]
     },
@@ -497,7 +497,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": ["postgres-auth-multiuser", "postgres-health-sync-contracts"],
       "inputFiles": [
-        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "8a7585b77db693a7241237d250f22d6b2f3f8c7b9049b66ad52b87ac3fe7f18d" },
+        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "83c1f03687e7aa746628fa1706c8b029f0821c0cedc3dccea14ffd3c66814d44" },
         { "path": "tests/helpers/legacy-shortcut-owner.ts", "sha256": "d959e9033d0cc4cc612d515121fef6564277cf07737932c82600480b6af7cc63" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },

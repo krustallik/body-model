@@ -32,6 +32,47 @@ import type {
 
 export const APPLE_HEALTH_SHORTCUT_SOURCE = "apple-health-shortcut" as const;
 
+/** Completed session intervals whose Active Energy HR inputs overlap these samples. */
+export async function listStrengthSessionIdsAffectedByHeartRateSamples(
+  client: Prisma.TransactionClient,
+  profileId: number,
+  sampleInstants: readonly Date[],
+): Promise<{ sessionIds: number[]; eventInstants: string[] }> {
+  if (sampleInstants.length === 0) return { sessionIds: [], eventInstants: [] };
+  const firstSampleAt = sampleInstants.reduce((earliest, value) => value < earliest ? value : earliest);
+  const lastSampleAt = sampleInstants.reduce((latest, value) => value > latest ? value : latest);
+  const sessions = await client.strengthDiarySession.findMany({
+    where: {
+      profileId,
+      status: "COMPLETED",
+      OR: [
+        { matchedWorkout: { is: { startAt: { lte: lastSampleAt }, endAt: { gte: firstSampleAt } } } },
+        { matchedWorkoutId: null, webStartedAt: { lte: lastSampleAt }, webEndedAt: { gte: firstSampleAt } },
+      ],
+    },
+    select: {
+      id: true,
+      webStartedAt: true,
+      webEndedAt: true,
+      matchedWorkout: { select: { startAt: true, endAt: true } },
+    },
+  });
+  const matchingSessions = sessions.filter((session) => {
+    const startAt = session.matchedWorkout?.startAt ?? session.webStartedAt;
+    const endAt = session.matchedWorkout?.endAt ?? session.webEndedAt;
+    return startAt !== null && endAt !== null
+      && sampleInstants.some((instant) => instant >= startAt && instant <= endAt);
+  });
+  const eventInstants = [...new Set(sampleInstants
+    .filter((instant) => matchingSessions.some((session) => {
+      const startAt = session.matchedWorkout?.startAt ?? session.webStartedAt;
+      const endAt = session.matchedWorkout?.endAt ?? session.webEndedAt;
+      return startAt !== null && endAt !== null && instant >= startAt && instant <= endAt;
+    }))
+    .map((instant) => instant.toISOString()))].sort();
+  return { sessionIds: matchingSessions.map(({ id }) => id), eventInstants };
+}
+
 /** Persist only workouts whose startAt falls on the synced calendar day. */
 export function filterWorkoutsForSyncedDay(
   workouts: readonly WorkoutInput[],
@@ -718,8 +759,17 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       }
 
       const heartRateSamples = sampleRows(this.profileId, daily.id, day.date, day.bpm);
+      let affectedStrengthSessionIds: number[] = [];
+      let affectedStrengthSessionEventInstants: string[] = [];
       if (heartRateSamples.length > 0) {
-        await transaction.heartRateSample.createMany({ data: heartRateSamples, skipDuplicates: true });
+        const inserted = await transaction.heartRateSample.createMany({ data: heartRateSamples, skipDuplicates: true });
+        if (inserted.count > 0) {
+          const affected = await listStrengthSessionIdsAffectedByHeartRateSamples(
+            transaction, this.profileId, heartRateSamples.map(({ timestamp }) => timestamp),
+          );
+          affectedStrengthSessionIds = affected.sessionIds;
+          affectedStrengthSessionEventInstants = affected.eventInstants;
+        }
       }
       const restingHeartRateSamples = (day.bpminpeace?.timestamps ?? []).map((timestamp, index) => ({
         profileId: this.profileId,
@@ -798,6 +848,8 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
         action: existing ? "updated" : "created",
         ...(weightSourceChanged ? { weightSourceChanged: true } : {}),
         ...(affectedWorkoutIds.length > 0 ? { affectedWorkoutIds } : {}),
+        ...(affectedStrengthSessionIds.length > 0 ? { affectedStrengthSessionIds } : {}),
+        ...(affectedStrengthSessionEventInstants.length > 0 ? { affectedStrengthSessionEventInstants } : {}),
       };
       });
     } finally {

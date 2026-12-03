@@ -79,7 +79,7 @@ fi
 
 tables_output="$(run_psql --command "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename;")"
 if [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
-  tables="$(printf '%s\n' "$tables_output" | tr -d '\r')"
+  tables="$(printf '%s\n' "$tables_output" | tr -d '\r' | grep -Fvx 'BodyCompositionReferenceMeasurement' || true)"
 else
   tables="$tables_output"
 fi
@@ -175,6 +175,7 @@ fingerprint_digest="$(
     printf 'excluded-owned-sequences:profile_id_seq\n'
   elif [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
     printf 'bodycast-training-session-context-source-fingerprint-v1\n'
+    printf 'excluded-unrelated-table:BodyCompositionReferenceMeasurement\n'
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
   else
@@ -229,11 +230,16 @@ fingerprint_digest="$(
     run_psql --command "COPY (SELECT schemaname || '.' || sequencename || ':' || COALESCE(last_value::text, 'null')
       FROM pg_catalog.pg_sequences WHERE schemaname='public' AND sequencename <> 'profile_id_seq'
       ORDER BY sequencename) TO STDOUT;"
-  elif [[ "$fingerprint_mode" == "v4-replay-inputs" || "$fingerprint_mode" == "v4-replay-stable-state" ]]; then
+  elif [[ "$fingerprint_mode" == "v4-replay-inputs" || "$fingerprint_mode" == "v4-replay-stable-state" \
+    || "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
     if [[ "$fingerprint_mode" == "v4-replay-inputs" ]]; then
       sequence_owners="'PhysiologyV7Lifecycle', 'UnifiedExperimentalPhysiologyStateV2', 'ExperimentalTransientExerciseWaterShadow', '_prisma_migrations'"
     else
-      sequence_owners="'UnifiedExperimentalPhysiologyStateV2'"
+      if [[ "$fingerprint_mode" == "v4-replay-stable-state" ]]; then
+        sequence_owners="'UnifiedExperimentalPhysiologyStateV2'"
+      else
+        sequence_owners="'BodyCompositionReferenceMeasurement'"
+      fi
     fi
     run_psql --command "COPY (SELECT s.schemaname || '.' || s.sequencename || ':' || COALESCE(s.last_value::text, 'null')
       FROM pg_catalog.pg_sequences s

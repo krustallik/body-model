@@ -188,9 +188,9 @@ jobs:
       matrix:
         include:
           - shard: 1
-            testArgs: "--shard=1/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
+            testArgs: "--shard=1/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --exclude=tests/integration/profile-health-sync-preferences.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
           - shard: 2
-            testArgs: "--shard=2/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
+            testArgs: "--shard=2/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --exclude=tests/integration/profile-health-sync-preferences.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
           - shard: 3
             testArgs: "tests/integration/health-sync.integration.test.ts --exclude=tests/integration/auth-multiuser.integration.test.ts --testNamePattern='completes Training edits through Health coordination, stale-worker fencing, and restart recovery'"
           - shard: 4
@@ -382,6 +382,68 @@ jobs:
           BODYCAST_STAGE01_MODE: test
         run: npm run test:integration -- tests/integration/fresh-empty-install.integration.test.ts
 
+  health_sync_preferences_integration:
+    name: HealthSync preferences PostgreSQL integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+        env:
+          POSTGRES_DB: bodycast_healthsync_preferences_test
+          POSTGRES_USER: bodycast_healthsync_preferences_test
+          POSTGRES_PASSWORD: integration_test_password
+        ports:
+          - 55451:5432
+        options: >-
+          --health-cmd "pg_isready -U bodycast_healthsync_preferences_test -d bodycast_healthsync_preferences_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://bodycast_healthsync_preferences_test:integration_test_password@127.0.0.1:55451/bodycast_healthsync_preferences_test
+      BODYCAST_HEALTHSYNC_PREFERENCES_TEST: "1"
+      BODYCAST_STAGE01_MODE: test
+      IOS_SHORTCUT_API_KEY: integration-test-secret
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          cache: npm
+          package-manager-cache: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npm run prisma:generate
+
+      - name: Apply legacy baseline, seed synthetic Profile 1, and apply current migrations
+        run: |
+          set -Eeuo pipefail
+          baseline_sha=0f93f37dd6a4208cfc74331a0fb4c063c542c6bd
+          baseline_root="$RUNNER_TEMP/bodycast-healthsync-preferences-74-baseline"
+          mkdir -p "$baseline_root"
+          git archive "$baseline_sha" prisma/schema.prisma prisma/migrations | tar -x -C "$baseline_root"
+          baseline_count="$(find "$baseline_root/prisma/migrations" -mindepth 2 -maxdepth 2 -name migration.sql -type f | wc -l | tr -d ' ')"
+          test "$baseline_count" = 74
+          npx prisma migrate deploy --schema "$baseline_root/prisma/schema.prisma"
+          psql "$DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO public."Profile" ("id", "sex", "dateOfBirth", "heightCm", "createdAt", "updatedAt")
+          VALUES (DEFAULT, 'female', DATE '1990-01-01', 170.00, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+          SQL
+          npm run prisma:migrate:deploy
+
+      - name: Run HealthSync preferences PostgreSQL integration
+        run: npm run test:integration -- tests/integration/profile-health-sync-preferences.integration.test.ts
+
   next-build:
     name: Next.js production build
     runs-on: ubuntu-latest
@@ -468,6 +530,7 @@ jobs:
       - unit_coverage_merge
       - postgres_integration
       - auth_postgres_integration
+      - health_sync_preferences_integration
       - next-build
       - container
     if: ${{ always() }}
@@ -479,11 +542,12 @@ jobs:
           UNIT_COVERAGE_RESULT: ${{ needs.unit_coverage_merge.result }}
           POSTGRES_RESULT: ${{ needs.postgres_integration.result }}
           AUTH_POSTGRES_RESULT: ${{ needs.auth_postgres_integration.result }}
+          PREFERENCES_POSTGRES_RESULT: ${{ needs.health_sync_preferences_integration.result }}
           BUILD_RESULT: ${{ needs.next-build.result }}
           CONTAINER_RESULT: ${{ needs.container.result }}
         run: |
           set -Eeuo pipefail
-          for result in "$QUALITY_RESULT" "$UNIT_RESULT" "$UNIT_COVERAGE_RESULT" "$POSTGRES_RESULT" "$AUTH_POSTGRES_RESULT" "$BUILD_RESULT" "$CONTAINER_RESULT"; do
+          for result in "$QUALITY_RESULT" "$UNIT_RESULT" "$UNIT_COVERAGE_RESULT" "$POSTGRES_RESULT" "$AUTH_POSTGRES_RESULT" "$PREFERENCES_POSTGRES_RESULT" "$BUILD_RESULT" "$CONTAINER_RESULT"; do
             if [[ "$result" != "success" ]]; then
               echo "::error::A required CI gate did not succeed (result: $result)."
               exit 1

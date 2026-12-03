@@ -7,7 +7,9 @@ import {
   STAGE01_PUSH_ROWS_V1,
 } from "../fixtures/training-load-accounting-stage01-golden-v1";
 import { requireIsolatedStage01Database } from "../../src/modules/training/testing/require-isolated-database";
-import { BODYWEIGHT_COUNT_ONLY_CONFIG_VERSION_V1 } from "../../src/modules/training/load-accounting-v1";
+import {
+  CATALOG_LOAD_CONFIGS_V2,
+} from "../../src/modules/training/load-accounting-v1";
 import { TrainingRepository } from "../../src/modules/training/training.repository";
 import { TrainingService } from "../../src/modules/training/training.service";
 import { currentPhysiologyV7Versions, versionsAreCurrent } from "../../src/modules/model-episodes/physiology-v7-persistence";
@@ -448,7 +450,7 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
         const isVersionedPushUp = fixtureRow?.[0] === "pushup_handles";
         const expectedConfigProvenance = {
           kind: isVersionedPushUp ? "session-snapshot" : "legacy-interpretation",
-          version: isVersionedPushUp ? BODYWEIGHT_COUNT_ONLY_CONFIG_VERSION_V1 : "bodycast-historical-load-entry-v1",
+          version: isVersionedPushUp ? CATALOG_LOAD_CONFIGS_V2.pushup_handles!.configVersion : "bodycast-historical-load-entry-v1",
           stableKey: fixtureRow?.[0],
         };
         expect(row.config.provenance).toMatchObject(expectedConfigProvenance);
@@ -1836,7 +1838,7 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
     try {
       const { TrainingService } = await import("../../src/modules/training/training.service");
       const { instantToLocalDateTime, localDateTimeToInstant } = await import("../../src/model/time-zone");
-      const { BODYWEIGHT_COUNT_ONLY_CONFIG_VERSION_V1 } =
+      const { CATALOG_LOAD_CONFIGS_V2 } =
         await import("../../src/modules/training/load-accounting-v1");
       const service = new TrainingService(db);
       const catalog = await db.exerciseCatalog.findUniqueOrThrow({
@@ -1857,7 +1859,7 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
         select: { loadAccountingConfigSnapshot: true },
       });
       expect(programExercise.loadAccountingConfigSnapshot).toMatchObject({
-        configVersion: BODYWEIGHT_COUNT_ONLY_CONFIG_VERSION_V1,
+        configVersion: CATALOG_LOAD_CONFIGS_V2.pushup_handles!.configVersion,
         resistanceType: "bodyweight",
       });
       expect(programExercise.loadAccountingConfigSnapshot).not.toHaveProperty("bodyweightFraction");
@@ -1878,7 +1880,7 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
       sourceId = sample.id;
       const exercise = session.exercises[0]!;
       expect(exercise.loadAccountingConfigSnapshot).toMatchObject({
-        configVersion: BODYWEIGHT_COUNT_ONLY_CONFIG_VERSION_V1,
+        configVersion: CATALOG_LOAD_CONFIGS_V2.pushup_handles!.configVersion,
         resistanceType: "bodyweight",
       });
       expect(exercise.loadAccountingConfigSnapshot).not.toHaveProperty("bodyweightFraction");
@@ -1905,10 +1907,10 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
       if (!row) throw new Error("push-up approximation snapshot is missing its persisted set row");
       expect(row).toMatchObject({ stableKey: "pushup_handles", scalarReps: 10, effectiveReps: 10 });
       expect(row.config.resolved).toMatchObject({
-        configVersion: BODYWEIGHT_COUNT_ONLY_CONFIG_VERSION_V1,
+        configVersion: CATALOG_LOAD_CONFIGS_V2.pushup_handles!.configVersion,
       });
       expect(row.config.effective).toMatchObject({
-        configVersion: BODYWEIGHT_COUNT_ONLY_CONFIG_VERSION_V1,
+        configVersion: CATALOG_LOAD_CONFIGS_V2.pushup_handles!.configVersion,
       });
       expect(row.config.resolved).not.toHaveProperty("bodyweightFraction");
       expect(row.mechanics?.effectiveMultiplier).toBe(1);

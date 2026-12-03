@@ -1,6 +1,9 @@
 import type { PrismaClient } from "@prisma/client";
 import { describe, expect, it, vi } from "vitest";
-import { PrismaHealthSyncRepository } from "@/modules/health/health.repository";
+import {
+  listStrengthSessionIdsAffectedByHeartRateSamples,
+  PrismaHealthSyncRepository,
+} from "@/modules/health/health.repository";
 import { currentPhysiologyV7Versions } from "@/modules/model-episodes/physiology-v7-persistence";
 
 const invalidation = vi.hoisted(() => ({
@@ -72,7 +75,7 @@ function repositoryFixture(existingDates: string[] = [], existingWorkouts: Array
       findMany: vi.fn().mockResolvedValue([]),
       upsert: vi.fn().mockResolvedValue({ id: 1 }),
     },
-    strengthDiarySession: { findFirst: vi.fn().mockResolvedValue(null) },
+    strengthDiarySession: { findFirst: vi.fn().mockResolvedValue(null), findMany: vi.fn().mockResolvedValue([]) },
     healthActivityInterval: {
       findMany: vi.fn().mockResolvedValue([]),
       createMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -89,6 +92,38 @@ function repositoryFixture(existingDates: string[] = [], existingWorkouts: Array
 }
 
 describe("Prisma health synchronization repository", () => {
+  it("matches only completed session intervals containing exact newly synced HR sample instants", async () => {
+    const { transaction } = repositoryFixture();
+    transaction.strengthDiarySession.findMany.mockResolvedValue([
+      {
+        id: 201,
+        webStartedAt: new Date("2026-08-21T17:00:00.000Z"),
+        webEndedAt: new Date("2026-08-21T18:00:00.000Z"),
+        matchedWorkout: null,
+      },
+      {
+        id: 202,
+        webStartedAt: null,
+        webEndedAt: null,
+        matchedWorkout: { startAt: new Date("2026-08-21T19:00:00.000Z"), endAt: new Date("2026-08-21T20:00:00.000Z") },
+      },
+    ]);
+    const instants = [
+      new Date("2026-08-21T16:59:59.999Z"),
+      new Date("2026-08-21T17:30:00.000Z"),
+      new Date("2026-08-21T18:01:00.000Z"),
+      new Date("2026-08-21T20:00:00.000Z"),
+    ];
+
+    await expect(listStrengthSessionIdsAffectedByHeartRateSamples(transaction as never, 1, instants)).resolves.toEqual({
+      sessionIds: [201, 202],
+      eventInstants: ["2026-08-21T17:30:00.000Z", "2026-08-21T20:00:00.000Z"],
+    });
+    expect(transaction.strengthDiarySession.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ profileId: 1, status: "COMPLETED" }),
+    }));
+  });
+
   it("inserts raw and resting samples with idempotent dedupe semantics", async () => {
     const { repository, transaction } = repositoryFixture();
     await repository.syncDay({

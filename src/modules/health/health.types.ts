@@ -23,6 +23,10 @@ export interface SyncDateResult {
   weightSourceChanged?: boolean;
   /** Exact Workout rows whose source fields changed in this sync. */
   affectedWorkoutIds?: number[];
+  /** Completed strength sessions whose Active Energy HR inputs gained samples. */
+  affectedStrengthSessionIds?: number[];
+  /** Exact HR sample instants overlapping those sessions, for Training retry bounds. */
+  affectedStrengthSessionEventInstants?: string[];
 }
 
 export interface HealthRetentionPruneResult {

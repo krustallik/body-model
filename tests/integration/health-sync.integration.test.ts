@@ -14,7 +14,9 @@ const prisma = new PrismaClient({ datasourceUrl: databaseUrl });
 const { prisma: applicationPrisma } = await import("@/lib/db/prisma");
 const { POST } = await import("@/app/api/v1/health/sync/route");
 const { PATCH: patchDay } = await import("@/app/api/v1/days/[date]/route");
-const { PrismaHealthSyncRepository } = await import("@/modules/health/health.repository");
+const { healthSyncRepositoryForProfile, PrismaHealthSyncRepository } = await import("@/modules/health/health.repository");
+const { syncHealthData } = await import("@/modules/health/health.service");
+const { enqueueTrainingSourceChangeInTransaction } = await import("@/modules/training/training-refresh-queue");
 const { claimNextHealthSyncRefreshJob, processNextHealthSyncRefreshJob } = await import("@/modules/health/health-sync-refresh-worker");
 const { pruneExpiredHealthSyncAudits } = await import("@/modules/health/health-sync-audit");
 const {
@@ -456,6 +458,83 @@ describe("Apple Health sync with PostgreSQL", () => {
           }
         }
       }
+    }
+  });
+
+  it("hands HR-affected sessions to a pending unrelated Training generation", async () => {
+    const date = "2040-05-01";
+    const timestamp = `${date}T14:30:00.000Z`;
+    const priorHealth = await saveHealthState();
+    const priorTraining = await saveTrainingRefreshState();
+    let sessionId: number | null = null;
+    try {
+      await prisma.healthSyncRefreshJob.deleteMany({ where: { profileId: 1 } });
+      await prisma.trainingSourceChange.deleteMany({ where: { profileId: 1 } });
+      await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
+      await prisma.unifiedPublicationBlock.deleteMany({ where: { profileId: 1 } });
+
+      const session = await trainingRepository.createSessionSnapshot({
+        profileId: 1,
+        programId: null,
+        programVersionId: null,
+        status: SESSION_STATUS.COMPLETED,
+        entryMode: ENTRY_MODE.LIVE,
+        webStartedAt: new Date(`${date}T14:00:00.000Z`),
+        webEndedAt: new Date(`${date}T15:00:00.000Z`),
+        effectiveAccountingAt: new Date(`${date}T14:00:00.000Z`),
+        accountingTimeZone: "Europe/Bratislava",
+        accountingTimeZoneProvenance: "integration-test",
+        exercises: [{
+          sourceExerciseCatalogId: null,
+          snapshotExerciseName: "Synthetic HR refresh press",
+          sortOrder: 0,
+          plannedSets: 1,
+          resistanceType: RESISTANCE.EXTERNAL_WEIGHT,
+          origin: "EXTRA",
+          muscleMappingSnapshot: Prisma.JsonNull,
+          loadAccountingConfigSnapshot: null,
+        }],
+      });
+      sessionId = session.id;
+      await trainingService.createSet(session.id, session.exercises[0]!.id, {
+        reps: 8,
+        weightKg: 20,
+        completedAt: `${date}T14:20:00.000Z`,
+      }, 1, randomUUID());
+      await prisma.trainingSourceChange.deleteMany({ where: { profileId: 1 } });
+      await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
+
+      await prisma.$transaction((tx) => enqueueTrainingSourceChangeInTransaction(tx, {
+        profileId: 1,
+        operationKind: "integration-unrelated-training-source",
+        affectedSessionIds: [987_654],
+        oldModelDates: [date],
+        newModelDates: [date],
+      }));
+      const queuedBeforeHealth = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+
+      const healthResult = await syncHealthData({
+        timezone: "Europe/Bratislava",
+        days: [{ date, bpm: { timestamps: [timestamp], bpm: [142] } }],
+      }, healthSyncRepositoryForProfile(1));
+
+      const queuedAfterHealth = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+      expect(queuedAfterHealth.requestedGeneration).toBeGreaterThan(queuedBeforeHealth.requestedGeneration);
+      expect(queuedAfterHealth.affectedSessionIds).toEqual(expect.arrayContaining([987_654, sessionId]));
+      const handoff = await prisma.trainingSourceChange.findFirstOrThrow({
+        where: { profileId: 1, operationKind: "health-strength-input-refresh" },
+      });
+      expect(handoff.affectedSessionIds).toEqual([sessionId]);
+      expect(handoff.oldEventInstants).toEqual([timestamp]);
+      expect(await prisma.heartRateSample.count({ where: { profileId: 1, timestamp: new Date(timestamp), bpm: 142 } })).toBe(1);
+      expect(healthResult.modelPublicationStatus).toBe("stale");
+    } finally {
+      await prisma.heartRateSample.deleteMany({ where: { profileId: 1, timestamp: new Date(timestamp), bpm: 142 } });
+      if (sessionId !== null) {
+        await prisma.strengthDiarySession.deleteMany({ where: { profileId: 1, id: sessionId } });
+      }
+      await restoreTrainingRefreshState(priorTraining);
+      await releaseHealthState(priorHealth, date);
     }
   });
 

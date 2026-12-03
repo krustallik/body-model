@@ -14,12 +14,11 @@ const otherUserId = randomUUID();
 const ownerEmail = `t3-no-sync-owner-${ownerUserId}@example.invalid`;
 const otherEmail = `t3-no-sync-other-${otherUserId}@example.invalid`;
 const password = "Isolated-T3-no-sync-password";
+const lateWorkoutDate = "2045-06-17";
+const lateWorkoutExternalId = "t3-no-sync-late-garmin-route-test";
 let ownerProfileId: number | null = null;
 let otherProfileId: number | null = null;
-let programId: number | null = null;
 let sessionId: number | null = null;
-let workoutId: number | null = null;
-let dailyHealthDataId: number | null = null;
 let nextServer: ChildProcess | null = null;
 let nextOutput = "";
 let origin: string | null = null;
@@ -212,7 +211,6 @@ describe.sequential(
         },
         ownerProfile.id,
       );
-      programId = program.id;
       const session = await service.startSession(
         program.id,
         ownerProfile.id,
@@ -299,60 +297,43 @@ describe.sequential(
       await stopNextServer();
       try {
         if (databaseIdentityVerified && ownerProfileId !== null) {
+          // This profile is unique to this test; profile-scoped cleanup covers
+          // partial writes even when a failing assertion prevented ID capture.
+          await prisma.healthSyncAudit.deleteMany({
+            where: {
+              OR: [
+                { profileId: ownerProfileId },
+                { rawBody: { contains: lateWorkoutExternalId } },
+              ],
+            },
+          });
           await prisma.trainingSetCreateOperation.deleteMany({
             where: { profileId: ownerProfileId },
           });
-          if (sessionId !== null)
-            await prisma.strengthDiarySession.deleteMany({
-              where: { profileId: ownerProfileId, id: sessionId },
-            });
-          if (workoutId !== null)
-            await prisma.workout.deleteMany({
-              where: { profileId: ownerProfileId, id: workoutId },
-            });
-          if (dailyHealthDataId !== null) {
-            const syncedDay = await prisma.dailyHealthData.findUnique({
-              where: { id: dailyHealthDataId },
-              select: { date: true },
-            });
-            if (syncedDay) {
-              await prisma.healthSyncSnapshot.deleteMany({
-                where: { profileId: ownerProfileId, date: syncedDay.date },
-              });
-              await prisma.healthMetricSample.deleteMany({
-                where: { profileId: ownerProfileId, date: syncedDay.date },
-              });
-              await prisma.heartRateSample.deleteMany({
-                where: { profileId: ownerProfileId, date: syncedDay.date },
-              });
-              await prisma.restingHeartRateSample.deleteMany({
-                where: { profileId: ownerProfileId, date: syncedDay.date },
-              });
-            }
-            await prisma.healthSyncSnapshot.updateMany({
-              where: { profileId: ownerProfileId, dailyHealthDataId },
-              data: { dailyHealthDataId: null },
-            });
-            await prisma.healthMetricSample.updateMany({
-              where: { profileId: ownerProfileId, dailyHealthDataId },
-              data: { dailyHealthDataId: null },
-            });
-            await prisma.heartRateSample.updateMany({
-              where: { profileId: ownerProfileId, dailyHealthDataId },
-              data: { dailyHealthDataId: null },
-            });
-            await prisma.restingHeartRateSample.updateMany({
-              where: { profileId: ownerProfileId, dailyHealthDataId },
-              data: { dailyHealthDataId: null },
-            });
-            await prisma.dailyHealthData.deleteMany({
-              where: { profileId: ownerProfileId, id: dailyHealthDataId },
-            });
-          }
-          if (programId !== null)
-            await prisma.trainingProgram.deleteMany({
-              where: { profileId: ownerProfileId, id: programId },
-            });
+          await prisma.strengthDiarySession.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.workout.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.healthSyncSnapshot.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.healthMetricSample.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.heartRateSample.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.restingHeartRateSample.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.dailyHealthData.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.trainingProgram.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
           await prisma.exerciseCatalog.deleteMany({
             where: { profileId: ownerProfileId },
           });
@@ -360,6 +341,9 @@ describe.sequential(
             where: { profileId: ownerProfileId },
           });
           await prisma.trainingRefreshJob.deleteMany({
+            where: { profileId: ownerProfileId },
+          });
+          await prisma.healthSyncRefreshJob.deleteMany({
             where: { profileId: ownerProfileId },
           });
           await prisma.physiologyV7Lifecycle.deleteMany({
@@ -445,7 +429,7 @@ describe.sequential(
         matchedWorkoutId: null,
       });
 
-      const date = "2045-06-17";
+      const date = lateWorkoutDate;
       const startAt = new Date(`${date}T10:00:00.000Z`);
       await prisma.strengthDiarySession.update({
         where: { id: sessionId },
@@ -471,7 +455,7 @@ describe.sequential(
                 date,
                 workouts: [
                   {
-                    externalId: "t3-no-sync-late-garmin-route-test",
+                    externalId: lateWorkoutExternalId,
                     type: "Traditional Strength Training",
                     startAt: `${date}T10:05:00.000Z`,
                     endAt: `${date}T10:55:00.000Z`,
@@ -489,21 +473,13 @@ describe.sequential(
         created: 1,
         updated: 0,
       });
-      const ingestedDay = await prisma.dailyHealthData.findUniqueOrThrow({
-        where: {
-          profileId_date: { profileId: ownerProfileId, date },
-        },
-        select: { id: true },
-      });
-      dailyHealthDataId = ingestedDay.id;
       const lateGarmin = await prisma.workout.findFirstOrThrow({
         where: {
           profileId: ownerProfileId,
-          externalId: "t3-no-sync-late-garmin-route-test",
+          externalId: lateWorkoutExternalId,
         },
         select: { id: true, sourceIdentity: true, activeEnergyKcal: true },
       });
-      workoutId = lateGarmin.id;
       expect(lateGarmin).toMatchObject({
         sourceIdentity: "ext:t3-no-sync-late-garmin-route-test",
         activeEnergyKcal: 280,

@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StepperWorkoutDto } from "@/modules/training/stepper-workout.repository";
-import type { StrengthSessionSummaryDto } from "@/modules/training/training.types";
+import type {
+  StepperWorkoutDto,
+  StrengthSessionSummaryDto,
+} from "@/modules/training/training.types";
 import { currentTrainingHref } from "./training-url-state";
 import { TrainingPagination } from "./training-pagination";
 import {

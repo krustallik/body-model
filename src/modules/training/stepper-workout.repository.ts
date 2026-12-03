@@ -11,6 +11,7 @@ import { adaptManualStepperEnergyV1 } from "./manual-stepper-fields-v1";
 import { persistStepperReconciliationV1 } from "./stepper-reconciliation.service";
 import { invalidateWorkoutEnergyInTransactionV1 } from "@/modules/activity/active-energy-invalidation";
 import type { ActiveEnergyPublicationStatusV1 } from "@/modules/activity/active-energy-publication";
+import type { StepperWorkoutDto } from "./training.types";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { enqueueTrainingSourceChangeInTransaction } from "./training-refresh-queue";
 import { sha256Canonical } from "./persisted-load-accounting-v1";
@@ -53,31 +54,6 @@ function stepperCreatePayloadDigest(input: StepperWorkoutInput): string {
     manualActiveEnergyKcal: input.manualActiveEnergyKcal ?? null,
   });
 }
-
-export type StepperWorkoutDto = {
-  id: number;
-  type: string;
-  startAt: string;
-  endAt: string;
-  durationMinutes: number | null;
-  activeEnergyKcal: number | null;
-  manualStepCount: number | null;
-  manualActiveEnergyKcal: number | null;
-  selectedActiveEnergyKcal: number | null;
-  selectedActiveEnergySource: string;
-  selectedActiveEnergyFullCoverage: boolean;
-  /** Additive currentness state; existing selected-energy fields remain compatible. */
-  selectedActiveEnergyStatus?: "current" | "pending" | "unavailable";
-  reconciliationStatus: "pending" | "ambiguous" | "confirmed" | null;
-  reconciliationGroupId: number | null;
-  reconciliationPeerWorkoutId: number | null;
-  reconciliationRole: "manual" | "garmin" | null;
-  source: "manual" | "health";
-  syncProtected: boolean;
-  editable: boolean;
-  /** Source persistence can succeed while dependent model publication stays fail-closed. */
-  modelPublicationStatus?: ActiveEnergyPublicationStatusV1;
-};
 
 export type StepperWorkoutDeleteResult = {
   deleted: boolean;

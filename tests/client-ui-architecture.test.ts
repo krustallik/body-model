@@ -1,0 +1,120 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+
+const CLIENT_SOURCE_ROOTS = ["src/app", "src/components"];
+
+function listSourceFiles(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) return listSourceFiles(file);
+    return entry.isFile() && /\.(?:ts|tsx)$/.test(entry.name) ? [file] : [];
+  });
+}
+
+function isClientModule(sourceFile: ts.SourceFile): boolean {
+  let hasUseClientDirective = false;
+  for (const statement of sourceFile.statements) {
+    if (
+      !ts.isExpressionStatement(statement) ||
+      !ts.isStringLiteral(statement.expression)
+    ) {
+      break;
+    }
+    if (statement.expression.text === "use client") hasUseClientDirective = true;
+  }
+  return hasUseClientDirective;
+}
+
+function isPersistenceModule(specifier: string): boolean {
+  const normalized = specifier.replaceAll("\\", "/");
+  return (
+    normalized === "@prisma/client" ||
+    normalized.startsWith("@prisma/client/") ||
+    normalized === "@/lib/db" ||
+    normalized.startsWith("@/lib/db/") ||
+    /(?:^|\/)db\/prisma(?:$|\/)/.test(normalized) ||
+    /(?:^|\/)[^/]*\.repository(?:\.[cm]?[jt]sx?)?(?:$|\/)/.test(normalized) ||
+    /(?:^|\/)repository(?:$|\/)/.test(normalized)
+  );
+}
+
+function findPersistenceImports(sourceFile: ts.SourceFile): string[] {
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      const moduleSpecifier = node.moduleSpecifier;
+      if (
+        moduleSpecifier &&
+        ts.isStringLiteral(moduleSpecifier) &&
+        isPersistenceModule(moduleSpecifier.text)
+      ) {
+        found.push(moduleSpecifier.text);
+      }
+    }
+
+    if (ts.isCallExpression(node)) {
+      const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
+      const isRequire =
+        ts.isIdentifier(node.expression) && node.expression.text === "require";
+      const argument = node.arguments[0];
+      if (
+        (isDynamicImport || isRequire) &&
+        argument &&
+        ts.isStringLiteral(argument) &&
+        isPersistenceModule(argument.text)
+      ) {
+        found.push(argument.text);
+      }
+    }
+
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
+  return found;
+}
+
+function createSourceFile(fileName: string, text: string): ts.SourceFile {
+  return ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+}
+
+describe("client UI architecture", () => {
+  it("keeps client modules from importing Prisma or repository modules", () => {
+    const violations = CLIENT_SOURCE_ROOTS.flatMap((root) =>
+      listSourceFiles(path.join(process.cwd(), root)).flatMap((file) => {
+        const source = createSourceFile(file, readFileSync(file, "utf8"));
+        return isClientModule(source)
+          ? findPersistenceImports(source).map((specifier) => ({
+              file: path.relative(process.cwd(), file),
+              specifier,
+            }))
+          : [];
+      }),
+    );
+
+    expect(violations).toEqual([]);
+  });
+
+  it("recognizes Prisma and repository dependencies in client source", () => {
+    const fixture = createSourceFile(
+      "client-fixture.tsx",
+      [
+        '"use strict";',
+        '"use client";',
+        'import type { Row } from "../../modules/training/workout.repository.ts";',
+        'import { prisma } from "@/lib/db/prisma";',
+        'import { PrismaClient } from "@prisma/client";',
+        'const load = () => import("@/modules/profile/profile.repository");',
+      ].join("\n"),
+    );
+
+    expect(isClientModule(fixture)).toBe(true);
+    expect(findPersistenceImports(fixture)).toEqual([
+      "../../modules/training/workout.repository.ts",
+      "@/lib/db/prisma",
+      "@prisma/client",
+      "@/modules/profile/profile.repository",
+    ]);
+  });
+});

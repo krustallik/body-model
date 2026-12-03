@@ -4,6 +4,7 @@ import { instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zon
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { WorkIntervalOverlapError } from "./work-interval.errors";
+import type { WorkIntervalDto } from "./work-interval.types";
 import {
   PersistedWorkIntervalSchema,
   type CreateWorkIntervalInput,
@@ -24,21 +25,6 @@ const workIntervalSelect = {
 } satisfies Prisma.WorkIntervalSelect;
 
 type WorkIntervalRecord = Prisma.WorkIntervalGetPayload<{ select: typeof workIntervalSelect }>;
-
-export type WorkIntervalDto = {
-  id: number;
-  date: string;
-  startTime: string;
-  endTime: string;
-  startAt: string;
-  endAt: string;
-  timezone: string;
-  category: string;
-  breakMinutes: number | null;
-  breakSource: "user-entered" | "legacy-unreported";
-  createdAt: string;
-  updatedAt: string;
-};
 
 function toDto(record: WorkIntervalRecord): WorkIntervalDto {
   return {

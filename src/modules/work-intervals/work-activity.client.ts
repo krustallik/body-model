@@ -1,5 +1,5 @@
 import type { WorkActivityResponseDto } from "./work-activity.service";
-import type { WorkIntervalDto } from "./work-interval.repository";
+import type { WorkIntervalDto } from "./work-interval.types";
 import type { OccupationalCategory } from "@/model/occupational-activity";
 
 export type WorkIntervalFormValues = {

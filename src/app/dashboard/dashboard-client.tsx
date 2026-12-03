@@ -11,7 +11,7 @@ import { dashboardRecentRows, dashboardTrainingMetricCaption } from "@/modules/d
 import { emptyTrainingDayFact } from "@/modules/days/training-day-fact-empty";
 import type { TrainingDayEventFact } from "@/modules/days/training-day-fact";
 import type { StrengthSessionSummaryDto } from "@/modules/training/training.types";
-import type { WorkIntervalDto } from "@/modules/work-intervals/work-interval.repository";
+import type { WorkIntervalDto } from "@/modules/work-intervals/work-interval.types";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { displayWorkoutType } from "@/modules/days/day-workout-presentation";
 import { matchStatusLabel, trainingSessionTitle } from "@/app/training/training-labels";

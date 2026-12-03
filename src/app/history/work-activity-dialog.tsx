@@ -17,7 +17,7 @@ import {
   formatDuration,
   reconstructionQuality,
 } from "@/modules/work-intervals/work-activity-view";
-import type { WorkIntervalDto } from "@/modules/work-intervals/work-interval.repository";
+import type { WorkIntervalDto } from "@/modules/work-intervals/work-interval.types";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
 import styles from "./history.module.css";
 

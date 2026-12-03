@@ -6,8 +6,11 @@ import { useCallback, useEffect, useState } from "react";
 import { AppNav } from "@/components/app-nav";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
 import { useI18n } from "@/i18n/i18n-provider";
-import type { StepperWorkoutDto } from "@/modules/training/stepper-workout.repository";
-import type { StrengthSessionDto, TrainingProgramSummaryDto } from "@/modules/training/training.types";
+import type {
+  StepperWorkoutDto,
+  StrengthSessionDto,
+  TrainingProgramSummaryDto,
+} from "@/modules/training/training.types";
 import { TrainingAttentionPanel, TrainingRecentSessionsPanel, TrainingStepperList } from "./training-paginated-sections";
 import {
   formatDateTime,

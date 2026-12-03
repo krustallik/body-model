@@ -2206,7 +2206,7 @@ describe("Session edit exercise pager", () => {
     const dialog = screen.getByRole("dialog", { name: "Actions" });
     expect(dialog).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Close$/i })).toBeNull();
-    expect(within(dialog).getByRole("button", { name: /Delete exercise/i }).className)
+    expect(within(dialog).getByRole("button", { name: "Finish · skip remaining" }).className)
       .toContain(styles.editMenuDanger);
   });
 
@@ -2224,8 +2224,21 @@ describe("Session edit exercise pager", () => {
     expect(within(desktop as HTMLElement).getByRole("button", { name: "Change program" })).toBeTruthy();
     expect(within(desktop as HTMLElement).getByRole("button", { name: "Add exercise" })).toBeTruthy();
     expect(within(desktop as HTMLElement).getByRole("link", { name: "Details" })).toBeTruthy();
-    expect(within(desktop as HTMLElement).getByRole("button", { name: "Delete exercise" }).className)
+    expect(within(desktop as HTMLElement).getByRole("button", { name: "Finish · skip remaining" }).className)
       .toContain(styles.workoutDesktopDangerBtn);
+  });
+
+  it("keeps session reorder actions keyboard-operable and clearly sized for touch", async () => {
+    stubFetch();
+    render(<SessionEditClient sessionId={88} />);
+    await screen.findByRole("heading", { name: "Жим гантелей на похилій лаві вгору (30°)" });
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /Session menu/i }));
+    const dialog = screen.getByRole("dialog", { name: "Actions" });
+    await user.click(within(dialog).getByRole("button", { name: "Reorder" }));
+
+    expect(screen.getByRole("button", { name: "← Earlier" }).className).toContain(styles.exerciseOrderButton);
+    expect(screen.getByRole("button", { name: "Later →" }).className).toContain(styles.exerciseOrderButton);
   });
 
   it("does not expose Cancel workout on completed edit sessions", async () => {

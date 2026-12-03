@@ -134,6 +134,9 @@ describe("Training hub UI", () => {
     render(<TrainingClient />);
     await waitFor(() => expect(screen.getByText("Push A")).toBeTruthy());
 
+    expect(screen.getByText("3 exercises")).toBeTruthy();
+    expect(screen.queryByText(/3 exercises · v\d+/)).toBeNull();
+
     const archive = screen.getByRole("button", { name: "Archive" });
     expect(archive.className).toContain(styles.archiveButton);
     await user.click(archive);

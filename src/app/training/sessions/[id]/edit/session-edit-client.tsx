@@ -1516,10 +1516,10 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       {menu === "reorder" && (
         <div className={styles.editMenuForm}>
           <div className={styles.editMenuActions}>
-            <button type="button" className={styles.liveSecondary} disabled={!canPrev || sessionActionsBlocked} onClick={() => void moveExercise(-1)}>
+            <button type="button" className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`} disabled={!canPrev || sessionActionsBlocked} onClick={() => void moveExercise(-1)}>
               {uk ? "← Вище" : "← Earlier"}
             </button>
-            <button type="button" className={styles.liveSecondary} disabled={!canNext || sessionActionsBlocked} onClick={() => void moveExercise(1)}>
+            <button type="button" className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`} disabled={!canNext || sessionActionsBlocked} onClick={() => void moveExercise(1)}>
               {uk ? "Нижче →" : "Later →"}
             </button>
           </div>

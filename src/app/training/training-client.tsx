@@ -781,8 +781,8 @@ export function TrainingClient() {
                         <strong>{program.name}</strong>
                         <p className={styles.cardMeta}>
                           {uk
-                            ? `${program.exerciseCount} вправ · v${program.currentVersionNumber ?? "—"}`
-                            : `${program.exerciseCount} exercises · v${program.currentVersionNumber ?? "—"}`}
+                            ? `${program.exerciseCount} вправ`
+                            : `${program.exerciseCount} exercises`}
                         </p>
                       </div>
                     </div>

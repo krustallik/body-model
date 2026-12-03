@@ -2219,6 +2219,10 @@ a.editMenuItem + .editMenuDanger {
   min-height: 2.35rem;
 }
 
+.workoutShell .exerciseOrderButton {
+  min-height: 2.75rem;
+}
+
 .workoutFinishDialog {
   position: fixed;
   inset: 0;

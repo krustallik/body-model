@@ -1358,7 +1358,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       });
       await profileLockHeld;
 
-      clientRequest = createHttpRequest({
+      const request = createHttpRequest({
         hostname: "127.0.0.1",
         port: serverAddress.port,
         path: "/api/forecast/action",
@@ -1368,11 +1368,12 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
           "content-type": "application/json",
         },
       });
-      clientRequest.on("error", () => undefined);
+      clientRequest = request;
+      request.on("error", () => undefined);
       await new Promise<void>((resolve, reject) => {
-        clientRequest.once("finish", resolve);
-        clientRequest.once("error", reject);
-        clientRequest.end(JSON.stringify({ action: "recalculate" }));
+        request.once("finish", resolve);
+        request.once("error", reject);
+        request.end(JSON.stringify({ action: "recalculate" }));
       });
 
       const deadline = Date.now() + 5_000;
@@ -1387,7 +1388,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
             AND objid = CAST(${1} AS oid)
             AND objsubid = 2
         `;
-        if (Number(waitingLocks[0]?.count ?? 0n) > 0) {
+        if (Number(waitingLocks[0]?.count ?? BigInt(0)) > 0) {
           routeWaitingForLock = true;
           break;
         }

@@ -1,5 +1,11 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Prisma } from "@prisma/client";
+
+vi.mock("@/modules/auth/access", () => ({
+  getSessionPrincipal: async () => ({ profileId: 992_042, userId: "t3-other-profile", method: "session" }),
+  isTrustedOrigin: () => true,
+  originRejected: () => Response.json({ error: "origin_not_allowed" }, { status: 403 }),
+}));
 
 const EXPECTED_DATABASE = "bodycast_t3_nosync_test";
 const EXPECTED_ROLE = "bodycast_t3_nosync";
@@ -32,6 +38,7 @@ requireDisposableLoopbackDatabase();
 
 const { PrismaClient } = await import("@prisma/client");
 const { TrainingService } = await import("@/modules/training/training.service");
+const { POST: postManualMatch } = await import("@/app/api/v1/training/sessions/[id]/match/route");
 const prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
 let programId: number | null = null;
 let sessionId: number | null = null;
@@ -125,6 +132,21 @@ describe("Training no-sync lifecycle PostgreSQL persistence", () => {
       select: { id: true },
     });
     workoutId = lateWorkout.id;
+
+    const crossProfileResponse = await postManualMatch(new Request(
+      `http://localhost/api/v1/training/sessions/${session.id}/match`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "http://localhost" },
+        body: JSON.stringify({ workoutId: lateWorkout.id }),
+      },
+    ), { params: Promise.resolve({ id: String(session.id) }) });
+    expect(crossProfileResponse.status).toBe(404);
+    await expect(crossProfileResponse.json()).resolves.toEqual({ error: "session_not_found" });
+    await expect(prisma.strengthDiarySession.findUniqueOrThrow({
+      where: { id: session.id },
+      select: { matchStatus: true, matchMethod: true, matchedWorkoutId: true },
+    })).resolves.toEqual({ matchStatus: "UNMATCHED", matchMethod: "MANUAL", matchedWorkoutId: null });
 
     await service.afterHealthSyncMatch(date, { profileId: PROFILE_ID, timezone: "UTC" });
     const stillNoSync = await prisma.strengthDiarySession.findUniqueOrThrow({

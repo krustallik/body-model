@@ -1,5 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { runtimeStateFromStructuralStateV7 } from "@/model/physiology-v7/daily-runtime-v7";
+import { rebuildPhysiologyRangeV7 } from "@/model/physiology-v7/rebuild-v7";
 import { BodyCompositionReferenceConflictError, BodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
+import { deserializePhysiologyDayResultV7, serializePhysiologyDayResultV7 } from "@/modules/model-episodes/physiology-v7-persistence";
+import { PhysiologyV7RuntimeRepository } from "@/modules/model-episodes/physiology-v7-runtime.repository";
 
 const EXPECTED_DATABASE = "bodycast_i1_reference_test";
 const EXPECTED_ROLE = "bodycast_i1_test";
@@ -31,7 +35,7 @@ const suite = enabled ? describe : describe.skip;
 let profileIds: number[] = [];
 
 const payload = {
-  measuredOn: "2026-12-01",
+  measuredOn: "2026-12-03",
   source: "INBODY" as const,
   deviceModel: "InBody 770",
   protocolNotes: "integration fixture",
@@ -77,15 +81,45 @@ suite("BodyCompositionReferenceMeasurement PostgreSQL integration", () => {
       .rejects.toBeInstanceOf(BodyCompositionReferenceConflictError);
 
     const beforeEntry = await repository.list(profileId!, {
-      measuredOnThrough: "2026-12-01",
+      measuredOnThrough: "2026-12-03",
       enteredBefore: created.measurement.enteredAt,
     });
     expect(beforeEntry).toEqual([]);
     await expect(repository.list(profileId!, {
-      measuredOnThrough: "2026-12-01",
+      measuredOnThrough: "2026-12-03",
       enteredBefore: new Date(Date.parse(created.measurement.enteredAt) + 1).toISOString(),
     })).resolves.toHaveLength(1);
     await expect(repository.list(otherProfileId!)).resolves.toEqual([]);
+
+    const sources = await new PhysiologyV7RuntimeRepository(prisma).loadRangeSources({
+      profileId: profileId!,
+      fromDate: "2026-12-02",
+      toDate: "2026-12-04",
+      historyFromDate: "2026-12-02",
+      timeZone: "UTC",
+    });
+    expect(sources.days.map(({ date, bodyCompositionReferences }) => [date, bodyCompositionReferences ?? []]))
+      .toMatchObject([
+        ["2026-12-02", []],
+        ["2026-12-03", [{ measurementId: created.measurement.id }]],
+        ["2026-12-04", [{ measurementId: created.measurement.id }]],
+      ]);
+    const rebuilt = rebuildPhysiologyRangeV7({
+      fromDate: "2026-12-02",
+      toDate: "2026-12-04",
+      initialState: runtimeStateFromStructuralStateV7({
+        fatMassKg: 24, skeletalMuscleKg: 31, otherLeanTissueKg: 19, glycogenKg: 0.5,
+        glycogenWaterKg: 1.35, ecfDeviationKg: 0, transientExerciseWaterKg: 0,
+        adaptiveThermogenesisKcalPerDay: 0, weightFilterState: null,
+      }),
+      sources,
+    });
+    const persistedSnapshot = deserializePhysiologyDayResultV7(serializePhysiologyDayResultV7(rebuilt.days[1]!));
+    expect(persistedSnapshot.observations.bodyCompositionReferenceSnapshot).toMatchObject({
+      schemaVersion: 1,
+      references: [{ measurementId: created.measurement.id, source: "INBODY", measuredOn: "2026-12-03",
+        enteredAt: created.measurement.enteredAt, uncertainty: { basis: "published-study" } }],
+    });
 
     const dailyRows = await prisma.dailyHealthData.count({ where: { profileId: profileId! } });
     expect(dailyRows).toBe(0);

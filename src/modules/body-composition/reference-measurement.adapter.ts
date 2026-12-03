@@ -1,7 +1,7 @@
 import { isCalendarDate } from "@/modules/days/day.schema";
+import type { NoisyBodyCompositionReference } from "@/model/body-composition/noisy-reference";
 import type {
   BodyCompositionReferenceMeasurementDto,
-  NoisyBodyCompositionReference,
 } from "./reference-measurement.schema";
 
 /**

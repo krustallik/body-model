@@ -2,6 +2,8 @@ import { z } from "zod";
 import { MODEL_INPUT_LIMITS } from "@/model/constants";
 import { CalendarDateSchema } from "@/modules/days/day.schema";
 
+export type { NoisyBodyCompositionReference } from "@/model/body-composition/noisy-reference";
+
 export const BODY_COMPOSITION_REFERENCE_SOURCE = "INBODY" as const;
 export const BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION = 1 as const;
 
@@ -40,26 +42,4 @@ export type BodyCompositionReferenceMeasurementDto = BodyCompositionReferenceMea
   id: number;
   enteredAt: string;
   schemaVersion: typeof BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION;
-};
-
-/** A distinct noisy reference, never an authoritative daily observation. */
-export type NoisyBodyCompositionReference = {
-  measurementId: number;
-  enteredAt: string;
-  schemaVersion: typeof BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION;
-  measuredOn: string;
-  source: typeof BODY_COMPOSITION_REFERENCE_SOURCE;
-  deviceModel: string;
-  protocolNotes: string | null;
-  weightKg: number;
-  bodyFatPercent: number;
-  uncertainty: {
-    basis: typeof BODY_COMPOSITION_UNCERTAINTY_BASES[number];
-    weightStandardDeviationKg: number;
-    bodyFatStandardDeviationPercentagePoints: number;
-  };
-  derived: {
-    fatMassKg: number;
-    fatFreeMassKg: number;
-  };
 };

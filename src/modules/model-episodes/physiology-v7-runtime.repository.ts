@@ -17,6 +17,8 @@ import { addCalendarDays, enumerateCalendarDates } from "./model-calendar";
 import { buildCanonicalStrengthTrainingInputV7 } from "./strength-training-input-v7";
 import { TrainingRepository } from "@/modules/training/training.repository";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
+import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
+import { BodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
 
 export type LoadPhysiologyV7SourcesInput = {
   profileId: number;
@@ -47,7 +49,8 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
     const historyDates = enumerateCalendarDates(input.historyFromDate, input.toDate);
     const rangeStart = localDateTimeToInstant(input.historyFromDate, "00:00", input.timeZone);
     const rangeEnd = localDateTimeToInstant(addCalendarDays(input.toDate, 1), "00:00", input.timeZone);
-    const [dailyRows, snapshotRows, activityIntervalRows, workoutRows, heartRateRows, restingRows, sleepRows, sessionIds] = await Promise.all([
+    const [dailyRows, snapshotRows, activityIntervalRows, workoutRows, heartRateRows, restingRows, sleepRows, sessionIds,
+      bodyCompositionReferenceRows] = await Promise.all([
       this.client.dailyHealthData.findMany({
         where: { profileId: input.profileId, date: { gte: input.historyFromDate, lte: input.toDate } },
         orderBy: { date: "asc" },
@@ -125,6 +128,10 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
         orderBy: [{ id: "asc" }],
         select: { id: true },
       }),
+      new BodyCompositionReferenceMeasurementRepository(this.client).list(input.profileId, {
+        measuredOnThrough: input.toDate,
+        enteredBefore: rangeEnd.toISOString(),
+      }),
     ]);
 
     const dailyByDate = new Map(dailyRows.map((row) => [row.date, row] as const));
@@ -181,6 +188,10 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
     const daySources: PhysiologyDaySourceV7[] = dates.map((date) => {
       const daily = dailyByDate.get(date);
       const inputAsOf = localDateTimeToInstant(addCalendarDays(date, 1), "00:00", input.timeZone);
+      const bodyCompositionReferences = bodyCompositionReferencesAsOf(bodyCompositionReferenceRows, {
+        measuredOnThrough: date,
+        enteredBefore: inputAsOf.toISOString(),
+      });
       const weightReplay = replayWeightFilterAsOf({
         rows: weightSnapshotInputs,
         originDate: date,
@@ -269,6 +280,7 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
         },
         weightFilterAsOf,
         observedBodyFatPercent: decimal(daily?.bodyFatPercent ?? null),
+        ...(bodyCompositionReferences.length === 0 ? {} : { bodyCompositionReferences }),
         nutrition: {
           caloriesKcal: bridged.caloriesKcal,
           proteinG: bridged.proteinG,

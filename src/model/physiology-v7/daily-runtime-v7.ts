@@ -1,4 +1,5 @@
 import type { WorkoutStepperEvidenceV7 } from "@/model/activity/workout-stepper-v7";
+import type { NoisyBodyCompositionReference } from "@/model/body-composition/noisy-reference";
 import { CANONICAL_STRENGTH_TRAINING_INPUT_V7_VERSION } from "@/modules/model-episodes/strength-training-input-v7";
 import type { NutritionProvenance } from "@/modules/model-episodes/model-episode.types";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
@@ -115,6 +116,8 @@ export type PhysiologyDaySourceV7 = {
     sourceFingerprint: string;
   } | null;
   observedBodyFatPercent: number | null;
+  /** Device-specific reference context; retained in the input snapshot but never used as a daily state override. */
+  bodyCompositionReferences?: readonly NoisyBodyCompositionReference[];
   nutrition: {
     caloriesKcal: number | null;
     proteinG: number | null;
@@ -325,6 +328,8 @@ function runtimeSourceFingerprint(
       strengthPerformanceObservation: sources.strengthPerformanceObservation ?? null,
       sleepObservation: sources.sleepObservation ?? null,
       hrvObservation: sources.hrvObservation ?? null,
+      ...(sources.bodyCompositionReferences === undefined || sources.bodyCompositionReferences.length === 0
+        ? {} : { bodyCompositionReferences: sources.bodyCompositionReferences }),
     },
     nutrition: sources.nutrition,
     activity: {
@@ -594,6 +599,13 @@ export function buildPhysiologyDayV7(input: {
           valuePercent: input.sources.observedBodyFatPercent,
           provenance: "daily-health-data-observation" as const,
         },
+      ...(input.sources.bodyCompositionReferences === undefined || input.sources.bodyCompositionReferences.length === 0
+        ? {} : {
+          bodyCompositionReferenceSnapshot: {
+            schemaVersion: 1 as const,
+            references: structuredClone(input.sources.bodyCompositionReferences),
+          },
+        }),
       leanMassObservation: leanMassMeasurement.leanContext,
       localMuscleObservation: localMuscleMeasurement.localContext,
       acuteMpsObservation: acuteMpsMeasurement.mpsContext,

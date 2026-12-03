@@ -8,6 +8,26 @@ function emptyDelegate() {
   return { findMany: async () => [] };
 }
 
+function measurementRow(input: {
+  id: number; measuredOn: string; enteredAt: string; weightKg: number; bodyFatPercent: number;
+}) {
+  const decimalValue = (value: number) => ({ toNumber: () => value });
+  return {
+    id: input.id,
+    measuredOn: new Date(`${input.measuredOn}T00:00:00.000Z`),
+    enteredAt: new Date(input.enteredAt),
+    source: "INBODY",
+    deviceModel: "InBody 770",
+    protocolNotes: null,
+    weightKg: decimalValue(input.weightKg),
+    bodyFatPercent: decimalValue(input.bodyFatPercent),
+    weightUncertaintyKg: decimalValue(0.2),
+    bodyFatUncertaintyPercentagePoints: decimalValue(2.8),
+    uncertaintyBasis: "published-study",
+    schemaVersion: 1,
+  };
+}
+
 describe("Physiology V7 runtime observation loading", () => {
   it("causally applies late weigh-ins from receipt day onward without changing compartments", async () => {
     const snapshots = [
@@ -26,6 +46,7 @@ describe("Physiology V7 runtime observation loading", () => {
       restingHeartRateSample: emptyDelegate(),
       sleepSegment: emptyDelegate(),
       strengthDiarySession: emptyDelegate(),
+      bodyCompositionReferenceMeasurement: emptyDelegate(),
     } as unknown as PrismaClient;
     const repository = new PhysiologyV7RuntimeRepository(client);
     const common = {
@@ -66,6 +87,71 @@ describe("Physiology V7 runtime observation loading", () => {
     expect(rebuilt.days[3]!.resultingState.compartments).toEqual(rebuilt.days[2]!.resultingState.compartments);
   });
 
+  it("keeps noisy InBody references in forward-only, entry-time-aware V7 snapshots without changing physiology", async () => {
+    const client = {
+      dailyHealthData: emptyDelegate(),
+      healthSyncSnapshot: emptyDelegate(),
+      healthActivityInterval: emptyDelegate(),
+      workout: emptyDelegate(),
+      heartRateSample: emptyDelegate(),
+      restingHeartRateSample: emptyDelegate(),
+      sleepSegment: emptyDelegate(),
+      strengthDiarySession: emptyDelegate(),
+      bodyCompositionReferenceMeasurement: {
+        findMany: async () => [
+          measurementRow({ id: 11, measuredOn: "2033-04-02", enteredAt: "2033-04-02T12:00:00.000Z", weightKg: 80, bodyFatPercent: 20 }),
+          // A retrospective entry must not leak into snapshots computed before it was entered.
+          measurementRow({ id: 12, measuredOn: "2033-04-02", enteredAt: "2033-04-04T12:00:00.000Z", weightKg: 79.8, bodyFatPercent: 19.8 }),
+          // A future measurement date is never visible to earlier model days.
+          measurementRow({ id: 13, measuredOn: "2033-04-04", enteredAt: "2033-04-03T12:00:00.000Z", weightKg: 79.7, bodyFatPercent: 19.7 }),
+        ],
+      },
+    } as unknown as PrismaClient;
+    const repository = new PhysiologyV7RuntimeRepository(client);
+    const sources = await repository.loadRangeSources({
+      profileId: 1,
+      fromDate: "2033-04-01",
+      toDate: "2033-04-04",
+      historyFromDate: "2033-04-01",
+      timeZone: "UTC",
+    });
+    const referencesByDate = sources.days.map((day) => [day.date, day.bodyCompositionReferences ?? []] as const);
+    expect(referencesByDate).toMatchObject([
+      ["2033-04-01", []],
+      ["2033-04-02", [{ measurementId: 11 }]],
+      ["2033-04-03", [{ measurementId: 11 }]],
+      ["2033-04-04", [{ measurementId: 11 }, { measurementId: 12 }, { measurementId: 13 }]],
+    ]);
+
+    const initialState = runtimeStateFromStructuralStateV7({
+      fatMassKg: 24, skeletalMuscleKg: 31, otherLeanTissueKg: 19,
+      glycogenKg: 0.5, glycogenWaterKg: 1.35, ecfDeviationKg: 0,
+      transientExerciseWaterKg: 0, adaptiveThermogenesisKcalPerDay: 0, weightFilterState: null,
+    });
+    const rebuilt = rebuildPhysiologyRangeV7({
+      fromDate: "2033-04-01", toDate: "2033-04-04", initialState, sources,
+    });
+    const withoutReferences = rebuildPhysiologyRangeV7({
+      fromDate: "2033-04-01",
+      toDate: "2033-04-04",
+      initialState,
+      sources: {
+        ...sources,
+        days: sources.days.map((day) => ({ ...day, bodyCompositionReferences: undefined })),
+      },
+    });
+    expect(rebuilt.days[0]!.observations).not.toHaveProperty("bodyCompositionReferenceSnapshot");
+    expect(rebuilt.days[1]!.observations.bodyCompositionReferenceSnapshot).toMatchObject({
+      schemaVersion: 1,
+      references: [{ measurementId: 11, measuredOn: "2033-04-02", source: "INBODY",
+        uncertainty: { basis: "published-study", bodyFatStandardDeviationPercentagePoints: 2.8 } }],
+    });
+    expect(rebuilt.days.map(({ resultingState }) => resultingState.compartments))
+      .toEqual(withoutReferences.days.map(({ resultingState }) => resultingState.compartments));
+    expect(rebuilt.days[0]!.scientificFingerprint).toBe(withoutReferences.days[0]!.scientificFingerprint);
+    expect(rebuilt.days[1]!.scientificFingerprint).not.toBe(withoutReferences.days[1]!.scientificFingerprint);
+  });
+
   it("retains the prior observation filter when the as-of range has no immutable scale rows", async () => {
     const client = {
       dailyHealthData: emptyDelegate(),
@@ -76,6 +162,7 @@ describe("Physiology V7 runtime observation loading", () => {
       restingHeartRateSample: emptyDelegate(),
       sleepSegment: emptyDelegate(),
       strengthDiarySession: emptyDelegate(),
+      bodyCompositionReferenceMeasurement: emptyDelegate(),
     } as unknown as PrismaClient;
     const repository = new PhysiologyV7RuntimeRepository(client);
     const result = await repository.loadRangeSources({

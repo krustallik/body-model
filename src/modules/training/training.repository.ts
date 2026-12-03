@@ -3342,6 +3342,11 @@ export class TrainingRepository {
     matchMethod: MatchMethod | null;
     matchedWorkoutId: number | null;
     matchedAt: Date | null;
+    expectedCurrentMatch?: {
+      matchStatus: MatchStatus;
+      matchMethod: MatchMethod | null;
+      matchedWorkoutId: number | null;
+    };
     deadlineMode?: TrainingSourceChangeEvidence["deadlineMode"];
   }): Promise<void> {
     const profileId = requireProfileId(input.profileId);
@@ -3365,6 +3370,11 @@ export class TrainingRepository {
         },
       });
       if (!session) return;
+      if (input.expectedCurrentMatch && (
+        session.matchStatus !== input.expectedCurrentMatch.matchStatus
+        || session.matchMethod !== input.expectedCurrentMatch.matchMethod
+        || session.matchedWorkoutId !== input.expectedCurrentMatch.matchedWorkoutId
+      )) throw new TrainingConcurrentMutationError();
       const [previousWorkout, workout] = await Promise.all([
         session.matchedWorkoutId === null ? Promise.resolve(null) : tx.workout.findUnique({
           where: { profileId_id: { profileId, id: session.matchedWorkoutId } }, select: { id: true, sourceIdentity: true, startAt: true, endAt: true },

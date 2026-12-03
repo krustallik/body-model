@@ -8,6 +8,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
 import {
+  ENTRY_MODE,
+  MATCH_METHOD,
   MATCH_STATUS,
   RESISTANCE,
   SESSION_STATUS,
@@ -1428,15 +1430,16 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     }
   }
 
-  async function matchWorkout(workoutId: number | null) {
+  async function matchWorkout(input: { workoutId: number | null } | { action: "resume-pending" }) {
     if (!session) return;
+    const resumingPending = "action" in input;
     setBusy(true);
     setError(null);
     try {
       const response = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}/match`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ workoutId }),
+        body: JSON.stringify(input),
       });
       if (!response.ok) {
         setError(await readApiError(response, uk));
@@ -1450,8 +1453,12 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         setSession(body.session);
       }
       setError(uk
-        ? "Не вдалося підтвердити зіставлення. Поточний стан сесії оновлено."
-        : "Could not confirm the match. The current session state was refreshed.");
+        ? resumingPending
+          ? "Не вдалося повернути сесію до очікування Garmin. Поточний стан оновлено."
+          : "Не вдалося підтвердити зіставлення. Поточний стан сесії оновлено."
+        : resumingPending
+          ? "Could not resume Garmin matching. The current session state was refreshed."
+          : "Could not confirm the match. The current session state was refreshed.");
     } finally {
       setBusy(false);
     }
@@ -1913,7 +1920,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
                       className={styles.secondaryButton}
                       type="button"
                       disabled={busy}
-                      onClick={() => void matchWorkout(candidate.id)}
+                      onClick={() => void matchWorkout({ workoutId: candidate.id })}
                     >
                       {uk ? "Зіставити" : "Match"}
                     </button>
@@ -1921,11 +1928,23 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
                 ))}
               </div>
             )}
-            <div className={styles.formActions}>
-              <button className={styles.textButton} type="button" disabled={busy} onClick={() => void matchWorkout(null)}>
-                {uk ? "Позначити без зіставлення" : "Mark unmatched"}
-              </button>
-            </div>
+            {session.status === SESSION_STATUS.COMPLETED && session.matchStatus !== MATCH_STATUS.UNMATCHED && (
+              <div className={styles.formActions}>
+                <button className={styles.textButton} type="button" disabled={busy} onClick={() => void matchWorkout({ workoutId: null })}>
+                  {uk ? "Позначити без зіставлення" : "Mark unmatched"}
+                </button>
+              </div>
+            )}
+            {session.entryMode === ENTRY_MODE.LIVE
+                && session.matchStatus === MATCH_STATUS.UNMATCHED
+                && session.matchMethod === MATCH_METHOD.MANUAL
+                && session.matchedWorkoutId === null && (
+              <div className={styles.formActions}>
+                <button className={styles.textButton} type="button" disabled={busy} onClick={() => void matchWorkout({ action: "resume-pending" })}>
+                  {uk ? "Знову очікувати Garmin" : "Resume waiting for Garmin"}
+                </button>
+              </div>
+            )}
           </div>
         </section>
 

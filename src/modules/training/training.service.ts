@@ -1749,7 +1749,28 @@ export class TrainingService {
     if (session.status !== SESSION_STATUS.COMPLETED) {
       throw new SessionNotFoundError();
     }
-    if (input.workoutId === null) {
+    if ("action" in input) {
+      if (input.action !== "resume-pending"
+          || session.entryMode !== ENTRY_MODE.LIVE
+          || session.matchStatus !== MATCH_STATUS.UNMATCHED
+          || session.matchMethod !== MATCH_METHOD.MANUAL
+          || session.matchedWorkoutId !== null) {
+        throw new SessionNotEditableError();
+      }
+      await this.repo.applyMatchResult({
+        profileId,
+        sessionId,
+        matchStatus: MATCH_STATUS.PENDING,
+        matchMethod: null,
+        matchedWorkoutId: null,
+        matchedAt: null,
+        expectedCurrentMatch: {
+          matchStatus: MATCH_STATUS.UNMATCHED,
+          matchMethod: MATCH_METHOD.MANUAL,
+          matchedWorkoutId: null,
+        },
+      });
+    } else if (input.workoutId === null) {
       await this.repo.applyMatchResult({
         profileId,
         sessionId,

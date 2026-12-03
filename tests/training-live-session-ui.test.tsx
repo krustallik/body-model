@@ -126,6 +126,7 @@ function activePane() {
 import {
   ENTRY_MODE,
   EXERCISE_ORIGIN,
+  MATCH_METHOD,
   MATCH_STATUS,
   RESISTANCE,
   SESSION_STATUS,
@@ -233,6 +234,72 @@ describe("Live training session mobile UI", () => {
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("readOnly=true"))).toBe(true));
     expect((activePane().getByLabelText("Вага, кг") as HTMLInputElement).value).toBe("31");
     expect((activePane().getByLabelText("Повтори") as HTMLInputElement).value).toBe("12");
+  });
+
+  it("resumes Garmin matching from the manual no-sync review panel", async () => {
+    const unmatched = buildSession({
+      status: SESSION_STATUS.COMPLETED,
+      webEndedAt: "2026-09-17T17:18:00.000Z",
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedAt: "2026-09-17T17:20:00.000Z",
+    });
+    const pending = { ...unmatched, matchStatus: MATCH_STATUS.PENDING, matchMethod: null, matchedAt: null };
+    let current = unmatched;
+    let resumePayload: unknown;
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      if (url.includes("/match-candidates")) return Response.json({ candidates: [] });
+      if (url.endsWith("/match") && method === "POST") {
+        resumePayload = JSON.parse(String(init?.body));
+        current = pending;
+        return Response.json({ session: pending });
+      }
+      if (url === "/api/v1/training/sessions/42" && method === "GET") return Response.json({ session: current });
+      return Response.json({ session: current });
+    }));
+
+    render(<SessionClient sessionId={42} />);
+
+    const resumeButton = await screen.findByRole("button", { name: "Знову очікувати Garmin" });
+    expect(screen.queryByRole("button", { name: "Позначити без зіставлення" })).toBeNull();
+    await user.click(resumeButton);
+
+    await waitFor(() => expect(resumePayload).toEqual({ action: "resume-pending" }));
+    await screen.findByText("Очікує Garmin");
+  });
+
+  it("keeps the existing manual-unmatch action available for a matched Garmin workout", async () => {
+    const matched = buildSession({
+      status: SESSION_STATUS.COMPLETED,
+      webEndedAt: "2026-09-17T17:18:00.000Z",
+      matchStatus: MATCH_STATUS.MATCHED,
+      matchMethod: MATCH_METHOD.AUTO,
+      matchedWorkoutId: 77,
+      matchedWorkout: {
+        id: 77,
+        type: "Traditional Strength Training",
+        startAt: "2026-09-17T16:04:00.000Z",
+        endAt: "2026-09-17T17:17:00.000Z",
+        durationMinutes: 73,
+        activeEnergyKcal: 500,
+        externalId: "matched-garmin-workout",
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      if (url.includes("/match-candidates")) return Response.json({ candidates: [] });
+      return Response.json({ session: matched });
+    }));
+
+    render(<SessionClient sessionId={42} />);
+
+    expect(await screen.findByRole("button", { name: "Позначити без зіставлення" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Знову очікувати Garmin" })).toBeNull();
   });
 
   beforeEach(() => {

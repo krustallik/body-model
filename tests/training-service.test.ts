@@ -17,6 +17,7 @@ import {
 } from "@/modules/training/training.errors";
 import { TrainingRepository } from "@/modules/training/training.repository";
 import { TrainingService } from "@/modules/training/training.service";
+import { ManualMatchSchema } from "@/modules/training/training.schema";
 import { currentPhysiologyV7Versions } from "@/modules/model-episodes/physiology-v7-persistence";
 import {
   buildCanonicalStrengthTrainingInputV7,
@@ -350,6 +351,13 @@ describe("canonical Strength active-energy reads", () => {
 });
 
 describe("TrainingService programs", () => {
+  it("keeps existing manual-match payloads and accepts the explicit resume action", () => {
+    expect(ManualMatchSchema.safeParse({ workoutId: null }).success).toBe(true);
+    expect(ManualMatchSchema.safeParse({ workoutId: 77 }).success).toBe(true);
+    expect(ManualMatchSchema.safeParse({ action: "resume-pending" }).success).toBe(true);
+    expect(ManualMatchSchema.safeParse({ action: "resume-pending", workoutId: null }).success).toBe(false);
+  });
+
   let db: MockDb;
   let service: TrainingService;
 
@@ -458,6 +466,99 @@ describe("TrainingService programs", () => {
       relativeRebuild.mockRestore();
       unifiedRebuild.mockRestore();
     }
+  });
+
+  it("resumes Garmin matching only from an explicit manual no-sync decision", async () => {
+    const unmatched = sessionDetail({
+      status: SESSION_STATUS.COMPLETED,
+      entryMode: ENTRY_MODE.LIVE,
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedWorkoutId: null,
+      matchedWorkout: null,
+    });
+    const pending = sessionDetail({
+      ...unmatched,
+      matchStatus: MATCH_STATUS.PENDING,
+      matchMethod: null,
+      matchedAt: null,
+    });
+    const repository = {
+      getSession: vi.fn().mockResolvedValueOnce(unmatched).mockResolvedValueOnce(pending),
+      applyMatchResult: vi.fn().mockResolvedValue(undefined),
+      materializeAccounting: vi.fn().mockResolvedValue(1),
+    };
+    const resumableService = new TrainingService(prisma, repository as never);
+
+    await expect(resumableService.manualMatch(50, { action: "resume-pending" }, 1)).resolves.toMatchObject({
+      matchStatus: MATCH_STATUS.PENDING,
+      matchMethod: null,
+      matchedWorkoutId: null,
+    });
+    expect(repository.applyMatchResult).toHaveBeenCalledWith(expect.objectContaining({
+      matchStatus: MATCH_STATUS.PENDING,
+      matchMethod: null,
+      matchedWorkoutId: null,
+      matchedAt: null,
+      expectedCurrentMatch: {
+        matchStatus: MATCH_STATUS.UNMATCHED,
+        matchMethod: MATCH_METHOD.MANUAL,
+        matchedWorkoutId: null,
+      },
+    }));
+    expect(repository.materializeAccounting).toHaveBeenCalledWith({ sessionId: 50, profileId: 1, mode: "ordinary" });
+  });
+
+  it("rejects resume when the no-sync decision has already changed", async () => {
+    const matched = sessionDetail({
+      status: SESSION_STATUS.COMPLETED,
+      matchStatus: MATCH_STATUS.MATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedWorkoutId: 77,
+    });
+    const repository = {
+      getSession: vi.fn().mockResolvedValue(matched),
+      applyMatchResult: vi.fn(),
+    };
+    const resumableService = new TrainingService(prisma, repository as never);
+
+    await expect(resumableService.manualMatch(50, { action: "resume-pending" }, 1))
+      .rejects.toMatchObject({ code: "session_not_editable" });
+    expect(repository.applyMatchResult).not.toHaveBeenCalled();
+  });
+
+  it("fences a stale resume under the profile transaction before changing the match", async () => {
+    db.strengthDiarySession.findFirst.mockResolvedValue({
+      id: 50,
+      profileId: 1,
+      status: SESSION_STATUS.COMPLETED,
+      effectiveAccountingAt: new Date("2026-09-17T16:02:00Z"),
+      accountingTimeZone: "UTC",
+      accountingTimeZoneProvenance: "profile",
+      webStartedAt: new Date("2026-09-17T16:02:00Z"),
+      createdAt: new Date("2026-09-17T15:00:00Z"),
+      matchedWorkoutId: 77,
+      matchStatus: MATCH_STATUS.MATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedAt: new Date("2026-09-17T17:20:00Z"),
+    });
+    const repository = new TrainingRepository(db as never);
+
+    await expect(repository.applyMatchResult({
+      profileId: 1,
+      sessionId: 50,
+      matchStatus: MATCH_STATUS.PENDING,
+      matchMethod: null,
+      matchedWorkoutId: null,
+      matchedAt: null,
+      expectedCurrentMatch: {
+        matchStatus: MATCH_STATUS.UNMATCHED,
+        matchMethod: MATCH_METHOD.MANUAL,
+        matchedWorkoutId: null,
+      },
+    })).rejects.toMatchObject({ code: "training_concurrent_mutation" });
+    expect(db.strengthDiarySession.update).not.toHaveBeenCalled();
+    expect(db.workout.findUnique).not.toHaveBeenCalled();
   });
 
   it("does not rebuild Unified after a completed-session dependency refresh fails", async () => {

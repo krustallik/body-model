@@ -189,12 +189,16 @@ export const UpdateSetSchema = z.object({
   "at least one set field is required",
 );
 
-export const ManualMatchSchema = z.object({
-  /**
-   * Workout id to link, or null to explicitly finalize as UNMATCHED.
-   */
-  workoutId: z.number().int().positive().nullable(),
-}).strict();
+export const ManualMatchSchema = z.union([
+  z.object({
+    /** Resume Garmin matching after explicitly marking a LIVE session no-sync. */
+    action: z.literal("resume-pending"),
+  }).strict(),
+  z.object({
+    /** Workout id to link, or null to explicitly finalize as UNMATCHED. */
+    workoutId: z.number().int().positive().nullable(),
+  }).strict(),
+]);
 
 export const CreateFromWorkoutSchema = z.object({
   workoutId: positiveInt,

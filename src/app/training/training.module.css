@@ -2784,6 +2784,15 @@ a.editMenuItem + .editMenuDanger {
 .sessionPaceValues { display: grid; gap: 0.2rem; }
 .sessionPaceNote { display: block; margin-top: 0.25rem; color: var(--muted); font-size: 0.72rem; font-weight: 500; line-height: 1.4; }
 
+.sessionMatchPanel {
+  min-width: 0;
+}
+
+.sessionMatchPanel .formActions .textButton {
+  min-height: 2.75rem;
+  padding-inline: 0.65rem;
+}
+
 .candidateList {
   display: grid;
   gap: 0.55rem;

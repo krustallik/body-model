@@ -727,11 +727,21 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
 
 function exposureLabel(exposure: ExposureState | null | undefined, uk: boolean) {
   if (!exposure) return uk ? "Недоступно" : "Unavailable";
-  if (exposure.status === "recorded-direct") return `${uk ? "Прямі записані підходи" : "Recorded direct exposure"}${exposure.mappingCoverage === "partial" ? ` · ${uk ? "мапінг частковий" : "partial mapping"}` : exposure.mappingCoverage === "unknown" ? ` · ${uk ? "охоплення невідоме" : "coverage unknown"}` : ""}`;
+  if (exposure.status === "recorded-direct") return `${uk ? (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Прямі й допоміжні записані підходи" : "Прямі записані підходи") : (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Recorded direct and assisting exposure" : "Recorded direct exposure")}${exposure.mappingCoverage === "partial" ? ` · ${uk ? "мапінг частковий" : "partial mapping"}` : exposure.mappingCoverage === "unknown" ? ` · ${uk ? "охоплення невідоме" : "coverage unknown"}` : ""}`;
   if (exposure.status === "recorded-indirect") return `${uk ? "Допоміжні записані підходи" : "Recorded indirect exposure"}${exposure.mappingCoverage === "partial" ? ` · ${uk ? "мапінг частковий" : "partial mapping"}` : exposure.mappingCoverage === "unknown" ? ` · ${uk ? "охоплення невідоме" : "coverage unknown"}` : ""}`;
   if (exposure.status === "partial-mapping") return uk ? "Частковий мапінг" : "Partial mapping";
   if (exposure.status === "unavailable") return uk ? "Недоступно" : "Unavailable";
   return uk ? "Немає зіставлених записів" : "No recorded mapped exposure";
+}
+
+function exposureCountLabel(exposure: ExposureState | null | undefined, uk: boolean) {
+  if (!exposure || [exposure.directUniqueSetCount, exposure.indirectUniqueSetCount, exposure.totalUniqueSetCount].every((value) => value === null)) return null;
+  const format = (value: number | null) => value === null
+    ? (uk ? "н/д" : "n/a")
+    : new Intl.NumberFormat(uk ? "uk-UA" : "en-US").format(value);
+  return uk
+    ? `Прямі: ${format(exposure.directUniqueSetCount)} · допоміжні: ${format(exposure.indirectUniqueSetCount)} · унікальні разом: ${format(exposure.totalUniqueSetCount)}`
+    : `Direct: ${format(exposure.directUniqueSetCount)} · assisting: ${format(exposure.indirectUniqueSetCount)} · unique total: ${format(exposure.totalUniqueSetCount)}`;
 }
 
 function selectedSubregionMeshIds(group: ManifestGroup, anatomyId: AnatomyIdV2): string[] {
@@ -755,7 +765,7 @@ function GroupList({ groups, exposureStates, hoveredGroupId, onHover, onSelect, 
   const withoutRecorded = groups.filter((group) => stateByGroup.get(group.groupId)?.status === "no-recorded-mapped-exposure");
   const renderGroup = (group: ManifestGroup, muted = false) => {
     const exposure = stateByGroup.get(group.groupId);
-    const count = exposure?.totalUniqueSetCount;
+    const counts = exposureCountLabel(exposure, uk);
     return <button
       className={`${styles.groupButton} ${hoveredGroupId === group.groupId ? styles.groupButtonHovered : ""} ${muted ? styles.groupButtonUnrecorded : ""}`}
       data-testid={`group-select-${group.groupId}`}
@@ -768,7 +778,7 @@ function GroupList({ groups, exposureStates, hoveredGroupId, onHover, onSelect, 
       onBlur={() => onHover(null)}
       onClick={() => onSelect(group.groupId)}
     >
-      <span>{bodyMapGroupLabel(group.groupId, group.label, locale)}</span><small>{exposureLabel(exposure, uk)}{count === null || count === undefined ? "" : ` · ${count} ${uk ? "підх." : "sets"}`}</small><b>›</b>
+      <span>{bodyMapGroupLabel(group.groupId, group.label, locale)}</span><small>{exposureLabel(exposure, uk)}</small>{counts && <small data-testid={`group-exposure-counts-${group.groupId}`}>{counts}</small>}<b>›</b>
     </button>;
   };
   return <div className={`${styles.groupList} ${compact ? styles.groupListCompact : ""}`}>

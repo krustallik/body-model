@@ -333,8 +333,36 @@ try {
   assert.equal(await page.getByTestId("body-map-data-status").innerText(), "ЧАСТКОВІ ДАНІ ЖУРНАЛУ", "overview exposes partial aggregate mapping state in the diary status badge");
   const chestExposure = page.getByTestId("group-select-chest");
   assert.equal(await chestExposure.getAttribute("data-exposure-status"), "recorded-direct");
-  assert.match(await chestExposure.innerText(), /Прямі записані підходи · мапінг частковий · 1 підх\./, "group list exposes mapped direct set count with mapping uncertainty");
+  assert.match(await chestExposure.innerText(), /Прямі записані підходи · мапінг частковий/);
+  assert.match(await page.getByTestId("group-exposure-counts-chest").innerText(), /Прямі: 1 · допоміжні: 0 · унікальні разом: 1/, "group list distinguishes direct, assisting, and unique-union set counts");
+  const mixedExposure = page.getByTestId("group-select-biceps");
+  assert.match(await mixedExposure.innerText(), /Прямі й допоміжні записані підходи/);
+  assert.match(await page.getByTestId("group-exposure-counts-biceps").innerText(), /Прямі: 1 · допоміжні: 1 · унікальні разом: 1/, "mixed direct/assisting targets may refer to the same unique physical set");
   assert.equal(await page.locator("[data-testid='body-map-exercise-list']").count(), 0, "overview keeps per-muscle exercise evidence behind muscle selection");
+
+  const coverageReview = page.getByTestId("body-map-coverage-review");
+  await coverageReview.locator(":scope > summary").click();
+  const coverageChecks = [
+    { label: "Завершені сесії", rows: 1, count: 1, filter: "sessions" },
+    { label: "Записані підходи", rows: 3, count: 3, filter: "recorded" },
+    { label: "Зіставлені підходи", rows: 2, count: 2, filter: "mapped" },
+    { label: "Частковий мапінг", rows: 2, count: 2, filter: "partial" },
+    { label: "Підходи без мапінгу", rows: 1, count: 1, filter: "unmapped" },
+  ];
+  for (const check of coverageChecks) {
+    await page.getByRole("button", { name: new RegExp(`Показати джерельні записи для показника «${check.label}»: ${check.count}`) }).click();
+    const sources = page.getByTestId("body-map-source-records");
+    await sources.waitFor({ state: "visible" });
+    assert.equal(await sources.locator("li").count(), check.rows, `${check.label} should open the matching source records`);
+    assert.ok((await sources.locator("a").count()) > 0, `${check.label} source records should link back to Training`);
+    if (check.filter === "sessions") assert.match(await sources.innerText(), /3 вправ · 3 підх\./);
+    if (check.filter === "unmapped") {
+      assert.equal(await sources.locator('li[data-projected="false"]').count(), 1, "unmapped raw source remains available for review");
+      assert.match(await sources.innerText(), /Без зіставлення з картою тіла/);
+      await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "coverage-unmapped-source-uk.png"), ...screenshotOptions });
+    }
+    await sources.getByRole("button", { name: "Закрити" }).click();
+  }
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
@@ -517,7 +545,7 @@ try {
     flows: {
       sessionEvidence: "selected-muscle direct evidence shows set details, session context, preceding exercise context, phase history, and a link to the source Training session",
       directOnlyTrend: "indirect curl exposure does not become a direct brachialis performance trend; the selected brachialis view explains the absence of directly mapped comparison sets",
-      coveragePresentation: "overall mapping status is shown by the diary badge and selected groups show direct/indirect mapped unique-set counts; aggregate completed/recorded/mapped/partial/unmapped counts and unmapped source-row drilldowns are not rendered by the B1 UI",
+      coveragePresentation: "all five aggregate coverage metrics open their corresponding saved session or set source rows, including unmapped records; group summaries show direct, assisting, and deduplicated unique-set counts separately",
       unavailableContext: "session with missing sleep and nutrition logs states unavailable without treating them as zero",
       sessionContext: "recorded session phase/load, exercise order, reps, load, RIR, rest, sleep, and nutrition context rendered inline",
       phaseEvidence: "directly mapped exercise records are grouped by training phase and expose the recorded deload context",
@@ -537,6 +565,7 @@ try {
     expectedFallbackDiagnostics,
     screenshots: [
       ...[360, 390, 768, 1280, 1440, 1920].map((width) => `overview-uk-${width}.png`),
+      "coverage-unmapped-source-uk.png",
       "chest-direct-session-context-uk.png",
       "direct-session-context-uk.png",
       "chest-subregion-uk.png",

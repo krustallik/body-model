@@ -1,11 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
 import type { AnatomyIdV2 } from "@/modules/training/body-map-catalog-v2";
 import type {
   BodyMapAnalyticsExerciseV1,
   BodyMapAnalyticsSetV1,
+  BodyMapAnalyticsCoverageSourceV1,
   BodyMapAnalyticsMonthsV1,
   BodyMapTrainingAnalyticsResponseV1,
 } from "@/modules/training/body-map-training-analytics-v1";
@@ -17,6 +18,30 @@ import styles from "./body-map-training-analytics-panel.module.css";
 
 type GroupReport = BodyMapTrainingAnalyticsResponseV1["groups"][number];
 type ViewLevel = "OVERVIEW" | "GROUP_DETAIL" | "SUBREGION_DETAIL";
+type CoverageSourceFilter = "sessions" | "recorded" | "mapped" | "partial" | "unmapped";
+
+const COVERAGE_FILTERS: Array<{ key: CoverageSourceFilter; labelUk: string; labelEn: string }> = [
+  { key: "sessions", labelUk: "Завершені сесії", labelEn: "Completed sessions" },
+  { key: "recorded", labelUk: "Записані підходи", labelEn: "Recorded sets" },
+  { key: "mapped", labelUk: "Зіставлені підходи", labelEn: "Mapped sets" },
+  { key: "partial", labelUk: "Частковий мапінг", labelEn: "Partial mappings" },
+  { key: "unmapped", labelUk: "Підходи без мапінгу", labelEn: "Sets without mapping" },
+];
+
+function coverageValue(analytics: BodyMapTrainingAnalyticsResponseV1, filter: CoverageSourceFilter): number {
+  if (filter === "sessions") return analytics.coverage.completedSessionCount;
+  if (filter === "recorded") return analytics.coverage.recordedSetCount;
+  if (filter === "mapped") return analytics.coverage.mappedSetCount;
+  if (filter === "partial") return analytics.coverage.partiallyMappedSetCount;
+  return analytics.coverage.unmappedSetCount;
+}
+
+function coverageRows(analytics: BodyMapTrainingAnalyticsResponseV1, filter: Exclude<CoverageSourceFilter, "sessions">): BodyMapAnalyticsCoverageSourceV1[] {
+  if (filter === "mapped") return analytics.coverage.sources.filter((source) => source.projectedToBodyMap);
+  if (filter === "partial") return analytics.coverage.sources.filter((source) => source.mappingCoverage === "partial");
+  if (filter === "unmapped") return analytics.coverage.sources.filter((source) => !source.projectedToBodyMap);
+  return analytics.coverage.sources;
+}
 
 function statusLabel(status: BodyMapMuscleProgressStatusV1, uk: boolean): string {
   if (uk) {
@@ -326,6 +351,82 @@ function PeriodField({ months, onChange, uk }: { months: BodyMapAnalyticsMonthsV
   </label>;
 }
 
+function CoverageSourceReview({ analytics, uk, locale }: { analytics: BodyMapTrainingAnalyticsResponseV1; uk: boolean; locale: string }) {
+  const [filter, setFilter] = useState<CoverageSourceFilter | null>(null);
+  const selectedFilter = filter;
+  const rows = selectedFilter && selectedFilter !== "sessions" ? coverageRows(analytics, selectedFilter) : [];
+  const selectedSessions = selectedFilter === "sessions" ? analytics.sessions : [];
+  const selectedLabel = COVERAGE_FILTERS.find(({ key }) => key === selectedFilter);
+  const dateLabel = (date: string) => new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${date.slice(0, 10)}T12:00:00Z`));
+  const numberLabel = (value: number) => new Intl.NumberFormat(locale).format(value);
+
+  return <details className={styles.coverageReview} data-testid="body-map-coverage-review">
+    <summary>
+      <strong>{uk ? "Покриття журналу та джерела" : "Diary coverage and sources"}</strong>
+      <span>{uk ? `${analytics.coverage.completedSessionCount} сес. · ${analytics.coverage.recordedSetCount} підх.` : `${analytics.coverage.completedSessionCount} sessions · ${analytics.coverage.recordedSetCount} sets`}</span>
+    </summary>
+    <p>{uk
+      ? "Кожен показник відкриває збережені джерельні записи. Частковий мапінг може входити до кількості зіставлених підходів; записи без мапінгу залишаються доступними окремо."
+      : "Each count opens its saved source records. Partially mapped sets may also be included in mapped totals; records without a mapping remain reviewable separately."}</p>
+    <div className={styles.coverageFilters}>
+      {COVERAGE_FILTERS.map(({ key, labelUk, labelEn }) => {
+        const label = uk ? labelUk : labelEn;
+        const value = coverageValue(analytics, key);
+        return <button
+          key={key}
+          type="button"
+          data-testid={`coverage-filter-${key}`}
+          aria-label={uk ? `Показати джерельні записи для показника «${label}»: ${value}` : `Show source records for ${label}: ${value}`}
+          aria-expanded={filter === key}
+          aria-controls={filter === key ? "body-map-source-records" : undefined}
+          onClick={() => setFilter(key)}
+        >
+          <span>{label}</span><strong>{numberLabel(value)}</strong>
+        </button>;
+      })}
+    </div>
+    {selectedFilter && selectedLabel && <section className={styles.coverageSourceRecords} id="body-map-source-records" data-testid="body-map-source-records" aria-label={uk ? "Джерельні записи" : "Source records"} aria-live="polite">
+      <header>
+        <div><h3>{uk ? `Джерела: ${selectedLabel.labelUk.toLocaleLowerCase(locale)}` : `Sources: ${selectedLabel.labelEn.toLocaleLowerCase(locale)}`}</h3>
+          <p>{selectedFilter === "mapped" || selectedFilter === "partial"
+            ? (uk ? "Частковий мапінг може одночасно входити до зіставлених записів." : "A partially mapped record may also be counted as mapped.")
+            : uk ? "Показано збережені джерельні записи за вибраним показником." : "Saved source records for the selected count."}</p></div>
+        <button type="button" onClick={() => setFilter(null)}>{uk ? "Закрити" : "Close"}</button>
+      </header>
+      {selectedFilter === "sessions"
+        ? selectedSessions.length > 0
+          ? <ul>{selectedSessions.map((session) => <li key={session.id}>
+            <strong>{dateLabel(session.sessionDate)}</strong>
+            <span>{uk ? `${session.exerciseCount} вправ · ${session.recordedSetCount} підх.` : `${session.exerciseCount} exercises · ${session.recordedSetCount} sets`}</span>
+            <a href={`/training/sessions/${session.id}`}>{uk ? "Переглянути сесію" : "Review session"}</a>
+          </li>)}</ul>
+          : <p>{uk ? "Джерельних завершених сесій немає." : "No completed source sessions are available."}</p>
+        : rows.length > 0
+          ? <ul>{rows.map((source) => {
+            const mapping = !source.projectedToBodyMap ? (uk ? "Без зіставлення з картою тіла" : "Not mapped to the Body Map")
+              : source.mappingCoverage === "partial" ? (uk ? "Частковий мапінг" : "Partial mapping")
+                : (uk ? "Зіставлено" : "Mapped");
+            const load = source.resistanceType === "RESISTANCE_BAND" && source.bandNominalResistanceKg !== null
+              ? `${numberLabel(source.bandNominalResistanceKg)} ${uk ? "кг номіналу резинки" : "kg band nominal"}`
+              : source.weightKg === null ? null : `${numberLabel(source.weightKg)} kg`;
+            const setDetails = [
+              `${uk ? "Підхід" : "Set"} ${source.setNumber}`,
+              `${source.reps} ${uk ? "повт." : "reps"}`,
+              load,
+              source.rir === null ? null : `RIR ${source.rir}`,
+            ].filter(Boolean).join(" · ");
+            return <li key={source.setId} data-mapping-coverage={source.mappingCoverage} data-projected={source.projectedToBodyMap}>
+              <strong>{dateLabel(source.sessionDate)} · {source.exerciseName}</strong>
+              <span>{setDetails}</span>
+              <small>{mapping}</small>
+              <a href={`/training/sessions/${source.sessionId}?exercise=${source.exerciseIndex}`}>{uk ? "Переглянути сесію" : "Review session"}</a>
+            </li>;
+          })}</ul>
+          : <p>{uk ? "Для цього показника немає джерельних записів." : "No source records are available for this count."}</p>}
+    </section>}
+  </details>;
+}
+
 export function BodyMapTrainingAnalyticsPanel({
   level,
   months,
@@ -370,7 +471,10 @@ export function BodyMapTrainingAnalyticsPanel({
     {requestState === "loading" && <p className={styles.notice} role="status">{uk ? "Завантажую тренувальні записи…" : "Loading training records…"}</p>}
     {requestState === "unauthorized" && <p className={styles.notice} role="status">{uk ? "Увійди, щоб переглянути власну історію тренувань." : "Sign in to view your training history."}</p>}
     {requestState === "error" && <p className={styles.notice} role="alert">{uk ? "Аналітика тимчасово недоступна. Записи тренувань не змінено." : "Analytics is temporarily unavailable. Training records were not changed."}</p>}
-    {requestState === "ready" && level === "OVERVIEW" && <p className={styles.overviewPrompt}>{uk ? "Вибери м’яз на карті або в списку, щоб одразу побачити підсумок його тренувального прогресу." : "Select a muscle on the map or in the list to see its training progress."}</p>}
+    {requestState === "ready" && level === "OVERVIEW" && analytics && <>
+      <p className={styles.overviewPrompt}>{uk ? "Вибери м’яз на карті або в списку, щоб одразу побачити підсумок його тренувального прогресу." : "Select a muscle on the map or in the list to see its training progress."}</p>
+      <CoverageSourceReview analytics={analytics} uk={uk} locale={intlLocale} />
+    </>}
     {requestState === "ready" && level !== "OVERVIEW" && analytics && <>
       <article className={styles.resultCard} data-status={assessment.status} aria-live="polite" aria-label={uk ? `Підсумок тренувального прогресу: ${title}` : `Training progress summary: ${title}`}>
         <div className={styles.resultHeading}>

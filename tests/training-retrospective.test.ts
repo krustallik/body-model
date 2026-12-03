@@ -1231,8 +1231,23 @@ describe("delete diary session without touching Garmin", () => {
     expect(db.workout.findMany).not.toHaveBeenCalled();
   });
 
-  it("rechecks an empty diary under the repository lock before cascade deletion", async () => {
-    db.strengthDiarySession.findFirst.mockResolvedValue(retrospectiveDetail({ exercises: [] }));
+  it("rechecks an empty active live diary under the repository lock before cleanup deletion", async () => {
+    db.strengthDiarySession.findFirst
+      .mockResolvedValueOnce({ id: 50, matchedWorkoutId: null })
+      .mockResolvedValueOnce({
+        profileId: 1,
+        status: SESSION_STATUS.ACTIVE,
+        entryMode: ENTRY_MODE.LIVE,
+        effectiveAccountingAt: null,
+        accountingTimeZone: null,
+        webStartedAt: workoutStartAt,
+        createdAt: workoutStartAt,
+        matchedWorkoutId: null,
+        matchStatus: MATCH_STATUS.PENDING,
+        matchMethod: null,
+        matchedAt: null,
+        matchedWorkout: null,
+      });
     db.strengthSet.count.mockResolvedValue(1);
     db.$transaction.mockImplementation(async (callback: (tx: MockDb) => unknown) => {
       const tx = { ...db };
@@ -1240,8 +1255,9 @@ describe("delete diary session without touching Garmin", () => {
       return callback(tx as MockDb);
     });
 
-    await expect(service.deleteDiarySession(50, 1)).rejects.toBeInstanceOf(ExerciseHasSetsError);
+    const result = await new TrainingRepository(db as never).deleteDiarySession(50, 1, { onlyIfEmptyActiveLive: true });
 
+    expect(result).toEqual({ deleted: false, matchedWorkoutId: null });
     expect(db.strengthDiarySession.delete).not.toHaveBeenCalled();
     expect(db.trainingSetCreateOperation.updateMany).not.toHaveBeenCalled();
   });

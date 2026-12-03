@@ -3495,10 +3495,7 @@ export class TrainingRepository {
       const committedSetCount = await tx.strengthSet.count({
         where: { sessionExercise: { sessionId } },
       });
-      if (committedSetCount > 0) {
-        if (onlyIfEmptyActiveLive) return false;
-        throw new ExerciseHasSetsError();
-      }
+      if (onlyIfEmptyActiveLive && committedSetCount > 0) return false;
       let trainingEvidence: TrainingSourceChangeEvidence | null = null;
       if (session) {
         if (session.status === SESSION_STATUS.COMPLETED) {

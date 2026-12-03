@@ -326,10 +326,11 @@ export function DiagnosticsClient() {
   const [readAttempt, setReadAttempt] = useState(0);
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshStage, setRefreshStage] = useState<string | null>(null);
+  const [diagnosticsCurrent, setDiagnosticsCurrent] = useState(false);
 
   const loadDiagnostics = useCallback(async (signal?: AbortSignal) => {
     const response = await fetchCurrentModelRead("/api/diagnostics", {
-      signal, onPending: () => setRefreshPending(true),
+      signal, onPending: () => { setDiagnosticsCurrent(false); setRefreshPending(true); },
     });
     if (!response.ok) {
       const failure = new Error(response.status === 404
@@ -346,7 +347,9 @@ export function DiagnosticsClient() {
     loadDiagnostics(controller.signal)
       .then((next) => { if (!controller.signal.aborted) {
         setData(next);
+        setDiagnosticsCurrent(true);
         setError(null);
+        setNoActiveModel(false);
         setRefreshPending(false);
         if (completionReadPendingRef.current) {
           completionReadPendingRef.current = false;
@@ -360,6 +363,7 @@ export function DiagnosticsClient() {
         const failure = cause as DiagnosticsRequestError;
         if (failure.name === "NoActiveModelDiagnosticsError") {
           setData(EMPTY_DIAGNOSTICS);
+          setDiagnosticsCurrent(true);
           setNoActiveModel(true);
         }
         setError(cause instanceof ModelRefreshPendingError
@@ -377,16 +381,18 @@ export function DiagnosticsClient() {
     const poll = async () => {
       if (controller.signal.aborted) return;
       if (Date.now() - startedAt >= 5 * 60_000) {
+        setDiagnosticsCurrent(false);
         setError(uk ? "Розрахунок ще триває. Стан можна перевірити пізніше." : "The calculation is still running. Check its status again later.");
         setRefreshPending(false);
         return;
       }
       try {
-        const response = await fetch("/api/forecast/action", { signal: controller.signal });
+        const { response, body } = await fetchRefreshStatus(controller.signal);
         if (!response.ok) throw new Error("Could not read model recalculation status");
-        const status = await response.json() as { state?: string; stage?: string | null; errorType?: string | null };
+        const status = body as { state?: string; stage?: string | null; errorType?: string | null };
         setRefreshStage(status.stage ?? null);
         if (status.state === "complete") {
+          setDiagnosticsCurrent(false);
           setRefreshPending(false);
           setRefreshStage(null);
           completionReadPendingRef.current = true;
@@ -394,6 +400,7 @@ export function DiagnosticsClient() {
           return;
         }
         if (status.state === "retry-wait") {
+          setDiagnosticsCurrent(false);
           setError(uk
             ? "Розрахунок тимчасово не завершився. Повторіть перерахунок пізніше."
             : "The calculation did not finish yet. Retry it later.");
@@ -403,6 +410,7 @@ export function DiagnosticsClient() {
         }
       } catch (cause: unknown) {
         if (!controller.signal.aborted) {
+          setDiagnosticsCurrent(false);
           setError(cause instanceof Error ? cause.message : String(cause));
           setRefreshPending(false);
         }
@@ -414,6 +422,143 @@ export function DiagnosticsClient() {
     return () => { controller.abort(); if (timer !== undefined) clearTimeout(timer); };
   }, [refreshPending, uk]);
 
+  async function fetchRefreshStatus(signal: AbortSignal): Promise<{ response: Response; body: unknown }> {
+    const requestController = new AbortController();
+    const forwardAbort = () => requestController.abort();
+    signal.addEventListener("abort", forwardAbort, { once: true });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let removeAbortListener: () => void = () => {};
+    const aborted = new Promise<never>((_resolve, reject) => {
+      const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+      removeAbortListener = () => signal.removeEventListener("abort", onAbort);
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    });
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => {
+        reject(new Error("Model refresh status request timed out"));
+        requestController.abort();
+      }, 5_000);
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const response = await fetch("/api/forecast/action", { signal: requestController.signal });
+          const body = await response.json();
+          return { response, body };
+        })(),
+        timedOut,
+        aborted,
+      ]);
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      signal.removeEventListener("abort", forwardAbort);
+      removeAbortListener();
+    }
+  }
+
+  async function submitManualRefresh(action: "initialize" | "recalculate", signal: AbortSignal): Promise<{ response: Response; body: unknown }> {
+    const requestController = new AbortController();
+    const forwardAbort = () => requestController.abort();
+    signal.addEventListener("abort", forwardAbort, { once: true });
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let removeAbortListener: () => void = () => {};
+    const aborted = new Promise<never>((_resolve, reject) => {
+      const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+      removeAbortListener = () => signal.removeEventListener("abort", onAbort);
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
+    });
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timeout = setTimeout(() => {
+        reject(new Error("Manual model refresh request timed out"));
+        requestController.abort();
+      }, 5_000);
+    });
+    try {
+      return await Promise.race([
+        (async () => {
+          const response = await fetch("/api/forecast/action", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ action }),
+            signal: requestController.signal,
+          });
+          const body = await response.json().catch(() => null);
+          return { response, body };
+        })(),
+        timedOut,
+        aborted,
+      ]);
+    } finally {
+      if (timeout !== undefined) clearTimeout(timeout);
+      signal.removeEventListener("abort", forwardAbort);
+      removeAbortListener();
+    }
+  }
+
+  async function reconcileRefreshSubmission(signal: AbortSignal, fallbackError: string, generationBaseline: number, baselineWasRetryWait: boolean) {
+    setDiagnosticsCurrent(false);
+    const startedAt = Date.now();
+    while (!signal.aborted && Date.now() - startedAt < 30_000) {
+      let status: { state?: string; stage?: string | null; generation?: number; completedGeneration?: number; manualRecalculationGeneration?: number };
+      try {
+        const { response, body } = await fetchRefreshStatus(signal);
+        if (!response.ok) throw new Error("Could not read model recalculation status");
+        status = body as typeof status;
+      } catch {
+        if (signal.aborted) return;
+        setRefreshPending(false);
+        setRefreshStage(null);
+        setError(fallbackError);
+        return;
+      }
+      const manualGeneration = status.manualRecalculationGeneration ?? 0;
+      const completedGeneration = status.completedGeneration ?? 0;
+      const manualRefreshPending = manualGeneration > completedGeneration;
+      const isNewManualRefreshPending = manualGeneration > generationBaseline && manualRefreshPending;
+      const isRetryWaitGenerationResumed = baselineWasRetryWait
+        && manualGeneration === generationBaseline && manualRefreshPending;
+      const isThisManualRefreshPending = isNewManualRefreshPending || isRetryWaitGenerationResumed;
+      if ((status.state === "queued" || status.state === "running") && isThisManualRefreshPending) {
+        setError(null);
+        setNoActiveModel(false);
+        setRefreshStage(status.stage ?? "queued");
+        setRefreshPending(true);
+        return;
+      }
+      if (status.state === "retry-wait" && isNewManualRefreshPending) {
+        setRefreshPending(false);
+        setRefreshStage(null);
+        setError(uk
+          ? "Розрахунок тимчасово не завершився. Повторіть перерахунок пізніше."
+          : "The calculation did not finish yet. Retry it later.");
+        return;
+      }
+      const manualRefreshCompleted = (manualGeneration > generationBaseline || (baselineWasRetryWait && manualGeneration === generationBaseline))
+        && completedGeneration >= manualGeneration;
+      if (status.state === "complete" && manualRefreshCompleted) {
+        setRefreshPending(false);
+        setRefreshStage(null);
+        setError(null);
+        setNoActiveModel(false);
+        completionReadPendingRef.current = true;
+        setReadAttempt((value) => value + 1);
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, 1_000);
+        const abort = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); resolve(); };
+        signal.addEventListener("abort", abort, { once: true });
+      });
+    }
+    if (!signal.aborted) {
+      setRefreshPending(false);
+      setRefreshStage(null);
+      setError(fallbackError);
+    }
+  }
+
   async function runModelAction(action: "initialize" | "recalculate") {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -422,49 +567,81 @@ export function DiagnosticsClient() {
     setRecalculating(true);
     setError(null);
     setActionComplete(null);
+    let reconcileAmbiguousSubmission = false;
+    let generationBaseline = 0;
+    let baselineWasRetryWait = false;
     try {
-      const response = await fetch("/api/forecast/action", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action }),
-        signal: controller.signal,
-      });
+      const { response: baselineResponse, body: baselineBody } = await fetchRefreshStatus(controller.signal);
+      if (!baselineResponse.ok) throw new Error("Could not read model recalculation status");
+      const baselineStatus = baselineBody as { state?: string; stage?: string | null; generation?: number; completedGeneration?: number; manualRecalculationGeneration?: number };
+      generationBaseline = baselineStatus.manualRecalculationGeneration ?? 0;
+      const baselineManualPending = generationBaseline > (baselineStatus.completedGeneration ?? 0)
+        && generationBaseline <= (baselineStatus.generation ?? 0);
+      baselineWasRetryWait = baselineStatus.state === "retry-wait" && baselineManualPending;
+      if (baselineManualPending && (baselineStatus.state === "queued" || baselineStatus.state === "running")) {
+        setDiagnosticsCurrent(false);
+        setNoActiveModel(false);
+        setRefreshStage(baselineStatus.stage ?? "queued");
+        setRefreshPending(true);
+        return;
+      }
+      reconcileAmbiguousSubmission = true;
+      const { response, body: resultBody } = await submitManualRefresh(action, controller.signal);
       if (!response.ok) {
-        const body = await response.json().catch(() => ({})) as { reason?: string; message?: string };
-        if (modelReadIsPending(body)) {
-          setRefreshPending(true);
-          const next = await loadDiagnostics(controller.signal);
-          if (controller.signal.aborted) return;
-          setData(next);
-          setRefreshPending(false);
-          setNoActiveModel(false);
+        const body = resultBody as { error?: string; reason?: string; message?: string } | null;
+        if (modelReadIsPending(body) || body?.error === "operation_in_progress" || response.status === 429 || response.status >= 500) {
+          const submissionError = uk
+            ? "Не вдалося підтвердити запуск перерахунку. Перевіряємо його стан."
+            : "Could not confirm whether recalculation was queued. Checking its status.";
+          await reconcileRefreshSubmission(controller.signal, submissionError, generationBaseline, baselineWasRetryWait);
           return;
         }
+        reconcileAmbiguousSubmission = false;
         throw new Error(action === "initialize"
-          ? initializationFailureMessage(body.reason ?? body.message, locale)
+          ? initializationFailureMessage(body?.reason ?? body?.message, locale)
           : (uk ? "Не вдалося перерахувати модель." : "Could not recalculate the model."));
       }
-      const result = await response.json().catch(() => null) as { status?: unknown; modelPublicationStatus?: unknown } | null;
+      const result = resultBody as { status?: unknown; modelPublicationStatus?: unknown } | null;
       if (result?.status === "queued") {
         setNoActiveModel(false);
+        setDiagnosticsCurrent(false);
         setRefreshStage("queued");
         setRefreshPending(true);
         return;
       }
+      const hasPublicationStatus = result?.modelPublicationStatus === "current"
+        || result?.modelPublicationStatus === "stale";
+      if (!hasPublicationStatus) {
+        const submissionError = uk
+          ? "Не вдалося підтвердити запуск перерахунку. Перевіряємо його стан."
+          : "Could not confirm whether recalculation was queued. Checking its status.";
+        await reconcileRefreshSubmission(controller.signal, submissionError, generationBaseline, baselineWasRetryWait);
+        return;
+      }
+      reconcileAmbiguousSubmission = false;
       const publicationStatus: RecalculationPublicationStatus = result?.modelPublicationStatus === "current"
         ? "current"
         : result?.modelPublicationStatus === "stale" ? "stale" : "unknown";
       const next = await loadDiagnostics(controller.signal);
       if (controller.signal.aborted) return;
       setData(next);
+      setDiagnosticsCurrent(true);
       setRefreshPending(false);
       setNoActiveModel(false);
       setActionComplete(publicationStatus);
     } catch (cause: unknown) {
       if (controller.signal.aborted) return;
+      if (reconcileAmbiguousSubmission) {
+        const submissionError = uk
+          ? "Не вдалося підтвердити запуск перерахунку. Перевіряємо його стан."
+          : "Could not confirm whether recalculation was queued. Checking its status.";
+        await reconcileRefreshSubmission(controller.signal, submissionError, generationBaseline, baselineWasRetryWait);
+        return;
+      }
       const failure = cause as DiagnosticsRequestError;
       if (failure.name === "NoActiveModelDiagnosticsError") {
         setData(EMPTY_DIAGNOSTICS);
+        setDiagnosticsCurrent(true);
         setNoActiveModel(true);
       }
       setError(cause instanceof ModelRefreshPendingError
@@ -491,28 +668,30 @@ export function DiagnosticsClient() {
     : false;
   const actionLabel = noActiveModel ? noActiveCopy.primaryAction : recalculateCopy.action;
   const actionLoadingLabel = noActiveModel ? noActiveCopy.loadingAction : recalculateCopy.loadingAction;
+  const hasCurrentDiagnostics = Boolean(data && diagnosticsCurrent && !refreshPending && !recalculating);
 
   return <main className={styles.page} aria-busy={refreshPending || recalculating}>
     <div className={styles.topbar}><Link className={styles.brand} href="/dashboard">BodyCast<span>{uk ? "Прозорість моделі" : "Model transparency"}</span></Link><AppNav active="diagnostics" /></div>
     <header className={styles.hero}>
       <div><p className={styles.eyebrow}>{uk ? "Діагностика · не оцінка здоров’я" : "Diagnostics · not a health score"}</p><h1>{uk ? "Що модель знає — і чого не знає." : "What the model knows—and what it does not."}</h1><p>{uk ? "Тут кілька окремих перевірок: дані, підлаштування під вас, пропуски й прогноз. Одного спільного бала немає." : "There are several separate checks: data, tuning to you, gaps, and forecast. There is no single overall score."}</p></div>
     </header>
-    {data && <aside className={styles.accuracyNotice} role="note"><strong>{accuracyEvidence.title}</strong><span>{accuracyEvidence.detail}</span></aside>}
-    {!data && !error && <section className={styles.loading} aria-live="polite">{refreshPending ? (uk ? "Модель оновлюється. Перевіряємо готовність…" : "Model updating. Checking readiness…") : (uk ? "Завантажуємо стан моделі…" : "Loading model status…")}</section>}
+    {hasCurrentDiagnostics && <aside className={styles.accuracyNotice} role="note"><strong>{accuracyEvidence.title}</strong><span>{accuracyEvidence.detail}</span></aside>}
+    {!hasCurrentDiagnostics && !error && !refreshPending && !recalculating && <section className={styles.loading} role="status" aria-live="polite">{uk ? "Завантажуємо стан моделі…" : "Loading model status…"}</section>}
     {error && <section className={styles.error} role="status"><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : noActiveModel ? (uk ? "Модель ще не створена" : "Model not created yet") : (uk ? "Діагностика недоступна" : "Diagnostics unavailable")}</strong><span>{error}</span><div className={styles.actions}>
       {!noActiveModel && <button type="button" disabled={recalculating || refreshPending} onClick={() => { setError(null); setReadAttempt((value) => value + 1); }}>{uk ? "Повторити перевірку" : "Check again"}</button>}
       <button type="button" disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button><Link href="/dashboard">{uk ? "Перейти до огляду" : "Go to dashboard"}</Link><Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
-    {data && <>
+    {recalculating || (refreshPending && !error) ? (
+      <section className={styles.actionProgress} role="status" aria-live="polite" aria-busy="true">
+        <span className={styles.actionProgressMarker} aria-hidden="true" />
+        <div><strong>{uk ? "Перераховуємо модель" : "Recalculating the model"}</strong><span>{uk ? "Розрахунок триває на сервері й завершиться, навіть якщо закрити цю сторінку." : "The calculation continues on the server if you leave this page."}{refreshStageLabel(refreshStage, uk) ? ` · ${refreshStageLabel(refreshStage, uk)}` : ""}</span></div>
+      </section>
+    ) : null}
+    {hasCurrentDiagnostics && data && <>
       <section className={styles.recalculateBanner} aria-label={actionLabel}>
         <div><strong>{diagnosticsRecalculateTitle({ noActiveModel, needsRecalculation, daysModeled: data.dataContinuity.modeledDayCount }, locale)}<HelpTip>{uk ? "Кнопка бере записи з таблиці «Історія», заново рахує фізіологічну модель, зберігає результат і за потреби сама оцінює стан після пропуску для Діагностики, Прогнозу та Цілі. Самі записи здоров’я вона не змінює." : "This reads Health History, recalculates the physiology model, saves results, and when needed estimates state after a data gap for Diagnostics, Forecast, and Goal. It does not edit health records."}</HelpTip></strong><span>{noActiveModel ? noActiveCopy.detail : recalculateCopy.hint}</span>{error && noActiveModel && <span>{error}</span>}</div>
         <button type="button" className={needsRecalculation || noActiveModel ? styles.recalculatePrimary : styles.recalculateSecondary} disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button>
       </section>
-      {recalculating || (refreshPending && !error) ? (
-        <section className={styles.actionProgress} role="status" aria-live="polite" aria-busy="true">
-          <span className={styles.actionProgressMarker} aria-hidden="true" />
-          <div><strong>{uk ? "Перераховуємо модель" : "Recalculating the model"}</strong><span>{uk ? "Розрахунок триває на сервері й завершиться, навіть якщо закрити цю сторінку." : "The calculation continues on the server if you leave this page."}{refreshStageLabel(refreshStage, uk) ? ` · ${refreshStageLabel(refreshStage, uk)}` : ""}</span></div>
-        </section>
-      ) : actionComplete ? (
+      {actionComplete ? (
         <p className={styles.actionComplete} role="status" aria-live="polite">{recalculateCompletionMessage(actionComplete, locale)}</p>
       ) : null}
 

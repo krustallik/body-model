@@ -27,10 +27,10 @@ export async function GET(request: Request): Promise<Response> {
     where: { profileId: principal.profileId },
     select: {
       requestedGeneration: true, completedGeneration: true, lastProgressStage: true,
-      lastProgressAt: true, lastErrorType: true, nextAttemptAt: true,
+      manualRecalculationGeneration: true, lastProgressAt: true, lastErrorType: true, nextAttemptAt: true,
     },
   });
-  if (!job) return Response.json({ state: "idle" });
+  if (!job) return Response.json({ state: "idle", generation: 0, completedGeneration: 0, manualRecalculationGeneration: 0 });
   const pending = job.requestedGeneration > job.completedGeneration;
   const state = !pending ? "complete"
     : job.lastProgressStage === "retry-wait" ? "retry-wait"
@@ -39,6 +39,7 @@ export async function GET(request: Request): Promise<Response> {
     state,
     generation: job.requestedGeneration,
     completedGeneration: job.completedGeneration,
+    manualRecalculationGeneration: job.manualRecalculationGeneration,
     stage: job.lastProgressStage,
     updatedAt: job.lastProgressAt?.toISOString() ?? null,
     errorType: pending ? job.lastErrorType : null,

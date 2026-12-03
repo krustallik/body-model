@@ -90,6 +90,7 @@ describe("forecast action durable recalculation route", () => {
     database.refreshJob.mockResolvedValue({
       requestedGeneration: 8,
       completedGeneration: 7,
+      manualRecalculationGeneration: 8,
       lastProgressStage: "retry-wait",
       lastProgressAt: new Date("2041-03-01T10:00:00Z"),
       lastErrorType: "DatabaseError",
@@ -101,9 +102,21 @@ describe("forecast action durable recalculation route", () => {
       state: "retry-wait",
       generation: 8,
       completedGeneration: 7,
+      manualRecalculationGeneration: 8,
       errorType: "DatabaseError",
       retryAt: "2041-03-01T10:01:00.000Z",
     });
-    expect(database.refreshJob).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 1 } }));
+    expect(database.refreshJob).toHaveBeenCalledWith(expect.objectContaining({
+      where: { profileId: 1 },
+      select: expect.objectContaining({ manualRecalculationGeneration: true }),
+    }));
+  });
+
+  it("returns a zero manual generation when no refresh job exists", async () => {
+    database.refreshJob.mockResolvedValue(null);
+    const response = await GET(new Request("http://localhost/api/forecast/action"));
+    await expect(response.json()).resolves.toEqual({
+      state: "idle", generation: 0, completedGeneration: 0, manualRecalculationGeneration: 0,
+    });
   });
 });

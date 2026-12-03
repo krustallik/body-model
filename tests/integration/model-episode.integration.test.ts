@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createServer, request as createHttpRequest } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1432,6 +1432,115 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       else process.env.BODYCAST_QA_MODE = previousQaMode;
       if (previousQaNow === undefined) delete process.env.BODYCAST_QA_NOW;
       else process.env.BODYCAST_QA_NOW = previousQaNow;
+    }
+  }, 90_000);
+
+  it("coalesces concurrent manual recalculations from separate processes into one pending generation", async () => {
+    await prepareCurrentForecastV2(now);
+
+    let releaseProfileLock!: () => void;
+    let markProfileLockHeld!: () => void;
+    const profileLockReleased = new Promise<void>((resolve) => { releaseProfileLock = resolve; });
+    const profileLockHeld = new Promise<void>((resolve) => { markProfileLockHeld = resolve; });
+    const queueUrl = pathToFileURL(resolve(process.cwd(), "src/modules/training/training-refresh-queue.ts")).href;
+    const childScript = `
+      const { PrismaClient } = await import("@prisma/client");
+      const queueModule = await import(${JSON.stringify(queueUrl)});
+      const enqueueManualModelRecalculationInTransaction = queueModule.enqueueManualModelRecalculationInTransaction
+        ?? queueModule.default?.enqueueManualModelRecalculationInTransaction;
+      const prisma = new PrismaClient();
+      try {
+        const generation = await prisma.$transaction((tx) => enqueueManualModelRecalculationInTransaction(tx, {
+          profileId: 1,
+          dirtyFromDate: ${JSON.stringify(episodeStart)},
+        }));
+        process.stdout.write(JSON.stringify({ generation }));
+      } finally {
+        await prisma.$disconnect();
+      }
+    `;
+    const children: Array<ReturnType<typeof spawn>> = [];
+    const childResults: Array<Promise<{ generation: number }>> = [];
+    let profileLockTask: Promise<void> | null = null;
+
+    try {
+      profileLockTask = prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT pg_advisory_xact_lock(
+            CAST(${PHYSIOLOGY_V7_PROFILE_LOCK_NAMESPACE} AS integer),
+            CAST(${1} AS integer)
+          ) IS NULL AS locked
+        `;
+        markProfileLockHeld();
+        await profileLockReleased;
+      });
+      await profileLockHeld;
+
+      for (let index = 0; index < 2; index += 1) {
+        const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", childScript], {
+          cwd: process.cwd(),
+          env: process.env,
+          stdio: ["ignore", "pipe", "pipe"],
+        });
+        children.push(child);
+        const childResult = new Promise<{ generation: number }>((resolve, reject) => {
+          let stdout = "";
+          let stderr = "";
+          child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+          child.stderr?.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
+          child.once("error", reject);
+          child.once("close", (code) => {
+            if (code !== 0) {
+              reject(new Error(`Manual recalculation child exited ${code}: ${stderr}`));
+              return;
+            }
+            try {
+              resolve(JSON.parse(stdout) as { generation: number });
+            } catch (error) {
+              reject(new Error(`Manual recalculation child returned invalid output: ${stdout}; ${String(error)}`));
+            }
+          });
+        });
+        void childResult.catch(() => undefined);
+        childResults.push(childResult);
+      }
+
+      const deadline = Date.now() + 10_000;
+      let waitingProcessCount = 0;
+      while (Date.now() < deadline) {
+        const waitingLocks = await prisma.$queryRaw<Array<{ count: bigint }>>`
+          SELECT count(*)::bigint AS count
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND granted = false
+            AND classid = CAST(${PHYSIOLOGY_V7_PROFILE_LOCK_NAMESPACE} AS oid)
+            AND objid = CAST(${1} AS oid)
+            AND objsubid = 2
+        `;
+        waitingProcessCount = Number(waitingLocks[0]?.count ?? BigInt(0));
+        if (waitingProcessCount >= 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(waitingProcessCount).toBe(2);
+
+      releaseProfileLock();
+      await profileLockTask;
+      const results = await Promise.all(childResults);
+      expect(results.map(({ generation }) => generation)).toEqual([1, 1]);
+
+      const queued = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+      expect(queued).toMatchObject({
+        requestedGeneration: 1,
+        completedGeneration: 0,
+        manualRecalculationGeneration: 1,
+      });
+      expect(queued.requestedGeneration).toBeGreaterThan(queued.completedGeneration);
+    } finally {
+      releaseProfileLock();
+      if (profileLockTask) await profileLockTask.catch(() => undefined);
+      for (const child of children) {
+        if (child.exitCode === null && !child.killed) child.kill();
+      }
     }
   }, 90_000);
 

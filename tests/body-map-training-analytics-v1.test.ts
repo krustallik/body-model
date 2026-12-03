@@ -4,6 +4,7 @@ import { buildExerciseAnatomySnapshotV1 } from "@/modules/training/exercise-anat
 import { buildExerciseMuscleMappingSnapshotV7 } from "@/model/physiology-v7/exercise-muscle-mapping-v7";
 import {
   buildBodyMapTrainingAnalyticsV1,
+  bodyMapAnatomyBelongsToGroupV1,
   bodyMapLocalDateV1,
   type BodyMapAnalyticsSessionInputV1,
 } from "@/modules/training/body-map-training-analytics-v1";
@@ -26,6 +27,7 @@ function session(input: {
   trainingLocalDate?: string | null;
   createdAt?: Date;
   accountingTimeZone?: string | null;
+  loadAccountingOverride?: unknown;
 }): BodyMapAnalyticsSessionInputV1 {
   const at = new Date(`${input.date}T17:00:00.000Z`);
   return {
@@ -59,6 +61,7 @@ function session(input: {
         weightKg: input.weightKg,
         bandNominalResistanceKg: null,
         rir: input.rir === undefined ? 2 : input.rir,
+        loadAccountingOverride: input.loadAccountingOverride,
         restBeforeSeconds: input.restBeforeSecondsBySet
           ? input.restBeforeSecondsBySet[index] ?? null
           : input.restBeforeSeconds ?? null,
@@ -69,6 +72,49 @@ function session(input: {
 }
 
 describe("Body Map training analytics v1", () => {
+  it("keeps anatomy membership aligned to the canonical Body Map groups", () => {
+    expect(bodyMapAnatomyBelongsToGroupV1("pectoralis_major_clavicular_head", "chest")).toBe(true);
+    expect(bodyMapAnatomyBelongsToGroupV1("biceps_brachii", "chest")).toBe(false);
+  });
+
+  it("keeps saved coverage source notes explicit when partial and unmapped sets coexist", () => {
+    const mapped = session({ id: 21, date: "2026-09-01", weightKg: 12 });
+    const unmapped = session({ id: 22, date: "2026-09-02", weightKg: 12 });
+    unmapped.exercises[0]!.muscleMappingSnapshot = null;
+    unmapped.exercises[0]!.sourceExerciseCatalog = { stableKey: null };
+
+    const result = buildBodyMapTrainingAnalyticsV1({
+      weeks: 4,
+      now: new Date("2026-09-10T00:00:00Z"),
+      sessions: [mapped, unmapped],
+    });
+
+    expect(result.coverage.note).toMatch(/some sets are unmapped and others have partial anatomy mapping/);
+    expect(result.coverage).toMatchObject({ partiallyMappedSetCount: 1, unmappedSetCount: 1 });
+  });
+
+  it("projects legacy non-negative assistance overrides as signed assistance without rewriting the source", () => {
+    const assisted = session({ id: 23, date: "2026-09-01", weightKg: 0, setCount: 1, loadAccountingOverride: { assistanceLoadKg: 20 } });
+    const assistedV2 = session({ id: 24, date: "2026-09-02", weightKg: 0, setCount: 1, loadAccountingOverride: { schemaVersion: 2, assistanceLoadKgSigned: -15 } });
+    const before = structuredClone(assisted.exercises[0]!.sets[0]!.loadAccountingOverride);
+    const beforeV2 = structuredClone(assistedV2.exercises[0]!.sets[0]!.loadAccountingOverride);
+    assisted.exercises[0]!.resistanceType = "ASSISTANCE";
+    assistedV2.exercises[0]!.resistanceType = "ASSISTANCE";
+
+    const result = buildBodyMapTrainingAnalyticsV1({
+      weeks: 4,
+      now: new Date("2026-09-10T00:00:00Z"),
+      sessions: [assisted, assistedV2],
+    });
+    const assistanceLoads = result.groups.find(({ groupId }) => groupId === "chest")!.exercises
+      .filter(({ resistanceType }) => resistanceType === "ASSISTANCE")
+      .flatMap(({ sets }) => sets.map(({ assistanceLoadKgSigned }) => assistanceLoadKgSigned));
+
+    expect(assistanceLoads).toEqual([-20, -15]);
+    expect(assisted.exercises[0]!.sets[0]!.loadAccountingOverride).toEqual(before);
+    expect(assistedV2.exercises[0]!.sets[0]!.loadAccountingOverride).toEqual(beforeV2);
+  });
+
   it("uses the selected calendar date for date-only sessions, never their entry timestamp", () => {
     const result = buildBodyMapTrainingAnalyticsV1({
       weeks: 4,

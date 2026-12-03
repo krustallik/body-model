@@ -640,39 +640,47 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
             {pickedMessage && <div className={styles.viewerMessage} aria-live="polite">{pickedMessage}</div>}
             {assetError && <div role="alert" className={styles.assetError}>{uk ? "3D-модель недоступна або не пройшла перевірку. Показано спрощену карту." : "The 3D model is unavailable or failed validation. A simplified map is shown."}</div>}
           </div>
-          <div className={styles.viewerControls}>
-            {hasMuscleSelection && <button
-              className={styles.viewerSizeToggle}
-              type="button"
-              aria-controls="body-map-scene"
-              aria-pressed={viewerExpanded}
-              data-testid="viewer-size-toggle"
-              onClick={() => setViewerExpanded((expanded) => !expanded)}
-            >{uk ? (viewerExpanded ? "Зменшити карту" : "Збільшити карту") : (viewerExpanded ? "Reduce map" : "Expand map")}</button>}
-            <button data-testid="view-front" onClick={() => selectCameraPreset("front")}>{uk ? "Спереду" : "Front"}</button>
-            <button data-testid="view-back" onClick={() => selectCameraPreset("back")}>{uk ? "Ззаду" : "Back"}</button>
-            <button data-testid="view-left" onClick={() => selectCameraPreset("left")}>{uk ? "Ліворуч" : "Left"}</button>
-            <button data-testid="view-right" onClick={() => selectCameraPreset("right")}>{uk ? "Праворуч" : "Right"}</button>
-            <button data-testid="view-reset" onClick={() => selectCameraPreset("reset")}>{uk ? "Скинути ракурс" : "Reset camera"}</button>
-            {navState.level !== "OVERVIEW" && <>
-              <span className={styles.controlDivider} />
-              <button aria-pressed={pageState.mode === "muscle" && !pageState.deep} onClick={() => commitPageState({ ...pageStateRef.current, mode: "muscle", deep: false })}>{uk ? "М’язи" : "Muscle view"}</button>
-              <button aria-pressed={showSurfaceSupport} onClick={() => selectDisplayMode(showSurfaceSupport ? showSkeletalContext ? "skeleton" : "muscle" : showSkeletalContext ? "both-context" : "fascia")}>{uk ? "Фасції та сухожилля" : "Fascia/tendon context"}</button>
-              <button aria-pressed={showSkeletalContext} onClick={() => selectDisplayMode(showSkeletalContext ? showSurfaceSupport ? "fascia" : "muscle" : showSurfaceSupport ? "both-context" : "skeleton")}>{uk ? "Скелет" : "Skeleton context"}</button>
-              <button aria-pressed={pageState.deep} onClick={toggleDeepMode}>{uk ? "Глибокі м’язи" : "Deep muscles"}</button>
-              <button onClick={() => navState.level === "SUBREGION_DETAIL" ? back() : commitPageState({ ...pageStateRef.current, mode: "muscle", deep: false })}>{uk ? "Повернути вигляд групи" : "Restore group view"}</button>
-            </>}
+          <div className={styles.viewerToolbar}>
+            <div className={styles.viewerToolbarHeading}>
+              <span className={styles.kicker}>{uk ? "КЕРУВАННЯ КАРТОЮ" : "MAP CONTROLS"}</span>
+              <span>{uk ? "Перетягни для обертання · прокрути для масштабу" : "Drag to rotate · scroll to zoom"}</span>
+            </div>
+            <div className={styles.viewerControls} role="group" aria-label={uk ? "Ракурс тіла" : "Body view"}>
+              {hasMuscleSelection && <button
+                className={styles.viewerSizeToggle}
+                type="button"
+                aria-controls="body-map-scene"
+                aria-pressed={viewerExpanded}
+                data-testid="viewer-size-toggle"
+                onClick={() => setViewerExpanded((expanded) => !expanded)}
+              >{uk ? (viewerExpanded ? "Зменшити вигляд" : "Більший вигляд") : (viewerExpanded ? "Reduce view" : "Larger view")}</button>}
+              <button data-testid="view-front" aria-pressed={pageState.view === "front" || pageState.view === "default"} onClick={() => selectCameraPreset("front")}>{uk ? "Спереду" : "Front"}</button>
+              <button data-testid="view-back" aria-pressed={pageState.view === "back"} onClick={() => selectCameraPreset("back")}>{uk ? "Ззаду" : "Back"}</button>
+              <button data-testid="view-left" aria-pressed={pageState.view === "left"} onClick={() => selectCameraPreset("left")}>{uk ? "Ліворуч" : "Left"}</button>
+              <button data-testid="view-right" aria-pressed={pageState.view === "right"} onClick={() => selectCameraPreset("right")}>{uk ? "Праворуч" : "Right"}</button>
+              <button data-testid="view-reset" onClick={() => selectCameraPreset("reset")}>{uk ? "Скинути" : "Reset"}</button>
+            </div>
+            <details className={styles.viewerOptions}>
+              <summary>{uk ? "Шари та якість" : "Layers & quality"}<span>{uk ? "Додаткові параметри перегляду" : "Optional view settings"}</span></summary>
+              <div className={styles.viewerOptionBody}>
+                {navState.level !== "OVERVIEW" && <div className={styles.viewerControls} role="group" aria-label={uk ? "Шари моделі" : "Model layers"}>
+                  <button aria-pressed={pageState.mode === "muscle" && !pageState.deep} onClick={() => commitPageState({ ...pageStateRef.current, mode: "muscle", deep: false })}>{uk ? "М’язи" : "Muscles"}</button>
+                  <button aria-pressed={showSurfaceSupport} onClick={() => selectDisplayMode(showSurfaceSupport ? showSkeletalContext ? "skeleton" : "muscle" : showSkeletalContext ? "both-context" : "fascia")}>{uk ? "Фасції та сухожилля" : "Fascia and tendons"}</button>
+                  <button aria-pressed={showSkeletalContext} onClick={() => selectDisplayMode(showSkeletalContext ? showSurfaceSupport ? "fascia" : "muscle" : showSurfaceSupport ? "both-context" : "skeleton")}>{uk ? "Скелет" : "Skeleton"}</button>
+                  <button aria-pressed={pageState.deep} onClick={toggleDeepMode}>{uk ? "Глибокі м’язи" : "Deep muscles"}</button>
+                  <button onClick={() => navState.level === "SUBREGION_DETAIL" ? back() : commitPageState({ ...pageStateRef.current, mode: "muscle", deep: false })}>{uk ? "Вигляд групи" : "Group view"}</button>
+                </div>}
+                <label className={styles.qualityControl}>{uk ? "Якість зображення" : "Visual quality"}
+                  <select data-testid="graphics-quality" value={graphicsQuality} onChange={(event) => setGraphicsQuality(event.currentTarget.value as GraphicsQuality)}>
+                    <option value="auto">{uk ? "Авто" : "Auto"}</option><option value="high">{uk ? "Висока" : "High"}</option><option value="balanced">{uk ? "Збалансована" : "Balanced"}</option><option value="low">{uk ? "Низька" : "Low"}</option>
+                  </select>
+                </label>
+              </div>
+            </details>
           </div>
           <output className={styles.performance} data-testid="runtime-performance" hidden aria-hidden="true">
             {runtimePerformance ? JSON.stringify(runtimePerformance) : "pending"}
           </output>
-          <div className={styles.viewerControls}>
-            <label className={styles.qualityControl}>{uk ? "Якість зображення" : "Visual quality"}
-              <select data-testid="graphics-quality" value={graphicsQuality} onChange={(event) => setGraphicsQuality(event.currentTarget.value as GraphicsQuality)}>
-                <option value="auto">{uk ? "Авто" : "Auto"}</option><option value="high">{uk ? "Висока" : "High"}</option><option value="balanced">{uk ? "Збалансована" : "Balanced"}</option><option value="low">{uk ? "Низька" : "Low"}</option>
-              </select>
-            </label>
-          </div>
         </div>
 
         <aside className={styles.panel}>

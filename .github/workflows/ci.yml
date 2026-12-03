@@ -188,9 +188,9 @@ jobs:
       matrix:
         include:
           - shard: 1
-            testArgs: "--shard=1/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --exclude=tests/integration/profile-health-sync-preferences.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
+            testArgs: "--shard=1/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --exclude=tests/integration/profile-health-sync-preferences.integration.test.ts --exclude=tests/integration/forecast-action-next-tab-close.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
           - shard: 2
-            testArgs: "--shard=2/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --exclude=tests/integration/profile-health-sync-preferences.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
+            testArgs: "--shard=2/2 --exclude=tests/integration/auth-multiuser.integration.test.ts --exclude=tests/integration/multiuser-migration-upgrade.integration.test.ts --exclude=tests/integration/empty-install-schema-inventory.integration.test.ts --exclude=tests/integration/fresh-empty-install.integration.test.ts --exclude=tests/integration/training-manual-retrospective.integration.test.ts --exclude=tests/integration/training-no-sync-lifecycle.integration.test.ts --exclude=tests/integration/training-session-reorder.integration.test.ts --exclude=tests/integration/profile-health-sync-preferences.integration.test.ts --exclude=tests/integration/forecast-action-next-tab-close.integration.test.ts --testNamePattern='^(?!.*(?:completes Training edits through Health coordination, stale-worker fencing, and restart recovery|rebuilds and clears an acknowledged legacy Stepper block only after stable publication)).*$'"
           - shard: 3
             testArgs: "tests/integration/health-sync.integration.test.ts --exclude=tests/integration/auth-multiuser.integration.test.ts --testNamePattern='completes Training edits through Health coordination, stale-worker fencing, and restart recovery'"
           - shard: 4
@@ -344,6 +344,12 @@ jobs:
 
       - name: Run Auth/multi-user PostgreSQL integration
         run: npm run test:integration -- tests/integration/auth-multiuser.integration.test.ts
+
+      - name: Install Chromium for real Next.js disconnect proof
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify Forecast action survives a real Chromium tab close
+        run: npm run test:integration -- tests/integration/forecast-action-next-tab-close.integration.test.ts
 
       - name: Create isolated empty-install test database
         run: psql "$DATABASE_URL" --no-psqlrc --set=ON_ERROR_STOP=1 -c 'CREATE DATABASE bodycast_training_postcommit_empty_install_test OWNER bodycast_test_runner'

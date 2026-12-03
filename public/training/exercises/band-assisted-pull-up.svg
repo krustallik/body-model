@@ -1,17 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" role="img" aria-labelledby="title desc">
   <title id="title">Band-assisted pull-up</title>
-  <desc id="desc">Original BodyCast exercise illustration: a person holds a pull-up bar while an elastic band supports one foot.</desc>
+  <desc id="desc">Original BodyCast exercise illustration: a person grips the bar overhead while a band anchored to the bar supports one foot.</desc>
   <rect width="480" height="320" rx="24" fill="#f2f0eb"/>
   <path d="M88 64h304" fill="none" stroke="#343b45" stroke-linecap="round" stroke-width="12"/>
   <path d="M124 64v28m232-28v28" fill="none" stroke="#343b45" stroke-linecap="round" stroke-width="9"/>
   <circle cx="239" cy="112" r="23" fill="#d5a887"/>
   <path d="M218 108q20-35 42 0" fill="none" stroke="#343b45" stroke-linecap="round" stroke-width="7"/>
   <path d="M219 139 202 205q-2 10 8 13l25 4 11-43 15 43 29-5q10-2 7-13l-21-66" fill="#4c5965" stroke="#343b45" stroke-linejoin="round" stroke-width="7"/>
-  <path d="m222 147-45-39q-11-9-19 2l-12 17m91 26 41-45q9-10 18 0l17 19" fill="none" stroke="#d5a887" stroke-linecap="round" stroke-linejoin="round" stroke-width="12"/>
-  <path d="m147 126-8-35m8 35 15-37m-15 37-25-24" fill="none" stroke="#d5a887" stroke-linecap="round" stroke-width="8"/>
-  <path d="M203 220c-7 20-8 39-2 57m64-55c11 12 21 24 31 37" fill="none" stroke="#4c5965" stroke-linecap="round" stroke-width="17"/>
-  <path d="M201 277c14 10 37 10 53 2m42-20 23 3" fill="none" stroke="#343b45" stroke-linecap="round" stroke-width="10"/>
-  <path d="M148 128c-8 45-3 83 21 111 13 15 25 26 35 38" fill="none" stroke="#c96f5c" stroke-linecap="round" stroke-width="7"/>
-  <path d="M192 270q9-9 19-4l8 9q-8 11-21 7z" fill="#c96f5c" stroke="#9f5145" stroke-width="4"/>
+  <path d="m222 147-43-42q-10-10-20 0l-10 13m108 29 43-42q10-10 20 0l10 13" fill="none" stroke="#d5a887" stroke-linecap="round" stroke-linejoin="round" stroke-width="12"/>
+  <path d="m149 118-8-43m8 43 14-43m-14 43-25-29m189 29 8-43m-8 43-14-43m14 43 25-29" fill="none" stroke="#d5a887" stroke-linecap="round" stroke-width="8"/>
+  <path d="M203 220c-7 20-8 38-2 53m64-51c11 12 21 24 31 37" fill="none" stroke="#4c5965" stroke-linecap="round" stroke-width="17"/>
+  <path d="M201 273c14 10 36 10 52 2m43-16 23 3" fill="none" stroke="#343b45" stroke-linecap="round" stroke-width="10"/>
+  <path d="M139 67c-4 46-5 89 7 125 11 33 25 56 48 80" fill="none" stroke="#c96f5c" stroke-linecap="round" stroke-width="7"/>
+  <path d="M187 266q9-9 19-4l9 9q-8 11-21 7z" fill="#c96f5c" stroke="#9f5145" stroke-width="4"/>
   <path d="M68 284h344" fill="none" stroke="#d9d4ca" stroke-linecap="round" stroke-width="4"/>
 </svg>

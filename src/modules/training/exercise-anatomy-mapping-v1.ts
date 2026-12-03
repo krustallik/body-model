@@ -27,6 +27,10 @@ export const ANATOMY_TAXONOMY_V1_VERSION = "bodycast-anatomy-taxonomy-v1" as con
 export const EXERCISE_ANATOMY_SNAPSHOT_V1_CONTRACT =
   "bodycast-exercise-anatomy-snapshot-v1" as const;
 export const EXERCISE_ANATOMY_SNAPSHOT_PROPERTY = "anatomyMappingSnapshotV1" as const;
+const LEGACY_V1_UNMAPPED_CANONICAL_KEYS = new Set([
+  "band_assisted_pull_up",
+  "barbell_wrist_curl",
+]);
 
 /** Reuse the existing V7 group IDs as the sole analytics-group ID source. */
 export const ANATOMY_ANALYTICS_GROUP_IDS_V1 = CANONICAL_MUSCLE_GROUPS_V7;
@@ -720,7 +724,8 @@ export function parseExerciseAnatomySnapshotV1(value: unknown): ExerciseAnatomyS
     if (reason !== "missing-stable-key" && reason !== "unregistered-stable-key" && reason !== "invalid-recorded-snapshot") return null;
     const stableKey = typeof raw.stableKey === "string" && raw.stableKey.length > 0 ? raw.stableKey : null;
     if (reason === "missing-stable-key" && stableKey !== null) return null;
-    if (reason === "unregistered-stable-key" && (stableKey === null || lookupExerciseAnatomyMappingV1(stableKey))) return null;
+    if (reason === "unregistered-stable-key" && (stableKey === null
+      || (lookupExerciseAnatomyMappingV1(stableKey) && !LEGACY_V1_UNMAPPED_CANONICAL_KEYS.has(stableKey)))) return null;
     return unavailableSnapshot(stableKey, reason);
   }
   if (raw.availability !== "available") return null;

@@ -108,6 +108,32 @@ describe("versioned exercise anatomy mapping v1", () => {
     expect(ANATOMY_EVIDENCE_SOURCES_V1.find(({ id }) => id === "band-assisted-pullup-jasc")?.domain).toBe("acute-performance");
   });
 
+  it("preserves legacy unavailable snapshots for newly mapped stable keys", () => {
+    for (const stableKey of ["band_assisted_pull_up", "barbell_wrist_curl"] as const) {
+      const legacyUnavailable = {
+        ...buildExerciseAnatomySnapshotV1("legacy-unmapped-key"),
+        stableKey,
+      };
+      const stored = {
+        ...buildExerciseMuscleMappingSnapshotV7(stableKey),
+        anatomyMappingSnapshotV1: legacyUnavailable,
+      };
+      const storedBefore = structuredClone(stored);
+
+      expect(parseExerciseAnatomySnapshotFromCombinedV1(stored)).toMatchObject({
+        availability: "unavailable",
+        stableKey,
+        reason: "unregistered-stable-key",
+      });
+      expect(resolveStoredExerciseAnatomySnapshotV1(stored)).toMatchObject({
+        availability: "unavailable",
+        stableKey,
+        reason: "unregistered-stable-key",
+      });
+      expect(stored).toEqual(storedBefore);
+    }
+  });
+
   it("does not resolve custom exercises by display-name similarity", () => {
     const custom = buildExerciseAnatomySnapshotV1("custom incline press");
     expect(custom).toMatchObject({

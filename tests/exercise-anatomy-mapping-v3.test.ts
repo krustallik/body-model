@@ -91,6 +91,26 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
     expect(legacySnapshot).toEqual(before);
   });
 
+  it("keeps V3 projection available when a combined record has a legacy unavailable V1 snapshot", () => {
+    for (const stableKey of ["band_assisted_pull_up", "barbell_wrist_curl"] as const) {
+      const legacyUnavailable = {
+        ...buildExerciseAnatomySnapshotV1("legacy-unmapped-key"),
+        stableKey,
+      };
+      const stored = {
+        ...exerciseMappingSnapshotWithAnatomyV1(stableKey),
+        anatomyMappingSnapshotV1: legacyUnavailable,
+      };
+      const storedBefore = structuredClone(stored);
+
+      expect(resolveBodyMapExerciseMappingV3(stored)).toMatchObject({
+        stableKey,
+        mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_VERSION,
+      });
+      expect(stored).toEqual(storedBefore);
+    }
+  });
+
   it("keeps pull-up direct exposure limited to latissimus and preserves old v3 snapshots", () => {
     for (const stableKey of ["pull_up", "band_assisted_pull_up"] as const) {
       const current = EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get(stableKey)!;

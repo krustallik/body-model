@@ -99,7 +99,7 @@
 .evidenceCard > strong { color: var(--text); }
 .evidenceHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .evidenceHeader strong { color: var(--text); font-variant-numeric: tabular-nums; }
-.evidenceHeader a { color: var(--primary-strong); text-decoration: underline; text-underline-offset: 2px; }
+.evidenceHeader a { display: inline-flex; min-height: 44px; align-items: center; color: var(--primary-strong); text-decoration: underline; text-underline-offset: 2px; }
 .evidenceHeader a:focus-visible { outline: 2px solid var(--primary-strong); outline-offset: 3px; }
 .setEvidenceList { display: grid; gap: 3px; margin: 0; padding-left: 18px; color: var(--text-secondary); font-size: 13px; line-height: 1.5; font-variant-numeric: tabular-nums; }
 .contextGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }

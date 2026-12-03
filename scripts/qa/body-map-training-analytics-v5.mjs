@@ -50,8 +50,11 @@ const set = {
   plannedRir: 4,
   exerciseIndex: 2,
   exercisesInSession: 2,
-  precedingExercises: [{ stableKey: null, name: "Жим гантелей лежачи", loggedSets: 2 }],
+  precedingExercises: [{ stableKey: null, name: "Жим гантелей лежачи", loggedSets: 2, groupIds: ["chest"] }],
   exposure: "direct",
+  assistanceLoadKgSigned: null,
+  sessionPhaseNumber: 2,
+  sessionLoadStatus: "lighter",
   anatomyIds: ["pectoralis_major", "pectoralis_major_clavicular_head"],
   directAnatomyIds: ["pectoralis_major", "pectoralis_major_clavicular_head"],
   indirectAnatomyIds: [],
@@ -70,8 +73,8 @@ const curlSet = {
   rir: 3,
   exerciseIndex: 3,
   precedingExercises: [
-    { stableKey: null, name: "Жим гантелей лежачи", loggedSets: 2 },
-    { stableKey: set.stableKey, name: set.exerciseName, loggedSets: 1 },
+    { stableKey: null, name: "Жим гантелей лежачи", loggedSets: 2, groupIds: ["chest"] },
+    { stableKey: set.stableKey, name: set.exerciseName, loggedSets: 1, groupIds: ["chest"] },
   ],
   anatomyIds: ["biceps_brachii", "brachialis", "brachioradialis", "forearm_flexor_region"],
   directAnatomyIds: ["biceps_brachii"],
@@ -289,8 +292,9 @@ try {
     body: JSON.stringify({ profile: { locale: mockLocale } }),
   }));
   await context.route("**/api/v1/training/body-map/analytics**", (route) => {
-    const weeks = Number(new URL(route.request().url()).searchParams.get("weeks") ?? 4);
-    analyticsRequests.push({ locale: mockLocale, weeks, scenario: mockScenario });
+    const months = Number(new URL(route.request().url()).searchParams.get("months") ?? 1);
+    const weeks = months * 4;
+    analyticsRequests.push({ locale: mockLocale, months, scenario: mockScenario });
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ analytics: makeAnalytics(weeks) }) });
   });
 
@@ -325,24 +329,8 @@ try {
     await page.screenshot({ path: resolve(artifactDirectory, `overview-uk-${width}.png`), ...screenshotOptions });
   }
 
-  const coverageChecks = [
-    { label: "Завершені сесії", rows: 1, count: 1 },
-    { label: "Записані підходи", rows: 3, count: 3 },
-    { label: "Зіставлені підходи", rows: 2, count: 2 },
-    { label: "Частковий мапінг", rows: 2, count: 2 },
-    { label: "Підходи без мапінгу", rows: 1, count: 1 },
-  ];
-  for (const check of coverageChecks) {
-    await page.getByRole("button", { name: new RegExp(`Показати джерельні записи для показника «${check.label}»: ${check.count}`) }).click();
-    const sources = page.locator("#body-map-source-records");
-    await sources.waitFor({ state: "visible" });
-    assert.equal(await sources.locator("li").count(), check.rows, `${check.label} should open the grouped raw records that explain its count`);
-    assert.ok((await sources.locator("a").count()) > 0, `${check.label} source rows should link back to the Training diary`);
-    if (check.label === "Підходи без мапінгу") {
-      await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "coverage-unmapped-source-uk.png"), ...screenshotOptions });
-    }
-    await sources.getByRole("button", { name: "Закрити" }).click();
-  }
+  await page.getByTestId("group-select-chest").waitFor({ state: "visible" });
+  assert.equal(await page.locator("[data-testid='body-map-exercise-list']").count(), 0, "overview keeps per-muscle exercise evidence behind muscle selection");
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
@@ -359,37 +347,36 @@ try {
   await page.getByRole("heading", { name: "Груди" }).first().waitFor({ state: "visible", timeout: 20000 });
   assert.equal(new URL(page.url()).searchParams.get("group"), "chest", "clicking the 3D mesh should select its mapped muscle group");
   await page.screenshot({ path: resolve(artifactDirectory, "chest-mesh-pick-uk-1280.png"), ...screenshotOptions });
-  await page.getByRole("button", { name: /Показати джерельні записи для показника «Допоміжні підходи»: 0/ }).click();
-  await page.getByText("Для цього показника немає зіставлених джерельних підходів.", { exact: true }).waitFor({ state: "visible" });
-  await page.getByRole("button", { name: /Показати джерельні підходи за тиждень від/ }).first().click();
-  assert.match(await page.locator("#body-map-source-records").innerText(), /Жим гантелей на похилій лаві/);
-  await page.getByRole("button", { name: /Показати джерельні підходи з RIR 4: 1/ }).click();
-  assert.match(await page.locator("#body-map-source-records").innerText(), /Жим гантелей на похилій лаві/);
-  await page.getByRole("button", { name: /Показати джерельні записи для показника «Прямі підходи»/ }).click();
-  await page.getByRole("region", { name: "Джерельні записи" }).waitFor({ state: "visible" });
-  assert.match(await page.locator("#body-map-source-records").innerText(), /Жим гантелей на похилій лаві/);
-  assert.match(await page.locator("#body-map-source-records a").getAttribute("href"), /\/training\/sessions\/77\?exercise=2/);
+  const chestExerciseList = page.getByTestId("body-map-exercise-list");
+  await chestExerciseList.locator(":scope > summary").click();
+  const chestExercise = page.getByTestId("body-map-exercise-progress").first();
+  await chestExercise.locator("summary").click();
+  assert.equal(await chestExercise.getByRole("link", { name: "Переглянути сесію" }).getAttribute("href"), "/training/sessions/77?exercise=2");
+  assert.match(await chestExercise.innerText(), /8 повт\. · 25 kg · RIR 4 · 90 с відпочинку/);
+  assert.match(await chestExercise.innerText(), /Перед цією вправою: Жим гантелей лежачи \(2\)/);
+  assert.match(await chestExercise.innerText(), /Прямі записи за фазами тренувань/);
+  assert.match(await chestExercise.innerText(), /Deload/);
   const devIssueSummary = await readNextDevIssues(page);
-  await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "chest-direct-source-uk.png"), ...screenshotOptions });
+  await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "chest-direct-session-context-uk.png"), ...screenshotOptions });
 
   const periodResponses = [];
-  for (const weeks of [8, 12, 4]) {
-    const responsePromise = page.waitForResponse((response) => response.url().includes(`/api/v1/training/body-map/analytics?weeks=${weeks}`));
-    await page.getByLabel("Період журналу").selectOption(String(weeks));
-    periodResponses.push({ weeks, status: (await responsePromise).status() });
-    assert.equal(periodResponses.at(-1).status, 200, `period ${weeks} should load`);
+  for (const months of [2, 3, 6, 1]) {
+    const responsePromise = page.waitForResponse((response) => response.url().includes(`/api/v1/training/body-map/analytics?months=${months}`));
+    await page.getByLabel("Період аналізу").selectOption(String(months));
+    periodResponses.push({ months, status: (await responsePromise).status() });
+    assert.equal(periodResponses.at(-1).status, 200, `period ${months} should load`);
   }
 
-  const exercise = page.locator("details").filter({ hasText: "Жим гантелей на похилій лаві вгору (30°)" }).first();
+  await page.getByTestId("body-map-exercise-list").locator(":scope > summary").click();
+  const exercise = page.getByTestId("body-map-exercise-progress").first();
   await exercise.locator("summary").click();
-  await page.getByText("90 с", { exact: true }).waitFor({ state: "visible" });
+  await page.getByText("90 с відпочинку", { exact: false }).waitFor({ state: "visible" });
   await page.getByText("Перед цією вправою: Жим гантелей лежачи (2)", { exact: true }).waitFor({ state: "visible" });
-  await page.locator('[aria-label="Тренди за фазами тренування"]').waitFor({ state: "visible" });
-  await page.getByText("Base", { exact: true }).waitFor({ state: "visible" });
+  await page.locator('[aria-label="Прямі записи за фазами тренування"]').waitFor({ state: "visible" });
   await page.getByText("Deload", { exact: true }).waitFor({ state: "visible" });
-  await page.locator('[data-status="different"]').waitFor({ state: "visible" });
-  await page.getByText("Повнота харчового журналу", { exact: false }).waitFor({ state: "visible" });
-  await exercise.screenshot({ path: resolve(artifactDirectory, "easy-day-plan-and-context-uk.png"), ...screenshotOptions });
+  await page.getByText("Сон за цю календарну дату", { exact: true }).waitFor({ state: "visible" });
+  await page.getByText("Харчовий запис за день тренування", { exact: true }).waitFor({ state: "visible" });
+  await exercise.screenshot({ path: resolve(artifactDirectory, "direct-session-context-uk.png"), ...screenshotOptions });
 
   await page.getByTestId("subregion-pectoralis_major_clavicular_head").click();
   await page.getByTestId("subregion-identity-card").waitFor({ state: "visible", timeout: 20000 });
@@ -398,22 +385,24 @@ try {
 
   await page.goto(`${baseUrl}/body-map?group=biceps`, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "Згиначі ліктя" }).first().waitFor({ state: "visible", timeout: 20000 });
-  await page.getByRole("button", { name: /Показати джерельні записи для показника «Допоміжні підходи»: 1/ }).click();
-  assert.match(await page.locator("#body-map-source-records").innerText(), /Згинання однієї руки від коліна/);
-  await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "biceps-group-indirect-uk.png"), ...screenshotOptions });
-  await page.getByRole("button", { name: /Показати допоміжні джерельні підходи за тиждень від/ }).click();
-  assert.match(await page.locator("#body-map-source-records").innerText(), /Згинання однієї руки від коліна/);
+  const bicepsExerciseList = page.getByTestId("body-map-exercise-list");
+  await bicepsExerciseList.locator(":scope > summary").click();
+  const directBicepsExercise = page.getByTestId("body-map-exercise-progress").first();
+  await directBicepsExercise.locator("summary").click();
+  assert.equal(await directBicepsExercise.getByRole("link", { name: "Переглянути сесію" }).getAttribute("href"), "/training/sessions/77?exercise=3");
+  await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "biceps-direct-session-context-uk.png"), ...screenshotOptions });
   await page.getByTestId("subregion-brachialis").click();
   await page.getByTestId("subregion-identity-card").waitFor({ state: "visible", timeout: 20000 });
-  await page.getByRole("button", { name: /Показати джерельні записи для показника «Прямі підходи»: 0/ }).click();
-  await page.getByText("Для цього показника немає зіставлених джерельних підходів.", { exact: true }).waitFor({ state: "visible" });
-  await page.getByRole("button", { name: /Показати джерельні записи для показника «Допоміжні підходи»: 1/ }).click();
-  assert.match(await page.locator("#body-map-source-records").innerText(), /Згинання однієї руки від коліна/);
-  await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "biceps-brachialis-indirect-uk.png"), ...screenshotOptions });
+  await page.getByTestId("body-map-exercise-list").locator(":scope > summary").click();
+  await page.getByText("У цьому періоді немає прямо зіставлених підходів для оцінки виконання; облік прямих і допоміжних експозицій лишається доступним окремо.", { exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("body-map-exercise-progress").count(), 0, "indirect brachialis exposure must not appear as a direct performance trend");
+  await page.locator("aside").screenshot({ path: resolve(artifactDirectory, "biceps-brachialis-direct-only-uk.png"), ...screenshotOptions });
 
   mockScenario = "unavailable-context";
   await page.goto(`${baseUrl}/body-map?group=biceps`, { waitUntil: "domcontentloaded" });
-  const curlExercise = page.locator("details").filter({ hasText: "Згинання однієї руки від коліна" }).first();
+  const curlExerciseList = page.getByTestId("body-map-exercise-list");
+  await curlExerciseList.locator(":scope > summary").click();
+  const curlExercise = page.getByTestId("body-map-exercise-progress").first();
   await curlExercise.locator("summary").click();
   await page.getByText("Запису сну немає; це не означає нуль сну.", { exact: true }).waitFor({ state: "visible" });
   await page.getByText("Запису ккал або білка за цю дату немає; це не означає нульове споживання.", { exact: true }).waitFor({ state: "visible" });
@@ -422,7 +411,7 @@ try {
 
   mockLocale = "en";
   await page.goto(`${baseUrl}/body-map`, { waitUntil: "domcontentloaded" });
-  await page.getByText("Diary window", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
+  await page.getByText("Analysis period", { exact: true }).waitFor({ state: "visible", timeout: 15000 });
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
   await page.getByTestId("group-select-chest").focus();
   await page.keyboard.press("Tab");
@@ -451,8 +440,8 @@ try {
 
   mockScenario = "empty";
   await page.goto(`${baseUrl}/body-map`, { waitUntil: "domcontentloaded" });
-  await page.getByText("No completed diary sessions were logged in this window.", { exact: false }).waitFor({ state: "visible" });
-  assert.match(await page.getByTestId("body-map-training-analytics").innerText(), /No diary data|No completed diary sessions/);
+  await page.getByText("Select a muscle on the map or in the list to see its training progress.", { exact: true }).waitFor({ state: "visible" });
+  assert.equal(await page.locator("[data-testid='body-map-exercise-list']").count(), 0, "an empty analytics response must not render a completed-workout or per-muscle progress summary in overview");
   await page.screenshot({ path: resolve(artifactDirectory, "empty-state-en-1280.png"), ...screenshotOptions });
   await context.close();
 
@@ -463,8 +452,9 @@ try {
   await mobileContext.addCookies([{ name: "better-auth.session_token", value: "local-qa-only", url: baseUrl }]);
   await mobileContext.route("**/api/v1/profile", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ profile: { locale: mockLocale } }) }));
   await mobileContext.route("**/api/v1/training/body-map/analytics**", (route) => {
-    const weeks = Number(new URL(route.request().url()).searchParams.get("weeks") ?? 4);
-    analyticsRequests.push({ locale: mockLocale, weeks, scenario: mockScenario, renderer: "2d-fallback" });
+    const months = Number(new URL(route.request().url()).searchParams.get("months") ?? 1);
+    const weeks = months * 4;
+    analyticsRequests.push({ locale: mockLocale, months, scenario: mockScenario, renderer: "2d-fallback" });
     return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ analytics: makeAnalytics(weeks) }) });
   });
   const fallbackPage = await mobileContext.newPage();
@@ -481,6 +471,12 @@ try {
   const fallbackResponse = await fallbackPage.goto(`${baseUrl}/body-map`, { waitUntil: "domcontentloaded" });
   assert.equal(fallbackResponse?.status(), 200);
   await fallbackPage.getByTestId("body-map-2d-fallback").waitFor({ state: "visible", timeout: 30000 });
+  const fallbackTouchTargets = await fallbackPage.locator('[data-testid^="fallback-list-"]').evaluateAll((buttons) => buttons.map((button) => {
+    const bounds = button.getBoundingClientRect();
+    return { width: bounds.width, height: bounds.height };
+  }));
+  assert.ok(fallbackTouchTargets.length > 0, "fallback map should expose selectable touch hotspots");
+  assert.ok(fallbackTouchTargets.every(({ width, height }) => width >= 44 && height >= 44), `2D map hotspots should meet 44px touch targets: ${JSON.stringify(fallbackTouchTargets)}`);
   const fallbackDevIssueSummary = {
     label: "Expected renderer diagnostics from the deliberate WebGL-disabled run",
     messages: [...expectedFallbackDiagnostics],
@@ -489,19 +485,16 @@ try {
   await fallbackPage.getByRole("heading", { name: "Груди" }).first().waitFor({ state: "visible" });
   await fallbackPage.locator('[data-testid="glb-viewport"]').screenshot({ path: resolve(artifactDirectory, "fallback-2d-map-uk-390.png"), ...screenshotOptions });
   await fallbackPage.locator("aside").screenshot({ path: resolve(artifactDirectory, "fallback-2d-chest-uk-390.png"), ...screenshotOptions });
-  const fallbackTouchTargets = await fallbackPage.locator('[data-testid^="fallback-list-"]').evaluateAll((buttons) => buttons.map((button) => {
-    const bounds = button.getBoundingClientRect();
-    return { width: bounds.width, height: bounds.height };
-  }));
-  assert.ok(fallbackTouchTargets.length > 0, "fallback map should expose selectable touch hotspots");
-  assert.ok(fallbackTouchTargets.every(({ width, height }) => width >= 44 && height >= 44), "2D map hotspots should meet 44px touch targets");
-  await fallbackPage.getByRole("button", { name: "Показати джерельні записи для показника «Прямі підходи»: 1" }).click();
-  await fallbackPage.getByRole("region", { name: "Джерельні записи" }).waitFor({ state: "visible" });
-  const analyticsTouchTargets = await fallbackPage.locator("#body-map-source-records a, .sourceClose").evaluateAll((elements) => elements.map((element) => {
+  const fallbackExerciseList = fallbackPage.getByTestId("body-map-exercise-list");
+  await fallbackExerciseList.locator(":scope > summary").click();
+  const fallbackExercise = fallbackPage.getByTestId("body-map-exercise-progress").first();
+  await fallbackExercise.locator("summary").click();
+  await fallbackExercise.getByRole("link", { name: "Переглянути сесію" }).waitFor({ state: "visible" });
+  const analyticsTouchTargets = await fallbackPage.locator('a[href^="/training/sessions/"]').evaluateAll((elements) => elements.map((element) => {
     const bounds = element.getBoundingClientRect();
     return { width: bounds.width, height: bounds.height };
   }));
-  assert.ok(analyticsTouchTargets.every(({ height }) => height >= 44), "source actions should meet 44px touch targets");
+  assert.ok(analyticsTouchTargets.length > 0 && analyticsTouchTargets.every(({ height }) => height >= 44), `session review links should meet 44px touch targets: ${JSON.stringify(analyticsTouchTargets)}`);
   await mobileContext.close();
   await fallbackBrowser.close();
   fallbackBrowser = undefined;
@@ -518,18 +511,17 @@ try {
     responsive,
     periods: periodResponses,
     flows: {
-      sourceDrilldown: "all five period coverage metrics open their actual sessions or set records; mapped, partial, and unmapped records match the corresponding counters; direct, indirect, weekly, RIR, and subregion metrics have source filters",
-      mixedAnatomyExposure: "concentration curl is direct for biceps brachii and indirect for brachialis; group and weekly indirect drilldowns return the set, and brachialis indirect is separate from direct",
+      sessionEvidence: "selected-muscle direct evidence shows set details, session context, preceding exercise context, phase history, and a link to the source Training session",
+      directOnlyTrend: "indirect curl exposure does not become a direct brachialis performance trend; the selected brachialis view explains the absence of directly mapped comparison sets",
       unavailableContext: "session with missing sleep and nutrition logs states unavailable without treating them as zero",
-      easyDay: "explicit easy-day plan/actual comparison; different plan reported without inferring regression",
-      exerciseOrderAndRest: "session order and recorded rest rendered",
-      periodTrends: "phase-separated example rendered with insufficient-data state for the easy-day segment",
+      sessionContext: "recorded session phase/load, exercise order, reps, load, RIR, rest, sleep, and nutrition context rendered inline",
+      phaseEvidence: "directly mapped exercise records are grouped by training phase and expose the recorded deload context",
       anatomy: "pectoralis major clavicular head selected and linked to partial mapped exposure",
       keyboard: "Tab focus ring was visible, then Enter activated the Chest group button",
       reducedMotion: "prefers-reduced-motion emulation active during subregion navigation and browser history checks",
       history: "back/forward restored the group and subregion URL states",
-      emptyState: "no completed diary sessions rendered without presenting missing data as a physiological zero",
-      fallback: "2D fallback selected chest and opened the same source records",
+      emptyResponse: "overview selection prompt remains, with no fabricated completed-workout or per-muscle progress summary",
+      fallback: "2D fallback selected chest and opened the same session evidence and review link",
       touchTargets: { fallback: fallbackTouchTargets, sourceActions: analyticsTouchTargets },
       localization: ["uk", "en"],
     },
@@ -540,12 +532,11 @@ try {
     expectedFallbackDiagnostics,
     screenshots: [
       ...[360, 390, 768, 1280, 1440, 1920].map((width) => `overview-uk-${width}.png`),
-      "coverage-unmapped-source-uk.png",
-      "chest-direct-source-uk.png",
-      "easy-day-plan-and-context-uk.png",
+      "chest-direct-session-context-uk.png",
+      "direct-session-context-uk.png",
       "chest-subregion-uk.png",
-      "biceps-group-indirect-uk.png",
-      "biceps-brachialis-indirect-uk.png",
+      "biceps-direct-session-context-uk.png",
+      "biceps-brachialis-direct-only-uk.png",
       "context-unavailable-uk.png",
       "chest-mesh-pick-uk-1280.png",
       "chest-group-en-1280.png",

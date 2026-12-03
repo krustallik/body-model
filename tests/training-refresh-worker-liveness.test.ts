@@ -61,6 +61,15 @@ describe("Training refresh liveness age", () => {
       now,
     })).toBe(false);
   });
+
+  it("uses the current time when deciding whether to revoke a stale live lease", () => {
+    const now = Date.now();
+
+    expect(trainingRefreshJobShouldRevokeLease({
+      leaseUntil: new Date(now + 60_000),
+      lastProgressAt: new Date(now - 11 * 60_000),
+    })).toBe(true);
+  });
 });
 
 describe("legacy Stepper publication recovery", () => {

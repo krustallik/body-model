@@ -1233,6 +1233,12 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       const publicationAfter = stableSha256(JSON.stringify(publicationAfterDetails));
       expect(eventAfter.isStale).toBe(false);
       expect(eventAfter.currentSource).toBe("bodycast-strength-met-fallback");
+      expect(eventAfter.currentKcal).toBe(Number(eventAfter.currentKcal?.toFixed(6)));
+      const activeEnergyEvidence = eventAfter.currentProvenance as { evidence?: { massKg?: number; dynamicRmrKcalPerDay?: number } };
+      expect(activeEnergyEvidence.evidence?.massKg)
+        .toBe(Number(activeEnergyEvidence.evidence?.massKg?.toFixed(6)));
+      expect(activeEnergyEvidence.evidence?.dynamicRmrKcalPerDay)
+        .toBe(Number(activeEnergyEvidence.evidence?.dynamicRmrKcalPerDay?.toFixed(6)));
       expect(eventAfter.resolutionRevision).toBeGreaterThan(eventBefore.resolutionRevision);
       expect(publicationAfterDetails).not.toEqual(publicationBeforeDetails);
       expect(publicationAfter).not.toBe(publicationBefore);

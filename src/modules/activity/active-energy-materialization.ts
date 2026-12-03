@@ -54,6 +54,13 @@ function objectValue(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+// Persist model-derived fallback evidence at a precision well below one
+// thousandth of a kcal so floating-point replay noise cannot keep its own
+// downstream model input perpetually stale.
+function canonicalFallbackNumber(value: number | null): number | null {
+  return value !== null && Number.isFinite(value) ? Number(value.toFixed(6)) : null;
+}
+
 export function changedResolutionDatesV1(
   before: readonly ActiveEnergyResolutionSnapshotV1[],
   after: readonly ActiveEnergyResolutionSnapshotV1[],
@@ -221,12 +228,12 @@ async function recordUnmatchedStrengthWorkoutV1(input: {
     episode: episode ? [episode.id, episode.modelVersion, episode.startDate, episode.timezone] : null,
     modelDate: context.date,
     modelDay: modelDay ? [modelDay.id, modelDay.status, modelDay.modelVersion,
-      modelDay.dynamicRmrKcalPerDay, massKg] : null,
+      canonicalFallbackNumber(modelDay.dynamicRmrKcalPerDay), canonicalFallbackNumber(massKg)] : null,
   };
   const inputFingerprint = stableSha256(JSON.stringify(fingerprintInputs));
   const candidates: ActiveEnergyCandidateV1[] = [
     ...(metKcal !== null && Number.isFinite(metKcal) && metKcal >= 0
-      ? [{ source: "bodycast-strength-met-fallback" as const, sourceIdentity: `strength-met:${workout.id}:${context.date}`, sourceFingerprint: inputFingerprint, valueKcal: metKcal, provenance: { modelEpisodeId: episode?.id ?? null, modelVersion: modelDay?.modelVersion ?? null, modelDate: context.date, modelTimeZone: context.timeZone, dynamicRmrKcalPerDay: modelDay?.dynamicRmrKcalPerDay ?? null, massKg } }]
+      ? [{ source: "bodycast-strength-met-fallback" as const, sourceIdentity: `strength-met:${workout.id}:${context.date}`, sourceFingerprint: inputFingerprint, valueKcal: canonicalFallbackNumber(metKcal), provenance: { modelEpisodeId: episode?.id ?? null, modelVersion: modelDay?.modelVersion ?? null, modelDate: context.date, modelTimeZone: context.timeZone, dynamicRmrKcalPerDay: canonicalFallbackNumber(modelDay?.dynamicRmrKcalPerDay ?? null), massKg: canonicalFallbackNumber(massKg) } }]
       : []),
     ...(workout.manualActiveEnergyKcal === null ? [] : [{ source: "manual-kcal" as const, sourceIdentity: `workout:${workout.id}:manual`, sourceFingerprint: stableSha256(`manual|${workout.id}|${workout.manualActiveEnergyKcal}|${workout.updatedAt.toISOString()}`), valueKcal: workout.manualActiveEnergyKcal, provenance: { source: "user-entered-workout", workoutId: workout.id } }]),
     ...(workout.activeEnergyKcal === null ? [] : [{ source: "device-kcal" as const, sourceIdentity: `workout:${workout.id}:device`, sourceFingerprint: stableSha256(`device|${workout.id}|${workout.activeEnergyKcal}|${workout.updatedAt.toISOString()}`), valueKcal: workout.activeEnergyKcal, provenance: { source: "wearable-device", workoutId: workout.id } }]),

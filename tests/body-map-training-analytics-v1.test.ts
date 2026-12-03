@@ -4,6 +4,7 @@ import { buildExerciseAnatomySnapshotV1 } from "@/modules/training/exercise-anat
 import { buildExerciseMuscleMappingSnapshotV7 } from "@/model/physiology-v7/exercise-muscle-mapping-v7";
 import {
   buildBodyMapTrainingAnalyticsV1,
+  bodyMapLocalDateV1,
   type BodyMapAnalyticsSessionInputV1,
 } from "@/modules/training/body-map-training-analytics-v1";
 
@@ -24,6 +25,7 @@ function session(input: {
   entryMode?: string;
   trainingLocalDate?: string | null;
   createdAt?: Date;
+  accountingTimeZone?: string | null;
 }): BodyMapAnalyticsSessionInputV1 {
   const at = new Date(`${input.date}T17:00:00.000Z`);
   return {
@@ -34,7 +36,7 @@ function session(input: {
     matchedWorkout: null,
     webStartedAt: input.entryMode === "MANUAL_RETROSPECTIVE" ? null : at,
     createdAt: input.createdAt ?? at,
-    accountingTimeZone: "UTC",
+    accountingTimeZone: input.accountingTimeZone === undefined ? "UTC" : input.accountingTimeZone,
     sessionIntent: input.sessionIntent === undefined ? null : input.sessionIntent,
     sessionLoadAssessment: input.sessionLoadAssessment === undefined ? "NOT_LIGHTER" : input.sessionLoadAssessment,
     trainingBlockLabel: input.trainingBlockLabel === undefined ? "Base" : input.trainingBlockLabel,
@@ -94,6 +96,79 @@ describe("Body Map training analytics v1", () => {
     expect(result.sessions.map(({ id, sessionDate }) => ({ id, sessionDate }))).toEqual([
       { id: 902, sessionDate: "2026-08-30" },
     ]);
+  });
+
+  it("includes date-only sessions at local range edges near UTC midnight without consulting createdAt", () => {
+    const result = buildBodyMapTrainingAnalyticsV1({
+      weeks: 4,
+      // Bratislava is already on April 3 while UTC is still April 2.
+      now: new Date("2026-04-02T23:30:00.000Z"),
+      sessions: [
+        session({
+          id: 911,
+          date: "2026-04-02",
+          trainingLocalDate: "2026-03-06",
+          entryMode: "MANUAL_RETROSPECTIVE",
+          createdAt: new Date("2026-01-01T00:00:00.000Z"),
+          accountingTimeZone: "Europe/Bratislava",
+          weightKg: 20,
+        }),
+        session({
+          id: 912,
+          date: "2026-01-01",
+          trainingLocalDate: "2026-04-03",
+          entryMode: "MANUAL_RETROSPECTIVE",
+          createdAt: new Date("2026-12-31T23:59:00.000Z"),
+          accountingTimeZone: "Europe/Bratislava",
+          weightKg: 20,
+        }),
+        session({
+          id: 914,
+          date: "2026-04-02",
+          trainingLocalDate: "2026-03-05",
+          entryMode: "MANUAL_RETROSPECTIVE",
+          createdAt: new Date("2026-04-02T23:29:00.000Z"),
+          accountingTimeZone: "Europe/Bratislava",
+          weightKg: 20,
+        }),
+        session({
+          id: 915,
+          date: "2026-04-02",
+          trainingLocalDate: "2026-04-04",
+          entryMode: "MANUAL_RETROSPECTIVE",
+          createdAt: new Date("2026-04-02T23:29:00.000Z"),
+          accountingTimeZone: "Europe/Bratislava",
+          weightKg: 20,
+        }),
+      ],
+    });
+
+    expect(result.sessions.map(({ id, sessionDate }) => ({ id, sessionDate }))).toEqual([
+      { id: 911, sessionDate: "2026-03-06" },
+      { id: 912, sessionDate: "2026-04-03" },
+    ]);
+  });
+
+  it("uses the app calendar timezone default for date-only sessions without a stored timezone", () => {
+    const result = buildBodyMapTrainingAnalyticsV1({
+      weeks: 4,
+      now: new Date("2026-04-02T23:30:00.000Z"),
+      sessions: [session({
+        id: 913,
+        date: "2026-01-01",
+        trainingLocalDate: "2026-04-03",
+        entryMode: "MANUAL_RETROSPECTIVE",
+        createdAt: new Date("2026-12-31T23:59:00.000Z"),
+        accountingTimeZone: null,
+        weightKg: 20,
+      })],
+    });
+
+    expect(result.sessions.map(({ id, sessionDate }) => ({ id, sessionDate }))).toEqual([
+      { id: 913, sessionDate: "2026-04-03" },
+    ]);
+    // Timestamped/legacy rows keep the established null-zone UTC fallback.
+    expect(bodyMapLocalDateV1(new Date("2026-04-02T23:30:00.000Z"), null)).toBe("2026-04-02");
   });
 
   it("infers lighter sessions from personal set-volume and reported-RIR patterns", () => {

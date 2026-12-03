@@ -12,6 +12,7 @@ import {
   type BodyMapGroupExposureV2,
 } from "@/modules/training/body-map-training-exposure-v2";
 import type { BodyMapEnergyBalanceContextV1 } from "@/modules/training/body-map-energy-balance-context-v1";
+import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 
 export const BODY_MAP_TRAINING_ANALYTICS_CONTRACT_V1 = "bodycast-body-map-training-analytics-v1" as const;
 /** Legacy weeks selector remains supported for existing API callers. */
@@ -337,10 +338,12 @@ function withinAnalyticsWindow(session: BodyMapAnalyticsSessionInputV1, from: Da
     const instant = eventInstant(session);
     return instant >= from && instant <= to;
   }
-  // Date-only history is compared as a calendar value. It is never converted
-  // to a fabricated UTC midnight or inferred from the row's entry timestamp.
+  // Date-only history is compared against the app's calendar dates at both
+  // range edges. It is never inferred from the row's entry timestamp.
   const date = session.trainingLocalDate!;
-  return date >= from.toISOString().slice(0, 10) && date <= to.toISOString().slice(0, 10);
+  const timeZone = session.accountingTimeZone ?? DEFAULT_TIME_ZONE;
+  return date >= bodyMapLocalDateV1(from, timeZone)
+    && date <= bodyMapLocalDateV1(to, timeZone);
 }
 
 export function bodyMapAnalyticsWeeksForMonthsV1(months: BodyMapAnalyticsMonthsV1): BodyMapAnalyticsWeeksV1 {

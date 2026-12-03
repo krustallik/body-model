@@ -70,6 +70,23 @@ describe("Body Map analytics repository", () => {
     });
   });
 
+  it("queries retrospective dates at the app's local date boundaries while retaining live timestamp filters", async () => {
+    await readBodyMapTrainingAnalyticsV1(41, 4, new Date("2026-04-02T23:30:00.000Z"));
+
+    const where = mocks.sessions.mock.calls[0]?.[0].where;
+    const retrospective = where.OR.find((clause: Record<string, unknown>) => clause.entryMode === "MANUAL_RETROSPECTIVE");
+    expect(retrospective).toEqual({
+      entryMode: "MANUAL_RETROSPECTIVE",
+      trainingLocalDate: { gte: expect.any(String), lte: "2026-04-03" },
+    });
+    // The local lookback instant is 2025-12-11 23:30Z, which is Dec 12 in Bratislava.
+    expect(retrospective.trainingLocalDate.gte).toBe("2025-12-12");
+    expect(where.OR).toContainEqual(expect.objectContaining({
+      entryMode: { not: "MANUAL_RETROSPECTIVE" },
+      createdAt: expect.objectContaining({ gte: expect.any(Date), lte: expect.any(Date) }),
+    }));
+  });
+
   it("reads a post-session assessment independently from the legacy training intent", async () => {
     mocks.sessions.mockResolvedValue([{
       id: 42,

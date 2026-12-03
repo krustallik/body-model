@@ -1,10 +1,12 @@
 import { prisma } from "@/lib/db/prisma";
+import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { SleepRepository } from "@/modules/health/sleep.repository";
 import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
 import { summarizeBodyMapEnergyBalanceContextV1 } from "@/modules/training/body-map-energy-balance-context-v1";
 import {
   buildBodyMapTrainingAnalyticsV1,
   bodyMapAnalyticsWindowStartV1,
+  bodyMapLocalDateV1,
   type BodyMapAnalyticsSessionIntentV1,
   type BodyMapAnalyticsMonthsV1,
   type BodyMapAnalyticsWeeksV1,
@@ -21,8 +23,8 @@ export async function readBodyMapTrainingAnalyticsV1(
   const periodStart = bodyMapAnalyticsWindowStartV1({ now, weeks, months });
   // Preserve the existing 12-week per-user baseline needed to classify lighter sessions.
   const lookback = new Date(periodStart.getTime() - 12 * 7 * 86_400_000);
-  const dateOnlyFrom = new Date(lookback.getTime() - 86_400_000).toISOString().slice(0, 10);
-  const dateOnlyTo = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
+  const dateOnlyFrom = bodyMapLocalDateV1(lookback, DEFAULT_TIME_ZONE);
+  const dateOnlyTo = bodyMapLocalDateV1(now, DEFAULT_TIME_ZONE);
   const rows = await prisma.strengthDiarySession.findMany({
     where: {
       profileId,

@@ -2305,24 +2305,25 @@ export class TrainingRepository {
           matchMethod: MATCH_METHOD.MANUAL,
           matchedWorkoutId: null,
           matchedAt: null,
-          exercises: {
-            create: input.exercises.map((exercise) => ({
-              profileId,
-              sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
-              snapshotExerciseName: exercise.snapshotExerciseName,
-              sortOrder: exercise.sortOrder,
-              plannedSets: exercise.plannedSets,
-              plannedRepsMin: exercise.plannedRepsMin ?? null,
-              plannedRepsMax: exercise.plannedRepsMax ?? null,
-              plannedRir: exercise.plannedRir ?? null,
-              resistanceType: exercise.resistanceType,
-              origin: exercise.origin ?? EXERCISE_ORIGIN.PLANNED,
-              muscleMappingSnapshot: exercise.muscleMappingSnapshot,
-              loadAccountingConfigSnapshot: nullableJsonInput(exercise.loadAccountingConfigSnapshot),
-            })),
-          },
         },
         select: { id: true },
+      });
+      await tx.strengthSessionExercise.createMany({
+        data: input.exercises.map((exercise) => ({
+          profileId,
+          sessionId: row.id,
+          sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
+          snapshotExerciseName: exercise.snapshotExerciseName,
+          sortOrder: exercise.sortOrder,
+          plannedSets: exercise.plannedSets,
+          plannedRepsMin: exercise.plannedRepsMin ?? null,
+          plannedRepsMax: exercise.plannedRepsMax ?? null,
+          plannedRir: exercise.plannedRir ?? null,
+          resistanceType: exercise.resistanceType,
+          origin: exercise.origin ?? EXERCISE_ORIGIN.PLANNED,
+          muscleMappingSnapshot: exercise.muscleMappingSnapshot,
+          loadAccountingConfigSnapshot: nullableJsonInput(exercise.loadAccountingConfigSnapshot),
+        })),
       });
       const exercise = await tx.strengthSessionExercise.findFirst({
         where: {

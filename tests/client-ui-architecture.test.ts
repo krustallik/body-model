@@ -27,6 +27,31 @@ function isClientModule(sourceFile: ts.SourceFile): boolean {
   return hasUseClientDirective;
 }
 
+function hasClientDirective(text: string): boolean {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    ts.LanguageVariant.Standard,
+    text,
+  );
+  let token = scanner.scan();
+  while (token === ts.SyntaxKind.StringLiteral) {
+    if (scanner.getTokenValue() === "use client") return true;
+
+    const end = scanner.getTextPos();
+    token = scanner.scan();
+    if (token === ts.SyntaxKind.SemicolonToken) {
+      token = scanner.scan();
+    } else if (
+      token !== ts.SyntaxKind.StringLiteral ||
+      !/[\r\n\u2028\u2029]/.test(text.slice(end, scanner.getTokenPos()))
+    ) {
+      return false;
+    }
+  }
+  return false;
+}
+
 function isPersistenceModule(specifier: string): boolean {
   const normalized = specifier.replaceAll("\\", "/");
   return (
@@ -92,7 +117,9 @@ describe("client UI architecture", () => {
   it("keeps client modules from importing Prisma or repository modules", () => {
     const root = path.join(process.cwd(), CLIENT_SOURCE_ROOT);
     const violations = listSourceFiles(root).flatMap((file) => {
-      const source = createSourceFile(file, readFileSync(file, "utf8"));
+      const text = readFileSync(file, "utf8");
+      if (!hasClientDirective(text)) return [];
+      const source = createSourceFile(file, text);
       return isClientModule(source)
         ? findPersistenceImports(source).map((specifier) => ({
             file: path.relative(process.cwd(), file),
@@ -121,6 +148,7 @@ describe("client UI architecture", () => {
     );
 
     expect(isClientModule(fixture)).toBe(true);
+    expect(hasClientDirective(fixture.text)).toBe(true);
     expect(findPersistenceImports(fixture)).toEqual([
       "../../modules/training/workout.repository.ts",
       "@/modules/profile/profile.repository",
@@ -130,5 +158,14 @@ describe("client UI architecture", () => {
       "@/modules/profile/profile.repository",
       "@/modules/training/workout.repository",
     ]);
+  });
+
+  it("prefilters only directive-prologue client modules", () => {
+    expect(hasClientDirective('"use strict";\n/* comment */\n"use client";')).toBe(
+      true,
+    );
+    expect(hasClientDirective('"use \\x63lient";')).toBe(true);
+    expect(hasClientDirective('run();\n"use client";')).toBe(false);
+    expect(hasClientDirective('( "use client" );')).toBe(false);
   });
 });

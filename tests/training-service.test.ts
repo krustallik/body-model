@@ -509,6 +509,44 @@ describe("TrainingService programs", () => {
     expect(repository.materializeAccounting).toHaveBeenCalledWith({ sessionId: 50, profileId: 1, mode: "ordinary" });
   });
 
+  it("keeps a completed LIVE session pending until an explicit manual no-sync decision", async () => {
+    const pending = sessionDetail({
+      status: SESSION_STATUS.COMPLETED,
+      entryMode: ENTRY_MODE.LIVE,
+      matchStatus: MATCH_STATUS.PENDING,
+      matchMethod: null,
+      matchedWorkoutId: null,
+      matchedWorkout: null,
+    });
+    const unmatched = sessionDetail({
+      ...pending,
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedAt: new Date("2026-09-17T17:20:00.000Z"),
+    });
+    const repository = {
+      getSession: vi.fn().mockResolvedValueOnce(pending).mockResolvedValueOnce(unmatched),
+      applyMatchResult: vi.fn().mockResolvedValue(undefined),
+      materializeAccounting: vi.fn().mockResolvedValue(1),
+    };
+    const service = new TrainingService(prisma, repository as never);
+
+    await expect(service.manualMatch(50, { workoutId: null }, 1)).resolves.toMatchObject({
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedWorkoutId: null,
+    });
+    expect(repository.applyMatchResult).toHaveBeenCalledWith(expect.objectContaining({
+      profileId: 1,
+      sessionId: 50,
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.MANUAL,
+      matchedWorkoutId: null,
+      matchedAt: expect.any(Date),
+    }));
+    expect(repository.materializeAccounting).toHaveBeenCalledWith({ sessionId: 50, profileId: 1, mode: "ordinary" });
+  });
+
   it("rejects resume when the no-sync decision has already changed", async () => {
     const matched = sessionDetail({
       status: SESSION_STATUS.COMPLETED,

@@ -60,8 +60,9 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
         AND rolled_back_at IS NULL
     `;
     const preferencesMigration = migrations.find((migration) => migration.migration_name === PREFERENCES_MIGRATION);
+    const latestMigration = migrations.find((migration) => migration.migration_name === LATEST_MIGRATION);
     if (!preferencesMigration?.finished_at
-      || !migrations.some((migration) => migration.migration_name === LATEST_MIGRATION)) {
+      || !latestMigration?.finished_at) {
       throw new Error("HealthSync preference integration database must have all current migrations applied.");
     }
 

@@ -33,9 +33,9 @@ describe("nine new Training exercises", () => {
   it("adds the requested stable identities once, without aliases colliding", () => {
     const requestedKeys = new Set<string>(expected.map(({ key }) => key));
     expect(ADDITIONAL_CANONICAL_EXERCISE_IDENTITIES.filter(({ stableKey }) => requestedKeys.has(stableKey))).toHaveLength(9);
-    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(50);
-    expect(new Set(CANONICAL_EXERCISE_IDENTITIES.map(({ stableKey }) => stableKey)).size).toBe(50);
-    expect(new Set(CANONICAL_EXERCISE_IDENTITIES.map(({ displayName }) => displayName)).size).toBe(50);
+    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(52);
+    expect(new Set(CANONICAL_EXERCISE_IDENTITIES.map(({ stableKey }) => stableKey)).size).toBe(52);
+    expect(new Set(CANONICAL_EXERCISE_IDENTITIES.map(({ displayName }) => displayName)).size).toBe(52);
     for (const item of expected) {
       expect(ADDITIONAL_CANONICAL_EXERCISE_IDENTITIES).toContainEqual({ stableKey: item.key, displayName: item.name });
     }
@@ -50,7 +50,9 @@ describe("nine new Training exercises", () => {
       expect(lookupExternalLoadAccountingV1(item.key)).not.toBeNull();
       expect(config.resistanceType).not.toBe("bodyweight");
       expect(recommendedResistanceTypeForCatalogStableKey(item.key)).toBe(
-        item.resistance === "band-nominal" ? RESISTANCE.RESISTANCE_BAND : RESISTANCE.EXTERNAL_WEIGHT,
+        item.key === "front_foot_elevated_split_squat"
+          ? RESISTANCE.BODYWEIGHT
+          : item.resistance === "band-nominal" ? RESISTANCE.RESISTANCE_BAND : RESISTANCE.EXTERNAL_WEIGHT,
       );
       if (item.resistance === "external") {
         expect(externalWeightEntryLabel(item.key, true)).toBe(item.label);

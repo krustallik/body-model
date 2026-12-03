@@ -60,6 +60,13 @@ describe("work interval validation", () => {
     expect(WorkIntervalIdParamsSchema.safeParse({ id: "0" }).success).toBe(false);
     expect(WorkIntervalIdParamsSchema.safeParse({ id: "x" }).success).toBe(false);
     expect(WorkIntervalListQuerySchema.safeParse({ date: "2026-08-23" }).success).toBe(true);
+    expect(WorkIntervalListQuerySchema.parse({ dates: "2026-08-23,2026-08-24" }).dates)
+      .toEqual(["2026-08-23", "2026-08-24"]);
+    expect(WorkIntervalListQuerySchema.safeParse({ dates: "2026-08-23,2026-02-30" }).success).toBe(false);
+    expect(WorkIntervalListQuerySchema.safeParse({ dates: "2026-08-23,2026-08-23" }).success).toBe(false);
+    expect(WorkIntervalListQuerySchema.safeParse({ dates: "" }).success).toBe(false);
+    expect(WorkIntervalListQuerySchema.safeParse({ date: "2026-08-23", dates: "2026-08-24" }).success).toBe(false);
+    expect(WorkIntervalListQuerySchema.safeParse({ dates: Array(11).fill("2026-08-23").join(",") }).success).toBe(false);
     expect(WorkIntervalListQuerySchema.safeParse({ unknown: "x" }).success).toBe(false);
   });
 });

@@ -74,7 +74,18 @@ export const UpdateWorkIntervalSchema = z.object({
   breakMinutes: BreakMinutesSchema.optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, "at least one field is required");
 
-export const WorkIntervalListQuerySchema = z.object({ date: CalendarDateSchema.optional() }).strict();
+const WorkIntervalBatchDatesSchema = z.string()
+  .max(10 * 10 + 9)
+  .transform((value) => value.split(","))
+  .pipe(z.array(CalendarDateSchema).min(1).max(10))
+  .refine((dates) => new Set(dates).size === dates.length, "dates must be unique");
+
+export const WorkIntervalListQuerySchema = z.object({
+  date: CalendarDateSchema.optional(),
+  dates: WorkIntervalBatchDatesSchema.optional(),
+}).strict().refine((query) => query.date === undefined || query.dates === undefined, {
+  message: "use either date or dates, not both",
+});
 export const WorkIntervalIdParamsSchema = z.object({
   id: z.string().regex(/^\d+$/).transform(Number).refine((value) => value > 0, "id must be positive"),
 }).strict();

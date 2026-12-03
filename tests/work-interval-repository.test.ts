@@ -70,6 +70,16 @@ describe("work interval repository", () => {
     expect(client.workInterval.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { profileId: 1 } }));
   });
 
+  it("lists a date batch in one query scoped to the requested profile", async () => {
+    const { repository, client } = fixture();
+    await repository.list(42, ["2026-08-23", "2026-08-24"]);
+    expect(client.workInterval.findMany).toHaveBeenCalledTimes(1);
+    expect(client.workInterval.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { profileId: 42, date: { in: ["2026-08-23", "2026-08-24"] } },
+      orderBy: [{ startAt: "asc" }, { id: "asc" }],
+    }));
+  });
+
   it("creates resolved UTC instants after checking overlap", async () => {
     const { repository, transaction } = fixture();
     await expect(repository.create(1, input)).resolves.toMatchObject({ id: 1 });

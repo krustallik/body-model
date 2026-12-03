@@ -19,7 +19,9 @@ export async function GET(request: Request): Promise<Response> {
   if (!query.success) return validationResponse(query.error);
   if (isLocalDemoMode()) return Response.json({ intervals: [] });
   try {
-    return Response.json({ intervals: await workIntervalRepository.list(principal.profileId, query.data.date) });
+    return Response.json({
+      intervals: await workIntervalRepository.list(principal.profileId, query.data.dates ?? query.data.date),
+    });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

@@ -262,11 +262,14 @@ async function fetchHistoryPage(range: HistoryRange, page: number, uk: boolean, 
 }
 
 async function fetchWorkActivityDates(dates: readonly string[], signal?: AbortSignal): Promise<Set<string> | null> {
+  const uniqueDates = [...new Set(dates)];
+  if (uniqueDates.length === 0) return new Set();
   try {
-    const responses = await Promise.all(dates.map((date) => fetch(`/api/v1/work-intervals?date=${encodeURIComponent(date)}`, { cache: "no-store", signal })));
-    if (responses.some((response) => !response.ok)) return null;
-    const bodies = await Promise.all(responses.map(async (response) => response.json() as Promise<{ intervals?: Array<{ date?: unknown }> }>));
-    return new Set(bodies.flatMap(({ intervals }) => (intervals ?? []).flatMap(({ date }) => typeof date === "string" ? [date] : [])));
+    const query = new URLSearchParams({ dates: uniqueDates.join(",") });
+    const response = await fetch(`/api/v1/work-intervals?${query}`, { cache: "no-store", signal });
+    if (!response.ok) return null;
+    const body = await response.json() as { intervals?: Array<{ date?: unknown }> };
+    return new Set((body.intervals ?? []).flatMap(({ date }) => typeof date === "string" ? [date] : []));
   } catch {
     return null;
   }

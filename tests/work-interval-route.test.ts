@@ -36,6 +36,16 @@ describe("work interval routes", () => {
     await expect(response.json()).resolves.toEqual({ intervals: [dto] });
   });
 
+  it("lists a bounded batch of dates through one profile-scoped repository call", async () => {
+    repository.list.mockResolvedValue([dto]);
+    const response = await GET(new Request(
+      "http://localhost/api/v1/work-intervals?dates=2026-08-23%2C2026-08-24",
+    ));
+    expect(response.status).toBe(200);
+    expect(repository.list).toHaveBeenCalledWith(1, ["2026-08-23", "2026-08-24"]);
+    await expect(response.json()).resolves.toEqual({ intervals: [dto] });
+  });
+
   it("creates an interval", async () => {
     repository.create.mockResolvedValue(dto);
     const response = await POST(jsonRequest("http://localhost/api/v1/work-intervals", valid));
@@ -77,6 +87,8 @@ describe("work interval routes", () => {
 
   it("returns validation errors for bad query/body/id/content", async () => {
     expect((await GET(new Request("http://localhost/api/v1/work-intervals?date=no"))).status).toBe(400);
+    expect((await GET(new Request("http://localhost/api/v1/work-intervals?date=2026-08-23&dates=2026-08-24"))).status)
+      .toBe(400);
     expect((await POST(jsonRequest("http://localhost/api/v1/work-intervals", {}))).status).toBe(400);
     expect((await PATCH(jsonRequest("http://localhost", {}), context("x"))).status).toBe(400);
     expect((await DELETE(new Request("http://localhost"), context("0"))).status).toBe(400);

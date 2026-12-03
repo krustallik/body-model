@@ -103,9 +103,16 @@ async function invalidateWorkSources(transaction: Prisma.TransactionClient, prof
 export class WorkIntervalRepository {
   constructor(private readonly client: PrismaClient = prisma) {}
 
-  async list(profileId: number, date?: string): Promise<WorkIntervalDto[]> {
+  async list(profileId: number, date?: string | readonly string[]): Promise<WorkIntervalDto[]> {
     const records = await this.client.workInterval.findMany({
-      where: { profileId, ...(date ? { date } : {}) },
+      where: {
+        profileId,
+        ...(typeof date === "string"
+          ? { date }
+          : date
+            ? { date: { in: [...date] } }
+            : {}),
+      },
       orderBy: [{ startAt: "asc" }, { id: "asc" }],
       select: workIntervalSelect,
     });

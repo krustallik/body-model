@@ -354,6 +354,16 @@ describe("HistoryClient workout cell interaction", () => {
     expect(tableRequests.map((url) => url.searchParams.get("page"))).toEqual(["1", "1", "2", String(pageCount)]);
     expect(tableRequests.slice(1).every((url) => url.searchParams.get("from") === null)).toBe(true);
     expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history/chart")).toHaveLength(chartRequestsBeforePageChange);
+    const presenceRequests = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input), "http://localhost"))
+      .filter((url) => url.pathname === "/api/v1/work-intervals");
+    expect(presenceRequests).toHaveLength(tableRequests.length);
+    expect(presenceRequests.every((url) => url.searchParams.get("date") === null)).toBe(true);
+    expect(presenceRequests.map((url) => url.searchParams.get("dates")?.split(",")))
+      .toEqual(tableRequests.map((url) => {
+        const page = Number(url.searchParams.get("page") ?? 1);
+        return allDateKeys.slice((page - 1) * 10, page * 10);
+      }));
     expect(healthDates[0]).toBe("2025-01-01");
     expect(Date.parse(`${healthDates[0]}T00:00:00Z`) - Date.parse(`${healthDates.at(-1)}T00:00:00Z`))
       .toBeGreaterThan(366 * 86_400_000);

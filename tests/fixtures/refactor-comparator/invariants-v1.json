@@ -389,7 +389,7 @@
       "inputFiles": [
         { "path": "tests/exercise-anatomy-mapping-v1.test.ts", "sha256": "f3b57b60bb1af78711bc1453d341b20e12ddb0ec42ace4ba61a7b4d39fe4cf56" },
         { "path": "tests/exercise-anatomy-mapping-v2.test.ts", "sha256": "23f75cab5b892457c98965481a31608dfee90258021f1e4ab8499d6448af937a" },
-        { "path": "tests/exercise-anatomy-mapping-v3.test.ts", "sha256": "59d008ea1fec2a7d04196f59c2dbdd3eb993d4881aff711b0e7928d06c7ceb70" },
+        { "path": "tests/exercise-anatomy-mapping-v3.test.ts", "sha256": "ccf01176b4f0c392fbbeb749bc930fffa9f449e5c87a9fd082d21a8118a0d816" },
         { "path": "tests/integration/exercise-muscle-mapping-snapshot.integration.test.ts", "sha256": "8f926c331c2b5fe24fcdc957c84a85df9384d5c0fe52648579541da8f27a230f" }
       ]
     },

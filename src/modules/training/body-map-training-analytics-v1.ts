@@ -52,6 +52,8 @@ export type BodyMapAnalyticsExerciseInputV1 = {
 
 export type BodyMapAnalyticsSessionInputV1 = {
   id: number;
+  entryMode?: string;
+  trainingLocalDate?: string | null;
   effectiveAccountingAt: Date | null;
   matchedWorkout: { startAt: Date } | null;
   webStartedAt: Date | null;
@@ -318,6 +320,27 @@ function eventInstant(session: BodyMapAnalyticsSessionInputV1): Date {
     ?? session.matchedWorkout?.startAt
     ?? session.webStartedAt
     ?? session.createdAt;
+}
+
+function isDateOnlyManualSession(session: BodyMapAnalyticsSessionInputV1): boolean {
+  return session.entryMode === "MANUAL_RETROSPECTIVE" && session.trainingLocalDate != null;
+}
+
+function sessionDate(session: BodyMapAnalyticsSessionInputV1): string {
+  return isDateOnlyManualSession(session)
+    ? session.trainingLocalDate!
+    : bodyMapLocalDateV1(eventInstant(session), session.accountingTimeZone);
+}
+
+function withinAnalyticsWindow(session: BodyMapAnalyticsSessionInputV1, from: Date, to: Date): boolean {
+  if (!isDateOnlyManualSession(session)) {
+    const instant = eventInstant(session);
+    return instant >= from && instant <= to;
+  }
+  // Date-only history is compared as a calendar value. It is never converted
+  // to a fabricated UTC midnight or inferred from the row's entry timestamp.
+  const date = session.trainingLocalDate!;
+  return date >= from.toISOString().slice(0, 10) && date <= to.toISOString().slice(0, 10);
 }
 
 export function bodyMapAnalyticsWeeksForMonthsV1(months: BodyMapAnalyticsMonthsV1): BodyMapAnalyticsWeeksV1 {
@@ -713,16 +736,16 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
   const from = bodyMapAnalyticsWindowStartV1(input);
   const assessmentLookback = new Date(from.getTime() - 12 * 7 * 86_400_000);
   const sourceSessions = input.sessions
-    .filter((session) => {
-      const occurredAt = eventInstant(session);
-      return occurredAt >= assessmentLookback && occurredAt <= to;
-    })
-    .sort((left, right) => eventInstant(left).getTime() - eventInstant(right).getTime() || left.id - right.id);
+    .filter((session) => withinAnalyticsWindow(session, assessmentLookback, to))
+    .sort((left, right) => sessionDate(left).localeCompare(sessionDate(right))
+      || (isDateOnlyManualSession(left) || isDateOnlyManualSession(right)
+        ? left.id - right.id
+        : eventInstant(left).getTime() - eventInstant(right).getTime() || left.id - right.id));
   const loadAssessmentBySession = new Map<number, BodyMapSessionLoadAssessmentV1>();
   for (const [index, session] of sourceSessions.entries()) {
     loadAssessmentBySession.set(session.id, inferSessionLoadAssessment(session, sourceSessions.slice(0, index), loadAssessmentBySession));
   }
-  const sessions = sourceSessions.filter((session) => eventInstant(session) >= from);
+  const sessions = sourceSessions.filter((session) => withinAnalyticsWindow(session, from, to));
   const { phaseBySession, phaseContext } = trainingPhases(sessions);
   const events: Parameters<typeof deriveBodyMapExposureV2>[0]["events"][number][] = [];
   const groups = new Map<BodyMapGroupIdV2, MutableGroup>();
@@ -739,9 +762,8 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
   const coverageSources: BodyMapAnalyticsCoverageSourceV1[] = [];
 
   for (const session of sessions) {
-    const occurredAt = eventInstant(session);
-    const sessionDate = bodyMapLocalDateV1(occurredAt, session.accountingTimeZone);
-    const weekStart = mondayOf(sessionDate);
+    const day = sessionDate(session);
+    const weekStart = mondayOf(day);
     const orderedExercises = [...session.exercises].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
     for (const [exercisePosition, exercise] of orderedExercises.entries()) {
       const mapping = mappingFromSnapshot(exercise.muscleMappingSnapshot, exercise.sourceExerciseCatalog?.stableKey);
@@ -756,7 +778,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
           coverageSources.push({
             setId: set.id,
             sessionId: session.id,
-            sessionDate,
+            sessionDate: day,
             exerciseName: exercise.snapshotExerciseName,
             exerciseStableKey: stableKey,
             exerciseIndex,
@@ -793,7 +815,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
         coverageSources.push({
           setId: set.id,
           sessionId: session.id,
-          sessionDate,
+          sessionDate: day,
           exerciseName: exercise.snapshotExerciseName,
           exerciseStableKey: stableKey,
           exerciseIndex,
@@ -814,7 +836,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
           week.events.add(physicalSetId);
           week.unmapped ||= mapping.targets.some((target) => target.anatomyId === row.anatomyId && target.coverage !== "supported");
           group.weeklyEvents.set(weekStart, week);
-          group.days.add(sessionDate);
+          group.days.add(day);
           const setRow: BodyMapAnalyticsSetV1 = {
             id: set.id,
             sessionId: session.id,
@@ -830,7 +852,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
             rir: set.rir,
             restBeforeSeconds: set.restBeforeSeconds ?? null,
             completedAt: set.completedAt?.toISOString() ?? null,
-            sessionDate,
+            sessionDate: day,
             sessionIntent: session.sessionIntent,
             sessionPhaseNumber: (phaseBySession.get(session.id) ?? 0) + 1,
             sessionLoadStatus: loadAssessmentBySession.get(session.id)?.status ?? "uncertain",
@@ -872,7 +894,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
 
           const anatomy = group.anatomy.get(row.anatomyId) ?? { direct: new Set<string>(), indirect: new Set<string>(), days: new Set<string>(), partial: false };
           (row.exposure === "direct" ? anatomy.direct : anatomy.indirect).add(physicalSetId);
-          anatomy.days.add(sessionDate);
+          anatomy.days.add(day);
           anatomy.partial ||= mapping.targets.some((target) => target.anatomyId === row.anatomyId && target.coverage !== "supported");
           group.anatomy.set(row.anatomyId, anatomy);
 
@@ -997,7 +1019,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
     },
     sessions: sessions.map((session) => ({
       id: session.id,
-      sessionDate: bodyMapLocalDateV1(eventInstant(session), session.accountingTimeZone),
+      sessionDate: sessionDate(session),
       phaseNumber: (phaseBySession.get(session.id) ?? 0) + 1,
       sessionIntent: session.sessionIntent,
       trainingBlockLabel: session.trainingBlockLabel,

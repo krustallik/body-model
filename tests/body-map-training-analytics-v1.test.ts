@@ -21,14 +21,19 @@ function session(input: {
   sessionLoadAssessment?: BodyMapAnalyticsSessionInputV1["sessionLoadAssessment"];
   trainingBlockLabel?: string | null;
   trainingWeekNumber?: number | null;
+  entryMode?: string;
+  trainingLocalDate?: string | null;
+  createdAt?: Date;
 }): BodyMapAnalyticsSessionInputV1 {
   const at = new Date(`${input.date}T17:00:00.000Z`);
   return {
     id: input.id,
-    effectiveAccountingAt: at,
+    entryMode: input.entryMode,
+    trainingLocalDate: input.trainingLocalDate,
+    effectiveAccountingAt: input.entryMode === "MANUAL_RETROSPECTIVE" ? null : at,
     matchedWorkout: null,
-    webStartedAt: at,
-    createdAt: at,
+    webStartedAt: input.entryMode === "MANUAL_RETROSPECTIVE" ? null : at,
+    createdAt: input.createdAt ?? at,
     accountingTimeZone: "UTC",
     sessionIntent: input.sessionIntent === undefined ? null : input.sessionIntent,
     sessionLoadAssessment: input.sessionLoadAssessment === undefined ? "NOT_LIGHTER" : input.sessionLoadAssessment,
@@ -55,13 +60,42 @@ function session(input: {
         restBeforeSeconds: input.restBeforeSecondsBySet
           ? input.restBeforeSecondsBySet[index] ?? null
           : input.restBeforeSeconds ?? null,
-        completedAt: at,
+        completedAt: input.entryMode === "MANUAL_RETROSPECTIVE" ? null : at,
       })),
     }],
   };
 }
 
 describe("Body Map training analytics v1", () => {
+  it("uses the selected calendar date for date-only sessions, never their entry timestamp", () => {
+    const result = buildBodyMapTrainingAnalyticsV1({
+      weeks: 4,
+      now: new Date("2026-09-10T00:00:00Z"),
+      sessions: [
+        session({
+          id: 901,
+          date: "2026-09-10",
+          createdAt: new Date("2026-09-10T00:00:00Z"),
+          trainingLocalDate: "2026-04-01",
+          entryMode: "MANUAL_RETROSPECTIVE",
+          weightKg: 20,
+        }),
+        session({
+          id: 902,
+          date: "2026-01-01",
+          createdAt: new Date("2026-01-01T00:00:00Z"),
+          trainingLocalDate: "2026-08-30",
+          entryMode: "MANUAL_RETROSPECTIVE",
+          weightKg: 20,
+        }),
+      ],
+    });
+
+    expect(result.sessions.map(({ id, sessionDate }) => ({ id, sessionDate }))).toEqual([
+      { id: 902, sessionDate: "2026-08-30" },
+    ]);
+  });
+
   it("infers lighter sessions from personal set-volume and reported-RIR patterns", () => {
     const result = buildBodyMapTrainingAnalyticsV1({
       weeks: 12,

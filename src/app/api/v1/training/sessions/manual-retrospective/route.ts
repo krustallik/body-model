@@ -3,6 +3,7 @@ import { readJson, validationResponse } from "@/modules/days/day.http";
 import { CreateManualRetrospectiveSchema } from "@/modules/training/training.schema";
 import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
+import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
@@ -14,12 +15,17 @@ export async function POST(request: Request): Promise<Response> {
   if (body instanceof Response) return body;
   const parsed = CreateManualRetrospectiveSchema.safeParse(body);
   if (!parsed.success) return validationResponse(parsed.error);
+  const rawOperationId = request.headers.get("Idempotency-Key");
+  if (rawOperationId === null) return Response.json({ error: "idempotency_key_required" }, { status: 428 });
+  const operationId = z.string().uuid().safeParse(rawOperationId);
+  if (!operationId.success) return Response.json({ error: "invalid_idempotency_key" }, { status: 400 });
   try {
-    const session = await trainingService.createManualRetrospectiveSession({
-      ...parsed.data,
-      profileId: principal.profileId,
-    });
-    return Response.json({ session }, { status: 201 });
+    const result = await trainingService.createManualRetrospectiveSessionWithFirstSet(
+      parsed.data,
+      principal.profileId,
+      operationId.data,
+    );
+    return Response.json({ operationId: operationId.data, state: "COMMITTED", ...result }, { status: 201 });
   } catch (error) {
     return trainingErrorResponse(error) ?? trainingInternalError();
   }

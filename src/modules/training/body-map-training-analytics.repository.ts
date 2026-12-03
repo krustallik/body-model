@@ -21,19 +21,24 @@ export async function readBodyMapTrainingAnalyticsV1(
   const periodStart = bodyMapAnalyticsWindowStartV1({ now, weeks, months });
   // Preserve the existing 12-week per-user baseline needed to classify lighter sessions.
   const lookback = new Date(periodStart.getTime() - 12 * 7 * 86_400_000);
+  const dateOnlyFrom = new Date(lookback.getTime() - 86_400_000).toISOString().slice(0, 10);
+  const dateOnlyTo = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
   const rows = await prisma.strengthDiarySession.findMany({
     where: {
       profileId,
       status: "COMPLETED",
       OR: [
-        { effectiveAccountingAt: { gte: lookback, lte: now } },
-        { matchedWorkout: { is: { startAt: { gte: lookback, lte: now } } } },
-        { webStartedAt: { gte: lookback, lte: now } },
-        { createdAt: { gte: lookback, lte: now } },
+        { entryMode: { not: "MANUAL_RETROSPECTIVE" }, effectiveAccountingAt: { gte: lookback, lte: now } },
+        { entryMode: { not: "MANUAL_RETROSPECTIVE" }, matchedWorkout: { is: { startAt: { gte: lookback, lte: now } } } },
+        { entryMode: { not: "MANUAL_RETROSPECTIVE" }, webStartedAt: { gte: lookback, lte: now } },
+        { entryMode: { not: "MANUAL_RETROSPECTIVE" }, createdAt: { gte: lookback, lte: now } },
+        { entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: { gte: dateOnlyFrom, lte: dateOnlyTo } },
       ],
     },
     select: {
       id: true,
+      entryMode: true,
+      trainingLocalDate: true,
       effectiveAccountingAt: true,
       matchedWorkout: { select: { startAt: true } },
       webStartedAt: true,
@@ -81,6 +86,8 @@ export async function readBodyMapTrainingAnalyticsV1(
     now,
     sessions: rows.map((row) => ({
       id: row.id,
+      entryMode: row.entryMode,
+      trainingLocalDate: row.trainingLocalDate,
       effectiveAccountingAt: row.effectiveAccountingAt,
       matchedWorkout: row.matchedWorkout,
       webStartedAt: row.webStartedAt,

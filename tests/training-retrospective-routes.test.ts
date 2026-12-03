@@ -4,7 +4,7 @@ vi.mock("@/modules/auth/access", async () => (await import("./helpers/mock-verif
 
 const trainingService = vi.hoisted(() => ({
   createSessionFromWorkout: vi.fn(),
-  createManualRetrospectiveSession: vi.fn(),
+  createManualRetrospectiveSessionWithFirstSet: vi.fn(),
   bulkCreateSessionsFromWorkouts: vi.fn(),
   listHistoricalStrengthWorkouts: vi.fn(),
   countHistoricalStrengthWorkouts: vi.fn(),
@@ -86,10 +86,10 @@ const session = {
   updatedAt: "2026-09-17T18:00:00.000Z",
 };
 
-function jsonRequest(url: string, method: string, body?: unknown): Request {
+function jsonRequest(url: string, method: string, body?: unknown, headers: HeadersInit = {}): Request {
   return new Request(url, {
     method,
-    headers: body === undefined ? undefined : { "content-type": "application/json" },
+    headers: body === undefined ? headers : { "content-type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -105,46 +105,72 @@ describe("Training retrospective API contracts", () => {
   });
 
   describe("POST /sessions/manual-retrospective", () => {
-    it("creates a date-only session with or without a program", async () => {
-      trainingService.createManualRetrospectiveSession.mockResolvedValue({
-        ...session,
-        entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
-        trainingLocalDate: "2026-10-12",
-        effectiveAccountingAt: null,
-        webStartedAt: null,
-        webEndedAt: null,
-        matchedWorkoutId: null,
-      });
-      const response = await ManualRetrospectiveRoute.POST(jsonRequest(
-        "http://localhost/api/v1/training/sessions/manual-retrospective",
-        "POST",
-        { programId: null, trainingLocalDate: "2026-10-12" },
-      ));
-      expect(response.status).toBe(201);
-      expect(trainingService.createManualRetrospectiveSession).toHaveBeenCalledWith({
-        programId: null,
-        trainingLocalDate: "2026-10-12",
-        profileId: 1,
-      });
-      await expect(response.json()).resolves.toMatchObject({
+    const operationId = "a0c3f6b2-7b77-4e8d-a415-4297e6ea6f2a";
+    const input = {
+      programId: null,
+      trainingLocalDate: "2026-10-12",
+      catalogExerciseId: 3,
+      firstSet: { reps: 8, rir: null, restBeforeSeconds: null, comment: null },
+    };
+
+    it("creates the date-only session only with its first set", async () => {
+      trainingService.createManualRetrospectiveSessionWithFirstSet.mockResolvedValue({
         session: {
+          ...session,
           entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
           trainingLocalDate: "2026-10-12",
           effectiveAccountingAt: null,
           webStartedAt: null,
+          webEndedAt: null,
           matchedWorkoutId: null,
         },
+        set: { id: 8, sessionExerciseId: 1, setNumber: 1, reps: 8, weightKg: null, bandNominalResistanceKg: null, rir: null, comment: null, completedAt: null, createdAt: "2026-10-12T12:00:00.000Z", updatedAt: "2026-10-12T12:00:00.000Z" },
       });
+      const response = await ManualRetrospectiveRoute.POST(jsonRequest(
+        "http://localhost/api/v1/training/sessions/manual-retrospective",
+        "POST",
+        input,
+        { "Idempotency-Key": operationId },
+      ));
+      expect(response.status).toBe(201);
+      expect(trainingService.createManualRetrospectiveSessionWithFirstSet).toHaveBeenCalledWith(input, 1, operationId);
+      await expect(response.json()).resolves.toMatchObject({
+        state: "COMMITTED",
+        session: { entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE, trainingLocalDate: "2026-10-12", effectiveAccountingAt: null, webStartedAt: null, matchedWorkoutId: null },
+        set: { completedAt: null, reps: 8 },
+      });
+    });
+
+    it("rejects missing first-set data so abandonment cannot create a row", async () => {
+      const response = await ManualRetrospectiveRoute.POST(jsonRequest(
+        "http://localhost/api/v1/training/sessions/manual-retrospective",
+        "POST",
+        { programId: null, trainingLocalDate: "2026-10-12", catalogExerciseId: 3 },
+        { "Idempotency-Key": operationId },
+      ));
+      expect(response.status).toBe(400);
+      expect(trainingService.createManualRetrospectiveSessionWithFirstSet).not.toHaveBeenCalled();
     });
 
     it("rejects an invalid calendar date without mutation", async () => {
       const response = await ManualRetrospectiveRoute.POST(jsonRequest(
         "http://localhost/api/v1/training/sessions/manual-retrospective",
         "POST",
-        { programId: 7, trainingLocalDate: "2026-02-30" },
+        { ...input, trainingLocalDate: "2026-02-30" },
+        { "Idempotency-Key": operationId },
       ));
       expect(response.status).toBe(400);
-      expect(trainingService.createManualRetrospectiveSession).not.toHaveBeenCalled();
+      expect(trainingService.createManualRetrospectiveSessionWithFirstSet).not.toHaveBeenCalled();
+    });
+
+    it("requires idempotency before creating the first set", async () => {
+      const response = await ManualRetrospectiveRoute.POST(jsonRequest(
+        "http://localhost/api/v1/training/sessions/manual-retrospective",
+        "POST",
+        input,
+      ));
+      expect(response.status).toBe(428);
+      expect(trainingService.createManualRetrospectiveSessionWithFirstSet).not.toHaveBeenCalled();
     });
   });
 

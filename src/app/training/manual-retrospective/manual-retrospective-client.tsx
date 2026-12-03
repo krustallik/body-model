@@ -2,12 +2,23 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
-import type { StrengthSessionDto, TrainingProgramSummaryDto } from "@/modules/training/training.types";
+import {
+  recommendedResistanceTypeForCatalogStableKey,
+  RESISTANCE,
+} from "@/modules/training/training.constants";
+import type {
+  ExerciseCatalogDto,
+  StrengthSessionDto,
+  TrainingProgramDto,
+  TrainingProgramSummaryDto,
+} from "@/modules/training/training.types";
 import { readApiError } from "../training-labels";
 import styles from "../training.module.css";
+
+type DraftExercise = { catalogId: number; name: string; resistanceType: string };
 
 function validDate(value: string | null): value is string {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -21,13 +32,28 @@ export function ManualRetrospectiveClient() {
   const router = useRouter();
   const search = useSearchParams();
   const entryMode = search.get("mode");
+  const programEntry = entryMode !== "none";
   const [date, setDate] = useState(search.get("date") ?? "");
   const [programs, setPrograms] = useState<TrainingProgramSummaryDto[]>([]);
   const [programId, setProgramId] = useState("");
+  const [stage, setStage] = useState<"select" | "first-set">("select");
+  const [exercises, setExercises] = useState<DraftExercise[]>([]);
+  const [exerciseId, setExerciseId] = useState("");
+  const [reps, setReps] = useState("");
+  const [loadKg, setLoadKg] = useState("");
+  const [rir, setRir] = useState("");
+  const [restBeforeSeconds, setRestBeforeSeconds] = useState("");
+  const [comment, setComment] = useState("");
   const [loading, setLoading] = useState(true);
+  const [exercisesLoading, setExercisesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
+  const operationRef = useRef<{ payload: string; operationId: string } | null>(null);
+  const selectedExercise = useMemo(
+    () => exercises.find((exercise) => String(exercise.catalogId) === exerciseId) ?? null,
+    [exerciseId, exercises],
+  );
 
   useEffect(() => {
     const request = ++requestId.current;
@@ -41,8 +67,8 @@ export function ManualRetrospectiveClient() {
         if (!active || request !== requestId.current) return;
         const available = body.programs.filter((program) => program.archivedAt === null && program.currentVersionId !== null);
         setPrograms(available);
-        if (entryMode === "program" && available[0]) setProgramId(String(available[0].id));
-        if (entryMode === "program" && available.length === 0) {
+        if (programEntry && available[0]) setProgramId(String(available[0].id));
+        if (programEntry && available.length === 0) {
           setError(uk ? "Немає активної програми. Поверніться й оберіть запис без програми." : "No active program is available. Go back and choose a no-program entry.");
         }
       })
@@ -51,34 +77,134 @@ export function ManualRetrospectiveClient() {
       })
       .finally(() => { if (active && request === requestId.current) setLoading(false); });
     return () => { active = false; requestId.current += 1; };
-  }, [entryMode, uk]);
+  }, [programEntry, uk]);
 
-  async function create(event: React.FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    if (stage !== "first-set") return;
+    const request = ++requestId.current;
+    let active = true;
+    const loadExercises = programEntry && programId !== ""
+      ? fetch(`/api/v1/training/programs/${programId}`, { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(uk ? "Не вдалося завантажити програму." : "Could not load the program.");
+          const body = await response.json() as { program: TrainingProgramDto };
+          return body.program.exercises.map((exercise) => ({
+            catalogId: exercise.catalogId,
+            name: exercise.catalogName,
+            resistanceType: exercise.resistanceType,
+          }));
+        })
+      : fetch("/api/v1/training/exercises", { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) throw new Error(uk ? "Не вдалося завантажити вправи." : "Could not load exercises.");
+          const body = await response.json() as { exercises: ExerciseCatalogDto[] };
+          return body.exercises.map((exercise) => ({
+            catalogId: exercise.id,
+            name: exercise.name,
+            resistanceType: recommendedResistanceTypeForCatalogStableKey(exercise.stableKey),
+          }));
+        });
+    void loadExercises
+      .then((items) => {
+        if (!active || request !== requestId.current) return;
+        setExercises(items);
+        setExerciseId((current) => items.some((item) => String(item.catalogId) === current)
+          ? current : String(items[0]?.catalogId ?? ""));
+        if (items.length === 0) setError(uk ? "Немає доступних вправ для цього запису." : "No exercises are available for this entry.");
+      })
+      .catch((cause) => {
+        if (active && request === requestId.current) setError(cause instanceof Error ? cause.message : "Request failed");
+      })
+      .finally(() => { if (active && request === requestId.current) setExercisesLoading(false); });
+    return () => { active = false; requestId.current += 1; };
+  }, [programEntry, programId, stage, uk]);
+
+  function continueToFirstSet(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!validDate(date)) {
       setError(uk ? "Введіть коректну календарну дату." : "Enter a valid calendar date.");
       return;
+    }
+    if (programEntry && !programs.some((program) => String(program.id) === programId)) {
+      setError(uk ? "Оберіть активну програму." : "Choose an active program.");
+      return;
+    }
+    setError(null);
+    setExercisesLoading(true);
+    setStage("first-set");
+  }
+
+  async function saveFirstSet(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selectedExercise || !validDate(date)) return;
+    const parsedReps = Number(reps);
+    if (!Number.isInteger(parsedReps) || parsedReps <= 0) {
+      setError(uk ? "Вкажіть цілу кількість повторень." : "Enter a whole number of reps.");
+      return;
+    }
+    const firstSet: Record<string, unknown> = {
+      reps: parsedReps,
+      rir: rir === "" ? null : Number(rir),
+      restBeforeSeconds: restBeforeSeconds === "" ? null : Number(restBeforeSeconds),
+      comment: comment.trim() || null,
+    };
+    if (selectedExercise.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
+      const value = Number(loadKg);
+      if (!Number.isFinite(value) || value <= 0) {
+        setError(uk ? "Вкажіть вагу підходу." : "Enter the set weight.");
+        return;
+      }
+      firstSet.weightKg = value;
+    } else if (selectedExercise.resistanceType === RESISTANCE.RESISTANCE_BAND) {
+      const value = Number(loadKg);
+      if (!Number.isFinite(value) || value <= 0) {
+        setError(uk ? "Вкажіть номінальний опір стрічки." : "Enter the band's nominal resistance.");
+        return;
+      }
+      firstSet.bandNominalResistanceKg = value;
+    }
+    const payload = JSON.stringify({
+      programId: programEntry ? Number(programId) : null,
+      trainingLocalDate: date,
+      catalogExerciseId: selectedExercise.catalogId,
+      firstSet,
+    });
+    if (operationRef.current?.payload !== payload) {
+      operationRef.current = { payload, operationId: crypto.randomUUID() };
     }
     setSaving(true);
     setError(null);
     try {
       const response = await fetch("/api/v1/training/sessions/manual-retrospective", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ programId: programId === "" ? null : Number(programId), trainingLocalDate: date }),
+        headers: {
+          "content-type": "application/json",
+          "Idempotency-Key": operationRef.current.operationId,
+        },
+        body: payload,
       });
       if (!response.ok) {
         setError(await readApiError(response, uk));
         return;
       }
       const body = await response.json() as { session: StrengthSessionDto };
-      router.push(`/training/sessions/${body.session.id}/edit?returnTo=${encodeURIComponent("/history")}`);
+      const selectedIndex = body.session.exercises.findIndex((exercise) =>
+        exercise.sourceExerciseCatalogId === selectedExercise.catalogId);
+      const search = new URLSearchParams({ returnTo: "/history" });
+      if (selectedIndex >= 0) search.set("exercise", String(selectedIndex + 1));
+      router.push(`/training/sessions/${body.session.id}/edit?${search.toString()}`);
     } catch {
-      setError(uk ? "Не вдалося створити запис." : "Could not create the entry.");
+      setError(uk ? "Не вдалося підтвердити збереження. Повторіть ту саму дію." : "Could not confirm the save. Retry the same action.");
     } finally {
       setSaving(false);
     }
   }
+
+  const showLoad = selectedExercise?.resistanceType === RESISTANCE.EXTERNAL_WEIGHT
+    || selectedExercise?.resistanceType === RESISTANCE.RESISTANCE_BAND;
+  const loadLabel = selectedExercise?.resistanceType === RESISTANCE.RESISTANCE_BAND
+    ? (uk ? "Номінальний опір стрічки, кг" : "Band nominal resistance, kg")
+    : (uk ? "Вага, кг" : "Weight, kg");
 
   return (
     <main className={styles.page}>
@@ -88,33 +214,71 @@ export function ManualRetrospectiveClient() {
           <p className={styles.eyebrow}>{uk ? "Ретроспективний запис" : "Retrospective entry"}</p>
           <h1>{uk ? "Записати тренування" : "Record a training session"}</h1>
           <p className={styles.intro}>{uk
-            ? "Вкажіть день тренування. Час, тривалість і активна енергія залишаться невідомими, якщо їх не записано окремо."
-            : "Choose the training day. Time, duration, and active energy remain unknown unless recorded separately."}</p>
+            ? "Вкажіть дату, оберіть програму за потреби та вправу. Запис збережеться лише разом із першим підходом; час тренування й активна енергія залишаться невідомими."
+            : "Choose the date, an optional program, and an exercise. The entry is saved with its first set; workout time and active energy remain unknown."}</p>
         </div>
       </header>
-      <form className={styles.panel} onSubmit={create}>
-        <label className={styles.field}>
-          <span>{uk ? "Дата тренування" : "Training date"}</span>
-          <input type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
-        </label>
-        <label className={styles.field}>
-          <span>{uk ? "Програма (необов’язково)" : "Program (optional)"}</span>
-          <select value={programId} onChange={(event) => setProgramId(event.target.value)} disabled={loading}>
-            <option value="">{uk ? "Без програми" : "Without a program"}</option>
-            {programs.map((program) => <option value={program.id} key={program.id}>{program.name}</option>)}
-          </select>
-        </label>
-        {programId === "" && <p className={styles.intro}>{uk
-          ? "Сесія почнеться без вправ. Додайте їх у наступному кроці."
-          : "The session starts without exercises. Add them in the next step."}</p>}
-        {error && <p className={styles.errorBanner} role="alert">{error}</p>}
-        <div className={styles.dialogActions}>
-          <Link className={styles.secondaryButton} href="/history">{uk ? "Скасувати" : "Cancel"}</Link>
-          <button className={styles.primaryButton} type="submit" disabled={saving || loading || (entryMode === "program" && programs.length === 0)}>
-            {saving ? (uk ? "Створення…" : "Creating…") : (uk ? "Продовжити" : "Continue")}
-          </button>
-        </div>
-      </form>
+      {stage === "select" ? (
+        <form className={styles.panel} onSubmit={continueToFirstSet}>
+          <label className={styles.field}>
+            <span>{uk ? "Дата тренування" : "Training date"}</span>
+            <input type="date" required value={date} onChange={(event) => setDate(event.target.value)} />
+          </label>
+          {programEntry && <label className={styles.field}>
+            <span>{uk ? "Програма" : "Program"}</span>
+            <select value={programId} onChange={(event) => setProgramId(event.target.value)} disabled={loading} required>
+              <option value="">{uk ? "Оберіть програму" : "Choose a program"}</option>
+              {programs.map((program) => <option value={program.id} key={program.id}>{program.name}</option>)}
+            </select>
+          </label>}
+          {error && <p className={styles.errorBanner} role="alert">{error}</p>}
+          <div className={styles.dialogActions}>
+            <Link className={styles.secondaryButton} href="/history">{uk ? "Скасувати" : "Cancel"}</Link>
+            <button className={styles.primaryButton} type="submit" disabled={loading || saving || (programEntry && programs.length === 0)}>
+              {uk ? "Далі" : "Continue"}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form className={styles.panel} onSubmit={saveFirstSet}>
+          <p className={styles.eyebrow}>{uk ? `Дата тренування · ${date}` : `Training date · ${date}`}</p>
+          <label className={styles.field}>
+            <span>{uk ? "Вправа" : "Exercise"}</span>
+            <select value={exerciseId} onChange={(event) => setExerciseId(event.target.value)} disabled={exercisesLoading || saving} required>
+              {exercises.map((exercise) => <option value={exercise.catalogId} key={exercise.catalogId}>{exercise.name}</option>)}
+            </select>
+          </label>
+          <label className={styles.field}>
+            <span>{uk ? "Повторення" : "Reps"}</span>
+            <input type="number" min="1" step="1" required value={reps} onChange={(event) => setReps(event.target.value)} />
+          </label>
+          {showLoad && <label className={styles.field}>
+            <span>{loadLabel}</span>
+            <input type="number" min="0.01" max="1000" step="0.01" required value={loadKg} onChange={(event) => setLoadKg(event.target.value)} />
+          </label>}
+          <label className={styles.field}>
+            <span>{uk ? "RIR (необов’язково)" : "RIR (optional)"}</span>
+            <input type="number" min="0" max="10" step="1" value={rir} onChange={(event) => setRir(event.target.value)} />
+          </label>
+          <label className={styles.field}>
+            <span>{uk ? "Відпочинок перед підходом, секунд (необов’язково)" : "Rest before set, seconds (optional)"}</span>
+            <input type="number" min="0" max="86400" step="1" value={restBeforeSeconds} onChange={(event) => setRestBeforeSeconds(event.target.value)} />
+          </label>
+          <label className={styles.field}>
+            <span>{uk ? "Нотатка (необов’язково)" : "Note (optional)"}</span>
+            <input type="text" maxLength={500} value={comment} onChange={(event) => setComment(event.target.value)} />
+          </label>
+          {error && <p className={styles.errorBanner} role="alert">{error}</p>}
+          <div className={styles.dialogActions}>
+            <button className={styles.secondaryButton} type="button" disabled={saving} onClick={() => { setStage("select"); setError(null); }}>
+              {uk ? "Назад" : "Back"}
+            </button>
+            <button className={styles.primaryButton} type="submit" disabled={saving || exercisesLoading || !selectedExercise}>
+              {saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти перший підхід" : "Save first set")}
+            </button>
+          </div>
+        </form>
+      )}
     </main>
   );
 }

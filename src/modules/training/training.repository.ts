@@ -41,6 +41,7 @@ import {
   SetCreateOperationTombstonedError,
   SetCreateOperationUnresolvedError,
   ExerciseHasSetsError,
+  SessionExerciseNotFoundError,
   TrainingConcurrentMutationError,
 } from "./training.errors";
 import { invalidateActiveEnergySourcesInTransactionV1 } from "@/modules/activity/active-energy-invalidation";
@@ -2159,6 +2160,7 @@ export class TrainingRepository {
       plannedRepsMax?: number | null;
       plannedRir?: number | null;
       resistanceType: ResistanceType;
+      origin?: ExerciseOrigin;
       muscleMappingSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
       loadAccountingConfigSnapshot: Prisma.InputJsonValue | null;
     }>;
@@ -2185,12 +2187,59 @@ export class TrainingRepository {
     });
   }
 
-  /** Manual history uses a date-only value; it has no fabricated occurrence instant or Garmin link. */
-  async createManualRetrospectiveSession(input: {
+  /**
+   * Create a date-only historical entry only when its first set can be committed.
+   * Session, snapshots, set, and the existing idempotency operation share one transaction.
+   */
+  async resolveManualRetrospectiveFirstSetOperation(input: {
+    profileId: number;
+    operationId: string;
+    payloadDigest: string;
+  }): Promise<{ session: StrengthSessionDto; set: StrengthSetDto } | null> {
+    const profileId = requireProfileId(input.profileId);
+    const existing = await this.db.trainingSetCreateOperation.findUnique({
+      where: { profileId_operationId: { profileId, operationId: input.operationId } },
+    });
+    if (!existing) return null;
+    if (existing.payloadVersion !== 1 || existing.payloadDigest !== input.payloadDigest) {
+      throw new SetCreateOperationConflictError();
+    }
+    if (existing.state === "TOMBSTONED") throw new SetCreateOperationTombstonedError();
+    if (existing.state === "REJECTED") throw new TrainingConcurrentMutationError();
+    if (existing.state !== "COMMITTED" || existing.canonicalSetId === null) {
+      throw new SetCreateOperationUnresolvedError();
+    }
+    const canonical = await this.db.strengthSet.findFirst({
+      where: {
+        id: existing.canonicalSetId,
+        sessionExercise: { id: existing.exerciseId, session: { id: existing.sessionId, profileId } },
+      },
+      select: setSelect,
+    });
+    if (!canonical) throw new SetCreateOperationTombstonedError();
+    const replay = { sessionId: existing.sessionId, set: toSetDto(canonical) };
+    const session = await this.getSession(replay.sessionId, profileId);
+    if (!session) throw new SetCreateOperationTombstonedError();
+    return { session, set: replay.set };
+  }
+
+  async createManualRetrospectiveSessionWithFirstSet(input: {
     profileId: number;
     programId: number | null;
     programVersionId: number | null;
     trainingLocalDate: string;
+    catalogExerciseId: number;
+    operationId: string;
+    payloadDigest: string;
+    firstSet: {
+      reps: number;
+      weightKg: number | null;
+      bandNominalResistanceKg: number | null;
+      rir: number | null;
+      restBeforeSeconds: number | null;
+      comment: string | null;
+      loadAccountingOverride: Prisma.InputJsonValue | null;
+    };
     exercises: Array<{
       sourceExerciseCatalogId: number | null;
       snapshotExerciseName: string;
@@ -2200,29 +2249,126 @@ export class TrainingRepository {
       plannedRepsMax?: number | null;
       plannedRir?: number | null;
       resistanceType: ResistanceType;
+      origin?: ExerciseOrigin;
       muscleMappingSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
       loadAccountingConfigSnapshot: Prisma.InputJsonValue | null;
     }>;
-  }): Promise<StrengthSessionDto> {
-    return this.createSessionSnapshot({
-      profileId: input.profileId,
-      programId: input.programId,
-      programVersionId: input.programVersionId,
-      status: SESSION_STATUS.COMPLETED,
-      entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
-      trainingLocalDate: input.trainingLocalDate,
-      webStartedAt: null,
-      webEndedAt: null,
-      effectiveAccountingAt: null,
-      matchStatus: MATCH_STATUS.UNMATCHED,
-      matchMethod: MATCH_METHOD.MANUAL,
-      matchedWorkoutId: null,
-      matchedAt: null,
-      exercises: input.exercises.map((exercise) => ({
-        ...exercise,
-        origin: EXERCISE_ORIGIN.PLANNED,
-      })),
+  }): Promise<{ session: StrengthSessionDto; set: StrengthSetDto }> {
+    const profileId = requireProfileId(input.profileId);
+    const created = await this.db.$transaction(async (tx) => {
+      await new PhysiologyV7PersistenceRepository(tx).lockProfile(profileId);
+      const existing = await tx.trainingSetCreateOperation.findUnique({
+        where: { profileId_operationId: { profileId, operationId: input.operationId } },
+      });
+      if (existing) {
+        if (existing.payloadVersion !== 1 || existing.payloadDigest !== input.payloadDigest) {
+          throw new SetCreateOperationConflictError();
+        }
+        if (existing.state === "TOMBSTONED") throw new SetCreateOperationTombstonedError();
+        if (existing.state === "REJECTED") throw new TrainingConcurrentMutationError();
+        if (existing.state !== "COMMITTED" || existing.canonicalSetId === null) {
+          throw new SetCreateOperationUnresolvedError();
+        }
+        const canonical = await tx.strengthSet.findFirst({
+          where: {
+            id: existing.canonicalSetId,
+            sessionExercise: { id: existing.exerciseId, session: { id: existing.sessionId, profileId } },
+          },
+          select: setSelect,
+        });
+        if (!canonical) {
+          await tx.trainingSetCreateOperation.update({
+            where: { profileId_operationId: { profileId, operationId: input.operationId } },
+            data: { state: "TOMBSTONED" },
+          });
+          throw new SetCreateOperationTombstonedError();
+        }
+        return { sessionId: existing.sessionId, set: toSetDto(canonical) };
+      }
+
+      const selectedExercise = input.exercises.find((exercise) => exercise.sourceExerciseCatalogId === input.catalogExerciseId);
+      if (!selectedExercise) throw new SessionExerciseNotFoundError();
+      const row = await tx.strengthDiarySession.create({
+        data: {
+          profileId,
+          programId: input.programId,
+          programVersionId: input.programVersionId,
+          status: SESSION_STATUS.COMPLETED,
+          entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
+          trainingLocalDate: input.trainingLocalDate,
+          webStartedAt: null,
+          webEndedAt: null,
+          effectiveAccountingAt: null,
+          accountingTimeZone: null,
+          accountingTimeZoneProvenance: null,
+          matchStatus: MATCH_STATUS.UNMATCHED,
+          matchMethod: MATCH_METHOD.MANUAL,
+          matchedWorkoutId: null,
+          matchedAt: null,
+          exercises: {
+            create: input.exercises.map((exercise) => ({
+              profileId,
+              sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
+              snapshotExerciseName: exercise.snapshotExerciseName,
+              sortOrder: exercise.sortOrder,
+              plannedSets: exercise.plannedSets,
+              plannedRepsMin: exercise.plannedRepsMin ?? null,
+              plannedRepsMax: exercise.plannedRepsMax ?? null,
+              plannedRir: exercise.plannedRir ?? null,
+              resistanceType: exercise.resistanceType,
+              origin: exercise.origin ?? EXERCISE_ORIGIN.PLANNED,
+              muscleMappingSnapshot: exercise.muscleMappingSnapshot,
+              loadAccountingConfigSnapshot: nullableJsonInput(exercise.loadAccountingConfigSnapshot),
+            })),
+          },
+        },
+        select: { id: true },
+      });
+      const exercise = await tx.strengthSessionExercise.findFirst({
+        where: {
+          sessionId: row.id,
+          profileId,
+          sourceExerciseCatalogId: input.catalogExerciseId,
+        },
+        select: { id: true, resistanceType: true },
+      });
+      if (!exercise) throw new SessionExerciseNotFoundError();
+      await tx.trainingSetCreateOperation.create({
+        data: {
+          profileId,
+          operationId: input.operationId,
+          payloadVersion: 1,
+          payloadDigest: input.payloadDigest,
+          sessionId: row.id,
+          exerciseId: exercise.id,
+          state: "PENDING",
+        },
+      });
+      const set = await tx.strengthSet.create({
+        data: {
+          sessionExerciseId: exercise.id,
+          setNumber: 1,
+          reps: input.firstSet.reps,
+          weightKg: input.firstSet.weightKg,
+          bandNominalResistanceKg: input.firstSet.bandNominalResistanceKg,
+          rir: input.firstSet.rir,
+          restBeforeSeconds: input.firstSet.restBeforeSeconds,
+          comment: input.firstSet.comment?.trim() || null,
+          completedAt: null,
+          loadAccountingOverride: nullableJsonInput(input.firstSet.loadAccountingOverride),
+        },
+        select: setSelect,
+      });
+      await bumpAccountingInputRevision(tx, row.id);
+      await tx.trainingSetCreateOperation.update({
+        where: { profileId_operationId: { profileId, operationId: input.operationId } },
+        data: { state: "COMMITTED", canonicalSetId: set.id },
+      });
+      return { sessionId: row.id, set: toSetDto(set) };
     });
+    const session = await this.getSession(created.sessionId, profileId);
+    if (!session) throw new Error("created manual retrospective session missing after first-set commit");
+    return { session, set: created.set };
   }
 
   async incrementSessionRevision(sessionId: number, profileId: number): Promise<number> {

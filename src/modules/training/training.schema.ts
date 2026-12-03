@@ -135,11 +135,6 @@ export const StartDynamicSessionSchema = z.object({
   trainingWeekNumber: z.number().int().min(1).max(52).nullable().optional(),
 }).strict();
 
-export const CreateManualRetrospectiveSchema = z.object({
-  programId: positiveInt.nullable(),
-  trainingLocalDate: CalendarDateSchema,
-}).strict();
-
 export const UpdateSessionAccountingContextSchema = z.object({
   effectiveAccountingAt: z.string().datetime({ offset: true }).optional(),
   timeZone: z.string().min(1).max(80).optional().refine((value) => value === undefined || isValidTimeZone(value)),
@@ -175,6 +170,14 @@ export const CreateSetSchema = z.object({
   completedAt: z.string().datetime({ offset: true }).optional(),
   comment: z.string().trim().max(TRAINING_LIMITS.maxSetCommentLength).nullable().optional(),
   loadAccountingOverride: setExecutionOverrideWriteSchema.nullable().optional(),
+}).strict();
+
+/** Date/program selection remains a browser draft until this first set is saved. */
+export const CreateManualRetrospectiveSchema = z.object({
+  programId: positiveInt.nullable(),
+  trainingLocalDate: CalendarDateSchema,
+  catalogExerciseId: positiveInt,
+  firstSet: CreateSetSchema.omit({ completedAt: true }),
 }).strict();
 
 export const UpdateSetSchema = z.object({
@@ -286,6 +289,7 @@ export const ProgramListQuerySchema = z.object({
 export type CreateProgramInput = z.infer<typeof CreateProgramSchema>;
 export type UpdateProgramInput = z.infer<typeof UpdateProgramSchema>;
 export type StartSessionInput = z.infer<typeof StartSessionSchema>;
+export type CreateManualRetrospectiveInput = z.infer<typeof CreateManualRetrospectiveSchema>;
 export type CreateSetInput = z.infer<typeof CreateSetSchema>;
 export type UpdateSetInput = z.infer<typeof UpdateSetSchema>;
 export type ManualMatchInput = z.infer<typeof ManualMatchSchema>;

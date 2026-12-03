@@ -51,6 +51,7 @@ import {
 import type {
   BulkCreateFromWorkoutsInput,
   ChangeSessionProgramInput,
+  CreateManualRetrospectiveInput,
   CreateFromWorkoutInput,
   CreateProgramInput,
   CreateSessionExerciseInput,
@@ -1027,34 +1028,66 @@ export class TrainingService {
     }
   }
 
-  async createManualRetrospectiveSession(input: {
-    programId: number | null;
-    trainingLocalDate: string;
-    profileId: number;
-  }): Promise<StrengthSessionDto> {
-    const profileId = requireProfileId(input.profileId);
+  async createManualRetrospectiveSessionWithFirstSet(
+    input: CreateManualRetrospectiveInput,
+    profileIdInput: number,
+    operationId: string,
+  ): Promise<{ session: StrengthSessionDto; set: StrengthSetDto }> {
+    const profileId = requireProfileId(profileIdInput);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(input.trainingLocalDate)) {
       throw new SetValidationError("trainingLocalDate must be a calendar date");
     }
-    if (input.programId === null) {
-      return this.repo.createManualRetrospectiveSession({
-        profileId,
-        programId: null,
-        programVersionId: null,
-        trainingLocalDate: input.trainingLocalDate,
-        exercises: [],
-      });
-    }
-    const program = await this.repo.loadProgramForStart(input.programId, profileId);
-    if (!program || !program.currentVersion || !program.currentVersionId) throw new ProgramNotFoundError();
-    if (program.archivedAt) throw new ProgramArchivedError();
-    if (program.currentVersion.exercises.length === 0) throw new ProgramNotFoundError();
-    return this.repo.createManualRetrospectiveSession({
-      profileId,
-      programId: program.id,
-      programVersionId: program.currentVersion.id,
+    const payloadDigest = sha256Canonical({
+      version: 1,
+      entryMode: ENTRY_MODE.MANUAL_RETROSPECTIVE,
+      programId: input.programId,
       trainingLocalDate: input.trainingLocalDate,
-      exercises: program.currentVersion.exercises.map((exercise) => ({
+      catalogExerciseId: input.catalogExerciseId,
+      firstSet: {
+        reps: input.firstSet.reps,
+        weightKg: input.firstSet.weightKg ?? null,
+        bandNominalResistanceKg: input.firstSet.bandNominalResistanceKg ?? null,
+        rir: input.firstSet.rir ?? null,
+        restBeforeSeconds: input.firstSet.restBeforeSeconds ?? null,
+        comment: input.firstSet.comment?.trim() || null,
+        loadAccountingOverride: input.firstSet.loadAccountingOverride ?? null,
+      },
+    });
+    const replay = await this.repo.resolveManualRetrospectiveFirstSetOperation({
+      profileId,
+      operationId,
+      payloadDigest,
+    });
+    if (replay) return replay;
+    let programId: number | null = null;
+    let programVersionId: number | null = null;
+    let exercises: Array<{
+      sourceExerciseCatalogId: number | null;
+      snapshotExerciseName: string;
+      sortOrder: number;
+      plannedSets: number;
+      plannedRepsMin?: number | null;
+      plannedRepsMax?: number | null;
+      plannedRir?: number | null;
+      resistanceType: ResistanceType;
+      origin: ExerciseOrigin;
+      muscleMappingSnapshot: Prisma.InputJsonValue | typeof Prisma.JsonNull;
+      loadAccountingConfigSnapshot: Prisma.InputJsonValue | null;
+    }>;
+    let resistanceType: ResistanceType;
+
+    if (input.programId !== null) {
+      const program = await this.repo.loadProgramForStart(input.programId, profileId);
+      if (!program || !program.currentVersion || !program.currentVersionId) throw new ProgramNotFoundError();
+      if (program.archivedAt) throw new ProgramArchivedError();
+      if (program.currentVersion.exercises.length === 0) throw new ProgramNotFoundError();
+      const selected = program.currentVersion.exercises.find((exercise) =>
+        exercise.exerciseCatalogId === input.catalogExerciseId);
+      if (!selected) throw new SetValidationError("the selected exercise is not part of this program");
+      programId = program.id;
+      programVersionId = program.currentVersion.id;
+      resistanceType = selected.resistanceType as ResistanceType;
+      exercises = program.currentVersion.exercises.map((exercise) => ({
         sourceExerciseCatalogId: exercise.exerciseCatalog.id,
         snapshotExerciseName: exercise.exerciseCatalog.name,
         sortOrder: exercise.sortOrder,
@@ -1063,12 +1096,72 @@ export class TrainingService {
         plannedRepsMax: exercise.plannedRepsMax,
         plannedRir: exercise.plannedRir,
         resistanceType: exercise.resistanceType as ResistanceType,
+        origin: EXERCISE_ORIGIN.PLANNED,
         muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1(exercise.exerciseCatalog.stableKey),
         loadAccountingConfigSnapshot: persistedJson(validatedProgramSnapshot(
           exercise.loadAccountingConfigSnapshot,
           exercise.exerciseCatalog.stableKey,
         )),
-      })),
+      }));
+    } else {
+      const [catalog] = await this.repo.findCatalogByIds([input.catalogExerciseId], profileId);
+      if (!catalog || !catalog.isActive) throw new CatalogExerciseNotFoundError();
+      resistanceType = recommendedResistanceTypeForCatalogStableKey(catalog.stableKey);
+      const stored = catalog.currentLoadAccountingConfig?.configuration ?? null;
+      let config: LoadConfigV1 | null = stored === null
+        ? catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey)
+        : null;
+      if (stored !== null) {
+        const parsed = loadConfigV1Schema.safeParse(stored);
+        if (!parsed.success || parsed.data.configVersion !== catalog.currentLoadAccountingConfig?.configVersion) {
+          throw new SetValidationError("stored load accounting configuration is invalid");
+        }
+        config = parsed.data;
+      }
+      exercises = [{
+        sourceExerciseCatalogId: catalog.id,
+        snapshotExerciseName: catalog.name,
+        sortOrder: 0,
+        plannedSets: 0,
+        resistanceType,
+        origin: EXERCISE_ORIGIN.EXTRA,
+        muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1(catalog.stableKey),
+        loadAccountingConfigSnapshot: persistedJson(config),
+      }];
+    }
+
+    const validated = validateSetFields(resistanceType, {
+      reps: input.firstSet.reps,
+      weightKg: input.firstSet.weightKg ?? null,
+      bandNominalResistanceKg: input.firstSet.bandNominalResistanceKg ?? null,
+      rir: input.firstSet.rir ?? null,
+    });
+    if (!validated.ok) throw new SetValidationError(validated.message);
+    const override = input.firstSet.loadAccountingOverride == null
+      ? null
+      : setExecutionOverrideWriteSchema.safeParse(input.firstSet.loadAccountingOverride);
+    if (override !== null && !override.success) throw new SetValidationError("invalid load accounting override");
+    if (override !== null && override.success && !setOverrideMatchesResistanceCategory(override.data, resistanceType)) {
+      throw new SetValidationError("load accounting override does not match the exercise category");
+    }
+    return this.repo.createManualRetrospectiveSessionWithFirstSet({
+      profileId,
+      programId,
+      programVersionId,
+      trainingLocalDate: input.trainingLocalDate,
+      catalogExerciseId: input.catalogExerciseId,
+      operationId,
+      payloadDigest,
+      firstSet: {
+        reps: validated.reps,
+        weightKg: validated.weightKg,
+        bandNominalResistanceKg: validated.bandNominalResistanceKg,
+        rir: validated.rir,
+        restBeforeSeconds: input.firstSet.restBeforeSeconds ?? null,
+        comment: input.firstSet.comment ?? null,
+        loadAccountingOverride: override?.success ? JSON.parse(JSON.stringify(override.data)) as Prisma.InputJsonValue : null,
+      },
+      exercises,
     });
   }
 
@@ -1521,7 +1614,9 @@ export class TrainingService {
         rir: validated.rir,
         restBeforeSeconds: input.restBeforeSeconds,
         comment: input.comment === undefined ? undefined : input.comment,
-        completedAt: input.completedAt ? new Date(input.completedAt) : new Date(),
+        completedAt: input.completedAt
+          ? new Date(input.completedAt)
+          : exercise.session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE ? null : new Date(),
         loadAccountingOverride: override === null ? null : JSON.parse(JSON.stringify(override.data)) as Prisma.InputJsonValue,
       });
       if (created === null) throw new SetCreateOperationTombstonedError();

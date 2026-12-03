@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
+const i18nState = vi.hoisted(() => ({ locale: "en" }));
+
 vi.mock("@/i18n/i18n-provider", () => ({
-  useI18n: () => ({ locale: "en", intlLocale: "en-US", setLocale: () => undefined }),
+  useI18n: () => ({ locale: i18nState.locale, intlLocale: i18nState.locale === "uk" ? "uk-UA" : "en-US", setLocale: () => undefined }),
 }));
 
 import { BodyMapTrainingAnalyticsPanel } from "@/components/body-map/body-map-training-analytics-panel";
@@ -80,7 +82,94 @@ function renderMuscle(data: BodyMapTrainingAnalyticsResponseV1, onMonthsChange =
 }
 
 describe("Body Map training analytics panel", () => {
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    i18nState.locale = "en";
+  });
+
+  it("shows request states without presenting unavailable analytics as empty results", () => {
+    const renderState = (requestState: "loading" | "unauthorized" | "error") => render(<BodyMapTrainingAnalyticsPanel
+      level="OVERVIEW"
+      months={3}
+      onMonthsChange={vi.fn()}
+      analytics={null}
+      requestState={requestState}
+      groupLabel={null}
+      anatomyId={null}
+      anatomyLabel={null}
+      groupReport={null}
+    />);
+
+    const loading = renderState("loading");
+    expect(screen.getByRole("status").textContent).toMatch(/Loading training records/);
+    expect(screen.queryByText(/No completed source sessions/)).toBeNull();
+    loading.unmount();
+
+    renderState("unauthorized");
+    expect(screen.getByRole("status").textContent).toMatch(/Sign in to view your training history/);
+    expect(screen.queryByText(/No completed source sessions/)).toBeNull();
+    cleanup();
+
+    renderState("error");
+    expect(screen.getByRole("alert").textContent).toMatch(/Training records were not changed/);
+    expect(screen.queryByText(/No completed source sessions/)).toBeNull();
+  });
+
+  it("lets overview counts open their matching saved source records and close the review", async () => {
+    const user = userEvent.setup();
+    const data = analytics([]);
+    data.coverage = {
+      ...data.coverage,
+      completedSessionCount: 1,
+      recordedSetCount: 3,
+      mappedSetCount: 2,
+      partiallyMappedSetCount: 1,
+      unmappedSetCount: 1,
+      mapping: "partial",
+      sources: [
+        { setId: 101, sessionId: 7, sessionDate: "2026-09-05", exerciseName: "Dumbbell press", exerciseStableKey: "flat_dumbbell_bench_press", exerciseIndex: 1, setNumber: 1, reps: 8, resistanceType: "EXTERNAL_WEIGHT", weightKg: 20, bandNominalResistanceKg: null, rir: 2, mappingCoverage: "complete", projectedToBodyMap: true, anatomyIds: ["pectoralis_major_sternum"] },
+        { setId: 102, sessionId: 7, sessionDate: "2026-09-05", exerciseName: "Band press", exerciseStableKey: null, exerciseIndex: 2, setNumber: 2, reps: 12, resistanceType: "RESISTANCE_BAND", weightKg: null, bandNominalResistanceKg: 15, rir: null, mappingCoverage: "partial", projectedToBodyMap: true, anatomyIds: ["pectoralis_major_sternum"] },
+        { setId: 103, sessionId: 7, sessionDate: "2026-09-05", exerciseName: "Unmapped press", exerciseStableKey: null, exerciseIndex: 3, setNumber: 3, reps: 10, resistanceType: "BODYWEIGHT", weightKg: null, bandNominalResistanceKg: null, rir: null, mappingCoverage: "unavailable", projectedToBodyMap: false, anatomyIds: [] },
+      ],
+    };
+    data.sessions = [{ id: 7, sessionDate: "2026-09-05", phaseNumber: 2, sessionIntent: "regular", trainingBlockLabel: null, trainingWeekNumber: null, loadAssessment: {
+      status: "not-lighter", source: "automatic", reason: "usual-pattern", actualSetCount: 3, comparableActualSetCount: 3, typicalSetCount: 3, reportedRirSetCount: 2, medianRir: 2, typicalMedianRir: 2, comparableExerciseCount: 1, canAskForManualAssessment: false,
+    }, exerciseCount: 3, recordedSetCount: 3 }];
+
+    render(<BodyMapTrainingAnalyticsPanel level="OVERVIEW" months={3} onMonthsChange={vi.fn()} analytics={data} requestState="ready" groupLabel={null} anatomyId={null} anatomyLabel={null} groupReport={null} />);
+    expect(screen.getByRole("heading", { name: "Muscle progress" })).toBeTruthy();
+    expect(screen.getByText(/Select a muscle on the map/)).toBeTruthy();
+    const coverage = screen.getByTestId("body-map-coverage-review");
+    expect(coverage.querySelector("summary")?.textContent).toContain("1 sessions · 3 sets");
+
+    await user.click(within(coverage).getByText("Diary coverage and sources"));
+    await user.click(screen.getByTestId("coverage-filter-sessions"));
+    expect(screen.getByTestId("coverage-filter-sessions").getAttribute("aria-expanded")).toBe("true");
+    expect(within(screen.getByTestId("body-map-source-records")).getByRole("link", { name: "Review session" }).getAttribute("href")).toBe("/training/sessions/7");
+    await user.click(within(screen.getByTestId("body-map-source-records")).getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("body-map-source-records")).toBeNull();
+
+    await user.click(screen.getByTestId("coverage-filter-mapped"));
+    expect(within(screen.getByTestId("body-map-source-records")).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(screen.getByTestId("body-map-source-records")).getByText(/Set 1 · 8 reps · 20 kg · RIR 2/)).toBeTruthy();
+    await user.click(screen.getByTestId("coverage-filter-recorded"));
+    expect(within(screen.getByTestId("body-map-source-records")).getAllByRole("listitem")).toHaveLength(3);
+    await user.click(screen.getByTestId("coverage-filter-partial"));
+    expect(within(screen.getByTestId("body-map-source-records")).getByText(/15 kg band nominal/)).toBeTruthy();
+    await user.click(screen.getByTestId("coverage-filter-unmapped"));
+    expect(within(screen.getByTestId("body-map-source-records")).getByText("Not mapped to the Body Map")).toBeTruthy();
+    expect(within(screen.getByTestId("body-map-source-records")).getByRole("link", { name: "Review session" }).getAttribute("href")).toBe("/training/sessions/7?exercise=3");
+  });
+
+  it("renders an explicit empty source state when a coverage count has no records", async () => {
+    const user = userEvent.setup();
+    render(<BodyMapTrainingAnalyticsPanel level="OVERVIEW" months={3} onMonthsChange={vi.fn()} analytics={analytics([])} requestState="ready" groupLabel={null} anatomyId={null} anatomyLabel={null} groupReport={null} />);
+    await user.click(screen.getByText("Diary coverage and sources"));
+    await user.click(screen.getByTestId("coverage-filter-sessions"));
+    expect(screen.getByText("No completed source sessions are available.")).toBeTruthy();
+    await user.click(screen.getByTestId("coverage-filter-recorded"));
+    expect(screen.getByText("No source records are available for this count.")).toBeTruthy();
+  });
 
   it("shows one muscle-level result and keeps all exercise evidence compact and collapsed", () => {
     const data = analytics([20, 20, 22, 22, 24, 24].map((weightKg, index) => session({ id: index + 1, date: dates[index]!, weightKg })));

@@ -3,7 +3,7 @@ import path from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-const CLIENT_SOURCE_ROOTS = ["src/app", "src/components"];
+const CLIENT_SOURCE_ROOT = "src";
 
 function listSourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -81,17 +81,16 @@ function createSourceFile(fileName: string, text: string): ts.SourceFile {
 
 describe("client UI architecture", () => {
   it("keeps client modules from importing Prisma or repository modules", () => {
-    const violations = CLIENT_SOURCE_ROOTS.flatMap((root) =>
-      listSourceFiles(path.join(process.cwd(), root)).flatMap((file) => {
-        const source = createSourceFile(file, readFileSync(file, "utf8"));
-        return isClientModule(source)
-          ? findPersistenceImports(source).map((specifier) => ({
-              file: path.relative(process.cwd(), file),
-              specifier,
-            }))
-          : [];
-      }),
-    );
+    const root = path.join(process.cwd(), CLIENT_SOURCE_ROOT);
+    const violations = listSourceFiles(root).flatMap((file) => {
+      const source = createSourceFile(file, readFileSync(file, "utf8"));
+      return isClientModule(source)
+        ? findPersistenceImports(source).map((specifier) => ({
+            file: path.relative(process.cwd(), file),
+            specifier,
+          }))
+        : [];
+    });
 
     expect(violations).toEqual([]);
   });

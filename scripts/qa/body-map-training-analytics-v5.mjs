@@ -330,6 +330,10 @@ try {
   }
 
   await page.getByTestId("group-select-chest").waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("body-map-data-status").innerText(), "ЧАСТКОВІ ДАНІ ЖУРНАЛУ", "overview exposes partial aggregate mapping state in the diary status badge");
+  const chestExposure = page.getByTestId("group-select-chest");
+  assert.equal(await chestExposure.getAttribute("data-exposure-status"), "recorded-direct");
+  assert.match(await chestExposure.innerText(), /Прямі записані підходи · мапінг частковий · 1 підх\./, "group list exposes mapped direct set count with mapping uncertainty");
   assert.equal(await page.locator("[data-testid='body-map-exercise-list']").count(), 0, "overview keeps per-muscle exercise evidence behind muscle selection");
 
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -513,6 +517,7 @@ try {
     flows: {
       sessionEvidence: "selected-muscle direct evidence shows set details, session context, preceding exercise context, phase history, and a link to the source Training session",
       directOnlyTrend: "indirect curl exposure does not become a direct brachialis performance trend; the selected brachialis view explains the absence of directly mapped comparison sets",
+      coveragePresentation: "overall mapping status is shown by the diary badge and selected groups show direct/indirect mapped unique-set counts; aggregate completed/recorded/mapped/partial/unmapped counts and unmapped source-row drilldowns are not rendered by the B1 UI",
       unavailableContext: "session with missing sleep and nutrition logs states unavailable without treating them as zero",
       sessionContext: "recorded session phase/load, exercise order, reps, load, RIR, rest, sleep, and nutrition context rendered inline",
       phaseEvidence: "directly mapped exercise records are grouped by training phase and expose the recorded deload context",

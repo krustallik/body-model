@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createServer, request as createHttpRequest } from "node:http";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PrismaClient } from "@prisma/client";
@@ -28,7 +29,11 @@ import {
   verifyAndPublishUnifiedV3Postflight,
 } from "@/modules/model-episodes/unified-rollout-v4.service";
 import { UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION } from "@/model/unified-experimental-physiology-v1/contracts";
-import { ActiveEnergyConvergenceBusyError, PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
+import {
+  ActiveEnergyConvergenceBusyError,
+  PHYSIOLOGY_V7_PROFILE_LOCK_NAMESPACE,
+  PhysiologyV7PersistenceRepository,
+} from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { isProductionGenerationCurrentV1, isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
 import { STAIR_CLIMBING_TYPE, TRADITIONAL_STRENGTH_TRAINING_TYPE } from "@/modules/health/expand-training-workouts";
 import { recordExperimentalStepperActiveEnergyShadow } from "@/modules/profile/experimental-stepper-active-energy-shadow.service";
@@ -1275,6 +1280,157 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       await prisma.workout.deleteMany({ where: { id: workout.id } });
     }
   });
+
+  it("keeps the queued recalculation after an HTTP client disconnects while enqueue is blocked", async () => {
+    await prepareCurrentForecastV2(now);
+    const previousQaMode = process.env.BODYCAST_QA_MODE;
+    const previousQaNow = process.env.BODYCAST_QA_NOW;
+    process.env.BODYCAST_QA_MODE = "1";
+    process.env.BODYCAST_QA_NOW = now.toISOString();
+
+    let releaseProfileLock!: () => void;
+    let markProfileLockHeld!: () => void;
+    const profileLockReleased = new Promise<void>((resolve) => { releaseProfileLock = resolve; });
+    const profileLockHeld = new Promise<void>((resolve) => { markProfileLockHeld = resolve; });
+    let markRouteCompleted!: (status: number) => void;
+    const routeCompleted = new Promise<number>((resolve) => { markRouteCompleted = resolve; });
+    let markTransportClosed!: () => void;
+    const transportClosed = new Promise<void>((resolve) => { markTransportClosed = resolve; });
+    let clientRequest: ReturnType<typeof createHttpRequest> | null = null;
+    let disconnectTimeout: ReturnType<typeof setTimeout> | null = null;
+    const server = createServer((incoming, outgoing) => {
+      const requestController = new AbortController();
+      outgoing.on("close", () => {
+        if (!outgoing.writableEnded) {
+          requestController.abort();
+          markTransportClosed();
+        }
+      });
+      void (async () => {
+        const chunks: Buffer[] = [];
+        for await (const chunk of incoming) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(incoming.headers)) {
+          if (typeof value === "string") headers.set(name, value);
+          else if (Array.isArray(value)) headers.set(name, value.join(", "));
+        }
+        const address = server.address();
+        if (!address || typeof address === "string") throw new Error("HTTP test server address is unavailable");
+        const routeRequest = new Request(`http://127.0.0.1:${address.port}${incoming.url ?? "/"}`, {
+          method: incoming.method,
+          headers,
+          body: Buffer.concat(chunks),
+          signal: requestController.signal,
+        });
+        const routeResponse = await postForecastAction(routeRequest);
+        const responseBody = await routeResponse.arrayBuffer();
+        markRouteCompleted(routeResponse.status);
+        if (!outgoing.destroyed) {
+          outgoing.writeHead(routeResponse.status, Object.fromEntries(routeResponse.headers.entries()));
+          outgoing.end(Buffer.from(responseBody));
+        }
+      })().catch((error: unknown) => {
+        markRouteCompleted(500);
+        if (!outgoing.destroyed) {
+          outgoing.statusCode = 500;
+          outgoing.end(error instanceof Error ? error.message : "route failed");
+        }
+      });
+    });
+
+    let profileLockTask: Promise<void> | null = null;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject);
+        server.listen(0, "127.0.0.1", resolve);
+      });
+      const serverAddress = server.address();
+      if (!serverAddress || typeof serverAddress === "string") throw new Error("HTTP test server did not bind");
+      profileLockTask = prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT pg_advisory_xact_lock(
+            CAST(${PHYSIOLOGY_V7_PROFILE_LOCK_NAMESPACE} AS integer),
+            CAST(${1} AS integer)
+          ) IS NULL AS locked
+        `;
+        markProfileLockHeld();
+        await profileLockReleased;
+      });
+      await profileLockHeld;
+
+      clientRequest = createHttpRequest({
+        hostname: "127.0.0.1",
+        port: serverAddress.port,
+        path: "/api/forecast/action",
+        method: "POST",
+        headers: {
+          origin: `http://127.0.0.1:${serverAddress.port}`,
+          "content-type": "application/json",
+        },
+      });
+      clientRequest.on("error", () => undefined);
+      await new Promise<void>((resolve, reject) => {
+        clientRequest.once("finish", resolve);
+        clientRequest.once("error", reject);
+        clientRequest.end(JSON.stringify({ action: "recalculate" }));
+      });
+
+      const deadline = Date.now() + 5_000;
+      let routeWaitingForLock = false;
+      while (Date.now() < deadline) {
+        const waitingLocks = await prisma.$queryRaw<Array<{ count: bigint }>>`
+          SELECT count(*)::bigint AS count
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+            AND granted = false
+            AND classid = CAST(${PHYSIOLOGY_V7_PROFILE_LOCK_NAMESPACE} AS oid)
+            AND objid = CAST(${1} AS oid)
+            AND objsubid = 2
+        `;
+        if (Number(waitingLocks[0]?.count ?? 0n) > 0) {
+          routeWaitingForLock = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      expect(routeWaitingForLock).toBe(true);
+      clientRequest.destroy();
+      await Promise.race([
+        transportClosed,
+        new Promise<never>((_, reject) => {
+          disconnectTimeout = setTimeout(() => reject(new Error("HTTP response socket did not close")), 5_000);
+        }),
+      ]);
+      if (disconnectTimeout) clearTimeout(disconnectTimeout);
+
+      releaseProfileLock();
+      await profileLockTask;
+      expect(await routeCompleted).toBe(202);
+      const queued = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+      expect(queued.requestedGeneration).toBeGreaterThan(queued.completedGeneration);
+
+      const realNow = new Date();
+      vi.setSystemTime(now);
+      try {
+        expect(await processNextTrainingRefreshJob()).toBe(true);
+        const completed = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+        expect(completed.completedGeneration).toBe(queued.requestedGeneration);
+        await expect(verifyUnifiedV4ReadyForTraffic({ profileId: 1 })).resolves.toMatchObject({ rolloutEpoch: 1 });
+      } finally {
+        vi.setSystemTime(realNow);
+      }
+    } finally {
+      clientRequest?.destroy();
+      if (disconnectTimeout) clearTimeout(disconnectTimeout);
+      releaseProfileLock();
+      if (profileLockTask) await profileLockTask.catch(() => undefined);
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      if (previousQaMode === undefined) delete process.env.BODYCAST_QA_MODE;
+      else process.env.BODYCAST_QA_MODE = previousQaMode;
+      if (previousQaNow === undefined) delete process.env.BODYCAST_QA_NOW;
+      else process.env.BODYCAST_QA_NOW = previousQaNow;
+    }
+  }, 90_000);
 
   it("uses only current production and Unified generations for the Forecast V1 historical anchor", async () => {
     const currentProduction = await recalculateModelEpisode({ profileId: 1, episodeId, now });

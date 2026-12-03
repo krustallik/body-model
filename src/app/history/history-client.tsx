@@ -174,12 +174,12 @@ async function responseError(response: Response, uk = false): Promise<string> {
   }
 }
 
-async function fetchChartDays(range: HistoryRange, uk = false, signal?: AbortSignal): Promise<HistoryChartDay[]> {
+async function fetchChartDays(range: HistoryRange, getUk: () => boolean, signal?: AbortSignal): Promise<HistoryChartDay[]> {
   const today = localToday();
   const query = new URLSearchParams({ to: today });
   if (range !== "all") query.set("from", rangeStartDate(range, today));
   const response = await fetch(`/api/v1/history/chart?${query}`, { cache: "no-store", signal });
-  if (!response.ok) throw new Error(await responseError(response, uk));
+  if (!response.ok) throw new Error(await responseError(response, getUk()));
   const body = await response.json() as { days: HistoryChartDay[] };
   return body.days;
 }
@@ -204,7 +204,7 @@ function updateHistoryUrl(range: HistoryRange, page: number, replace: boolean) {
   window.history[replace ? "replaceState" : "pushState"](window.history.state, "", next);
 }
 
-async function fetchHistoryPage(range: HistoryRange, page: number, uk: boolean, signal?: AbortSignal): Promise<{
+async function fetchHistoryPage(range: HistoryRange, page: number, getUk: () => boolean, signal?: AbortSignal): Promise<{
   days: DailyMetricDto[];
   workActivityDates: Set<string> | null;
   response: HistoryPageResponse;
@@ -213,7 +213,7 @@ async function fetchHistoryPage(range: HistoryRange, page: number, uk: boolean, 
   const query = new URLSearchParams({ to: today, page: String(page) });
   if (range !== "all") query.set("from", rangeStartDate(range, today));
   const response = await fetch(`/api/v1/history?${query}`, { cache: "no-store", signal });
-  if (!response.ok) throw new Error(await responseError(response, uk));
+  if (!response.ok) throw new Error(await responseError(response, getUk()));
   const body = await response.json() as HistoryPageResponse;
   const daysByDate = new Map(body.days.map((day) => [day.date, day]));
   for (const fact of body.trainingDays) {
@@ -272,6 +272,11 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
   const workPresenceSequenceRef = useRef(0);
   const rangeRef = useRef(range);
   const pageRef = useRef(page);
+  const ukRef = useRef(uk);
+
+  useEffect(() => {
+    ukRef.current = uk;
+  }, [uk]);
 
   useEffect(() => {
     rangeRef.current = range;
@@ -323,7 +328,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
     const sequence = ++pageSequenceRef.current;
     const controller = new AbortController();
     let correctingOutOfRangePage = false;
-    void fetchHistoryPage(range, page, uk, controller.signal).then((loaded) => {
+    void fetchHistoryPage(range, page, () => ukRef.current, controller.signal).then((loaded) => {
       if (sequence !== pageSequenceRef.current) return;
       if (loaded.response.page !== page) {
         correctingOutOfRangePage = true;
@@ -349,7 +354,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
         setWorkActivityDates(null);
         setPageInfo({ pageCount: 0, totalDateKeys: 0, hasPrevious: false, hasNext: false });
         setPageLoadFailed(true);
-        setTableError(loadError instanceof Error ? loadError.message : uk ? "Не вдалося завантажити історію" : "Could not load history");
+        setTableError(loadError instanceof Error ? loadError.message : ukRef.current ? "Не вдалося завантажити історію" : "Could not load history");
       }
     }).finally(() => {
       if (sequence === pageSequenceRef.current && !correctingOutOfRangePage) setLoading(false);
@@ -358,17 +363,17 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
       controller.abort();
       pageSequenceRef.current += 1;
     };
-  }, [range, page, uk, refreshVersion]);
+  }, [range, page, refreshVersion]);
 
   useEffect(() => {
     const sequence = ++chartSequenceRef.current;
     const controller = new AbortController();
-    void fetchChartDays(range, uk, controller.signal).then((loaded) => {
+    void fetchChartDays(range, () => ukRef.current, controller.signal).then((loaded) => {
       if (sequence === chartSequenceRef.current) { setChartDays(loaded); setChartError(null); }
     }).catch((loadError: unknown) => {
       if (sequence === chartSequenceRef.current) {
         setChartDays([]);
-        setChartError(loadError instanceof Error ? loadError.message : uk ? "Не вдалося завантажити графіки" : "Could not load charts");
+        setChartError(loadError instanceof Error ? loadError.message : ukRef.current ? "Не вдалося завантажити графіки" : "Could not load charts");
       }
     }).finally(() => {
       if (sequence === chartSequenceRef.current) setChartLoading(false);
@@ -377,7 +382,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
       controller.abort();
       chartSequenceRef.current += 1;
     };
-  }, [range, uk, refreshVersion]);
+  }, [range, refreshVersion]);
 
   function selectRange(nextRange: HistoryRange) {
     if (nextRange === range) return;

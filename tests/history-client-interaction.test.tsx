@@ -27,8 +27,14 @@ vi.mock("@/components/app-nav", () => ({
   AppNav: () => <nav data-testid="app-nav" />,
 }));
 
+const localeState = vi.hoisted(() => ({ locale: "en" as "en" | "uk" }));
+
 vi.mock("@/i18n/i18n-provider", () => ({
-  useI18n: () => ({ locale: "en", intlLocale: "en-US", setLocale: () => undefined }),
+  useI18n: () => ({
+    locale: localeState.locale,
+    intlLocale: localeState.locale === "uk" ? "uk-UA" : "en-US",
+    setLocale: () => undefined,
+  }),
 }));
 
 vi.mock("./history-charts", () => ({
@@ -152,6 +158,7 @@ function shiftDate(date: string, days: number): string {
 describe("HistoryClient workout cell interaction", () => {
   afterEach(() => {
     cleanup();
+    localeState.locale = "en";
     window.history.replaceState(null, "", "/");
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -367,6 +374,44 @@ describe("HistoryClient workout cell interaction", () => {
     expect(healthDates[0]).toBe("2025-01-01");
     expect(Date.parse(`${healthDates[0]}T00:00:00Z`) - Date.parse(`${healthDates.at(-1)}T00:00:00Z`))
       .toBeGreaterThan(366 * 86_400_000);
+  });
+
+  it("does not repeat page or chart requests when the resolved profile locale changes", async () => {
+    let resolveHistory!: (response: Response) => void;
+    let resolveChart!: (response: Response) => void;
+    const historyResponse = new Promise<Response>((resolve) => { resolveHistory = resolve; });
+    const chartResponse = new Promise<Response>((resolve) => { resolveChart = resolve; });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/history") return historyResponse;
+      if (url.pathname === "/api/v1/history/chart") return chartResponse;
+      if (url.pathname === "/api/v1/work-intervals") return Promise.resolve(jsonResponse({ intervals: [] }));
+      return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    localeState.locale = "uk";
+
+    const { rerender } = render(<HistoryClient />);
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history")).toHaveLength(1);
+      expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history/chart")).toHaveLength(1);
+    });
+
+    act(() => {
+      localeState.locale = "en";
+      rerender(<HistoryClient />);
+    });
+    expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history")).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history/chart")).toHaveLength(1);
+
+    await act(async () => {
+      resolveHistory(jsonResponse(pageBody([day("2026-01-01")])));
+      resolveChart(jsonResponse({ days: [] }));
+      await Promise.all([historyResponse, chartResponse]);
+    });
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/work-intervals")).toHaveLength(1));
+    expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history")).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/history/chart")).toHaveLength(1);
   });
 
   it("restores the selected range and page from the URL and follows popstate", async () => {

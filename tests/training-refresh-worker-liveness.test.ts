@@ -1,5 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { prisma } from "@/lib/db/prisma";
 import {
+  reconcileLegacyStepperPublicationBlocksForRecovery,
   trainingRefreshJobHasStalledProgress,
   trainingRefreshJobShouldRevokeLease,
 } from "@/modules/training/training-refresh-worker";
@@ -42,5 +44,35 @@ describe("Training refresh liveness age", () => {
       lastProgressAt: new Date(now - 10 * 60_000),
       now,
     })).toBe(false);
+  });
+
+  it("does not revoke a missing or expired lease, even when progress is stale", () => {
+    const now = Date.parse("2026-10-16T18:00:00.000Z");
+    const staleProgress = new Date(now - 10 * 60_000);
+
+    expect(trainingRefreshJobShouldRevokeLease({
+      leaseUntil: null,
+      lastProgressAt: staleProgress,
+      now,
+    })).toBe(false);
+    expect(trainingRefreshJobShouldRevokeLease({
+      leaseUntil: new Date(now),
+      lastProgressAt: staleProgress,
+      now,
+    })).toBe(false);
+  });
+});
+
+describe("legacy Stepper publication recovery", () => {
+  it("leaves the database untouched when there are no legacy blocks", async () => {
+    const findMany = vi.spyOn(prisma.unifiedPublicationBlock, "findMany").mockResolvedValue([]);
+
+    await reconcileLegacyStepperPublicationBlocksForRecovery();
+
+    expect(findMany).toHaveBeenCalledWith({
+      where: { source: "stepper" },
+      orderBy: [{ profileId: "asc" }, { createdAt: "asc" }, { sourceKey: "asc" }],
+      select: { profileId: true, sourceKey: true, fromDate: true },
+    });
   });
 });

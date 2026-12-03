@@ -1106,6 +1106,51 @@ describe("Training History Stage 01 PostgreSQL persistence", () => {
     }
   });
 
+  it("deletes expired zero-set live sessions and explicitly finished empty sessions", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    const sessionIds: number[] = [];
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-empty-expiry-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+
+      const expired = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(expired.id);
+      await db.strengthDiarySession.update({
+        where: { id: expired.id },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+      expect(await service.getSession(expired.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+      expect(await db.strengthDiarySession.findUnique({ where: { id: expired.id }, select: { id: true } })).toBeNull();
+      expect(await db.strengthSessionExercise.count({ where: { sessionId: expired.id } })).toBe(0);
+      expect(await service.getSession(expired.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+
+      const explicitlyFinished = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(explicitlyFinished.id);
+      expect(await service.finishSession(explicitlyFinished.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+      expect(await db.strengthDiarySession.findUnique({ where: { id: explicitlyFinished.id }, select: { id: true } })).toBeNull();
+      expect(await service.getSession(explicitlyFinished.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+    } finally {
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionIds,
+      });
+      if (sessionIds.length > 0) {
+        await db.strengthDiarySession.deleteMany({ where: { id: { in: sessionIds } } });
+      }
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  });
+
   it("finishes with unavailable bodyweight mass while preserving external metrics", async () => {
     const db = prisma!;
     let programId: number | null = null;

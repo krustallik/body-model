@@ -36,7 +36,6 @@ model Profile {
   trainingSourceChanges                             TrainingSourceChange[]
   trainingSetCreateOperations                       TrainingSetCreateOperation[]
   stepperCreateOperations                           StepperCreateOperation[]
-  bodyCompositionReferenceMeasurements              BodyCompositionReferenceMeasurement[]
   dailyHealthDataRecords                            DailyHealthData[]
   healthMetricSampleRecords                         HealthMetricSample[]
   heartRateSampleRecords                            HeartRateSample[]
@@ -153,31 +152,6 @@ model DailyHealthData {
 
   @@unique([profileId, id])
   @@unique([profileId, date])
-}
-
-/// Immutable, profile-owned noisy body-composition reference reports.
-/// These rows do not replace or duplicate DailyHealthData observations.
-model BodyCompositionReferenceMeasurement {
-  id                                 Int      @id @default(autoincrement())
-  profileId                          Int
-  measuredOn                         DateTime @db.Date
-  enteredAt                          DateTime @default(now()) @db.Timestamptz(3)
-  source                             String   @default("INBODY") @db.VarChar(16)
-  deviceModel                        String   @db.VarChar(80)
-  deviceModelKey                     String   @db.VarChar(80)
-  protocolNotes                      String?  @db.VarChar(500)
-  weightKg                           Decimal  @db.Decimal(7, 3)
-  bodyFatPercent                     Decimal  @db.Decimal(6, 3)
-  /// Marginal standard uncertainty (1 SD), in kg.
-  weightUncertaintyKg                Decimal  @db.Decimal(7, 3)
-  /// Marginal standard uncertainty (1 SD), in percentage points.
-  bodyFatUncertaintyPercentagePoints Decimal  @db.Decimal(6, 3)
-  uncertaintyBasis                   String   @db.VarChar(32)
-  schemaVersion                      Int      @default(1)
-  profile                            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
-
-  @@unique([profileId, measuredOn, deviceModelKey])
-  @@index([profileId, enteredAt])
 }
 
 /**

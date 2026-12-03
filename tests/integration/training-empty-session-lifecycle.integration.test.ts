@@ -1,0 +1,308 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { requireIsolatedStage01Database } from "../../src/modules/training/testing/require-isolated-database";
+import { TrainingRepository } from "../../src/modules/training/training.repository";
+import { TrainingService } from "../../src/modules/training/training.service";
+import { PhysiologyV7PersistenceRepository } from "../../src/modules/model-episodes/physiology-v7-persistence.repository";
+import { TRAINING_HISTORY_STAGE01_PROFILE_ID } from "../fixtures/training-history-stage01/fixture-v1";
+import type { PrismaClient } from "@prisma/client";
+
+async function clearFixtureUnifiedPublicationBlocks(input: { db: PrismaClient; profileId: number; trainingSessionIds?: readonly number[] }) {
+  const repository = new PhysiologyV7PersistenceRepository(input.db);
+  for (const sessionId of input.trainingSessionIds ?? []) {
+    const sourceKey = String(sessionId);
+    const token = await repository.readUnifiedPublicationBlockToken({ profileId: input.profileId, source: "training", sourceKey });
+    if (!token) continue;
+    const cleared = await repository.clearUnifiedPublicationBlock({
+      profileId: input.profileId,
+      source: "training",
+      sourceKey,
+      expectedRevision: token.revision,
+      expectedFromDate: token.fromDate,
+    });
+    if (!cleared) throw new Error("Stage 01 Unified publication fixture fence changed during cleanup.");
+  }
+}
+
+function deferred<T = void>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+describe("empty live training session lifecycle PostgreSQL integration", () => {
+  let prisma: PrismaClient | undefined;
+  beforeAll(async () => {
+    requireIsolatedStage01Database(process.env.DATABASE_URL, process.env.BODYCAST_STAGE01_MODE, "test");
+    const { PrismaClient } = await import("@prisma/client");
+    prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
+    await prisma.$connect();
+    await new TrainingRepository(prisma).listCatalog({ profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID });
+  }, 60_000);
+  afterAll(async () => { await prisma?.$disconnect(); }, 60_000);
+  it("deletes expired zero-set live sessions and explicitly finished empty sessions", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    const sessionIds: number[] = [];
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-empty-expiry-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+
+      const expired = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(expired.id);
+      await db.strengthDiarySession.update({
+        where: { id: expired.id },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+      expect(await service.getSession(expired.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+      expect(await db.strengthDiarySession.findUnique({ where: { id: expired.id }, select: { id: true } })).toBeNull();
+      expect(await db.strengthSessionExercise.count({ where: { sessionId: expired.id } })).toBe(0);
+      expect(await service.getSession(expired.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+      const explicitlyFinished = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(explicitlyFinished.id);
+      expect(await service.finishSession(explicitlyFinished.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+      expect(await db.strengthDiarySession.findUnique({ where: { id: explicitlyFinished.id }, select: { id: true } })).toBeNull();
+      expect(await service.getSession(explicitlyFinished.id, TRAINING_HISTORY_STAGE01_PROFILE_ID)).toBeNull();
+    } finally {
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionIds,
+      });
+      if (sessionIds.length > 0) {
+        await db.strengthDiarySession.deleteMany({ where: { id: { in: sessionIds } } });
+      }
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  });
+
+  it("preserves a first set that commits after empty-session expiry is selected", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    let sessionId: number | null = null;
+    let releaseExpiry!: () => void;
+    let markExpiryCandidate!: () => void;
+    const expiryReleased = new Promise<void>((resolve) => { releaseExpiry = resolve; });
+    const expiryCandidateSelected = new Promise<void>((resolve) => { markExpiryCandidate = resolve; });
+    let expiryRequest: Promise<Awaited<ReturnType<TrainingService["getSession"]>>> | null = null;
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-empty-expiry-race-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+      const empty = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionId = empty.id;
+      const exerciseId = empty.exercises[0]!.id;
+      await db.strengthDiarySession.update({
+        where: { id: empty.id },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+
+      class PausedExpiryRepository extends TrainingRepository {
+        override async finishInactiveSessions(input: { profileId: number; now?: Date }) {
+          const candidates = await super.finishInactiveSessions(input);
+          if (candidates.some(({ id, action }) => id === empty.id && action === "delete-empty")) {
+            markExpiryCandidate();
+            await expiryReleased;
+          }
+          return candidates;
+        }
+      }
+
+      const expiryService = new TrainingService(db, new PausedExpiryRepository(db));
+      expiryRequest = expiryService.getSession(empty.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          expiryCandidateSelected,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("expired empty-session candidate was not selected")), 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+
+      const createdSet = await service.createSet(empty.id, exerciseId, {
+        reps: 12,
+        weightKg: 10,
+        completedAt: new Date().toISOString(),
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID, `stage02-empty-expiry-race-${empty.id}`);
+      releaseExpiry();
+      const resumed = await expiryRequest;
+
+      expect(createdSet.reps).toBe(12);
+      expect(resumed?.status).toBe("ACTIVE");
+      expect(resumed?.exercises.flatMap(({ sets }) => sets).map(({ id }) => id)).toContain(createdSet.id);
+      expect(await db.strengthDiarySession.findUnique({
+        where: { id: empty.id },
+        select: { status: true },
+      })).toEqual({ status: "ACTIVE" });
+      expect(await db.strengthSet.count({ where: { id: createdSet.id } })).toBe(1);
+      expect(await db.trainingSetCreateOperation.findFirst({
+        where: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, sessionId: empty.id },
+        select: { state: true },
+      })).toEqual({ state: "COMMITTED" });
+      expect((await service.getSession(empty.id, TRAINING_HISTORY_STAGE01_PROFILE_ID))?.status).toBe("ACTIVE");
+    } finally {
+      releaseExpiry();
+      if (expiryRequest) await expiryRequest.catch(() => null);
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionId === null ? [] : [sessionId],
+      });
+      if (sessionId !== null) await db.strengthDiarySession.deleteMany({ where: { id: sessionId } });
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  }, 90_000);
+
+  it("rejects a stale set writer when empty-session expiry wins the profile-lock race", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    let sessionId: number | null = null;
+    let expiryRequest: Promise<Awaited<ReturnType<TrainingService["getSession"]>>> | null = null;
+    let staleSetRequest: Promise<{ kind: "created"; set: unknown } | { kind: "rejected"; error: unknown }> | null = null;
+    let restoreLockSpy: (() => void) | null = null;
+    let releaseExpiryDelete!: () => void;
+    const expiryDeleteReleased = new Promise<void>((resolve) => { releaseExpiryDelete = resolve; });
+    const expiryLockAcquired = deferred();
+    const staleWriterWaiting = deferred();
+    let deleteTransactionClient: unknown = null;
+    const originalLockProfile = PhysiologyV7PersistenceRepository.prototype.lockProfile;
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-empty-expiry-delete-wins-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+      const empty = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionId = empty.id;
+      const exerciseId = empty.exercises[0]!.id;
+      await db.strengthDiarySession.update({
+        where: { id: empty.id },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+
+      const lockSpy = vi.spyOn(PhysiologyV7PersistenceRepository.prototype, "lockProfile").mockImplementation(async function (
+        this: PhysiologyV7PersistenceRepository,
+        profileId: number,
+      ) {
+        const client = (this as unknown as { client: unknown }).client;
+        if (deleteTransactionClient === null) {
+          deleteTransactionClient = client;
+          await originalLockProfile.call(this, profileId);
+          expiryLockAcquired.resolve();
+          await expiryDeleteReleased;
+          return;
+        }
+        if (client !== deleteTransactionClient) staleWriterWaiting.resolve();
+        await originalLockProfile.call(this, profileId);
+      });
+      restoreLockSpy = () => lockSpy.mockRestore();
+
+      expiryRequest = service.getSession(empty.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      let timeout: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          expiryLockAcquired.promise,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("expiry did not acquire the profile lock")), 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+
+      const operationId = `stage02-expired-session-stale-writer-${empty.id}`;
+      const staleSetPayload = {
+        reps: 12,
+        weightKg: 10,
+        completedAt: new Date().toISOString(),
+      };
+      staleSetRequest = service.createSet(empty.id, exerciseId, staleSetPayload, TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId).then(
+        (set) => ({ kind: "created" as const, set }),
+        (error: unknown) => ({ kind: "rejected" as const, error }),
+      );
+      timeout = null;
+      try {
+        await Promise.race([
+          staleWriterWaiting.promise,
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("stale set writer did not reach the profile lock")), 5_000);
+          }),
+        ]);
+      } finally {
+        if (timeout) clearTimeout(timeout);
+      }
+      let advisoryWaitObserved = false;
+      const advisoryWaitDeadline = Date.now() + 5_000;
+      while (Date.now() < advisoryWaitDeadline) {
+        const waiting = await db.$queryRaw<Array<{ pid: number }>>`
+          SELECT pid
+          FROM pg_stat_activity
+          WHERE datname = current_database()
+            AND pid <> pg_backend_pid()
+            AND wait_event_type = 'Lock'
+            AND wait_event = 'advisory'
+            AND query ILIKE '%pg_advisory_xact_lock%'
+        `;
+        if (waiting.length > 0) {
+          advisoryWaitObserved = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(advisoryWaitObserved).toBe(true);
+
+      releaseExpiryDelete();
+      const [expiredSession, staleSetResult] = await Promise.all([expiryRequest, staleSetRequest]);
+      expect(expiredSession).toBeNull();
+      expect(staleSetResult.kind).toBe("rejected");
+      if (staleSetResult.kind !== "rejected") throw new Error("a stale writer unexpectedly created a set");
+      expect(String(staleSetResult.error)).toContain("session exercise not found");
+      expect(await db.strengthDiarySession.findUnique({ where: { id: empty.id }, select: { id: true } })).toBeNull();
+      expect(await db.strengthSessionExercise.findUnique({ where: { id: exerciseId }, select: { id: true } })).toBeNull();
+      expect(await db.strengthSet.count({ where: { sessionExercise: { sessionId: empty.id } } })).toBe(0);
+      expect(await db.trainingSetCreateOperation.count({
+        where: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId },
+      })).toBe(0);
+      await expect(service.createSet(empty.id, exerciseId, staleSetPayload, TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId))
+        .rejects.toThrow("session exercise not found");
+      expect(await db.trainingSetCreateOperation.count({
+        where: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, operationId },
+      })).toBe(0);
+    } finally {
+      releaseExpiryDelete();
+      restoreLockSpy?.();
+      if (expiryRequest) await expiryRequest.catch(() => null);
+      if (staleSetRequest) await staleSetRequest.catch(() => null);
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionId === null ? [] : [sessionId],
+      });
+      if (sessionId !== null) await db.strengthDiarySession.deleteMany({ where: { id: sessionId } });
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  }, 90_000);
+
+});

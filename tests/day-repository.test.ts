@@ -334,7 +334,12 @@ describe("DailyMetricRepository", () => {
     const [day] = await repository.list({ from: "2026-08-22", to: "2026-08-22", limit: 30, offset: 0, includeTrainingDays: true });
 
     expect(strengthDiarySession.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ entryMode: "LIVE", matchedWorkoutId: null }),
+      where: expect.objectContaining({
+        OR: expect.arrayContaining([
+          expect.objectContaining({ entryMode: "LIVE", matchedWorkoutId: null }),
+          expect.objectContaining({ entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: expect.anything() }),
+        ]),
+      }),
     }));
     expect(day?.workouts).toEqual(expect.arrayContaining([
       expect.objectContaining({

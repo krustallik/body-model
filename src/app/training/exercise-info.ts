@@ -137,10 +137,10 @@ const EXERCISE_INFO_BY_CATALOG_NAME: Record<string, ExerciseInfoCopy> = {
     ],
   },
   "Підтягування на перекладині": {
-    primaryMusclesUk: "найширші м’язи спини",
-    primaryMusclesEn: "latissimus dorsi",
-    secondaryMusclesUk: "біцепси, середня трапеція",
-    secondaryMusclesEn: "biceps, middle trapezius",
+    primaryMusclesUk: "найширші, середня спина, великі круглі м’язи",
+    primaryMusclesEn: "lats, mid-back, teres major",
+    secondaryMusclesUk: "біцепси, плечовий м’яз, передпліччя",
+    secondaryMusclesEn: "biceps, brachialis, forearms",
     cuesUk: [
       "починайте рух зі зведення та опускання лопаток",
       "тягніть груди до перекладини без розгойдування",

@@ -1612,7 +1612,8 @@ describe("Session edit exercise pager", () => {
       await user.click((await screen.findAllByRole("button", { name: /Edit set/i }))[0]!);
       if (field === "rir") {
         const load = activePane().getByLabelText("Additional load, kg (optional)");
-        await user.type(load, "0");
+        expect((load as HTMLInputElement).value).toBe("0");
+        await user.clear(load);
         await user.click(activePane().getByRole("button", { name: "Cancel" }));
         await user.click(activePane().getAllByRole("button", { name: /Edit set/i })[0]!);
         await user.clear(activePane().getByLabelText("RIR"));
@@ -1632,8 +1633,8 @@ describe("Session edit exercise pager", () => {
 
       await user.click(activePane().getAllByRole("button", { name: "Edit set 1" })[0]!);
       const zeroInput = activePane().getByLabelText("Additional load, kg (optional)");
-      expect((zeroInput as HTMLInputElement).value).toBe("");
-      await user.type(zeroInput, "0");
+      expect((zeroInput as HTMLInputElement).value).toBe("0");
+      await user.clear(zeroInput);
       await user.click(activePane().getByRole("button", { name: "Update set" }));
       await waitFor(() => expect(patchBodies).toHaveLength(2));
       expect(patchBodies[1]).toMatchObject({ loadAccountingOverride: null });
@@ -1882,8 +1883,8 @@ describe("Session edit exercise pager", () => {
       .findByTestId("history-set-40-71");
     await user.click(within(historySet).getByRole("button", { name: "Edit set 1" }));
     const load = within(historySet).getByLabelText("Additional load, kg (optional)");
-    expect((load as HTMLInputElement).value).toBe("");
-    await user.type(load, "0");
+    expect((load as HTMLInputElement).value).toBe("0");
+    await user.clear(load);
     await user.click(within(historySet).getByRole("button", { name: "Cancel" }));
     await user.click(within(historySet).getByRole("button", { name: "Edit set 1" }));
     await user.clear(within(historySet).getByLabelText("RIR"));
@@ -1911,8 +1912,8 @@ describe("Session edit exercise pager", () => {
       .findByTestId("history-set-40-71");
     await user.click(within(historySet).getByRole("button", { name: "Edit set 1" }));
     const load = within(historySet).getByLabelText("Additional load, kg (optional)");
-    expect((load as HTMLInputElement).value).toBe("");
-    await user.type(load, "0");
+    expect((load as HTMLInputElement).value).toBe("0");
+    await user.clear(load);
     await user.click(within(historySet).getByRole("button", { name: "Save" }));
 
     const patch = vi.mocked(fetch).mock.calls.find(([input, init]) => (

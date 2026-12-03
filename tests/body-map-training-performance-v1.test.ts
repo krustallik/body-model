@@ -97,6 +97,43 @@ function assessment(sessions: BodyMapAnalyticsSessionInputV1[]) {
 }
 
 describe("Body Map robust performance assessment", () => {
+  it("keeps indirect and stabilizer exposure out of a selected muscle's direct performance trend", () => {
+    const sessions = dates.map((date, index) => session({
+      id: index + 1,
+      date,
+      exercises: [
+        {
+          stableKey: "dumbbell_supinated_curl_bilateral",
+          name: "Dumbbell supinated curl",
+          sortOrder: 1,
+          weightKg: 20,
+          reps: 8,
+        },
+        {
+          stableKey: "pull_up",
+          name: "Pull-up",
+          sortOrder: 2,
+          resistanceType: "BODYWEIGHT",
+          reps: 4 + index * 2,
+        },
+      ],
+    }));
+    const analytics = buildBodyMapTrainingAnalyticsV1({
+      weeks: 12,
+      now: new Date("2026-09-10T00:00:00.000Z"),
+      sessions,
+    });
+    const biceps = analytics.groups.find(({ groupId }) => groupId === "biceps")!;
+    const result = assessBodyMapMusclePerformanceV1({ groupReport: biceps, anatomyId: "biceps_brachii" });
+
+    expect(result.status).toBe("stable");
+    expect(result.exercises.map(({ stableKey, role, status }) => ({ stableKey, role, status }))).toEqual([
+      { stableKey: "dumbbell_supinated_curl_bilateral", role: "direct", status: "stable" },
+    ]);
+    expect(biceps.exercises.find(({ stableKey }) => stableKey === "pull_up")?.sets[0]?.indirectAnatomyIds)
+      .toContain("biceps_brachii");
+  });
+
   it.each([
     { label: "steady step-up", values: [20, 20, 22, 22, 24, 24], expected: "progress" },
     { label: "steady decline", values: [30, 28, 26, 24, 22, 20], expected: "regression" },

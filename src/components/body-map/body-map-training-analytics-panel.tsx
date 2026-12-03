@@ -4,6 +4,8 @@ import { useMemo } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
 import type { AnatomyIdV2 } from "@/modules/training/body-map-catalog-v2";
 import type {
+  BodyMapAnalyticsExerciseV1,
+  BodyMapAnalyticsSetV1,
   BodyMapAnalyticsMonthsV1,
   BodyMapTrainingAnalyticsResponseV1,
 } from "@/modules/training/body-map-training-analytics-v1";
@@ -162,7 +164,21 @@ function Sparkline({ values, label, kind }: { values: number[]; label: string; k
   </div>;
 }
 
-function ExerciseDisclosure({ exercise, locale, uk }: { exercise: BodyMapExerciseProgressV1; locale: string; uk: boolean }) {
+function ExerciseDisclosure({
+  exercise,
+  locale,
+  uk,
+  analyticsExercise,
+  analytics,
+  anatomyId,
+}: {
+  exercise: BodyMapExerciseProgressV1;
+  locale: string;
+  uk: boolean;
+  analyticsExercise: BodyMapAnalyticsExerciseV1 | null;
+  analytics: BodyMapTrainingAnalyticsResponseV1;
+  anatomyId: AnatomyIdV2 | null;
+}) {
   const name = localizedExerciseName(exercise, uk);
   const trendPoints = exercise.points.filter((point) => !point.lighter && !point.uncertainSessionLoad);
   const repValues = trendPoints.map(({ reps }) => reps);
@@ -178,6 +194,30 @@ function ExerciseDisclosure({ exercise, locale, uk }: { exercise: BodyMapExercis
         : exercise.resistanceType === "RESISTANCE_BAND"
           ? uk ? "Порівнюються повторення за тієї самої позначки резинки; її номінал не є прямим виміром сили." : "Reps are compared at the same band setting; its nominal rating is not a direct strength measurement."
           : uk ? "Це підсумок записаних підходів цієї вправи." : "This summarizes the recorded set results for this exercise.";
+  const sourceSets = (analyticsExercise?.sets ?? []).filter((set) => anatomyId === null
+    ? set.directAnatomyIds.length > 0
+    : set.directAnatomyIds.includes(anatomyId));
+  const setsBySession = new Map<number, BodyMapAnalyticsSetV1[]>();
+  for (const set of sourceSets) setsBySession.set(set.sessionId, [...(setsBySession.get(set.sessionId) ?? []), set]);
+  const contexts = new Map(analytics.sessionContexts.map((context) => [context.sessionId, context]));
+  const sessionRows = [...setsBySession.entries()].sort((left, right) => {
+    const dateOrder = left[1][0]!.sessionDate.localeCompare(right[1][0]!.sessionDate);
+    return dateOrder || left[0] - right[0];
+  });
+  const phaseRows = [...exercise.points.reduce((phases, point) => {
+    const phase = phases.get(point.phaseNumber) ?? { dates: [], labels: new Set<string>() };
+    phase.dates.push(point.date);
+    if (point.trainingBlockLabel) phase.labels.add(point.trainingBlockLabel);
+    phases.set(point.phaseNumber, phase);
+    return phases;
+  }, new Map<number, { dates: string[]; labels: Set<string> }>()).entries()]
+    .map(([phaseNumber, phase]) => ({
+      phaseNumber,
+      fromDate: [...phase.dates].sort()[0]!,
+      toDate: [...phase.dates].sort().at(-1)!,
+      sessionCount: phase.dates.length,
+      label: [...phase.labels][0] ?? (uk ? `Фаза ${phaseNumber}` : `Phase ${phaseNumber}`),
+    }));
   return <details className={styles.exercise} data-testid="body-map-exercise-progress">
     <summary>
       <span className={styles.exerciseHeading}>
@@ -200,6 +240,76 @@ function ExerciseDisclosure({ exercise, locale, uk }: { exercise: BodyMapExercis
         {exercise.resistanceType === "EXTERNAL_WEIGHT" && <Sparkline values={loadValues} kind="load" label={uk ? "Зміна робочої ваги" : "Logged load trend"} />}
         <Sparkline values={repValues} kind="reps" label={uk ? "Зміна повторень" : "Logged reps trend"} />
       </div>
+      {phaseRows.length > 0 && <div className={styles.evidenceSection} aria-label={uk ? "Прямі записи за фазами тренування" : "Direct performance records by phase"}>
+        <h4>{uk ? "Прямі записи за фазами тренувань" : "Direct performance records by phase"}</h4>
+        <div className={styles.evidenceList}>
+          {phaseRows.map((phase) => <article className={styles.evidenceCard} key={phase.phaseNumber}>
+            <strong>{phase.label}</strong>
+            <span>{phase.fromDate} – {phase.toDate}</span>
+            <small>{uk
+              ? `${phase.sessionCount} записаних сесій; дата та тренувальний блок збережені з історії.`
+              : `${phase.sessionCount} recorded sessions; dates and training block are shown from history.`}</small>
+          </article>)}
+        </div>
+      </div>}
+      {sessionRows.length > 0 && <section className={styles.evidenceSection} aria-label={uk ? "Контекст тренування та джерельні записи" : "Training context and source records"}>
+        <h4>{uk ? "Контекст тренування та джерельні записи" : "Training context and source records"}</h4>
+        <div className={styles.evidenceList}>
+          {sessionRows.map(([sessionId, sessionSets]) => {
+            const first = sessionSets[0]!;
+            const context = contexts.get(sessionId);
+            const intent = first.sessionIntent === "easy-deload" ? (uk ? "Легкий / розвантажувальний день" : "Easy / deload day")
+              : first.sessionIntent === "strength" ? (uk ? "Силовий акцент" : "Strength focus")
+                : first.sessionIntent === "test" ? (uk ? "Тестування" : "Test session")
+                  : first.sessionIntent === "return-from-break" ? (uk ? "Повернення після перерви" : "Return after a break")
+                    : first.sessionIntent === "regular" ? (uk ? "Звичайне тренування" : "Regular session") : null;
+            return <article className={styles.evidenceCard} key={sessionId}>
+              <header className={styles.evidenceHeader}>
+                <strong>{first.sessionDate}</strong>
+                <a href={`/training/sessions/${sessionId}?exercise=${first.exerciseIndex}`}>{uk ? "Переглянути сесію" : "Review session"}</a>
+              </header>
+              <p>{[
+                intent,
+                first.trainingBlockLabel,
+                first.trainingWeekNumber === null ? null : `${uk ? "Тиждень" : "Week"} ${first.trainingWeekNumber}`,
+                `${uk ? "Фаза" : "Phase"} ${first.sessionPhaseNumber}`,
+                first.sessionLoadStatus === "lighter" ? (uk ? "Полегшене за журналом" : "Lighter pattern in diary")
+                  : first.sessionLoadStatus === "not-lighter" ? (uk ? "Звичайний шаблон" : "Usual pattern")
+                    : (uk ? "Контекст обсягу невизначений" : "Session load context is uncertain"),
+              ].filter(Boolean).join(" · ")}</p>
+              {first.precedingExercises.length > 0 && <p>{uk ? "Перед цією вправою" : "Earlier in this session"}: {first.precedingExercises.map((previous) => `${previous.name} (${previous.loggedSets})`).join(" · ")}</p>}
+              <ul className={styles.setEvidenceList}>
+                {[...sessionSets].sort((left, right) => left.setNumber - right.setNumber || left.id - right.id).map((set) => {
+                  const load = set.resistanceType === "RESISTANCE_BAND"
+                    ? set.bandNominalResistanceKg === null ? null : `${set.bandNominalResistanceKg} ${uk ? "кг номіналу резинки" : "kg band nominal"}`
+                    : set.assistanceLoadKgSigned !== null ? `${set.assistanceLoadKgSigned} ${uk ? "кг допомоги" : "kg assistance estimate"}`
+                      : set.weightKg === null ? null : `${set.weightKg} kg`;
+                  const details = [
+                    `${set.reps} ${uk ? "повт." : "reps"}`,
+                    load,
+                    set.rir === null ? null : `RIR ${set.rir}`,
+                    set.restBeforeSeconds === null ? null : `${set.restBeforeSeconds} ${uk ? "с відпочинку" : "s rest"}`,
+                  ].filter(Boolean).join(" · ");
+                  return <li key={set.id}>{uk ? `Підхід ${set.setNumber}` : `Set ${set.setNumber}`}: {details}</li>;
+                })}
+              </ul>
+              <div className={styles.contextGrid}>
+                <div><b>{uk ? "Сон за цю календарну дату" : "Sleep on this calendar date"}</b>
+                  {context?.sleep
+                    ? <small>{context.sleep.sleepDate} · {(context.sleep.totalSleepMinutes / 60).toLocaleString(locale, { maximumFractionDigits: 1 })} {uk ? "год" : "h"} · {context.sleep.segmentCount} {uk ? "сегм." : "segments"}{context.sleep.source.length ? ` · ${context.sleep.source.join(", ")}` : ""}</small>
+                    : <small>{uk ? "Запису сну немає; це не означає нуль сну." : "No sleep record found; this does not mean zero sleep."}</small>}
+                </div>
+                <div><b>{uk ? "Харчовий запис за день тренування" : "Nutrition record for training day"}</b>
+                  {context?.nutrition.status === "recorded"
+                    ? <small>{context.nutrition.caloriesKcal === null ? (uk ? "Ккал не записані" : "Calories not recorded") : `${context.nutrition.caloriesKcal} kcal`} · {context.nutrition.proteinG === null ? (uk ? "білок не записаний" : "protein not recorded") : `${context.nutrition.proteinG} g ${uk ? "білка" : "protein"}`} · {uk ? "щоденний запис здоров’я" : "daily health record"}</small>
+                    : <small>{uk ? "Запису ккал або білка за цю дату немає; це не означає нульове споживання." : "No calorie or protein record was found for this date; this does not mean zero intake."}</small>}
+                  <small>{uk ? "Повнота харчового журналу, особиста ціль і середні за 7/28 днів тут недоступні." : "Food-log completeness, personal targets, and 7/28-day averages are unavailable here."}</small>
+                </div>
+              </div>
+            </article>;
+          })}
+        </div>
+      </section>}
     </div>
   </details>;
 }
@@ -286,9 +396,15 @@ export function BodyMapTrainingAnalyticsPanel({
         </summary>
         {assessment.exercises.length > 0
           ? <div className={styles.exerciseList}>
-            {assessment.exercises.map((exercise) => <ExerciseDisclosure key={exercise.key} exercise={exercise} locale={intlLocale} uk={uk} />)}
+            {assessment.exercises.map((exercise) => {
+              const analyticsExercise = groupReport?.exercises.find((candidate) => (exercise.stableKey === null
+                ? candidate.exerciseName === exercise.name
+                : candidate.stableKey === exercise.stableKey)
+                && candidate.resistanceType === exercise.resistanceType) ?? null;
+              return <ExerciseDisclosure key={exercise.key} exercise={exercise} locale={intlLocale} uk={uk} analyticsExercise={analyticsExercise} analytics={analytics} anatomyId={anatomyId} />;
+            })}
           </div>
-          : <p className={styles.emptyState}>{uk ? "Для цього м’яза у вибраному періоді немає вправ із завершеними підходами." : "No exercises with completed sets were found for this muscle in the selected period."}</p>}
+          : <p className={styles.emptyState}>{uk ? "У цьому періоді немає прямо зіставлених підходів для оцінки виконання; облік прямих і допоміжних експозицій лишається доступним окремо." : "No directly mapped sets are available for a performance comparison in this period; direct and assisting exposure counts remain available separately."}</p>}
       </details>
     </>}
   </section>;

@@ -502,7 +502,12 @@ export function assessBodyMapMusclePerformanceV1(input: {
     direct: boolean;
   }>();
   for (const exercise of groupReport.exercises) {
-    const sets = exercise.sets.filter((set) => anatomyId === null || set.anatomyIds.includes(anatomyId));
+    // Performance direction is evidence for a directly mapped target. Indirect
+    // and stabilizer exposure remains available in the exposure report, but it
+    // must not be pooled into a selected muscle's direct performance trend.
+    const sets = exercise.sets.filter((set) => anatomyId === null
+      ? set.directAnatomyIds.length > 0
+      : set.directAnatomyIds.includes(anatomyId));
     if (sets.length === 0) continue;
     const stableKey = exercise.stableKey;
     // Custom-name grouping is presentation-only; no cross-session trend is inferred without a stable catalog identity.

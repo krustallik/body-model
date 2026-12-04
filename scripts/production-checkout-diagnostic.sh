@@ -221,6 +221,25 @@ WITH other_client_backends AS (
   SELECT category, count(*) AS backend_count
   FROM other_client_backends
   GROUP BY category
+), incident_training_source_changes AS (
+  SELECT "oldModelDates", "newModelDates", "acknowledgedAt"
+  FROM "TrainingSourceChange"
+  WHERE "profileId" = 1
+    AND "createdAt" >= TIMESTAMPTZ '2026-11-25 00:00:00+00'
+    AND "createdAt" < TIMESTAMPTZ '2026-12-01 00:00:00+00'
+), incident_training_source_change_summary AS (
+  SELECT
+    count(*) AS source_changes,
+    count(*) FILTER (WHERE "oldModelDates" @> ARRAY['2026-10-22']::varchar[]
+      OR "newModelDates" @> ARRAY['2026-10-22']::varchar[]) AS source_changes_touching_target_model_date,
+    count(*) FILTER (WHERE ("oldModelDates" @> ARRAY['2026-10-22']::varchar[]
+      OR "newModelDates" @> ARRAY['2026-10-22']::varchar[])
+      AND "acknowledgedAt" >= TIMESTAMPTZ '2026-11-25 00:00:00+00'
+      AND "acknowledgedAt" < TIMESTAMPTZ '2026-12-01 00:00:00+00') AS target_date_changes_acknowledged_in_window,
+    count(*) FILTER (WHERE ("oldModelDates" @> ARRAY['2026-10-22']::varchar[]
+      OR "newModelDates" @> ARRAY['2026-10-22']::varchar[])
+      AND "acknowledgedAt" IS NULL) AS target_date_changes_unacknowledged_now
+  FROM incident_training_source_changes
 ), eligible_aliases AS (
   SELECT e."id" AS event_id, e."occurrenceAt" AS event_occurrence_at,
     a."sourceType", w."id" AS workout_id, w."supersededByWorkoutId", w."type"
@@ -482,6 +501,10 @@ SELECT count(*),
   (SELECT strength_identity_events FROM target_web_started_session_energy_counts),
   (SELECT local_day_events FROM target_web_started_session_energy_counts),
   (SELECT current_valid_local_day_events FROM target_web_started_session_energy_counts),
+  (SELECT source_changes FROM incident_training_source_change_summary),
+  (SELECT source_changes_touching_target_model_date FROM incident_training_source_change_summary),
+  (SELECT target_date_changes_acknowledged_in_window FROM incident_training_source_change_summary),
+  (SELECT target_date_changes_unacknowledged_now FROM incident_training_source_change_summary),
   COALESCE((SELECT string_agg(category || '=' || backend_count::text, ',' ORDER BY category)
     FROM activity_counts), 'none'),
   COALESCE((SELECT replace(replace(encode(convert_to(jsonb_build_object(
@@ -668,7 +691,7 @@ BASH
     printf '__diagnostic_query_error__|invalid-activity-result-shape\n'
     return 1
   }
-  [[ "$inventory" =~ ^([0-9]+\|){38}[0-9]+$ ]] || { printf '__diagnostic_query_error__|invalid-result-shape\n'; return 1; }
+  [[ "$inventory" =~ ^([0-9]+\|){42}[0-9]+$ ]] || { printf '__diagnostic_query_error__|invalid-result-shape\n'; return 1; }
   [[ "$shadow_payload_b64" == none || "$shadow_payload_b64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || return 1
   printf '%s\n%s\n%s\n' "$inventory" "$shadow_payload_b64" "$activity_summary"
 }
@@ -1058,7 +1081,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     energy_inventory="${energy_inventory%$'\n'*}"
     energy_shadow_payload_b64="${energy_inventory##*$'\n'}"
     energy_inventory="${energy_inventory%%$'\n'*}"
-    IFS='|' read -r energy_total energy_with_superseded energy_with_current energy_with_both_alias_kinds energy_stair_climbing energy_strength_training energy_workout_source energy_strength_session_source energy_workout_ids energy_target_utc_window_matches energy_target_utc_window_missing_timezone energy_target_completed_matches energy_target_live_matches energy_target_unmatched_candidates energy_target_local_minute_matches energy_target_effective_local_minute_matches energy_target_web_started_local_minute_matches energy_target_strength_session_matches energy_before_strength_local_date energy_on_or_after_strength_local_date energy_w56_visible energy_w56_aliases energy_w56_events energy_w56_kind_matches energy_w56_identity_matches energy_w56_current energy_w56_resolution_revision_matches energy_w56_selected_candidate_matches energy_w56_raw_energy_inputs energy_w56_available_candidates energy_w56_selected_source_code energy_w56_workout_classification_code energy_w56_selected_identity_code energy_target_matched_workouts energy_target_matched_workout_alias_events energy_target_current_valid_events energy_target_strength_identity_events energy_target_local_day_events energy_target_current_valid_local_day_events <<< "$energy_inventory"
+    IFS='|' read -r energy_total energy_with_superseded energy_with_current energy_with_both_alias_kinds energy_stair_climbing energy_strength_training energy_workout_source energy_strength_session_source energy_workout_ids energy_target_utc_window_matches energy_target_utc_window_missing_timezone energy_target_completed_matches energy_target_live_matches energy_target_unmatched_candidates energy_target_local_minute_matches energy_target_effective_local_minute_matches energy_target_web_started_local_minute_matches energy_target_strength_session_matches energy_before_strength_local_date energy_on_or_after_strength_local_date energy_w56_visible energy_w56_aliases energy_w56_events energy_w56_kind_matches energy_w56_identity_matches energy_w56_current energy_w56_resolution_revision_matches energy_w56_selected_candidate_matches energy_w56_raw_energy_inputs energy_w56_available_candidates energy_w56_selected_source_code energy_w56_workout_classification_code energy_w56_selected_identity_code energy_target_matched_workouts energy_target_matched_workout_alias_events energy_target_current_valid_events energy_target_strength_identity_events energy_target_local_day_events energy_target_current_valid_local_day_events energy_incident_source_changes energy_incident_source_changes_touching_target_date energy_incident_target_date_changes_acknowledged energy_incident_target_date_changes_unacknowledged <<< "$energy_inventory"
     emit energy_diagnostic_inventory_status available
     emit energy_diagnostic_available_events_with_visible_workout_alias "$energy_total"
     emit energy_diagnostic_events_with_superseded_workout_alias "$energy_with_superseded"
@@ -1099,6 +1122,10 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit energy_diagnostic_target_strength_identity_events "$energy_target_strength_identity_events"
     emit energy_diagnostic_target_local_day_events "$energy_target_local_day_events"
     emit energy_diagnostic_target_current_valid_local_day_events "$energy_target_current_valid_local_day_events"
+    emit energy_diagnostic_incident_training_source_changes "$energy_incident_source_changes"
+    emit energy_diagnostic_incident_source_changes_touching_target_model_date "$energy_incident_source_changes_touching_target_date"
+    emit energy_diagnostic_incident_target_date_changes_acknowledged_in_window "$energy_incident_target_date_changes_acknowledged"
+    emit energy_diagnostic_incident_target_date_changes_unacknowledged_now "$energy_incident_target_date_changes_unacknowledged"
     emit energy_diagnostic_workout_56_shadow_payload_b64 "$energy_shadow_payload_b64"
     emit energy_diagnostic_postgres_other_client_activity "$energy_activity_summary"
   else
@@ -1152,6 +1179,10 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit energy_diagnostic_target_strength_identity_events unavailable
     emit energy_diagnostic_target_local_day_events unavailable
     emit energy_diagnostic_target_current_valid_local_day_events unavailable
+    emit energy_diagnostic_incident_training_source_changes unavailable
+    emit energy_diagnostic_incident_source_changes_touching_target_model_date unavailable
+    emit energy_diagnostic_incident_target_date_changes_acknowledged_in_window unavailable
+    emit energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
     emit energy_diagnostic_workout_56_shadow_payload_b64 unavailable
     emit energy_diagnostic_postgres_other_client_activity unavailable
   fi
@@ -1208,6 +1239,10 @@ else
   emit energy_diagnostic_target_strength_identity_events unavailable
   emit energy_diagnostic_target_local_day_events unavailable
   emit energy_diagnostic_target_current_valid_local_day_events unavailable
+  emit energy_diagnostic_incident_training_source_changes unavailable
+  emit energy_diagnostic_incident_source_changes_touching_target_model_date unavailable
+  emit energy_diagnostic_incident_target_date_changes_acknowledged_in_window unavailable
+  emit energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
   emit energy_diagnostic_workout_56_shadow_payload_b64 unavailable
 fi
 

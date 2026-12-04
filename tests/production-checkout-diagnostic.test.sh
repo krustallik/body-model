@@ -178,13 +178,19 @@ MOCK_FETCH
   grep -Fq 'target_web_started_live_sessions AS' "$DOCKER_EXEC_INPUT" || exit 80
   grep -Fq "'strength-session:' || session_id::text" "$DOCKER_EXEC_INPUT" || exit 79
   grep -Fq 'current_valid_local_day_events' "$DOCKER_EXEC_INPUT" || exit 78
+  grep -Fq 'incident_training_source_change_summary' "$DOCKER_EXEC_INPUT" || exit 77
+  grep -Fq 'FROM "TrainingSourceChange"' "$DOCKER_EXEC_INPUT" || exit 76
+  grep -Fq 'TIMESTAMPTZ '\''2026-11-25 00:00:00+00'\''' "$DOCKER_EXEC_INPUT" || exit 75
+  grep -Fq 'TIMESTAMPTZ '\''2026-12-01 00:00:00+00'\''' "$DOCKER_EXEC_INPUT" || exit 74
+  grep -Fq '"oldModelDates" @> ARRAY['\''2026-10-22'\'']::varchar[]' "$DOCKER_EXEC_INPUT" || exit 73
+  grep -Fq '"newModelDates" @> ARRAY['\''2026-10-22'\'']::varchar[]' "$DOCKER_EXEC_INPUT" || exit 72
   if grep -Fq '"matchStatus" = '\''UNMATCHED'\''' "$DOCKER_EXEC_INPUT"; then exit 85; fi
   if grep -Eiq '^[[:space:]]*(INSERT|UPDATE|DELETE|TRUNCATE|ALTER|DROP)[[:space:]]' "$DOCKER_EXEC_INPUT"; then exit 92; fi
   grep -Fq 'ExperimentalStepperActiveEnergyShadow' "$DOCKER_EXEC_INPUT" || exit 75
   grep -Fq "'sourceFingerprint'" "$DOCKER_EXEC_INPUT" || exit 74
   grep -Fq "'modelRevision'" "$DOCKER_EXEC_INPUT" || exit 73
   grep -Fq "'result'" "$DOCKER_EXEC_INPUT" || exit 72
-  mock_result="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|none}"
+  mock_result="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|none}"
   if [[ "$mock_result" != __diagnostic_query_error__* ]]; then
     mock_shadow_payload="${mock_result##*|}"
     mock_result="${mock_result%|*}|${DOCKER_ACTIVITY_RESULT:-none}|$mock_shadow_payload"
@@ -358,7 +364,7 @@ run_inspector() {
     DOCKER_IMAGE_INSPECT_OUTPUT="${DOCKER_IMAGE_INSPECT_OUTPUT:-sha256:1111111111111111111111111111111111111111111111111111111111111111}" \
     DOCKER_EXEC_FAIL="${DOCKER_EXEC_FAIL:-0}" \
     DOCKER_COMPOSE_ENV_MISMATCH="${DOCKER_COMPOSE_ENV_MISMATCH:-0}" \
-    DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|none}" \
+    DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|none}" \
     DOCKER_ACTIVITY_RESULT="${DOCKER_ACTIVITY_RESULT:-none}" \
     DOCKER_EXEC_INPUT="$FIXTURE_ROOT/docker-exec-input" \
     AUTH_COMPOSE_CONFIG="$FIXTURE_ROOT/auth-compose-config.json" \
@@ -414,6 +420,10 @@ assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_current_valid_events 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_strength_identity_events 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_local_day_events 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_current_valid_local_day_events 1
+assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_training_source_changes 9
+assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_source_changes_touching_target_model_date 4
+assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_target_date_changes_acknowledged_in_window 2
+assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_target_date_changes_unacknowledged_now 1
 assert_field "$M1_SCOPE_REPORT" auth_runtime_candidate_compose_match not_checked
 assert_field "$M1_SCOPE_REPORT" auth_runtime_diagnostic_status not_checked
 assert_field "$M1_SCOPE_REPORT" public_api_health_status not_checked
@@ -646,6 +656,10 @@ assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_target_curren
 assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_target_strength_identity_events unavailable
 assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_target_local_day_events unavailable
 assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_target_current_valid_local_day_events unavailable
+assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_incident_training_source_changes unavailable
+assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_incident_source_changes_touching_target_model_date unavailable
+assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_incident_target_date_changes_acknowledged_in_window unavailable
+assert_field "$ENERGY_DIAGNOSTIC_FAILURE_REPORT" energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
 
 PIN_ABSENT_REPORT="$(DOCKER_IMAGE_LIST_OUTPUT= run_inspector "$TEST_REPO")"
 assert_field "$PIN_ABSENT_REPORT" deploy_rollback_pin_state absent
@@ -684,6 +698,10 @@ assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_current_valid
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_strength_identity_events unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_local_day_events unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_current_valid_local_day_events unavailable
+assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_training_source_changes unavailable
+assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_source_changes_touching_target_model_date unavailable
+assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_target_date_changes_acknowledged_in_window unavailable
+assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" caddy_named_container_inventory unknown
 assert_field "$DOCKER_UNAVAILABLE_REPORT" deploy_rollback_pin_state unknown
 

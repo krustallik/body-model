@@ -90,6 +90,10 @@
     },
     {
       "path": "src/components/body-map/body-map-experience.tsx",
+      "coverageFloors": {
+        "functions": 80,
+        "branches": 80
+      },
       "baseline": {
         "lines": {
           "covered": 0,

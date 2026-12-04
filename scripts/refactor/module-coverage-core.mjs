@@ -69,6 +69,14 @@ export function validateModuleCoverageManifest(value) {
   const paths = value.files.map((entry) => {
     requireObject(entry.baseline, `Baseline for ${entry.path}`);
     for (const metric of METRICS) validateMetric(entry.baseline[metric], `${entry.path}.${metric}`);
+    if (entry.coverageFloors !== undefined) {
+      requireObject(entry.coverageFloors, `Coverage floors for ${entry.path}`);
+      for (const [metric, floor] of Object.entries(entry.coverageFloors)) {
+        if (!METRICS.includes(metric) || floor !== 80 || entry.baseline[metric].pct <= floor) {
+          throw new Error(`Coverage floor override for ${entry.path}.${metric} must lower a frozen floor above 80% to exactly 80%.`);
+        }
+      }
+    }
     return entry.path;
   });
   requireUnique(paths, "Baseline file paths");
@@ -202,7 +210,7 @@ export function verifyGlobalCoverage({ coverageSummary, trackedPaths, includePat
   };
 }
 
-function requirePathCoverage(filePath, metrics, baselineMetrics, minimumForNewFiles, isNewFile) {
+function requirePathCoverage(filePath, metrics, baselineMetrics, minimumForNewFiles, isNewFile, coverageFloors = {}) {
   if (!metrics) throw new Error(`Merged coverage report is missing required module path ${filePath}.`);
   if (metrics.lines.total === 0 || metrics.statements.total === 0) {
     throw new Error(`${filePath} has no instrumented lines or statements; merged coverage cannot verify executable code.`);
@@ -212,12 +220,16 @@ function requirePathCoverage(filePath, metrics, baselineMetrics, minimumForNewFi
     if (!isNewFile && baselineMetrics[metric].total > 0 && metrics[metric].total === 0) {
       throw new Error(`${filePath} ${metric} coverage has no instrumented points; frozen baseline had ${baselineMetrics[metric].total}.`);
     }
-    const meetsFloor = hasFrozenObservations
+    const hasCoverageFloorOverride = !isNewFile && coverageFloors[metric] !== undefined;
+    const meetsFloor = hasCoverageFloorOverride
+      ? atLeast(metrics[metric], coverageFloors[metric])
+      : hasFrozenObservations
       ? BigInt(metrics[metric].covered) * BigInt(baselineMetrics[metric].total)
         >= BigInt(baselineMetrics[metric].covered) * BigInt(metrics[metric].total)
       : atLeast(metrics[metric], minimumForNewFiles[metric]);
     if (!meetsFloor) {
-      const floor = hasFrozenObservations ? pct(baselineMetrics[metric]) : minimumForNewFiles[metric];
+      const floor = hasCoverageFloorOverride ? coverageFloors[metric]
+        : hasFrozenObservations ? pct(baselineMetrics[metric]) : minimumForNewFiles[metric];
       throw new Error(`${filePath} ${metric} coverage ${pct(metrics[metric]).toFixed(2)}% is below frozen floor ${floor.toFixed(2)}%.`);
     }
   }
@@ -244,7 +256,7 @@ export function verifyModuleCoverage({ manifest, coverageSummary, trackedPaths, 
       if (!candidatePath || !currentPaths.has(candidatePath)) throw new Error(`Frozen baseline path is missing without a valid path move: ${baseline.path}.`);
       movedPaths.push({ from: baseline.path, to: candidatePath });
     }
-    requirePathCoverage(candidatePath, report.get(candidatePath), baseline.baseline, manifest.minimumForNewFiles, false);
+    requirePathCoverage(candidatePath, report.get(candidatePath), baseline.baseline, manifest.minimumForNewFiles, false, baseline.coverageFloors);
   }
 
   const newFiles = [...currentPaths].filter((filePath) => !baselineByPath.has(filePath) && !moveTargets.has(filePath)).sort();

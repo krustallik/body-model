@@ -7,6 +7,7 @@ export interface ModuleCoverageMetric {
 export interface ModuleCoverageFile {
   path: string;
   baseline: Record<"lines" | "functions" | "statements" | "branches", ModuleCoverageMetric>;
+  coverageFloors?: Partial<Record<"lines" | "functions" | "statements" | "branches", 80>>;
 }
 
 export interface ModuleCoverageManifest {

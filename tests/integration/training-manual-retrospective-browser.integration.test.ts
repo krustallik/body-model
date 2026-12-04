@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
@@ -25,6 +25,8 @@ let programId: number | null = null;
 let programVersionId: number | null = null;
 let ownerCookie = "";
 let databaseIdentityVerified = false;
+const syntheticWorkoutIds: number[] = [];
+const syntheticHealthDayIds: number[] = [];
 let browser: Browser | null = null;
 let nextServer: ChildProcess | null = null;
 let nextOutput = "";
@@ -263,6 +265,8 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
         await attemptCleanup("delete HealthSync refresh jobs", async () => prisma.healthSyncRefreshJob.deleteMany({ where: { profileId: cleanupProfileId } }));
         await attemptCleanup("delete retrospective sessions", async () => prisma.strengthDiarySession.deleteMany({ where: { profileId: cleanupProfileId } }));
         await attemptCleanup("delete set create operations", async () => prisma.trainingSetCreateOperation.deleteMany({ where: { profileId: cleanupProfileId } }));
+        await attemptCleanup("delete synthetic workouts", async () => prisma.workout.deleteMany({ where: { profileId: cleanupProfileId, id: { in: syntheticWorkoutIds } } }));
+        await attemptCleanup("delete synthetic health days", async () => prisma.dailyHealthData.deleteMany({ where: { profileId: cleanupProfileId, id: { in: syntheticHealthDayIds } } }));
         await attemptCleanup("delete training programs", async () => prisma.trainingProgram.deleteMany({ where: { profileId: cleanupProfileId } }));
         await attemptCleanup("delete exercise catalog", async () => prisma.exerciseCatalog.deleteMany({ where: { profileId: cleanupProfileId } }));
         await attemptCleanup("delete synthetic physiology lifecycle", async () => prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId: cleanupProfileId } }));
@@ -384,6 +388,111 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       expect(session?.exercises[0]?.sets[0]?.weightKg?.toString()).toBe("20");
       await page.reload();
       await page.getByText(exerciseName, { exact: true }).waitFor();
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it("keeps a LIVE no-sync decision explicit while a late workout remains manually reviewable", async () => {
+    if (!origin || !browser || profileId === null || programId === null) {
+      throw new Error("T3 no-sync browser fixture was not initialized");
+    }
+    const training = new TrainingService(prisma);
+    const liveSession = await training.startSession(programId, profileId, DEFAULT_TIME_ZONE);
+    await training.createSet(
+      liveSession.id,
+      liveSession.exercises[0]!.id,
+      { reps: 8, weightKg: 20 },
+      profileId,
+    );
+    const completed = await training.finishSession(liveSession.id, profileId);
+    expect(completed?.matchStatus).toBe("PENDING");
+
+    const startAt = new Date(Date.now() - 60 * 60 * 1000);
+    const endAt = new Date(Date.now() - 30 * 60 * 1000);
+    await prisma.strengthDiarySession.update({
+      where: { id: liveSession.id },
+      data: { webStartedAt: startAt, webEndedAt: endAt, effectiveAccountingAt: startAt },
+    });
+
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await addOwnerCookie(page);
+    try {
+      await page.goto(`${origin}/training/sessions/${liveSession.id}`);
+      await page.getByRole("heading", { name: /Ручне зіставлення|Manual match/i }).waitFor();
+      await page.getByRole("button", { name: /Позначити без зіставлення|Mark unmatched/i }).click();
+      await page.getByRole("button", { name: /Знову очікувати Garmin|Resume waiting for Garmin/i }).waitFor();
+      expect(await prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: liveSession.id },
+        select: { profileId: true, matchStatus: true, matchMethod: true, matchedWorkoutId: true },
+      })).toEqual({ profileId, matchStatus: "UNMATCHED", matchMethod: "MANUAL", matchedWorkoutId: null });
+
+      await page.getByRole("button", { name: /Знову очікувати Garmin|Resume waiting for Garmin/i }).click();
+      await page.getByText(/Очікує Garmin|Pending Garmin/i).waitFor();
+      expect(await prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: liveSession.id },
+        select: { matchStatus: true, matchMethod: true, matchedWorkoutId: true },
+      })).toEqual({ matchStatus: "PENDING", matchMethod: null, matchedWorkoutId: null });
+
+      await page.getByRole("button", { name: /Позначити без зіставлення|Mark unmatched/i }).click();
+      await page.getByRole("button", { name: /Знову очікувати Garmin|Resume waiting for Garmin/i }).waitFor();
+
+      const date = startAt.toISOString().slice(0, 10);
+      const healthDay = await prisma.dailyHealthData.create({
+        data: { profileId, date, rawPayload: Prisma.JsonNull, workoutFeedObserved: true },
+        select: { id: true },
+      });
+      syntheticHealthDayIds.push(healthDay.id);
+      const workout = await prisma.workout.create({
+        data: {
+          profileId,
+          dailyHealthDataId: healthDay.id,
+          sourceIdentity: `ext:t3-no-sync-browser-${userId}`,
+          externalId: `t3-no-sync-browser-${userId}`,
+          type: "Traditional Strength Training",
+          startAt: new Date(startAt.getTime() + 5 * 60 * 1000),
+          endAt: new Date(endAt.getTime() - 5 * 60 * 1000),
+        },
+        select: { id: true },
+      });
+      syntheticWorkoutIds.push(workout.id);
+
+      await page.reload();
+      const candidate = page.locator("article").filter({ hasText: "Traditional Strength Training" });
+      await candidate.waitFor({ state: "visible" });
+      const matchResponse = page.waitForResponse((response) =>
+        response.url().endsWith(`/api/v1/training/sessions/${liveSession.id}/match`)
+          && response.request().method() === "POST",
+      );
+      await candidate.getByRole("button", { name: /Зіставити|Match/i }).click();
+      const response = await matchResponse;
+      expect(response.status(), await response.text()).toBe(200);
+      await page.getByText(/^Зіставлено$|^Matched$/i).waitFor();
+      expect(await prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: liveSession.id },
+        select: { matchStatus: true, matchMethod: true, matchedWorkoutId: true },
+      })).toEqual({ matchStatus: "MATCHED", matchMethod: "MANUAL", matchedWorkoutId: workout.id });
+
+      const unmatchResponse = page.waitForResponse((response) =>
+        response.url().endsWith(`/api/v1/training/sessions/${liveSession.id}/match`)
+          && response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: /Позначити без зіставлення|Mark unmatched/i }).click();
+      const unmatchedResponse = await unmatchResponse;
+      expect(unmatchedResponse.status(), await unmatchedResponse.text()).toBe(200);
+      await page.getByText(/^Без зіставлення$|^Unmatched$/i).waitFor();
+      expect(await prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: liveSession.id },
+        select: { matchStatus: true, matchMethod: true, matchedWorkoutId: true },
+      })).toEqual({ matchStatus: "UNMATCHED", matchMethod: "MANUAL", matchedWorkoutId: null });
+      expect(await prisma.workout.findUniqueOrThrow({
+        where: { id: workout.id },
+        select: { profileId: true, dailyHealthDataId: true, sourceIdentity: true },
+      })).toEqual({
+        profileId,
+        dailyHealthDataId: healthDay.id,
+        sourceIdentity: `ext:t3-no-sync-browser-${userId}`,
+      });
     } finally {
       await page.close();
     }

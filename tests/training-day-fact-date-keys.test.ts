@@ -13,8 +13,9 @@ describe("TrainingDayFactRepository.listDateKeys", () => {
       { id: 6, sourceIdentity: "hidden-only", startAt: new Date("2026-03-06T10:00:00.000Z"), hiddenFromHistory: true, matchedDiarySession: null },
     ];
     const diaryRows = [
-      { webStartedAt: new Date("2026-03-02T11:00:00.000Z") },
-      { webStartedAt: null },
+      { entryMode: "LIVE", trainingLocalDate: null, webStartedAt: new Date("2026-03-02T11:00:00.000Z") },
+      { entryMode: "LIVE", trainingLocalDate: null, webStartedAt: null },
+      { entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: "2026-03-29", webStartedAt: null },
     ];
     const client = {
       workout: { findMany: vi.fn().mockResolvedValue(workoutRows) },
@@ -25,14 +26,20 @@ describe("TrainingDayFactRepository.listDateKeys", () => {
     } as unknown as PrismaClient;
 
     await expect(new TrainingDayFactRepository(12, client).listDateKeys({ from: "2026-03-01", to: "2026-03-31" }))
-      .resolves.toEqual(["2026-03-06", "2026-03-05", "2026-03-02", "2026-03-01"]);
+      .resolves.toEqual(["2026-03-29", "2026-03-06", "2026-03-05", "2026-03-02", "2026-03-01"]);
     expect(client.workout.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ profileId: 12 }),
       select: { id: true, sourceIdentity: true, startAt: true, hiddenFromHistory: true, matchedDiarySession: { select: { id: true } } },
     }));
     expect(client.strengthDiarySession.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ profileId: 12, entryMode: "LIVE", matchedWorkoutId: null }),
-      select: { webStartedAt: true },
+      where: expect.objectContaining({
+        profileId: 12,
+        OR: expect.arrayContaining([
+          expect.objectContaining({ entryMode: "LIVE", matchedWorkoutId: null }),
+          expect.objectContaining({ entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: { gte: "2026-03-01", lte: "2026-03-31" } }),
+        ]),
+      }),
+      select: { entryMode: true, trainingLocalDate: true, webStartedAt: true },
     }));
     expect(client.modelEpisode.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { profileId: 12 },

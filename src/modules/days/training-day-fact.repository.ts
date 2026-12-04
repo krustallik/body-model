@@ -231,15 +231,26 @@ export class TrainingDayFactRepository {
       this.client.strengthDiarySession.findMany({
         where: {
           profileId: this.profileId,
-          entryMode: "LIVE",
-          matchedWorkoutId: null,
-          webStartedAt: diaryTimeFilter,
           OR: [
-            { status: { in: ["ACTIVE", "COMPLETED"] } },
-            { status: "CANCELLED", exercises: { some: { sets: { some: {} } } } },
+            {
+              entryMode: "LIVE",
+              matchedWorkoutId: null,
+              webStartedAt: diaryTimeFilter,
+              OR: [
+                { status: { in: ["ACTIVE", "COMPLETED"] } },
+                { status: "CANCELLED", exercises: { some: { sets: { some: {} } } } },
+              ],
+            },
+            {
+              entryMode: "MANUAL_RETROSPECTIVE",
+              trainingLocalDate: {
+                ...(range.from ? { gte: range.from } : {}),
+                ...(range.to ? { lte: range.to } : {}),
+              },
+            },
           ],
         } satisfies Prisma.StrengthDiarySessionWhereInput,
-        select: { webStartedAt: true },
+        select: { entryMode: true, trainingLocalDate: true, webStartedAt: true },
         orderBy: { webStartedAt: "asc" },
       }),
       this.client.modelEpisode.findMany({
@@ -262,6 +273,12 @@ export class TrainingDayFactRepository {
       if ((!range.from || date >= range.from) && (!range.to || date <= range.to)) dates.add(date);
     }
     for (const row of diarySessions) {
+      if (row.entryMode === "MANUAL_RETROSPECTIVE" && row.trainingLocalDate !== null) {
+        if ((!range.from || row.trainingLocalDate >= range.from) && (!range.to || row.trainingLocalDate <= range.to)) {
+          dates.add(row.trainingLocalDate);
+        }
+        continue;
+      }
       if (row.webStartedAt === null) continue;
       const { date } = episodeTimeContextForInstantV1(episodes, row.webStartedAt);
       if ((!range.from || date >= range.from) && (!range.to || date <= range.to)) dates.add(date);

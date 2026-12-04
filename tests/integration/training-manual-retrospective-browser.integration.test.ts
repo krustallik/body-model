@@ -7,6 +7,7 @@ import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
+import { TrainingRepository } from "@/modules/training/training.repository";
 import { TrainingService } from "@/modules/training/training.service";
 import { requireLoopbackTestDatabaseUrl } from "../helpers/require-loopback-test-database";
 
@@ -297,8 +298,9 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
     if (!origin || !browser || profileId === null || exerciseId === null) {
       throw new Error("T3 browser fixture was not initialized");
     }
-    const date = latestCompletedLocalDate(new Date(), DEFAULT_TIME_ZONE);
-    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    // Europe/Bratislava's autumn DST fold; the date-only selection must not become an instant.
+    const date = "2026-10-25";
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: DEFAULT_TIME_ZONE });
     await addOwnerCookie(page);
     try {
       await page.goto(`${origin}/training/manual-retrospective?mode=none&date=${date}`);
@@ -348,6 +350,70 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       await page.getByRole("link", { name: /Редагувати|Edit/i }).click();
       await page.waitForURL(new RegExp(`/training/sessions/${sessionId}/edit`));
       await page.getByText(/час недоступний|time unavailable/i).waitFor();
+
+      const oldCreatedAt = new Date(Date.now() - 31 * 60 * 1000);
+      await prisma.strengthDiarySession.update({ where: { id: sessionId }, data: { createdAt: oldCreatedAt } });
+      expect(await new TrainingRepository(prisma).finishInactiveSessions({ profileId, now: new Date() })).toEqual([]);
+      await expect(prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: sessionId },
+        select: { status: true, entryMode: true, trainingLocalDate: true },
+      })).resolves.toEqual({ status: "COMPLETED", entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: date });
+
+      await page.getByRole("button", { name: /Редагувати підхід 1|Edit set 1/i }).click();
+      const repsInput = page.getByLabel(/Повтори|Reps/i);
+      await repsInput.fill("10");
+      expect(await repsInput.inputValue()).toBe("10");
+      const updateResponsePromise = page.waitForResponse((response) =>
+        response.url().includes(`/api/v1/training/sessions/${sessionId}/sets/`)
+          && response.request().method() === "PATCH",
+      );
+      await page.getByRole("button", { name: /Оновити підхід|Update set/i }).click();
+      const updateResponse = await updateResponsePromise;
+      expect(updateResponse.status(), await updateResponse.text()).toBe(200);
+      await expect.poll(async () => (await prisma.strengthSet.findFirst({
+        where: { sessionExercise: { sessionId } },
+        orderBy: { setNumber: "asc" },
+      }))?.reps).toBe(10);
+      const firstSet = await prisma.strengthSet.findFirstOrThrow({
+        where: { sessionExercise: { sessionId } },
+        orderBy: { setNumber: "asc" },
+      });
+      expect(firstSet).toMatchObject({ reps: 10, completedAt: null });
+
+      await page.getByLabel(/Повтори|Reps/i).fill("6");
+      await page.getByLabel(/Вага|Weight/i).fill("22");
+      const createResponsePromise = page.waitForResponse((response) =>
+        response.url().includes(`/api/v1/training/sessions/${sessionId}/exercises/`)
+          && response.url().endsWith("/sets")
+          && response.request().method() === "POST",
+      );
+      await page.getByRole("button", { name: /Додати підхід|Add set/i }).click();
+      const createResponse = await createResponsePromise;
+      expect(createResponse.status(), await createResponse.text()).toBe(201);
+      await expect.poll(() => prisma.strengthSet.count({ where: { sessionExercise: { sessionId } } })).toBe(2);
+      const addedSet = await prisma.strengthSet.findFirstOrThrow({
+        where: { sessionExercise: { sessionId }, setNumber: 2 },
+      });
+      expect(addedSet).toMatchObject({ reps: 6, completedAt: null });
+
+      page.once("dialog", (dialog) => void dialog.accept());
+      await page.getByRole("button", { name: /Видалити підхід 2|Delete set 2/i }).click();
+      await expect.poll(() => prisma.strengthSet.count({ where: { sessionExercise: { sessionId } } })).toBe(1);
+      const afterCrud = await prisma.strengthDiarySession.findUniqueOrThrow({
+        where: { id: sessionId },
+        include: { exercises: { include: { sets: true } } },
+      });
+      expect(afterCrud).toMatchObject({ entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: date });
+      expect(afterCrud.exercises.flatMap((exercise) => exercise.sets)).toHaveLength(1);
+      expect(afterCrud.exercises.flatMap((exercise) => exercise.sets)[0]).toMatchObject({ reps: 10, completedAt: null });
+
+      await page.goto(`${origin}/history?range=90`);
+      const historyDay = page.locator(`[data-testid="mobile-day-card"][aria-labelledby="history-day-${date}"]`);
+      await historyDay.waitFor({ state: "visible" });
+      await historyDay.getByRole("button", { name: new RegExp(`Деталі тренування за ${date}|Workout details for ${date}`) }).click();
+      await page.getByText(/Внесено заднім числом|Entered retrospectively/i).waitFor();
+      await page.getByText(/Збережено вибрану дату; час і тривалість невідомі\.|Selected date only; time and duration unavailable\./i).waitFor();
+      await page.getByText(/Дата без зафіксованого часу|Date recorded; time unavailable/i).waitFor();
     } finally {
       await page.close();
     }

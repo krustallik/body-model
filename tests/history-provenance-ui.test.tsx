@@ -79,4 +79,31 @@ describe("History provenance UI", () => {
     expect(html).toMatch(/Device estimate/);
     expect(html).toMatch(/280/);
   });
+
+  it("distinguishes date-only retrospective entries from live no-sync sessions", () => {
+    const retrospectiveHtml = renderToStaticMarkup(
+      <WorkoutDetailsDialog
+        day={day({ workouts: [workout({
+          startAt: null,
+          endAt: null,
+          durationMinutes: null,
+          diaryOnly: true,
+          dateOnly: true,
+        })] })}
+        onClose={() => undefined}
+      />,
+    );
+    expect(retrospectiveHtml).toMatch(/Entered retrospectively/);
+    expect(retrospectiveHtml).toMatch(/Selected date only; time and duration unavailable/);
+    expect(retrospectiveHtml).not.toMatch(/No Garmin sync/);
+
+    const liveNoSyncHtml = renderToStaticMarkup(
+      <WorkoutDetailsDialog
+        day={day({ workouts: [workout({ diaryOnly: true, dateOnly: false })] })}
+        onClose={() => undefined}
+      />,
+    );
+    expect(liveNoSyncHtml).toMatch(/No Garmin sync/);
+    expect(liveNoSyncHtml).not.toMatch(/Entered retrospectively/);
+  });
 });

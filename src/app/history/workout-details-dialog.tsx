@@ -128,8 +128,12 @@ export function WorkoutDetailsDialog({
               )}
               {workout.diaryOnly && (
                 <p className={styles.provenanceChip} data-tone="info">
-                  <span>{uk ? "Без синхронізації Garmin" : "No Garmin sync"}</span>
-                  <small>{uk ? "Час узято зі щоденника тренування." : "Time comes from the training diary."}</small>
+                  <span>{workout.dateOnly
+                    ? (uk ? "Внесено заднім числом" : "Entered retrospectively")
+                    : (uk ? "Без синхронізації Garmin" : "No Garmin sync")}</span>
+                  <small>{workout.dateOnly
+                    ? (uk ? "Збережено вибрану дату; час і тривалість невідомі." : "Selected date only; time and duration unavailable.")
+                    : (uk ? "Час узято зі щоденника тренування." : "Time comes from the training diary.")}</small>
                 </p>
               )}
               {workout.exerciseDetailAvailability && (

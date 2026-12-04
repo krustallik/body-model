@@ -232,7 +232,7 @@ describe("Body Map robust performance assessment", () => {
     expect(result.exercises[0]?.hasEffortMismatch).toBe(true);
   });
 
-  it("does not call higher output progress when matched sets used different rest periods", () => {
+  it("keeps rest differences as context when other evidence leaves consensus ambiguous", () => {
     const sessions = dates.map((date, index) => pressSession(index + 1, index < 3 ? 20 : 24, {
       date,
       setValues: Array.from({ length: 3 }, (_, setIndex) => ({
@@ -244,8 +244,8 @@ describe("Body Map robust performance assessment", () => {
       })),
     }));
     const result = assessment(sessions);
-
     expect(result.status).toBe("ambiguous");
+    expect(result.exercises[0]?.comparablePairCount).toBe(9);
     expect(result.exercises[0]?.hasRestMismatch).toBe(true);
   });
 

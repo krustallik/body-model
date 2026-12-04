@@ -250,8 +250,6 @@ function consensusDirection(directions: readonly Direction[]): Direction {
 }
 
 function compareSetObservations(previous: SetObservation, current: SetObservation, resistanceType: string): Direction {
-  if (previous.restBeforeSeconds === null || current.restBeforeSeconds === null
-    || previous.restBeforeSeconds !== current.restBeforeSeconds) return "ambiguous";
   return compareSlices(previous, current, resistanceType);
 }
 

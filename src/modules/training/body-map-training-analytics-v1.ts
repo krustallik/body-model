@@ -12,6 +12,7 @@ import {
   type BodyMapGroupExposureV2,
 } from "@/modules/training/body-map-training-exposure-v2";
 import type { BodyMapEnergyBalanceContextV1 } from "@/modules/training/body-map-energy-balance-context-v1";
+import { summarizeLiveSessionPace } from "@/modules/training/session-pace";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 
 export const BODY_MAP_TRAINING_ANALYTICS_CONTRACT_V1 = "bodycast-body-map-training-analytics-v1" as const;
@@ -103,6 +104,28 @@ export type BodyMapAnalyticsSetV1 = {
   indirectAnatomyIds: AnatomyIdV2[];
 };
 
+export type BodyMapSessionPaceContextV1 =
+  | {
+      status: "available";
+      firstHalf: { meanIntervalSeconds: number; intervalCount: number };
+      secondHalf: { meanIntervalSeconds: number; intervalCount: number };
+      withinSessionChangeSeconds: number;
+    }
+  | {
+      status: "unavailable";
+      reason: "not-live-session" | "insufficient-completion-intervals";
+    };
+
+export type BodyMapAnalyticsPaceComparisonV1 = {
+  previousSessionId: number;
+  currentSessionId: number;
+  previous: BodyMapSessionPaceContextV1;
+  current: BodyMapSessionPaceContextV1;
+  /** Current minus previous; null unless both sessions have a valid summary. */
+  firstHalfMeanChangeSeconds: number | null;
+  secondHalfMeanChangeSeconds: number | null;
+};
+
 export type BodyMapAnalyticsAnatomyV1 = {
   anatomyId: AnatomyIdV2;
   directUniqueSetCount: number;
@@ -182,6 +205,8 @@ type BodyMapAnalyticsTrendSummaryV1 = {
     currentReps: number;
     rir: number;
   }>;
+  /** Optional additive context; never used to score set performance. */
+  paceComparisons?: BodyMapAnalyticsPaceComparisonV1[];
 };
 
 export type BodyMapAnalyticsTrendSegmentV1 = BodyMapAnalyticsTrendSummaryV1 & {
@@ -325,6 +350,52 @@ function eventInstant(session: BodyMapAnalyticsSessionInputV1): Date {
 
 function isDateOnlyManualSession(session: BodyMapAnalyticsSessionInputV1): boolean {
   return session.entryMode === "MANUAL_RETROSPECTIVE" && session.trainingLocalDate != null;
+}
+
+function sessionPaceContext(session: BodyMapAnalyticsSessionInputV1): BodyMapSessionPaceContextV1 {
+  if (session.entryMode !== "LIVE") return { status: "unavailable", reason: "not-live-session" };
+  const pace = summarizeLiveSessionPace(session.exercises.flatMap((exercise) => exercise.sets.map((set) => ({
+    id: set.id,
+    completedAt: set.completedAt && Number.isFinite(set.completedAt.getTime())
+      ? set.completedAt.toISOString()
+      : null,
+  }))));
+  if (!pace) return { status: "unavailable", reason: "insufficient-completion-intervals" };
+  return {
+    status: "available",
+    firstHalf: {
+      meanIntervalSeconds: pace.firstHalfMeanSeconds,
+      intervalCount: pace.firstHalfIntervalCount,
+    },
+    secondHalf: {
+      meanIntervalSeconds: pace.secondHalfMeanSeconds,
+      intervalCount: pace.secondHalfIntervalCount,
+    },
+    withinSessionChangeSeconds: pace.secondHalfMeanSeconds - pace.firstHalfMeanSeconds,
+  };
+}
+
+function paceComparison(
+  previousSessionId: number,
+  currentSessionId: number,
+  contexts: ReadonlyMap<number, BodyMapSessionPaceContextV1>,
+): BodyMapAnalyticsPaceComparisonV1 {
+  const unavailable: BodyMapSessionPaceContextV1 = { status: "unavailable", reason: "not-live-session" };
+  const previous = contexts.get(previousSessionId) ?? unavailable;
+  const current = contexts.get(currentSessionId) ?? unavailable;
+  const bothAvailable = previous.status === "available" && current.status === "available";
+  return {
+    previousSessionId,
+    currentSessionId,
+    previous,
+    current,
+    firstHalfMeanChangeSeconds: bothAvailable
+      ? current.firstHalf.meanIntervalSeconds - previous.firstHalf.meanIntervalSeconds
+      : null,
+    secondHalfMeanChangeSeconds: bothAvailable
+      ? current.secondHalf.meanIntervalSeconds - previous.secondHalf.meanIntervalSeconds
+      : null,
+  };
 }
 
 function sessionDate(session: BodyMapAnalyticsSessionInputV1): string {
@@ -535,8 +606,6 @@ function compareSetPair(
   current: BodyMapAnalyticsSetV1,
 ): -1 | 0 | 1 | null {
   if (previous.rir === null || current.rir === null || previous.rir !== current.rir) return null;
-  if (previous.restBeforeSeconds === null || current.restBeforeSeconds === null
-    || previous.restBeforeSeconds !== current.restBeforeSeconds) return null;
   if (previous.resistanceType === "BODYWEIGHT") return null;
   const previousLoad = previous.resistanceType === "RESISTANCE_BAND"
     ? previous.bandNominalResistanceKg
@@ -554,7 +623,10 @@ function compareSetPair(
   return null;
 }
 
-function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSummaryV1 {
+function trendForPhase(
+  sets: BodyMapAnalyticsSetV1[],
+  paceContexts: ReadonlyMap<number, BodyMapSessionPaceContextV1>,
+): BodyMapAnalyticsTrendSummaryV1 {
   const precedingSequence = (set: BodyMapAnalyticsSetV1) => JSON.stringify(
     set.precedingExercises.map((exercise) => [
       exercise.stableKey ?? `name:${exercise.name}`,
@@ -574,6 +646,7 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
   const comparableSessionDates = new Map<number, string>();
   const directions: Array<-1 | 0 | 1> = [];
   const evidence: BodyMapAnalyticsTrendSummaryV1["evidence"] = [];
+  const paceComparisonsBySessionPair = new Map<string, BodyMapAnalyticsPaceComparisonV1>();
   for (let index = 1; index < sessions.length; index += 1) {
     const previous = sessions[index - 1]!;
     const current = sessions[index]!;
@@ -615,6 +688,10 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
       return [direction];
     });
     if (pairDirections.length === 0) continue;
+    const pairKey = `${left.sessionId}:${right.sessionId}`;
+    if (!paceComparisonsBySessionPair.has(pairKey)) {
+      paceComparisonsBySessionPair.set(pairKey, paceComparison(left.sessionId, right.sessionId, paceContexts));
+    }
     sessionIds.add(left.sessionId);
     sessionIds.add(right.sessionId);
     comparableSessionDates.set(left.sessionId, left.sessionDate);
@@ -625,6 +702,7 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
   const spanDays = sessionDates.length > 1
     ? (Date.parse(`${sessionDates.at(-1)}T00:00:00Z`) - Date.parse(`${sessionDates[0]}T00:00:00Z`)) / 86_400_000
     : 0;
+  const paceComparisons = [...paceComparisonsBySessionPair.values()].slice(-5);
   if (sessionIds.size < 3 || spanDays < 28 || directions.length < 2) {
     return {
       status: "insufficient-data",
@@ -632,21 +710,24 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
       comparedSetPairs: directions.length,
       note: "At least three comparable non-light sessions across four weeks are required; values remain traceable to the set log.",
       evidence: evidence.slice(-5),
+      paceComparisons,
     };
   }
   if (directions.every((direction) => direction > 0)) return {
     status: "improving",
     comparableSessionCount: sessionIds.size,
     comparedSetPairs: directions.length,
-    note: "Recorded load, repetitions, or assistance improved with the same exercise order, plan, preceding sequence, rest, and reported RIR; a less negative assistance value means less assistance. Lighter or uncertain sessions are excluded.",
+    note: "Recorded load, repetitions, or assistance improved with the same exercise order, plan, preceding sequence, and reported RIR; a less negative assistance value means less assistance. Lighter or uncertain sessions are excluded.",
     evidence: evidence.slice(-5),
+    paceComparisons,
   };
   if (directions.every((direction) => direction < 0)) return {
     status: "declining",
     comparableSessionCount: sessionIds.size,
     comparedSetPairs: directions.length,
-    note: "Recorded load, repetitions, or assistance declined with the same exercise order, plan, preceding sequence, rest, and reported RIR; a more negative assistance value means more assistance. Lighter or uncertain sessions are excluded.",
+    note: "Recorded load, repetitions, or assistance declined with the same exercise order, plan, preceding sequence, and reported RIR; a more negative assistance value means more assistance. Lighter or uncertain sessions are excluded.",
     evidence: evidence.slice(-5),
+    paceComparisons,
   };
   if (directions.every((direction) => direction === 0)) return {
     status: "steady",
@@ -654,6 +735,7 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
     comparedSetPairs: directions.length,
     note: "Recorded load and repetitions were unchanged in the compared sets.",
     evidence: evidence.slice(-5),
+    paceComparisons,
   };
   return {
     status: "mixed",
@@ -661,6 +743,7 @@ function trendForPhase(sets: BodyMapAnalyticsSetV1[]): BodyMapAnalyticsTrendSumm
     comparedSetPairs: directions.length,
     note: "Comparable set records changed in more than one direction.",
     evidence: evidence.slice(-5),
+    paceComparisons,
   };
 }
 
@@ -668,6 +751,7 @@ function trendForExercise(
   sets: BodyMapAnalyticsSetV1[],
   phaseBySession: ReadonlyMap<number, number>,
   phaseContext: ReadonlyMap<number, Pick<BodyMapAnalyticsTrendSegmentV1, "blockLabel" | "sessionIntent">>,
+  paceContexts: ReadonlyMap<number, BodyMapSessionPaceContextV1>,
 ): BodyMapAnalyticsTrendV1 {
   const setsByPhase = new Map<number, BodyMapAnalyticsSetV1[]>();
   for (const set of sets) {
@@ -682,7 +766,7 @@ function trendForExercise(
       sessionIntent: phaseContext.get(phase)?.sessionIntent ?? null,
       fromDate: dates[0]!,
       toDate: dates.at(-1)!,
-      ...trendForPhase(phaseSets),
+      ...trendForPhase(phaseSets, paceContexts),
     };
   });
   const latest = segments.at(-1);
@@ -702,6 +786,7 @@ function trendForExercise(
       ? "The summary reflects the latest stored training phase; older phases remain separate. Easier or uncertain sessions are still excluded from trend comparisons."
       : latest.note,
     evidence: latest.evidence,
+    paceComparisons: latest.paceComparisons,
     segments,
   };
 }
@@ -756,6 +841,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
   }
   const sessions = sourceSessions.filter((session) => withinAnalyticsWindow(session, from, to, calendarTimeZone));
   const { phaseBySession, phaseContext } = trainingPhases(sessions);
+  const paceContextsBySession = new Map(sessions.map((session) => [session.id, sessionPaceContext(session)]));
   const events: Parameters<typeof deriveBodyMapExposureV2>[0]["events"][number][] = [];
   const groups = new Map<BodyMapGroupIdV2, MutableGroup>();
   const makeGroup = (): MutableGroup => ({
@@ -980,7 +1066,7 @@ export function buildBodyMapTrainingAnalyticsV1(input: {
         sessions: new Set(exercise.sets.map((set) => set.sessionId)).size,
         sets: exercise.sets.sort((left, right) => left.sessionDate.localeCompare(right.sessionDate)
           || left.exerciseIndex - right.exerciseIndex || left.setNumber - right.setNumber),
-        performanceTrend: trendForExercise(exercise.sets, phaseBySession, phaseContext),
+        performanceTrend: trendForExercise(exercise.sets, phaseBySession, phaseContext, paceContextsBySession),
       }))
       .sort((left, right) => right.totalUniqueSetCount - left.totalUniqueSetCount || left.exerciseName.localeCompare(right.exerciseName));
     return {

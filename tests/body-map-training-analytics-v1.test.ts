@@ -559,7 +559,6 @@ describe("Body Map training analytics v1", () => {
 
     for (const input of [
       [session({ id: 1, date: "2026-07-20", weightKg: 10 }), session({ id: 2, date: "2026-08-10", weightKg: 12 }), changedPlan],
-      [session({ id: 1, date: "2026-07-20", weightKg: 10, restBeforeSeconds: 120 }), session({ id: 2, date: "2026-08-10", weightKg: 12, restBeforeSeconds: 180 }), session({ id: 3, date: "2026-09-01", weightKg: 14, restBeforeSeconds: 120 })],
     ]) {
       const result = buildBodyMapTrainingAnalyticsV1({ weeks: 12, now: new Date("2026-09-10T00:00:00Z"), sessions: input });
       expect(result.groups.find(({ groupId }) => groupId === "chest")!.exercises[0]!.performanceTrend.status).toBe("insufficient-data");
@@ -569,7 +568,7 @@ describe("Body Map training analytics v1", () => {
       .find(({ stableKey }) => stableKey === "incline_dumbbell_press_30deg")!.performanceTrend.status).toBe("insufficient-data");
   });
 
-  it("requires rest to match and keeps historic phase boundaries for trend comparisons", () => {
+  it("does not require manual rest to match and keeps historic phase boundaries for trend comparisons", () => {
     const changedSecondSetRest = buildBodyMapTrainingAnalyticsV1({
       weeks: 12,
       now: new Date("2026-09-10T00:00:00Z"),
@@ -580,8 +579,8 @@ describe("Body Map training analytics v1", () => {
       ],
     });
     const restTrend = changedSecondSetRest.groups.find(({ groupId }) => groupId === "chest")!.exercises[0]!.performanceTrend;
-    expect(restTrend.status).toBe("insufficient-data");
-    expect(restTrend.comparedSetPairs).toBe(1);
+    expect(restTrend.status).toBe("improving");
+    expect(restTrend.comparedSetPairs).toBe(4);
 
     const blockTrend = buildBodyMapTrainingAnalyticsV1({
       weeks: 12,

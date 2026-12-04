@@ -73,6 +73,28 @@ function formatValue(value: number, locale: string): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value);
 }
 
+function signedValue(value: number, locale: string): string {
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${formatValue(Math.abs(value), locale)}`;
+}
+
+function paceContextSummary(
+  context: NonNullable<BodyMapAnalyticsExerciseV1["performanceTrend"]["paceComparisons"]>[number]["previous"],
+  locale: string,
+  uk: boolean,
+): string {
+  if (context.status === "unavailable") {
+    return context.reason === "not-live-session"
+      ? uk ? "Недоступно: сесія не має live-таймштампів завершення підходів." : "Unavailable: this is not a live session with set-completion timestamps."
+      : uk ? "Недоступно: замало придатних часових інтервалів між завершеннями підходів." : "Unavailable: too few valid intervals between set completions.";
+  }
+  const first = context.firstHalf;
+  const second = context.secondHalf;
+  const change = context.withinSessionChangeSeconds;
+  return uk
+    ? `Перша половина: ${formatValue(first.meanIntervalSeconds, locale)} с (n=${first.intervalCount}); друга: ${formatValue(second.meanIntervalSeconds, locale)} с (n=${second.intervalCount}); зміна всередині сесії, друга мінус перша: ${signedValue(change, locale)} с.`
+    : `First half: ${formatValue(first.meanIntervalSeconds, locale)} s (n=${first.intervalCount}); second: ${formatValue(second.meanIntervalSeconds, locale)} s (n=${second.intervalCount}); within-session change, second minus first: ${signedValue(change, locale)} s.`;
+}
+
 function resultLine(exercise: BodyMapExerciseProgressV1, slice: BodyMapExerciseProgressV1["early"], locale: string, uk: boolean): string {
   if (!slice) return uk ? "Ще немає зіставних результатів" : "Not enough comparable results yet";
   const reps = formatValue(slice.reps, locale);
@@ -139,8 +161,8 @@ function statusCaveats(
   const comparabilityChanged = exercises.some(({ hasOrderShift, hasDuplicateOccurrences, hasProgramChange, hasSetCountChange, hasLongGap }) =>
     hasOrderShift || hasDuplicateOccurrences || hasProgramChange || hasSetCountChange || hasLongGap);
   const recordsIncomplete = assessment.mappingIncomplete
-    || exercises.some(({ hasUnreportedRir, hasEffortMismatch, hasUncertainSessionLoad, hasRestMismatch, lighterSessionCount, hasConflictingLoadAndReps }) =>
-      hasUnreportedRir || hasEffortMismatch || hasUncertainSessionLoad || hasRestMismatch || lighterSessionCount > 0 || hasConflictingLoadAndReps);
+    || exercises.some(({ hasUnreportedRir, hasEffortMismatch, hasUncertainSessionLoad, lighterSessionCount, hasConflictingLoadAndReps }) =>
+      hasUnreportedRir || hasEffortMismatch || hasUncertainSessionLoad || lighterSessionCount > 0 || hasConflictingLoadAndReps);
   return [
     assessment.mappingIncomplete ? (uk
       ? "Висновок охоплює лише вправи, які вдалося зіставити з цим м’язом."
@@ -149,8 +171,8 @@ function statusCaveats(
       ? "Порядок, програма або кількість підходів місцями змінювалися; зіставляли лише подібні записи."
       : "Exercise order, program, or set count changed; only comparable records were used.") : null,
     recordsIncomplete && !assessment.mappingIncomplete ? (uk
-      ? "Частині записів бракує зіставного контексту відпочинку, зусилля або навантаження."
-      : "Some records lack comparable rest, effort, or load context.") : null,
+      ? "Частині записів бракує зіставного контексту зусилля або навантаження."
+      : "Some records lack comparable effort or load context.") : null,
   ].filter((note): note is string => note !== null).slice(0, 2);
 }
 
@@ -225,6 +247,8 @@ function ExerciseDisclosure({
   const setsBySession = new Map<number, BodyMapAnalyticsSetV1[]>();
   for (const set of sourceSets) setsBySession.set(set.sessionId, [...(setsBySession.get(set.sessionId) ?? []), set]);
   const contexts = new Map(analytics.sessionContexts.map((context) => [context.sessionId, context]));
+  const sessionDateById = new Map(analytics.sessions.map((session) => [session.id, session.sessionDate]));
+  const paceComparisons = analyticsExercise?.performanceTrend.paceComparisons ?? [];
   const sessionRows = [...setsBySession.entries()].sort((left, right) => {
     const dateOrder = left[1][0]!.sessionDate.localeCompare(right[1][0]!.sessionDate);
     return dateOrder || left[0] - right[0];
@@ -256,7 +280,7 @@ function ExerciseDisclosure({
       {exercise.role === "assisting" && <small>{uk ? "Вправа навантажує цей м’яз як допоміжний." : "This exercise involves the muscle as an assisting mover."}</small>}
       {exercise.hasOrderShift && <small>{uk ? "Позиція вправи змінилася; її результати порівнюються обережно." : "Exercise position changed; its results are compared cautiously."}</small>}
       {exercise.hasSetCountChange && <small>{uk ? "Кількість записаних підходів змінювалася; порівнювали спільні позиції." : "The number of logged sets varied; only shared set positions were compared."}</small>}
-      {exercise.hasRestMismatch && <small>{uk ? "Відпочинок між частиною підходів відрізнявся або не був записаний." : "Rest differed or was not recorded for some matched sets."}</small>}
+      {exercise.hasRestMismatch && <small>{uk ? "Записаний відпочинок відрізнявся або був відсутній; це контекст, а не вимога для зіставлення." : "Recorded rest differed or was missing; it is context, not a comparison requirement."}</small>}
       {exercise.hasDuplicateOccurrences && <small>{uk ? "Повторні появи цієї вправи в одному тренуванні виключено, щоб не змішувати різні позиції." : "Repeated appearances in one workout were excluded so different exercise positions are not combined."}</small>}
       {exercise.hasProgramChange && <small>{uk ? "У періоді змінювалися програма або цілі цієї вправи." : "The program or targets for this exercise changed during the period."}</small>}
       {exercise.hasLongGap && <small>{uk ? "Між записами є тривала перерва." : "There is a long gap between records."}</small>}
@@ -277,6 +301,27 @@ function ExerciseDisclosure({
           </article>)}
         </div>
       </div>}
+      {paceComparisons.length > 0 && <section className={styles.evidenceSection} aria-label={uk ? "Контекст темпу між завершеннями підходів" : "Set-completion pace context"}>
+        <h4>{uk ? "Контекст інтервалів між завершеннями підходів" : "Set-completion interval context"}</h4>
+        <small>{uk
+          ? "Сусідні інтервали можуть включати виконання, відпочинок і затримку внесення. Це контекст темпу, а не тривалість підходу чи прямий результат сили."
+          : "Adjacent intervals may include execution, rest, and logging delay. This is pace context, not set duration or a direct strength outcome."}</small>
+        <div className={styles.evidenceList}>
+          {paceComparisons.map((comparison) => {
+            const firstHalfChange = comparison.firstHalfMeanChangeSeconds;
+            const secondHalfChange = comparison.secondHalfMeanChangeSeconds;
+            return <article className={styles.evidenceCard} key={`${comparison.previousSessionId}:${comparison.currentSessionId}`}>
+              <strong>{sessionDateById.get(comparison.previousSessionId) ?? comparison.previousSessionId} → {sessionDateById.get(comparison.currentSessionId) ?? comparison.currentSessionId}</strong>
+              <span>{uk ? "Попередня сесія" : "Previous session"}: {paceContextSummary(comparison.previous, locale, uk)}</span>
+              <span>{uk ? "Поточна сесія" : "Current session"}: {paceContextSummary(comparison.current, locale, uk)}</span>
+              <small>{firstHalfChange === null || secondHalfChange === null
+                ? uk ? "Зіставлення половин недоступне без обох сесій з достатніми часовими мітками." : "Half-to-half comparison is unavailable unless both sessions have sufficient timestamps."
+                : uk ? `Зміна середнього: перша половина ${signedValue(firstHalfChange, locale)} с; друга половина ${signedValue(secondHalfChange, locale)} с.`
+                  : `Mean change: first half ${signedValue(firstHalfChange, locale)} s; second half ${signedValue(secondHalfChange, locale)} s.`}</small>
+            </article>;
+          })}
+        </div>
+      </section>}
       {sessionRows.length > 0 && <section className={styles.evidenceSection} aria-label={uk ? "Контекст тренування та джерельні записи" : "Training context and source records"}>
         <h4>{uk ? "Контекст тренування та джерельні записи" : "Training context and source records"}</h4>
         <div className={styles.evidenceList}>

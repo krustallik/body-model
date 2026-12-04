@@ -95,9 +95,11 @@ describe("Dashboard activity and priority cards", () => {
     expect(screen.getByText("Light handling / packing")).toBeTruthy();
     expect(screen.queryByText("Sync status")).toBeNull();
     expect(screen.queryByText("Not tracked")).toBeNull();
-    expect(screen.getByText("Latest data update")).toBeTruthy();
-    expect(screen.getAllByText("Today’s record").length).toBeGreaterThan(0);
-    expect(screen.getByText("Today updatedAt")).toBeTruthy();
+    expect(screen.queryByText("Data freshness")).toBeNull();
+    expect(screen.queryByText("Latest update")).toBeNull();
+    expect(screen.queryByText("Latest data update")).toBeNull();
+    expect(screen.queryByText("Today updatedAt")).toBeNull();
+    expect(screen.getAllByText("Today’s record")).toHaveLength(1);
     expect(requests.some((url) => url.includes("/api/v1/dashboard"))).toBe(true);
     expect(screen.getByText("Work activity")).toBeTruthy();
     const workout = screen.getByText("Strength Training").closest("details");

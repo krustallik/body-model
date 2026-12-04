@@ -391,19 +391,6 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
       </section>
 
       <section className={styles.lowerGrid}>
-        <article className={styles.syncCard}>
-          <div className={styles.sectionHeading}>
-            <div>
-              <p className={styles.eyebrow}>{uk ? "Актуальність даних" : "Data freshness"}</p>
-              <h2>{uk ? "Останнє оновлення" : "Latest update"}</h2>
-            </div>
-          </div>
-          <dl>
-            <div><dt>{uk ? "Останнє оновлення даних" : "Latest data update"}</dt><dd>{formatDateTime(dashboard.lastSync.at, intlLocale)}</dd></div>
-            <div><dt>{uk ? "Запис за сьогодні" : "Today’s record"}</dt><dd>{dashboard.hasToday ? (uk ? "Доступний" : "Available") : (uk ? "Відсутній" : "Missing")}</dd></div>
-            <div><dt>{uk ? "Сьогодні оновлено" : "Today updatedAt"}</dt><dd>{formatDateTime(dashboard.today?.updatedAt ?? null, intlLocale)}</dd></div>
-          </dl>
-        </article>
         <article className={styles.historyCard}>
           <div className={styles.sectionHeading}>
             <div>

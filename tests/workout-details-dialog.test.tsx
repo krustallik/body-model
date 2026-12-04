@@ -41,6 +41,39 @@ describe("WorkoutDetailsDialog", () => {
     expect(html).not.toContain("57");
     expect(html).not.toContain("Зразків:");
   });
+  it("omits feed states and the redundant day event/duration summary while keeping workout details", () => {
+    for (const workoutFeedObserved of [true, false, null, undefined]) {
+      const html = renderToStaticMarkup(<WorkoutDetailsDialog day={baseDay({
+        workoutFeedObserved,
+        trainingDayFact: { date: "2026-09-16", eventCount: 1, durationMinutes: 45, hiddenEventCount: 0, events: [] },
+        workoutSource: "workouts",
+        totalWorkoutMinutes: 45,
+        workouts: [{
+          type: "Traditional Strength Training",
+          canonicalType: "Traditional Strength Training",
+          classification: "traditional-strength-training",
+          startAt: "2026-09-16T08:00:00.000Z",
+          endAt: "2026-09-16T08:45:00.000Z",
+          durationMinutes: 45,
+          activeEnergyKcal: null,
+          linkedTrainingSessionId: null,
+          linkedTrainingProgramName: null,
+        }],
+        heartRate: { sampleCount: 2, minBpm: 61, maxBpm: 63, avgBpm: 62, latestBpm: 63, latestTimestamp: "2026-09-16T08:02:00.000Z", samples: [{ timestamp: "2026-09-16T08:00:00.000Z", bpm: 61 }, { timestamp: "2026-09-16T08:02:00.000Z", bpm: 63 }] },
+        restingHeartRate: { sampleCount: 1, minBpm: 57, maxBpm: 57, avgBpm: 57, latestBpm: 57, latestTimestamp: "2026-09-16T00:00:00.000Z", samples: [{ timestamp: "2026-09-16T00:00:00.000Z", bpm: 57 }] },
+      })} onClose={() => undefined} />);
+      expect(html).not.toContain("Стрічка тренувань є");
+      expect(html).not.toContain("Стрічка тренувань відсутня");
+      expect(html).not.toContain("Стрічка невідома");
+      expect(html).not.toContain("Подій тренування:");
+      expect(html).not.toContain("Training events:");
+      expect(html).not.toContain("57");
+      expect(html).toContain("Тривалість");
+      expect(html).toContain("45 хв");
+      expect(html).toContain("Середній");
+      expect(html).toContain("62");
+    }
+  });
   it("renders a single workout with active calories", () => {
     const html = renderToStaticMarkup(
       <WorkoutDetailsDialog

@@ -8,10 +8,7 @@ import type { DailyMetricDto } from "@/modules/days/day.types";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { displayWorkoutType } from "@/modules/days/day-workout-presentation";
 import { formatDateTime, formatMetric } from "@/modules/days/metric-format";
-import {
-  workoutEnergyProvenanceChip,
-  workoutFeedProvenanceChip,
-} from "@/modules/provenance/provenance-presentation";
+import { workoutEnergyProvenanceChip } from "@/modules/provenance/provenance-presentation";
 import styles from "./history.module.css";
 
 const EMPTY_HEART_RATE = { sampleCount: 0, minBpm: null, maxBpm: null, avgBpm: null, latestBpm: null, latestTimestamp: null, samples: [] };
@@ -51,12 +48,6 @@ export function WorkoutDetailsDialog({
   }, []);
 
   const titleDate = formatLongDate(day.date, intlLocale);
-  const feed = workoutFeedProvenanceChip(day.workoutFeedObserved, locale);
-  const eventCount = day.trainingDayFact?.eventCount
-    ?? (day.workoutSource === "workouts" ? day.workouts.length : 0);
-  const durationMinutes = day.trainingDayFact
-    ? day.trainingDayFact.durationMinutes
-    : eventCount === 0 ? 0 : day.totalWorkoutMinutes;
   return (
     <dialog ref={dialogRef} className={styles.dialog} onCancel={onClose} onClose={onClose}>
       <div className={styles.dialogHeader}>
@@ -66,17 +57,6 @@ export function WorkoutDetailsDialog({
         </div>
         <button className={styles.closeButton} type="button" aria-label={uk ? "Закрити" : "Close"} onClick={onClose}>×</button>
       </div>
-
-      {feed && <p className={styles.provenanceChip} data-tone={feed.tone} title={feed.detail}>
-        <span>{feed.label}</span>
-        <small>{feed.detail}</small>
-      </p>}
-      <p className={styles.provenanceChip} data-tone="info">
-        <span>{uk ? `Подій тренування: ${eventCount}` : `Training events: ${eventCount}`}</span>
-        <small>{uk
-          ? `Тривалість: ${durationMinutes == null ? "невідома" : `${formatMetric(durationMinutes, intlLocale)} хв`}.`
-          : `Duration: ${durationMinutes == null ? "unknown" : `${formatMetric(durationMinutes, intlLocale)} min`}.`}</small>
-      </p>
 
       <div className={styles.workoutDetailList}>
         {day.workouts.length === 0 && (

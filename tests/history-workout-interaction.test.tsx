@@ -180,7 +180,7 @@ describe("WorkoutDetailsDialog interaction", () => {
       />,
     );
     expect(screen.getByText(/No training events recorded/i)).toBeTruthy();
-    expect(screen.getByText(/Training events: 0/i)).toBeTruthy();
+    expect(screen.queryByText(/Training events:/i)).toBeNull();
   });
 });
 

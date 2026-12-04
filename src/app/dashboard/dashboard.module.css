@@ -170,8 +170,7 @@
 .sleepMeta { justify-self: end; font-size: 0.72rem; }
 .sleepEmpty { display: grid; align-content: center; min-height: 6.5rem; }
 
-.lowerGrid { display: grid; grid-template-columns: minmax(15rem, 0.7fr) minmax(0, 1.8fr); gap: 2.25rem; margin-top: 2.35rem; }
-.syncCard,
+.lowerGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2.25rem; margin-top: 2.35rem; }
 .historyCard {
   --surface-accent: var(--health-body);
   min-width: 0;
@@ -180,13 +179,8 @@
   border-radius: 0.85rem;
   box-shadow: none;
 }
-.syncCard { padding: 1rem; border-inline-start: 2px solid color-mix(in srgb, var(--health-body) 34%, var(--border)); }
 .historyCard { --surface-accent: var(--health-movement); overflow: hidden; padding: 0 1rem 0.9rem; }
 .sectionHeading h2 { margin: 0; font-size: 1.2rem; letter-spacing: -0.03em; }
-.syncCard dl { margin: 1rem 0 0; }
-.syncCard dl div { display: grid; gap: 0.3rem; margin-inline: -0.55rem; padding: 0.7rem 0.55rem; border-top: 1px solid var(--line); border-radius: 0.45rem; }
-.syncCard dt { color: var(--muted); font-size: 0.72rem; font-weight: 650; }
-.syncCard dd { margin: 0; font-size: 0.86rem; font-weight: 700; overflow-wrap: anywhere; }
 .historyCard { overflow: hidden; }
 .historyCard .sectionHeading { padding: 1.05rem 0 0.85rem; }
 .tableWrap { min-width: 0; overflow-x: auto; overscroll-behavior-inline: contain; }
@@ -266,9 +260,7 @@
   .metricGroup,
   .heartRateCard,
   .sleepCard,
-  .syncCard,
   .historyCard,
-  .syncCard dl div,
   .tableWrap tbody tr {
     transition: background-color var(--ease), border-color var(--ease), box-shadow var(--ease);
   }
@@ -276,9 +268,7 @@
   .metricGroup:hover { background-color: color-mix(in srgb, var(--group-accent) 7%, var(--surface-1)); border-color: color-mix(in srgb, var(--group-accent) 38%, var(--border)); }
   .heartRateCard:hover { background-color: color-mix(in srgb, var(--health-heart) 8%, var(--surface-1)); border-color: color-mix(in srgb, var(--health-heart) 38%, var(--border)); }
   .sleepCard:hover { background-color: color-mix(in srgb, var(--health-sleep) 8%, var(--surface-1)); border-color: color-mix(in srgb, var(--health-sleep) 38%, var(--border)); }
-  .syncCard:hover { background-color: color-mix(in srgb, var(--health-body) 6%, var(--surface-1)); border-color: color-mix(in srgb, var(--health-body) 38%, var(--border)); }
   .historyCard:hover { background-color: color-mix(in srgb, var(--health-movement) 5%, var(--surface-1)); border-color: color-mix(in srgb, var(--health-movement) 36%, var(--border)); }
-  .syncCard dl div:hover { background-color: color-mix(in srgb, var(--health-body) 5%, var(--surface-2)); border-top-color: color-mix(in srgb, var(--health-body) 24%, var(--border)); }
   .tableWrap tbody tr:hover { background-color: color-mix(in srgb, var(--primary) 8%, var(--surface-2)); }
 }
 
@@ -287,8 +277,6 @@
   .metricGroup,
   .heartRateCard,
   .sleepCard,
-  .syncCard,
   .historyCard,
-  .syncCard dl div,
   .tableWrap tbody tr { transition: none; }
 }

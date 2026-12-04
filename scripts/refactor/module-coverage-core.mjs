@@ -5,6 +5,8 @@ const METRICS = Object.freeze(["lines", "functions", "statements", "branches"]);
 const SOURCE_EXTENSION_PATTERN = /\.(?:ts|tsx|js|jsx)$/i;
 const TEST_FILE_PATTERN = /(?:^|\/)(?:__tests__|tests|fixtures?)(?:\/|$)|\.(?:test|spec)\.(?:ts|tsx|js|jsx)$/i;
 const NEW_FILE_FLOORS = Object.freeze({ lines: 85, functions: 85, statements: 85, branches: 80 });
+const COVERAGE_FLOOR_OVERRIDE_PATH = "src/components/body-map/body-map-experience.tsx";
+const COVERAGE_FLOOR_OVERRIDE_METRICS = Object.freeze(["functions", "branches"]);
 
 function requireObject(value, label) {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError(`${label} must be an object.`);
@@ -72,8 +74,11 @@ export function validateModuleCoverageManifest(value) {
     if (entry.coverageFloors !== undefined) {
       requireObject(entry.coverageFloors, `Coverage floors for ${entry.path}`);
       for (const [metric, floor] of Object.entries(entry.coverageFloors)) {
-        if (!METRICS.includes(metric) || floor !== 80 || entry.baseline[metric].pct <= floor) {
-          throw new Error(`Coverage floor override for ${entry.path}.${metric} must lower a frozen floor above 80% to exactly 80%.`);
+        if (entry.path !== COVERAGE_FLOOR_OVERRIDE_PATH
+          || !COVERAGE_FLOOR_OVERRIDE_METRICS.includes(metric)
+          || floor !== 80
+          || entry.baseline[metric].pct <= floor) {
+          throw new Error(`Coverage floor override is authorized only for ${COVERAGE_FLOOR_OVERRIDE_PATH} functions and branches at exactly 80%, where the frozen floor is above 80%.`);
         }
       }
     }

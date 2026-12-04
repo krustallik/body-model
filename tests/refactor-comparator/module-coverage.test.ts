@@ -95,33 +95,43 @@ describe("merged unit coverage gate", () => {
     expect(bodyMap?.coverageFloors).toEqual({ functions: 80, branches: 80 });
 
     const manifest = makeManifest();
-    manifest.files[1]!.coverageFloors = { functions: 80, branches: 80 };
+    const bodyMapPath = "src/components/body-map/body-map-experience.tsx";
+    manifest.sourceRoots = ["src/components/body-map"];
+    manifest.files = [file(bodyMapPath, 100)];
+    manifest.files[0]!.coverageFloors = { functions: 80, branches: 80 };
     const paths = manifest.files.map(({ path }) => path);
-    const belowFloor = reportFor(paths, (filePath) => filePath.endsWith("/a.ts") ? 50 : 100);
-    belowFloor[`${ROOT}/b.ts`].functions = metric(79, 100);
-    belowFloor[`${ROOT}/b.ts`].branches = metric(79, 100);
+    const belowFloor = reportFor(paths, () => 100);
+    belowFloor[bodyMapPath].functions = metric(79, 100);
+    belowFloor[bodyMapPath].branches = metric(79, 100);
     expect(() => verifyModuleCoverage({
       manifest,
       trackedPaths: paths,
       coverageSummary: belowFloor,
       repoRoot: "D:\\repo",
-    })).toThrow("src/modules/training/b.ts functions coverage 79.00% is below frozen floor 80.00%.");
-    const atFloor = reportFor(paths, (filePath) => filePath.endsWith("/a.ts") ? 50 : 100);
-    atFloor[`${ROOT}/b.ts`].functions = metric(80, 100);
-    atFloor[`${ROOT}/b.ts`].branches = metric(80, 100);
+    })).toThrow(`${bodyMapPath} functions coverage 79.00% is below frozen floor 80.00%.`);
+    const atFloor = reportFor(paths, () => 100);
+    atFloor[bodyMapPath].functions = metric(80, 100);
+    atFloor[bodyMapPath].branches = metric(80, 100);
     expect(verifyModuleCoverage({
       manifest,
       trackedPaths: paths,
       coverageSummary: atFloor,
       repoRoot: "D:\\repo",
-    })).toMatchObject({ baselineFilesChecked: 2, totalFilesChecked: 2 });
+    })).toMatchObject({ baselineFilesChecked: 1, totalFilesChecked: 1 });
   });
 
-  it("rejects coverage floor overrides that could lower a floor below 80 percent", () => {
+  it("rejects coverage floor overrides on other paths or metrics", () => {
     const manifest = makeManifest();
-    manifest.files[0]!.coverageFloors = { lines: 80 };
+    manifest.files[1]!.coverageFloors = { functions: 80 };
     expect(() => validateModuleCoverageManifest(manifest))
-      .toThrow("Coverage floor override for src/modules/training/a.ts.lines must lower a frozen floor above 80% to exactly 80%.");
+      .toThrow("Coverage floor override is authorized only for src/components/body-map/body-map-experience.tsx functions and branches at exactly 80%, where the frozen floor is above 80%.");
+
+    const bodyMapManifest = makeManifest();
+    bodyMapManifest.sourceRoots = ["src/components/body-map"];
+    bodyMapManifest.files = [file("src/components/body-map/body-map-experience.tsx", 100)];
+    bodyMapManifest.files[0]!.coverageFloors = { lines: 80 };
+    expect(() => validateModuleCoverageManifest(bodyMapManifest))
+      .toThrow("Coverage floor override is authorized only for src/components/body-map/body-map-experience.tsx functions and branches at exactly 80%, where the frozen floor is above 80%.");
   });
 
   it("fails closed when a required file is absent from the merged report or source inventory", () => {

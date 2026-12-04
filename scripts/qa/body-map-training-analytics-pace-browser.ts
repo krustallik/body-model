@@ -4,10 +4,11 @@ import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { makeBodyMapPaceBrowserFixture } from "./body-map-training-analytics-pace-browser-fixture";
+import { requireLoopbackHttpOrigin } from "./body-map-training-analytics-pace-browser-origin";
 
+const baseUrl = requireLoopbackHttpOrigin(process.env.BODYCAST_QA_BASE_URL ?? "http://127.0.0.1:3000");
 const require = createRequire(`${process.cwd()}/package.json`);
 const { chromium } = require("playwright") as typeof import("playwright");
-const baseUrl = process.env.BODYCAST_QA_BASE_URL ?? "http://127.0.0.1:3000";
 const artifactDirectory = join(tmpdir(), "bodycast-body-map-training-analytics-pace-browser");
 const analytics = makeBodyMapPaceBrowserFixture();
 const failures: string[] = [];
@@ -87,7 +88,7 @@ async function main() {
     console.log(JSON.stringify({
       status: "PASS",
       route: "/body-map",
-      auth: "local synthetic session cookie; profile and analytics APIs mocked",
+      auth: "synthetic session cookie supplied; authorization is not tested; profile and analytics APIs mocked",
       database: "not used",
       pace: "completion intervals described as pace context; rest/logging-delay and non-strength caveats visible",
       responsive,

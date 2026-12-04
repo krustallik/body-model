@@ -46,6 +46,8 @@ Shared project instructions for Cursor, Codex, and other coding agents. Keep thi
 4. For visual work, verify in a real browser at 360 / 390 / 768 / 1280 px. TypeScript/unit tests alone are not UI acceptance.
 5. Check labels, contrast, focus, touch targets, reduced motion, loading/error/empty states, and localization.
 
+For BodyMap iPhone QA, use the test-only `/qa/body-map-iphone` route guarded by the exact `BODYCAST_B2_IPHONE_QA_ENABLED=1` flag. Keep the 3D asset unrequested until the explicit Start action; compare only the paired first/repeat requests for the same digest-versioned URL and per-run key. Capture responsive screenshots in fresh viewport contexts; Playwright WebKit dynamic-resize screenshot stability is unavailable while its context and R3F frames remain healthy. Mark missing browser cache/memory metrics unavailable, and never infer CDN hit/miss or physical iPhone behavior from Chromium/WebKit mobile emulation. Preserve the proxy allowlist and profile-scoped analytics API auth.
+
 ## Physiological and scientific contracts
 
 - Unavailable / unknown energy is not confirmed zero. Preserve provenance and uncertainty.

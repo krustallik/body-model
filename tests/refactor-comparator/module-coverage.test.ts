@@ -129,7 +129,7 @@ describe("merged unit coverage gate", () => {
     const bodyMapManifest = makeManifest();
     bodyMapManifest.sourceRoots = ["src/components/body-map"];
     bodyMapManifest.files = [file("src/components/body-map/body-map-experience.tsx", 100)];
-    bodyMapManifest.files[0]!.coverageFloors = { lines: 80 };
+    (bodyMapManifest.files[0] as unknown as { coverageFloors: Record<string, number> }).coverageFloors = { lines: 80 };
     expect(() => validateModuleCoverageManifest(bodyMapManifest))
       .toThrow("Coverage floor override is authorized only for src/components/body-map/body-map-experience.tsx functions and branches at exactly 80%, where the frozen floor is above 80%.");
   });

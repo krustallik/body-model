@@ -54,15 +54,14 @@ function day(overrides: Partial<DailyMetricDto> = {}): DailyMetricDto {
 }
 
 describe("History provenance UI", () => {
-  it("keeps feed coverage distinct from energy provenance and does not invent zero burn", () => {
+  it("keeps missing energy unavailable and does not invent zero burn", () => {
     const html = renderToStaticMarkup(
       <WorkoutDetailsDialog day={day()} onClose={() => undefined} />,
     );
-    expect(html).toMatch(/Workout feed missing/);
-    expect(html).toMatch(/event facts are resolved separately/);
     expect(html).toMatch(/Energy unavailable/);
     expect(html).toMatch(/not 0 kcal/);
     expect(html).not.toMatch(/>0</);
+    expect(html).not.toMatch(/Workout feed missing|Workout feed observed/);
   });
 
   it("labels device active energy as an estimate when present", () => {
@@ -75,9 +74,9 @@ describe("History provenance UI", () => {
         onClose={() => undefined}
       />,
     );
-    expect(html).toMatch(/Workout feed observed/);
     expect(html).toMatch(/Device estimate/);
     expect(html).toMatch(/280/);
+    expect(html).not.toMatch(/Workout feed missing|Workout feed observed/);
   });
 
   it("distinguishes date-only retrospective entries from live no-sync sessions", () => {

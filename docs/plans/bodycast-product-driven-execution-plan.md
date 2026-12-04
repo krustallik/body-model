@@ -505,6 +505,8 @@ No mapping, taxonomy, asset, physiology, analytics contract, or historical snaps
 | `overhead_two_hand_dumbbell_triceps_extension_incline_30` | Same overhead/lying evidence supports only broad triceps association; two-hand setup, 30° incline, medial-head contribution, and per-head rank remain unmeasured. [PMID 28677940](https://pubmed.ncbi.nlm.nih.gov/28677940/) |
 
 This evidence inventory does not authorize anatomy, taxonomy, mapping, asset, physiology, or analytics-contract changes. The owner-approved role disposition remains option 1: retain current V3 roles and indirect stabilizer representation. The limits above are retained as scientific evidence backlog, not treated as claims that the current mappings are disproven.
+
+**A1 executable mapping-to-mesh contract follow-up (2026-12-04; mappings unchanged):** the V3 contract suite now checks every target against its manifest `visualRegionIds` and `representedMeshIds`; each referenced mesh must resolve to a selectable visual row whose region and descendant anatomy belong to that target's coverage record. This closes an executable traceability gap beyond the earlier static inventory. It validates structural references only; it does not strengthen exact-variant, role-rank, or physiological evidence. The focused V3/V2/catalog suites passed **3 files / 21 tests**, targeted ESLint, and diff check. No taxonomy, asset, mapping, physiology, analytics contract, or stored snapshot changed.
 ### H1 — History optimization та вузький UI cleanup
 
 - **Мінімальний refactor:** до змін зафіксувати client request waterfall, query count/durations, DB query plans, server response time, payload bytes, hydration/render time, model reads і page transitions. Залишити chart-range loader окремим від table paging.

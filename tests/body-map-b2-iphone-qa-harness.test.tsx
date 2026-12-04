@@ -4,13 +4,13 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 
 import { BodyMapB2IphoneQaHarness } from "@/components/body-map/b2-iphone-qa-harness";
 
-const storageKey = "bodycast-b2-iphone-qa-run-v1";
+const storageKey = "bodycast-b2-iphone-qa-run-v2";
 let frameCallbacks: FrameRequestCallback[] = [];
 
 function armedRun() {
   return {
     runId: "run-1",
-    mode: "warm",
+    mode: "repeat-load",
     startedAt: "2026-12-04T00:00:00.000Z",
     environment: { cacheClearingSelfAttested: false },
     interactions: [],
@@ -53,7 +53,7 @@ describe("BodyMap iPhone QA harness", () => {
       { name: "https://cdn.example.test/body/model.glb?signature=secret#fragment", initiatorType: "fetch", startTime: 10, duration: 20, responseEnd: 30, transferSize: 0, encodedBodySize: 500, decodedBodySize: 500 } as PerformanceResourceTiming,
       { name: "https://cdn.example.test/body/other.js", initiatorType: "script", startTime: 12, duration: 4, responseEnd: 16, transferSize: 5, encodedBodySize: 5, decodedBodySize: 5 } as PerformanceResourceTiming,
     ]);
-    window.sessionStorage.setItem(storageKey, JSON.stringify(armedRun()));
+  window.sessionStorage.setItem(storageKey, JSON.stringify({ pending: armedRun(), completedRuns: [] }));
   });
 
   afterEach(() => {
@@ -66,10 +66,9 @@ describe("BodyMap iPhone QA harness", () => {
 
   it("captures renderer state, interactions, context loss and sanitized resources, then exports the report", async () => {
     renderHarness();
-    await act(async () => { vi.advanceTimersByTime(0); });
+    await act(async () => { vi.advanceTimersByTime(0); vi.advanceTimersByTime(0); });
 
-    expect(screen.getByText(/Capture running/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Finish capture" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Завершити запуск" })).toBeTruthy();
 
     const firstFrame = frameCallbacks.shift();
     act(() => { firstFrame?.(100); });
@@ -98,12 +97,12 @@ describe("BodyMap iPhone QA harness", () => {
       vi.advanceTimersByTime(1000);
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Finish capture" }));
+      window.dispatchEvent(new Event("bodycast-b2-finish-capture"));
     });
 
-    expect(screen.getByText(/Capture saved/)).toBeTruthy();
+    expect(screen.getByText(/Обидва запуски завершено/)).toBeTruthy();
     expect(window.sessionStorage.getItem(storageKey)).toBeNull();
-    expect(screen.getByText(/Download JSON \(1\)/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Завантажити звіт JSON" })).toBeTruthy();
 
     let exportedJson = "";
     class CaptureBlob {
@@ -115,7 +114,7 @@ describe("BodyMap iPhone QA harness", () => {
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createUrl });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeUrl });
     const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: /Download JSON/ })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Завантажити звіт JSON" })); });
 
     expect(createUrl).toHaveBeenCalledOnce();
     expect(anchorClick).toHaveBeenCalledOnce();
@@ -129,19 +128,18 @@ describe("BodyMap iPhone QA harness", () => {
     expect(revokeUrl).toHaveBeenCalledWith("blob:qa-report");
   });
 
-  it("minimizes to the launcher and opens the panel again", async () => {
-    renderHarness();
-    await act(async () => { vi.advanceTimersByTime(0); });
-    fireEvent.click(screen.getByRole("button", { name: "Minimize QA tools" }));
-    fireEvent.click(screen.getByRole("button", { name: "Open B2 iPhone QA tools" }));
-    expect(screen.getByRole("complementary", { name: "B2 iPhone Safari QA harness" })).toBeTruthy();
+  it("does not mount or preload the Body Map before Start", async () => {
+    window.sessionStorage.removeItem(storageKey);
+    render(<BodyMapB2IphoneQaHarness />);
+    expect(screen.getByRole("button", { name: "Почати тестування" })).toBeTruthy();
+    expect(screen.queryByTestId("body-map-prototype")).toBeNull();
   });
 
   it("does not start capture when no run is armed", () => {
     window.sessionStorage.removeItem(storageKey);
     renderHarness();
-    expect(screen.queryByText(/Capture running/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Finish capture" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText(/Повторний запуск/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Почати тестування" })).toBeTruthy();
   });
 
   it("captures a scene that becomes ready later and completes at the protocol timeout", async () => {
@@ -162,13 +160,31 @@ describe("BodyMap iPhone QA harness", () => {
     } as PerformanceResourceTiming]);
 
     renderHarness({ sceneRootUuid: "loading", performanceText: "{transient" });
-    await act(async () => { vi.advanceTimersByTime(0); });
-    expect(screen.getByText(/Capture running/)).toBeTruthy();
+    await act(async () => { vi.advanceTimersByTime(0); vi.advanceTimersByTime(0); });
+    expect(screen.getByRole("button", { name: "Завершити запуск" })).toBeTruthy();
     const viewport = screen.getByTestId("glb-viewport");
     viewport.dataset.sceneRootUuid = "scene-ready";
     await act(async () => { vi.advanceTimersByTime(60_000); });
-    expect(screen.getByText(/Capture saved \(60 s/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Finish capture" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Download JSON \(1\)" })).toBeTruthy();
+    expect(screen.getByText(/Обидва запуски завершено/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Завантажити звіт JSON" })).toBeTruthy();
+  });
+
+  it("keeps asset-loaded scenes usable while a post-selection camera focus is still settling", async () => {
+    renderHarness({ sceneRootUuid: "scene-loaded" });
+    const viewport = screen.getByTestId("glb-viewport");
+    viewport.dataset.focusReady = "false";
+    await act(async () => { vi.advanceTimersByTime(0); vi.advanceTimersByTime(0); });
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByText(/Обидва запуски завершено/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Завантажити звіт JSON" })).toBeTruthy();
+  });
+
+  it("shows a timeout error and a retry when the 3D scene never loads", async () => {
+    renderHarness({ sceneRootUuid: "loading" });
+    await act(async () => { vi.advanceTimersByTime(0); vi.advanceTimersByTime(0); });
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(screen.getByText(/Сцена не стала готовою/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Почати знову" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Завантажити звіт JSON" })).toBeTruthy();
   });
 });

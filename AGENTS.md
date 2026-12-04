@@ -47,6 +47,7 @@ Shared project instructions for Cursor, Codex, and other coding agents. Keep thi
 ## Physiological and scientific contracts
 
 - Unavailable / unknown energy is not confirmed zero. Preserve provenance and uncertainty.
+- InBody is a dated, device-specific noisy reference. For InBody 580, unknown measurement uncertainty is not zero; do not infer it from display precision/correlation or copy calibration coefficients from another device model. Preserve report provenance and as-of snapshot semantics; do not overwrite daily health observations or active model state without a versioned evidence-backed contract.
 - Do not invent physiological mathematics or rewrite raw source observations.
 - InBody references are profile-scoped records under `src/modules/body-composition/`; keep them separate from daily health observations. The as-of adapter feeds versioned context into V7 snapshots, but the active formulas do not consume that context. Do not apply a universal device correction, infer independent uncertainty for derived fat/lean compartments, or rewrite prior snapshots without an approved, evidence-backed versioned contract.
 - Preserve Garmin mechanical priority, manual MS100 priority, reconciliation, distance conservation, occupational deduplication, strength-estimate freshness, partial coverage, Unified uncertainty, and forecast donor filtering unless the task explicitly changes them.

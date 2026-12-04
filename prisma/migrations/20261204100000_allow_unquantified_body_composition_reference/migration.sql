@@ -16,5 +16,6 @@ ALTER TABLE "BodyCompositionReferenceMeasurement"
         AND "bodyFatUncertaintyPercentagePoints" IS NULL)
       OR
       ("uncertaintyBasis" <> 'unquantified'
-        AND ("weightUncertaintyKg" IS NOT NULL OR "bodyFatUncertaintyPercentagePoints" IS NOT NULL))
+        AND "weightUncertaintyKg" IS NOT NULL
+        AND "bodyFatUncertaintyPercentagePoints" IS NOT NULL)
     );

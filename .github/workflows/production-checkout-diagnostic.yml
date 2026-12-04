@@ -20,6 +20,10 @@ on:
         description: Type diagnose-production-checkout-read-only to authorize inspection only
         required: true
         type: string
+      confirm_bounded_sanitized_m1_production_app_log_read:
+        description: For m1-active-energy, type read-bounded-sanitized-m1-production-app-logs to authorize the bounded, sanitized production app-log read. Leave blank for checkout-only diagnostics.
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -53,6 +57,7 @@ jobs:
           DISPATCH_SHA: ${{ inputs.commit_sha }}
           DIAGNOSTIC_SCOPE: ${{ inputs.diagnostic_scope }}
           CONFIRMATION: ${{ inputs.confirm_read_only_diagnostic }}
+          M1_APP_LOG_READ_CONFIRMATION: ${{ inputs.confirm_bounded_sanitized_m1_production_app_log_read }}
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
         run: |
           set -Eeuo pipefail
@@ -62,6 +67,13 @@ jobs:
           [[ "$CONFIRMATION" == "diagnose-production-checkout-read-only" ]] || {
             echo "::error::Read-only diagnostic confirmation did not match."; exit 1;
           }
+          node --input-type=module <<'NODE'
+          import { assertProductionCheckoutDiagnosticConfirmation } from "./scripts/production-checkout-diagnostic-authorization.mjs";
+          assertProductionCheckoutDiagnosticConfirmation({
+            diagnosticScope: process.env.DIAGNOSTIC_SCOPE,
+            m1AppLogReadConfirmation: process.env.M1_APP_LOG_READ_CONFIRMATION,
+          });
+          NODE
           [[ "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit_sha must be a full lowercase SHA."; exit 1; }
           gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-checkout-diagnostic-run.json"
           node --input-type=module - "$RUNNER_TEMP/current-checkout-diagnostic-run.json" <<'NODE'

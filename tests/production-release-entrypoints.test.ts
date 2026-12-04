@@ -83,6 +83,13 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("diagnostic_scope: ${{ steps.gate.outputs.diagnostic_scope }}");
     expect(workflow).toContain("DIAGNOSTIC_SCOPE: ${{ needs.authorize.outputs.diagnostic_scope }}");
     expect(workflow).toContain("diagnose-production-checkout-read-only");
+    expect(workflow).toContain("confirm_bounded_sanitized_m1_production_app_log_read:");
+    expect(workflow).toContain("read-bounded-sanitized-m1-production-app-logs");
+    expect(workflow).toContain("assertProductionCheckoutDiagnosticConfirmation");
+    const authorizeJob = workflow.slice(workflow.indexOf("  authorize:"), workflow.indexOf("  diagnose:"));
+    expect(authorizeJob.indexOf("assertProductionCheckoutDiagnosticConfirmation")).toBeGreaterThanOrEqual(0);
+    expect(authorizeJob).not.toContain("secrets.SSH_PRIVATE_KEY");
+    expect(workflow.indexOf("assertProductionCheckoutDiagnosticConfirmation")).toBeLessThan(workflow.indexOf("secrets.SSH_PRIVATE_KEY"));
     expect(workflow).toContain("126446430");
     expect(workflow).toContain("refs/heads/main");
     expect(workflow).toContain("assertTrustedOwnerWorkflowRun");

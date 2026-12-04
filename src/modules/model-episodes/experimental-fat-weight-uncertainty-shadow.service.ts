@@ -56,7 +56,7 @@ export async function rebuildExperimentalFatWeightUncertaintyV1(input: {
       select: { date: true, energyBalanceKcal: true },
     }),
     prisma.dailyHealthData.findMany({
-      where: { date: { gte: rebuildFrom, lte: input.toDate } },
+      where: { profileId: input.profileId, date: { gte: rebuildFrom, lte: input.toDate } },
       select: { date: true, weightKg: true, bodyFatPercent: true },
     }),
   ]);

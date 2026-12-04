@@ -61,6 +61,15 @@ describe("page proxy", () => {
     expectNext(`/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=${version}`);
   });
 
+  it("allows a fresh QA cache key only while the exact QA feature flag is enabled", () => {
+    const version = "a".repeat(64);
+    const key = "b".repeat(32);
+    vi.stubEnv("BODYCAST_B2_IPHONE_QA_ENABLED", "1");
+    expectNext(`/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=${version}&qaRun=${key}`);
+    expectLoginRedirect(`/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=${version}&qaRun=${key}&other=1`);
+    expectLoginRedirect(`/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=${version}&qaRun=short`);
+  });
+
   it("allows the exact public v3 manifest GET without a session", () => {
     expectNext("/body-map/bodyparts3d-v3/manifest.json");
   });
@@ -78,6 +87,7 @@ describe("page proxy", () => {
     `/body-map/bodyparts3d-v3/model.glb?V=${"a".repeat(64)}`,
     `/body-map/bodyparts3d-v3/model.glb?v=${"a".repeat(64)}&v=${"a".repeat(64)}`,
     `/body-map/bodyparts3d-v3/model.glb?v=${"a".repeat(64)}&other=1`,
+    `/body-map/bodyparts3d-v3/model.glb?v=${"a".repeat(64)}&qaRun=${"b".repeat(32)}`,
     `/body-map/bodyparts3d-v3/nested/model.glb?v=${"a".repeat(64)}`,
     `/body-map/bodyparts3d-v2/model.glb?v=${"a".repeat(64)}`,
     `/body-map/bodyparts3d-v3/model.obj?v=${"a".repeat(64)}`,

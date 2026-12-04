@@ -13,7 +13,7 @@ export type BodyMapQaRun = {
   startedAt: string;
   finishedAt?: string;
   captureComplete: boolean;
-  cacheCondition: "unverified";
+  cacheCondition: "cache-reported" | "cache-reuse-likely" | "network-transfer-observed" | "unavailable";
   environment: Record<string, unknown>;
   viewport: Record<string, unknown>;
   glbResources: Array<GlbCacheEvidence & Record<string, unknown>>;
@@ -30,7 +30,7 @@ export type BodyMapQaRun = {
 };
 
 export type BodyMapQaReport = {
-  schemaVersion: 4;
+  schemaVersion: 5;
   reportType: "bodycast-b2-iphone-safari-runtime-qa";
   exportedAt: string;
   targetDeviceLabel: string;
@@ -41,6 +41,7 @@ export type BodyMapQaReport = {
     matchingResourcePaths: string[];
     firstLoadEvidence: string[];
     repeatLoadEvidence: string[];
+    browserCachePolicy: "fresh-qa-key-reused-for-pair";
   };
   limitations: string[];
 };
@@ -78,7 +79,10 @@ export function summarizeBodyMapUrl(href: string) {
 export function sanitizeResourcePath(href: string) {
   const url = new URL(href, "http://localhost");
   const versions = url.searchParams.getAll("v");
-  const version = versions.length === 1 && /^[a-f0-9]{64}$/.test(versions[0] ?? "") ? `?v=${versions[0]}` : "";
+  const cacheKeys = url.searchParams.getAll("qaRun");
+  const version = versions.length === 1 && /^[a-f0-9]{64}$/.test(versions[0] ?? "")
+    ? `?v=${versions[0]}${cacheKeys.length === 1 && /^[a-f0-9]{32}$/.test(cacheKeys[0] ?? "") ? `&qaRun=${cacheKeys[0]}` : ""}`
+    : "";
   return `${url.pathname}${version}`;
 }
 
@@ -95,7 +99,7 @@ export function buildBodyMapQaReport(input: {
   const firstPaths = new Set(firstResources);
   const repeatPaths = new Set(repeatResources);
   const matchingResourcePaths = [...firstPaths].filter((path) => repeatPaths.has(path)).sort();
-  const versionedGlbPath = (path: string) => /^\/[^?]+\.glb\?v=[a-f0-9]{64}$/.test(path);
+  const versionedGlbPath = (path: string) => /^\/[^?]+\.glb\?v=[a-f0-9]{64}&qaRun=[a-f0-9]{32}$/.test(path);
   const sameVersionedAssetPaths = first && repeat
     ? firstResources.length > 0
       && repeatResources.length > 0
@@ -105,7 +109,7 @@ export function buildBodyMapQaReport(input: {
       && matchingResourcePaths.length === firstPaths.size
     : null;
   return {
-    schemaVersion: 4,
+    schemaVersion: 5,
     reportType: "bodycast-b2-iphone-safari-runtime-qa",
     exportedAt: input.exportedAt,
     targetDeviceLabel: input.targetDeviceLabel.trim() || "not-provided",
@@ -116,16 +120,17 @@ export function buildBodyMapQaReport(input: {
       matchingResourcePaths,
       firstLoadEvidence: (first?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable")),
       repeatLoadEvidence: (repeat?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable")),
+      browserCachePolicy: "fresh-qa-key-reused-for-pair",
     },
     limitations: [
       "The web page cannot directly measure GPU memory in bytes. Renderer geometry/texture counts are object counts, not memory estimates.",
-      "GLB cache classification uses Resource Timing fields when Safari exposes them; cache reuse marked likely is not proof of a CDN cache hit.",
+      "The first request uses a newly generated random qaRun URL. It is called cold only when Resource Timing observes network transfer; a fresh key alone and CDN cache state are not reported as a cache miss.",
       "Scene-ready observation includes parse and rendering work and is not a pure GLB parser duration.",
       "Browser animation-frame cadence is separate from renderer frame timing; the runtime p95 comes from the existing BodyMap renderer counters.",
       "Loaded build identity is unverified because a page-provided build label cannot attest the loaded bundle's identity. Target device label is self-reported, not proof of physical hardware.",
       "Automated touch orbit and zoom checks use synthetic touch PointerEvents in mobile browser emulation; they do not establish physical iPhone gesture behavior.",
-      "First-load and repeat-load name the automatic sequence only. A cache miss is never inferred from sequence position; cache condition stays unverified unless browser timing reports evidence, and a network transfer can include cache revalidation.",
-      "The comparison is true only when every captured GLB path in both runs includes the same lowercase 64-character v hash. It does not prove a CDN cache hit or a cold cache.",
+      "The repeat request reuses the same versioned GLB URL and fresh qaRun key. Warm browser-cache reuse is claimed only when Resource Timing reports cache evidence; network transfer may include cache revalidation, and CDN cache state is not observable here.",
+      "The comparison is true only when every captured GLB path in both runs includes the same lowercase 64-character v hash and the same test-specific qaRun key.",
     ],
   };
 }

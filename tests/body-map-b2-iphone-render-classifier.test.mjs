@@ -17,18 +17,17 @@ describe("B2 screenshot render classification", () => {
 });
 
 describe("B2 browser error classification", () => {
-  it("classifies synthetic pointer-capture errors, mocked analytics 401s, and canceled analytics requests as expected", () => {
+  it("classifies only synthetic pointer-capture errors inside the exact gesture window as expected", () => {
     const result = classifyB2BrowserErrors({
       page: ["The object can not be found here."],
-      console: ["Failed to load resource: 401 (Unauthorized)"],
+      console: [],
       failedRequests: [{ url: "http://localhost/api/v1/training/body-map/analytics?months=1", error: "Load request cancelled" }],
-      badResponses: [{ url: "http://localhost/api/v1/training/body-map/analytics?months=1", status: 401 }],
+      badResponses: [],
     }, 0, 1);
     expect(result.expected.syntheticTouchPointerCaptureErrorSource).toContain("QA-injected untrusted touch PointerEvents");
     expect(result.expected.syntheticTouchPointerCapturePageErrors).toHaveLength(1);
-    expect(result.expected.mockedAnalyticsUnauthorizedResponses).toHaveLength(1);
-    expect(result.expected.navigationCancelledAnalyticsRequests).toHaveLength(1);
-    expect(result.unexpectedCount).toBe(0);
+    expect(result.unexpected.failedRequests).toHaveLength(1);
+    expect(result.unexpectedCount).toBe(1);
   });
 
   it("keeps errors outside the explicit test allowances unexpected", () => {
@@ -40,5 +39,15 @@ describe("B2 browser error classification", () => {
     }, 1, 2);
     expect(result.expected.syntheticTouchPointerCapturePageErrors).toHaveLength(1);
     expect(result.unexpectedCount).toBe(5);
+  });
+
+  it("does not suppress unrelated 401 or canceled requests based on URL or message counts", () => {
+    const result = classifyB2BrowserErrors({
+      page: [],
+      console: ["Failed to load resource: 401 (Unauthorized)"],
+      failedRequests: [{ url: "http://localhost/api/v1/training/body-map/analytics?months=1", error: "net::ERR_ABORTED" }],
+      badResponses: [{ url: "http://localhost/api/v1/training/body-map/analytics?months=1", status: 401 }],
+    }, 0, 0);
+    expect(result.unexpectedCount).toBe(3);
   });
 });

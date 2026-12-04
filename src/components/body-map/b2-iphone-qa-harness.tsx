@@ -13,12 +13,14 @@ import {
 import styles from "./b2-iphone-qa-harness.module.css";
 
 const STORAGE_KEY = "bodycast-b2-iphone-qa-run-v2";
-const CAPTURE_MS = 60_000;
+const CAPTURE_MS = 30_000;
+const LOAD_TIMEOUT_MS = 90_000;
+const RENDERER_TIMEOUT_MS = 15_000;
 const SAMPLE_WINDOW_MS = 2_000;
 const BodyMapExperience = dynamic(() => import("@/components/body-map/body-map-experience"), { ssr: false });
 
-type PendingRun = Pick<BodyMapQaRun, "runId" | "mode" | "startedAt" | "environment" | "interactions" | "pageErrors">;
-type StoredWorkflow = { pending: PendingRun; completedRuns: BodyMapQaRun[] };
+type PendingRun = Pick<BodyMapQaRun, "runId" | "mode" | "startedAt" | "environment" | "interactions" | "pageErrors"> & { qaCacheKey: string };
+type StoredWorkflow = { pending: PendingRun; completedRuns: BodyMapQaRun[]; qaCacheKey: string };
 
 function safeSessionStorage() {
   try { return window.sessionStorage; } catch { return null; }
@@ -29,7 +31,7 @@ function readStoredWorkflow(): StoredWorkflow | null {
     const raw = safeSessionStorage()?.getItem(STORAGE_KEY);
     if (!raw) return null;
     const stored = JSON.parse(raw) as Partial<StoredWorkflow>;
-    if (!stored.pending || !Array.isArray(stored.completedRuns)
+    if (!stored.pending || !/^[0-9a-f]{32}$/.test(stored.qaCacheKey ?? "") || stored.pending.qaCacheKey !== stored.qaCacheKey || !Array.isArray(stored.completedRuns)
       || (stored.pending.mode !== "first-load" && stored.pending.mode !== "repeat-load")) return null;
     return stored as StoredWorkflow;
   } catch { return null; }
@@ -56,6 +58,7 @@ function sceneSnapshot() {
     sceneRootUuid: viewport?.dataset.sceneRootUuid ?? null,
     sceneMeshCount: Number(viewport?.dataset.sceneMeshCount ?? 0),
     fallbackActive: viewport?.dataset.fallbackActive === "true",
+    assetError: viewport?.dataset.assetError === "true",
     rendererAvailable,
     focusReady,
     renderer,
@@ -119,6 +122,7 @@ export function BodyMapB2IphoneQaHarness() {
   const [phase, setPhase] = useState<"welcome" | "running" | "complete" | "error">("welcome");
   const [status, setStatus] = useState("Натисніть «Почати тестування». Анатомія завантажиться лише після цього.");
   const [captureSeconds, setCaptureSeconds] = useState(0);
+  const [interactionCount, setInteractionCount] = useState(0);
   const [rafSummary, setRafSummary] = useState<ReturnType<typeof summarizeFrameIntervals>>({ sampleCount: 0, meanMs: null, p50Ms: null, p95Ms: null, maxMs: null });
   const interactionStartRef = useRef(new Map<number, { at: number; x: number; y: number; pointerType: string }>());
   const startingRef = useRef(false);
@@ -192,6 +196,7 @@ export function BodyMapB2IphoneQaHarness() {
           focusReady: latest.focusReady,
           sceneReady: latest.ready,
         });
+        setInteractionCount(armed.interactions.length);
       }, 400);
     };
     const onViewportChange = () => {
@@ -219,19 +224,39 @@ export function BodyMapB2IphoneQaHarness() {
       if (!active) return;
       const now = performance.now();
       const elapsed = now - started;
-      setCaptureSeconds(Math.floor(elapsed / 1000));
       const scene = sceneSnapshot();
-      if (!scene.loaded) setStatus(`Завантажується 3D-сцена · ${Math.floor(elapsed / 1000)} с із 60. Якщо вона не завантажиться, з’явиться повтор.`);
-      else if (!scene.ready) setStatus("3D-сцену завантажено; камера завершує початкове фокусування.");
-      else setStatus("Сцена готова. Перевірте дотик, обертання й масштаб та завершіть запуск.");
-      if (scene.ready && sceneReadyAt === null) sceneReadyAt = now;
+      if (scene.assetError) {
+        setCaptureSeconds(0);
+        setStatus("Перевірка 3D-моделі завершилася помилкою. Звіт збере доступні дані; можна повторити тест.");
+        finish();
+      } else if (!scene.rendererAvailable && elapsed >= RENDERER_TIMEOUT_MS) {
+        setCaptureSeconds(0);
+        setStatus("Браузер не створив WebGL renderer за 15 с. 3D-перевірку зупинено; можна завантажити звіт або повторити.");
+        finish();
+      } else if (!scene.loaded) {
+        setCaptureSeconds(0);
+        const hasGlbResponse = performance.getEntriesByType("resource").some((entry) => /\.glb(?:$|[?#])/i.test(entry.name));
+        const stage = hasGlbResponse ? "GLB отримано · підготовка 3D-сцени" : "Завантаження версійованої 3D-моделі";
+        setStatus(`${stage}. Час очікування ${Math.min(90, Math.floor(elapsed / 1000))} із 90 с; збір почнеться після готовності сцени.`);
+        if (elapsed >= LOAD_TIMEOUT_MS) finish();
+      } else if (!scene.ready) {
+        setCaptureSeconds(0);
+        setStatus("Модель завантажена; триває підготовка камери до тесту.");
+        if (elapsed >= LOAD_TIMEOUT_MS) finish();
+      } else {
+        if (sceneReadyAt === null) sceneReadyAt = now;
+        const captureElapsed = now - sceneReadyAt;
+        const captureRemaining = Math.max(0, Math.ceil((CAPTURE_MS - captureElapsed) / 1000));
+        setCaptureSeconds(Math.floor(captureElapsed / 1000));
+        setStatus(`${armed.mode === "first-load" ? "Перший запуск" : "Повторний запуск"}: перевірте вибір м’яза, обертання та масштаб. Автоматичне продовження за ${captureRemaining} с.`);
+        if (captureElapsed >= CAPTURE_MS) finish();
+      }
       const resources = glbResourceEntries();
       glbResponseEndAt = resources.reduce<number | null>((latest, item) => Math.max(latest ?? 0, Number(item.responseEndMs)), null);
       sceneSnapshots.push({ atMs: Number(elapsed.toFixed(1)), ...scene });
       const renderer = frameMetrics();
       if (Object.keys(renderer).length) rendererSnapshots.push({ atMs: Number(elapsed.toFixed(1)), ...renderer });
       if (Math.floor(elapsed / 5000) > Math.floor((elapsed - 1000) / 5000)) sampleWindowUntil = now + SAMPLE_WINDOW_MS;
-      if (elapsed >= CAPTURE_MS) finish();
     };
     const tick = (now: number) => {
       if (!active) return;
@@ -254,15 +279,22 @@ export function BodyMapB2IphoneQaHarness() {
       window.removeEventListener("resize", onViewportChange);
       window.visualViewport?.removeEventListener("resize", onViewportChange);
       document.removeEventListener("webglcontextlost", onContextLost, true);
-      window.removeEventListener("bodycast-b2-finish-capture", finishCapture);
       const resources = glbResourceEntries();
       const finalScene = sceneSnapshot();
       const finalRun: BodyMapQaRun = {
         ...armed,
         finishedAt: new Date().toISOString(),
-        captureComplete: true,
-        cacheCondition: "unverified",
-        environment: { ...armed.environment, userAgent: navigator.userAgent, platform: navigator.platform, language: navigator.language, cookieEnabled: navigator.cookieEnabled, online: navigator.onLine, timeOrigin: performance.timeOrigin },
+        captureComplete: finalScene.ready && sceneReadyAt !== null && performance.now() - sceneReadyAt >= CAPTURE_MS,
+        cacheCondition: navigator.serviceWorker?.controller
+          ? "unavailable"
+          : (() => {
+            const evidence = resources.map((item) => String(item.cacheEvidence ?? "unavailable"));
+            if (evidence.includes("cache-reported")) return "cache-reported" as const;
+            if (evidence.includes("cache-reuse-likely")) return "cache-reuse-likely" as const;
+            if (evidence.includes("network-transfer-observed")) return "network-transfer-observed" as const;
+            return "unavailable" as const;
+          })(),
+        environment: { ...armed.environment, browserCacheKeyPolicy: "fresh-random-qaRun-token-reused-for-pair", serviceWorkerControlled: Boolean(navigator.serviceWorker?.controller), userAgent: navigator.userAgent, platform: navigator.platform, language: navigator.language, cookieEnabled: navigator.cookieEnabled, online: navigator.onLine, timeOrigin: performance.timeOrigin },
         viewport: { initial: viewportSnapshots[0], snapshots: viewportSnapshots, final: viewportSnapshot() },
         glbResources: resources,
         scene: {
@@ -291,12 +323,16 @@ export function BodyMapB2IphoneQaHarness() {
       setRafSummary(summarizeFrameIntervals(rafIntervals));
       const stored = readStoredWorkflow();
       const completedRuns = [...(stored?.completedRuns ?? []), finalRun];
-      if (!finalScene.loaded) {
+      if (!finalScene.ready || !finalRun.captureComplete) {
         setRuns(completedRuns);
         setPending(null);
         setPhase("error");
         safeSessionStorage()?.removeItem(STORAGE_KEY);
-        setStatus(`Сцена не стала готовою за ${Math.round((performance.now() - started) / 1000)} с. Перевірте помилку завантаження й повторіть тест.`);
+        setStatus(finalScene.assetError
+          ? "Перевірка 3D-моделі завершилася помилкою. Звіт збере доступні дані; можна повторити тест."
+          : !finalScene.rendererAvailable
+            ? "Браузер не створив WebGL renderer за 15 с. 3D-перевірку зупинено; можна завантажити звіт або повторити."
+            : `Етап не завершився коректно за ${Math.round((performance.now() - started) / 1000)} с. Перевірте помилку завантаження й повторіть тест.`);
         return;
       }
       if (armed.mode === "first-load") {
@@ -305,16 +341,16 @@ export function BodyMapB2IphoneQaHarness() {
           runId: crypto.randomUUID(),
           mode: "repeat-load",
           startedAt: new Date().toISOString(),
-          environment: { ...armed.environment, runOrder: 2, cachePolicy: "browser-managed-same-versioned-url" },
+          environment: { ...armed.environment, runOrder: 2, cachePolicy: "same-versioned-url-and-fresh-qaRun-key" },
           interactions: [],
           pageErrors: [],
         };
         try {
           const storage = safeSessionStorage();
           if (!storage) throw new Error("session storage unavailable");
-          storage.setItem(STORAGE_KEY, JSON.stringify({ pending: warm, completedRuns } satisfies StoredWorkflow));
-          setStatus("Перший запуск завершено. Зараз автоматично почнеться повторний запуск із тією самою адресою ресурсу.");
-          location.reload();
+          storage.setItem(STORAGE_KEY, JSON.stringify({ pending: warm, completedRuns, qaCacheKey: armed.qaCacheKey } satisfies StoredWorkflow));
+          setStatus("Перший запуск завершено. Зараз автоматично почнеться повторний запуск із тією самою версійованою адресою.");
+          location.replace(location.pathname);
         } catch {
           setRuns(completedRuns);
           setPending(null);
@@ -327,10 +363,17 @@ export function BodyMapB2IphoneQaHarness() {
       setPending(null);
       setPhase("complete");
       try { safeSessionStorage()?.removeItem(STORAGE_KEY); } catch { /* the report remains available in memory */ }
-      setStatus(`Обидва запуски завершено. Записано GLB-ресурсів: ${resources.length}. Перевірте дані й завантажте звіт JSON.`);
+      const firstRun = completedRuns.find((run) => run.mode === "first-load");
+      const repeatCacheStatus = finalRun.cacheCondition === "cache-reported" || finalRun.cacheCondition === "cache-reuse-likely"
+        ? "Повторне використання кешу зафіксовано."
+        : finalRun.cacheCondition === "network-transfer-observed"
+          ? "У повторному запуску модель знову передано мережею; використання кешу не підтверджено."
+          : "Дані про кеш повторного запуску недоступні.";
+      const firstCacheStatus = firstRun?.cacheCondition === "network-transfer-observed"
+        ? "Першу передачу моделі мережею зафіксовано."
+        : "Перша передача: дані кешу недоступні або вказують на кеш.";
+      setStatus(`Обидва запуски завершено. ${firstCacheStatus} ${repeatCacheStatus} Записано GLB-ресурсів: ${resources.length}. Завантажте звіт JSON.`);
     };
-    const finishCapture = () => finish();
-    window.addEventListener("bodycast-b2-finish-capture", finishCapture);
     const begin = () => { rafId = requestAnimationFrame(tick); intervalId = window.setInterval(record, 1000); record(); };
     begin();
     return () => {
@@ -348,22 +391,22 @@ export function BodyMapB2IphoneQaHarness() {
       window.removeEventListener("resize", onViewportChange);
       window.visualViewport?.removeEventListener("resize", onViewportChange);
       document.removeEventListener("webglcontextlost", onContextLost, true);
-      window.removeEventListener("bodycast-b2-finish-capture", finishCapture);
     };
   }, [pending]);
 
   function startWorkflow() {
     if (startingRef.current || pending || phase === "running") return;
     startingRef.current = true;
+    setInteractionCount(0);
     const run: PendingRun = {
-      runId: crypto.randomUUID(), mode: "first-load", startedAt: new Date().toISOString(),
-      environment: { runOrder: 1, cachePolicy: "browser-managed-same-versioned-url" },
+      runId: crypto.randomUUID(), mode: "first-load", startedAt: new Date().toISOString(), qaCacheKey: crypto.randomUUID().replaceAll("-", ""),
+      environment: { runOrder: 1, cachePolicy: "fresh-random-qaRun-key-then-same-url-repeat" },
       interactions: [], pageErrors: [],
     };
     try {
       const storage = safeSessionStorage();
       if (!storage) throw new Error("session storage unavailable");
-      storage.setItem(STORAGE_KEY, JSON.stringify({ pending: run, completedRuns: [] } satisfies StoredWorkflow));
+      storage.setItem(STORAGE_KEY, JSON.stringify({ pending: run, completedRuns: [], qaCacheKey: run.qaCacheKey } satisfies StoredWorkflow));
       setPending(run);
       setPhase("running");
       setStatus("Готуємо перший запуск анатомії…");
@@ -377,6 +420,7 @@ export function BodyMapB2IphoneQaHarness() {
   function retryWorkflow() {
     setPending(null);
     setRuns([]);
+    setInteractionCount(0);
     setPhase("welcome");
     setStatus("Готово до нового послідовного тесту.");
     try { safeSessionStorage()?.removeItem(STORAGE_KEY); } catch { /* a retry starts from clean in-memory state */ }
@@ -400,25 +444,22 @@ export function BodyMapB2IphoneQaHarness() {
       <section className={styles.card}>
         <p className={styles.eyebrow}>BodyCast · перевірка iPhone</p>
         <h1 id="qa-title">Перевірка 3D-карти тіла</h1>
-        <p className={styles.lead}>Спочатку виконається перший запуск, потім автоматично — повторний із тією самою версійованою адресою моделі.</p>
+        <p className={styles.lead}>Натисніть один раз: тест сам виконає перший запуск і повторний із тією самою адресою моделі, а потім збере один JSON-звіт.</p>
         <ol className={styles.instructions}>
           <li><strong>Поверніть модель:</strong> перетягніть одним пальцем.</li>
           <li><strong>Змініть масштаб:</strong> зведіть або розведіть два пальці.</li>
           <li><strong>Виберіть м’яз:</strong> торкніться його на моделі; обидві сторони підсвітяться разом.</li>
-          <li>Коли перевірите сцену, натисніть «Завершити запуск»; повторний запуск почнеться автоматично.</li>
+          <li>Перевіряйте модель упродовж індикатора часу. Наступний етап почнеться автоматично.</li>
         </ol>
-        <p className={styles.cacheNote}>Сторінка не очищає кеш Safari. Звіт окремо покаже фактично спостережені передачі, ймовірне повторне використання кешу або недоступні дані. Непідтверджений промах кешу не позначається як холодний.</p>
+        <p className={styles.cacheNote}>Для кожного тесту створюється новий браузерний cache key; повторний запуск використовує той самий URL. Звіт покаже виміряну передачу або повторне використання кешу окремо, без припущень про CDN.</p>
         <button className={styles.primary} onClick={startWorkflow}>Почати тестування</button>
         <p className={styles.status} role="status">{status}</p>
       </section>
     </main>}
     {phase === "running" && <>
-      <BodyMapExperience delivery="public" />
-      <div className={styles.runBar} aria-label="Керування тестуванням">
-        <p role="status">{status}<span>{pending?.mode === "first-load" ? "Перший запуск" : "Повторний запуск"} · {captureSeconds} с · RAF p95 {rafSummary.p95Ms ?? "—"} мс</span></p>
-        <button onClick={() => {
-          if (window.confirm("Завершити поточний запуск і перейти далі?")) window.dispatchEvent(new Event("bodycast-b2-finish-capture"));
-        }} disabled={!pending}>Завершити запуск</button>
+      <BodyMapExperience delivery="public" qaCacheKey={pending?.qaCacheKey} />
+      <div className={styles.runBar} aria-label="Стан тестування">
+        <p role="status">{status}<span>{pending?.mode === "first-load" ? "Перший запуск" : "Повторний запуск"} · збір {captureSeconds}/30 с · взаємодій: {interactionCount} · RAF p95 {rafSummary.p95Ms ?? "—"} мс</span></p>
       </div>
     </>}
     {(phase === "complete" || phase === "error") && <main className={styles.welcome}>
@@ -430,7 +471,7 @@ export function BodyMapB2IphoneQaHarness() {
         <p className={styles.cacheNote}>Звіт містить зібрані показники, помилки та обмеження браузерного вимірювання. Емулятор не підтверджує фізичний iPhone.</p>
         <div className={styles.resultActions}>
           {(phase === "complete" || runs.length > 0) && <button className={styles.primary} onClick={downloadReport}>Завантажити звіт JSON</button>}
-          <button className={styles.secondary} onClick={retryWorkflow}>Почати знову</button>
+          {phase === "error" && <button className={styles.secondary} onClick={retryWorkflow}>Почати знову</button>}
         </div>
       </section>
     </main>}

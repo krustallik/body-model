@@ -8,6 +8,7 @@ import { classifyB2BrowserErrors, classifyB2VisibleRender } from "./b2-iphone-re
 const baseUrl = process.env.BODY_MAP_QA_URL ?? "http://127.0.0.1:3337/qa/body-map-iphone";
 const stamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-");
 const outputDir = resolve(process.env.BODY_MAP_QA_OUTPUT ?? `artifacts/b2-iphone-workflow-${stamp}`);
+const analyticsFixture = await readFile(resolve("tests/fixtures/refactor-comparator/body-map-ui-baseline/bodymap/api-analytics-empty-window.json"), "utf8");
 await mkdir(outputDir, { recursive: false });
 
 async function visibleRenderEvidence(page) {
@@ -191,20 +192,27 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
   const browser = await engine.launch({ headless: true, ...(engineName === "chromium" ? { args: ["--enable-webgl", "--ignore-gpu-blocklist"] } : {}) });
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true });
-    await context.route("**/api/auth/**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
-    await context.route("**/api/v1/profile", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ profile: { locale: "uk" } }) }));
-    await context.route("**/api/v1/training/body-map/analytics*", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized" }) }));
+    await context.addInitScript((fixture) => {
+      const browserFetch = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const pathname = new URL(href, location.href).pathname;
+        const json = (body) => Promise.resolve(new Response(body, { status: 200, headers: { "content-type": "application/json" } }));
+        if (pathname.startsWith("/api/auth/")) return json("null");
+        if (pathname === "/api/v1/profile") return json(JSON.stringify({ profile: { locale: "uk" } }));
+        if (pathname === "/api/v1/training/body-map/analytics") return json(fixture);
+        return browserFetch(input, init);
+      };
+    }, analyticsFixture);
     const webglCaptureProbe = await probeWebglCapturePipeline(context);
     const page = await context.newPage();
     const errors = { page: [], console: [], failedRequests: [], badResponses: [] };
     const glbRequests = [];
-    let startDialogCount = 0;
     page.on("pageerror", (error) => errors.page.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.console.push(message.text()); });
     page.on("request", (request) => { if (/\.glb(?:$|[?#])/i.test(request.url())) glbRequests.push(request.url()); });
     page.on("requestfailed", (request) => errors.failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
     page.on("response", (response) => { if (response.status() >= 400) errors.badResponses.push({ url: response.url(), status: response.status() }); });
-    page.on("dialog", (dialog) => { startDialogCount += 1; void dialog.accept(); });
 
     const route = await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     assert.equal(route?.status(), 200, `${engineName}: QA route did not return 200`);
@@ -220,18 +228,45 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(500);
     assert.equal(glbRequests.length, 0, `${engineName}: model loaded before Start`);
+    assert.equal(await page.evaluate(() => typeof window.__bodycastBodyMapDebug), "undefined", `${engineName}: QA debug probes were exposed before Start`);
     await page.getByRole("button", { name: "Почати тестування" }).tap();
-    assert.equal(startDialogCount, 0, `${engineName}: Start showed an unnecessary preflight dialog`);
 
-    const awaitScene = async () => page.waitForFunction(() => {
-      const viewport = document.querySelector('[data-testid="glb-viewport"]');
-      return viewport?.getAttribute("data-renderer-available") === "true"
-        && Number(viewport.getAttribute("data-scene-mesh-count")) > 0
-        && viewport.getAttribute("data-focus-ready") === "true"
-        && typeof window.__bodycastBodyMapDebug?.getPickCandidates === "function";
-    }, undefined, { timeout: 90_000 });
+    const awaitScene = async () => {
+      const ready = page.waitForFunction(() => {
+        const viewport = document.querySelector('[data-testid="glb-viewport"]');
+        return viewport?.getAttribute("data-renderer-available") === "true"
+          && Number(viewport.getAttribute("data-scene-mesh-count")) > 0
+          && viewport.getAttribute("data-focus-ready") === "true"
+          && typeof window.__bodycastBodyMapDebug?.getPickCandidates === "function";
+      }, undefined, { timeout: 95_000 }).then(() => "ready");
+      const failed = page.getByRole("heading", { name: "Потрібен повторний запуск" })
+        .waitFor({ state: "visible", timeout: 95_000 }).then(() => "failed");
+      const outcome = await Promise.race([ready, failed]);
+      assert.equal(outcome, "ready", `${engineName}: QA ended before a 3D scene became ready: ${(await page.locator("body").innerText()).slice(0, 500)}`);
+    };
     await awaitScene();
+    const canvasTouchAction = await page.locator("canvas").first().evaluate((canvas) => getComputedStyle(canvas).touchAction);
+    assert.equal(canvasTouchAction, "none", `${engineName}: browser may take over canvas gestures (computed touch-action=${canvasTouchAction})`);
     const webglDiagnostics = await getWebglDiagnostics(page);
+    const responsiveScene = [];
+    for (const width of [360, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.waitForTimeout(120);
+      const dimensions = await page.evaluate(() => {
+        const viewer = document.querySelector('[data-testid="glb-viewport"]');
+        return {
+          viewport: window.innerWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          viewerWidth: viewer?.getBoundingClientRect().width ?? 0,
+          viewerHeight: viewer?.getBoundingClientRect().height ?? 0,
+        };
+      });
+      assert.ok(dimensions.scrollWidth <= dimensions.viewport + 1, `${engineName}: loaded BodyMap overflows at ${width}px`);
+      assert.ok(dimensions.viewerWidth > 0 && dimensions.viewerHeight > 0, `${engineName}: loaded BodyMap viewport collapsed at ${width}px`);
+      responsiveScene.push({ width, ...dimensions });
+      await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-${width}.png`) });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     const firstVisibleRenderEvidence = await visibleRenderEvidence(page);
     const firstRenderStatus = classifyB2VisibleRender(firstVisibleRenderEvidence);
     if (firstRenderStatus !== "visible") validationFailures.push(`${engineName}: first run render status is ${firstRenderStatus} (${JSON.stringify(firstVisibleRenderEvidence)})`);
@@ -261,9 +296,14 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     assert.ok(Math.abs(zoomDistanceDelta) > 0.02, `${engineName}: two-pointer pinch did not change camera distance (${zoomDistanceDelta})`);
     const gestureErrorEnd = errors.page.length;
     await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-first-load.png`), fullPage: true });
-    await page.getByRole("button", { name: "Завершити запуск" }).tap();
-    await page.waitForURL(/qa\/body-map-iphone/, { timeout: 30_000 });
-    await page.getByRole("button", { name: "Завершити запуск" }).waitFor({ state: "visible", timeout: 30_000 });
+    const firstDocumentTimeOrigin = await page.evaluate(() => performance.timeOrigin);
+    await page.waitForFunction(() => {
+      try {
+        return JSON.parse(sessionStorage.getItem("bodycast-b2-iphone-qa-run-v2") ?? "null")?.pending?.mode === "repeat-load";
+      }
+      catch { return false; }
+    }, undefined, { timeout: 150_000 });
+    await page.waitForFunction((initialTimeOrigin) => performance.timeOrigin !== initialTimeOrigin, firstDocumentTimeOrigin, { timeout: 30_000 });
     await awaitScene();
     const repeatVisibleRenderEvidence = await visibleRenderEvidence(page);
     const repeatRenderStatus = classifyB2VisibleRender(repeatVisibleRenderEvidence);
@@ -275,8 +315,7 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     const secondPoint = await page.evaluate(() => window.__bodycastBodyMapDebug.getPickCandidates().find((item) => item.groupId === "chest"));
     await page.touchscreen.tap(Math.round(secondPoint.x), Math.round(secondPoint.y));
     await page.waitForTimeout(500);
-    await page.getByRole("button", { name: "Завершити запуск" }).tap();
-    await page.getByRole("heading", { name: "Тестування завершено" }).waitFor({ state: "visible", timeout: 30_000 });
+    await page.getByRole("heading", { name: "Тестування завершено" }).waitFor({ state: "visible", timeout: 150_000 });
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: "Завантажити звіт JSON" }).tap();
     const download = await downloadPromise;
@@ -284,13 +323,18 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await download.saveAs(reportPath);
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     assert.equal(report.runs.length, 2);
-    assert.equal(report.schemaVersion, 4);
+    assert.equal(report.schemaVersion, 5);
     assert.equal("candidateSha" in report, false, `${engineName}: report claims a page-provided build SHA`);
     assert.equal(report.loadedBuildIdentity, "unverified", `${engineName}: report does not disclose unverified bundle identity`);
     assert.deepEqual(report.runs.map((run) => run.mode), ["first-load", "repeat-load"]);
-    assert.ok(report.runs.every((run) => run.cacheCondition === "unverified"));
+    if (report.runs[0].cacheCondition !== "network-transfer-observed") {
+      validationFailures.push(`${engineName}: first-run cold-cache evidence is ${report.runs[0].cacheCondition}; no browser network transfer was confirmed`);
+    }
+    if (!new Set(["cache-reported", "cache-reuse-likely"]).has(report.runs[1].cacheCondition)) {
+      validationFailures.push(`${engineName}: repeat request did not report browser-cache reuse (${report.runs[1].cacheCondition}); this is a repeat load, not a proven warm-cache run`);
+    }
     assert.equal(report.cacheComparison.sameVersionedAssetPaths, true, `${engineName}: versioned asset path changed between sequence stages`);
-    assert.ok(report.cacheComparison.matchingResourcePaths.every((path) => /\.glb\?v=[a-f0-9]{64}$/.test(path)), `${engineName}: cache comparison accepted an unversioned GLB URL`);
+    assert.ok(report.cacheComparison.matchingResourcePaths.every((path) => /\.glb\?v=[a-f0-9]{64}&qaRun=[a-f0-9]{32}$/.test(path)), `${engineName}: cache comparison accepted an unversioned or reused QA key`);
     assert.ok(report.runs.every((run) => run.interactions.some((interaction) => interaction.pointerType === "touch")), `${engineName}: touch interaction was not captured`);
     await page.getByText(/Звіт JSON завантажено/).waitFor({ state: "visible" });
     const errorClassification = classifyB2BrowserErrors(errors, gestureErrorStart, gestureErrorEnd);
@@ -300,17 +344,27 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
 
     const loadErrorPage = await context.newPage();
     const loadErrors = [];
+    const retryGlbResponses = [];
     loadErrorPage.on("requestfailed", (request) => { if (/\.glb(?:$|[?#])/i.test(request.url())) loadErrors.push(request.failure()?.errorText ?? "failed"); });
-    loadErrorPage.on("dialog", (dialog) => dialog.accept());
+    loadErrorPage.on("response", (response) => { if (/\.glb(?:$|[?#])/i.test(response.url())) retryGlbResponses.push(response.status()); });
     await loadErrorPage.route(/\.glb(?:$|[?#])/, (requestRoute) => requestRoute.abort());
     await loadErrorPage.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await loadErrorPage.getByRole("button", { name: "Почати тестування" }).tap();
-    await loadErrorPage.waitForTimeout(4000);
+    await loadErrorPage.waitForTimeout(1500);
     assert.ok(loadErrors.length > 0, `${engineName}: synthetic failed GLB request was not observed`);
-    await loadErrorPage.getByRole("button", { name: "Завершити запуск" }).tap();
     await loadErrorPage.getByRole("heading", { name: "Потрібен повторний запуск" }).waitFor({ state: "visible", timeout: 15_000 });
+    await loadErrorPage.unroute(/\.glb(?:$|[?#])/);
     await loadErrorPage.getByRole("button", { name: "Почати знову" }).tap();
     await loadErrorPage.getByRole("button", { name: "Почати тестування" }).waitFor({ state: "visible" });
+    await loadErrorPage.getByRole("button", { name: "Почати тестування" }).tap();
+    await loadErrorPage.waitForFunction(() => {
+      const viewport = document.querySelector('[data-testid="glb-viewport"]');
+      return viewport?.getAttribute("data-renderer-available") === "true"
+        && Number(viewport.getAttribute("data-scene-mesh-count")) > 0
+        && viewport.getAttribute("data-focus-ready") === "true"
+        && typeof window.__bodycastBodyMapDebug?.getPickCandidates === "function";
+    }, undefined, { timeout: 95_000 });
+    assert.ok(retryGlbResponses.includes(200), `${engineName}: a new run after retry did not successfully reload the GLB`);
     await loadErrorPage.screenshot({ path: resolve(outputDir, `${engineName}-load-error-retry.png`), fullPage: true });
 
     results.push({
@@ -319,7 +373,9 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       viewport: { width: 390, height: 844 },
       routeStatus: route.status(),
       responsiveWelcome: responsiveChecks,
+      responsiveScene,
       modelRequestsBeforeStart: 0,
+      apiFixtureDelivery: "page-fetch fixture; no Playwright request routing, preserving the browser HTTP cache",
       firstLoadRequestCount: firstAssetRequests.length,
       repeatLoadRequestCount: repeatedAssetRequests.length,
       webglCaptureProbe,
@@ -336,6 +392,7 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       reportCacheComparison: report.cacheComparison,
       failedGlbRequestObserved: true,
       retryReturnedToStart: true,
+      retryStartedNewModelRun: true,
       interactionFlowStatus: errorClassification.unexpectedCount === 0 ? "passed" : "failed",
       visibleRenderStatus: firstRenderStatus === "visible" && repeatRenderStatus === "visible" ? "passed" : "failed",
       loadedBuildIdentity: "unverified",

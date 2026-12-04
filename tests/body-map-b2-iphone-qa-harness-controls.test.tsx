@@ -9,7 +9,7 @@ const storageKey = "bodycast-b2-iphone-qa-run-v2";
 describe("BodyMap iPhone QA workflow controls", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
-    Object.defineProperty(window.crypto, "randomUUID", { configurable: true, value: () => "qa-run-123" });
+    Object.defineProperty(window.crypto, "randomUUID", { configurable: true, value: () => "00000000-0000-4000-8000-000000000123" });
   });
 
   afterEach(() => {
@@ -27,7 +27,7 @@ describe("BodyMap iPhone QA workflow controls", () => {
     expect(screen.queryByTestId("body-map-prototype")).toBeNull();
   });
 
-  it("starts the first-load workflow from the prominent button without a preflight dialog", () => {
+  it("starts the automatic first-load workflow with one fresh cache key and no stop action", () => {
     render(<BodyMapB2IphoneQaHarness />);
     const confirm = vi.spyOn(window, "confirm");
 
@@ -37,10 +37,15 @@ describe("BodyMap iPhone QA workflow controls", () => {
       pending: { runId: string; mode: string; environment: Record<string, unknown> };
       completedRuns: unknown[];
     };
-    expect(stored.pending).toMatchObject({ runId: "qa-run-123", mode: "first-load", environment: { runOrder: 1 } });
+    expect(stored.pending).toMatchObject({
+      runId: "00000000-0000-4000-8000-000000000123",
+      qaCacheKey: "00000000000040008000000000000123",
+      mode: "first-load",
+      environment: { runOrder: 1, cachePolicy: "fresh-random-qaRun-key-then-same-url-repeat" },
+    });
     expect(stored.completedRuns).toEqual([]);
     expect(confirm).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Завершити запуск" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Завершити/ })).toBeNull();
   });
 
   it("blocks concurrent starts and offers retry if session storage cannot be used", () => {
@@ -60,14 +65,15 @@ describe("BodyMap iPhone QA workflow controls", () => {
     vi.useFakeTimers();
     vi.spyOn(window, "confirm");
     window.sessionStorage.setItem(storageKey, JSON.stringify({
-      pending: { runId: "qa-run-123", mode: "repeat-load", startedAt: "2026-12-04T00:00:00.000Z", environment: { runOrder: 2 }, interactions: [], pageErrors: [] },
+      pending: { runId: "00000000-0000-4000-8000-000000000123", qaCacheKey: "00000000000040008000000000000123", mode: "repeat-load", startedAt: "2026-12-04T00:00:00.000Z", environment: { runOrder: 2 }, interactions: [], pageErrors: [] },
       completedRuns: [],
+      qaCacheKey: "00000000000040008000000000000123",
     }));
     render(<BodyMapB2IphoneQaHarness />);
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(screen.getByText("Повторний запуск: завантаження тієї самої версійованої анатомії.")).toBeTruthy();
+    expect(screen.getByText(/Повторний запуск: завантаження тієї самої версійованої анатомії/)).toBeTruthy();
     expect(window.confirm).not.toHaveBeenCalled();
   });
 

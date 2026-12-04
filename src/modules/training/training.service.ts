@@ -1689,6 +1689,8 @@ export class TrainingService {
         payloadDigest,
         sessionId,
         sessionExerciseId: exercise.id,
+        expectedSessionStatus: exercise.session.status,
+        expectedEntryMode: exercise.session.entryMode,
         expectedResistanceType: exercise.resistanceType as ResistanceType,
         reps: validated.reps,
         weightKg: validated.weightKg,

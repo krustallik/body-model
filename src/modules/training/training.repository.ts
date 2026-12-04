@@ -2924,6 +2924,8 @@ export class TrainingRepository {
     payloadDigest: string;
     sessionId: number;
     sessionExerciseId: number;
+    expectedSessionStatus: string;
+    expectedEntryMode: string;
     expectedResistanceType: ResistanceType;
     reps: number;
     weightKg: number | null;
@@ -2968,9 +2970,32 @@ export class TrainingRepository {
       }
       const exercise = await tx.strengthSessionExercise.findFirst({
         where: { id: input.sessionExerciseId, sessionId: input.sessionId, session: { profileId } },
-        select: { id: true, sessionId: true, resistanceType: true },
+        select: {
+          id: true,
+          sessionId: true,
+          resistanceType: true,
+          session: { select: { status: true, entryMode: true } },
+        },
       });
       if (!exercise) throw new Error("session exercise not found while creating set");
+      if (exercise.session.status !== input.expectedSessionStatus
+          || exercise.session.entryMode !== input.expectedEntryMode) {
+        // Expiry/manual finish and set creation share the profile lock. If the
+        // lifecycle transition won, make this operation key a durable rejection
+        // so an identical retry cannot add a set after the session completed.
+        await tx.trainingSetCreateOperation.create({
+          data: {
+            profileId,
+            operationId: input.operationId,
+            payloadVersion: 1,
+            payloadDigest: input.payloadDigest,
+            sessionId: input.sessionId,
+            exerciseId: input.sessionExerciseId,
+            state: "REJECTED",
+          },
+        });
+        return { state: "REJECTED" };
+      }
       if (exercise.resistanceType !== input.expectedResistanceType) {
         // Persist the definitive pre-write rejection under the same key. A
         // second tab may still be retrying this ID after observing the 409;

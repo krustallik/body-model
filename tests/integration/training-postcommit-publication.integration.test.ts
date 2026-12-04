@@ -205,6 +205,8 @@ describe("Training post-commit publication recovery on isolated PostgreSQL", () 
       payloadDigest: rejectedDigest,
       sessionId: session.id,
       sessionExerciseId: exercise.id,
+      expectedSessionStatus: session.status,
+      expectedEntryMode: session.entryMode,
       expectedResistanceType: RESISTANCE.EXTERNAL_WEIGHT,
       reps: rejectedInput.reps,
       weightKg: null,
@@ -404,7 +406,8 @@ describe("Training post-commit publication recovery on isolated PostgreSQL", () 
     const setCountBefore = await prisma.strengthSet.count({ where: { sessionExerciseId: exercise.id } });
     const rejected = await repository.createSet({
       profileId, operationId, payloadDigest: "a".repeat(64), sessionId,
-      sessionExerciseId: exercise.id, expectedResistanceType: exercise.resistanceType as typeof alternate,
+      sessionExerciseId: exercise.id, expectedSessionStatus: exercise.session.status,
+      expectedEntryMode: exercise.session.entryMode, expectedResistanceType: exercise.resistanceType as typeof alternate,
       reps: 5, weightKg: null, bandNominalResistanceKg: null, completedAt: new Date(),
     });
     expect(rejected).toEqual({ state: "REJECTED" });
@@ -414,7 +417,8 @@ describe("Training post-commit publication recovery on isolated PostgreSQL", () 
     })).toEqual({ state: "REJECTED", canonicalSetId: null });
     await expect(repository.createSet({
       profileId, operationId, payloadDigest: "a".repeat(64), sessionId,
-      sessionExerciseId: exercise.id, expectedResistanceType: alternate,
+      sessionExerciseId: exercise.id, expectedSessionStatus: exercise.session.status,
+      expectedEntryMode: exercise.session.entryMode, expectedResistanceType: alternate,
       reps: 5, weightKg: null, bandNominalResistanceKg: null, completedAt: new Date(),
     })).rejects.toThrow("Training inputs changed while this request was being prepared");
     expect(await prisma.strengthSet.count({ where: { sessionExerciseId: exercise.id } })).toBe(setCountBefore);

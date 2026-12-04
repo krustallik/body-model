@@ -696,6 +696,38 @@ BASH
   printf '%s\n%s\n%s\n' "$inventory" "$shadow_payload_b64" "$activity_summary"
 }
 
+read_only_m1_production_app_log_summary() {
+  local parser_source summary
+  if [[ ! "${BODYCAST_APP_LOG_PARSER_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ || ${#BODYCAST_APP_LOG_PARSER_B64} -gt 65536 ]] \
+    || ! command -v node >/dev/null 2>&1; then
+    printf 'unavailable'
+    return 0
+  fi
+  parser_source="$(printf '%s' "$BODYCAST_APP_LOG_PARSER_B64" | base64 --decode 2>/dev/null)" || {
+    printf 'unavailable'
+    return 0
+  }
+  if [[ ${#parser_source} -lt 1000 || ${#parser_source} -gt 49152 ]]; then
+    printf 'unavailable'
+    return 0
+  fi
+
+  # Keep raw production records on the VPS and in a bounded pipe only. Docker
+  # bounds the incident window and record count; the parser further limits
+  # bytes, line length, accepted event names, and output schema.
+  summary="$(docker logs --since='2026-11-25T00:00:00Z' --until='2026-12-01T00:00:00Z' \
+    --tail=10001 bodycast-app-prod 2>/dev/null \
+    | BODYCAST_PRODUCTION_LOG_SUMMARY=1 node --input-type=module -e "$parser_source" 2>/dev/null)" || {
+    printf 'unavailable'
+    return 0
+  }
+  if [[ ${#summary} -gt 16000 || "$summary" != \{*\} ]]; then
+    printf 'unavailable'
+    return 0
+  fi
+  printf '%s' "$summary" | base64 -w0 || printf 'unavailable'
+}
+
 git_ro() {
   GIT_OPTIONAL_LOCKS=0 git -c core.fsmonitor=false -c core.untrackedCache=false "$@"
 }
@@ -717,6 +749,7 @@ if [[ "$DEPLOY_PATH" != /* || "$DEPLOY_PATH" == *$'\n'* || "$DEPLOY_PATH" == *$'
   emit diagnostic_status invalid_path_input
   exit 2
 fi
+
 if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
   if [[ ! "${APP_HOST_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
     emit diagnostic_status invalid_app_host_input
@@ -1378,4 +1411,8 @@ else
     emit public_ui_redirect_blocked unavailable
     emit public_ui_probe_exit_code unavailable
   fi
+fi
+
+if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
+  emit m1_production_app_log_summary_b64 "$(read_only_m1_production_app_log_summary)"
 fi

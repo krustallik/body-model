@@ -75,6 +75,14 @@ if [[ "$1" == ps ]]; then
   [[ "${DOCKER_PS_PRESENT:-}" == "$requested" ]] && printf '%s\n' "$requested"
   exit 0
 fi
+if [[ "$1" == logs ]]; then
+  [[ "$#" == 5 && "${2:-}" == --since=2026-11-25T00:00:00Z \
+    && "${3:-}" == --until=2026-12-01T00:00:00Z && "${4:-}" == --tail=10001 \
+    && "${5:-}" == bodycast-app-prod ]] || exit 87
+  [[ "${DOCKER_LOGS_FAIL:-0}" == 0 ]] || exit 88
+  [[ -z "${DOCKER_LOG_OUTPUT:-}" ]] || printf '%s' "$DOCKER_LOG_OUTPUT"
+  exit 0
+fi
 if [[ "$1" == exec ]]; then
   [[ "${DOCKER_EXEC_FAIL:-0}" == 0 ]] || exit 99
   if [[ "${5:-}" == bodycast-app-prod && "${6:-}" == node && "${7:-}" == --input-type=module ]]; then
@@ -349,6 +357,7 @@ run_inspector() {
     CURL_EVENTS="$FIXTURE_ROOT/curl-events" \
     DOCKER_EVENTS="$FIXTURE_ROOT/docker-events" \
     BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE="$diagnostic_scope" \
+    BODYCAST_APP_LOG_PARSER_B64="$(base64 -w0 "$REPO_ROOT/scripts/parse-production-app-logs.mjs")" \
     BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA="${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-1111111111111111111111111111111111111111}" \
     DOCKER_INSPECT_FAIL="${DOCKER_INSPECT_FAIL:-}" \
     DOCKER_APP_IMAGE_INSPECT_FAIL="${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" \
@@ -363,6 +372,8 @@ run_inspector() {
     DOCKER_IMAGE_INSPECT_FAIL="${DOCKER_IMAGE_INSPECT_FAIL:-0}" \
     DOCKER_IMAGE_INSPECT_OUTPUT="${DOCKER_IMAGE_INSPECT_OUTPUT:-sha256:1111111111111111111111111111111111111111111111111111111111111111}" \
     DOCKER_EXEC_FAIL="${DOCKER_EXEC_FAIL:-0}" \
+    DOCKER_LOGS_FAIL="${DOCKER_LOGS_FAIL:-0}" \
+    DOCKER_LOG_OUTPUT="${DOCKER_LOG_OUTPUT:-}" \
     DOCKER_COMPOSE_ENV_MISMATCH="${DOCKER_COMPOSE_ENV_MISMATCH:-0}" \
     DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|none}" \
     DOCKER_ACTIVITY_RESULT="${DOCKER_ACTIVITY_RESULT:-none}" \
@@ -400,10 +411,17 @@ assert_field "$CLEAN_REPORT" tracked_staged_path_count 0
 assert_field "$CLEAN_REPORT" untracked_path_count 0
 assert_field "$CLEAN_REPORT" docker_daemon_available yes
 assert_field "$CLEAN_REPORT" caddy_named_container_inventory gymbeam-caddy
+if grep -Fq 'logs ' "$FIXTURE_ROOT/docker-events"; then
+  echo 'Checkout scope unexpectedly read production app logs.' >&2
+  exit 1
+fi
 
 : > "$FIXTURE_ROOT/curl-events"
 : > "$FIXTURE_ROOT/docker-events"
-M1_SCOPE_REPORT="$(DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+M1_LOG_FIXTURE="$(printf '%s\n' \
+  '{"timestamp":"2026-11-27T12:00:00.000Z","level":"info","event":"training_refresh_worker_started","profileId":1,"generation":777,"attempt":2,"sourceChangeCount":1}' \
+  '{"timestamp":"2026-11-27T12:00:04.000Z","level":"error","event":"training_refresh_worker_failed","profileId":1,"generation":777,"failedStage":"private-stage","errorType":"PrivateError","message":"private-health-value-89.4","stack":"private-stack"}')"
+M1_SCOPE_REPORT="$(DOCKER_LOG_OUTPUT="$M1_LOG_FIXTURE" DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
 assert_field "$M1_SCOPE_REPORT" diagnostic_status complete
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_inventory_status available
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_found yes
@@ -424,6 +442,26 @@ assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_training_source_chang
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_source_changes_touching_target_model_date 4
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_target_date_changes_acknowledged_in_window 2
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_incident_target_date_changes_unacknowledged_now 1
+M1_APP_LOG_PAYLOAD="$(awk -F= '$1 == "m1_production_app_log_summary_b64" { sub(/^[^=]*=/, ""); print; exit }' <<<"$M1_SCOPE_REPORT")"
+[[ "$M1_APP_LOG_PAYLOAD" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || {
+  echo 'M1 app-log aggregate payload was missing or malformed.' >&2
+  exit 1
+}
+M1_APP_LOG_SUMMARY="$(printf '%s' "$M1_APP_LOG_PAYLOAD" | base64 --decode)"
+M1_APP_LOG_STATUS="$(M1_APP_LOG_SUMMARY="$M1_APP_LOG_SUMMARY" node --input-type=module -e '
+const summary = JSON.parse(process.env.M1_APP_LOG_SUMMARY ?? "null");
+if (summary?.eventCounts?.training_refresh_worker_started !== 1
+  || summary?.eventCounts?.training_refresh_worker_failed !== 1
+  || summary?.acceptedRecords !== 2) process.exit(1);
+if (JSON.stringify(summary).includes("private-health-value-89.4")
+  || JSON.stringify(summary).includes("private-stack") || Object.keys(summary).includes("profileId")) process.exit(2);
+process.stdout.write(summary.status);
+')"
+[[ "$M1_APP_LOG_STATUS" == complete ]] || { echo 'M1 app-log aggregate did not preserve safe worker counts.' >&2; exit 1; }
+grep -Fq 'logs --since=2026-11-25T00:00:00Z --until=2026-12-01T00:00:00Z --tail=10001 bodycast-app-prod' "$FIXTURE_ROOT/docker-events" || {
+  echo 'M1-only diagnostic did not read app logs with the fixed UTC window and tail cap.' >&2
+  exit 1
+}
 assert_field "$M1_SCOPE_REPORT" auth_runtime_candidate_compose_match not_checked
 assert_field "$M1_SCOPE_REPORT" auth_runtime_diagnostic_status not_checked
 assert_field "$M1_SCOPE_REPORT" public_api_health_status not_checked

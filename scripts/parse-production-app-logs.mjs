@@ -5,13 +5,45 @@ export const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024;
 export const MAX_LINES = 20_000;
 
-const EVENT_NAMES = Object.freeze([
+export const PRODUCTION_APP_LOG_EVENT_NAMES = Object.freeze([
   "application_startup",
   "health_sync_received",
   "health_sync_success",
   "health_sync_failed",
+  "health_sync_unauthorized",
+  "health_sync_body_read_failed",
+  "health_sync_invalid_content_type",
+  "health_sync_invalid_json",
+  "health_sync_range_normalization_failed",
+  "health_sync_normalization_failed",
+  "health_sync_normalization_unexpected_failed",
+  "health_sync_validation_failed",
+  "health_sync_http_response",
+  "health_sync_stage_started",
+  "health_sync_stage_timing",
   "training_match_after_sync_failed",
   "stepper_reconciliation_after_sync_failed",
+  "training_refresh_worker_started",
+  "training_refresh_worker_completed",
+  "training_refresh_worker_failed",
+  "training_refresh_worker_retry_persist_failed",
+  "training_refresh_worker_lease_lost",
+  "training_refresh_worker_lease_renewal_failed",
+  "training_refresh_worker_poll_failed",
+  "training_refresh_worker_ready",
+  "training_refresh_job_stuck",
+  "training_refresh_stalled_lease_revoked",
+  "training_refresh_null_deadline_recovered",
+  "training_refresh_legacy_stepper_block_unrecoverable",
+  "training_refresh_legacy_stepper_block_recovered",
+  "training_refresh_production_generation_not_current",
+  "training_refresh_orphan_job_recovered",
+  "training_refresh_recovery_evidence_insufficient",
+  "training_refresh_active_energy_convergence_recovered",
+  "training_refresh_liveness_audit_failed",
+  "active_energy_publication_not_current",
+  "health_strength_active_energy_refresh_deferred",
+  "experimental_strength_active_energy_handoff_failed",
   "experimental_stepper_active_energy_shadow_failed",
   "experimental_strength_active_energy_refresh_failed",
   "experimental_stepper_glycogen_demand_shadow_failed",
@@ -26,11 +58,11 @@ const EVENT_NAMES = Object.freeze([
   "health_sync_retention_pruned",
   "health_sync_retention_prune_failed",
 ]);
+export const PRODUCTION_APP_LOG_LEVELS = Object.freeze(["info", "warn", "error"]);
 
-const EVENT_NAME_SET = new Set(EVENT_NAMES);
-const LEVELS = Object.freeze(["info", "warn", "error"]);
-const LEVEL_SET = new Set(LEVELS);
-const EMPTY_COUNTS = () => Object.fromEntries(EVENT_NAMES.map((event) => [event, 0]));
+const EVENT_NAME_SET = new Set(PRODUCTION_APP_LOG_EVENT_NAMES);
+const LEVEL_SET = new Set(PRODUCTION_APP_LOG_LEVELS);
+const EMPTY_COUNTS = () => Object.fromEntries(PRODUCTION_APP_LOG_EVENT_NAMES.map((event) => [event, 0]));
 
 function validTimestamp(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
@@ -145,7 +177,8 @@ async function readStdinBounded(stream) {
   return { input: Buffer.concat(chunks, byteLength), truncated };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.env.BODYCAST_PRODUCTION_LOG_SUMMARY === "1"
+  || (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)) {
   const unavailable = process.argv.includes("--unavailable");
   const { input, truncated } = unavailable
     ? { input: null, truncated: false }

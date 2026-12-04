@@ -122,7 +122,7 @@ jobs:
             echo "- current-main CI: $CI_URL"
             echo "- Migration Safety CI: $MIGRATION_CI_URL"
             if [[ "$DIAGNOSTIC_SCOPE" == "m1-active-energy" ]]; then
-              echo "- production scope: read-only checkout identity/cleanliness, app container state plus embedded image release label only, database health, and restricted Active Energy aggregates plus sanitized W56/W72 evidence; does not read app environment variables or logs; skips Compose/Auth/Brevo, rollback-image, database-schema, and public HTTP diagnostics; no database writes, DDL, Docker lifecycle/configuration changes, checkout, fetch, Caddy, or traffic operations"
+              echo "- production scope: read-only checkout identity/cleanliness, app container state plus embedded image release label, database health, restricted Active Energy aggregates, sanitized W56/W72 evidence, and a bounded sanitized app-log summary for 2026-11-25 through 2026-12-01 (10,001-line Docker cap; 4 MiB parser cap); raw log records stay on the VPS and are never emitted; skips Compose/Auth/Brevo, rollback-image, database-schema, and public HTTP diagnostics; no database writes, DDL, Docker lifecycle/configuration changes, checkout, fetch, Caddy, or traffic operations"
             else
               echo "- production scope: read-only checkout/container identity and health, candidate Compose/runtime config equality, sanitized Auth/Brevo/Shortcut runtime readiness, restricted aggregate energy inventory, Workout 56 shadow/canonical-input fingerprint and reconciliation-writer-target flags, fixed rollback-image pin inspection, schema inspection, and public maintenance/API/UI probes; raw shadow payload is held only in a mode-600 temporary capture and sanitized before logs; no database writes, Docker lifecycle/configuration changes, checkout, fetch, Caddy, or traffic operations"
             fi
@@ -247,6 +247,11 @@ jobs:
             printf 'BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE=%s\n' "$DIAGNOSTIC_SCOPE"
             if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
               printf 'BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA=%s\n' "$RELEASE_SHA"
+              APP_LOG_PARSER_B64="$(base64 -w0 scripts/parse-production-app-logs.mjs)"
+              [[ "$APP_LOG_PARSER_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ && ${#APP_LOG_PARSER_B64} -le 65536 ]] || {
+                echo "::error::Bounded production app-log parser payload is malformed."; exit 1;
+              }
+              printf 'BODYCAST_APP_LOG_PARSER_B64=%s\n' "$APP_LOG_PARSER_B64"
             fi
             if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
               printf 'APP_HOST_B64=%s\n' "$APP_HOST_B64"

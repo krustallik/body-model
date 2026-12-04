@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { sanitizeCheckoutDiagnosticOutput, STEPPER_SHADOW_REVISION } from "../scripts/production-stepper-shadow-diagnostic.mjs";
+import { summarizeProductionAppLogs } from "../scripts/parse-production-app-logs.mjs";
 
 function canonicalize(value) {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -59,6 +60,27 @@ function validRow(resultExtension = {}) {
 }
 
 describe("production Workout 56 shadow diagnostic sanitizer", () => {
+  it("prints bounded Active Energy worker-log counts without raw records or identifiers", () => {
+    const raw = [
+      JSON.stringify({ timestamp: "2026-11-27T12:00:00.000Z", level: "info", event: "training_refresh_worker_started", profileId: 1, generation: 777 }),
+      JSON.stringify({ timestamp: "2026-11-27T12:00:04.000Z", level: "error", event: "training_refresh_worker_failed", profileId: 1, generation: 777,
+        failedStage: "private-stage", errorType: "PrivateError", message: "private-health-value-89.4", stack: "private-stack" }),
+    ].join("\n") + "\n";
+    const aggregate = summarizeProductionAppLogs(raw);
+    const report = `m1_production_app_log_summary_b64=${Buffer.from(JSON.stringify(aggregate)).toString("base64")}`;
+
+    const output = sanitizeCheckoutDiagnosticOutput(report);
+
+    expect(output).toContain("m1_production_app_log_status=complete");
+    expect(output).toContain("m1_production_app_log_event_training_refresh_worker_started=1");
+    expect(output).toContain("m1_production_app_log_event_training_refresh_worker_failed=1");
+    expect(output).toContain("m1_production_app_log_level_error=1");
+    expect(output).not.toContain("m1_production_app_log_summary_b64");
+    for (const secret of ["777", "private-stage", "PrivateError", "private-health-value-89.4", "private-stack", "profileId"]) {
+      expect(output).not.toContain(secret);
+    }
+  });
+
   it("checks persisted payload binding without printing kcal, mass, source ids, or hashes", () => {
     const row = validRow();
     const privateValues = ["301.75", "89.9", "private-source-id", row.sourceFingerprint, row.result.inputFingerprint];

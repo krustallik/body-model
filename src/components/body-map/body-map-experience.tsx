@@ -35,6 +35,14 @@ THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
 THREE.Mesh.prototype.raycast = acceleratedRaycast;
 const EMPTY_DEFAULT_HIDDEN_CONTEXT_MESH_IDS: string[] = [];
 
+export function isBodyMapMeshPotentialRaycastCandidate(
+  meshId: string,
+  contextPresentation: unknown,
+  defaultHiddenContextMeshIds: readonly string[],
+) {
+  return !defaultHiddenContextMeshIds.includes(meshId) && contextPresentation !== "body-silhouette-context";
+}
+
 type ManifestRegion = {
   visualRegionId: string;
   meshId: string;
@@ -862,13 +870,28 @@ function FullBodyScene({
     const regionByMeshId = new Map(manifest.visualIdentity.supportedRegions.map((region) => [region.meshId, region]));
     const nodeByMeshId = new Map<string, THREE.Object3D>();
     const acceleratedGeometries = new Set<THREE.BufferGeometry>();
+    const raycastCandidateGeometries = new Set<THREE.BufferGeometry>();
+    clone.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) return;
+      let identityNode: THREE.Object3D | null = object;
+      while (identityNode && typeof identityNode.userData.bodycastMeshId !== "string") identityNode = identityNode.parent;
+      if (!identityNode) {
+        // Preserve the existing acceleration for meshes without Body Map identity metadata.
+        raycastCandidateGeometries.add(object.geometry);
+        return;
+      }
+      const meshId = identityNode.userData.bodycastMeshId;
+      if (typeof meshId !== "string" || isBodyMapMeshPotentialRaycastCandidate(meshId, identityNode.userData.bodycastContextPresentation, defaultHiddenContextMeshIds)) {
+        raycastCandidateGeometries.add(object.geometry);
+      }
+    });
     clone.traverse((object) => {
       const meshId = object.userData.bodycastMeshId;
       if (typeof meshId === "string") nodeByMeshId.set(meshId, object);
       if (object instanceof THREE.Mesh) {
         object.raycast = acceleratedRaycast;
         if (!acceleratedGeometries.has(object.geometry)) {
-          if (!object.geometry.boundsTree) object.geometry.computeBoundsTree({ indirect: true });
+          if (raycastCandidateGeometries.has(object.geometry) && !object.geometry.boundsTree) object.geometry.computeBoundsTree({ indirect: true });
           acceleratedGeometries.add(object.geometry);
         }
       }

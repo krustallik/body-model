@@ -5,6 +5,7 @@ import type {
   BodyCompositionReferenceMeasurementInput,
 } from "./reference-measurement.schema";
 import {
+  BODY_COMPOSITION_UNCERTAINTY_BASES,
   BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION,
   BODY_COMPOSITION_REFERENCE_SOURCE,
 } from "./reference-measurement.schema";
@@ -41,7 +42,10 @@ function dateOnly(value: Date): string {
 
 function toDto(record: MeasurementRecord): BodyCompositionReferenceMeasurementDto {
   if (record.source !== BODY_COMPOSITION_REFERENCE_SOURCE
-      || record.schemaVersion !== BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION) {
+      || record.schemaVersion !== BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION
+      || !BODY_COMPOSITION_UNCERTAINTY_BASES.includes(
+        record.uncertaintyBasis as (typeof BODY_COMPOSITION_UNCERTAINTY_BASES)[number],
+      )) {
     throw new Error("unsupported body-composition reference measurement schema");
   }
   return {
@@ -53,8 +57,8 @@ function toDto(record: MeasurementRecord): BodyCompositionReferenceMeasurementDt
     protocolNotes: record.protocolNotes,
     weightKg: record.weightKg.toNumber(),
     bodyFatPercent: record.bodyFatPercent.toNumber(),
-    weightUncertaintyKg: record.weightUncertaintyKg.toNumber(),
-    bodyFatUncertaintyPercentagePoints: record.bodyFatUncertaintyPercentagePoints.toNumber(),
+    weightUncertaintyKg: record.weightUncertaintyKg?.toNumber() ?? null,
+    bodyFatUncertaintyPercentagePoints: record.bodyFatUncertaintyPercentagePoints?.toNumber() ?? null,
     uncertaintyBasis: record.uncertaintyBasis as BodyCompositionReferenceMeasurementDto["uncertaintyBasis"],
     schemaVersion: BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION,
   };

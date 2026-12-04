@@ -17,7 +17,7 @@ const input: BodyCompositionReferenceMeasurementInput = {
 };
 
 function record(data: Record<string, unknown>, id = 4) {
-  const numeric = (name: string) => ({ toNumber: () => data[name] as number });
+  const numeric = (name: string) => data[name] === null ? null : ({ toNumber: () => data[name] as number });
   return {
     ...data,
     id,
@@ -69,6 +69,37 @@ describe("BodyCompositionReferenceMeasurementRepository", () => {
     expect(dailyHealthData.update).not.toHaveBeenCalled();
     expect(dailyHealthData.upsert).not.toHaveBeenCalled();
     expect(dailyHealthData.create).not.toHaveBeenCalled();
+  });
+
+  it("preserves explicitly unquantified uncertainty on a confirmed device reference", async () => {
+    const unknownUncertainty = {
+      ...input,
+      deviceModel: "InBody 580",
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified" as const,
+    };
+    const create = vi.fn(async ({ data }: { data: Record<string, unknown> }) => record(data));
+    const repository = new BodyCompositionReferenceMeasurementRepository({
+      bodyCompositionReferenceMeasurement: { create, findMany: vi.fn(), findUnique: vi.fn() },
+    } as unknown as PrismaClient);
+
+    await expect(repository.create(42, unknownUncertainty)).resolves.toMatchObject({
+      created: true,
+      measurement: {
+        deviceModel: "InBody 580",
+        weightUncertaintyKg: null,
+        bodyFatUncertaintyPercentagePoints: null,
+        uncertaintyBasis: "unquantified",
+      },
+    });
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({
+      profileId: 42,
+      deviceModel: "InBody 580",
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+    }) }));
   });
 
   it("lists only this profile and applies both date and entry-time as-of bounds", async () => {

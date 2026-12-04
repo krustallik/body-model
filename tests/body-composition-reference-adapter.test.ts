@@ -44,6 +44,26 @@ describe("bodyCompositionReferencesAsOf", () => {
     }]);
   });
 
+  it("carries an explicit unquantified status without deriving numeric error bounds", () => {
+    expect(bodyCompositionReferencesAsOf([measurement({
+      deviceModel: "InBody 580",
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+    })], {
+      measuredOnThrough: "2026-12-01",
+      enteredBefore: "2026-12-02T00:00:00.000Z",
+    })).toMatchObject([{
+      deviceModel: "InBody 580",
+      uncertainty: {
+        basis: "unquantified",
+        weightStandardDeviationKg: null,
+        bodyFatStandardDeviationPercentagePoints: null,
+      },
+      derived: { fatMassKg: 16, fatFreeMassKg: 64 },
+    }]);
+  });
+
   it("excludes future measurements and backdated entries not yet known at the snapshot cutoff", () => {
     const records = [
       measurement({ id: 1 }),

@@ -10,20 +10,23 @@ function emptyDelegate() {
 
 function measurementRow(input: {
   id: number; measuredOn: string; enteredAt: string; weightKg: number; bodyFatPercent: number;
+  deviceModel?: string; weightUncertaintyKg?: number | null;
+  bodyFatUncertaintyPercentagePoints?: number | null; uncertaintyBasis?: string;
 }) {
-  const decimalValue = (value: number) => ({ toNumber: () => value });
+  const decimalValue = (value: number | null) => value === null ? null : ({ toNumber: () => value });
   return {
     id: input.id,
     measuredOn: new Date(`${input.measuredOn}T00:00:00.000Z`),
     enteredAt: new Date(input.enteredAt),
     source: "INBODY",
-    deviceModel: "InBody 770",
+    deviceModel: input.deviceModel ?? "InBody 770",
     protocolNotes: null,
     weightKg: decimalValue(input.weightKg),
     bodyFatPercent: decimalValue(input.bodyFatPercent),
-    weightUncertaintyKg: decimalValue(0.2),
-    bodyFatUncertaintyPercentagePoints: decimalValue(2.8),
-    uncertaintyBasis: "published-study",
+    weightUncertaintyKg: decimalValue(input.weightUncertaintyKg === undefined ? 0.2 : input.weightUncertaintyKg),
+    bodyFatUncertaintyPercentagePoints: decimalValue(input.bodyFatUncertaintyPercentagePoints === undefined
+      ? 2.8 : input.bodyFatUncertaintyPercentagePoints),
+    uncertaintyBasis: input.uncertaintyBasis ?? "published-study",
     schemaVersion: 1,
   };
 }
@@ -99,7 +102,17 @@ describe("Physiology V7 runtime observation loading", () => {
       strengthDiarySession: emptyDelegate(),
       bodyCompositionReferenceMeasurement: {
         findMany: async () => [
-          measurementRow({ id: 11, measuredOn: "2033-04-02", enteredAt: "2033-04-02T12:00:00.000Z", weightKg: 80, bodyFatPercent: 20 }),
+          measurementRow({
+            id: 11,
+            measuredOn: "2033-04-02",
+            enteredAt: "2033-04-02T12:00:00.000Z",
+            weightKg: 80,
+            bodyFatPercent: 20,
+            deviceModel: "InBody 580",
+            weightUncertaintyKg: null,
+            bodyFatUncertaintyPercentagePoints: null,
+            uncertaintyBasis: "unquantified",
+          }),
           // A retrospective entry must not leak into snapshots computed before it was entered.
           measurementRow({ id: 12, measuredOn: "2033-04-02", enteredAt: "2033-04-04T12:00:00.000Z", weightKg: 79.8, bodyFatPercent: 19.8 }),
           // A future measurement date is never visible to earlier model days.
@@ -143,8 +156,20 @@ describe("Physiology V7 runtime observation loading", () => {
     expect(rebuilt.days[0]!.observations).not.toHaveProperty("bodyCompositionReferenceSnapshot");
     expect(rebuilt.days[1]!.observations.bodyCompositionReferenceSnapshot).toMatchObject({
       schemaVersion: 1,
-      references: [{ measurementId: 11, measuredOn: "2033-04-02", source: "INBODY",
-        uncertainty: { basis: "published-study", bodyFatStandardDeviationPercentagePoints: 2.8 } }],
+      references: [{
+        measurementId: 11,
+        measuredOn: "2033-04-02",
+        source: "INBODY",
+        deviceModel: "InBody 580",
+        weightKg: 80,
+        bodyFatPercent: 20,
+        uncertainty: {
+          basis: "unquantified",
+          weightStandardDeviationKg: null,
+          bodyFatStandardDeviationPercentagePoints: null,
+        },
+        derived: { fatMassKg: 16, fatFreeMassKg: 64 },
+      }],
     });
     expect(rebuilt.days.map(({ resultingState }) => resultingState.compartments))
       .toEqual(withoutReferences.days.map(({ resultingState }) => resultingState.compartments));

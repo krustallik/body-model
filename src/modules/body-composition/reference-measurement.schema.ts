@@ -11,6 +11,7 @@ export const BODY_COMPOSITION_UNCERTAINTY_BASES = [
   "device-reported",
   "published-study",
   "operator-estimate",
+  "unquantified",
 ] as const;
 
 const measuredValue = (maximum: number) => z.number().finite().positive().max(maximum)
@@ -18,8 +19,9 @@ const measuredValue = (maximum: number) => z.number().finite().positive().max(ma
     "measurement values may have at most three decimal places");
 
 /**
- * Uncertainty values are required marginal standard deviations (1 SD), not
- * confidence intervals. No device-independent default is applied.
+ * Uncertainty values, when available, are marginal standard deviations (1 SD),
+ * not confidence intervals. Unknown uncertainty is explicit; no device-
+ * independent default is applied.
  */
 export const BodyCompositionReferenceMeasurementInputSchema = z.object({
   measuredOn: CalendarDateSchema,
@@ -30,10 +32,20 @@ export const BodyCompositionReferenceMeasurementInputSchema = z.object({
   bodyFatPercent: z.number().finite().min(0).max(100)
     .refine((value) => Math.abs(value * 1_000 - Math.round(value * 1_000)) < 1e-7,
       "measurement values may have at most three decimal places"),
-  weightUncertaintyKg: measuredValue(MODEL_INPUT_LIMITS.weightKg.maximumInclusive),
-  bodyFatUncertaintyPercentagePoints: measuredValue(100),
+  weightUncertaintyKg: measuredValue(MODEL_INPUT_LIMITS.weightKg.maximumInclusive).nullable(),
+  bodyFatUncertaintyPercentagePoints: measuredValue(100).nullable(),
   uncertaintyBasis: z.enum(BODY_COMPOSITION_UNCERTAINTY_BASES),
-}).strict();
+}).strict().superRefine((value, context) => {
+  const bothUnknown = value.weightUncertaintyKg === null
+    && value.bodyFatUncertaintyPercentagePoints === null;
+  if (bothUnknown !== (value.uncertaintyBasis === "unquantified")) {
+    context.addIssue({
+      code: "custom",
+      path: ["uncertaintyBasis"],
+      message: "use unquantified only when both marginal standard deviations are unknown",
+    });
+  }
+});
 
 export type BodyCompositionReferenceMeasurementInput =
   z.infer<typeof BodyCompositionReferenceMeasurementInputSchema>;

@@ -168,10 +168,10 @@ model BodyCompositionReferenceMeasurement {
   protocolNotes                      String?  @db.VarChar(500)
   weightKg                           Decimal  @db.Decimal(7, 3)
   bodyFatPercent                     Decimal  @db.Decimal(6, 3)
-  /// Marginal standard uncertainty (1 SD), in kg.
-  weightUncertaintyKg                Decimal  @db.Decimal(7, 3)
-  /// Marginal standard uncertainty (1 SD), in percentage points.
-  bodyFatUncertaintyPercentagePoints Decimal  @db.Decimal(6, 3)
+  /// Marginal standard uncertainty (1 SD), in kg; null means unquantified.
+  weightUncertaintyKg                Decimal? @db.Decimal(7, 3)
+  /// Marginal standard uncertainty (1 SD), in percentage points; null means unquantified.
+  bodyFatUncertaintyPercentagePoints Decimal? @db.Decimal(6, 3)
   uncertaintyBasis                   String   @db.VarChar(32)
   schemaVersion                      Int      @default(1)
   profile                            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)

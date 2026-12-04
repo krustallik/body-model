@@ -32,8 +32,28 @@ describe("BodyCompositionReferenceMeasurementInputSchema", () => {
     ["out-of-range body fat", { bodyFatPercent: 100.1 }],
     ["over-precision weight", { weightKg: 80.1234 }],
     ["unknown field", { bmrKcal: 1700 }],
+    ["unknown uncertainty without its explicit basis", {
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+    }],
+    ["numeric uncertainty marked unquantified", { uncertaintyBasis: "unquantified" }],
   ])("rejects %s", (_label, patch) => {
     expect(BodyCompositionReferenceMeasurementInputSchema.safeParse({ ...validInput, ...patch }).success)
       .toBe(false);
+  });
+
+  it("represents unknown marginal standard deviations explicitly without inventing bounds", () => {
+    expect(BodyCompositionReferenceMeasurementInputSchema.parse({
+      ...validInput,
+      deviceModel: "InBody 580",
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+    })).toMatchObject({
+      deviceModel: "InBody 580",
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+    });
   });
 });

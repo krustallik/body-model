@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
-import { RESISTANCE, SESSION_STATUS, TRAINING_LIMITS } from "@/modules/training/training.constants";
+import { ENTRY_MODE, RESISTANCE, SESSION_STATUS, TRAINING_LIMITS } from "@/modules/training/training.constants";
 import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
 import {
   setExecutionOverrideReadSchema,
@@ -1538,6 +1538,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       sessionId={sessionId}
       backHref={returnHref}
       programName={trainingSessionTitle(session.programName, uk)}
+      dateOnlySession={session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE}
       exercise={current}
       previousExercise={previousExercise}
       nextExercise={nextExercise}

@@ -1997,7 +1997,9 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
                                   ? `${uk ? "власна вага" : "bodyweight"} +${formatLoadKg(additionalLoadKg, intlLocale)} ${uk ? "кг" : "kg"}`
                                   : (uk ? "власна вага" : "bodyweight")
                                 : "";
-                          const clockIso = setCompletionTimestampIso(set);
+                          const clockIso = session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE
+                            ? null
+                            : setCompletionTimestampIso(set);
                           return (
                             <li className={styles.historicalSetRow} key={set.id}>
                               <span>

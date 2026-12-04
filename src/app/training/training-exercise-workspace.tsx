@@ -86,6 +86,7 @@ type TrainingExerciseWorkspaceProps = {
   sessionId: number;
   backHref: string;
   programName: string;
+  dateOnlySession?: boolean;
   exercise: StrengthSessionExerciseDto;
   previousExercise?: StrengthSessionExerciseDto | null;
   nextExercise?: StrengthSessionExerciseDto | null;
@@ -194,6 +195,7 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
     sessionId,
     backHref,
     programName,
+    dateOnlySession = false,
     exercise,
     previousExercise = null,
     nextExercise = null,
@@ -620,6 +622,7 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
         <ExercisePane
           uk={uk}
           exercise={target}
+          dateOnlySession={dateOnlySession}
           interactive={interactive}
           draft={interactive ? draft : emptySetDraft()}
           editingSetId={interactive ? editingSetId : null}

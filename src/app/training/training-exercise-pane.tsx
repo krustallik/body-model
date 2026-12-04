@@ -126,6 +126,7 @@ function formatHistoryDate(iso: string, uk: boolean): string {
 export type ExercisePaneProps = {
   uk: boolean;
   exercise: StrengthSessionExerciseDto;
+  dateOnlySession?: boolean;
   interactive: boolean;
   draft: SetDraft;
   editingSetId: number | null;
@@ -598,6 +599,7 @@ function LiveLoggedSetRow({
   exercise,
   set,
   uk,
+  dateOnlySession,
   interactive,
   editing,
   actionsOpen,
@@ -617,6 +619,7 @@ function LiveLoggedSetRow({
   exercise: StrengthSessionExerciseDto;
   set: StrengthSetDto;
   uk: boolean;
+  dateOnlySession: boolean;
   interactive: boolean;
   editing: boolean;
   actionsOpen: boolean;
@@ -710,7 +713,7 @@ function LiveLoggedSetRow({
     }
   }
 
-  const clockIso = setCompletionTimestampIso(set);
+  const clockIso = dateOnlySession ? null : setCompletionTimestampIso(set);
   const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
   const asymmetricReps = parsedOverride.success ? parsedOverride.data.reps : undefined;
 
@@ -796,6 +799,7 @@ export function ExercisePane(props: ExercisePaneProps) {
   const {
     uk,
     exercise,
+    dateOnlySession = false,
     interactive,
     draft,
     editingSetId,
@@ -1122,6 +1126,7 @@ export function ExercisePane(props: ExercisePaneProps) {
                     exercise={exercise}
                     set={set}
                     uk={uk}
+                    dateOnlySession={dateOnlySession}
                     interactive={interactive}
                     editing={editingSetId === set.id}
                     actionsOpen={openSetActionsKey === actionKey}

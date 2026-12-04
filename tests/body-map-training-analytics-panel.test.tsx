@@ -217,7 +217,8 @@ describe("Body Map training analytics panel", () => {
     expect(within(exercise).getByText(/summarizes the recorded set results/)).toBeTruthy();
     expect(within(exercise).getByRole("img", { name: "Logged load trend" })).toBeTruthy();
     expect(within(exercise).getAllByRole("link", { name: "Review session" })).toHaveLength(6);
-    expect(within(exercise).getAllByRole("listitem").some((item) => item.textContent?.includes("Set 1: 8 reps · 20 kg · RIR 2 · 90 s rest"))).toBe(true);
+    expect(within(exercise).getAllByRole("listitem").some((item) => item.textContent?.includes("Set 1: 8 reps · 20 kg · RIR 2"))).toBe(true);
+    expect(within(exercise).queryByText(/s rest|с відпочинку/)).toBeNull();
     expect(within(exercise).getAllByText(/No sleep record found; this does not mean zero sleep/)).toHaveLength(6);
   });
 
@@ -249,7 +250,8 @@ describe("Body Map training analytics panel", () => {
     expect(within(exercise).getByText("Deload")).toBeTruthy();
     expect(within(exercise).getAllByRole("link", { name: "Review session" }).at(-1)?.getAttribute("href"))
       .toMatch(/\/training\/sessions\/6\?exercise=1/);
-    expect(within(exercise).getAllByRole("listitem").some((item) => item.textContent?.includes("8 reps · 30 kg · RIR 2 · 90 s rest"))).toBe(true);
+    expect(within(exercise).getAllByRole("listitem").some((item) => item.textContent?.includes("8 reps · 30 kg · RIR 2"))).toBe(true);
+    expect(within(exercise).queryByText(/s rest|с відпочинку/)).toBeNull();
     expect(within(exercise).getByText(/7.5 h · 1 segments · daily health record/)).toBeTruthy();
     expect(within(exercise).getAllByText(/Food-log completeness, personal targets, and 7\/28-day averages are unavailable here/)).toHaveLength(6);
   });

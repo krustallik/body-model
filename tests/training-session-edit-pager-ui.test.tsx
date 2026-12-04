@@ -1742,6 +1742,7 @@ describe("Session edit exercise pager", () => {
     await waitFor(() => expect(scrollTo).toHaveBeenCalled());
 
     await user.click(within(historySet).getByRole("button", { name: "Edit set 1" }));
+    expect(within(historySet).queryByLabelText(/Rest before set/i)).toBeNull();
     await user.clear(within(historySet).getByLabelText("Reps"));
     await user.type(within(historySet).getByLabelText("Reps"), "11");
     await user.clear(within(historySet).getByLabelText("Weight, kg"));
@@ -1755,13 +1756,14 @@ describe("Session edit exercise pager", () => {
       "/api/v1/training/sessions/40/sets/71",
       expect.objectContaining({
         method: "PATCH",
-        body: JSON.stringify({ reps: 11, rir: 2, restBeforeSeconds: null, comment: null, weightKg: 30 }),
+        body: JSON.stringify({ reps: 11, rir: 2, comment: null, weightKg: 30 }),
       }),
     );
     const patch = vi.mocked(fetch).mock.calls.find(([input, init]) => (
       String(input) === "/api/v1/training/sessions/40/sets/71" && init?.method === "PATCH"
     ));
     expect(String(patch?.[1]?.body)).not.toContain("completedAt");
+    expect(JSON.parse(String(patch?.[1]?.body))).not.toHaveProperty("restBeforeSeconds");
     await waitFor(() => expect(scrollTo).toHaveBeenCalled());
     expect(screen.queryByRole("heading", { name: /September 1/i })).toBeNull();
   });

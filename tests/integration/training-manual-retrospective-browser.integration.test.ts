@@ -126,6 +126,7 @@ async function createFirstSet(page: Page, mode: "none" | "program", date: string
   const exerciseSelect = page.locator("select");
   await exerciseSelect.waitFor();
   await exerciseSelect.selectOption(String(exerciseId));
+  expect(await page.getByText(/Відпочинок перед підходом|Rest before set/i).count()).toBe(0);
   const numberInputs = page.locator('input[type="number"]');
   await numberInputs.nth(0).fill("8");
   await numberInputs.nth(1).fill("20");
@@ -189,7 +190,9 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       data: {
         profileId: profile.id,
         name: exerciseName,
-        stableKey: `t3_browser_${userId.replaceAll("-", "")}`,
+        // A registered mapping lets the same isolated owner fixture exercise
+        // the real Body Map projection through its authenticated route.
+        stableKey: "incline_dumbbell_press_30deg",
       },
       select: { id: true },
     });
@@ -347,6 +350,10 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       await page.getByText(/факт 1|logged 1/i).waitFor();
       await page.getByText(/#1 8×20kg/i).waitFor();
       await page.getByText(/час недоступний|time unavailable/i).waitFor();
+      await prisma.strengthSet.updateMany({
+        where: { sessionExercise: { sessionId } },
+        data: { restBeforeSeconds: 90 },
+      });
       await page.getByRole("link", { name: /Редагувати|Edit/i }).click();
       await page.waitForURL(new RegExp(`/training/sessions/${sessionId}/edit`));
       await page.getByText(/час недоступний|time unavailable/i).waitFor();
@@ -360,6 +367,7 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       })).resolves.toEqual({ status: "COMPLETED", entryMode: "MANUAL_RETROSPECTIVE", trainingLocalDate: date });
 
       await page.getByRole("button", { name: /Редагувати підхід 1|Edit set 1/i }).click();
+      expect(await page.getByLabel(/Rest before set|Відпочинок перед/i).count()).toBe(0);
       const repsInput = page.getByLabel(/Повтори|Reps/i);
       await repsInput.fill("10");
       expect(await repsInput.inputValue()).toBe("10");
@@ -370,6 +378,7 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       await page.getByRole("button", { name: /Оновити підхід|Update set/i }).click();
       const updateResponse = await updateResponsePromise;
       expect(updateResponse.status(), await updateResponse.text()).toBe(200);
+      expect(JSON.parse(updateResponse.request().postData() ?? "{}")).not.toHaveProperty("restBeforeSeconds");
       await expect.poll(async () => (await prisma.strengthSet.findFirst({
         where: { sessionExercise: { sessionId } },
         orderBy: { setNumber: "asc" },
@@ -378,7 +387,7 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
         where: { sessionExercise: { sessionId } },
         orderBy: { setNumber: "asc" },
       });
-      expect(firstSet).toMatchObject({ reps: 10, completedAt: null });
+      expect(firstSet).toMatchObject({ reps: 10, completedAt: null, restBeforeSeconds: 90 });
 
       await page.getByLabel(/Повтори|Reps/i).fill("6");
       await page.getByLabel(/Вага|Weight/i).fill("22");
@@ -559,6 +568,94 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
         dailyHealthDataId: healthDay.id,
         sourceIdentity: `ext:t3-no-sync-browser-${userId}`,
       });
+    } finally {
+      await page.close();
+    }
+  }, 120_000);
+
+  it("serves timestamp-derived Body Map pace through authenticated Chromium, API, and PostgreSQL", async () => {
+    if (!origin || !browser || profileId === null || programId === null) {
+      throw new Error("B1 authenticated browser fixture was not initialized");
+    }
+    const training = new TrainingService(prisma);
+    const now = new Date();
+    const makeCompletedSession = async (daysAgo: number, intervalsSeconds: readonly [number, number]) => {
+      const session = await training.startSession(programId!, profileId!, DEFAULT_TIME_ZONE);
+      const exercise = session.exercises[0];
+      if (!exercise) throw new Error("B1 synthetic program has no exercise");
+      for (let index = 0; index < 3; index += 1) {
+        await training.createSet(session.id, exercise.id, {
+          reps: 8,
+          weightKg: 20,
+          rir: 2,
+        }, profileId!);
+      }
+      const completed = await training.finishSession(session.id, profileId!);
+      if (!completed) throw new Error("B1 synthetic session was unexpectedly deleted");
+      const sessionStart = new Date(now.getTime() - daysAgo * 86_400_000);
+      const setRows = await prisma.strengthSet.findMany({
+        where: { sessionExercise: { sessionId: session.id } },
+        orderBy: { setNumber: "asc" },
+        select: { id: true, setNumber: true },
+      });
+      for (const set of setRows) {
+        const offset = set.setNumber === 1 ? 0 : set.setNumber === 2 ? intervalsSeconds[0] : intervalsSeconds[0] + intervalsSeconds[1];
+        // Legacy raw rest values are deliberately different from timestamps;
+        // the displayed pace must derive only from completedAt observations.
+        await prisma.strengthSet.update({
+          where: { id: set.id },
+          data: {
+            completedAt: new Date(sessionStart.getTime() + offset * 1_000),
+            restBeforeSeconds: set.setNumber === 2 ? (daysAgo === 9 ? 900 : 15) : null,
+          },
+        });
+      }
+      await prisma.strengthDiarySession.update({
+        where: { id: session.id },
+        data: {
+          webStartedAt: sessionStart,
+          webEndedAt: new Date(sessionStart.getTime() + (intervalsSeconds[0] + intervalsSeconds[1] + 30) * 1_000),
+          effectiveAccountingAt: sessionStart,
+        },
+      });
+      return session.id;
+    };
+
+    const olderSessionId = await makeCompletedSession(9, [60, 120]);
+    const newerSessionId = await makeCompletedSession(2, [120, 180]);
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, timezoneId: DEFAULT_TIME_ZONE });
+    await addOwnerCookie(page);
+    try {
+      const analyticsResponse = page.waitForResponse((response) =>
+        response.url().includes("/api/v1/training/body-map/analytics") && response.request().method() === "GET",
+      );
+      const navigation = await page.goto(`${origin}/body-map`);
+      expect(navigation?.status()).toBe(200);
+      const response = await analyticsResponse;
+      expect(response.status(), await response.text()).toBe(200);
+      const body = await response.json() as { analytics?: {
+        groups?: Array<{ groupId: string; exercises: Array<{ stableKey: string; performanceTrend: { paceComparisons?: Array<{
+          previousSessionId: number;
+          currentSessionId: number;
+          previous: { firstHalf: { meanIntervalSeconds: number | null }; secondHalf: { meanIntervalSeconds: number | null } };
+          current: { firstHalf: { meanIntervalSeconds: number | null }; secondHalf: { meanIntervalSeconds: number | null } };
+        }> } }> }>;
+      } };
+      const exercise = body.analytics?.groups?.find(({ groupId }) => groupId === "chest")?.exercises
+        .find(({ stableKey }) => stableKey === "incline_dumbbell_press_30deg");
+      const comparison = exercise?.performanceTrend.paceComparisons?.find((item) =>
+        item.previousSessionId === olderSessionId && item.currentSessionId === newerSessionId,
+      );
+      expect(comparison).toMatchObject({
+        previous: { firstHalf: { meanIntervalSeconds: 60 }, secondHalf: { meanIntervalSeconds: 120 } },
+        current: { firstHalf: { meanIntervalSeconds: 120 }, secondHalf: { meanIntervalSeconds: 180 } },
+      });
+      const persistedLegacyRest = await prisma.strengthSet.findFirstOrThrow({
+        where: { sessionExercise: { sessionId: olderSessionId }, setNumber: 2 },
+        select: { restBeforeSeconds: true, completedAt: true },
+      });
+      expect(persistedLegacyRest).toMatchObject({ restBeforeSeconds: 900 });
+      expect(persistedLegacyRest.completedAt).toEqual(new Date(new Date(now.getTime() - 9 * 86_400_000).getTime() + 60_000));
     } finally {
       await page.close();
     }

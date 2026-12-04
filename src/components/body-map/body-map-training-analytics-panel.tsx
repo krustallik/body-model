@@ -358,7 +358,6 @@ function ExerciseDisclosure({
                     `${set.reps} ${uk ? "повт." : "reps"}`,
                     load,
                     set.rir === null ? null : `RIR ${set.rir}`,
-                    set.restBeforeSeconds === null ? null : `${set.restBeforeSeconds} ${uk ? "с відпочинку" : "s rest"}`,
                   ].filter(Boolean).join(" · ");
                   return <li key={set.id}>{uk ? `Підхід ${set.setNumber}` : `Set ${set.setNumber}`}: {details}</li>;
                 })}

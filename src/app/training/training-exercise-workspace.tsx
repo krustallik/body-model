@@ -36,7 +36,6 @@ export type SetDraft = {
   assistanceLoadKgSigned: string;
   bandNominalResistanceKg: string;
   rir: string;
-  restBeforeSeconds: string;
   comment: string;
 };
 
@@ -139,7 +138,6 @@ export function emptySetDraft(): SetDraft {
     assistanceLoadKgSigned: "",
     bandNominalResistanceKg: "",
     rir: "",
-    restBeforeSeconds: "",
     comment: "",
   };
 }
@@ -485,7 +483,6 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
       leftReps: "",
       rightReps: "",
       rir: set.rir == null ? "" : String(set.rir),
-      restBeforeSeconds: set.restBeforeSeconds == null ? "" : String(set.restBeforeSeconds),
     });
     setCopiedHint(true);
   }

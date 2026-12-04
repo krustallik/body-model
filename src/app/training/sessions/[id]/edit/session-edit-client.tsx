@@ -1019,19 +1019,11 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       setError(uk ? "Вкажіть повторення." : "Enter reps.");
       return;
     }
-    const restText = draft.restBeforeSeconds.trim();
-    const restBeforeSeconds = restText === "" ? null : Number(restText);
-    if (restBeforeSeconds !== null
-        && (!Number.isInteger(restBeforeSeconds) || restBeforeSeconds < 0 || restBeforeSeconds > TRAINING_LIMITS.maxRestBeforeSeconds)) {
-      setError(uk ? "Відпочинок має бути цілим числом секунд від 0 до 86 400." : "Rest must be a whole number of seconds from 0 to 86,400.");
-      return;
-    }
     const payload: Record<string, unknown> = {
       reps,
       comment: draft.comment.trim() ? draft.comment.trim() : null,
       rir: draft.rir.trim() === "" ? null : Number(draft.rir),
     };
-    if (editingSet !== null || restBeforeSeconds !== null) payload.restBeforeSeconds = restBeforeSeconds;
     if (draft.asymmetricRepsEnabled) {
       const left = Number(draft.leftReps);
       const right = Number(draft.rightReps);
@@ -1652,7 +1644,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             ? ""
             : String(set.bandNominalResistanceKg),
           rir: set.rir == null ? "" : String(set.rir),
-          restBeforeSeconds: set.restBeforeSeconds == null ? "" : String(set.restBeforeSeconds),
           comment: set.comment ?? "",
         });
       }}

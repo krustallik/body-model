@@ -42,7 +42,6 @@ export function ManualRetrospectiveClient() {
   const [reps, setReps] = useState("");
   const [loadKg, setLoadKg] = useState("");
   const [rir, setRir] = useState("");
-  const [restBeforeSeconds, setRestBeforeSeconds] = useState("");
   const [comment, setComment] = useState("");
   const [loading, setLoading] = useState(true);
   const [exercisesLoading, setExercisesLoading] = useState(false);
@@ -145,7 +144,6 @@ export function ManualRetrospectiveClient() {
     const firstSet: Record<string, unknown> = {
       reps: parsedReps,
       rir: rir === "" ? null : Number(rir),
-      restBeforeSeconds: restBeforeSeconds === "" ? null : Number(restBeforeSeconds),
       comment: comment.trim() || null,
     };
     if (selectedExercise.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
@@ -259,10 +257,6 @@ export function ManualRetrospectiveClient() {
           <label className={styles.field}>
             <span>{uk ? "RIR (необов’язково)" : "RIR (optional)"}</span>
             <input type="number" min="0" max="10" step="1" value={rir} onChange={(event) => setRir(event.target.value)} />
-          </label>
-          <label className={styles.field}>
-            <span>{uk ? "Відпочинок перед підходом, секунд (необов’язково)" : "Rest before set, seconds (optional)"}</span>
-            <input type="number" min="0" max="86400" step="1" value={restBeforeSeconds} onChange={(event) => setRestBeforeSeconds(event.target.value)} />
           </label>
           <label className={styles.field}>
             <span>{uk ? "Нотатка (необов’язково)" : "Note (optional)"}</span>

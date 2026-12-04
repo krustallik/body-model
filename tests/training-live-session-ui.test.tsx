@@ -267,7 +267,7 @@ describe("Live training session mobile UI", () => {
     expect((activePane().getByLabelText("Вага, кг") as HTMLInputElement).value).toBe("41.5");
     expect((activePane().getByLabelText("Повтори") as HTMLInputElement).value).toBe("9");
     expect((activePane().getByLabelText("RIR") as HTMLInputElement).value).toBe("3");
-    expect((activePane().getByLabelText("Відпочинок перед підходом, с") as HTMLInputElement).value).toBe("90");
+    expect(activePane().queryByLabelText("Відпочинок перед підходом, с")).toBeNull();
     expect(comment.value).toBe("today's set");
     expect(screen.getByText("Поля підставлено — додай підхід, коли будеш готовий.")).toBeTruthy();
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST" || init?.method === "PATCH")).toBe(false);
@@ -690,7 +690,7 @@ describe("Live training session mobile UI", () => {
     await expect(liveSetCreatePayloadDigest(operation)).resolves.toBe(expected);
   });
 
-  it("includes a user-recorded rest interval in the set create payload and idempotency digest", async () => {
+  it("does not expose manual rest entry or add rest data to a new set payload", async () => {
     const user = userEvent.setup();
     const initial = buildSession();
     const exercise = initial.exercises[0]!;
@@ -702,7 +702,7 @@ describe("Live training session mobile UI", () => {
       weightKg: 30,
       bandNominalResistanceKg: null,
       rir: 2,
-      restBeforeSeconds: 90,
+      restBeforeSeconds: null,
       comment: null,
       completedAt: "2026-10-16T06:00:00.000Z",
       createdAt: "2026-10-16T06:00:00.000Z",
@@ -721,16 +721,16 @@ describe("Live training session mobile UI", () => {
     await screen.findByText("ТИСНИ");
     await user.type(await activePane().findByLabelText("Вага, кг"), "30");
     await user.type(activePane().getByLabelText("Повтори"), "10");
-    await user.type(activePane().getByLabelText("Відпочинок перед підходом, с"), "90");
+    expect(activePane().queryByLabelText("Відпочинок перед підходом, с")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Додати підхід" }));
 
-    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => (
-      init?.method === "POST" && JSON.parse(String(init.body)).restBeforeSeconds === 90
-    ))).toBe(true));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true));
+    const create = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+    expect(JSON.parse(String(create?.[1]?.body))).not.toHaveProperty("restBeforeSeconds");
 
-    const operation = { sessionId: 42, exerciseId: exercise.id, payload: { reps: 10, weightKg: 30, restBeforeSeconds: 90 } };
+    const operation = { sessionId: 42, exerciseId: exercise.id, payload: { reps: 10, weightKg: 30 } };
     await expect(liveSetCreatePayloadDigest(operation)).resolves.toBe(sha256Canonical({
-      version: 2,
+      version: 1,
       sessionId: 42,
       exerciseId: exercise.id,
       requestedSetNumber: null,
@@ -738,7 +738,6 @@ describe("Live training session mobile UI", () => {
       weightKg: 30,
       bandNominalResistanceKg: null,
       rir: null,
-      restBeforeSeconds: 90,
       comment: null,
       completedAt: null,
       loadAccountingOverride: null,

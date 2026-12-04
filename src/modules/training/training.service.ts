@@ -988,14 +988,14 @@ export class TrainingService {
     return this.repo.recordCompletedSessionLoadAssessment({ sessionId, profileId, assessment });
   }
 
-  /** Existing lazy expiry behavior, now finalized with its persisted accounting result. */
+  /** Shared by request paths and autonomous worker polls; persists the final accounting result. */
   private async finalizeInactiveSessions(profileId: number, now = new Date()): Promise<void> {
     if (typeof this.repo.finishInactiveSessions !== "function") return;
     const expired = await this.repo.finishInactiveSessions({ profileId, now });
     for (const candidate of expired) {
       if (candidate.action === "delete-empty") {
         // The profile lock in deleteDiarySession serializes empty-session
-        // deletion with createSet. If a set won the race, the next lazy-expiry trigger will
+        // deletion with createSet. If a set won the race, the next request or worker poll will
         // evaluate the now non-empty session from its completion timestamp.
         await this.repo.deleteDiarySession(candidate.id, profileId, { onlyIfEmptyActiveLive: true });
         continue;

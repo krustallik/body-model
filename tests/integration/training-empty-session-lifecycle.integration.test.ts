@@ -2,7 +2,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { requireIsolatedStage01Database } from "../../src/modules/training/testing/require-isolated-database";
 import { TrainingRepository } from "../../src/modules/training/training.repository";
 import { TrainingService } from "../../src/modules/training/training.service";
-import { finalizeExpiredLiveTrainingSessions } from "../../src/modules/training/training-refresh-worker";
+import {
+  finalizeExpiredLiveTrainingSessions,
+  processNextTrainingRefreshJob,
+} from "../../src/modules/training/training-refresh-worker";
 import { PhysiologyV7PersistenceRepository } from "../../src/modules/model-episodes/physiology-v7-persistence.repository";
 import { TRAINING_HISTORY_STAGE01_PROFILE_ID } from "../fixtures/training-history-stage01/fixture-v1";
 import type { PrismaClient } from "@prisma/client";
@@ -40,6 +43,57 @@ describe("empty live training session lifecycle PostgreSQL integration", () => {
     await new TrainingRepository(prisma).listCatalog({ profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID });
   }, 60_000);
   afterAll(async () => { await prisma?.$disconnect(); }, 60_000);
+  it("expires a zero-set LIVE session during an idle worker poll with no queued refresh work", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    let sessionId: number | null = null;
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-idle-worker-expiry-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+
+      const empty = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionId = empty.id;
+      await db.strengthDiarySession.update({
+        where: { id: empty.id },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+
+      const pendingJobs = await db.$queryRaw<Array<{ count: number }>>`
+        SELECT COUNT(*)::int AS count
+        FROM "TrainingRefreshJob"
+        WHERE "requestedGeneration" > "completedGeneration"
+      `;
+      expect(pendingJobs[0]?.count).toBe(0);
+      expect(await db.trainingSourceChange.count({ where: { acknowledgedAt: null } })).toBe(0);
+
+      // This is the production poll body: expiry runs before the poll checks for queued work.
+      expect(await processNextTrainingRefreshJob()).toBe(false);
+      expect(await db.strengthDiarySession.findUnique({
+        where: { id: empty.id },
+        select: { id: true },
+      })).toBeNull();
+      expect(await db.strengthSessionExercise.count({ where: { sessionId: empty.id } })).toBe(0);
+    } finally {
+      if (sessionId !== null) {
+        await clearFixtureUnifiedPublicationBlocks({
+          db,
+          profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+          trainingSessionIds: [sessionId],
+        });
+        await db.strengthDiarySession.deleteMany({ where: { id: sessionId } });
+      }
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  }, 90_000);
+
   it("deletes expired zero-set live sessions and explicitly finished empty sessions", async () => {
     const db = prisma!;
     let programId: number | null = null;

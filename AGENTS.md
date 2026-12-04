@@ -67,6 +67,7 @@ Shared project instructions for Cursor, Codex, and other coding agents. Keep thi
 ## Testing
 
 - Prefer targeted unit/integration tests for the changed surface, then broader suites when risk warrants it.
+- Authenticated browser-to-Next.js-to-PostgreSQL lifecycle checks live in focused `tests/integration/*-browser.integration.test.ts` files. Keep them on synthetic data with the loopback `*_test` database guard and deterministic cleanup; the retrospective Training browser check runs once in CI's Auth PostgreSQL job after Chromium installation and is excluded from generic integration shards.
 - Prisma validate / migrate only against isolated test databases unless production operations are separately authorized.
 - Browser interaction QA is required for UI acceptance when the task is visual.
 

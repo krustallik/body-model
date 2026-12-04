@@ -95,6 +95,8 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("production-migration-safety-ci.yml/runs?branch=main&event=push&per_page=100");
     expect(workflow).toContain("Exact current-main SHA has no completed successful Migration Safety CI run.");
     expect(workflow).toContain("BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE=%s\\n");
+    expect(workflow).toContain("embedded image release label only");
+    expect(workflow).toContain("BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA=%s\\n");
     expect(workflow).toContain("if: needs.authorize.outputs.diagnostic_scope == 'checkout'");
     expect(workflow).toContain("skips Compose/Auth/Brevo, rollback-image, database-schema, and public HTTP diagnostics");
     expect(workflow).toContain('> "$DIAGNOSTIC_OUTPUT"');
@@ -155,14 +157,14 @@ describe("active production release entrypoints", () => {
     expect(inspector).toContain("if [[ \"$DIAGNOSTIC_SCOPE\" == checkout ]] && command -v curl");
     expect(inspector).toContain("auth_runtime_candidate_compose_match not_checked");
     const dockerRootCommands = [...inspector.matchAll(/\bdocker\s+([a-z][a-z-]*)\b/g)].map((match) => match[1]).sort();
-    expect(dockerRootCommands).toEqual(["compose", "exec", "exec", "image", "image", "info", "inspect", "inspect", "inspect", "inspect", "inspect", "ps", "ps"]);
+    expect(dockerRootCommands).toEqual(["compose", "exec", "exec", "image", "image", "image", "info", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "ps", "ps"]);
     expect(inspector.match(/\bdocker\s+compose\b/g)).toHaveLength(1);
     expect(inspector).toContain("docker compose -f docker-compose.prod.yml config --format json");
     expect(inspector.match(/\bdocker\s+exec\b/g)).toHaveLength(2);
     expect(inspector).toMatch(/docker exec --interactive --env "BODYCAST_AUTH_DIAGNOSTIC_APP_HOST=\$APP_HOST" \\\s+bodycast-app-prod node --input-type=module 2>\/dev\/null/);
-    expect(inspector.match(/\bdocker\s+image\b/g)).toHaveLength(2);
+    expect(inspector.match(/\bdocker\s+image\b/g)).toHaveLength(3);
     expect(inspector.match(/\bdocker\s+image\s+ls\b/g)).toHaveLength(1);
-    expect(inspector.match(/\bdocker\s+image\s+inspect\b/g)).toHaveLength(1);
+    expect(inspector.match(/\bdocker\s+image\s+inspect\b/g)).toHaveLength(2);
     expect(inspector).toContain('docker exec --interactive bodycast-db-prod bash -s -- "$server_ip"');
     expect(inspector).toContain('FROM "ExperimentalStepperActiveEnergyShadow" AS s');
     expect(inspector).toContain("energy_diagnostic_workout_56_shadow_payload_b64");

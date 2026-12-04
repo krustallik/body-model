@@ -38,6 +38,13 @@ if [[ "$1" == image ]]; then
       exit 0
       ;;
     inspect)
+      if [[ "${3:-}" == --format \
+        && "${4:-}" == '{{index .Config.Labels "org.bodycast.release-sha"}}__BODYCAST_SHA_END__' \
+        && "${5:-}" == sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb && "$#" == 5 ]]; then
+        [[ "${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" == 0 ]] || exit 97
+        printf '%s__BODYCAST_SHA_END__\n' "${DOCKER_APP_IMAGE_RELEASE_SHA:-1111111111111111111111111111111111111111}"
+        exit 0
+      fi
       [[ "${DOCKER_IMAGE_INSPECT_FAIL:-0}" == 0 ]] || exit 95
       [[ "${3:-}" == --format && "${4:-}" == '{{.Id}}' \
         && "${5:-}" == bodycast-app:deploy-rollback && "$#" == 5 ]] || exit 96
@@ -195,6 +202,11 @@ if [[ "$container" == bodycast-app-prod && "${2:-}" == --format \
   exit 0
 fi
 if [[ "$container" == bodycast-app-prod && "${2:-}" == --format \
+  && "${3:-}" == '{{.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}__BODYCAST_APP_END__' ]]; then
+  printf 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|running|healthy__BODYCAST_APP_END__\n'
+  exit 0
+fi
+if [[ "$container" == bodycast-app-prod && "${2:-}" == --format \
   && "${3:-}" == '{{json .Config.Env}}' ]]; then
   cat "$AUTH_RUNTIME_ENV"
   exit 0
@@ -327,7 +339,10 @@ run_inspector() {
     CURL_EVENTS="$FIXTURE_ROOT/curl-events" \
     DOCKER_EVENTS="$FIXTURE_ROOT/docker-events" \
     BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE="$diagnostic_scope" \
+    BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA="${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-1111111111111111111111111111111111111111}" \
     DOCKER_INSPECT_FAIL="${DOCKER_INSPECT_FAIL:-}" \
+    DOCKER_APP_IMAGE_INSPECT_FAIL="${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" \
+    DOCKER_APP_IMAGE_RELEASE_SHA="${DOCKER_APP_IMAGE_RELEASE_SHA:-1111111111111111111111111111111111111111}" \
     DOCKER_PS_PRESENT="${DOCKER_PS_PRESENT:-}" \
     DOCKER_PS_FAIL="${DOCKER_PS_FAIL:-0}" \
     DOCKER_CADDY_NAMES="${DOCKER_CADDY_NAMES-gymbeam-caddy}" \
@@ -382,6 +397,11 @@ assert_field "$M1_SCOPE_REPORT" diagnostic_status complete
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_inventory_status available
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_found yes
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_health healthy
+assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_found yes
+assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_state running
+assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_health healthy
+assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_release_sha 1111111111111111111111111111111111111111
+assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_release_matches_current_main yes
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_matched_workouts 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_matched_workout_alias_events 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_current_valid_events 1
@@ -404,10 +424,29 @@ if grep -Fq 'exec --interactive --env BODYCAST_AUTH_DIAGNOSTIC_APP_HOST=' "$FIXT
   echo 'M1-only diagnostic invoked Auth/Brevo runtime checks.' >&2
   exit 1
 fi
-if grep -Fq 'bodycast-app-prod' "$FIXTURE_ROOT/docker-events" || grep -Fq 'gymbeam-caddy' "$FIXTURE_ROOT/docker-events"; then
-  echo 'M1-only diagnostic inspected an unrelated production container.' >&2
+if grep -Fq 'gymbeam-caddy' "$FIXTURE_ROOT/docker-events"; then
+  echo 'M1-only diagnostic inspected Caddy.' >&2
   exit 1
 fi
+grep -Fq 'org.bodycast.release-sha' "$FIXTURE_ROOT/docker-events" || {
+  echo 'M1-only diagnostic did not inspect the app release label.' >&2
+  exit 1
+}
+if grep -Fq 'json .Config.Env' "$FIXTURE_ROOT/docker-events" || grep -Fq 'compose ' "$FIXTURE_ROOT/docker-events"; then
+  echo 'M1-only diagnostic inspected app environment or Compose configuration.' >&2
+  exit 1
+fi
+M1_RELEASE_MISMATCH_REPORT="$(DOCKER_APP_IMAGE_RELEASE_SHA=2222222222222222222222222222222222222222 DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_RELEASE_MISMATCH_REPORT" bodycast_app_prod_release_matches_current_main no
+M1_MALFORMED_RELEASE_REPORT="$(DOCKER_APP_IMAGE_RELEASE_SHA=$'1111111111111111111111111111111111111111\nmalformed' DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_MALFORMED_RELEASE_REPORT" bodycast_app_prod_release_sha unknown
+assert_field "$M1_MALFORMED_RELEASE_REPORT" bodycast_app_prod_release_matches_current_main unknown
+M1_IMAGE_INSPECT_FAILURE_REPORT="$(DOCKER_APP_IMAGE_INSPECT_FAIL=1 DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_IMAGE_INSPECT_FAILURE_REPORT" bodycast_app_prod_found yes
+assert_field "$M1_IMAGE_INSPECT_FAILURE_REPORT" bodycast_app_prod_release_sha unknown
+M1_APP_INSPECT_FAILURE_REPORT="$(DOCKER_INSPECT_FAIL=bodycast-app-prod DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_APP_INSPECT_FAILURE_REPORT" bodycast_app_prod_found unknown
+assert_field "$M1_APP_INSPECT_FAILURE_REPORT" bodycast_app_prod_release_sha unknown
 grep -Fq 'ActiveEnergyCanonicalEvent' "$FIXTURE_ROOT/docker-exec-input" || {
   echo 'M1-only diagnostic did not run the read-only Active Energy query.' >&2
   exit 1
@@ -622,6 +661,8 @@ fi
 
 DOCKER_UNAVAILABLE_REPORT="$(DOCKER_INFO_FAIL=1 run_inspector "$TEST_REPO")"
 assert_field "$DOCKER_UNAVAILABLE_REPORT" docker_daemon_available no
+assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_found unavailable
+assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_release_matches_current_main unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_matched_workouts unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_matched_workout_alias_events unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_current_valid_events unavailable

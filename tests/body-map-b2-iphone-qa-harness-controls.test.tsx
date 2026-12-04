@@ -1,92 +1,84 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { BodyMapB2IphoneQaHarness } from "@/components/body-map/b2-iphone-qa-harness";
 
-const storageKey = "bodycast-b2-iphone-qa-run-v1";
+const storageKey = "bodycast-b2-iphone-qa-run-v2";
 
-describe("BodyMap iPhone QA run controls", () => {
+describe("BodyMap iPhone QA workflow controls", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
-    Object.defineProperty(window.crypto, "randomUUID", { configurable: true, value: () => "qa-run-123" });
+    Object.defineProperty(window.crypto, "randomUUID", { configurable: true, value: () => "00000000-0000-4000-8000-000000000123" });
   });
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     window.sessionStorage.clear();
   });
 
-  it("requires cold-cache self-attestation before storing a cold run", () => {
+  it("shows one Ukrainian Start action and leaves the Body Map unmounted until it is pressed", () => {
     render(<BodyMapB2IphoneQaHarness />);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
 
-    fireEvent.click(screen.getByRole("button", { name: "Arm cold run" }));
-
-    expect(confirm).toHaveBeenCalledOnce();
-    expect(confirm.mock.calls[0]?.[0]).toContain("cannot verify cache clearing");
-    expect(window.sessionStorage.getItem(storageKey)).toBeNull();
-    expect(screen.getByRole("status").textContent).toContain("Ready");
+    expect(screen.getAllByRole("button", { name: "Почати тестування" })).toHaveLength(1);
+    expect(screen.getByText(/перетягніть одним пальцем/)).toBeTruthy();
+    expect(screen.queryByTestId("body-map-prototype")).toBeNull();
   });
 
-  it("stores a self-attested cold run only after the user continues", () => {
+  it("starts the automatic first-load workflow with one fresh cache key and no stop action", () => {
     render(<BodyMapB2IphoneQaHarness />);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const confirm = vi.spyOn(window, "confirm");
 
-    fireEvent.click(screen.getByRole("button", { name: "Arm cold run" }));
+    fireEvent.click(screen.getByRole("button", { name: "Почати тестування" }));
 
     const stored = JSON.parse(window.sessionStorage.getItem(storageKey) ?? "null") as {
-      runId: string;
-      mode: string;
-      startedAt: string;
-      environment: { cacheClearingSelfAttested: boolean; candidateSha: string };
-      interactions: unknown[];
-      pageErrors: unknown[];
-    } | null;
-    expect(stored).toMatchObject({
-      runId: "qa-run-123",
-      mode: "cold",
-      environment: { cacheClearingSelfAttested: true, candidateSha: "not-provided" },
-      interactions: [],
-      pageErrors: [],
+      pending: { runId: string; mode: string; environment: Record<string, unknown> };
+      completedRuns: unknown[];
+    };
+    expect(stored.pending).toMatchObject({
+      runId: "00000000-0000-4000-8000-000000000123",
+      qaCacheKey: "00000000000040008000000000000123",
+      mode: "first-load",
+      environment: { runOrder: 1, cachePolicy: "fresh-random-qaRun-key-then-same-url-repeat" },
     });
-    expect(stored?.startedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
-  });
-
-  it("arms a warm run without confirmation and resumes its stored run after reload", async () => {
-    vi.useFakeTimers();
-    const firstPage = render(<BodyMapB2IphoneQaHarness />);
-    const confirm = vi.spyOn(window, "confirm");
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-
-    fireEvent.click(screen.getByRole("button", { name: "Arm warm run" }));
-
+    expect(stored.completedRuns).toEqual([]);
     expect(confirm).not.toHaveBeenCalled();
-    expect(JSON.parse(window.sessionStorage.getItem(storageKey) ?? "null")).toMatchObject({
-      runId: "qa-run-123",
-      mode: "warm",
-      environment: { cacheClearingSelfAttested: false, candidateSha: "not-provided" },
-    });
-
-    firstPage.unmount();
-    render(<BodyMapB2IphoneQaHarness />);
-    await act(async () => { vi.advanceTimersByTime(0); });
-    expect(screen.getByText(/Capture running/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Завершити/ })).toBeNull();
   });
 
-  it("keeps the build SHA fixed and lets the owner change the self-reported device label", () => {
+  it("blocks concurrent starts and offers retry if session storage cannot be used", () => {
     render(<BodyMapB2IphoneQaHarness />);
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
 
-    const sha = screen.getByLabelText("Candidate SHA") as HTMLInputElement;
-    const device = screen.getByLabelText("Device label (self-reported)") as HTMLInputElement;
-    expect(sha.readOnly).toBe(true);
-    expect(device.value).toContain("iPhone 14 Pro");
+    const start = screen.getByRole("button", { name: "Почати тестування" });
+    fireEvent.click(start);
+    fireEvent.click(start);
 
-    fireEvent.change(device, { target: { value: "iPhone QA device" } });
+    expect(setItem).toHaveBeenCalledOnce();
+    expect(screen.getByText(/Safari не дозволив зберегти стан тесту/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Почати знову" })).toBeTruthy();
+  });
 
-    expect(device.value).toBe("iPhone QA device");
-    expect(screen.getByRole("button", { name: /Download JSON/ }).hasAttribute("disabled")).toBe(true);
+  it("resumes the automatic repeat-load stage without asking the user to clear cache", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(window, "confirm");
+    window.sessionStorage.setItem(storageKey, JSON.stringify({
+      pending: { runId: "00000000-0000-4000-8000-000000000123", qaCacheKey: "00000000000040008000000000000123", mode: "repeat-load", startedAt: "2026-12-04T00:00:00.000Z", environment: { runOrder: 2 }, interactions: [], pageErrors: [] },
+      completedRuns: [],
+      qaCacheKey: "00000000000040008000000000000123",
+    }));
+    render(<BodyMapB2IphoneQaHarness />);
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(screen.getByText(/Повторний запуск: завантаження тієї самої версійованої анатомії/)).toBeTruthy();
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it("does not show a prefilled or implied physical device label before a run", () => {
+    render(<BodyMapB2IphoneQaHarness />);
+    expect(screen.queryByLabelText("Device label (self-reported)")).toBeNull();
   });
 });

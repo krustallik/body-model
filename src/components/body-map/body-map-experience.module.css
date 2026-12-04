@@ -16,7 +16,7 @@
 .viewer { position: relative; flex: 0 0 auto; height: min(68svh, 680px); min-height: 540px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--primary) 9%, var(--surface-1)), var(--bg) 68%); box-shadow: inset 0 1px 0 color-mix(in srgb, white 3%, transparent); }
 .layoutFocused .viewer { height: min(68svh, 680px); min-height: 540px; max-height: 680px; }
 .layoutViewerExpanded .viewer { height: min(78svh, 780px); min-height: 600px; max-height: 780px; }
-.viewer canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.viewer canvas { display: block; width: 100%; height: 100%; touch-action: none !important; }
 .viewerInteractive canvas { cursor: pointer; }
 .viewerToolbar { display: grid; gap: 8px; padding: 11px 12px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); }
 .viewerToolbarHeading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }

@@ -189,7 +189,7 @@ function isEffectivelyVisible(object: THREE.Object3D) {
 }
 
 function isMusclePickTarget(object: THREE.Object3D) { return isEffectivelyVisible(object) && object.userData.bodycastContextPresentation !== "body-silhouette-context"; }
-export default function BodyMapExperience({ delivery = "development" }: { delivery?: "development" | "public" }) {
+export default function BodyMapExperience({ delivery = "development", qaCacheKey }: { delivery?: "development" | "public"; qaCacheKey?: string }) {
   const { locale } = useI18n();
   const uk = locale === "uk";
   const [manifest, setManifest] = useState<PrototypeManifest | null>(null);
@@ -291,9 +291,11 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
     : null;
   const layer: LayerSelection = pageState.deep && deepDetailAnatomyId === null ? "deep" : "all";
   const asset = manifest?.runtimeAssets[0] ?? null;
-  const assetUrl = asset ? delivery === "public"
+  const baseAssetUrl = asset ? delivery === "public"
     ? asset.path
     : `/api/dev/body-map-prototype/asset?assetId=${encodeURIComponent(asset.assetId)}` : null;
+  const assetUrl = baseAssetUrl && delivery === "public" && /^[0-9a-f]{32}$/.test(qaCacheKey ?? "")
+    ? `${baseAssetUrl}&qaRun=${qaCacheKey}` : baseAssetUrl;
 
   const requestFocus = useCallback((next: FocusRequestInput) => {
     const id = ++focusSequence.current;
@@ -529,6 +531,9 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
     setFallbackActive(true);
     setFocusReady(true);
   }, []);
+  const onSceneRenderError = useCallback((error: Error) => {
+    setAssetError(error.message || "scene-render-error");
+  }, []);
   const onSceneMetrics = useCallback((metrics: RuntimePerformance) => setRuntimePerformance(metrics), []);
   const dataBadge = delivery === "development"
     ? uk ? "ДЕМОНСТРАЦІЙНІ ДАНІ" : "DEMO DATA"
@@ -573,6 +578,7 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
             data-scene-mesh-count={loadedMeshCount}
             data-hover-group-id={hoveredGroupId ?? ""}
             data-fallback-active={fallbackActive ? "true" : "false"}
+            data-asset-error={assetError ? "true" : "false"}
             data-renderer-available={rendererAvailable ? "true" : "false"}
             data-focus-ready={focusReady ? "true" : "false"}
             data-navigation-level={navState.level}
@@ -599,7 +605,7 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
                 dpr={renderDpr}
                 gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}
                 aria-label={uk ? "Анатомічна сцена всього тіла. Перетягніть для обертання, прокрутіть для масштабування, натисніть на м’язову групу." : "BodyParts3D full-body anatomy scene. Drag to orbit, scroll to zoom, click a highlighted muscle group."}
-                fallback={<TwoDimensionalFallback groups={manifest.bodyMapGroups} locale={locale} onSelectGroup={selectGroup} onReady={onFallbackVisible} />}
+                fallback={<TwoDimensionalFallback groups={manifest.bodyMapGroups} locale={locale} onSelectGroup={selectGroup} />}
                 onCreated={({ gl }) => {
                   setRendererAvailable(true);
                   gl.outputColorSpace = THREE.SRGBColorSpace;
@@ -613,6 +619,7 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
                 <directionalLight color={0xfff2df} intensity={2.2} position={[-2.5, 3.5, 4]} />
                 <directionalLight color={0xe7f2ec} intensity={effectiveQuality === "low" ? 0 : 1.3} position={[3, 1.3, -3]} />
                 <OrbitControls enableDamping dampingFactor={0.08} enablePan={false} minDistance={0.2} maxDistance={12} minPolarAngle={0.04} maxPolarAngle={Math.PI - 0.04} makeDefault />
+                <SceneErrorBoundary fallback={null} onError={onSceneRenderError}>
                 <Suspense fallback={null}>
                   <FullBodyScene
                     manifest={manifest}
@@ -625,6 +632,7 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
                     showSurfaceSupport={showSurfaceSupport}
                     showSkeletalContext={showSkeletalContext}
                     graphicsQuality={effectiveQuality}
+                    enableQaDebug={delivery === "public" && /^[0-9a-f]{32}$/.test(qaCacheKey ?? "")}
                     focusRequest={focusRequest}
                     ignoreCanvasClick={ignoreCanvasClick}
                     onHoverGroup={setHoveredGroupId}
@@ -635,6 +643,7 @@ export default function BodyMapExperience({ delivery = "development" }: { delive
                     onAssetError={setAssetError}
                   />
                 </Suspense>
+                </SceneErrorBoundary>
               </Canvas>
             </SceneErrorBoundary>}
             {pickedMessage && <div className={styles.viewerMessage} aria-live="polite">{pickedMessage}</div>}
@@ -814,7 +823,7 @@ function SubregionList({ group, manifest, locale, onSelect }: { group: ManifestG
 
 function FullBodyScene({
   manifest, assetUrl, selectedGroupId, hoveredGroupId, selectedVisualRegionIds, layer, deepDetailAnatomyId, showSurfaceSupport, showSkeletalContext,
-  graphicsQuality,
+  graphicsQuality, enableQaDebug,
   focusRequest, ignoreCanvasClick, onHoverGroup, onGroupPicked, onFocusComplete, onLoaded, onMetrics, onAssetError,
 }: {
   manifest: PrototypeManifest;
@@ -827,6 +836,7 @@ function FullBodyScene({
   showSurfaceSupport: boolean;
   showSkeletalContext: boolean;
   graphicsQuality: Exclude<GraphicsQuality, "auto">;
+  enableQaDebug: boolean;
   focusRequest: FocusRequest;
   ignoreCanvasClick: () => boolean;
   onHoverGroup: (groupId: BodyMapGroupIdV2 | null) => void;
@@ -998,7 +1008,7 @@ function FullBodyScene({
   }, [assetUrl, manifest.viewerAsset.assetId, manifest.viewerAsset.selectableMeshCount, manifest.visualIdentity.supportedRegions, model, onAssetError, onLoaded, regionIds, selectableMeshes]);
 
   useEffect(() => {
-    if (process.env.NODE_ENV !== "development") return;
+    if (process.env.NODE_ENV !== "development" && !enableQaDebug) return;
     const debugWindow = window as Window & { __bodycastBodyMapDebug?: Record<string, unknown> };
     const getPickCandidates = () => {
       camera.updateMatrixWorld(true);
@@ -1191,7 +1201,7 @@ function FullBodyScene({
     return () => {
       if (debugWindow.__bodycastBodyMapDebug === debugApi) delete debugWindow.__bodycastBodyMapDebug;
     };
-  }, [camera, controls, focusRequest, gl, graphicsQuality, invalidate, manifest.visualIdentity.contextNodes.length, manifest.visualIdentity.supportedRegions.length, model, sceneMeshes, selectableMeshes, selectedGroupId]);
+  }, [camera, controls, enableQaDebug, focusRequest, gl, graphicsQuality, invalidate, manifest.visualIdentity.contextNodes.length, manifest.visualIdentity.supportedRegions.length, model, sceneMeshes, selectableMeshes, selectedGroupId]);
 
   useEffect(() => {
     const selected = new Set(selectedVisualRegionIds);
@@ -1395,10 +1405,10 @@ function TwoDimensionalFallback({ groups, locale, onSelectGroup, onReady }: {
   groups: readonly ManifestGroup[];
   locale: "uk" | "en";
   onSelectGroup: (groupId: BodyMapGroupIdV2) => void;
-  onReady: () => void;
+  onReady?: () => void;
 }) {
   const uk = locale === "uk";
-  useEffect(() => { onReady(); }, [onReady]);
+  useEffect(() => { onReady?.(); }, [onReady]);
   return <div className={styles.fallback2d} data-testid="body-map-2d-fallback">
     <div className={styles.fallbackHeading}><p className={styles.kicker}>{uk ? "РЕЗЕРВНА 2D КАРТА ТІЛА" : "2D BODY MAP FALLBACK"}</p><strong>{uk ? "Вибери групу" : "Choose a group"}</strong><span>{uk ? "Спільна таксономія · WebGL недоступний" : "Shared taxonomy IDs · WebGL unavailable"}</span></div>
     <div className={styles.fallbackBody} role="group" aria-label={uk ? "Схематичний вибір групи м’язів" : "Schematic anatomy group picker"}>
@@ -1414,10 +1424,11 @@ function TwoDimensionalFallback({ groups, locale, onSelectGroup, onReady }: {
   </div>;
 }
 
-type SceneErrorBoundaryProps = { children: ReactNode; fallback: ReactNode };
+type SceneErrorBoundaryProps = { children: ReactNode; fallback: ReactNode; onError?: (error: Error) => void };
 type SceneErrorBoundaryState = { hasError: boolean };
 class SceneErrorBoundary extends Component<SceneErrorBoundaryProps, SceneErrorBoundaryState> {
   state: SceneErrorBoundaryState = { hasError: false };
   static getDerivedStateFromError(): SceneErrorBoundaryState { return { hasError: true }; }
+  componentDidCatch(error: Error) { this.props.onError?.(error); }
   render() { return this.state.hasError ? this.props.fallback : this.props.children; }
 }

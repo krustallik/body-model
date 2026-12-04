@@ -2,8 +2,15 @@ import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";
 
 function isVersionedPublicBodyMapModel(request: NextRequest): boolean {
-  return /^\/body-map\/bodyparts3d-v3\/[A-Za-z0-9][A-Za-z0-9._-]*\.glb$/.test(request.nextUrl.pathname)
-    && /^\?v=[0-9a-f]{64}$/.test(request.nextUrl.search);
+  if (!/^\/body-map\/bodyparts3d-v3\/[A-Za-z0-9][A-Za-z0-9._-]*\.glb$/.test(request.nextUrl.pathname)) return false;
+  if (/^\?v=[0-9a-f]{64}$/.test(request.nextUrl.search)) return true;
+  if (process.env.BODYCAST_B2_IPHONE_QA_ENABLED !== "1") return false;
+  const entries = [...request.nextUrl.searchParams.entries()];
+  return entries.length === 2
+    && request.nextUrl.searchParams.getAll("v").length === 1
+    && request.nextUrl.searchParams.getAll("qaRun").length === 1
+    && /^[0-9a-f]{64}$/.test(request.nextUrl.searchParams.get("v") ?? "")
+    && /^[0-9a-f]{32}$/.test(request.nextUrl.searchParams.get("qaRun") ?? "");
 }
 
 function isPublicBodyMapManifest(request: NextRequest): boolean {

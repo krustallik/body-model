@@ -142,7 +142,7 @@ export function BodyMapB2IphoneQaHarness() {
       armed.pageErrors.push({ atMs: Number((performance.now() - started).toFixed(1)), kind, message: String(message).slice(0, 1000), stack: stack ? String(stack).slice(0, 3000) : null });
     };
     const onError = (event: ErrorEvent) => {
-      if (event.target !== window) return;
+      if (event.target instanceof Element) return;
       pushError("error", event.message || "window error", event.error?.stack ?? null);
     };
     const onRejection = (event: PromiseRejectionEvent) => pushError("unhandledrejection", String(event.reason?.message ?? event.reason));

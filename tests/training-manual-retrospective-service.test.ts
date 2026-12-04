@@ -1,12 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
+const trainingServiceMocks = vi.hoisted(() => ({
+  prisma: { $transaction: vi.fn() },
+  enqueueTrainingSourceChangeInTransaction: vi.fn(),
+  listExperimentalStrengthEnergySessionsForWeightDate: vi.fn(),
+}));
 
-import { TrainingService } from "@/modules/training/training.service";
+vi.mock("@/lib/db/prisma", () => ({ prisma: trainingServiceMocks.prisma }));
+vi.mock("@/modules/training/training-refresh-queue", () => ({
+  enqueueTrainingSourceChangeInTransaction: trainingServiceMocks.enqueueTrainingSourceChangeInTransaction,
+}));
+vi.mock("@/modules/training/experimental-strength-energy-shadow.service", () => ({
+  listExperimentalStrengthEnergySessionsForWeightDate: trainingServiceMocks.listExperimentalStrengthEnergySessionsForWeightDate,
+  recordExperimentalStrengthEnergyShadow: vi.fn(),
+  recordExperimentalStrengthEnergyShadowBySessionId: vi.fn(),
+}));
+
+import { enqueueHealthStrengthRefreshForTraining, TrainingService } from "@/modules/training/training.service";
 import { RESISTANCE } from "@/modules/training/training.constants";
 
 describe("manual retrospective first-set idempotency", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    trainingServiceMocks.enqueueTrainingSourceChangeInTransaction.mockResolvedValue(undefined);
+    trainingServiceMocks.listExperimentalStrengthEnergySessionsForWeightDate.mockResolvedValue([]);
+  });
 
   it("replays the committed entry after its source program version changes", async () => {
     let version = 11;
@@ -78,5 +96,53 @@ describe("manual retrospective first-set idempotency", () => {
     await service.createSet(44, 12, { reps: 8, weightKg: 50 }, 1, "a0c3f6b2-7b77-4e8d-a415-4297e6ea6f2a");
 
     expect(repository.createSet).toHaveBeenCalledWith(expect.objectContaining({ completedAt: null }));
+  });
+
+  it("queues explicit sessions and changed-weight dates once in a shared Health generation", async () => {
+    trainingServiceMocks.prisma.$transaction.mockImplementation(async (...args: unknown[]) => {
+      const callback = args[0] as (tx: unknown) => Promise<void>;
+      return callback({ transaction: true });
+    });
+    trainingServiceMocks.listExperimentalStrengthEnergySessionsForWeightDate
+      .mockImplementation(async ({ date }: { date: string }) => date === "2026-10-12" ? [44, 43] : [44]);
+
+    await expect(enqueueHealthStrengthRefreshForTraining({
+      dates: [
+        { date: "2026-10-13", weightSourceChanged: false },
+        { date: "2026-10-12", weightSourceChanged: true },
+      ],
+      sessionIds: [42, 44],
+      eventInstants: ["2026-10-13T10:00:00.000Z", "2026-10-12T10:00:00.000Z", "2026-10-13T10:00:00.000Z"],
+      profileId: 7,
+    })).resolves.toEqual([42, 43, 44]);
+
+    expect(trainingServiceMocks.listExperimentalStrengthEnergySessionsForWeightDate).toHaveBeenCalledOnce();
+    expect(trainingServiceMocks.listExperimentalStrengthEnergySessionsForWeightDate).toHaveBeenCalledWith({
+      date: "2026-10-12",
+      profileId: 7,
+      refreshHistoricalAsOfFallback: true,
+    });
+    expect(trainingServiceMocks.prisma.$transaction).toHaveBeenCalledOnce();
+    expect(trainingServiceMocks.enqueueTrainingSourceChangeInTransaction).toHaveBeenCalledTimes(2);
+    expect(trainingServiceMocks.enqueueTrainingSourceChangeInTransaction).toHaveBeenNthCalledWith(1,
+      { transaction: true }, expect.objectContaining({
+        profileId: 7,
+        operationKind: "health-strength-input-refresh",
+        affectedSessionIds: [42, 44],
+        oldEventInstants: ["2026-10-12T10:00:00.000Z", "2026-10-13T10:00:00.000Z"],
+        newEventInstants: ["2026-10-12T10:00:00.000Z", "2026-10-13T10:00:00.000Z"],
+        oldModelDates: [],
+        newModelDates: [],
+        deadlineMode: "health-fast",
+      }));
+    expect(trainingServiceMocks.enqueueTrainingSourceChangeInTransaction).toHaveBeenNthCalledWith(2,
+      { transaction: true }, expect.objectContaining({
+        profileId: 7,
+        operationKind: "health-strength-input-refresh",
+        affectedSessionIds: [44, 43],
+        oldModelDates: ["2026-10-12"],
+        newModelDates: ["2026-10-12"],
+        deadlineMode: "health-fast",
+      }));
   });
 });

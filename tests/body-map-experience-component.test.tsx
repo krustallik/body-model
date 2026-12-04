@@ -264,6 +264,17 @@ describe("BodyMapExperience component lifecycle", () => {
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-hover-group-id")).toBe(mappedPick.groupId));
     fireEvent.pointerLeave(pointerTarget, { pointerType: "mouse" });
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-hover-group-id")).toBe(""));
+    fireEvent.pointerDown(pointerTarget, { pointerId: 9, pointerType: "mouse", button: 0, clientX: mappedPick.x, clientY: mappedPick.y });
+    fireEvent.pointerUp(pointerTarget, { pointerId: 9, pointerType: "mouse", button: 0, clientX: mappedPick.x, clientY: mappedPick.y });
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBe(mappedPick.groupId));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
+
+    fireEvent.click(screen.getByRole("button", { name: /← Back/ }));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-level")).toBe("OVERVIEW"));
+    fireEvent.click(screen.getByTestId("group-select-chest"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: "Body Map overview" }));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-level")).toBe("OVERVIEW"));
 
     const viewer = screen.getByTestId("glb-viewport");
     fireEvent.pointerDown(viewer, { pointerId: 7, button: 0, clientX: 100, clientY: 100 });
@@ -281,6 +292,37 @@ describe("BodyMapExperience component lifecycle", () => {
     render(<BodyMapExperience delivery="development" />);
 
     expect((await screen.findByRole("alert")).textContent).toContain("Body Map is unavailable.");
+  });
+
+  it.each([
+    { mapping: "partial", expectedBadge: "PARTIAL DIARY DATA" },
+    { mapping: "complete-for-input", expectedBadge: "DIARY DATA" },
+  ])("presents successful analytics with $mapping mapping coverage", async ({ mapping, expectedBadge }) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/analytics?")) return {
+        ok: true,
+        status: 200,
+        json: async () => ({ analytics: { coverage: { mapping }, groups: [] } }),
+      };
+      return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
+    }));
+
+    render(<BodyMapExperience delivery="public" />);
+
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe(expectedBadge));
+  });
+
+  it("reports unavailable analytics when its request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/analytics?")) return { ok: false, status: 503, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
+    }));
+
+    render(<BodyMapExperience delivery="public" />);
+
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("ANALYTICS UNAVAILABLE"));
   });
 
   it("falls back to the selectable 2D map when scene mesh identity validation fails", async () => {

@@ -39,10 +39,14 @@ if [[ "$1" == image ]]; then
       ;;
     inspect)
       if [[ "${3:-}" == --format \
-        && "${4:-}" == '{{index .Config.Labels "org.bodycast.release-sha"}}__BODYCAST_SHA_END__' \
+        && "${4:-}" == '{{range $key, $value := .Config.Labels}}{{if eq $key "org.bodycast.release-sha"}}__BODYCAST_SHA_PRESENT__{{$value}}{{end}}{{end}}__BODYCAST_SHA_END__' \
         && "${5:-}" == sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb && "$#" == 5 ]]; then
         [[ "${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" == 0 ]] || exit 97
-        printf '%s__BODYCAST_SHA_END__\n' "${DOCKER_APP_IMAGE_RELEASE_SHA:-1111111111111111111111111111111111111111}"
+        if [[ "${DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT:-1}" == 0 ]]; then
+          printf '__BODYCAST_SHA_END__\n'
+        else
+          printf '__BODYCAST_SHA_PRESENT__%s__BODYCAST_SHA_END__\n' "${DOCKER_APP_IMAGE_RELEASE_SHA-1111111111111111111111111111111111111111}"
+        fi
         exit 0
       fi
       [[ "${DOCKER_IMAGE_INSPECT_FAIL:-0}" == 0 ]] || exit 95
@@ -342,7 +346,8 @@ run_inspector() {
     BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA="${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-1111111111111111111111111111111111111111}" \
     DOCKER_INSPECT_FAIL="${DOCKER_INSPECT_FAIL:-}" \
     DOCKER_APP_IMAGE_INSPECT_FAIL="${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" \
-    DOCKER_APP_IMAGE_RELEASE_SHA="${DOCKER_APP_IMAGE_RELEASE_SHA:-1111111111111111111111111111111111111111}" \
+    DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT="${DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT:-1}" \
+    DOCKER_APP_IMAGE_RELEASE_SHA="${DOCKER_APP_IMAGE_RELEASE_SHA-1111111111111111111111111111111111111111}" \
     DOCKER_PS_PRESENT="${DOCKER_PS_PRESENT:-}" \
     DOCKER_PS_FAIL="${DOCKER_PS_FAIL:-0}" \
     DOCKER_CADDY_NAMES="${DOCKER_CADDY_NAMES-gymbeam-caddy}" \
@@ -401,6 +406,7 @@ assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_found yes
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_state running
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_health healthy
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_release_sha 1111111111111111111111111111111111111111
+assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_image_release_label_status available
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_release_matches_current_main yes
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_matched_workouts 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_matched_workout_alias_events 1
@@ -440,10 +446,18 @@ M1_RELEASE_MISMATCH_REPORT="$(DOCKER_APP_IMAGE_RELEASE_SHA=222222222222222222222
 assert_field "$M1_RELEASE_MISMATCH_REPORT" bodycast_app_prod_release_matches_current_main no
 M1_MALFORMED_RELEASE_REPORT="$(DOCKER_APP_IMAGE_RELEASE_SHA=$'1111111111111111111111111111111111111111\nmalformed' DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
 assert_field "$M1_MALFORMED_RELEASE_REPORT" bodycast_app_prod_release_sha unknown
+assert_field "$M1_MALFORMED_RELEASE_REPORT" bodycast_app_prod_image_release_label_status malformed
 assert_field "$M1_MALFORMED_RELEASE_REPORT" bodycast_app_prod_release_matches_current_main unknown
+M1_MISSING_RELEASE_REPORT="$(DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT=0 DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_MISSING_RELEASE_REPORT" bodycast_app_prod_image_release_label_status not-present
+M1_EMPTY_RELEASE_REPORT="$(DOCKER_APP_IMAGE_RELEASE_SHA='' DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_EMPTY_RELEASE_REPORT" bodycast_app_prod_image_release_label_status malformed
+M1_SENTINEL_COLLISION_REPORT="$(DOCKER_APP_IMAGE_RELEASE_SHA=__BODYCAST_SHA_MISSING__ DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_SENTINEL_COLLISION_REPORT" bodycast_app_prod_image_release_label_status malformed
 M1_IMAGE_INSPECT_FAILURE_REPORT="$(DOCKER_APP_IMAGE_INSPECT_FAIL=1 DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
 assert_field "$M1_IMAGE_INSPECT_FAILURE_REPORT" bodycast_app_prod_found yes
 assert_field "$M1_IMAGE_INSPECT_FAILURE_REPORT" bodycast_app_prod_release_sha unknown
+assert_field "$M1_IMAGE_INSPECT_FAILURE_REPORT" bodycast_app_prod_image_release_label_status inspection-unavailable
 M1_APP_INSPECT_FAILURE_REPORT="$(DOCKER_INSPECT_FAIL=bodycast-app-prod DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
 assert_field "$M1_APP_INSPECT_FAILURE_REPORT" bodycast_app_prod_found unknown
 assert_field "$M1_APP_INSPECT_FAILURE_REPORT" bodycast_app_prod_release_sha unknown
@@ -663,6 +677,7 @@ DOCKER_UNAVAILABLE_REPORT="$(DOCKER_INFO_FAIL=1 run_inspector "$TEST_REPO")"
 assert_field "$DOCKER_UNAVAILABLE_REPORT" docker_daemon_available no
 assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_found unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_release_matches_current_main unavailable
+assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_image_release_label_status unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_matched_workouts unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_matched_workout_alias_events unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_target_current_valid_events unavailable

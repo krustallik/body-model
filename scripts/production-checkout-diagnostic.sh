@@ -947,6 +947,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     app_state=unknown
     app_health=unknown
     app_release_sha=unknown
+    app_release_label_status=unavailable
     app_release_matches_main=unknown
     if [[ "$app_inspect_status" -eq 0 && "$app_fields" =~ ^(sha256:[a-f0-9]{64})\|(running|created|restarting|paused|exited|dead|removing)\|(healthy|unhealthy|starting|none)$ ]]; then
       app_image_id="${BASH_REMATCH[1]}"
@@ -954,12 +955,27 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
       app_health="${BASH_REMATCH[3]}"
       emit bodycast_app_prod_found yes
       app_image_release_status=0
-      app_image_release_capture="$(docker image inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}__BODYCAST_SHA_END__' "$app_image_id" 2>/dev/null)" || app_image_release_status=$?
+      app_image_release_capture="$(docker image inspect --format '{{range $key, $value := .Config.Labels}}{{if eq $key "org.bodycast.release-sha"}}__BODYCAST_SHA_PRESENT__{{$value}}{{end}}{{end}}__BODYCAST_SHA_END__' "$app_image_id" 2>/dev/null)" || app_image_release_status=$?
       if [[ "$app_image_release_status" -eq 0 && "$app_image_release_capture" == *__BODYCAST_SHA_END__ ]]; then
-        app_release_sha="${app_image_release_capture%__BODYCAST_SHA_END__}"
-        if [[ ! "$app_release_sha" =~ ^[0-9a-f]{40}$ ]]; then app_release_sha=unknown; fi
+        app_release_capture_value="${app_image_release_capture%__BODYCAST_SHA_END__}"
+        if [[ -z "$app_release_capture_value" ]]; then
+          app_release_sha=unknown
+          app_release_label_status=not-present
+        elif [[ "$app_release_capture_value" == __BODYCAST_SHA_PRESENT__* ]]; then
+          app_release_sha="${app_release_capture_value#__BODYCAST_SHA_PRESENT__}"
+          if [[ "$app_release_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            app_release_label_status=available
+          else
+            app_release_sha=unknown
+            app_release_label_status=malformed
+          fi
+        else
+          app_release_sha=unknown
+          app_release_label_status=malformed
+        fi
       else
         app_release_sha=unknown
+        app_release_label_status=inspection-unavailable
       fi
       if [[ "$app_release_sha" =~ ^[0-9a-f]{40}$ && "${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
         if [[ "$app_release_sha" == "$BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA" ]]; then
@@ -977,6 +993,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit bodycast_app_prod_state "$app_state"
     emit bodycast_app_prod_health "$app_health"
     emit bodycast_app_prod_release_sha "$app_release_sha"
+    emit bodycast_app_prod_image_release_label_status "$app_release_label_status"
     emit bodycast_app_prod_release_matches_current_main "$app_release_matches_main"
   fi
   if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
@@ -1145,6 +1162,7 @@ else
   emit bodycast_app_prod_state unavailable
   emit bodycast_app_prod_health unavailable
   emit bodycast_app_prod_release_sha unavailable
+  emit bodycast_app_prod_image_release_label_status unavailable
   emit bodycast_app_prod_release_matches_current_main unavailable
   emit gymbeam_caddy_found unknown
   emit caddy_named_container_inventory unknown

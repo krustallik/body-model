@@ -656,6 +656,12 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       });
       expect(persistedLegacyRest).toMatchObject({ restBeforeSeconds: 900 });
       expect(persistedLegacyRest.completedAt).toEqual(new Date(new Date(now.getTime() - 9 * 86_400_000).getTime() + 60_000));
+      const persistedNewerLegacyRest = await prisma.strengthSet.findFirstOrThrow({
+        where: { sessionExercise: { sessionId: newerSessionId }, setNumber: 2 },
+        select: { restBeforeSeconds: true, completedAt: true },
+      });
+      expect(persistedNewerLegacyRest).toMatchObject({ restBeforeSeconds: 15 });
+      expect(persistedNewerLegacyRest.completedAt).toEqual(new Date(new Date(now.getTime() - 2 * 86_400_000).getTime() + 120_000));
     } finally {
       await page.close();
     }

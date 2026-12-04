@@ -250,7 +250,7 @@ WITH other_client_backends AS (
   FROM eligible_aliases
   GROUP BY event_id
 ), target_strength_session_candidates AS (
-  SELECT "status", "entryMode", "matchedWorkoutId", "accountingTimeZone",
+  SELECT "id", "status", "entryMode", "matchedWorkoutId", "accountingTimeZone",
     "effectiveAccountingAt", "webStartedAt",
     COALESCE("effectiveAccountingAt", "webStartedAt") AS session_instant,
     (
@@ -294,6 +294,39 @@ WITH other_client_backends AS (
     min(local_day_start) FILTER (WHERE is_in_acceptance_utc_window AND is_target_local_minute
       AND "status" = 'COMPLETED' AND "entryMode" = 'LIVE' AND "matchedWorkoutId" IS NULL) AS local_day_start
   FROM target_strength_session_localized
+), target_web_started_live_sessions AS (
+  SELECT "id", "matchedWorkoutId", local_day_start
+  FROM target_strength_session_localized
+  WHERE is_web_started_target_local_minute AND "status" = 'COMPLETED' AND "entryMode" = 'LIVE'
+), target_web_started_session_energy AS (
+  SELECT s."id" AS session_id, s."matchedWorkoutId" AS matched_workout_id,
+    s.local_day_start, e."id" AS event_id, e."occurrenceAt" AS occurrence_at,
+    e."isStale", e."supersededByEventId", e."currentSource", e."currentKcal",
+    e."currentResolutionFingerprint", e."currentProvenance"
+  FROM target_web_started_live_sessions AS s
+  LEFT JOIN "ActiveEnergyEventAlias" AS a ON a."profileId" = 1
+    AND a."workoutId" = s."matchedWorkoutId" AND a."sourceType" = 'workout'
+  LEFT JOIN "ActiveEnergyCanonicalEvent" AS e ON e."id" = a."eventId"
+), target_web_started_session_energy_counts AS (
+  SELECT
+    count(DISTINCT session_id) FILTER (WHERE matched_workout_id IS NOT NULL) AS matched_workouts,
+    count(DISTINCT event_id) FILTER (WHERE event_id IS NOT NULL) AS matched_workout_alias_events,
+    count(DISTINCT event_id) FILTER (WHERE event_id IS NOT NULL AND NOT "isStale"
+      AND "supersededByEventId" IS NULL AND "currentSource" IS NOT NULL
+      AND "currentSource" <> 'unavailable' AND "currentKcal" IS NOT NULL AND "currentKcal" >= 0
+      AND "currentKcal"::text NOT IN ('NaN', 'Infinity', '-Infinity')
+      AND "currentResolutionFingerprint" ~ '^[a-f0-9]{64}$') AS current_valid_events,
+    count(DISTINCT event_id) FILTER (WHERE event_id IS NOT NULL
+      AND "currentProvenance"->>'sourceIdentity' = 'strength-session:' || session_id::text) AS strength_identity_events,
+    count(DISTINCT event_id) FILTER (WHERE event_id IS NOT NULL AND local_day_start IS NOT NULL
+      AND occurrence_at >= local_day_start AND occurrence_at < local_day_start + INTERVAL '1 day') AS local_day_events,
+    count(DISTINCT event_id) FILTER (WHERE event_id IS NOT NULL AND local_day_start IS NOT NULL
+      AND occurrence_at >= local_day_start AND occurrence_at < local_day_start + INTERVAL '1 day'
+      AND NOT "isStale" AND "supersededByEventId" IS NULL AND "currentSource" IS NOT NULL
+      AND "currentSource" <> 'unavailable' AND "currentKcal" IS NOT NULL AND "currentKcal" >= 0
+      AND "currentKcal"::text NOT IN ('NaN', 'Infinity', '-Infinity')
+      AND "currentResolutionFingerprint" ~ '^[a-f0-9]{64}$') AS current_valid_local_day_events
+  FROM target_web_started_session_energy
 ), target_workout_56 AS (
   SELECT w."id", w."type", w."hiddenFromHistory", w."activeEnergyKcal",
     w."manualActiveEnergyKcal",
@@ -443,6 +476,12 @@ SELECT count(*),
       WHEN e."currentProvenance"->>'sourceIdentity' = 'workout:56:device' THEN 7
       ELSE 8 END), 0)
     FROM target_workout_56_events AS e),
+  (SELECT matched_workouts FROM target_web_started_session_energy_counts),
+  (SELECT matched_workout_alias_events FROM target_web_started_session_energy_counts),
+  (SELECT current_valid_events FROM target_web_started_session_energy_counts),
+  (SELECT strength_identity_events FROM target_web_started_session_energy_counts),
+  (SELECT local_day_events FROM target_web_started_session_energy_counts),
+  (SELECT current_valid_local_day_events FROM target_web_started_session_energy_counts),
   COALESCE((SELECT string_agg(category || '=' || backend_count::text, ',' ORDER BY category)
     FROM activity_counts), 'none'),
   COALESCE((SELECT replace(replace(encode(convert_to(jsonb_build_object(
@@ -629,7 +668,7 @@ BASH
     printf '__diagnostic_query_error__|invalid-activity-result-shape\n'
     return 1
   }
-  [[ "$inventory" =~ ^([0-9]+\|){32}[0-9]+$ ]] || { printf '__diagnostic_query_error__|invalid-result-shape\n'; return 1; }
+  [[ "$inventory" =~ ^([0-9]+\|){38}[0-9]+$ ]] || { printf '__diagnostic_query_error__|invalid-result-shape\n'; return 1; }
   [[ "$shadow_payload_b64" == none || "$shadow_payload_b64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || return 1
   printf '%s\n%s\n%s\n' "$inventory" "$shadow_payload_b64" "$activity_summary"
 }
@@ -960,7 +999,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     energy_inventory="${energy_inventory%$'\n'*}"
     energy_shadow_payload_b64="${energy_inventory##*$'\n'}"
     energy_inventory="${energy_inventory%%$'\n'*}"
-    IFS='|' read -r energy_total energy_with_superseded energy_with_current energy_with_both_alias_kinds energy_stair_climbing energy_strength_training energy_workout_source energy_strength_session_source energy_workout_ids energy_target_utc_window_matches energy_target_utc_window_missing_timezone energy_target_completed_matches energy_target_live_matches energy_target_unmatched_candidates energy_target_local_minute_matches energy_target_effective_local_minute_matches energy_target_web_started_local_minute_matches energy_target_strength_session_matches energy_before_strength_local_date energy_on_or_after_strength_local_date energy_w56_visible energy_w56_aliases energy_w56_events energy_w56_kind_matches energy_w56_identity_matches energy_w56_current energy_w56_resolution_revision_matches energy_w56_selected_candidate_matches energy_w56_raw_energy_inputs energy_w56_available_candidates energy_w56_selected_source_code energy_w56_workout_classification_code energy_w56_selected_identity_code <<< "$energy_inventory"
+    IFS='|' read -r energy_total energy_with_superseded energy_with_current energy_with_both_alias_kinds energy_stair_climbing energy_strength_training energy_workout_source energy_strength_session_source energy_workout_ids energy_target_utc_window_matches energy_target_utc_window_missing_timezone energy_target_completed_matches energy_target_live_matches energy_target_unmatched_candidates energy_target_local_minute_matches energy_target_effective_local_minute_matches energy_target_web_started_local_minute_matches energy_target_strength_session_matches energy_before_strength_local_date energy_on_or_after_strength_local_date energy_w56_visible energy_w56_aliases energy_w56_events energy_w56_kind_matches energy_w56_identity_matches energy_w56_current energy_w56_resolution_revision_matches energy_w56_selected_candidate_matches energy_w56_raw_energy_inputs energy_w56_available_candidates energy_w56_selected_source_code energy_w56_workout_classification_code energy_w56_selected_identity_code energy_target_matched_workouts energy_target_matched_workout_alias_events energy_target_current_valid_events energy_target_strength_identity_events energy_target_local_day_events energy_target_current_valid_local_day_events <<< "$energy_inventory"
     emit energy_diagnostic_inventory_status available
     emit energy_diagnostic_available_events_with_visible_workout_alias "$energy_total"
     emit energy_diagnostic_events_with_superseded_workout_alias "$energy_with_superseded"
@@ -995,6 +1034,12 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit energy_diagnostic_workout_56_selected_source_code "$energy_w56_selected_source_code"
     emit energy_diagnostic_workout_56_workout_classification_code "$energy_w56_workout_classification_code"
     emit energy_diagnostic_workout_56_selected_identity_code "$energy_w56_selected_identity_code"
+    emit energy_diagnostic_target_matched_workouts "$energy_target_matched_workouts"
+    emit energy_diagnostic_target_matched_workout_alias_events "$energy_target_matched_workout_alias_events"
+    emit energy_diagnostic_target_current_valid_events "$energy_target_current_valid_events"
+    emit energy_diagnostic_target_strength_identity_events "$energy_target_strength_identity_events"
+    emit energy_diagnostic_target_local_day_events "$energy_target_local_day_events"
+    emit energy_diagnostic_target_current_valid_local_day_events "$energy_target_current_valid_local_day_events"
     emit energy_diagnostic_workout_56_shadow_payload_b64 "$energy_shadow_payload_b64"
     emit energy_diagnostic_postgres_other_client_activity "$energy_activity_summary"
   else
@@ -1042,6 +1087,12 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit energy_diagnostic_workout_56_selected_source_code unavailable
     emit energy_diagnostic_workout_56_workout_classification_code unavailable
     emit energy_diagnostic_workout_56_selected_identity_code unavailable
+    emit energy_diagnostic_target_matched_workouts unavailable
+    emit energy_diagnostic_target_matched_workout_alias_events unavailable
+    emit energy_diagnostic_target_current_valid_events unavailable
+    emit energy_diagnostic_target_strength_identity_events unavailable
+    emit energy_diagnostic_target_local_day_events unavailable
+    emit energy_diagnostic_target_current_valid_local_day_events unavailable
     emit energy_diagnostic_workout_56_shadow_payload_b64 unavailable
     emit energy_diagnostic_postgres_other_client_activity unavailable
   fi
@@ -1087,6 +1138,12 @@ else
   emit energy_diagnostic_workout_56_selected_source_code unavailable
   emit energy_diagnostic_workout_56_workout_classification_code unavailable
   emit energy_diagnostic_workout_56_selected_identity_code unavailable
+  emit energy_diagnostic_target_matched_workouts unavailable
+  emit energy_diagnostic_target_matched_workout_alias_events unavailable
+  emit energy_diagnostic_target_current_valid_events unavailable
+  emit energy_diagnostic_target_strength_identity_events unavailable
+  emit energy_diagnostic_target_local_day_events unavailable
+  emit energy_diagnostic_target_current_valid_local_day_events unavailable
   emit energy_diagnostic_workout_56_shadow_payload_b64 unavailable
 fi
 

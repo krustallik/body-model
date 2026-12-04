@@ -327,7 +327,7 @@ fi
 
 assert_field() {
   local report="$1" field="$2" expected="$3" actual
-  actual="$(printf '%s\n' "$report" | awk -F= -v wanted="$field" '$1 == wanted { sub(/^[^=]*=/, ""); print; exit }')"
+  actual="$(awk -F= -v wanted="$field" '$1 == wanted { sub(/^[^=]*=/, ""); print; exit }' <<<"$report")"
   if [[ "$actual" != "$expected" ]]; then
     printf 'Expected %s=%s, got %s\n' "$field" "$expected" "${actual:-<missing>}" >&2
     exit 1
@@ -794,7 +794,7 @@ assert_field "$STAGED_REPORT" checkout_clean_as_existing_guard no
 assert_field "$STAGED_REPORT" tracked_staged_path_count 1
 assert_field "$STAGED_REPORT" untracked_path_count 2
 assert_field "$STAGED_REPORT" tracked_staged_path_sample tracked.txt
-UNTRACKED_SAMPLE="$(printf '%s\n' "$STAGED_REPORT" | awk -F= '$1 == "untracked_path_sample" { sub(/^[^=]*=/, ""); print; exit }')"
+UNTRACKED_SAMPLE="$(awk -F= '$1 == "untracked_path_sample" { sub(/^[^=]*=/, ""); print; exit }' <<<"$STAGED_REPORT")"
 [[ "$UNTRACKED_SAMPLE" == *'untracked.txt'* && "$UNTRACKED_SAMPLE" == *'[redacted]'* ]] || {
   echo 'Expected safe untracked path and redaction marker in diagnostic sample.' >&2; exit 1;
 }

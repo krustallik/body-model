@@ -9,6 +9,7 @@ import { normalizeStaticPublicBodyMapManifestV1, type StaticPublicBodyMapManifes
 const mocks = vi.hoisted(() => ({
   scene: null as unknown,
   state: null as unknown,
+  locale: "en" as "en" | "uk",
   useGLTF: vi.fn(),
   frameCallbacks: [] as Array<(state: unknown, delta: number) => void>,
 }));
@@ -41,7 +42,7 @@ vi.mock("@react-three/drei", () => ({
   OrbitControls: () => null,
   useGLTF: (...args: unknown[]) => mocks.useGLTF(...args),
 }));
-vi.mock("@/i18n/i18n-provider", () => ({ useI18n: () => ({ locale: "en" }) }));
+vi.mock("@/i18n/i18n-provider", () => ({ useI18n: () => ({ locale: mocks.locale }) }));
 vi.mock("@/components/body-map/body-map-training-analytics-panel", () => ({ BodyMapTrainingAnalyticsPanel: () => null }));
 
 import BodyMapExperience from "@/components/body-map/body-map-experience";
@@ -52,6 +53,7 @@ const sourceManifest = JSON.parse(readFileSync(
 )) as StaticPublicBodyMapManifestV1;
 let priorDeviceMemory: PropertyDescriptor | undefined;
 let priorHardwareConcurrency: PropertyDescriptor | undefined;
+let priorDevicePixelRatio: PropertyDescriptor | undefined;
 
 function makeRuntimeManifest() {
   const manifest = normalizeStaticPublicBodyMapManifestV1(structuredClone(sourceManifest));
@@ -92,6 +94,32 @@ function makeScene() {
     mesh.userData.bodycastContextPresentation = contextNode.contextPresentation;
     mesh.userData.bodycastContextLayer = contextNode.contextLayer;
     mesh.userData.bodycastSourceObjectName = contextNode.sourceObjectName;
+    scene.add(mesh);
+  }
+  const hiddenContextNode = sourceManifest.visualIdentity.contextNodes.find(({ meshId }) => defaultHiddenContextIds.has(meshId));
+  if (hiddenContextNode) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(-0.2, 0, 0);
+    mesh.userData.bodycastMeshId = hiddenContextNode.meshId;
+    mesh.userData.bodycastSelectable = false;
+    mesh.userData.bodycastRole = "context-only";
+    mesh.userData.bodycastContextPresentation = hiddenContextNode.contextPresentation;
+    mesh.userData.bodycastContextLayer = hiddenContextNode.contextLayer;
+    mesh.userData.bodycastSourceObjectName = hiddenContextNode.sourceObjectName;
+    scene.add(mesh);
+  }
+  const silhouetteNode = sourceManifest.visualIdentity.contextNodes.find(({ contextPresentation }) => contextPresentation === "body-silhouette-context");
+  if (silhouetteNode) {
+    const silhouetteMaterial = new THREE.MeshStandardMaterial({ color: 0xb9a596 });
+    silhouetteMaterial.userData.bodycastOpaqueFaceClosure = true;
+    const mesh = new THREE.Mesh(geometry, silhouetteMaterial);
+    mesh.position.set(0, -0.2, 0);
+    mesh.userData.bodycastMeshId = silhouetteNode.meshId;
+    mesh.userData.bodycastSelectable = false;
+    mesh.userData.bodycastRole = "context-only";
+    mesh.userData.bodycastContextPresentation = silhouetteNode.contextPresentation;
+    mesh.userData.bodycastContextLayer = silhouetteNode.contextLayer;
+    mesh.userData.bodycastSourceObjectName = silhouetteNode.sourceObjectName;
     scene.add(mesh);
   }
   return scene;
@@ -139,8 +167,11 @@ function makeRendererState() {
 describe("BodyMapExperience component lifecycle", () => {
   beforeEach(() => {
     vi.stubEnv("NODE_ENV", "development");
+    mocks.locale = "en";
+    window.history.replaceState(null, "", "/body-map");
     priorDeviceMemory = Object.getOwnPropertyDescriptor(navigator, "deviceMemory");
     priorHardwareConcurrency = Object.getOwnPropertyDescriptor(navigator, "hardwareConcurrency");
+    priorDevicePixelRatio = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
     Object.defineProperty(navigator, "deviceMemory", { configurable: true, value: 8 });
     Object.defineProperty(navigator, "hardwareConcurrency", { configurable: true, value: 8 });
     mocks.frameCallbacks = [];
@@ -172,6 +203,8 @@ describe("BodyMapExperience component lifecycle", () => {
     else Reflect.deleteProperty(navigator, "deviceMemory");
     if (priorHardwareConcurrency) Object.defineProperty(navigator, "hardwareConcurrency", priorHardwareConcurrency);
     else Reflect.deleteProperty(navigator, "hardwareConcurrency");
+    if (priorDevicePixelRatio) Object.defineProperty(window, "devicePixelRatio", priorDevicePixelRatio);
+    else Reflect.deleteProperty(window, "devicePixelRatio");
     const debugWindow = window as Window & { __bodycastBodyMapDebug?: unknown };
     delete debugWindow.__bodycastBodyMapDebug;
   });
@@ -181,7 +214,8 @@ describe("BodyMapExperience component lifecycle", () => {
 
     expect(await screen.findByTestId("body-map-data-status")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-root-uuid")).not.toBe("loading"));
-    expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-mesh-count")).toBe("153");
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-mesh-count")).toBe("155");
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("high");
 
     const chest = screen.getByTestId("group-select-chest");
     fireEvent.mouseEnter(chest);
@@ -208,7 +242,9 @@ describe("BodyMapExperience component lifecycle", () => {
     fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "low" } });
 
     await act(async () => {
-      for (const callback of mocks.frameCallbacks) callback(mocks.state, 1 / 60);
+      for (let frame = 0; frame < 50; frame += 1) {
+        for (const callback of mocks.frameCallbacks) callback(mocks.state, 1 / 60);
+      }
     });
     expect(screen.getByTestId("runtime-performance").textContent).toContain("p95FrameMs");
 
@@ -253,7 +289,9 @@ describe("BodyMapExperience component lifecycle", () => {
     expect(debugApi.getCameraTarget()).toHaveLength(3);
     expect(debugApi.getRendererInfo()).toMatchObject({ renderer: "Mock WebGL renderer", drawingBuffer: [400, 600] });
     expect(debugApi.getMaterialHighlights("pectoralis_major_clavicular_head").length).toBeGreaterThan(0);
-    expect(debugApi.setMeshVisibility(sourceManifest.visualIdentity.supportedRegions[0]!.meshId, false)).toBe(1);
+    expect(debugApi.setMeshVisibility(sourceManifest.visualIdentity.supportedRegions.at(-1)!.meshId, false)).toBe(1);
+    const boundsAfterHiding = debugApi.getModelBounds();
+    expect(boundsAfterHiding.visibleMax[0]).toBeLessThan(boundsAfterHiding.allMax[0]);
 
     const pointerTarget = screen.getByTestId("mock-r3f-canvas");
     fireEvent.pointerDown(pointerTarget, { pointerId: 6, pointerType: "mouse", button: 0, clientX: contextClientX, clientY: contextClientY });
@@ -297,6 +335,7 @@ describe("BodyMapExperience component lifecycle", () => {
   it.each([
     { mapping: "partial", expectedBadge: "PARTIAL DIARY DATA" },
     { mapping: "complete-for-input", expectedBadge: "DIARY DATA" },
+    { mapping: "unknown", expectedBadge: "NO DIARY RECORDS" },
   ])("presents successful analytics with $mapping mapping coverage", async ({ mapping, expectedBadge }) => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
@@ -323,6 +362,118 @@ describe("BodyMapExperience component lifecycle", () => {
     render(<BodyMapExperience delivery="public" />);
 
     await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("ANALYTICS UNAVAILABLE"));
+  });
+
+  it("shows partial anatomy provenance in the selected region detail", async () => {
+    const chestExposure = {
+      groupId: "chest",
+      source: "canonical-analytics-contract",
+      status: "recorded-direct",
+      directUniqueSetCount: 1,
+      indirectUniqueSetCount: 0,
+      totalUniqueSetCount: 1,
+      mappingCoverage: "partial",
+      note: "Synthetic valid analytics response.",
+      loggedTrainingDayCount: 1,
+      loggedExposureIntervals: [],
+      reportedRirSetCount: 0,
+      unreportedRirSetCount: 1,
+      rirCounts: [],
+      anatomy: [{
+        anatomyId: "pectoralis_major_clavicular_head",
+        directUniqueSetCount: 1,
+        indirectUniqueSetCount: 0,
+        totalUniqueSetCount: 1,
+        loggedTrainingDayCount: 1,
+        loggedExposureIntervals: [],
+        mappingCoverage: "partial",
+      }],
+      weekly: [],
+      exercises: [],
+    };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/analytics?")) return {
+        ok: true,
+        status: 200,
+        json: async () => ({ analytics: {
+          contract: "bodycast-body-map-training-analytics-v1",
+          weeks: 4,
+          period: { from: "2026-01-01", to: "2026-01-31" },
+          coverage: {
+            completedSessionCount: 1,
+            recordedSetCount: 1,
+            mappedSetCount: 1,
+            partiallyMappedSetCount: 1,
+            unmappedSetCount: 0,
+            mapping: "partial",
+            note: "Synthetic valid analytics response.",
+            sources: [],
+          },
+          sessions: [],
+          groups: [chestExposure],
+          sessionContexts: [],
+        } }),
+      };
+      return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
+    }));
+
+    render(<BodyMapExperience delivery="public" />);
+
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("PARTIAL DIARY DATA"));
+    fireEvent.click(screen.getByTestId("group-select-chest"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
+    fireEvent.click(screen.getByTestId("subregion-pectoralis_major_clavicular_head"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-region"))
+      .toBe("pectoralis_major_clavicular_head"));
+    expect(screen.getByText(/count is partial because exercise mappings do not cover all relevant anatomy/)).toBeTruthy();
+  });
+
+  it("chooses conservative automatic quality on a low-core device", async () => {
+    Object.defineProperty(navigator, "deviceMemory", { configurable: true, value: 2 });
+    Object.defineProperty(navigator, "hardwareConcurrency", { configurable: true, value: 2 });
+
+    render(<BodyMapExperience delivery="development" />);
+
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-root-uuid")).not.toBe("loading"));
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("low");
+  });
+
+  it("balances automatic rendering quality on a high-density display", async () => {
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, value: 2 });
+
+    render(<BodyMapExperience delivery="development" />);
+
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-root-uuid")).not.toBe("loading"));
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("balanced");
+  });
+
+  it("opens a real deep-only region and the compact all-groups list", async () => {
+    render(<BodyMapExperience delivery="development" />);
+
+    await screen.findByTestId("group-select-hip_adductors");
+    fireEvent.click(screen.getByTestId("group-select-hip_adductors"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
+    fireEvent.click(screen.getByTestId("subregion-adductor_brevis"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-region")).toBe("adductor_brevis"));
+    await waitFor(() => expect(screen.getByTestId("deep-context-status")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: /← Back/ }));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
+    fireEvent.click(screen.getByText("All muscle groups"));
+    expect(screen.getAllByTestId("group-select-chest").length).toBeGreaterThan(0);
+  });
+
+  it("keeps group and viewer controls localized in Ukrainian", async () => {
+    mocks.locale = "uk";
+    render(<BodyMapExperience delivery="development" />);
+
+    expect((await screen.findByTestId("body-map-data-status")).textContent).toBe("ДЕМОНСТРАЦІЙНІ ДАНІ");
+    fireEvent.click(await screen.findByTestId("group-select-chest"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
+    expect(screen.getByText("М’язи та частини")).toBeTruthy();
+    fireEvent.click(screen.getByText("Шари та якість"));
+    expect(screen.getByText("Якість зображення")).toBeTruthy();
   });
 
   it("falls back to the selectable 2D map when scene mesh identity validation fails", async () => {

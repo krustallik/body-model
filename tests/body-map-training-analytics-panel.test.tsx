@@ -266,4 +266,71 @@ describe("Body Map training analytics panel", () => {
       "1 month", "2 months", "3 months", "6 months",
     ]);
   });
+
+  it("shows pace intervals as contextual, non-strength evidence", async () => {
+    const paceSession = (id: number, date: string, offsetsSeconds: readonly number[]) => {
+      const start = Date.parse(`${date}T17:00:00.000Z`);
+      const at = new Date(start);
+      return {
+        id,
+        entryMode: "LIVE" as const,
+        trainingLocalDate: null,
+        effectiveAccountingAt: at,
+        matchedWorkout: null,
+        webStartedAt: at,
+        createdAt: at,
+        accountingTimeZone: "UTC",
+        sessionIntent: "regular" as const,
+        sessionLoadAssessment: "NOT_LIGHTER" as const,
+        trainingBlockLabel: "Base",
+        trainingWeekNumber: id,
+        exercises: [{
+          id: id * 10,
+          snapshotExerciseName: "Incline dumbbell press",
+          sortOrder: 0,
+          plannedSets: 3,
+          plannedRepsMin: 8,
+          plannedRepsMax: 10,
+          plannedRir: 2,
+          resistanceType: "EXTERNAL_WEIGHT" as const,
+          muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1("incline_dumbbell_press_30deg"),
+          sourceExerciseCatalog: { stableKey: "incline_dumbbell_press_30deg" },
+          sets: offsetsSeconds.map((seconds, index) => ({
+            id: id * 100 + index,
+            setNumber: index + 1,
+            reps: 8,
+            weightKg: 20 + id,
+            bandNominalResistanceKg: null,
+            rir: 2,
+            restBeforeSeconds: null,
+            completedAt: new Date(start + seconds * 1_000),
+          })),
+        }],
+      };
+    };
+    const data = analytics([
+      paceSession(1, "2026-07-01", [0, 60, 180]),
+      paceSession(2, "2026-07-16", [0, 120, 300]),
+      paceSession(3, "2026-07-31", [0, 120, 180]),
+    ]);
+    const groupReport = data.groups.find(({ groupId }) => groupId === "chest")!;
+    render(<BodyMapTrainingAnalyticsPanel
+      level="GROUP_DETAIL"
+      months={3}
+      onMonthsChange={vi.fn()}
+      analytics={data}
+      requestState="ready"
+      groupLabel="Chest"
+      anatomyId={null}
+      anatomyLabel={null}
+      groupReport={groupReport}
+    />);
+
+    await userEvent.click(screen.getByTestId("body-map-exercise-progress").querySelector("summary")!);
+
+    expect(screen.getByText("Set-completion interval context")).toBeTruthy();
+    expect(screen.getByText(/not set duration or a direct strength outcome/)).toBeTruthy();
+    expect(screen.getByText(/First half: 60 s \(n=1\); second: 120 s \(n=1\)/)).toBeTruthy();
+    expect(screen.getByText(/first half \+60 s; second half \+60 s/)).toBeTruthy();
+  });
 });

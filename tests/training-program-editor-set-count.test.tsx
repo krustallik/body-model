@@ -94,8 +94,47 @@ describe("Training program editor planned sets", () => {
     if (value) await user.type(sets, value);
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect((await screen.findByRole("alert")).textContent).toContain("Planned sets must be a whole number from 1 to 50.");
+    if (value === "") {
+      expect((await screen.findByRole("alert")).textContent).toContain("Planned sets must be a whole number from 1 to 50.");
+    } else {
+      expect((sets.closest("form") as HTMLFormElement).checkValidity()).toBe(false);
+    }
     expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/training/programs/7", expect.objectContaining({ method: "PATCH" }));
+  });
+
+  it.each([
+    { field: "Reps from", value: "0", label: "reps below the minimum" },
+    { field: "Target RIR", value: "11", label: "RIR above the maximum" },
+    { field: "Planned sets", value: "51", label: "sets above the maximum" },
+  ])("blocks save for $label", async ({ field, value }) => {
+    const user = userEvent.setup();
+    const fetchMock = editorFetch(7);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ProgramEditorClient programId={7} />);
+    const input = await screen.findByLabelText(field);
+    await user.clear(input);
+    await user.type(input, value);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect((input.closest("form") as HTMLFormElement).checkValidity()).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/training/programs/7", expect.objectContaining({ method: "PATCH" }));
+  });
+
+  it("accepts the upper planned set count of 50", async () => {
+    const user = userEvent.setup();
+    const fetchMock = editorFetch(7);
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ProgramEditorClient programId={7} />);
+    const sets = await screen.findByLabelText("Planned sets");
+    await user.clear(sets);
+    await user.type(sets, "50");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledOnce());
+    const patchCall = fetchMock.mock.calls.find(([url, init]) => String(url) === "/api/v1/training/programs/7" && init?.method === "PATCH");
+    expect(JSON.parse(String(patchCall?.[1]?.body))).toMatchObject({ exercises: [{ plannedSets: 50 }] });
   });
 
   it("lets a new exercise set count be cleared, typed, and saved", async () => {

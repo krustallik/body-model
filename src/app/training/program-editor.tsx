@@ -281,7 +281,7 @@ export function ProgramEditorClient({
       {loading ? (
         <p className={styles.cardMeta}>{uk ? "Завантаження…" : "Loading…"}</p>
       ) : (
-        <form className={styles.panel} noValidate onSubmit={(event) => void onSubmit(event)}>
+        <form className={styles.panel} onSubmit={(event) => void onSubmit(event)}>
           <div className={styles.panelHeader}>
             <div>
               <h2>{uk ? "Параметри" : "Details"}</h2>

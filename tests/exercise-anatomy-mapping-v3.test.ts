@@ -107,8 +107,13 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
         }
 
         for (const visualRegionId of coverage.visualRegionIds) {
-          expect(supportedRegions.some((region) => region.visualRegionId === visualRegionId && region.selectable),
-            `${stableKey} -> ${target.anatomyId} -> visual region ${visualRegionId}`).toBe(true);
+          const selectableRegions = supportedRegions.filter((region) => region.visualRegionId === visualRegionId && region.selectable);
+          expect(selectableRegions.length,
+            `${stableKey} -> ${target.anatomyId} -> visual region ${visualRegionId}`).toBeGreaterThan(0);
+          for (const region of selectableRegions) {
+            expect(descendants.has(region.anatomyId),
+              `${stableKey} -> ${target.anatomyId} -> visual region ${visualRegionId} -> ${region.anatomyId}`).toBe(true);
+          }
         }
       }
     }

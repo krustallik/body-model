@@ -75,9 +75,13 @@ describe("active production release entrypoints", () => {
   });
 
   it("keeps the production checkout diagnostic owner-only, exact-main, and read-only", () => {
-    const workflow = readFileSync(resolve(workflowDir, "production-checkout-diagnostic.yml"), "utf8");
+    const workflow = readFileSync(resolve(workflowDir, "production-checkout-diagnostic.yml"), "utf8").replace(/\r\n/g, "\n");
     const inspector = readFileSync(resolve("scripts/production-checkout-diagnostic.sh"), "utf8");
     expect(workflow).toContain("workflow_dispatch:");
+    expect(workflow).toContain("diagnostic_scope:");
+    expect(workflow).toContain("- m1-active-energy");
+    expect(workflow).toContain("diagnostic_scope: ${{ steps.gate.outputs.diagnostic_scope }}");
+    expect(workflow).toContain("DIAGNOSTIC_SCOPE: ${{ needs.authorize.outputs.diagnostic_scope }}");
     expect(workflow).toContain("diagnose-production-checkout-read-only");
     expect(workflow).toContain("126446430");
     expect(workflow).toContain("refs/heads/main");
@@ -88,6 +92,11 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("Inspect checkout metadata read-only");
     expect(workflow).toContain("bodycast-checkout-diagnostic-output");
     expect(workflow).toContain("production-stepper-shadow-diagnostic.mjs");
+    expect(workflow).toContain("production-migration-safety-ci.yml/runs?branch=main&event=push&per_page=100");
+    expect(workflow).toContain("Exact current-main SHA has no completed successful Migration Safety CI run.");
+    expect(workflow).toContain("BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE=%s\\n");
+    expect(workflow).toContain("if: needs.authorize.outputs.diagnostic_scope == 'checkout'");
+    expect(workflow).toContain("skips Compose/Auth/Brevo, rollback-image, database-schema, and public HTTP diagnostics");
     expect(workflow).toContain('> "$DIAGNOSTIC_OUTPUT"');
     expect(workflow).toContain("id: checkout_metadata");
     expect(workflow).toContain('[[ "$REMOTE_HEAD_SHA" =~ ^[a-f0-9]{40}$ && "$REMOTE_ORIGIN_MAIN_SHA" == "$REMOTE_HEAD_SHA" && "$REMOTE_CLEAN" == "yes" ]]');
@@ -142,8 +151,11 @@ describe("active production release entrypoints", () => {
     expect(inspector).not.toMatch(/\bgit\s+(?:fetch|checkout|reset|clean|add|commit)\b/);
     expect(inspector).toContain("docker inspect");
     expect(inspector).toContain("curl --silent --show-error --max-time 10");
+    expect(inspector).toContain("DIAGNOSTIC_SCOPE=\"${BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE:-checkout}\"");
+    expect(inspector).toContain("if [[ \"$DIAGNOSTIC_SCOPE\" == checkout ]] && command -v curl");
+    expect(inspector).toContain("auth_runtime_candidate_compose_match not_checked");
     const dockerRootCommands = [...inspector.matchAll(/\bdocker\s+([a-z][a-z-]*)\b/g)].map((match) => match[1]).sort();
-    expect(dockerRootCommands).toEqual(["compose", "exec", "exec", "image", "image", "info", "inspect", "inspect", "inspect", "inspect", "ps", "ps"]);
+    expect(dockerRootCommands).toEqual(["compose", "exec", "exec", "image", "image", "info", "inspect", "inspect", "inspect", "inspect", "inspect", "ps", "ps"]);
     expect(inspector.match(/\bdocker\s+compose\b/g)).toHaveLength(1);
     expect(inspector).toContain("docker compose -f docker-compose.prod.yml config --format json");
     expect(inspector.match(/\bdocker\s+exec\b/g)).toHaveLength(2);

@@ -1,9 +1,17 @@
 name: Production checkout read-only diagnostic
-run-name: Checkout diagnostic ${{ inputs.commit_sha }}
+run-name: Checkout diagnostic ${{ inputs.diagnostic_scope }} ${{ inputs.commit_sha }}
 
 on:
   workflow_dispatch:
     inputs:
+      diagnostic_scope:
+        description: Select the smallest diagnostic scope needed
+        required: true
+        type: choice
+        options:
+          - checkout
+          - m1-active-energy
+        default: checkout
       commit_sha:
         description: Full SHA of current canonical main; the workflow verifies exact SHA and green CI
         required: true
@@ -29,6 +37,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       release_sha: ${{ steps.gate.outputs.release_sha }}
+      diagnostic_scope: ${{ steps.gate.outputs.diagnostic_scope }}
     steps:
       - name: Checkout current main gate helpers
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -42,10 +51,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_SHA: ${{ inputs.commit_sha }}
+          DIAGNOSTIC_SCOPE: ${{ inputs.diagnostic_scope }}
           CONFIRMATION: ${{ inputs.confirm_read_only_diagnostic }}
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
         run: |
           set -Eeuo pipefail
+          [[ "$DIAGNOSTIC_SCOPE" == "checkout" || "$DIAGNOSTIC_SCOPE" == "m1-active-energy" ]] || {
+            echo "::error::Diagnostic scope is not an allowed choice."; exit 1;
+          }
           [[ "$CONFIRMATION" == "diagnose-production-checkout-read-only" ]] || {
             echo "::error::Read-only diagnostic confirmation did not match."; exit 1;
           }
@@ -84,13 +97,35 @@ jobs:
           console.log(latest.html_url);
           NODE
           )"
+          gh api --paginate --jq '.workflow_runs[] | @json' \
+            "repos/krustallik/body-model/actions/workflows/production-migration-safety-ci.yml/runs?branch=main&event=push&per_page=100" \
+            > "$RUNNER_TEMP/migration-safety-ci-runs.ndjson"
+          MIGRATION_CI_URL="$(node --input-type=module - "$RUNNER_TEMP/migration-safety-ci-runs.ndjson" "$MAIN_TIP" <<'NODE'
+          import { readFileSync } from "node:fs";
+          const runs = readFileSync(process.argv[2], "utf8").trim().split(/\r?\n/).filter(Boolean).map(JSON.parse);
+          const matches = runs.filter((run) => run.head_sha === process.argv[3] && run.head_branch === "main" && run.event === "push");
+          matches.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || Number(b.run_attempt) - Number(a.run_attempt));
+          const latest = matches[0];
+          if (!latest || latest.status !== "completed" || latest.conclusion !== "success") {
+            throw new Error("Exact current-main SHA has no completed successful Migration Safety CI run.");
+          }
+          console.log(latest.html_url);
+          NODE
+          )"
           echo "release_sha=$MAIN_TIP" >> "$GITHUB_OUTPUT"
+          echo "diagnostic_scope=$DIAGNOSTIC_SCOPE" >> "$GITHUB_OUTPUT"
           {
-            echo "## Read-only production checkout diagnostic authorization"
+            echo "## Read-only production diagnostic authorization"
             echo ""
-            echo "- exact current-main SHA: `$MAIN_TIP`"
+            echo "- diagnostic scope: $DIAGNOSTIC_SCOPE"
+            echo "- exact current-main SHA: $MAIN_TIP"
             echo "- current-main CI: $CI_URL"
-            echo "- production scope: read-only checkout/container identity and health, candidate Compose/runtime config equality, sanitized Auth/Brevo/Shortcut runtime readiness including exact owner-email binding, Brevo GET-only credential/sender check, restricted aggregate energy inventory, Workout 56 shadow/canonical-input fingerprint and reconciliation-writer-target flags, fixed rollback-image pin inspection, and public maintenance/API/UI probes; raw shadow payload is held only in a mode-600 temporary capture and sanitized before logs; no database writes, Docker lifecycle/configuration changes, checkout, fetch, Caddy, or traffic operations"
+            echo "- Migration Safety CI: $MIGRATION_CI_URL"
+            if [[ "$DIAGNOSTIC_SCOPE" == "m1-active-energy" ]]; then
+              echo "- production scope: read-only checkout identity/cleanliness and database health plus restricted Active Energy aggregates and sanitized W56/W72 evidence; skips Compose/Auth/Brevo, rollback-image, database-schema, and public HTTP diagnostics; no database writes, DDL, Docker lifecycle/configuration changes, checkout, fetch, Caddy, or traffic operations"
+            else
+              echo "- production scope: read-only checkout/container identity and health, candidate Compose/runtime config equality, sanitized Auth/Brevo/Shortcut runtime readiness, restricted aggregate energy inventory, Workout 56 shadow/canonical-input fingerprint and reconciliation-writer-target flags, fixed rollback-image pin inspection, schema inspection, and public maintenance/API/UI probes; raw shadow payload is held only in a mode-600 temporary capture and sanitized before logs; no database writes, Docker lifecycle/configuration changes, checkout, fetch, Caddy, or traffic operations"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   diagnose:
@@ -143,15 +178,18 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT }}
           SSH_HOST_FINGERPRINT: ${{ secrets.SSH_HOST_FINGERPRINT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-          APP_HOST: ${{ secrets.APP_HOST }}
+          APP_HOST: ${{ needs.authorize.outputs.diagnostic_scope == 'checkout' && secrets.APP_HOST || '' }}
+          DIAGNOSTIC_SCOPE: ${{ needs.authorize.outputs.diagnostic_scope }}
         run: |
           set -Eeuo pipefail
-          : "$SSH_PRIVATE_KEY"; : "$SSH_HOST"; : "$SSH_USER"; : "$SSH_PORT"; : "$SSH_HOST_FINGERPRINT"; : "$DEPLOY_PATH"; : "$APP_HOST"
+          : "$SSH_PRIVATE_KEY"; : "$SSH_HOST"; : "$SSH_USER"; : "$SSH_PORT"; : "$SSH_HOST_FINGERPRINT"; : "$DEPLOY_PATH"
           [[ "$SSH_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$SSH_USER" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::Invalid production SSH host or user metadata."; exit 1; }
           [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] && (( SSH_PORT > 0 && SSH_PORT <= 65535 )) || { echo "::error::Invalid production SSH port metadata."; exit 1; }
           [[ "$SSH_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || { echo "::error::Invalid pinned production SSH fingerprint metadata."; exit 1; }
           [[ "$DEPLOY_PATH" == /* && "$DEPLOY_PATH" != *$'\n'* && "$DEPLOY_PATH" != *$'\r'* ]] || { echo "::error::DEPLOY_PATH must be an absolute single-line path."; exit 1; }
-          [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::APP_HOST must be a canonical hostname."; exit 1; }
+          if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+            [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::APP_HOST must be a canonical hostname."; exit 1; }
+          fi
           umask 077
           install -d -m 700 "$RUNNER_TEMP/bodycast-checkout-diagnostic-ssh"
           printf '%s\n' "$SSH_PRIVATE_KEY" > "$RUNNER_TEMP/bodycast-checkout-diagnostic-ssh/id"
@@ -171,9 +209,10 @@ jobs:
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
-          APP_HOST: ${{ secrets.APP_HOST }}
-          AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED: ${{ secrets.AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED }}
+          APP_HOST: ${{ needs.authorize.outputs.diagnostic_scope == 'checkout' && secrets.APP_HOST || '' }}
+          AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED: ${{ needs.authorize.outputs.diagnostic_scope == 'checkout' && secrets.AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED || '' }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
+          DIAGNOSTIC_SCOPE: ${{ needs.authorize.outputs.diagnostic_scope }}
         run: |
           set -Eeuo pipefail
           TIP="$(gh api repos/krustallik/body-model/commits/main --jq .sha)"
@@ -181,18 +220,23 @@ jobs:
             echo "::error::Canonical main moved immediately before the read-only SSH diagnostic."; exit 1;
           }
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
-          APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
-          EXPECTED_OWNER_EMAIL_NORMALIZED="$(printf '%s' "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')"
-          if ! EXPECTED_OWNER_EMAIL_NORMALIZED="$EXPECTED_OWNER_EMAIL_NORMALIZED" node --input-type=module <<'NODE'
+          if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+            : "$APP_HOST"; : "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED"
+            APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
+            EXPECTED_OWNER_EMAIL_NORMALIZED="$(printf '%s' "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')"
+            if ! EXPECTED_OWNER_EMAIL_NORMALIZED="$EXPECTED_OWNER_EMAIL_NORMALIZED" node --input-type=module <<'NODE'
           const emailPattern = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
           if (!emailPattern.test(process.env.EXPECTED_OWNER_EMAIL_NORMALIZED ?? "")) process.exit(1);
           NODE
-          then
-            echo "::error::Protected owner-email expectation is missing or invalid."; exit 1;
+            then
+              echo "::error::Protected owner-email expectation is missing or invalid."; exit 1;
+            fi
+            EXPECTED_OWNER_EMAIL_B64="$(printf '%s' "$EXPECTED_OWNER_EMAIL_NORMALIZED" | base64 -w0)"
+            COMPOSE_FILE_SHA256="$(sha256sum docker-compose.prod.yml | awk '{print $1}')"
+            [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$COMPOSE_FILE_SHA256" =~ ^[a-f0-9]{64}$ ]] || {
+              echo "::error::Checkout diagnostic inputs are malformed."; exit 1;
+            }
           fi
-          EXPECTED_OWNER_EMAIL_B64="$(printf '%s' "$EXPECTED_OWNER_EMAIL_NORMALIZED" | base64 -w0)"
-          COMPOSE_FILE_SHA256="$(sha256sum docker-compose.prod.yml | awk '{print $1}')"
-          [[ "$COMPOSE_FILE_SHA256" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Candidate Compose file hash is unavailable."; exit 1; }
           DIAGNOSTIC_OUTPUT="$RUNNER_TEMP/bodycast-checkout-diagnostic-output"
           umask 077
           : > "$DIAGNOSTIC_OUTPUT"
@@ -200,9 +244,12 @@ jobs:
           trap 'rm -f -- "$DIAGNOSTIC_OUTPUT"' EXIT
           {
             printf 'DEPLOY_PATH_B64=%s\n' "$DEPLOY_PATH_B64"
-            printf 'APP_HOST_B64=%s\n' "$APP_HOST_B64"
-            printf 'COMPOSE_FILE_SHA256=%s\n' "$COMPOSE_FILE_SHA256"
-            printf 'EXPECTED_OWNER_EMAIL_B64=%s\n' "$EXPECTED_OWNER_EMAIL_B64"
+            printf 'BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE=%s\n' "$DIAGNOSTIC_SCOPE"
+            if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+              printf 'APP_HOST_B64=%s\n' "$APP_HOST_B64"
+              printf 'COMPOSE_FILE_SHA256=%s\n' "$COMPOSE_FILE_SHA256"
+              printf 'EXPECTED_OWNER_EMAIL_B64=%s\n' "$EXPECTED_OWNER_EMAIL_B64"
+            fi
             cat scripts/production-checkout-diagnostic.sh
           } | timeout 5m ssh -T -p "$SSH_PORT" \
             -i "$RUNNER_TEMP/bodycast-checkout-diagnostic-ssh/id" \
@@ -219,6 +266,7 @@ jobs:
           echo "remote_head_sha=$REMOTE_HEAD_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Inspect production database schema read-only
+        if: needs.authorize.outputs.diagnostic_scope == 'checkout'
         env:
           GH_TOKEN: ${{ github.token }}
           SSH_HOST: ${{ secrets.SSH_HOST }}

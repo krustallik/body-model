@@ -13,6 +13,7 @@ mkdir -p "$FIXTURE_BIN"
 cat > "$FIXTURE_BIN/docker" <<'DOCKER'
 #!/usr/bin/env bash
 set -Eeuo pipefail
+if [[ -n "${DOCKER_EVENTS:-}" ]]; then printf '%s\n' "$*" >> "$DOCKER_EVENTS"; fi
 if [[ "$1" == info ]]; then
   [[ "${DOCKER_INFO_FAIL:-0}" == 0 ]] || exit 91
   exit 0
@@ -195,6 +196,11 @@ if [[ "$container" == bodycast-app-prod && "${2:-}" == --format \
   cat "$AUTH_RUNTIME_ENV"
   exit 0
 fi
+if [[ "$container" == bodycast-db-prod && "${2:-}" == --format \
+  && "${3:-}" == "{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}" ]]; then
+  printf '%s\n' 'running|healthy'
+  exit 0
+fi
 case "$container" in
   bodycast-app-prod)
     printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|running|healthy|unless-stopped|1111111111111111111111111111111111111111'
@@ -242,6 +248,7 @@ esac
 CURL
 chmod +x "$FIXTURE_BIN/docker" "$FIXTURE_BIN/curl"
 : > "$FIXTURE_ROOT/curl-events"
+: > "$FIXTURE_ROOT/docker-events"
 
 TEST_REPO="$FIXTURE_ROOT/repo"
 mkdir -p "$TEST_REPO"
@@ -304,8 +311,19 @@ assert_field() {
 
 run_inspector() {
   local path="$1"
+  local diagnostic_scope="${DIAGNOSTIC_SCOPE:-checkout}"
+  local app_host_b64="$(printf '%s' 'bodycast.example.test' | base64 -w0)"
+  local compose_file_sha256="${COMPOSE_FILE_SHA256:-$(sha256sum "$REPO_ROOT/docker-compose.prod.yml" | awk '{print $1}')}"
+  local expected_owner_email_b64="$(printf '%s' 'owner@example.test' | base64 -w0)"
+  if [[ "${OMIT_CHECKOUT_INPUTS:-0}" == 1 ]]; then
+    app_host_b64=""
+    compose_file_sha256=""
+    expected_owner_email_b64=""
+  fi
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null PATH="$FIXTURE_BIN:$PATH" \
     CURL_EVENTS="$FIXTURE_ROOT/curl-events" \
+    DOCKER_EVENTS="$FIXTURE_ROOT/docker-events" \
+    BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE="$diagnostic_scope" \
     DOCKER_INSPECT_FAIL="${DOCKER_INSPECT_FAIL:-}" \
     DOCKER_PS_PRESENT="${DOCKER_PS_PRESENT:-}" \
     DOCKER_PS_FAIL="${DOCKER_PS_FAIL:-0}" \
@@ -331,9 +349,9 @@ run_inspector() {
     FIXTURE_UI_FINAL_STATUS="${FIXTURE_UI_FINAL_STATUS:-200}" \
     FIXTURE_UI_CONTENT_TYPE="${FIXTURE_UI_CONTENT_TYPE:-text/html; charset=utf-8}" \
     FIXTURE_UI_REDIRECT_LOCATION="${FIXTURE_UI_REDIRECT_LOCATION:-/login}" \
-    APP_HOST_B64="$(printf '%s' 'bodycast.example.test' | base64 -w0)" \
-    COMPOSE_FILE_SHA256="${COMPOSE_FILE_SHA256:-$(sha256sum "$REPO_ROOT/docker-compose.prod.yml" | awk '{print $1}')}" \
-    EXPECTED_OWNER_EMAIL_B64="$(printf '%s' 'owner@example.test' | base64 -w0)" \
+    APP_HOST_B64="$app_host_b64" \
+    COMPOSE_FILE_SHA256="$compose_file_sha256" \
+    EXPECTED_OWNER_EMAIL_B64="$expected_owner_email_b64" \
     DEPLOY_PATH_B64="$(printf '%s' "$path" | base64 -w0)" bash "$INSPECTOR"
 }
 
@@ -353,6 +371,44 @@ assert_field "$CLEAN_REPORT" tracked_staged_path_count 0
 assert_field "$CLEAN_REPORT" untracked_path_count 0
 assert_field "$CLEAN_REPORT" docker_daemon_available yes
 assert_field "$CLEAN_REPORT" caddy_named_container_inventory gymbeam-caddy
+
+: > "$FIXTURE_ROOT/curl-events"
+: > "$FIXTURE_ROOT/docker-events"
+M1_SCOPE_REPORT="$(DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_SCOPE_REPORT" diagnostic_status complete
+assert_field "$M1_SCOPE_REPORT" energy_diagnostic_inventory_status available
+assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_found yes
+assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_health healthy
+assert_field "$M1_SCOPE_REPORT" auth_runtime_candidate_compose_match not_checked
+assert_field "$M1_SCOPE_REPORT" auth_runtime_diagnostic_status not_checked
+assert_field "$M1_SCOPE_REPORT" public_api_health_status not_checked
+assert_field "$M1_SCOPE_REPORT" public_ui_status not_checked
+if [[ -s "$FIXTURE_ROOT/curl-events" ]]; then
+  echo 'M1-only diagnostic invoked public HTTP probes.' >&2
+  exit 1
+fi
+if grep -Fq 'compose ' "$FIXTURE_ROOT/docker-events" || grep -Fq 'image ls ' "$FIXTURE_ROOT/docker-events"; then
+  echo 'M1-only diagnostic invoked Compose or rollback-image checks.' >&2
+  exit 1
+fi
+if grep -Fq 'exec --interactive --env BODYCAST_AUTH_DIAGNOSTIC_APP_HOST=' "$FIXTURE_ROOT/docker-events"; then
+  echo 'M1-only diagnostic invoked Auth/Brevo runtime checks.' >&2
+  exit 1
+fi
+if grep -Fq 'bodycast-app-prod' "$FIXTURE_ROOT/docker-events" || grep -Fq 'gymbeam-caddy' "$FIXTURE_ROOT/docker-events"; then
+  echo 'M1-only diagnostic inspected an unrelated production container.' >&2
+  exit 1
+fi
+grep -Fq 'ActiveEnergyCanonicalEvent' "$FIXTURE_ROOT/docker-exec-input" || {
+  echo 'M1-only diagnostic did not run the read-only Active Energy query.' >&2
+  exit 1
+}
+if BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE=unrecognized DEPLOY_PATH_B64="$(printf '%s' "$TEST_REPO" | base64 -w0)" bash "$INSPECTOR" > "$FIXTURE_ROOT/invalid-scope-output" 2>&1; then
+  echo 'Diagnostic scope must fail closed for an unknown value.' >&2
+  exit 1
+fi
+: > "$FIXTURE_ROOT/curl-events"
+CLEAN_REPORT="$(run_inspector "$TEST_REPO")"
 assert_field "$CLEAN_REPORT" bodycast_app_prod_found yes
 assert_field "$CLEAN_REPORT" bodycast_app_prod_state running
 assert_field "$CLEAN_REPORT" bodycast_app_prod_health healthy

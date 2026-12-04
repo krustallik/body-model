@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 
-# Read-only inspector for the production checkout, fixed runtime, and public
-# maintenance state. Inputs are provided by the fixed GitHub workflow over SSH
+# Read-only inspector for checkout state or the scoped Active Energy inventory.
+# Inputs are provided by the fixed GitHub workflow over SSH
 # stdin; secret values, arbitrary paths, and response bodies are never emitted.
 set -uo pipefail
 export LC_ALL=C
 export GIT_OPTIONAL_LOCKS=0
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR \
   GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG_PARAMETERS
+
+DIAGNOSTIC_SCOPE="${BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE:-checkout}"
+if [[ "$DIAGNOSTIC_SCOPE" != checkout && "$DIAGNOSTIC_SCOPE" != m1-active-energy ]]; then
+  printf 'diagnostic_status=invalid_scope\n'
+  exit 2
+fi
 
 emit() {
   printf '%s=%s\n' "$1" "$2"
@@ -641,20 +647,6 @@ if [[ ! "${DEPLOY_PATH_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
   exit 2
 fi
 
-if [[ ! "${APP_HOST_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-  emit diagnostic_status invalid_app_host_input
-  exit 2
-fi
-
-APP_HOST="$(printf '%s' "$APP_HOST_B64" | base64 --decode 2>/dev/null)" || {
-  emit diagnostic_status invalid_app_host_input
-  exit 2
-}
-if [[ ! "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
-  emit diagnostic_status invalid_app_host_input
-  exit 2
-fi
-
 DEPLOY_PATH="$(printf '%s' "$DEPLOY_PATH_B64" | base64 --decode 2>/dev/null)" || {
   emit diagnostic_status invalid_path_input
   exit 2
@@ -663,14 +655,28 @@ if [[ "$DEPLOY_PATH" != /* || "$DEPLOY_PATH" == *$'\n'* || "$DEPLOY_PATH" == *$'
   emit diagnostic_status invalid_path_input
   exit 2
 fi
-COMPOSE_FILE_SHA256="${COMPOSE_FILE_SHA256:-}"
-if [[ ! "$COMPOSE_FILE_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
-  emit diagnostic_status invalid_compose_file_hash_input
-  exit 2
-fi
-if [[ ! "${EXPECTED_OWNER_EMAIL_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
-  emit diagnostic_status invalid_owner_email_expectation_input
-  exit 2
+if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+  if [[ ! "${APP_HOST_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+    emit diagnostic_status invalid_app_host_input
+    exit 2
+  fi
+  APP_HOST="$(printf '%s' "$APP_HOST_B64" | base64 --decode 2>/dev/null)" || {
+    emit diagnostic_status invalid_app_host_input
+    exit 2
+  }
+  if [[ ! "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+    emit diagnostic_status invalid_app_host_input
+    exit 2
+  fi
+  COMPOSE_FILE_SHA256="${COMPOSE_FILE_SHA256:-}"
+  if [[ ! "$COMPOSE_FILE_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+    emit diagnostic_status invalid_compose_file_hash_input
+    exit 2
+  fi
+  if [[ ! "${EXPECTED_OWNER_EMAIL_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+    emit diagnostic_status invalid_owner_email_expectation_input
+    exit 2
+  fi
 fi
 
 DEPLOY_EXISTS=0
@@ -817,6 +823,7 @@ emit git_index_owner_matches_effective_user "$(bool "$([[ "$INDEX_UID" == "$EUID
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   emit docker_daemon_available yes
   production_db_ready=false
+  if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
   caddy_named_inventory="unknown"
   if caddy_names="$(docker ps -a --filter "name=caddy" --format '{{.Names}}' 2>/dev/null)"; then
     caddy_named_inventory="none"
@@ -873,43 +880,66 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
       production_db_ready=true
     fi
   done
-  auth_runtime_candidate_compose_match=no
-  if candidate_compose_matches_running_app; then auth_runtime_candidate_compose_match=yes; fi
-  emit auth_runtime_candidate_compose_match "$auth_runtime_candidate_compose_match"
-  if [[ "$auth_runtime_candidate_compose_match" == yes \
+  else
+    db_state="unknown"
+    db_health="unknown"
+    db_inspect_status=0
+    db_fields="$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' bodycast-db-prod 2>/dev/null)" || db_inspect_status=$?
+    if [[ "$db_inspect_status" -eq 0 && "$db_fields" =~ ^(running|created|restarting|paused|exited|dead|removing)\|(healthy|unhealthy|starting|none)$ ]]; then
+      IFS='|' read -r db_state db_health <<< "$db_fields"
+      emit bodycast_db_prod_found yes
+      emit bodycast_db_prod_state "$db_state"
+      emit bodycast_db_prod_health "$db_health"
+      if [[ "$db_state" == running && "$db_health" == healthy ]]; then production_db_ready=true; fi
+    else
+      emit bodycast_db_prod_found unknown
+      emit bodycast_db_prod_state "$db_state"
+      emit bodycast_db_prod_health "$db_health"
+    fi
+    emit caddy_named_container_inventory not_checked
+  fi
+  if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+    auth_runtime_candidate_compose_match=no
+    if candidate_compose_matches_running_app; then auth_runtime_candidate_compose_match=yes; fi
+    emit auth_runtime_candidate_compose_match "$auth_runtime_candidate_compose_match"
+    if [[ "$auth_runtime_candidate_compose_match" == yes \
     && "$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' bodycast-app-prod 2>/dev/null)" == "running|healthy" ]]; then
-    auth_runtime_output="$(read_only_auth_runtime_diagnostic)"
-    auth_runtime_status=$?
-    auth_runtime_valid=true
-    auth_runtime_line_count=0
-    while IFS= read -r auth_runtime_line; do
-      if [[ ! "$auth_runtime_line" =~ ^auth_runtime_[a-z_]+=(yes|no|verified|not_checked|rejected|unavailable)$ ]]; then
-        auth_runtime_valid=false
-        break
+      auth_runtime_output="$(read_only_auth_runtime_diagnostic)"
+      auth_runtime_status=$?
+      auth_runtime_valid=true
+      auth_runtime_line_count=0
+      while IFS= read -r auth_runtime_line; do
+        if [[ ! "$auth_runtime_line" =~ ^auth_runtime_[a-z_]+=(yes|no|verified|not_checked|rejected|unavailable)$ ]]; then
+          auth_runtime_valid=false
+          break
+        fi
+        ((auth_runtime_line_count += 1))
+      done <<< "$auth_runtime_output"
+      if [[ "$auth_runtime_status" -eq 0 && "$auth_runtime_valid" == true && "$auth_runtime_line_count" -eq 15 ]]; then
+        emit auth_runtime_diagnostic_status available
+        printf '%s\n' "$auth_runtime_output"
+      else
+        emit auth_runtime_diagnostic_status unavailable
+        emit auth_runtime_ready no
       fi
-      ((auth_runtime_line_count += 1))
-    done <<< "$auth_runtime_output"
-    if [[ "$auth_runtime_status" -eq 0 && "$auth_runtime_valid" == true && "$auth_runtime_line_count" -eq 15 ]]; then
-      emit auth_runtime_diagnostic_status available
-      printf '%s\n' "$auth_runtime_output"
     else
       emit auth_runtime_diagnostic_status unavailable
       emit auth_runtime_ready no
     fi
-  else
-    emit auth_runtime_diagnostic_status unavailable
-    emit auth_runtime_ready no
-  fi
-  deploy_rollback_image="bodycast-app:deploy-rollback"
-  if deploy_rollback_rows="$(docker image ls --no-trunc --format '{{.ID}}' "$deploy_rollback_image" 2>/dev/null)"; then
-    if [[ -z "$deploy_rollback_rows" ]]; then
-      emit deploy_rollback_pin_state absent
-      emit deploy_rollback_pin_image_id unavailable
-    elif [[ "$deploy_rollback_rows" =~ ^sha256:[a-f0-9]{64}$ ]]; then
-      deploy_rollback_image_id="$(docker image inspect --format '{{.Id}}' "$deploy_rollback_image" 2>/dev/null)"
-      if [[ "$deploy_rollback_image_id" == "$deploy_rollback_rows" ]]; then
-        emit deploy_rollback_pin_state present
-        emit deploy_rollback_pin_image_id "$deploy_rollback_image_id"
+    deploy_rollback_image="bodycast-app:deploy-rollback"
+    if deploy_rollback_rows="$(docker image ls --no-trunc --format '{{.ID}}' "$deploy_rollback_image" 2>/dev/null)"; then
+      if [[ -z "$deploy_rollback_rows" ]]; then
+        emit deploy_rollback_pin_state absent
+        emit deploy_rollback_pin_image_id unavailable
+      elif [[ "$deploy_rollback_rows" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+        deploy_rollback_image_id="$(docker image inspect --format '{{.Id}}' "$deploy_rollback_image" 2>/dev/null)"
+        if [[ "$deploy_rollback_image_id" == "$deploy_rollback_rows" ]]; then
+          emit deploy_rollback_pin_state present
+          emit deploy_rollback_pin_image_id "$deploy_rollback_image_id"
+        else
+          emit deploy_rollback_pin_state unknown
+          emit deploy_rollback_pin_image_id unavailable
+        fi
       else
         emit deploy_rollback_pin_state unknown
         emit deploy_rollback_pin_image_id unavailable
@@ -919,8 +949,11 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
       emit deploy_rollback_pin_image_id unavailable
     fi
   else
-    emit deploy_rollback_pin_state unknown
-    emit deploy_rollback_pin_image_id unavailable
+    emit auth_runtime_candidate_compose_match not_checked
+    emit auth_runtime_diagnostic_status not_checked
+    emit auth_runtime_ready not_checked
+    emit deploy_rollback_pin_state not_checked
+    emit deploy_rollback_pin_image_id not_checked
   fi
   if [[ "$production_db_ready" == true ]] && energy_inventory="$(read_only_energy_diagnostic_inventory)"; then
     energy_activity_summary="${energy_inventory##*$'\n'}"
@@ -1057,7 +1090,7 @@ else
   emit energy_diagnostic_workout_56_shadow_payload_b64 unavailable
 fi
 
-if command -v curl >/dev/null 2>&1; then
+if [[ "$DIAGNOSTIC_SCOPE" == checkout ]] && command -v curl >/dev/null 2>&1; then
   curl --silent --show-error --max-time 10 --dump-header - "https://${APP_HOST}/" 2>/dev/null \
     | awk '
       BEGIN { in_headers = 1; status = "unavailable"; body_match = 0; maintenance_header = 0; no_store = 0 }
@@ -1160,17 +1193,33 @@ if command -v curl >/dev/null 2>&1; then
   emit public_ui_redirect_blocked "$UI_REDIRECT_BLOCKED"
   emit public_ui_probe_exit_code "$UI_PROBE_EXIT"
 else
-  emit public_https_probe_exit_code unavailable
-  emit public_https_status unavailable
-  emit maintenance_header_present unavailable
-  emit maintenance_body_matches unavailable
-  emit maintenance_cache_control_no_store unavailable
-  emit public_api_health_status unavailable
-  emit public_api_health_body_matches unavailable
-  emit public_api_health_probe_exit_code unavailable
-  emit public_ui_status unavailable
-  emit public_ui_html_response unavailable
-  emit public_ui_origin_matches_app_host unavailable
-  emit public_ui_redirect_blocked unavailable
-  emit public_ui_probe_exit_code unavailable
+  if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
+    emit public_https_probe_exit_code not_checked
+    emit public_https_status not_checked
+    emit maintenance_header_present not_checked
+    emit maintenance_body_matches not_checked
+    emit maintenance_cache_control_no_store not_checked
+    emit public_api_health_status not_checked
+    emit public_api_health_body_matches not_checked
+    emit public_api_health_probe_exit_code not_checked
+    emit public_ui_status not_checked
+    emit public_ui_html_response not_checked
+    emit public_ui_origin_matches_app_host not_checked
+    emit public_ui_redirect_blocked not_checked
+    emit public_ui_probe_exit_code not_checked
+  else
+    emit public_https_probe_exit_code unavailable
+    emit public_https_status unavailable
+    emit maintenance_header_present unavailable
+    emit maintenance_body_matches unavailable
+    emit maintenance_cache_control_no_store unavailable
+    emit public_api_health_status unavailable
+    emit public_api_health_body_matches unavailable
+    emit public_api_health_probe_exit_code unavailable
+    emit public_ui_status unavailable
+    emit public_ui_html_response unavailable
+    emit public_ui_origin_matches_app_host unavailable
+    emit public_ui_redirect_blocked unavailable
+    emit public_ui_probe_exit_code unavailable
+  fi
 fi

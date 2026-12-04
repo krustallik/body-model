@@ -1,6 +1,11 @@
 import { getSessionCookie } from "better-auth/cookies";
 import { NextResponse, type NextRequest } from "next/server";
 
+function isVersionedPublicBodyMapModel(request: NextRequest): boolean {
+  return /^\/body-map\/bodyparts3d-v3\/[A-Za-z0-9][A-Za-z0-9._-]*\.glb$/.test(request.nextUrl.pathname)
+    && /^\?v=[0-9a-f]{64}$/.test(request.nextUrl.search);
+}
+
 /**
  * This is an optimistic UI redirect only. Every data API independently
  * authenticates and resolves its Profile; the presence of a cookie is never
@@ -13,6 +18,11 @@ export function proxy(request: NextRequest) {
   if (/^\/training\/(?:categories|exercises)\/[^/]+\.(?:webp|png|jpe?g)$/i.test(request.nextUrl.pathname)) {
     return NextResponse.next();
   }
+  if (request.nextUrl.pathname === "/qa/body-map-iphone"
+    && process.env.BODYCAST_B2_IPHONE_QA_ENABLED === "1") {
+    return NextResponse.next();
+  }
+  if (isVersionedPublicBodyMapModel(request)) return NextResponse.next();
   if (getSessionCookie(request)) return NextResponse.next();
   return NextResponse.redirect(new URL("/login", request.url));
 }

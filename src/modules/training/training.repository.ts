@@ -46,7 +46,7 @@ import {
 } from "./training.errors";
 import { invalidateActiveEnergySourcesInTransactionV1 } from "@/modules/activity/active-energy-invalidation";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
-import { evaluateSessionInactivity, latestRecordedSetAt } from "./session-inactivity";
+import { evaluateSessionInactivity, latestRecordedSetAt, TRAINING_INACTIVITY_TIMEOUT_MS } from "./session-inactivity";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { resolveTransientWaterV2CanonicalEventInstant } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
 import {
@@ -1442,6 +1442,28 @@ export class TrainingRepository {
       }
     }
     return expired;
+  }
+
+  /** Profiles with at least one LIVE session whose inactivity deadline has passed. */
+  async listProfilesWithExpiredLiveSessions(now = new Date()): Promise<number[]> {
+    const rows = await this.db.$queryRaw<Array<{ profileId: number }>>`
+      SELECT DISTINCT session."profileId"
+      FROM "StrengthDiarySession" AS session
+      LEFT JOIN "StrengthSessionExercise" AS exercise
+        ON exercise."sessionId" = session."id" AND exercise."profileId" = session."profileId"
+      LEFT JOIN "StrengthSet" AS set
+        ON set."sessionExerciseId" = exercise."id"
+      WHERE session."status" = 'ACTIVE'
+        AND session."entryMode" = 'LIVE'
+      GROUP BY session."id", session."profileId", session."webStartedAt", session."createdAt"
+      HAVING COALESCE(
+        MAX(set."completedAt"),
+        MAX(set."createdAt"),
+        session."webStartedAt",
+        session."createdAt"
+      ) <= ${now} - (${TRAINING_INACTIVITY_TIMEOUT_MS} * INTERVAL '1 millisecond')
+    `;
+    return rows.map(({ profileId }) => profileId);
   }
 
   async getSession(

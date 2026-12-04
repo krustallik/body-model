@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { requireIsolatedStage01Database } from "../../src/modules/training/testing/require-isolated-database";
 import { TrainingRepository } from "../../src/modules/training/training.repository";
 import { TrainingService } from "../../src/modules/training/training.service";
+import { finalizeExpiredLiveTrainingSessions } from "../../src/modules/training/training-refresh-worker";
 import { PhysiologyV7PersistenceRepository } from "../../src/modules/model-episodes/physiology-v7-persistence.repository";
 import { TRAINING_HISTORY_STAGE01_PROFILE_ID } from "../fixtures/training-history-stage01/fixture-v1";
 import type { PrismaClient } from "@prisma/client";
@@ -102,6 +103,61 @@ describe("empty live training session lifecycle PostgreSQL integration", () => {
       if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
     }
   });
+
+  it("finalizes a saved workout and deletes an empty workout from the worker without a session request", async () => {
+    const db = prisma!;
+    let programId: number | null = null;
+    const sessionIds: number[] = [];
+    try {
+      const service = new TrainingService(db);
+      const catalog = await db.exerciseCatalog.findUniqueOrThrow({
+        where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },
+        select: { id: true },
+      });
+      const program = await service.createProgram({
+        name: `stage02-autonomous-expiry-${Date.now()}`,
+        exercises: [{ catalogId: catalog.id, plannedSets: 1, resistanceType: "EXTERNAL_WEIGHT" }],
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      programId = program.id;
+
+      const saved = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(saved.id);
+      const lastSetAt = new Date(Date.now() - 31 * 60_000);
+      await service.createSet(saved.id, saved.exercises[0]!.id, {
+        reps: 12,
+        weightKg: 10,
+        completedAt: lastSetAt.toISOString(),
+      }, TRAINING_HISTORY_STAGE01_PROFILE_ID, `stage02-autonomous-saved-${saved.id}`);
+
+      expect(await finalizeExpiredLiveTrainingSessions(new Date())).toBeGreaterThanOrEqual(1);
+      expect(await db.strengthDiarySession.findUnique({
+        where: { id: saved.id },
+        select: { status: true, webEndedAt: true },
+      })).toEqual({ status: "COMPLETED", webEndedAt: lastSetAt });
+      expect(await db.strengthSet.count({ where: { sessionExercise: { sessionId: saved.id } } })).toBe(1);
+
+      const empty = await service.startSession(program.id, TRAINING_HISTORY_STAGE01_PROFILE_ID);
+      sessionIds.push(empty.id);
+      await db.strengthDiarySession.update({
+        where: { id: empty.id },
+        data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
+      });
+
+      await finalizeExpiredLiveTrainingSessions(new Date());
+      expect(await db.strengthDiarySession.findUnique({ where: { id: empty.id }, select: { id: true } })).toBeNull();
+      expect(await db.strengthSessionExercise.count({ where: { sessionId: empty.id } })).toBe(0);
+    } finally {
+      await clearFixtureUnifiedPublicationBlocks({
+        db,
+        profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID,
+        trainingSessionIds: sessionIds,
+      });
+      if (sessionIds.length > 0) {
+        await db.strengthDiarySession.deleteMany({ where: { id: { in: sessionIds } } });
+      }
+      if (programId !== null) await db.trainingProgram.deleteMany({ where: { id: programId } });
+    }
+  }, 90_000);
 
   it("preserves a first set that commits after empty-session expiry is selected", async () => {
     const db = prisma!;

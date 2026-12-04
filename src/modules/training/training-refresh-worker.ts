@@ -31,6 +31,7 @@ import {
   type TrainingRefreshWorkerLease,
 } from "./training-refresh-worker-context";
 import { rebuildUnifiedExperimentalPhysiologyStateV1 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
+import { TrainingService } from "./training.service";
 
 const POLL_INTERVAL_MS = 1_000;
 const LEASE_DURATION_SECONDS = 300;
@@ -66,6 +67,24 @@ export type TrainingRefreshWorkerHooks = {
   afterProgressStage?: (job: ClaimedTrainingRefreshJob, stage: string) => Promise<void> | void;
   afterPublicationBeforeAcknowledge?: (job: ClaimedTrainingRefreshJob) => Promise<void> | void;
 };
+
+/** Expire inactive LIVE sessions without requiring a request from their browser. */
+export async function finalizeExpiredLiveTrainingSessions(now = new Date()): Promise<number> {
+  const profiles = await new TrainingRepository(prisma).listProfilesWithExpiredLiveSessions(now);
+  const service = new TrainingService(prisma);
+  for (const profileId of profiles) {
+    try {
+      await service.finalizeExpiredLiveSessions(profileId, now);
+    } catch (error) {
+      logEvent("error", "training_session_inactivity_finalize_failed", {
+        profileId,
+        errorType: safeErrorType(error),
+        ...errorDiagnosticFields(error),
+      });
+    }
+  }
+  return profiles.length;
+}
 
 export function trainingRefreshJobHasStalledProgress(input: {
   lastProgressAt: Date | null;
@@ -823,6 +842,7 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
 }
 
 export async function processNextTrainingRefreshJob(hooks: TrainingRefreshWorkerHooks = {}): Promise<boolean> {
+  await finalizeExpiredLiveTrainingSessions();
   await reconcileLegacyStepperPublicationBlocksForRecovery();
   await reconcileOrphanActiveEnergyConvergenceBlocks();
   await reconcileOrphanTrainingRefreshJobs();

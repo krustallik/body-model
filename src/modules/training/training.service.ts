@@ -1020,6 +1020,11 @@ export class TrainingService {
     }
   }
 
+  /** Worker entry point for the same idempotent finalization used by request paths. */
+  async finalizeExpiredLiveSessions(profileId: number, now = new Date()): Promise<void> {
+    await this.finalizeInactiveSessions(profileId, now);
+  }
+
   async startSession(
     programId: number,
     profileId: number,

@@ -99,6 +99,8 @@ describe("Dashboard activity and priority cards", () => {
     expect(screen.queryByText("Latest update")).toBeNull();
     expect(screen.queryByText("Latest data update")).toBeNull();
     expect(screen.queryByText("Today updatedAt")).toBeNull();
+    expect(screen.queryByText("No record for today")).toBeNull();
+    expect(screen.queryByText("Checking today…")).toBeNull();
     expect(screen.getAllByText("Today’s record")).toHaveLength(1);
     expect(requests.some((url) => url.includes("/api/v1/dashboard"))).toBe(true);
     expect(screen.getByText("Work activity")).toBeTruthy();
@@ -152,6 +154,34 @@ describe("Dashboard activity and priority cards", () => {
     expect(screen.queryByLabelText("Match attention")).toBeNull();
     expect(screen.queryByLabelText("Active session")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add or edit work interval" })).toBeNull();
+  });
+
+  it("keeps the hero free of sync and record-presence status when a record exists", async () => {
+    const today = todayInCalendarTimeZone();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/dashboard")) {
+        return Response.json({
+          today: null,
+          todayTrainingDay: emptyTrainingDayFact(today),
+          recentDays: [],
+          recentTrainingDays: [],
+          hasToday: true,
+          lastSync: { at: "2026-12-01T10:00:00.000Z", status: null },
+          restingHeartRate: { latestBpm: null, timestamp: null },
+          sleep: null,
+        });
+      }
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response(null, { status: 404 });
+    }));
+
+    render(<DashboardClient demoMode />);
+
+    await screen.findByText("No work intervals recorded today.");
+    expect(screen.getByText(today)).toBeTruthy();
+    expect(screen.queryByText("Today is synced")).toBeNull();
+    expect(screen.queryByText("No record for today")).toBeNull();
   });
 
   it("creates work activity from Dashboard and refreshes today's summary", async () => {

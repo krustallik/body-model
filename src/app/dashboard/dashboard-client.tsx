@@ -263,10 +263,6 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
         </div>
         <div className={styles.heroAside}>
           <time className={styles.heroDate} dateTime={localToday()}>{localToday()}</time>
-          <div className={`${styles.todayBadge} ${dashboard.hasToday ? styles.ready : styles.waiting}`}>
-            <span aria-hidden="true" />
-            {loading ? (uk ? "Перевіряємо дані…" : "Checking today…") : dashboard.hasToday ? (uk ? "Сьогодні синхронізовано" : "Today is synced") : (uk ? "Запису за сьогодні немає" : "No record for today")}
-          </div>
         </div>
       </section>
 

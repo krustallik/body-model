@@ -92,10 +92,6 @@
 .eyebrow { margin: 0 0 0.65rem; color: var(--text-secondary); font-size: 0.78rem; font-weight: 700; letter-spacing: 0.02em; }
 .heroAside { display: grid; justify-items: end; gap: 0.7rem; }
 .heroDate { color: var(--text-secondary); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
-.todayBadge { display: inline-flex; align-items: center; gap: 0.6rem; max-width: 21rem; padding: 0.65rem 0.8rem; color: var(--text-secondary); border: 1px solid var(--line); border-radius: 999px; font-size: 0.78rem; font-weight: 700; line-height: 1.35; }
-.todayBadge span { width: 0.52rem; height: 0.52rem; flex: 0 0 auto; border-radius: 50%; }
-.ready span { background: var(--success); box-shadow: 0 0 0 0.22rem var(--success-soft); }
-.waiting span { background: var(--warning); box-shadow: 0 0 0 0.22rem var(--warning-soft); }
 
 .metricLedger { margin-top: 2rem; scroll-margin-top: 1rem; }
 .ledgerHeading { display: flex; align-items: end; justify-content: space-between; gap: 1rem; padding-bottom: 0.9rem; border-bottom: 1px solid var(--line); }
@@ -226,7 +222,6 @@
   .hero { grid-template-columns: minmax(0, 1fr); gap: 1rem; padding: 1.9rem 0 1.1rem; }
   .hero h1 { font-size: clamp(2.25rem, 10vw, 3.1rem); }
   .heroAside { grid-template-columns: auto minmax(0, 1fr); align-items: center; justify-items: start; gap: 0.8rem; }
-  .todayBadge { max-width: none; justify-self: stretch; padding: 0.6rem 0.7rem; border-radius: 0.7rem; }
   .metricLedger { margin-top: 1.35rem; }
   .ledgerHeading { align-items: flex-start; flex-direction: column; gap: 0.35rem; }
   .metricGroups {

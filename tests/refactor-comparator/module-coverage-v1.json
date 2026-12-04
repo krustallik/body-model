@@ -144,6 +144,9 @@
     },
     {
       "path": "src/components/body-map/body-map-training-analytics-panel.tsx",
+      "coverageFloors": {
+        "functions": 80
+      },
       "baseline": {
         "lines": {
           "covered": 208,

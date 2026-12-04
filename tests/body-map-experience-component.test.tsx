@@ -42,9 +42,9 @@ vi.mock("@react-three/drei", () => ({
   OrbitControls: () => null,
   useGLTF: (...args: unknown[]) => mocks.useGLTF(...args),
 }));
-vi.mock("@/i18n/i18n-provider", () => ({ useI18n: () => ({ locale: mocks.locale }) }));
-vi.mock("@/components/body-map/body-map-training-analytics-panel", () => ({ BodyMapTrainingAnalyticsPanel: () => null }));
-
+vi.mock("@/i18n/i18n-provider", () => ({
+  useI18n: () => ({ locale: mocks.locale, intlLocale: mocks.locale === "uk" ? "uk-UA" : "en-US" }),
+}));
 import BodyMapExperience from "@/components/body-map/body-map-experience";
 
 const sourceManifest = JSON.parse(readFileSync(
@@ -353,7 +353,21 @@ describe("BodyMapExperience component lifecycle", () => {
       if (url.includes("/analytics?")) return {
         ok: true,
         status: 200,
-        json: async () => ({ analytics: { coverage: { mapping }, groups: [] } }),
+        json: async () => ({ analytics: {
+          period: { from: "2026-01-01", to: "2026-01-31" },
+          coverage: {
+            completedSessionCount: 0,
+            recordedSetCount: 0,
+            mappedSetCount: 0,
+            partiallyMappedSetCount: 0,
+            unmappedSetCount: 0,
+            mapping,
+            sources: [],
+          },
+          sessions: [],
+          groups: [],
+          sessionContexts: [],
+        } }),
       };
       return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
     }));
@@ -361,6 +375,8 @@ describe("BodyMapExperience component lifecycle", () => {
     render(<BodyMapExperience delivery="public" />);
 
     await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe(expectedBadge));
+    expect(screen.getByTestId("body-map-training-analytics")).toBeTruthy();
+    expect(screen.getByText(/Jan 1, 2026 – Jan 31, 2026/)).toBeTruthy();
   });
 
   it("reports unavailable analytics when its request fails", async () => {

@@ -120,18 +120,40 @@ describe("merged unit coverage gate", () => {
     })).toMatchObject({ baselineFilesChecked: 1, totalFilesChecked: 1 });
   });
 
-  it("rejects coverage floor overrides on other paths or metrics", () => {
+  it("rejects coverage floor overrides on paths and metrics outside owner-approved scope", () => {
     const manifest = makeManifest();
     manifest.files[1]!.coverageFloors = { functions: 80 };
     expect(() => validateModuleCoverageManifest(manifest))
-      .toThrow("Coverage floor override is authorized only for src/components/body-map/body-map-experience.tsx functions and branches at exactly 80%, where the frozen floor is above 80%.");
+      .toThrow("Coverage floor overrides must be exactly 80% for an owner-approved path and metric whose frozen floor is above 80%.");
 
     const bodyMapManifest = makeManifest();
     bodyMapManifest.sourceRoots = ["src/components/body-map"];
     bodyMapManifest.files = [file("src/components/body-map/body-map-experience.tsx", 100)];
     (bodyMapManifest.files[0] as unknown as { coverageFloors: Record<string, number> }).coverageFloors = { lines: 80 };
     expect(() => validateModuleCoverageManifest(bodyMapManifest))
-      .toThrow("Coverage floor override is authorized only for src/components/body-map/body-map-experience.tsx functions and branches at exactly 80%, where the frozen floor is above 80%.");
+      .toThrow("Coverage floor overrides must be exactly 80% for an owner-approved path and metric whose frozen floor is above 80%.");
+  });
+
+  it("allows the owner-approved 80 percent function floor for the analytics panel without changing baseline counters", () => {
+    const panelPath = "src/components/body-map/body-map-training-analytics-panel.tsx";
+    const panel = frozenManifest.files.find(({ path }) => path === panelPath);
+    expect(panel?.baseline.functions).toEqual({ covered: 13, total: 13, pct: 100 });
+    expect(panel?.baseline.branches).toEqual({ covered: 46, total: 127, pct: 36.22 });
+    expect(panel?.coverageFloors).toEqual({ functions: 80 });
+
+    const manifest = makeManifest();
+    manifest.sourceRoots = ["src/components/body-map"];
+    manifest.files = [file(panelPath, 100)];
+    manifest.files[0]!.coverageFloors = { functions: 80 };
+    const paths = manifest.files.map(({ path }) => path);
+    const atFloor = reportFor(paths, () => 100);
+    atFloor[panelPath].functions = metric(80, 100);
+    expect(verifyModuleCoverage({
+      manifest,
+      trackedPaths: paths,
+      coverageSummary: atFloor,
+      repoRoot: "D:\\repo",
+    })).toMatchObject({ baselineFilesChecked: 1, totalFilesChecked: 1 });
   });
 
   it("fails closed when a required file is absent from the merged report or source inventory", () => {

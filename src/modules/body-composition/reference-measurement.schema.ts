@@ -38,11 +38,13 @@ export const BodyCompositionReferenceMeasurementInputSchema = z.object({
 }).strict().superRefine((value, context) => {
   const bothUnknown = value.weightUncertaintyKg === null
     && value.bodyFatUncertaintyPercentagePoints === null;
-  if (bothUnknown !== (value.uncertaintyBasis === "unquantified")) {
+  const bothQuantified = value.weightUncertaintyKg !== null
+    && value.bodyFatUncertaintyPercentagePoints !== null;
+  if (value.uncertaintyBasis === "unquantified" ? !bothUnknown : !bothQuantified) {
     context.addIssue({
       code: "custom",
       path: ["uncertaintyBasis"],
-      message: "use unquantified only when both marginal standard deviations are unknown",
+      message: "unquantified requires both marginal standard deviations to be unknown; quantified bases require both values",
     });
   }
 });

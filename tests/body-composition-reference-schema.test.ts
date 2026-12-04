@@ -36,6 +36,8 @@ describe("BodyCompositionReferenceMeasurementInputSchema", () => {
       weightUncertaintyKg: null,
       bodyFatUncertaintyPercentagePoints: null,
     }],
+    ["partial uncertainty pair (weight missing)", { weightUncertaintyKg: null }],
+    ["partial uncertainty pair (body fat missing)", { bodyFatUncertaintyPercentagePoints: null }],
     ["numeric uncertainty marked unquantified", { uncertaintyBasis: "unquantified" }],
   ])("rejects %s", (_label, patch) => {
     expect(BodyCompositionReferenceMeasurementInputSchema.safeParse({ ...validInput, ...patch }).success)

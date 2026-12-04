@@ -17,11 +17,20 @@ vi.mock("@react-three/fiber", async () => {
   const React = await vi.importActual<typeof import("react")>("react");
   return {
     Canvas: ({ children, onCreated }: { children: React.ReactNode; onCreated?: (state: { gl: unknown }) => void }) => {
-      React.useEffect(() => {
-        const state = mocks.state as { gl: unknown } | null;
-        if (state) onCreated?.(state);
+      const attachRenderer = React.useCallback((element: HTMLDivElement | null) => {
+        const state = mocks.state as { gl: { domElement: HTMLElement } } | null;
+        if (!element || !state) return;
+        state.gl.domElement = element;
+        Object.defineProperties(element, {
+          clientWidth: { configurable: true, value: 400 },
+          clientHeight: { configurable: true, value: 600 },
+        });
+        element.getBoundingClientRect = () => ({
+          x: 0, y: 0, left: 0, top: 0, right: 400, bottom: 600, width: 400, height: 600, toJSON: () => ({}),
+        });
+        onCreated?.(state);
       }, [onCreated]);
-      return React.createElement("div", { "data-testid": "mock-r3f-canvas" }, children);
+      return React.createElement("div", { ref: attachRenderer, "data-testid": "mock-r3f-canvas" }, children);
     },
     useThree: (selector: (state: unknown) => unknown) => selector(mocks.state),
     useFrame: (callback: (state: unknown, delta: number) => void) => { mocks.frameCallbacks.push(callback); },
@@ -41,19 +50,21 @@ const sourceManifest = JSON.parse(readFileSync(
   resolve(process.cwd(), "public/body-map/bodyparts3d-v3/manifest.json"),
   "utf8",
 )) as StaticPublicBodyMapManifestV1;
+let priorDeviceMemory: PropertyDescriptor | undefined;
+let priorHardwareConcurrency: PropertyDescriptor | undefined;
 
 function makeRuntimeManifest() {
   const manifest = normalizeStaticPublicBodyMapManifestV1(structuredClone(sourceManifest));
-  manifest.trainingExposure.groups = manifest.bodyMapGroups.map((group, index) => ({
+  manifest.trainingExposure.groups = manifest.bodyMapGroups.flatMap((group, index) => index === manifest.bodyMapGroups.length - 1 ? [] : [{
     groupId: group.groupId,
     source: "DEMO DATA",
-    status: index === 0 ? "recorded-direct" : index === 1 ? "recorded-indirect" : index === 2 ? "partial-mapping" : "unavailable",
+    status: index === 0 ? "recorded-direct" : index === 1 ? "recorded-indirect" : index === 2 ? "partial-mapping" : index === 3 ? "no-recorded-mapped-exposure" : "unavailable",
     directUniqueSetCount: index < 2 ? 3 : null,
     indirectUniqueSetCount: index < 2 ? 1 : null,
     totalUniqueSetCount: index < 2 ? 4 : null,
     mappingCoverage: index < 2 ? "complete-for-input" : "unknown",
     note: "Synthetic component-test fixture; no user history.",
-  }));
+  }]);
   return manifest;
 }
 
@@ -68,6 +79,19 @@ function makeScene() {
     mesh.userData.bodycastSelectable = true;
     mesh.userData.bodycastRole = "mapped-muscle";
     mesh.userData.bodycastSourceObjectName = region.sourceObjectName;
+    scene.add(mesh);
+  }
+  const defaultHiddenContextIds = new Set(sourceManifest.visualIdentity.contextVisibility?.defaultHiddenContextMeshIds ?? []);
+  const contextNode = sourceManifest.visualIdentity.contextNodes.find(({ meshId }) => !defaultHiddenContextIds.has(meshId));
+  if (contextNode) {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(0, 0.085, 0);
+    mesh.userData.bodycastMeshId = contextNode.meshId;
+    mesh.userData.bodycastSelectable = false;
+    mesh.userData.bodycastRole = "context-only";
+    mesh.userData.bodycastContextPresentation = contextNode.contextPresentation;
+    mesh.userData.bodycastContextLayer = contextNode.contextLayer;
+    mesh.userData.bodycastSourceObjectName = contextNode.sourceObjectName;
     scene.add(mesh);
   }
   return scene;
@@ -115,6 +139,10 @@ function makeRendererState() {
 describe("BodyMapExperience component lifecycle", () => {
   beforeEach(() => {
     vi.stubEnv("NODE_ENV", "development");
+    priorDeviceMemory = Object.getOwnPropertyDescriptor(navigator, "deviceMemory");
+    priorHardwareConcurrency = Object.getOwnPropertyDescriptor(navigator, "hardwareConcurrency");
+    Object.defineProperty(navigator, "deviceMemory", { configurable: true, value: 8 });
+    Object.defineProperty(navigator, "hardwareConcurrency", { configurable: true, value: 8 });
     mocks.frameCallbacks = [];
     mocks.scene = makeScene();
     mocks.state = makeRendererState();
@@ -140,6 +168,10 @@ describe("BodyMapExperience component lifecycle", () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    if (priorDeviceMemory) Object.defineProperty(navigator, "deviceMemory", priorDeviceMemory);
+    else Reflect.deleteProperty(navigator, "deviceMemory");
+    if (priorHardwareConcurrency) Object.defineProperty(navigator, "hardwareConcurrency", priorHardwareConcurrency);
+    else Reflect.deleteProperty(navigator, "hardwareConcurrency");
     const debugWindow = window as Window & { __bodycastBodyMapDebug?: unknown };
     delete debugWindow.__bodycastBodyMapDebug;
   });
@@ -149,7 +181,7 @@ describe("BodyMapExperience component lifecycle", () => {
 
     expect(await screen.findByTestId("body-map-data-status")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-root-uuid")).not.toBe("loading"));
-    expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-mesh-count")).toBe("152");
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-mesh-count")).toBe("153");
 
     const chest = screen.getByTestId("group-select-chest");
     fireEvent.mouseEnter(chest);
@@ -161,21 +193,18 @@ describe("BodyMapExperience component lifecycle", () => {
       fireEvent.click(screen.getByTestId(view));
     }
     fireEvent.click(screen.getByTestId("group-select-chest"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
     fireEvent.click(screen.getByTestId("viewer-size-toggle"));
-    const viewer = screen.getByTestId("glb-viewport");
-    fireEvent.pointerDown(viewer, { pointerId: 7, button: 0, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(viewer, { pointerId: 7, clientX: 120, clientY: 100 });
-    fireEvent.pointerUp(viewer, { pointerId: 7, button: 0, clientX: 120, clientY: 100 });
-    fireEvent.pointerDown(viewer, { pointerId: 8, button: 0, clientX: 100, clientY: 100 });
-    fireEvent.pointerMove(viewer, { pointerId: 8, clientX: 104, clientY: 100 });
-    fireEvent.pointerUp(viewer, { pointerId: 8, button: 0, clientX: 104, clientY: 100 });
-    (mocks.state as ReturnType<typeof makeRendererState>).controls.dispatchStart();
     const details = screen.getByText("Layers & quality").closest("details");
     if (!details) throw new Error("Expected view-layer details control");
     fireEvent.click(screen.getByText("Layers & quality"));
     for (const label of ["Fascia and tendons", "Skeleton", "Deep muscles", "Muscles", "Group view"]) {
       fireEvent.click(screen.getByText(label));
     }
+    fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "high" } });
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("high");
+    fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "balanced" } });
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("balanced");
     fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "low" } });
 
     await act(async () => {
@@ -199,9 +228,9 @@ describe("BodyMapExperience component lifecycle", () => {
     const debugApi = debugWindow.__bodycastBodyMapDebug as unknown as {
       getFocusRequest: () => { kind: string };
       getVisiblePresentationCounts: () => Record<string, number>;
-      getPickCandidates: () => unknown[];
-      getContextPickCandidates: (presentation: string) => unknown[];
-      getPickAtClient: (x: number, y: number) => unknown;
+      getPickCandidates: () => Array<{ groupId: string; meshId: string; x: number; y: number }>;
+      getContextPickCandidates: (presentation: string) => Array<{ x: number; y: number; meshId: string }>;
+      getPickAtClient: (x: number, y: number) => { groupId: string | null; role: string | null } | null;
       getCameraPosition: () => number[];
       getCameraTarget: () => number[];
       getRendererInfo: () => { renderer: string; drawingBuffer: number[] };
@@ -210,9 +239,15 @@ describe("BodyMapExperience component lifecycle", () => {
     };
     expect(debugApi.getFocusRequest().kind).toBe("group");
     expect(debugApi.getVisiblePresentationCounts()["mapped-muscle"]).toBeGreaterThan(0);
-    expect(debugApi.getPickCandidates().length).toBeGreaterThan(0);
-    expect(debugApi.getContextPickCandidates("skeletal-context")).toEqual([]);
-    expect(debugApi.getPickAtClient(200, 300)).toBeTruthy();
+    expect(debugApi.getVisiblePresentationCounts()["supplemental-muscle"]).toBeGreaterThan(0);
+    const mappedPickCandidates = debugApi.getPickCandidates();
+    expect(mappedPickCandidates.length).toBeGreaterThan(0);
+    const contextCandidates = debugApi.getContextPickCandidates("supplemental-muscle");
+    expect(contextCandidates).toBeTruthy();
+    const projectedContextPosition = new THREE.Vector3(0, 0.085, 0).project((mocks.state as ReturnType<typeof makeRendererState>).camera);
+    const contextClientX = (projectedContextPosition.x + 1) * 200;
+    const contextClientY = (1 - projectedContextPosition.y) * 300;
+    expect(debugApi.getPickAtClient(contextClientX, contextClientY)).toMatchObject({ groupId: null, role: "context-only" });
     expect(debugApi.getPickAtClient(500, 300)).toBeNull();
     expect(debugApi.getCameraPosition()).toHaveLength(3);
     expect(debugApi.getCameraTarget()).toHaveLength(3);
@@ -220,13 +255,48 @@ describe("BodyMapExperience component lifecycle", () => {
     expect(debugApi.getMaterialHighlights("pectoralis_major_clavicular_head").length).toBeGreaterThan(0);
     expect(debugApi.setMeshVisibility(sourceManifest.visualIdentity.supportedRegions[0]!.meshId, false)).toBe(1);
 
-    const canvas = mocks.state as ReturnType<typeof makeRendererState>;
-    const pointerTarget = canvas.gl.domElement;
-    fireEvent.pointerDown(pointerTarget, { pointerId: 7, pointerType: "mouse", button: 0, clientX: 200, clientY: 300 });
-    fireEvent.pointerMove(pointerTarget, { pointerId: 7, pointerType: "mouse", buttons: 0, clientX: 200, clientY: 300 });
-    fireEvent.pointerUp(pointerTarget, { pointerId: 7, pointerType: "mouse", button: 0, clientX: 200, clientY: 300 });
-    fireEvent.pointerCancel(pointerTarget, { pointerId: 7 });
-    fireEvent.pointerLeave(pointerTarget, { pointerId: 7 });
+    const pointerTarget = screen.getByTestId("mock-r3f-canvas");
+    fireEvent.pointerDown(pointerTarget, { pointerId: 6, pointerType: "mouse", button: 0, clientX: contextClientX, clientY: contextClientY });
+    fireEvent.pointerUp(pointerTarget, { pointerId: 6, pointerType: "mouse", button: 0, clientX: contextClientX, clientY: contextClientY });
+    expect(screen.getByText(/context geometry; only validated analytics-group surfaces are selectable/).textContent).toContain("context geometry");
+    const mappedPick = mappedPickCandidates.find(({ groupId }) => groupId === "chest") ?? mappedPickCandidates[0]!;
+    fireEvent.pointerMove(pointerTarget, { pointerType: "mouse", buttons: 0, clientX: mappedPick.x, clientY: mappedPick.y });
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-hover-group-id")).toBe(mappedPick.groupId));
+    fireEvent.pointerLeave(pointerTarget, { pointerType: "mouse" });
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-hover-group-id")).toBe(""));
+
+    const viewer = screen.getByTestId("glb-viewport");
+    fireEvent.pointerDown(viewer, { pointerId: 7, button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(viewer, { pointerId: 7, clientX: 120, clientY: 100 });
+    fireEvent.pointerUp(viewer, { pointerId: 7, button: 0, clientX: 120, clientY: 100 });
+    fireEvent.pointerDown(viewer, { pointerId: 8, button: 0, clientX: 100, clientY: 100 });
+    fireEvent.pointerMove(viewer, { pointerId: 8, clientX: 104, clientY: 100 });
+    fireEvent.pointerUp(viewer, { pointerId: 8, button: 0, clientX: 104, clientY: 100 });
+    (mocks.state as ReturnType<typeof makeRendererState>).controls.dispatchStart();
+  });
+
+  it("shows an accessible error when the runtime manifest request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, text: async () => "synthetic manifest unavailable" })));
+
+    render(<BodyMapExperience delivery="development" />);
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Body Map is unavailable.");
+  });
+
+  it("falls back to the selectable 2D map when scene mesh identity validation fails", async () => {
+    const scene = makeScene();
+    const missingMeshId = sourceManifest.visualIdentity.supportedRegions[0]!.meshId;
+    const missingMesh = scene.children.find((child) => child.userData.bodycastMeshId === missingMeshId);
+    if (!missingMesh) throw new Error("Expected the fixture mesh to exist");
+    scene.remove(missingMesh);
+    mocks.useGLTF.mockReturnValue({ scene });
+
+    render(<BodyMapExperience delivery="development" />);
+
+    expect(await screen.findByTestId("body-map-2d-fallback")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("failed validation");
+    fireEvent.click(screen.getByTestId("fallback-group-back"));
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBe("back");
   });
 
   it("shows the selectable 2D fallback and still opens the selected group when GLTF loading fails", async () => {

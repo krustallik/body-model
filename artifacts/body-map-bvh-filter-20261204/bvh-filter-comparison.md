@@ -28,4 +28,3 @@ A separate dynamic-resize probe remains visible in Chromium. Playwright WebKit b
 Browser-cache acceptance remains blocked in both engines: the identical versioned GLB URL returns HTTP 200 and transfers its ~18.7 MB body on the repeat request despite immutable cache headers. This standalone local server result does not establish CDN state. Full response evidence is in the paired Chromium/WebKit report files.
 
 Raw values used in the comparison table, including each observed Long Task duration and source run paths, are saved in [`paired-timing-values.json`](./paired-timing-values.json). Updated viewport and cache evidence is in [`fresh-context-followup-r2-20261204/report.md`](./fresh-context-followup-r2-20261204/report.md) and its paired JSON/screenshot artifacts.
-

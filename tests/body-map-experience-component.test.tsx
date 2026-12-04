@@ -57,7 +57,7 @@ let priorDevicePixelRatio: PropertyDescriptor | undefined;
 
 function makeRuntimeManifest() {
   const manifest = normalizeStaticPublicBodyMapManifestV1(structuredClone(sourceManifest));
-  manifest.trainingExposure.groups = manifest.bodyMapGroups.flatMap((group, index) => index === manifest.bodyMapGroups.length - 1 ? [] : [{
+  const demoGroups = manifest.bodyMapGroups.flatMap((group, index) => index === manifest.bodyMapGroups.length - 1 ? [] : [{
     groupId: group.groupId,
     source: "DEMO DATA",
     status: index === 0 ? "recorded-direct" : index === 1 ? "recorded-indirect" : index === 2 ? "partial-mapping" : index === 3 ? "no-recorded-mapped-exposure" : "unavailable",
@@ -67,6 +67,7 @@ function makeRuntimeManifest() {
     mappingCoverage: index < 2 ? "complete-for-input" : "unknown",
     note: "Synthetic component-test fixture; no user history.",
   }]);
+  manifest.trainingExposure.groups = demoGroups as unknown as typeof manifest.trainingExposure.groups;
   return manifest;
 }
 
@@ -280,6 +281,7 @@ describe("BodyMapExperience component lifecycle", () => {
       getCameraTarget: () => number[];
       getRendererInfo: () => { renderer: string; drawingBuffer: number[] };
       getMaterialHighlights: (anatomyId: string) => Array<{ meshId: string }>;
+      getModelBounds: () => { visibleMin: number[]; visibleMax: number[]; allMin: number[]; allMax: number[] };
       setMeshVisibility: (meshId: string, visible: boolean) => number;
     };
     expect(debugApi.getFocusRequest().kind).toBe("group");

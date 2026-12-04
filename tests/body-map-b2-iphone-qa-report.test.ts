@@ -49,13 +49,17 @@ describe("B2 iPhone QA report helpers", () => {
   });
 
   it("compares only identical lowercase SHA-256 versioned URLs with the same fresh QA cache key", () => {
-    const run = (runId: string, mode: "first-load" | "repeat-load", resourcePath: string) => ({
-      runId, mode, startedAt: "2026-12-04T00:00:00.000Z", finishedAt: "2026-12-04T00:01:00.000Z", captureComplete: true,
-      cacheCondition: mode === "first-load" ? "network-transfer-observed" as const : "cache-reuse-likely" as const, environment: {}, viewport: {},
-      glbResources: [{ resourcePath, transferSize: 0, encodedBodySize: 120, decodedBodySize: 120, cacheEvidence: "cache-reuse-likely" }],
-      scene: {}, frameMetrics: {}, browserAnimationFrameCadence: {}, interactions: [], pageErrors: [],
-      memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
-    });
+    const run = (runId: string, mode: "first-load" | "repeat-load", resourcePath: string) => {
+      const cacheEvidence = mode === "first-load" ? "network-transfer-observed" as const : "cache-reuse-likely" as const;
+      const transferSize = mode === "first-load" ? 140 : 0;
+      return {
+        runId, mode, startedAt: "2026-12-04T00:00:00.000Z", finishedAt: "2026-12-04T00:01:00.000Z", captureComplete: true,
+        cacheCondition: cacheEvidence, environment: {}, viewport: {},
+        glbResources: [{ resourcePath, transferSize, encodedBodySize: 120, decodedBodySize: 120, cacheEvidence }],
+        scene: {}, frameMetrics: {}, browserAnimationFrameCadence: {}, interactions: [], pageErrors: [],
+        memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
+      };
+    };
     const hash = "a".repeat(64);
     const key = "b".repeat(32);
     const report = buildBodyMapQaReport({
@@ -67,7 +71,7 @@ describe("B2 iPhone QA report helpers", () => {
     expect(report.cacheComparison).toEqual({
       sameVersionedAssetPaths: true,
       matchingResourcePaths: [`/body-map/model.glb?v=${hash}&qaRun=${key}`],
-      firstLoadEvidence: ["cache-reuse-likely"],
+      firstLoadEvidence: ["network-transfer-observed"],
       repeatLoadEvidence: ["cache-reuse-likely"],
       browserCachePolicy: "new-random-key-then-repeat-same-url-no-cache-reset",
       browserCacheOutcome: "browser-cache-reuse-observed",
@@ -93,6 +97,25 @@ describe("B2 iPhone QA report helpers", () => {
     expect(report.cacheComparison.browserCacheOutcome).toBe("unavailable");
     expect(report.cacheComparison.browserCacheAcceptance).toBe("unavailable");
     expect(report.cacheComparison.repeatLoadEvidence).toEqual(["unavailable"]);
+  });
+
+  it("blocks cold/warm acceptance when the first request reports a cache hit", () => {
+    const path = `/body-map/model.glb?v=${"a".repeat(64)}&qaRun=${"b".repeat(32)}`;
+    const makeRun = (runId: string, mode: "first-load" | "repeat-load") => ({
+      runId, mode, startedAt: "2026-12-04T00:00:00.000Z", captureComplete: true,
+      cacheCondition: "cache-reuse-likely" as const, environment: {}, viewport: {},
+      glbResources: [{ resourcePath: path, transferSize: 0, encodedBodySize: 120, decodedBodySize: 120, cacheEvidence: "cache-reuse-likely" }],
+      scene: {}, frameMetrics: {}, browserAnimationFrameCadence: {}, interactions: [], pageErrors: [],
+      memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
+    });
+    const report = buildBodyMapQaReport({
+      exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: "Playwright", runs: [
+        makeRun("first", "first-load"), makeRun("repeat", "repeat-load"),
+      ],
+    });
+    expect(report.cacheComparison.firstLoadEvidence).toEqual(["cache-reuse-likely"]);
+    expect(report.cacheComparison.browserCacheOutcome).toBe("browser-cache-reuse-observed");
+    expect(report.cacheComparison.browserCacheAcceptance).toBe("blocked");
   });
 
   it("rejects unversioned or uppercase-hash GLB paths as a version comparison", () => {

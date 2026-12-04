@@ -101,32 +101,41 @@ export function buildBodyMapQaReport(input: {
   const firstPaths = new Set(firstResources);
   const repeatPaths = new Set(repeatResources);
   const matchingResourcePaths = [...firstPaths].filter((path) => repeatPaths.has(path)).sort();
+  const firstResourceMultiset = [...firstResources].sort();
+  const repeatResourceMultiset = [...repeatResources].sort();
+  const sameResourceMultiset = firstResourceMultiset.length === repeatResourceMultiset.length
+    && firstResourceMultiset.every((path, index) => path === repeatResourceMultiset[index]);
   const versionedGlbPath = (path: string) => /^\/[^?]+\.glb\?v=[a-f0-9]{64}&qaRun=[a-f0-9]{32}$/.test(path);
   const sameVersionedAssetPaths = first && repeat
     ? firstResources.length > 0
       && repeatResources.length > 0
+      && sameResourceMultiset
       && firstResources.every(versionedGlbPath)
       && repeatResources.every(versionedGlbPath)
       && firstPaths.size === repeatPaths.size
       && matchingResourcePaths.length === firstPaths.size
     : null;
+  const firstEvidence = (first?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable"));
   const repeatEvidence = (repeat?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable"));
+  const cacheEvidenceValues = new Set(["cache-reported", "cache-reuse-likely"]);
+  const knownEvidenceValues = new Set(["network-transfer-observed", ...cacheEvidenceValues]);
+  const firstLoadHasUnknownEvidence = firstEvidence.length === 0 || firstEvidence.some((evidence) => !knownEvidenceValues.has(evidence));
+  const firstLoadIsColdCandidate = firstEvidence.length > 0 && firstEvidence.every((evidence) => evidence === "network-transfer-observed");
+  const repeatHasUnknownEvidence = repeatEvidence.length === 0 || repeatEvidence.some((evidence) => !knownEvidenceValues.has(evidence));
+  const repeatIsFullyCached = repeatEvidence.length > 0 && repeatEvidence.every((evidence) => cacheEvidenceValues.has(evidence));
   const repeatHasCacheEvidence = repeatEvidence.some((evidence) => evidence === "cache-reported" || evidence === "cache-reuse-likely");
   const repeatHasNetworkEvidence = repeatEvidence.includes("network-transfer-observed");
-  const browserCacheOutcome = repeatHasCacheEvidence && repeatHasNetworkEvidence
-    ? "mixed-repeat-transfer-and-cache-evidence" as const
-    : repeatHasCacheEvidence
-      ? "browser-cache-reuse-observed" as const
-      : repeatHasNetworkEvidence
-        ? "network-transfer-observed-on-repeat" as const
-        : "unavailable" as const;
-  const browserCacheAcceptance = !sameVersionedAssetPaths
-    ? "unavailable" as const
-    : browserCacheOutcome === "browser-cache-reuse-observed"
-    ? "passed" as const
-    : browserCacheOutcome === "unavailable"
-      ? "unavailable" as const
-      : "blocked" as const;
+  let browserCacheOutcome: BodyMapQaReport["cacheComparison"]["browserCacheOutcome"];
+  if (repeatHasUnknownEvidence) browserCacheOutcome = "unavailable";
+  else if (repeatHasCacheEvidence && repeatHasNetworkEvidence) browserCacheOutcome = "mixed-repeat-transfer-and-cache-evidence";
+  else if (repeatHasCacheEvidence) browserCacheOutcome = "browser-cache-reuse-observed";
+  else if (repeatHasNetworkEvidence) browserCacheOutcome = "network-transfer-observed-on-repeat";
+  else browserCacheOutcome = "unavailable";
+
+  let browserCacheAcceptance: BodyMapQaReport["cacheComparison"]["browserCacheAcceptance"];
+  if (!sameVersionedAssetPaths || firstLoadHasUnknownEvidence || repeatHasUnknownEvidence) browserCacheAcceptance = "unavailable";
+  else if (!firstLoadIsColdCandidate) browserCacheAcceptance = "blocked";
+  else browserCacheAcceptance = repeatIsFullyCached ? "passed" : "blocked";
   return {
     schemaVersion: 6,
     reportType: "bodycast-b2-iphone-safari-runtime-qa",
@@ -137,7 +146,7 @@ export function buildBodyMapQaReport(input: {
     cacheComparison: {
       sameVersionedAssetPaths,
       matchingResourcePaths,
-      firstLoadEvidence: (first?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable")),
+      firstLoadEvidence: firstEvidence,
       repeatLoadEvidence: repeatEvidence,
       browserCachePolicy: "new-random-key-then-repeat-same-url-no-cache-reset",
       browserCacheOutcome,

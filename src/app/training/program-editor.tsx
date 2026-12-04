@@ -20,7 +20,7 @@ type DraftExercise = {
   key: string;
   catalogId: number;
   catalogName: string;
-  plannedSets: number | null;
+  plannedSets: string;
   plannedRepsMin: number | null;
   plannedRepsMax: number | null;
   plannedRir: number | null;
@@ -100,7 +100,7 @@ export function ProgramEditorClient({
                 key: newKey(),
                 catalogId: exercise.catalogId,
                 catalogName: exercise.catalogName,
-                plannedSets: exercise.plannedSets,
+                plannedSets: String(exercise.plannedSets),
                 plannedRepsMin: exercise.plannedRepsMin ?? null,
                 plannedRepsMax: exercise.plannedRepsMax ?? null,
                 plannedRir: exercise.plannedRir ?? null,
@@ -133,7 +133,7 @@ export function ProgramEditorClient({
         key: newKey(),
         catalogId: item.id,
         catalogName: item.name,
-        plannedSets,
+        plannedSets: String(plannedSets),
         plannedRepsMin: null,
         plannedRepsMax: null,
         plannedRir: null,
@@ -188,8 +188,8 @@ export function ProgramEditorClient({
     }
     const plannedSetCounts: number[] = [];
     for (const exercise of exercises) {
-      const plannedSets = exercise.plannedSets;
-      if (typeof plannedSets !== "number" || !Number.isInteger(plannedSets) || plannedSets < 1 || plannedSets > 50) {
+      const plannedSets = exercise.plannedSets.trim() === "" ? Number.NaN : Number(exercise.plannedSets);
+      if (!Number.isInteger(plannedSets) || plannedSets < 1 || plannedSets > 50) {
         setError(uk
           ? "Кількість підходів має бути цілим числом від 1 до 50."
           : "Planned sets must be a whole number from 1 to 50.");
@@ -339,13 +339,11 @@ export function ProgramEditorClient({
                       <label className={styles.field}>
                         <span>{uk ? "Підходи" : "Planned sets"}</span>
                         <input
-                          type="number"
-                          min={1}
-                          max={50}
-                          step={1}
-                          value={exercise.plannedSets ?? ""}
+                          type="text"
+                          inputMode="numeric"
+                          value={exercise.plannedSets}
                           onChange={(event) => {
-                            const plannedSets = event.target.value === "" ? null : Number(event.target.value);
+                            const plannedSets = event.target.value;
                             setExercises((current) => current.map((item, i) => (
                               i === index ? { ...item, plannedSets } : item
                             )));
@@ -436,7 +434,7 @@ export function ProgramEditorClient({
             <div className={styles.exerciseFields}>
               <label className={styles.field}>
                 <span>{uk ? "Планові підходи" : "Planned sets"}</span>
-                <input type="number" min={1} max={50} step={1} value={addPlannedSets} onChange={(event) => setAddPlannedSets(event.target.value)} />
+                <input type="text" inputMode="numeric" value={addPlannedSets} onChange={(event) => setAddPlannedSets(event.target.value)} />
               </label>
             </div>
           )}

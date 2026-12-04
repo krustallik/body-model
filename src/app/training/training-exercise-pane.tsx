@@ -418,6 +418,10 @@ function HistoricalSetRow({
         suppressOpenOnNextFocus.current = true;
         setEditing(false);
         setAdditionalLoadDirty(false);
+        setDragOffset(0);
+        setDragging(false);
+        setDeleteIntent(false);
+        onCloseActions();
       });
     } catch {
       setError(uk ? "Не вдалося зберегти підхід." : "Could not save this set.");

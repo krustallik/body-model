@@ -2074,6 +2074,28 @@ describe("Session edit exercise pager", () => {
     expect(screen.getByText("Fields filled — add the set when ready.").getAttribute("role")).toBe("status");
   });
 
+  it("returns an edited historical swipe card to its resting state after save", async () => {
+    const user = userEvent.setup();
+    stubFetch();
+    render(<SessionEditClient sessionId={88} />);
+    await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
+    const historySet = await within(activePane().getByRole("region", { name: "Exercise history" })).findByTestId("history-set-40-71");
+
+    fireEvent.pointerDown(historySet, { pointerId: 21, pointerType: "touch", clientX: 220, clientY: 20 });
+    fireEvent.pointerMove(historySet, { pointerId: 21, pointerType: "touch", clientX: 140, clientY: 20 });
+    fireEvent.pointerUp(historySet, { pointerId: 21, pointerType: "touch", clientX: 140, clientY: 20 });
+    expect(historySet.getAttribute("data-open")).toBe("true");
+
+    await user.click(within(historySet).getByRole("button", { name: "Edit set 1" }));
+    await user.clear(within(historySet).getByLabelText("Reps"));
+    await user.type(within(historySet).getByLabelText("Reps"), "11");
+    await user.click(within(historySet).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(historySet.getAttribute("data-editing")).toBeNull());
+    expect(historySet.getAttribute("data-open")).toBeNull();
+    expect(historySet.querySelector("[class*='workoutHistorySwipeSurface']")?.getAttribute("style")).toContain("translateX(0px)");
+  });
+
   it("asks before deleting after a 75% viewport-width history swipe", async () => {
     setViewportWidth(360);
     stubFetch();

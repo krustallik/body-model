@@ -94,11 +94,7 @@ describe("Training program editor planned sets", () => {
     if (value) await user.type(sets, value);
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    if (value === "") {
-      expect((await screen.findByRole("alert")).textContent).toContain("Planned sets must be a whole number from 1 to 50.");
-    } else {
-      expect((sets.closest("form") as HTMLFormElement).checkValidity()).toBe(false);
-    }
+    expect((await screen.findByRole("alert")).textContent).toContain("Planned sets must be a whole number from 1 to 50.");
     expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/training/programs/7", expect.objectContaining({ method: "PATCH" }));
   });
 
@@ -117,7 +113,11 @@ describe("Training program editor planned sets", () => {
     await user.type(input, value);
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect((input.closest("form") as HTMLFormElement).checkValidity()).toBe(false);
+    if (field === "Planned sets") {
+      expect((await screen.findByRole("alert")).textContent).toContain("Planned sets must be a whole number from 1 to 50.");
+    } else {
+      expect((input.closest("form") as HTMLFormElement).checkValidity()).toBe(false);
+    }
     expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/training/programs/7", expect.objectContaining({ method: "PATCH" }));
   });
 
@@ -165,7 +165,11 @@ describe("Training program editor planned sets", () => {
     expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({ exercises: [{ plannedSets: 4 }] });
   });
 
-  it("rejects fractional planned sets while adding an exercise to a new program", async () => {
+  it.each([
+    { value: "", label: "blank" },
+    { value: "0", label: "zero" },
+    { value: "2.5", label: "fractional" },
+  ])("rejects $label planned sets while adding an exercise to a new program", async ({ value }) => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async (input: RequestInfo) => (
       String(input) === "/api/v1/training/exercises"
@@ -181,7 +185,7 @@ describe("Training program editor planned sets", () => {
     await user.click(await within(picker).findByRole("button", { name: /Push up/ }));
     const sets = within(picker).getByLabelText("Planned sets");
     await user.clear(sets);
-    await user.type(sets, "2.5");
+    if (value) await user.type(sets, value);
     await user.click(within(picker).getByRole("button", { name: "Add exercise" }));
 
     expect(within(picker).getByRole("alert").textContent).toContain("Pick an exercise and planned sets.");

@@ -270,6 +270,7 @@ describe("Live training session mobile UI", () => {
     expect((activePane().getByLabelText("Відпочинок перед підходом, с") as HTMLInputElement).value).toBe("90");
     expect(comment.value).toBe("today's set");
     expect(screen.getByText("Поля підставлено — додай підхід, коли будеш готовий.")).toBeTruthy();
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST" || init?.method === "PATCH")).toBe(false);
   });
 
   it("returns the edited current-session set card to its resting swipe state after save", async () => {

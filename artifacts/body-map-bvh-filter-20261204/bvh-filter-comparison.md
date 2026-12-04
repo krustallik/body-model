@@ -1,6 +1,6 @@
 # Body Map BVH candidate filter comparison
 
-Candidate: `c0928de8dbd24eeaf1c46b94bfcd755e50c7a236` plus the uncommitted BVH-candidate filter in this isolated worktree. Measurements use the optimized local standalone build and the same synthetic Chromium/Playwright WebKit QA flow. This is not a physical iPhone test.
+Candidate: `fa9b41290628d0b4e394f5024ab2fa8e7cd53b24` (committed BVH-candidate filter). Measurements use the optimized local standalone build and the same synthetic Chromium/Playwright WebKit QA flow. This is not a physical iPhone test.
 
 ## Filtered geometry
 
@@ -28,3 +28,4 @@ A separate dynamic-resize probe remains visible in Chromium. Playwright WebKit b
 Browser-cache acceptance remains blocked in both engines: the identical versioned GLB URL returns HTTP 200 and transfers its ~18.7 MB body on the repeat request despite immutable cache headers. This standalone local server result does not establish CDN state. Full response evidence is in the paired Chromium/WebKit report files.
 
 Raw values used in the comparison table, including each observed Long Task duration and source run paths, are saved in [`paired-timing-values.json`](./paired-timing-values.json). Updated viewport and cache evidence is in [`fresh-context-followup-r2-20261204/report.md`](./fresh-context-followup-r2-20261204/report.md) and its paired JSON/screenshot artifacts.
+

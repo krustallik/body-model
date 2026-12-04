@@ -60,6 +60,12 @@ function validRow(resultExtension = {}) {
 }
 
 describe("production Workout 56 shadow diagnostic sanitizer", () => {
+  it("does not report M1 app logs as unavailable when a scope intentionally skips log collection", () => {
+    const output = sanitizeCheckoutDiagnosticOutput("diagnostic_status=complete\n");
+
+    expect(output).not.toContain("m1_production_app_log_status");
+  });
+
   it("prints bounded Active Energy worker-log counts without raw records or identifiers", () => {
     const raw = [
       JSON.stringify({ timestamp: "2026-11-27T12:00:00.000Z", level: "info", event: "training_refresh_worker_started", profileId: 1, generation: 777 }),

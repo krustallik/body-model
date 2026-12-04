@@ -3,7 +3,9 @@ import { pathToFileURL } from "node:url";
 
 export const MAX_INPUT_BYTES = 4 * 1024 * 1024;
 export const MAX_LINE_BYTES = 16 * 1024;
-export const MAX_LINES = 20_000;
+// The remote collector requests one sentinel record beyond this processing
+// cap so a saturated Docker tail is reported as partial instead of complete.
+export const MAX_LINES = 10_001;
 
 export const PRODUCTION_APP_LOG_EVENT_NAMES = Object.freeze([
   "application_startup",

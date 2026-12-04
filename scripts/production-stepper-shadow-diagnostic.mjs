@@ -275,7 +275,7 @@ export function sanitizeCheckoutDiagnosticOutput(rawOutput) {
     summary.push("energy_diagnostic_workout_56_shadow_diagnostic_status=duplicate_payload");
   }
 
-  const appLogSummary = ["m1_production_app_log_status=unavailable"];
+  const appLogSummary = [];
   if (appLogPayloadLines.length === 1) {
     const encoded = appLogPayloadLines[0].slice(appLogPrefix.length);
     if (encoded === "unavailable") {

@@ -697,7 +697,7 @@ BASH
 }
 
 read_only_m1_production_app_log_summary() {
-  local parser_source summary
+  local parser_source output summary status_line docker_status head_status parser_status
   if [[ ! "${BODYCAST_APP_LOG_PARSER_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ || ${#BODYCAST_APP_LOG_PARSER_B64} -gt 65536 ]] \
     || ! command -v node >/dev/null 2>&1; then
     printf 'unavailable'
@@ -713,15 +713,36 @@ read_only_m1_production_app_log_summary() {
   fi
 
   # Keep raw production records on the VPS and in a bounded pipe only. Docker
-  # bounds the incident window and record count; the parser further limits
-  # bytes, line length, accepted event names, and output schema.
-  summary="$(docker logs --since='2026-11-25T00:00:00Z' --until='2026-12-01T00:00:00Z' \
-    --tail=10001 bodycast-app-prod 2>/dev/null \
-    | BODYCAST_PRODUCTION_LOG_SUMMARY=1 node --input-type=module -e "$parser_source" 2>/dev/null)" || {
+  # Bounds are enforced at both points: Docker returns at most one record
+  # beyond the parser's 10,001-line cap, and head closes the stream after one
+  # byte beyond the parser's 4 MiB cap. That sentinel lets the parser report
+  # partial rather than complete when either input limit is reached.
+  output="$(
+    docker logs --since='2026-11-25T00:00:00Z' --until='2026-12-01T00:00:00Z' \
+      --tail=10002 bodycast-app-prod 2>/dev/null \
+      | head -c 4194305 \
+      | BODYCAST_PRODUCTION_LOG_SUMMARY=1 node --input-type=module -e "$parser_source" 2>/dev/null
+    pipeline_status=("${PIPESTATUS[@]}")
+    printf '\n__BODYCAST_LOG_PIPE_STATUS__%s,%s,%s' \
+      "${pipeline_status[0]:-1}" "${pipeline_status[1]:-1}" "${pipeline_status[2]:-1}"
+  )"
+  status_line="${output##*$'\n'}"
+  summary="${output%$'\n'__BODYCAST_LOG_PIPE_STATUS__*}"
+  summary="${summary%$'\n'}"
+  if [[ "$status_line" =~ ^__BODYCAST_LOG_PIPE_STATUS__([0-9]+),([0-9]+),([0-9]+)$ ]]; then
+    docker_status="${BASH_REMATCH[1]}"
+    head_status="${BASH_REMATCH[2]}"
+    parser_status="${BASH_REMATCH[3]}"
+  else
     printf 'unavailable'
     return 0
-  }
-  if [[ ${#summary} -gt 16000 || "$summary" != \{*\} ]]; then
+  fi
+  if [[ "$head_status" != 0 || "$parser_status" != 0 || ( "$docker_status" != 0 && "$docker_status" != 141 ) \
+    || ${#summary} -gt 16000 || "$summary" != \{*\} ]]; then
+    printf 'unavailable'
+    return 0
+  fi
+  if [[ "$docker_status" == 141 && "$summary" != *'"truncated":true'* ]]; then
     printf 'unavailable'
     return 0
   fi

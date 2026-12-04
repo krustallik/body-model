@@ -77,10 +77,14 @@ if [[ "$1" == ps ]]; then
 fi
 if [[ "$1" == logs ]]; then
   [[ "$#" == 5 && "${2:-}" == --since=2026-11-25T00:00:00Z \
-    && "${3:-}" == --until=2026-12-01T00:00:00Z && "${4:-}" == --tail=10001 \
+    && "${3:-}" == --until=2026-12-01T00:00:00Z && "${4:-}" == --tail=10002 \
     && "${5:-}" == bodycast-app-prod ]] || exit 87
   [[ "${DOCKER_LOGS_FAIL:-0}" == 0 ]] || exit 88
-  [[ -z "${DOCKER_LOG_OUTPUT:-}" ]] || printf '%s' "$DOCKER_LOG_OUTPUT"
+  if [[ -n "${DOCKER_LOG_FILE:-}" ]]; then
+    cat "$DOCKER_LOG_FILE"
+  elif [[ -n "${DOCKER_LOG_OUTPUT:-}" ]]; then
+    printf '%s' "$DOCKER_LOG_OUTPUT"
+  fi
   exit 0
 fi
 if [[ "$1" == exec ]]; then
@@ -374,6 +378,7 @@ run_inspector() {
     DOCKER_EXEC_FAIL="${DOCKER_EXEC_FAIL:-0}" \
     DOCKER_LOGS_FAIL="${DOCKER_LOGS_FAIL:-0}" \
     DOCKER_LOG_OUTPUT="${DOCKER_LOG_OUTPUT:-}" \
+    DOCKER_LOG_FILE="${DOCKER_LOG_FILE:-}" \
     DOCKER_COMPOSE_ENV_MISMATCH="${DOCKER_COMPOSE_ENV_MISMATCH:-0}" \
     DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|none}" \
     DOCKER_ACTIVITY_RESULT="${DOCKER_ACTIVITY_RESULT:-none}" \
@@ -458,10 +463,23 @@ if (JSON.stringify(summary).includes("private-health-value-89.4")
 process.stdout.write(summary.status);
 ')"
 [[ "$M1_APP_LOG_STATUS" == complete ]] || { echo 'M1 app-log aggregate did not preserve safe worker counts.' >&2; exit 1; }
-grep -Fq 'logs --since=2026-11-25T00:00:00Z --until=2026-12-01T00:00:00Z --tail=10001 bodycast-app-prod' "$FIXTURE_ROOT/docker-events" || {
-  echo 'M1-only diagnostic did not read app logs with the fixed UTC window and tail cap.' >&2
+grep -Fq 'logs --since=2026-11-25T00:00:00Z --until=2026-12-01T00:00:00Z --tail=10002 bodycast-app-prod' "$FIXTURE_ROOT/docker-events" || {
+  echo 'M1-only diagnostic did not read app logs with the fixed UTC window and truncation sentinel.' >&2
   exit 1
 }
+if [[ "$IS_LINUX" == 1 ]]; then
+  # Git Bash on Windows does not propagate SIGPIPE to native cat reliably;
+  # exercise the actual bounded producer/consumer pipe on Linux CI.
+  head -c 4194305 /dev/zero | tr '\000' x > "$FIXTURE_ROOT/oversized-app-log"
+  M1_OVERSIZED_LOG_REPORT="$(DOCKER_LOG_FILE="$FIXTURE_ROOT/oversized-app-log" DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+  M1_OVERSIZED_LOG_PAYLOAD="$(awk -F= '$1 == "m1_production_app_log_summary_b64" { sub(/^[^=]*=/, ""); print; exit }' <<<"$M1_OVERSIZED_LOG_REPORT")"
+  M1_OVERSIZED_LOG_STATUS="$(M1_APP_LOG_SUMMARY="$(printf '%s' "$M1_OVERSIZED_LOG_PAYLOAD" | base64 --decode)" node --input-type=module -e '
+const summary = JSON.parse(process.env.M1_APP_LOG_SUMMARY ?? "null");
+if (summary?.status !== "partial" || summary?.truncated !== true || summary?.inputBytes !== 4194304) process.exit(1);
+process.stdout.write(summary.status);
+')"
+  [[ "$M1_OVERSIZED_LOG_STATUS" == partial ]] || { echo 'M1 app-log byte cap did not report truncation.' >&2; exit 1; }
+fi
 assert_field "$M1_SCOPE_REPORT" auth_runtime_candidate_compose_match not_checked
 assert_field "$M1_SCOPE_REPORT" auth_runtime_diagnostic_status not_checked
 assert_field "$M1_SCOPE_REPORT" public_api_health_status not_checked

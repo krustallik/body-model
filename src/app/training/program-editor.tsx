@@ -20,7 +20,7 @@ type DraftExercise = {
   key: string;
   catalogId: number;
   catalogName: string;
-  plannedSets: number;
+  plannedSets: number | null;
   plannedRepsMin: number | null;
   plannedRepsMax: number | null;
   plannedRir: number | null;
@@ -123,7 +123,7 @@ export function ProgramEditorClient({
     const catalogId = Number(addCatalogId);
     const plannedSets = Number(addPlannedSets);
     const item = catalog.find((entry) => entry.id === catalogId);
-    if (!item || !Number.isFinite(plannedSets) || plannedSets < 1) {
+    if (!item || !Number.isInteger(plannedSets) || plannedSets < 1 || plannedSets > 50) {
       setError(uk ? "Оберіть вправу та кількість підходів." : "Pick an exercise and planned sets.");
       return false;
     }
@@ -186,6 +186,17 @@ export function ProgramEditorClient({
       setError(uk ? "Додайте хоча б одну вправу." : "Add at least one exercise.");
       return;
     }
+    const plannedSetCounts: number[] = [];
+    for (const exercise of exercises) {
+      const plannedSets = exercise.plannedSets;
+      if (typeof plannedSets !== "number" || !Number.isInteger(plannedSets) || plannedSets < 1 || plannedSets > 50) {
+        setError(uk
+          ? "Кількість підходів має бути цілим числом від 1 до 50."
+          : "Planned sets must be a whole number from 1 to 50.");
+        return;
+      }
+      plannedSetCounts.push(plannedSets);
+    }
     if (exercises.some((exercise) => exercise.plannedRepsMin !== null
       && exercise.plannedRepsMax !== null
       && exercise.plannedRepsMin > exercise.plannedRepsMax)) {
@@ -198,7 +209,7 @@ export function ProgramEditorClient({
       name: name.trim(),
       exercises: exercises.map((exercise, order) => ({
         catalogId: exercise.catalogId,
-        plannedSets: exercise.plannedSets,
+        plannedSets: plannedSetCounts[order]!,
         plannedRepsMin: exercise.plannedRepsMin,
         plannedRepsMax: exercise.plannedRepsMax,
         plannedRir: exercise.plannedRir,
@@ -270,7 +281,7 @@ export function ProgramEditorClient({
       {loading ? (
         <p className={styles.cardMeta}>{uk ? "Завантаження…" : "Loading…"}</p>
       ) : (
-        <form className={styles.panel} onSubmit={(event) => void onSubmit(event)}>
+        <form className={styles.panel} noValidate onSubmit={(event) => void onSubmit(event)}>
           <div className={styles.panelHeader}>
             <div>
               <h2>{uk ? "Параметри" : "Details"}</h2>
@@ -331,11 +342,12 @@ export function ProgramEditorClient({
                           type="number"
                           min={1}
                           max={50}
-                          value={exercise.plannedSets}
+                          step={1}
+                          value={exercise.plannedSets ?? ""}
                           onChange={(event) => {
-                            const plannedSets = Number(event.target.value);
+                            const plannedSets = event.target.value === "" ? null : Number(event.target.value);
                             setExercises((current) => current.map((item, i) => (
-                              i === index ? { ...item, plannedSets: Number.isFinite(plannedSets) ? plannedSets : item.plannedSets } : item
+                              i === index ? { ...item, plannedSets } : item
                             )));
                           }}
                         />
@@ -424,7 +436,7 @@ export function ProgramEditorClient({
             <div className={styles.exerciseFields}>
               <label className={styles.field}>
                 <span>{uk ? "Планові підходи" : "Planned sets"}</span>
-                <input type="number" min={1} max={50} value={addPlannedSets} onChange={(event) => setAddPlannedSets(event.target.value)} />
+                <input type="number" min={1} max={50} step={1} value={addPlannedSets} onChange={(event) => setAddPlannedSets(event.target.value)} />
               </label>
             </div>
           )}

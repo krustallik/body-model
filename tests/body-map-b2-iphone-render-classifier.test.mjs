@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyB2BrowserErrors, classifyB2VisibleRender } from "../scripts/body-map/b2-iphone-render-classifier.mjs";
+import { classifyB2BrowserErrors, classifyB2DynamicResize, classifyB2VisibleRender } from "../scripts/body-map/b2-iphone-render-classifier.mjs";
 
 describe("B2 screenshot render classification", () => {
   const compositorCapture = "page-compositor-clip-after-two-animation-frames";
@@ -23,6 +23,22 @@ describe("B2 screenshot render classification", () => {
 
   it("reports unavailable when the app-equivalent WebGL screenshot probe cannot preserve the presented pixels", () => {
     expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: false, captureMethod: compositorCapture, visiblePixelRatio: 0.0364, highContrastPixelRatio: 0, distinctSampledColors: 75 })).toBe("unavailable");
+  });
+});
+
+describe("B2 dynamic resize classification", () => {
+  it("keeps WebKit compositor loss unavailable when WebGL context and rendering continue", () => {
+    expect(classifyB2DynamicResize({ engine: "webkit", renderStatus: "blank", captureReliable: true, contextLost: false, framesBefore: 55, framesAfter: 58, drawCallsAfter: 337 })).toBe("unavailable");
+  });
+
+  it("passes a visible dynamic resize and fails a genuine Chromium blank", () => {
+    expect(classifyB2DynamicResize({ engine: "chromium", renderStatus: "visible", captureReliable: true, contextLost: false, framesBefore: 55, framesAfter: 58, drawCallsAfter: 337 })).toBe("passed");
+    expect(classifyB2DynamicResize({ engine: "chromium", renderStatus: "blank", captureReliable: true, contextLost: false, framesBefore: 55, framesAfter: 58, drawCallsAfter: 337 })).toBe("failed");
+  });
+
+  it("does not hide a stopped or lost WebKit renderer as an emulation limitation", () => {
+    expect(classifyB2DynamicResize({ engine: "webkit", renderStatus: "blank", captureReliable: true, contextLost: true, framesBefore: 55, framesAfter: 55, drawCallsAfter: 337 })).toBe("failed");
+    expect(classifyB2DynamicResize({ engine: "webkit", renderStatus: "unavailable", captureReliable: false, contextLost: false, framesBefore: 55, framesAfter: 58, drawCallsAfter: 337 })).toBe("unavailable");
   });
 });
 

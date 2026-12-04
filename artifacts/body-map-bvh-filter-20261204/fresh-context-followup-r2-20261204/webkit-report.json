@@ -1,0 +1,2241 @@
+{
+  "schemaVersion": 6,
+  "reportType": "bodycast-b2-iphone-safari-runtime-qa",
+  "exportedAt": "2026-12-04T21:09:43.088Z",
+  "targetDeviceLabel": "not-provided",
+  "loadedBuildIdentity": "unverified",
+  "runs": [
+    {
+      "runId": "256948e8-84c0-4271-955b-02e9ebe07d04",
+      "mode": "first-load",
+      "startedAt": "2026-12-04T21:08:35.823Z",
+      "qaCacheKey": "189ded0a8a0b4443b82fc174e8ce3974",
+      "environment": {
+        "runOrder": 1,
+        "cachePolicy": "fresh-random-qaRun-key-then-same-url-repeat",
+        "browserCacheKeyPolicy": "fresh-random-qaRun-token-reused-for-pair",
+        "serviceWorkerControlled": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15",
+        "platform": "Win32",
+        "language": "uk-UA",
+        "cookieEnabled": true,
+        "online": true,
+        "timeOrigin": 1796418515109
+      },
+      "interactions": [
+        {
+          "at": "2026-12-04T21:08:40.611Z",
+          "pointerType": "touch",
+          "eventType": "pointerup",
+          "target": "div[data-testid=glb-viewport]",
+          "gestureCompleted": true,
+          "normalizedX": 0.4513,
+          "normalizedY": 0.3412,
+          "gestureDurationMs": 410,
+          "urlAfterSettle": {
+            "pathname": "/qa/body-map-iphone",
+            "groupId": "chest",
+            "anatomyId": null,
+            "view": "front",
+            "mode": "muscle",
+            "deep": false
+          },
+          "selectedHeading": "Груди",
+          "focusReady": false,
+          "sceneReady": false
+        },
+        {
+          "at": "2026-12-04T21:08:43.520Z",
+          "pointerType": "touch",
+          "eventType": "pointerup",
+          "target": "div[data-testid=glb-viewport]",
+          "gestureCompleted": true,
+          "normalizedX": 0.717,
+          "normalizedY": 0.4429,
+          "gestureDurationMs": 526,
+          "urlAfterSettle": {
+            "pathname": "/qa/body-map-iphone",
+            "groupId": "chest",
+            "anatomyId": null,
+            "view": "front",
+            "mode": "muscle",
+            "deep": false
+          },
+          "selectedHeading": "Груди",
+          "focusReady": true,
+          "sceneReady": true
+        },
+        {
+          "at": "2026-12-04T21:08:44.020Z",
+          "pointerType": "touch",
+          "eventType": "pointerup",
+          "target": "div[data-testid=glb-viewport]",
+          "gestureCompleted": true,
+          "normalizedX": 0.349,
+          "normalizedY": 0.4101,
+          "gestureDurationMs": 539,
+          "urlAfterSettle": {
+            "pathname": "/qa/body-map-iphone",
+            "groupId": "chest",
+            "anatomyId": null,
+            "view": "front",
+            "mode": "muscle",
+            "deep": false
+          },
+          "selectedHeading": "Груди",
+          "focusReady": true,
+          "sceneReady": true
+        },
+        {
+          "at": "2026-12-04T21:08:44.020Z",
+          "pointerType": "touch",
+          "eventType": "pointerup",
+          "target": "div[data-testid=glb-viewport]",
+          "gestureCompleted": true,
+          "normalizedX": 0.651,
+          "normalizedY": 0.4101,
+          "gestureDurationMs": 538,
+          "urlAfterSettle": {
+            "pathname": "/qa/body-map-iphone",
+            "groupId": "chest",
+            "anatomyId": null,
+            "view": "front",
+            "mode": "muscle",
+            "deep": false
+          },
+          "selectedHeading": "Груди",
+          "focusReady": true,
+          "sceneReady": true
+        }
+      ],
+      "pageErrors": [
+        {
+          "atMs": 7294,
+          "kind": "error",
+          "message": "NotFoundError: The object can not be found here.",
+          "stack": "releasePointerCapture@[native code]\nX@http://127.0.0.1:3338/_next/static/chunks/3814-elh-0lfl.js:353:112496\ndispatchEvent@[native code]\n@\n@"
+        },
+        {
+          "atMs": 7789,
+          "kind": "error",
+          "message": "NotFoundError: The object can not be found here.",
+          "stack": "releasePointerCapture@[native code]\nX@http://127.0.0.1:3338/_next/static/chunks/3814-elh-0lfl.js:353:112496\ndispatchEvent@[native code]\n@\n@"
+        }
+      ],
+      "finishedAt": "2026-12-04T21:09:09.340Z",
+      "captureComplete": true,
+      "cacheCondition": "network-transfer-observed",
+      "viewport": {
+        "initial": {
+          "innerWidth": 390,
+          "innerHeight": 844,
+          "visualWidth": 390,
+          "visualHeight": 844,
+          "devicePixelRatio": 1,
+          "orientation": "portrait-primary",
+          "documentClientWidth": 390,
+          "documentScrollWidth": 390,
+          "horizontalOverflowPx": 0,
+          "bodyScrollWidth": 390,
+          "viewerWidth": null,
+          "viewerHeight": null
+        },
+        "snapshots": [
+          {
+            "innerWidth": 390,
+            "innerHeight": 844,
+            "visualWidth": 390,
+            "visualHeight": 844,
+            "devicePixelRatio": 1,
+            "orientation": "portrait-primary",
+            "documentClientWidth": 390,
+            "documentScrollWidth": 390,
+            "horizontalOverflowPx": 0,
+            "bodyScrollWidth": 390,
+            "viewerWidth": null,
+            "viewerHeight": null
+          }
+        ],
+        "final": {
+          "innerWidth": 390,
+          "innerHeight": 844,
+          "visualWidth": 390,
+          "visualHeight": 844,
+          "devicePixelRatio": 1,
+          "orientation": "portrait-primary",
+          "documentClientWidth": 390,
+          "documentScrollWidth": 390,
+          "horizontalOverflowPx": 0,
+          "bodyScrollWidth": 390,
+          "viewerWidth": 370,
+          "viewerHeight": 464.1875
+        }
+      },
+      "glbResources": [
+        {
+          "resourcePath": "/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=0edfdadd4cb12722ed8a7bb1b3ec5975f8a7c740ae48958bc77339732a981945&qaRun=189ded0a8a0b4443b82fc174e8ce3974",
+          "initiatorType": "fetch",
+          "startTimeMs": 1242,
+          "durationMs": 655,
+          "responseEndMs": 1897,
+          "transferSize": 18717389,
+          "encodedBodySize": 18717089,
+          "decodedBodySize": 23400872,
+          "deliveryType": "",
+          "cacheEvidence": "network-transfer-observed"
+        }
+      ],
+      "scene": {
+        "firstObservedReadyAfterNavigationMs": 3750,
+        "latest": {
+          "ready": true,
+          "loaded": true,
+          "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+          "sceneMeshCount": 376,
+          "fallbackActive": false,
+          "assetError": false,
+          "rendererAvailable": true,
+          "focusReady": true,
+          "renderer": {
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          }
+        },
+        "snapshots": [
+          {
+            "atMs": 1,
+            "ready": false,
+            "loaded": false,
+            "sceneRootUuid": null,
+            "sceneMeshCount": 0,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": false,
+            "focusReady": false,
+            "renderer": null
+          },
+          {
+            "atMs": 1017,
+            "ready": false,
+            "loaded": false,
+            "sceneRootUuid": "loading",
+            "sceneMeshCount": 0,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": false,
+            "renderer": null
+          },
+          {
+            "atMs": 2025,
+            "ready": false,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": false,
+            "renderer": {
+              "drawCalls": 0,
+              "triangles": 0,
+              "geometries": 0,
+              "textures": 0,
+              "meanFrameMs": 1243,
+              "p95FrameMs": 1243
+            }
+          },
+          {
+            "atMs": 3034,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 337,
+              "triangles": 2196786,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 51.34285714285714,
+              "p95FrameMs": 174
+            }
+          },
+          {
+            "atMs": 4322,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 337,
+              "triangles": 2196786,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 51.34285714285714,
+              "p95FrameMs": 174
+            }
+          },
+          {
+            "atMs": 5329,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 10.066666666666666,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 6333,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 10.066666666666666,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 7355,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 8361,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 9367,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 10372,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 11376,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 12383,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 13389,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 14394,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 15400,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 16406,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 17411,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 18418,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 19426,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 20432,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 21438,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 22442,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 23446,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 24451,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 25456,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 26459,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 27477,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 28483,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 29486,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 30491,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 31496,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          },
+          {
+            "atMs": 32513,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "364b2567-f022-4d6d-b7c7-3a312a53bc4c",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 279,
+              "triangles": 2085590,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 54.955555555555556,
+              "p95FrameMs": 17
+            }
+          }
+        ],
+        "glbResponseEndMs": 1897,
+        "approximateResponseEndToSceneReadyMs": 1853,
+        "webglContextLossEvents": 0
+      },
+      "frameMetrics": {
+        "samples": [
+          {
+            "atMs": 2025,
+            "drawCalls": 0,
+            "triangles": 0,
+            "geometries": 0,
+            "textures": 0,
+            "meanFrameMs": 1243,
+            "p95FrameMs": 1243
+          },
+          {
+            "atMs": 3034,
+            "drawCalls": 337,
+            "triangles": 2196786,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 51.34285714285714,
+            "p95FrameMs": 174
+          },
+          {
+            "atMs": 4322,
+            "drawCalls": 337,
+            "triangles": 2196786,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 51.34285714285714,
+            "p95FrameMs": 174
+          },
+          {
+            "atMs": 5329,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 10.066666666666666,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 6333,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 10.066666666666666,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 7355,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 8361,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 9367,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 10372,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 11376,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 12383,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 13389,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 14394,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 15400,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 16406,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 17411,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 18418,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 19426,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 20432,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 21438,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 22442,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 23446,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 24451,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 25456,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 26459,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 27477,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 28483,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 29486,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 30491,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 31496,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          },
+          {
+            "atMs": 32513,
+            "drawCalls": 279,
+            "triangles": 2085590,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 54.955555555555556,
+            "p95FrameMs": 17
+          }
+        ],
+        "latest": {
+          "drawCalls": 279,
+          "triangles": 2085590,
+          "geometries": 337,
+          "textures": 1,
+          "meanFrameMs": 54.955555555555556,
+          "p95FrameMs": 17
+        },
+        "longTasks": [],
+        "longTaskSupport": true
+      },
+      "browserAnimationFrameCadence": {
+        "samplingWindowMs": 2000,
+        "approximateRepeatIntervalMs": 5000,
+        "sampleCount": 825,
+        "meanMs": 17,
+        "p50Ms": 16,
+        "p95Ms": 18,
+        "maxMs": 435
+      },
+      "memory": {
+        "javascriptHeapBytes": null,
+        "gpuMemoryBytes": null,
+        "note": "Safari may not expose JavaScript heap values. Direct GPU-memory bytes are not available to this web page."
+      }
+    },
+    {
+      "runId": "ec19dc3b-1547-4c40-95e6-2b62ad74037b",
+      "mode": "repeat-load",
+      "startedAt": "2026-12-04T21:09:09.341Z",
+      "qaCacheKey": "189ded0a8a0b4443b82fc174e8ce3974",
+      "environment": {
+        "runOrder": 2,
+        "cachePolicy": "same-versioned-url-and-fresh-qaRun-key",
+        "browserCacheKeyPolicy": "fresh-random-qaRun-token-reused-for-pair",
+        "serviceWorkerControlled": false,
+        "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15",
+        "platform": "Win32",
+        "language": "uk-UA",
+        "cookieEnabled": true,
+        "online": true,
+        "timeOrigin": 1796418549355
+      },
+      "interactions": [
+        {
+          "at": "2026-12-04T21:09:12.942Z",
+          "pointerType": "touch",
+          "eventType": "pointerup",
+          "target": "div[data-testid=glb-viewport]",
+          "gestureCompleted": true,
+          "normalizedX": 0.4513,
+          "normalizedY": 0.3412,
+          "gestureDurationMs": 406,
+          "urlAfterSettle": {
+            "pathname": "/qa/body-map-iphone",
+            "groupId": "chest",
+            "anatomyId": null,
+            "view": "front",
+            "mode": "muscle",
+            "deep": false
+          },
+          "selectedHeading": "Груди",
+          "focusReady": false,
+          "sceneReady": false
+        }
+      ],
+      "pageErrors": [],
+      "finishedAt": "2026-12-04T21:09:42.786Z",
+      "captureComplete": true,
+      "cacheCondition": "network-transfer-observed",
+      "viewport": {
+        "initial": {
+          "innerWidth": 390,
+          "innerHeight": 844,
+          "visualWidth": 390,
+          "visualHeight": 844,
+          "devicePixelRatio": 1,
+          "orientation": "portrait-primary",
+          "documentClientWidth": 390,
+          "documentScrollWidth": 390,
+          "horizontalOverflowPx": 0,
+          "bodyScrollWidth": 390,
+          "viewerWidth": null,
+          "viewerHeight": null
+        },
+        "snapshots": [
+          {
+            "innerWidth": 390,
+            "innerHeight": 844,
+            "visualWidth": 390,
+            "visualHeight": 844,
+            "devicePixelRatio": 1,
+            "orientation": "portrait-primary",
+            "documentClientWidth": 390,
+            "documentScrollWidth": 390,
+            "horizontalOverflowPx": 0,
+            "bodyScrollWidth": 390,
+            "viewerWidth": null,
+            "viewerHeight": null
+          }
+        ],
+        "final": {
+          "innerWidth": 390,
+          "innerHeight": 844,
+          "visualWidth": 390,
+          "visualHeight": 844,
+          "devicePixelRatio": 1,
+          "orientation": "portrait-primary",
+          "documentClientWidth": 390,
+          "documentScrollWidth": 390,
+          "horizontalOverflowPx": 0,
+          "bodyScrollWidth": 390,
+          "viewerWidth": 370,
+          "viewerHeight": 464.1875
+        }
+      },
+      "glbResources": [
+        {
+          "resourcePath": "/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=0edfdadd4cb12722ed8a7bb1b3ec5975f8a7c740ae48958bc77339732a981945&qaRun=189ded0a8a0b4443b82fc174e8ce3974",
+          "initiatorType": "fetch",
+          "startTimeMs": 358,
+          "durationMs": 666,
+          "responseEndMs": 1024,
+          "transferSize": 18717389,
+          "encodedBodySize": 18717089,
+          "decodedBodySize": 23400872,
+          "deliveryType": "",
+          "cacheEvidence": "network-transfer-observed"
+        }
+      ],
+      "scene": {
+        "firstObservedReadyAfterNavigationMs": 3177,
+        "latest": {
+          "ready": true,
+          "loaded": true,
+          "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+          "sceneMeshCount": 376,
+          "fallbackActive": false,
+          "assetError": false,
+          "rendererAvailable": true,
+          "focusReady": true,
+          "renderer": {
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          }
+        },
+        "snapshots": [
+          {
+            "atMs": 1,
+            "ready": false,
+            "loaded": false,
+            "sceneRootUuid": null,
+            "sceneMeshCount": 0,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": false,
+            "focusReady": false,
+            "renderer": null
+          },
+          {
+            "atMs": 1010,
+            "ready": false,
+            "loaded": false,
+            "sceneRootUuid": "loading",
+            "sceneMeshCount": 0,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": false,
+            "renderer": null
+          },
+          {
+            "atMs": 2019,
+            "ready": false,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": false,
+            "renderer": {
+              "drawCalls": 0,
+              "triangles": 0,
+              "geometries": 0,
+              "textures": 0,
+              "meanFrameMs": 1288,
+              "p95FrameMs": 1288
+            }
+          },
+          {
+            "atMs": 3024,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 337,
+              "triangles": 2196786,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 49.91891891891892,
+              "p95FrameMs": 163
+            }
+          },
+          {
+            "atMs": 4039,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 5045,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 6049,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 7055,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 8073,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 9077,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 10083,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 11101,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 12107,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 13114,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 14132,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 15135,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 16140,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 17142,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 18160,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 19163,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 20169,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 21177,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 22182,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 23186,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 24203,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 25214,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 26231,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 27234,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 28251,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 29257,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 30260,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 31266,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 32271,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          },
+          {
+            "atMs": 33277,
+            "ready": true,
+            "loaded": true,
+            "sceneRootUuid": "66923145-26f8-454a-a8fa-6a31db32bd35",
+            "sceneMeshCount": 376,
+            "fallbackActive": false,
+            "assetError": false,
+            "rendererAvailable": true,
+            "focusReady": true,
+            "renderer": {
+              "drawCalls": 281,
+              "triangles": 2089046,
+              "geometries": 337,
+              "textures": 1,
+              "meanFrameMs": 8.577777777777778,
+              "p95FrameMs": 16
+            }
+          }
+        ],
+        "glbResponseEndMs": 1024,
+        "approximateResponseEndToSceneReadyMs": 2153,
+        "webglContextLossEvents": 0
+      },
+      "frameMetrics": {
+        "samples": [
+          {
+            "atMs": 2019,
+            "drawCalls": 0,
+            "triangles": 0,
+            "geometries": 0,
+            "textures": 0,
+            "meanFrameMs": 1288,
+            "p95FrameMs": 1288
+          },
+          {
+            "atMs": 3024,
+            "drawCalls": 337,
+            "triangles": 2196786,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 49.91891891891892,
+            "p95FrameMs": 163
+          },
+          {
+            "atMs": 4039,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 5045,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 6049,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 7055,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 8073,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 9077,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 10083,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 11101,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 12107,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 13114,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 14132,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 15135,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 16140,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 17142,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 18160,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 19163,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 20169,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 21177,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 22182,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 23186,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 24203,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 25214,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 26231,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 27234,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 28251,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 29257,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 30260,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 31266,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 32271,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          },
+          {
+            "atMs": 33277,
+            "drawCalls": 281,
+            "triangles": 2089046,
+            "geometries": 337,
+            "textures": 1,
+            "meanFrameMs": 8.577777777777778,
+            "p95FrameMs": 16
+          }
+        ],
+        "latest": {
+          "drawCalls": 281,
+          "triangles": 2089046,
+          "geometries": 337,
+          "textures": 1,
+          "meanFrameMs": 8.577777777777778,
+          "p95FrameMs": 16
+        },
+        "longTasks": [],
+        "longTaskSupport": true
+      },
+      "browserAnimationFrameCadence": {
+        "samplingWindowMs": 2000,
+        "approximateRepeatIntervalMs": 5000,
+        "sampleCount": 837,
+        "meanMs": 16.77,
+        "p50Ms": 16,
+        "p95Ms": 17,
+        "maxMs": 466
+      },
+      "memory": {
+        "javascriptHeapBytes": null,
+        "gpuMemoryBytes": null,
+        "note": "Safari may not expose JavaScript heap values. Direct GPU-memory bytes are not available to this web page."
+      }
+    }
+  ],
+  "cacheComparison": {
+    "sameVersionedAssetPaths": true,
+    "matchingResourcePaths": [
+      "/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=0edfdadd4cb12722ed8a7bb1b3ec5975f8a7c740ae48958bc77339732a981945&qaRun=189ded0a8a0b4443b82fc174e8ce3974"
+    ],
+    "firstLoadEvidence": [
+      "network-transfer-observed"
+    ],
+    "repeatLoadEvidence": [
+      "network-transfer-observed"
+    ],
+    "browserCachePolicy": "new-random-key-then-repeat-same-url-no-cache-reset",
+    "browserCacheOutcome": "network-transfer-observed-on-repeat",
+    "browserCacheAcceptance": "blocked"
+  },
+  "limitations": [
+    "The web page cannot directly measure GPU memory in bytes. Renderer geometry/texture counts are object counts, not memory estimates.",
+    "The first request uses a newly generated random qaRun URL and does not clear browser cache. Resource Timing can show a transfer or reported cache reuse, but a transfer does not prove a CDN cache miss; unavailable timing data stays unavailable.",
+    "Scene-ready observation includes parse and rendering work and is not a pure GLB parser duration.",
+    "Browser animation-frame cadence is separate from renderer frame timing; the runtime p95 comes from the existing BodyMap renderer counters.",
+    "Loaded build identity is unverified because a page-provided build label cannot attest the loaded bundle's identity. Target device label is self-reported, not proof of physical hardware.",
+    "Automated touch orbit and zoom checks use synthetic touch PointerEvents in mobile browser emulation; they do not establish physical iPhone gesture behavior.",
+    "The repeat request reuses the same versioned GLB URL and fresh qaRun key. Browser-cache reuse is reported only when Resource Timing reports cache evidence. A repeat transfer may include cache revalidation; browser or CDN cache state is otherwise unavailable.",
+    "For production CDN attribution, correlate the random qaRun token with edge logs or expose a documented Cache-Status/Age response header to the test client; Resource Timing alone cannot establish CDN hit or miss.",
+    "The comparison is true only when every captured GLB path in both runs includes the same lowercase 64-character v hash and the same test-specific qaRun key."
+  ]
+}

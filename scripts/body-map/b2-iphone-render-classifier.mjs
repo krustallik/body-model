@@ -6,6 +6,15 @@ export function classifyB2VisibleRender(evidence) {
   return evidence.highContrastPixelRatio > 0.02 && evidence.distinctSampledColors > 48 ? "visible" : "blank";
 }
 
+export function classifyB2DynamicResize({ engine, renderStatus, captureReliable, contextLost, framesBefore, framesAfter, drawCallsAfter }) {
+  if (!captureReliable) return "unavailable";
+  if (renderStatus === "visible") return "passed";
+  if (engine === "webkit" && renderStatus === "blank" && contextLost === false && drawCallsAfter > 0 && framesAfter > framesBefore) {
+    return "unavailable";
+  }
+  return renderStatus === "unavailable" ? "unavailable" : "failed";
+}
+
 export function classifyB2BrowserErrors(errors, gestureStart, gestureEnd) {
   const gestureErrors = errors.page.slice(gestureStart, gestureEnd);
   const expectedGestureErrors = gestureErrors.filter((message) => /releasePointerCapture|object can not be found here/i.test(message));

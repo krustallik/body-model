@@ -292,7 +292,7 @@ describe("Session edit exercise pager", () => {
     window.sessionStorage.clear();
   });
 
-  function stubFetch(session = makeSession(), options: {
+  function stubFetch(session: StrengthSessionDto = makeSession(), options: {
     historyOverride?: unknown;
     historyResistanceType?: ResistanceType;
     mutationErrorStatus?: number;
@@ -1400,6 +1400,26 @@ describe("Session edit exercise pager", () => {
     await waitFor(() => {
       expect(screen.getByText("Розгинання однієї руки в блоці")).toBeTruthy();
     });
+  });
+
+  it("keeps the free-workout zero planned-set count read-only", async () => {
+    const user = userEvent.setup();
+    const freeWorkout = structuredClone(makeSession()) as StrengthSessionDto;
+    freeWorkout.programId = null;
+    freeWorkout.programName = null;
+    freeWorkout.programVersionId = null;
+    freeWorkout.programVersionNumber = null;
+    freeWorkout.exercises = freeWorkout.exercises.map((exercise) => ({ ...exercise, plannedSets: 0 }));
+    stubFetch(freeWorkout);
+    render(<SessionEditClient sessionId={88} />);
+
+    await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
+    await user.click(screen.getByRole("button", { name: /Session menu/i }));
+    await user.click(within(screen.getByRole("dialog", { name: "Actions" })).getByRole("button", { name: "Edit exercise" }));
+
+    const plannedSets = screen.getByLabelText("No planned set count") as HTMLInputElement;
+    expect(plannedSets.value).toBe("0");
+    expect(plannedSets.disabled).toBe(true);
   });
 
   it("keeps focus on surviving exercise after program change", async () => {

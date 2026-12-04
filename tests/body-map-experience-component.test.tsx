@@ -241,12 +241,21 @@ describe("BodyMapExperience component lifecycle", () => {
     expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("balanced");
     fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "low" } });
 
+    const rendererState = mocks.state as ReturnType<typeof makeRendererState>;
     await act(async () => {
-      for (let frame = 0; frame < 50; frame += 1) {
-        for (const callback of mocks.frameCallbacks) callback(mocks.state, 1 / 60);
+      for (const callback of mocks.frameCallbacks) callback(rendererState, 0.05);
+    });
+    const firstFrameMetrics = JSON.parse(screen.getByTestId("runtime-performance").textContent ?? "{}") as { p95FrameMs: number };
+    expect(firstFrameMetrics.p95FrameMs).toBe(50);
+
+    await act(async () => {
+      for (let frame = 1; frame < 50; frame += 1) {
+        rendererState.clock.elapsedTime += 0.1;
+        for (const callback of mocks.frameCallbacks) callback(rendererState, 0.01);
       }
     });
-    expect(screen.getByTestId("runtime-performance").textContent).toContain("p95FrameMs");
+    const rollingFrameMetrics = JSON.parse(screen.getByTestId("runtime-performance").textContent ?? "{}") as { p95FrameMs: number };
+    expect(rollingFrameMetrics.p95FrameMs).toBe(10);
 
     fireEvent.click(screen.getByTestId("group-select-chest"));
     expect(await screen.findByTestId("subregion-pectoralis_major_clavicular_head")).toBeTruthy();

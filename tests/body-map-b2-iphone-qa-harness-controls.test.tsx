@@ -40,6 +40,7 @@ describe("BodyMap iPhone QA run controls", () => {
     const stored = JSON.parse(window.sessionStorage.getItem(storageKey) ?? "null") as {
       runId: string;
       mode: string;
+      startedAt: string;
       environment: { cacheClearingSelfAttested: boolean; candidateSha: string };
       interactions: unknown[];
       pageErrors: unknown[];

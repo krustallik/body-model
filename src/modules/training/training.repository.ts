@@ -1758,7 +1758,13 @@ export class TrainingRepository {
 
     // Fast ordinary no-op: take the session lock and verify the persisted
     // pointer before returning, so GET/reopen paths never replay physiology.
-    const alreadyCurrent = mode === "ordinary" ? await this.db.$transaction(async (tx) => {
+    // Finalization must use one profile-lock acquisition for its status decision.
+    // The ordinary fast-path probe can return "not current" and release that lock
+    // before snapshot calculation, allowing a set writer to slip in after expiry
+    // appeared to win the lock race. Finalization therefore goes directly to the
+    // transaction below, which rechecks the latest set and commits snapshot/status
+    // together under the same lock.
+    const alreadyCurrent = mode === "ordinary" && input.finalizeAt === undefined ? await this.db.$transaction(async (tx) => {
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(profileId);
       await tx.$queryRaw<Array<{ id: number }>>`
         SELECT "id" FROM "StrengthDiarySession"
@@ -2924,8 +2930,8 @@ export class TrainingRepository {
     payloadDigest: string;
     sessionId: number;
     sessionExerciseId: number;
-    expectedSessionStatus: string;
-    expectedEntryMode: string;
+    expectedSessionStatus?: string;
+    expectedEntryMode?: string;
     expectedResistanceType: ResistanceType;
     reps: number;
     weightKg: number | null;
@@ -2978,8 +2984,10 @@ export class TrainingRepository {
         },
       });
       if (!exercise) throw new Error("session exercise not found while creating set");
-      if (exercise.session.status !== input.expectedSessionStatus
-          || exercise.session.entryMode !== input.expectedEntryMode) {
+      if ((input.expectedSessionStatus !== undefined
+            && exercise.session.status !== input.expectedSessionStatus)
+          || (input.expectedEntryMode !== undefined
+            && exercise.session.entryMode !== input.expectedEntryMode)) {
         // Expiry/manual finish and set creation share the profile lock. If the
         // lifecycle transition won, make this operation key a durable rejection
         // so an identical retry cannot add a set after the session completed.

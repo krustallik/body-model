@@ -11,17 +11,48 @@ const outputDir = resolve(process.env.BODY_MAP_QA_OUTPUT ?? `artifacts/b2-iphone
 const analyticsFixture = await readFile(resolve("tests/fixtures/refactor-comparator/body-map-ui-baseline/bodymap/api-analytics-empty-window.json"), "utf8");
 await mkdir(outputDir, { recursive: false });
 
-async function visibleRenderEvidence(page) {
+function sanitizeResourcePath(href) {
+  const url = new URL(href);
+  const version = url.searchParams.getAll("v");
+  const run = url.searchParams.getAll("qaRun");
+  const suffix = version.length === 1 && /^[a-f0-9]{64}$/.test(version[0] ?? "")
+    ? `?v=${version[0]}${run.length === 1 && /^[a-f0-9]{32}$/.test(run[0] ?? "") ? `&qaRun=${run[0]}` : ""}`
+    : "";
+  return `${url.pathname}${suffix}`;
+}
+
+async function visibleRenderEvidence(page, screenshotPath) {
   const canvas = page.locator("canvas").first();
-  const dimensions = await canvas.evaluate((element) => ({ width: element.width, height: element.height }));
-  if (!dimensions.width || !dimensions.height) return { available: false, reason: "Canvas has no drawing dimensions", canvasWidth: dimensions.width, canvasHeight: dimensions.height };
-  const image = await canvas.screenshot({ animations: "disabled" });
-  const { data: pixels, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  if (!info.width || !info.height) return { available: false, reason: "Canvas screenshot is empty", canvasWidth: info.width, canvasHeight: info.height };
+  const dimensions = await canvas.evaluate(async (element) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const rect = element.getBoundingClientRect();
+    return {
+      width: element.width,
+      height: element.height,
+      clip: { x: rect.left + window.scrollX, y: rect.top + window.scrollY, width: rect.width, height: rect.height },
+    };
+  });
+  if (!dimensions.width || !dimensions.height || !dimensions.clip.width || !dimensions.clip.height) {
+    return { available: false, reason: "Canvas has no drawing or visible layout dimensions", canvasWidth: dimensions.width, canvasHeight: dimensions.height, captureMethod: "page-compositor-clip-after-two-animation-frames" };
+  }
+  // Capture the composited page pixels. WebKit may clear a WebGL drawing buffer
+  // after presentation, so a direct canvas snapshot can be black while the user
+  // sees the correctly composited frame.
+  let decoded;
+  try {
+    const image = await page.screenshot({ animations: "disabled", clip: dimensions.clip });
+    await writeFile(screenshotPath, image);
+    decoded = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  } catch (error) {
+    return { available: false, reason: `Composited page capture unavailable: ${String(error)}`, canvasWidth: dimensions.width, canvasHeight: dimensions.height, captureMethod: "page-compositor-clip-after-two-animation-frames" };
+  }
+  const { data: pixels, info } = decoded;
+  if (!info.width || !info.height) return { available: false, reason: "Composited canvas screenshot is empty", canvasWidth: info.width, canvasHeight: info.height, captureMethod: "page-compositor-clip-after-two-animation-frames" };
   const width = info.width;
   const height = info.height;
   let sampledCount = 0;
   let visibleCount = 0;
+  let highContrastCount = 0;
   const colors = new Set();
   for (let index = 0; index < pixels.length; index += 12) {
     const red = pixels[index] ?? 0;
@@ -29,14 +60,18 @@ async function visibleRenderEvidence(page) {
     const blue = pixels[index + 2] ?? 0;
     sampledCount += 1;
     if (Math.max(red, green, blue) > 36) visibleCount += 1;
+    if (Math.max(red, green, blue) > 80) highContrastCount += 1;
     colors.add(`${red >> 3}:${green >> 3}:${blue >> 3}`);
   }
   return {
     available: true,
+    captureMethod: "page-compositor-clip-after-two-animation-frames",
+    screenshotArtifact: screenshotPath,
     canvasWidth: width,
     canvasHeight: height,
     sampledPixelCount: sampledCount,
     visiblePixelRatio: Number((visibleCount / Math.max(1, sampledCount)).toFixed(4)),
+    highContrastPixelRatio: Number((highContrastCount / Math.max(1, sampledCount)).toFixed(4)),
     distinctSampledColors: colors.size,
   };
 }
@@ -77,12 +112,39 @@ async function getWebglDiagnostics(page) {
   });
 }
 
-async function probeWebglCapturePipeline(context) {
+async function getSceneViewportDiagnostics(page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    const debug = window.__bodycastBodyMapDebug;
+    if (!canvas || !debug) return { available: false, reason: "Body Map canvas or QA diagnostics unavailable" };
+    const rect = canvas.getBoundingClientRect();
+    return {
+      available: true,
+      viewport: { width: window.innerWidth, height: window.innerHeight, devicePixelRatio: window.devicePixelRatio },
+      canvas: { drawingWidth: canvas.width, drawingHeight: canvas.height, cssWidth: rect.width, cssHeight: rect.height },
+      cameraPosition: debug.getCameraPosition(),
+      cameraTarget: debug.getCameraTarget(),
+      renderer: debug.getRendererInfo(),
+      contextLost: canvas.getContext("webgl2")?.isContextLost() ?? null,
+    };
+  });
+}
+
+function assertSceneViewportDiagnostics(diagnostics, label) {
+  assert.equal(diagnostics.available, true, `${label}: Body Map renderer diagnostics unavailable`);
+  assert.equal(diagnostics.contextLost, false, `${label}: WebGL context is lost`);
+  assert.ok(diagnostics.canvas.drawingWidth > 0 && diagnostics.canvas.drawingHeight > 0, `${label}: drawing buffer collapsed`);
+  assert.ok(diagnostics.renderer.renderedFrames > 0 && diagnostics.renderer.drawCalls > 0, `${label}: scene has not rendered geometry`);
+  assert.ok(diagnostics.cameraPosition.length === 3 && diagnostics.cameraPosition.every(Number.isFinite), `${label}: camera position is invalid`);
+  assert.ok(diagnostics.cameraTarget.length === 3 && diagnostics.cameraTarget.every(Number.isFinite), `${label}: camera target is invalid`);
+}
+
+async function probeWebglCapturePipeline(context, preserveDrawingBuffer) {
   const page = await context.newPage();
   try {
     await page.setContent(`<canvas id="probe" width="128" height="128" style="width:128px;height:128px"></canvas><script>
       const canvas = document.querySelector('#probe');
-      const gl = canvas.getContext('webgl2', { alpha: false, preserveDrawingBuffer: true });
+      const gl = canvas.getContext('webgl2', { alpha: false, preserveDrawingBuffer: ${preserveDrawingBuffer} });
       if (!gl) { window.__b2Probe = { available: false }; }
       else {
         gl.viewport(0, 0, canvas.width, canvas.height);
@@ -98,6 +160,7 @@ async function probeWebglCapturePipeline(context) {
           version: gl.getParameter(gl.VERSION),
           vendor: gl.getParameter(gl.VENDOR),
           renderer: gl.getParameter(gl.RENDERER),
+          preserveDrawingBuffer: gl.getContextAttributes()?.preserveDrawingBuffer ?? null,
           contextLost: gl.isContextLost(),
           error: gl.getError(),
           framebufferPixel: [...pixel],
@@ -204,15 +267,41 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
         return browserFetch(input, init);
       };
     }, analyticsFixture);
-    const webglCaptureProbe = await probeWebglCapturePipeline(context);
+    const webglCaptureProbe = {
+      appEquivalent: await probeWebglCapturePipeline(context, false),
+      preservedBufferControl: await probeWebglCapturePipeline(context, true),
+    };
+    const compositorCaptureReliable = webglCaptureProbe.appEquivalent.screenshot?.matchesFramebuffer === true;
     const page = await context.newPage();
     const errors = { page: [], console: [], failedRequests: [], badResponses: [] };
     const glbRequests = [];
+    const glbResponses = [];
+    const pendingGlbResponseEvidence = [];
     page.on("pageerror", (error) => errors.page.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.console.push(message.text()); });
     page.on("request", (request) => { if (/\.glb(?:$|[?#])/i.test(request.url())) glbRequests.push(request.url()); });
     page.on("requestfailed", (request) => errors.failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
-    page.on("response", (response) => { if (response.status() >= 400) errors.badResponses.push({ url: response.url(), status: response.status() }); });
+    page.on("response", (response) => {
+      if (response.status() >= 400) errors.badResponses.push({ url: response.url(), status: response.status() });
+      if (!/\.glb(?:$|[?#])/i.test(response.url())) return;
+      pendingGlbResponseEvidence.push(Promise.all([
+        response.allHeaders(),
+        response.request().sizes().catch(() => null),
+      ]).then(([headers, sizes]) => {
+        glbResponses.push({
+          resourcePath: sanitizeResourcePath(response.url()),
+          status: response.status(),
+          cacheControl: headers["cache-control"] ?? null,
+          age: headers.age ?? null,
+          cacheStatus: headers["cache-status"] ?? null,
+          xCache: headers["x-cache"] ?? null,
+          fromServiceWorker: response.fromServiceWorker(),
+          sizes,
+        });
+      }).catch(() => {
+        glbResponses.push({ resourcePath: sanitizeResourcePath(response.url()), status: response.status(), cacheControl: null, age: null, cacheStatus: null, xCache: null, fromServiceWorker: null, sizes: null });
+      }));
+    });
 
     const route = await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     assert.equal(route?.status(), 200, `${engineName}: QA route did not return 200`);
@@ -248,6 +337,12 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     const canvasTouchAction = await page.locator("canvas").first().evaluate((canvas) => getComputedStyle(canvas).touchAction);
     assert.equal(canvasTouchAction, "none", `${engineName}: browser may take over canvas gestures (computed touch-action=${canvasTouchAction})`);
     const webglDiagnostics = await getWebglDiagnostics(page);
+    const sceneBeforeResponsiveResize = await getSceneViewportDiagnostics(page);
+    assertSceneViewportDiagnostics(sceneBeforeResponsiveResize, `${engineName} before responsive resize`);
+    await page.waitForTimeout(120);
+    const firstVisibleRenderEvidence = await visibleRenderEvidence(page, resolve(outputDir, `${engineName}-render-compositor-first.png`));
+    const firstRenderStatus = classifyB2VisibleRender({ ...firstVisibleRenderEvidence, compositorCaptureReliable });
+    if (firstRenderStatus !== "visible") validationFailures.push(`${engineName}: first run render status is ${firstRenderStatus} (${JSON.stringify(firstVisibleRenderEvidence)})`);
     const responsiveScene = [];
     for (const width of [360, 390, 768, 1280]) {
       await page.setViewportSize({ width, height: 844 });
@@ -267,9 +362,16 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-${width}.png`) });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    const firstVisibleRenderEvidence = await visibleRenderEvidence(page);
-    const firstRenderStatus = classifyB2VisibleRender(firstVisibleRenderEvidence);
-    if (firstRenderStatus !== "visible") validationFailures.push(`${engineName}: first run render status is ${firstRenderStatus} (${JSON.stringify(firstVisibleRenderEvidence)})`);
+    await page.waitForTimeout(120);
+    const postResizeRenderEvidence = await visibleRenderEvidence(page, resolve(outputDir, `${engineName}-render-compositor-after-resize.png`));
+    const postResizeRenderStatus = classifyB2VisibleRender({ ...postResizeRenderEvidence, compositorCaptureReliable });
+    if (postResizeRenderStatus !== "visible") validationFailures.push(`${engineName}: viewport-resize render status is ${postResizeRenderStatus} (${JSON.stringify(postResizeRenderEvidence)})`);
+    await page.waitForTimeout(2000);
+    const postResizeDwellEvidence = await visibleRenderEvidence(page, resolve(outputDir, `${engineName}-render-compositor-after-resize-dwell.png`));
+    const postResizeDwellStatus = classifyB2VisibleRender({ ...postResizeDwellEvidence, compositorCaptureReliable });
+    if (postResizeDwellStatus !== "visible") validationFailures.push(`${engineName}: post-resize 2s dwell render status is ${postResizeDwellStatus} (${JSON.stringify(postResizeDwellEvidence)})`);
+    const sceneAfterResponsiveResize = await getSceneViewportDiagnostics(page);
+    assertSceneViewportDiagnostics(sceneAfterResponsiveResize, `${engineName} after responsive resize`);
     await page.waitForTimeout(450);
     const firstAssetRequests = [...glbRequests];
     assert.ok(firstAssetRequests.length > 0, `${engineName}: no GLB request observed after Start`);
@@ -286,6 +388,12 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     const pickedGroup = await page.locator('[data-testid="glb-viewport"]').getAttribute("data-navigation-group");
     await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-after-pick.png`), fullPage: true });
     assert.equal(pickedGroup, "chest", `${engineName}: touch did not select chest (raycast=${JSON.stringify(raycastAtChest)}, target=${targetAtChest})`);
+    await page.waitForTimeout(1500);
+    const postInteractionRenderEvidence = await visibleRenderEvidence(page, resolve(outputDir, `${engineName}-render-compositor-after-resize-interaction.png`));
+    const postInteractionRenderStatus = classifyB2VisibleRender({ ...postInteractionRenderEvidence, compositorCaptureReliable });
+    if (postInteractionRenderStatus !== "visible") validationFailures.push(`${engineName}: post-resize interaction render status is ${postInteractionRenderStatus} (${JSON.stringify(postInteractionRenderEvidence)})`);
+    const sceneAfterResizeInteraction = await getSceneViewportDiagnostics(page);
+    assertSceneViewportDiagnostics(sceneAfterResizeInteraction, `${engineName} after resize and touch interaction`);
 
     const gestureErrorStart = errors.page.length;
     const touchOrbit = await dispatchMobileTouchOrbit(page);
@@ -305,8 +413,8 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     }, undefined, { timeout: 150_000 });
     await page.waitForFunction((initialTimeOrigin) => performance.timeOrigin !== initialTimeOrigin, firstDocumentTimeOrigin, { timeout: 30_000 });
     await awaitScene();
-    const repeatVisibleRenderEvidence = await visibleRenderEvidence(page);
-    const repeatRenderStatus = classifyB2VisibleRender(repeatVisibleRenderEvidence);
+    const repeatVisibleRenderEvidence = await visibleRenderEvidence(page, resolve(outputDir, `${engineName}-render-compositor-repeat.png`));
+    const repeatRenderStatus = classifyB2VisibleRender({ ...repeatVisibleRenderEvidence, compositorCaptureReliable });
     if (repeatRenderStatus !== "visible") validationFailures.push(`${engineName}: repeat run render status is ${repeatRenderStatus} (${JSON.stringify(repeatVisibleRenderEvidence)})`);
     const allAssets = [...glbRequests];
     const repeatedAssetRequests = allAssets.slice(firstAssetRequests.length);
@@ -323,19 +431,17 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await download.saveAs(reportPath);
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     assert.equal(report.runs.length, 2);
-    assert.equal(report.schemaVersion, 5);
+    assert.equal(report.schemaVersion, 6);
     assert.equal("candidateSha" in report, false, `${engineName}: report claims a page-provided build SHA`);
     assert.equal(report.loadedBuildIdentity, "unverified", `${engineName}: report does not disclose unverified bundle identity`);
     assert.deepEqual(report.runs.map((run) => run.mode), ["first-load", "repeat-load"]);
-    if (report.runs[0].cacheCondition !== "network-transfer-observed") {
-      validationFailures.push(`${engineName}: first-run cold-cache evidence is ${report.runs[0].cacheCondition}; no browser network transfer was confirmed`);
-    }
-    if (!new Set(["cache-reported", "cache-reuse-likely"]).has(report.runs[1].cacheCondition)) {
-      validationFailures.push(`${engineName}: repeat request did not report browser-cache reuse (${report.runs[1].cacheCondition}); this is a repeat load, not a proven warm-cache run`);
-    }
     assert.equal(report.cacheComparison.sameVersionedAssetPaths, true, `${engineName}: versioned asset path changed between sequence stages`);
     assert.ok(report.cacheComparison.matchingResourcePaths.every((path) => /\.glb\?v=[a-f0-9]{64}&qaRun=[a-f0-9]{32}$/.test(path)), `${engineName}: cache comparison accepted an unversioned or reused QA key`);
+    if (report.cacheComparison.browserCacheAcceptance !== "passed") {
+      validationFailures.push(`${engineName}: browser-cache acceptance is ${report.cacheComparison.browserCacheAcceptance} (${report.cacheComparison.browserCacheOutcome})`);
+    }
     assert.ok(report.runs.every((run) => run.interactions.some((interaction) => interaction.pointerType === "touch")), `${engineName}: touch interaction was not captured`);
+    await Promise.all(pendingGlbResponseEvidence);
     await page.getByText(/Звіт JSON завантажено/).waitFor({ state: "visible" });
     const errorClassification = classifyB2BrowserErrors(errors, gestureErrorStart, gestureErrorEnd);
     if (errorClassification.unexpectedCount > 0) {
@@ -379,9 +485,19 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       firstLoadRequestCount: firstAssetRequests.length,
       repeatLoadRequestCount: repeatedAssetRequests.length,
       webglCaptureProbe,
+      compositorCaptureReliable,
       webglDiagnostics,
+      sceneBeforeResponsiveResize,
+      sceneAfterResponsiveResize,
+      sceneAfterResizeInteraction,
       firstVisibleRenderEvidence,
       firstRenderStatus,
+      postResizeRenderEvidence,
+      postResizeRenderStatus,
+      postResizeDwellEvidence,
+      postResizeDwellStatus,
+      postInteractionRenderEvidence,
+      postInteractionRenderStatus,
       repeatVisibleRenderEvidence,
       repeatRenderStatus,
       selectedMuscleByTouch: "chest",
@@ -390,19 +506,26 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       repeatCamera: repeatCamera.map((value) => Number(value.toFixed(4))),
       reportDownload: reportPath,
       reportCacheComparison: report.cacheComparison,
+      cacheMeasurementStatus: report.cacheComparison.browserCacheOutcome,
+      cacheAcceptanceStatus: report.cacheComparison.browserCacheAcceptance,
+      glbResponseCacheHeaders: glbResponses,
       failedGlbRequestObserved: true,
       retryReturnedToStart: true,
       retryStartedNewModelRun: true,
       interactionFlowStatus: errorClassification.unexpectedCount === 0 ? "passed" : "failed",
-      visibleRenderStatus: firstRenderStatus === "visible" && repeatRenderStatus === "visible" ? "passed" : "failed",
+      visibleRenderStatus: firstRenderStatus === "visible" && postResizeRenderStatus === "visible" && postResizeDwellStatus === "visible" && postInteractionRenderStatus === "visible" && repeatRenderStatus === "visible" ? "passed" : "failed",
       loadedBuildIdentity: "unverified",
       renderDiagnosis: firstRenderStatus === "blank" || repeatRenderStatus === "blank"
-        ? "Scene-specific WebKit emulation render limitation: the standalone WebGL2 clear matched its framebuffer in capture, while the loaded Body Map scene reports draw calls but the captured model canvas remains near-black. Exact cause is not localized; this does not establish a physical Safari defect."
-        : "Captured canvas passed the visible-render threshold.",
-      emulationLimit: "Playwright mobile WebKit is touch emulation, not a physical iPhone. The touchscreen API does not expose trusted drag or two-finger pinch gestures, so orbit and zoom are exercised with synthetic touch PointerEvents in the mobile context; a physical iPhone pinch still needs device testing.",
+        ? "The page-compositor capture lacks high-contrast Body Map pixels even though the scene reports draw calls. This records the observed browser output; it does not localize a physical Safari defect."
+        : postResizeRenderStatus === "blank" || postResizeDwellStatus === "blank" || postInteractionRenderStatus === "blank"
+          ? "The scene was visible before the responsive viewport sweep but became blank afterward. A 2s dwell and a touch selection/invalidation did not restore pixels; camera position/target, drawing-buffer size, frame count, draw calls, and context-loss diagnostics are included. This is a repeatable Playwright WebKit emulation result, not evidence about physical iPhone Safari."
+        : !compositorCaptureReliable
+          ? "The app-equivalent WebGL capture probe failed to preserve the drawn pixel in Playwright page screenshots; the viewer screenshot result is unavailable. The preserved-buffer control is diagnostic only and does not change the app renderer."
+          : "Captured canvas passed the high-contrast visible-render threshold.",
+      emulationLimit: "Playwright mobile WebKit is touch emulation, not a physical iPhone. The touchscreen API does not expose trusted drag or two-finger pinch gestures, so orbit and zoom are exercised with synthetic touch PointerEvents in the mobile context. A post-resize blank capture in WebKit emulation does not establish physical Safari behavior; iPhone orientation changes still need device testing.",
       errorClassification,
       errors,
-      status: firstRenderStatus === "visible" && repeatRenderStatus === "visible" && errorClassification.unexpectedCount === 0 ? "passed" : "failed",
+      status: firstRenderStatus === "visible" && postResizeRenderStatus === "visible" && postResizeDwellStatus === "visible" && postInteractionRenderStatus === "visible" && repeatRenderStatus === "visible" && report.cacheComparison.browserCacheAcceptance === "passed" && errorClassification.unexpectedCount === 0 ? "passed" : "failed",
     });
     await context.close();
   } finally {

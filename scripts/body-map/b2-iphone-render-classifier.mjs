@@ -1,7 +1,9 @@
 export function classifyB2VisibleRender(evidence) {
   if (!evidence || evidence.available !== true) return "unavailable";
-  if (!Number.isFinite(evidence.visiblePixelRatio) || !Number.isFinite(evidence.distinctSampledColors)) return "unavailable";
-  return evidence.visiblePixelRatio > 0.02 && evidence.distinctSampledColors > 48 ? "visible" : "blank";
+  if (evidence.compositorCaptureReliable !== true) return "unavailable";
+  if (evidence.captureMethod !== "page-compositor-clip-after-two-animation-frames") return "unavailable";
+  if (!Number.isFinite(evidence.highContrastPixelRatio) || !Number.isFinite(evidence.distinctSampledColors)) return "unavailable";
+  return evidence.highContrastPixelRatio > 0.02 && evidence.distinctSampledColors > 48 ? "visible" : "blank";
 }
 
 export function classifyB2BrowserErrors(errors, gestureStart, gestureEnd) {

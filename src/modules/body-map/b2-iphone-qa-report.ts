@@ -30,7 +30,7 @@ export type BodyMapQaRun = {
 };
 
 export type BodyMapQaReport = {
-  schemaVersion: 5;
+  schemaVersion: 6;
   reportType: "bodycast-b2-iphone-safari-runtime-qa";
   exportedAt: string;
   targetDeviceLabel: string;
@@ -41,7 +41,9 @@ export type BodyMapQaReport = {
     matchingResourcePaths: string[];
     firstLoadEvidence: string[];
     repeatLoadEvidence: string[];
-    browserCachePolicy: "fresh-qa-key-reused-for-pair";
+    browserCachePolicy: "new-random-key-then-repeat-same-url-no-cache-reset";
+    browserCacheOutcome: "browser-cache-reuse-observed" | "network-transfer-observed-on-repeat" | "mixed-repeat-transfer-and-cache-evidence" | "unavailable";
+    browserCacheAcceptance: "passed" | "blocked" | "unavailable";
   };
   limitations: string[];
 };
@@ -108,8 +110,25 @@ export function buildBodyMapQaReport(input: {
       && firstPaths.size === repeatPaths.size
       && matchingResourcePaths.length === firstPaths.size
     : null;
+  const repeatEvidence = (repeat?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable"));
+  const repeatHasCacheEvidence = repeatEvidence.some((evidence) => evidence === "cache-reported" || evidence === "cache-reuse-likely");
+  const repeatHasNetworkEvidence = repeatEvidence.includes("network-transfer-observed");
+  const browserCacheOutcome = repeatHasCacheEvidence && repeatHasNetworkEvidence
+    ? "mixed-repeat-transfer-and-cache-evidence" as const
+    : repeatHasCacheEvidence
+      ? "browser-cache-reuse-observed" as const
+      : repeatHasNetworkEvidence
+        ? "network-transfer-observed-on-repeat" as const
+        : "unavailable" as const;
+  const browserCacheAcceptance = !sameVersionedAssetPaths
+    ? "unavailable" as const
+    : browserCacheOutcome === "browser-cache-reuse-observed"
+    ? "passed" as const
+    : browserCacheOutcome === "unavailable"
+      ? "unavailable" as const
+      : "blocked" as const;
   return {
-    schemaVersion: 5,
+    schemaVersion: 6,
     reportType: "bodycast-b2-iphone-safari-runtime-qa",
     exportedAt: input.exportedAt,
     targetDeviceLabel: input.targetDeviceLabel.trim() || "not-provided",
@@ -119,17 +138,20 @@ export function buildBodyMapQaReport(input: {
       sameVersionedAssetPaths,
       matchingResourcePaths,
       firstLoadEvidence: (first?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable")),
-      repeatLoadEvidence: (repeat?.glbResources ?? []).map((item) => String(item.cacheEvidence ?? "unavailable")),
-      browserCachePolicy: "fresh-qa-key-reused-for-pair",
+      repeatLoadEvidence: repeatEvidence,
+      browserCachePolicy: "new-random-key-then-repeat-same-url-no-cache-reset",
+      browserCacheOutcome,
+      browserCacheAcceptance,
     },
     limitations: [
       "The web page cannot directly measure GPU memory in bytes. Renderer geometry/texture counts are object counts, not memory estimates.",
-      "The first request uses a newly generated random qaRun URL. It is called cold only when Resource Timing observes network transfer; a fresh key alone and CDN cache state are not reported as a cache miss.",
+      "The first request uses a newly generated random qaRun URL and does not clear browser cache. Resource Timing can show a transfer or reported cache reuse, but a transfer does not prove a CDN cache miss; unavailable timing data stays unavailable.",
       "Scene-ready observation includes parse and rendering work and is not a pure GLB parser duration.",
       "Browser animation-frame cadence is separate from renderer frame timing; the runtime p95 comes from the existing BodyMap renderer counters.",
       "Loaded build identity is unverified because a page-provided build label cannot attest the loaded bundle's identity. Target device label is self-reported, not proof of physical hardware.",
       "Automated touch orbit and zoom checks use synthetic touch PointerEvents in mobile browser emulation; they do not establish physical iPhone gesture behavior.",
-      "The repeat request reuses the same versioned GLB URL and fresh qaRun key. Warm browser-cache reuse is claimed only when Resource Timing reports cache evidence; network transfer may include cache revalidation, and CDN cache state is not observable here.",
+      "The repeat request reuses the same versioned GLB URL and fresh qaRun key. Browser-cache reuse is reported only when Resource Timing reports cache evidence. A repeat transfer may include cache revalidation; browser or CDN cache state is otherwise unavailable.",
+      "For production CDN attribution, correlate the random qaRun token with edge logs or expose a documented Cache-Status/Age response header to the test client; Resource Timing alone cannot establish CDN hit or miss.",
       "The comparison is true only when every captured GLB path in both runs includes the same lowercase 64-character v hash and the same test-specific qaRun key.",
     ],
   };

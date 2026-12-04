@@ -38,10 +38,11 @@ describe("B2 iPhone QA report helpers", () => {
     const report = buildBodyMapQaReport({ exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: " iPhone 14 Pro ", runs: [] });
     expect(report.targetDeviceLabel).toBe("iPhone 14 Pro");
     expect(report.limitations.join(" ")).toContain("cannot directly measure GPU memory in bytes");
-    expect(report.limitations.join(" ")).toContain("called cold only when Resource Timing observes network transfer");
+    expect(report.limitations.join(" ")).toContain("a transfer does not prove a CDN cache miss");
     expect(report.limitations.join(" ")).toContain("CDN cache state");
     expect(report.limitations.join(" ")).toContain("do not establish physical iPhone gesture behavior");
-    expect(report.schemaVersion).toBe(5);
+    expect(report.limitations.join(" ")).toContain("correlate the random qaRun token with edge logs");
+    expect(report.schemaVersion).toBe(6);
     expect(report.loadedBuildIdentity).toBe("unverified");
     expect(report.cacheComparison.sameVersionedAssetPaths).toBeNull();
     expect("candidateSha" in report).toBe(false);
@@ -68,9 +69,30 @@ describe("B2 iPhone QA report helpers", () => {
       matchingResourcePaths: [`/body-map/model.glb?v=${hash}&qaRun=${key}`],
       firstLoadEvidence: ["cache-reuse-likely"],
       repeatLoadEvidence: ["cache-reuse-likely"],
-      browserCachePolicy: "fresh-qa-key-reused-for-pair",
+      browserCachePolicy: "new-random-key-then-repeat-same-url-no-cache-reset",
+      browserCacheOutcome: "browser-cache-reuse-observed",
+      browserCacheAcceptance: "passed",
     });
     expect(report.runs.map((item) => item.cacheCondition)).toEqual(["network-transfer-observed", "cache-reuse-likely"]);
+  });
+
+  it("keeps missing browser cache timing inconclusive without failing the QA report", () => {
+    const base = {
+      startedAt: "2026-12-04T00:00:00.000Z", captureComplete: true, cacheCondition: "unavailable" as const,
+      environment: {}, viewport: {}, scene: {}, frameMetrics: {}, browserAnimationFrameCadence: {}, interactions: [], pageErrors: [],
+      memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
+    };
+    const path = `/body-map/model.glb?v=${"a".repeat(64)}&qaRun=${"b".repeat(32)}`;
+    const report = buildBodyMapQaReport({
+      exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: "Safari", runs: [
+        { ...base, runId: "first", mode: "first-load", glbResources: [{ resourcePath: path, transferSize: null, encodedBodySize: null, decodedBodySize: null, cacheEvidence: "unavailable" }] },
+        { ...base, runId: "repeat", mode: "repeat-load", glbResources: [{ resourcePath: path, transferSize: null, encodedBodySize: null, decodedBodySize: null, cacheEvidence: "unavailable" }] },
+      ],
+    });
+    expect(report.cacheComparison.sameVersionedAssetPaths).toBe(true);
+    expect(report.cacheComparison.browserCacheOutcome).toBe("unavailable");
+    expect(report.cacheComparison.browserCacheAcceptance).toBe("unavailable");
+    expect(report.cacheComparison.repeatLoadEvidence).toEqual(["unavailable"]);
   });
 
   it("rejects unversioned or uppercase-hash GLB paths as a version comparison", () => {
@@ -100,6 +122,25 @@ describe("B2 iPhone QA report helpers", () => {
       ],
     });
     expect(report.cacheComparison.sameVersionedAssetPaths).toBe(false);
+    expect(report.cacheComparison.browserCacheAcceptance).toBe("unavailable");
     expect(report.cacheComparison.matchingResourcePaths).toEqual([]);
+  });
+
+  it("blocks cache acceptance when the repeat request transferred the GLB again", () => {
+    const path = `/body-map/model.glb?v=${"a".repeat(64)}&qaRun=${"b".repeat(32)}`;
+    const base = {
+      startedAt: "2026-12-04T00:00:00.000Z", captureComplete: true, cacheCondition: "network-transfer-observed" as const,
+      environment: {}, viewport: {}, scene: {}, frameMetrics: {}, browserAnimationFrameCadence: {}, interactions: [], pageErrors: [],
+      memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
+      glbResources: [{ resourcePath: path, transferSize: 1024, encodedBodySize: 900, decodedBodySize: 900, cacheEvidence: "network-transfer-observed" }],
+    };
+    const report = buildBodyMapQaReport({
+      exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: "Playwright", runs: [
+        { ...base, runId: "first", mode: "first-load" },
+        { ...base, runId: "repeat", mode: "repeat-load" },
+      ],
+    });
+    expect(report.cacheComparison.browserCacheOutcome).toBe("network-transfer-observed-on-repeat");
+    expect(report.cacheComparison.browserCacheAcceptance).toBe("blocked");
   });
 });

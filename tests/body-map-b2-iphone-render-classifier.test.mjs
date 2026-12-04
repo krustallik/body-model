@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { classifyB2BrowserErrors, classifyB2VisibleRender } from "../scripts/body-map/b2-iphone-render-classifier.mjs";
 
 describe("B2 screenshot render classification", () => {
+  const compositorCapture = "page-compositor-clip-after-two-animation-frames";
+
   it("classifies a measurable black WebKit canvas as blank", () => {
-    expect(classifyB2VisibleRender({ available: true, visiblePixelRatio: 0.0024, distinctSampledColors: 17 })).toBe("blank");
+    expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: true, captureMethod: compositorCapture, visiblePixelRatio: 0.0364, highContrastPixelRatio: 0, distinctSampledColors: 75 })).toBe("blank");
   });
 
   it("keeps missing screenshot evidence unavailable", () => {
@@ -12,7 +14,15 @@ describe("B2 screenshot render classification", () => {
   });
 
   it("classifies a rendered model only when visible pixels and color variation are present", () => {
-    expect(classifyB2VisibleRender({ available: true, visiblePixelRatio: 0.0667, distinctSampledColors: 180 })).toBe("visible");
+    expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: true, captureMethod: compositorCapture, visiblePixelRatio: 0.0667, highContrastPixelRatio: 0.28, distinctSampledColors: 180 })).toBe("visible");
+  });
+
+  it("does not treat a direct WebGL canvas snapshot as evidence of what WebKit presented", () => {
+    expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: true, captureMethod: "canvas-snapshot", visiblePixelRatio: 0, distinctSampledColors: 1 })).toBe("unavailable");
+  });
+
+  it("reports unavailable when the app-equivalent WebGL screenshot probe cannot preserve the presented pixels", () => {
+    expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: false, captureMethod: compositorCapture, visiblePixelRatio: 0.0364, highContrastPixelRatio: 0, distinctSampledColors: 75 })).toBe("unavailable");
   });
 });
 

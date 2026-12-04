@@ -6,6 +6,12 @@ function isVersionedPublicBodyMapModel(request: NextRequest): boolean {
     && /^\?v=[0-9a-f]{64}$/.test(request.nextUrl.search);
 }
 
+function isPublicBodyMapManifest(request: NextRequest): boolean {
+  return request.method === "GET"
+    && request.nextUrl.pathname === "/body-map/bodyparts3d-v3/manifest.json"
+    && request.nextUrl.search === "";
+}
+
 /**
  * This is an optimistic UI redirect only. Every data API independently
  * authenticates and resolves its Profile; the presence of a cookie is never
@@ -22,6 +28,7 @@ export function proxy(request: NextRequest) {
     && process.env.BODYCAST_B2_IPHONE_QA_ENABLED === "1") {
     return NextResponse.next();
   }
+  if (isPublicBodyMapManifest(request)) return NextResponse.next();
   if (isVersionedPublicBodyMapModel(request)) return NextResponse.next();
   if (getSessionCookie(request)) return NextResponse.next();
   return NextResponse.redirect(new URL("/login", request.url));

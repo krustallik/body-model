@@ -15,8 +15,8 @@ describe("page proxy", () => {
 
   afterEach(() => vi.unstubAllEnvs());
 
-  function request(path: string) {
-    return new NextRequest(`https://bodycast.example${path}`);
+  function request(path: string, method = "GET") {
+    return new NextRequest(`https://bodycast.example${path}`, { method });
   }
 
   function expectNext(path: string) {
@@ -25,8 +25,8 @@ describe("page proxy", () => {
     expect(response.headers.get("location")).toBeNull();
   }
 
-  function expectLoginRedirect(path: string) {
-    const response = proxy(request(path));
+  function expectLoginRedirect(path: string, method = "GET") {
+    const response = proxy(request(path, method));
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("https://bodycast.example/login");
   }
@@ -61,10 +61,18 @@ describe("page proxy", () => {
     expectNext(`/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=${version}`);
   });
 
+  it("allows the exact public v3 manifest GET without a session", () => {
+    expectNext("/body-map/bodyparts3d-v3/manifest.json");
+  });
+
   it.each([
     "/body-map",
     "/body-map/other",
     "/body-map/bodyparts3d-v3/model.glb",
+    "/body-map/bodyparts3d-v3/manifest.json/",
+    "/body-map/bodyparts3d-v2/manifest.json",
+    "/body-map/bodyparts3d-v3/nested/manifest.json",
+    "/body-map/bodyparts3d-v3/manifest.json?cache=1",
     `/body-map/bodyparts3d-v3/model.glb?v=${"a".repeat(63)}`,
     `/body-map/bodyparts3d-v3/model.glb?v=${"A".repeat(64)}`,
     `/body-map/bodyparts3d-v3/model.glb?V=${"a".repeat(64)}`,
@@ -75,5 +83,9 @@ describe("page proxy", () => {
     `/body-map/bodyparts3d-v3/model.obj?v=${"a".repeat(64)}`,
   ])("retains auth redirect for non-public Body Map paths or malformed assets: %s", (path) => {
     expectLoginRedirect(path);
+  });
+
+  it("keeps non-GET requests to the public manifest protected", () => {
+    expectLoginRedirect("/body-map/bodyparts3d-v3/manifest.json", "POST");
   });
 });

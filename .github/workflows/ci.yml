@@ -348,6 +348,16 @@ jobs:
       - name: Verify T3 no-sync through authenticated Next route
         run: npm run test:integration -- tests/integration/training-no-sync-next-route.integration.test.ts
 
+      - name: Verify T3 no-sync persisted lifecycle
+        env:
+          BODYCAST_T3_NOSYNC_TEST: "1"
+        run: npm run test:integration -- tests/integration/training-no-sync-lifecycle.integration.test.ts
+
+      - name: Verify T3 retrospective atomic first-set transaction
+        env:
+          BODYCAST_T3_RETROSPECTIVE_TEST: "1"
+        run: npm run test:integration -- tests/integration/training-manual-retrospective.integration.test.ts
+
       - name: Install Chromium for real Next.js disconnect proof
         run: npx playwright install --with-deps chromium
 

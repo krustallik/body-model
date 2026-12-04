@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Prisma } from "@prisma/client";
 
-const EXPECTED_DATABASE = "bodycast_t3_retrospective_test";
-const EXPECTED_ROLE = "bodycast_t3_test";
-const EXPECTED_PORT = "55439";
+const ALLOWED_DATABASE_IDENTITIES = [
+  { database: "bodycast_t3_retrospective_test", role: "bodycast_t3_test", port: "55439" },
+  { database: "bodycast_training_postcommit_test", role: "bodycast_test_runner", port: "55435" },
+] as const;
 
 function requireDisposableLoopbackDatabase(): void {
   if (process.env.BODYCAST_T3_RETROSPECTIVE_TEST !== "1") {
@@ -15,11 +16,13 @@ function requireDisposableLoopbackDatabase(): void {
   } catch {
     throw new Error("Manual retrospective integration tests require an explicit disposable DATABASE_URL.");
   }
+  const isAllowedIdentity = ALLOWED_DATABASE_IDENTITIES.some((identity) =>
+    url.port === identity.port
+      && decodeURIComponent(url.username) === identity.role
+      && decodeURIComponent(url.pathname.slice(1)) === identity.database);
   if (url.protocol !== "postgresql:"
     || url.hostname !== "127.0.0.1"
-    || url.port !== EXPECTED_PORT
-    || decodeURIComponent(url.username) !== EXPECTED_ROLE
-    || decodeURIComponent(url.pathname.slice(1)) !== EXPECTED_DATABASE
+    || !isAllowedIdentity
     || url.search
     || url.hash) {
     throw new Error("Manual retrospective integration tests accept only the exact disposable loopback test database.");
@@ -33,6 +36,8 @@ const { TrainingRepository } = await import("@/modules/training/training.reposit
 const prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
 const profileId = 992_031;
 let catalogExerciseId: number;
+let databaseIdentityVerified = false;
+let fixtureCreated = false;
 
 function request(operationId: string, comment: string | null = "first set") {
   return {
@@ -70,13 +75,17 @@ describe("manual retrospective first-set PostgreSQL transaction", () => {
     const identity = await prisma.$queryRaw<Array<{ databaseName: string; databaseUser: string }>>`
       SELECT current_database() AS "databaseName", current_user AS "databaseUser"
     `;
-    if (identity[0]?.databaseName !== EXPECTED_DATABASE || identity[0]?.databaseUser !== EXPECTED_ROLE) {
+    const verifiedIdentity = ALLOWED_DATABASE_IDENTITIES.some((allowed) =>
+      identity[0]?.databaseName === allowed.database && identity[0]?.databaseUser === allowed.role);
+    if (!verifiedIdentity) {
       throw new Error("Manual retrospective integration test connected outside its exact disposable database identity.");
     }
+    databaseIdentityVerified = true;
     if (await prisma.profile.findUnique({ where: { id: profileId }, select: { id: true } })) {
       throw new Error("Manual retrospective fixture profile already exists; refusing to reuse it.");
     }
     await prisma.profile.create({ data: { id: profileId } });
+    fixtureCreated = true;
     const exercise = await prisma.exerciseCatalog.create({
       data: { profileId, name: "Retrospective test exercise", stableKey: "t3_retrospective_test_exercise" },
       select: { id: true },
@@ -86,6 +95,7 @@ describe("manual retrospective first-set PostgreSQL transaction", () => {
 
   afterAll(async () => {
     try {
+      if (!databaseIdentityVerified || !fixtureCreated) return;
       await prisma.trainingSourceChange.deleteMany({ where: { profileId } });
       await prisma.trainingRefreshJob.deleteMany({ where: { profileId } });
       await prisma.strengthDiarySession.deleteMany({ where: { profileId } });

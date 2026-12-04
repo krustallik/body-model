@@ -7,9 +7,10 @@ vi.mock("@/modules/auth/access", () => ({
   originRejected: () => Response.json({ error: "origin_not_allowed" }, { status: 403 }),
 }));
 
-const EXPECTED_DATABASE = "bodycast_t3_nosync_test";
-const EXPECTED_ROLE = "bodycast_t3_nosync";
-const EXPECTED_PORT = "55447";
+const ALLOWED_DATABASE_IDENTITIES = [
+  { database: "bodycast_t3_nosync_test", role: "bodycast_t3_nosync", port: "55447" },
+  { database: "bodycast_training_postcommit_test", role: "bodycast_test_runner", port: "55435" },
+] as const;
 const PROFILE_ID = 992_041;
 const OTHER_PROFILE_ID = 992_042;
 
@@ -23,11 +24,13 @@ function requireDisposableLoopbackDatabase(): void {
   } catch {
     throw new Error("Training no-sync lifecycle integration requires an explicit disposable DATABASE_URL.");
   }
+  const isAllowedIdentity = ALLOWED_DATABASE_IDENTITIES.some((identity) =>
+    url.port === identity.port
+      && decodeURIComponent(url.username) === identity.role
+      && decodeURIComponent(url.pathname.slice(1)) === identity.database);
   if (url.protocol !== "postgresql:"
     || url.hostname !== "127.0.0.1"
-    || url.port !== EXPECTED_PORT
-    || decodeURIComponent(url.username) !== EXPECTED_ROLE
-    || decodeURIComponent(url.pathname.slice(1)) !== EXPECTED_DATABASE
+    || !isAllowedIdentity
     || url.search
     || url.hash) {
     throw new Error("Training no-sync lifecycle integration accepts only its exact disposable loopback database.");
@@ -53,7 +56,9 @@ describe("Training no-sync lifecycle PostgreSQL persistence", () => {
     const identity = await prisma.$queryRaw<Array<{ databaseName: string; databaseUser: string }>>`
       SELECT current_database() AS "databaseName", current_user AS "databaseUser"
     `;
-    if (identity[0]?.databaseName !== EXPECTED_DATABASE || identity[0]?.databaseUser !== EXPECTED_ROLE) {
+    const verifiedIdentity = ALLOWED_DATABASE_IDENTITIES.some((allowed) =>
+      identity[0]?.databaseName === allowed.database && identity[0]?.databaseUser === allowed.role);
+    if (!verifiedIdentity) {
       throw new Error("Training no-sync lifecycle integration connected outside its exact disposable database identity.");
     }
     databaseIdentityVerified = true;

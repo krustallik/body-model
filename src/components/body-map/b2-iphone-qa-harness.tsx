@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   buildBodyMapQaReport,
   classifyGlbCacheEvidence,
+  sanitizeResourcePath,
+  summarizeBodyMapUrl,
   summarizeFrameIntervals,
   type BodyMapQaRun,
 } from "@/modules/body-map/b2-iphone-qa-report";
@@ -36,7 +38,6 @@ function targetSummary(target: EventTarget | null) {
 
 function sceneSnapshot() {
   const viewport = document.querySelector<HTMLElement>('[data-testid="glb-viewport"]');
-  const canvas = viewport?.querySelector("canvas") ?? null;
   const performanceNode = document.querySelector<HTMLOutputElement>('[data-testid="runtime-performance"]');
   let renderer: unknown = null;
   try { renderer = performanceNode?.textContent ? JSON.parse(performanceNode.textContent) : null; } catch { renderer = null; }
@@ -47,7 +48,6 @@ function sceneSnapshot() {
     fallbackActive: viewport?.dataset.fallbackActive === "true",
     rendererAvailable: viewport?.dataset.rendererAvailable === "true",
     focusReady: viewport?.dataset.focusReady === "true",
-    glContextAvailable: Boolean(canvas?.getContext("webgl2") || canvas?.getContext("webgl")),
     renderer,
   };
 }
@@ -79,7 +79,7 @@ function glbResourceEntries() {
       const resource = entry as PerformanceResourceTiming;
       const candidate = resource as PerformanceResourceTiming & { deliveryType?: string };
       return {
-        url: entry.name,
+        resourcePath: sanitizeResourcePath(entry.name),
         initiatorType: resource.initiatorType,
         startTimeMs: Number(resource.startTime.toFixed(1)),
         durationMs: Number(resource.duration.toFixed(1)),
@@ -106,7 +106,7 @@ export function BodyMapB2IphoneQaHarness() {
   const [pending, setPending] = useState<PendingRun | null>(null);
   const [runs, setRuns] = useState<BodyMapQaRun[]>([]);
   const [deviceLabel, setDeviceLabel] = useState("iPhone 14 Pro · Safari");
-  const [candidateSha, setCandidateSha] = useState(process.env.NEXT_PUBLIC_BODYCAST_CANDIDATE_SHA ?? "not-provided");
+  const candidateSha = process.env.NEXT_PUBLIC_BODYCAST_CANDIDATE_SHA ?? "not-provided";
   const [isOpen, setIsOpen] = useState(true);
   const [status, setStatus] = useState("Ready. Arm a cold or warm run to reload and record the page.");
   const [captureSeconds, setCaptureSeconds] = useState(0);
@@ -134,7 +134,6 @@ export function BodyMapB2IphoneQaHarness() {
     let previousFrame: number | null = null;
     let sampleWindowUntil = performance.now() + SAMPLE_WINDOW_MS;
     let contextLossEvents = 0;
-    let observedCanvas: HTMLCanvasElement | null = null;
     let lastViewport = JSON.stringify(viewportSnapshot());
     const viewportSnapshots = [viewportSnapshot()];
     const sceneSnapshots: Array<Record<string, unknown>> = [];
@@ -142,9 +141,15 @@ export function BodyMapB2IphoneQaHarness() {
     const pushError = (kind: string, message: string, stack?: string | null) => {
       armed.pageErrors.push({ atMs: Number((performance.now() - started).toFixed(1)), kind, message: String(message).slice(0, 1000), stack: stack ? String(stack).slice(0, 3000) : null });
     };
-    const onError = (event: ErrorEvent) => pushError("error", event.message || "window error", event.error?.stack ?? null);
+    const onError = (event: ErrorEvent) => {
+      if (event.target !== window) return;
+      pushError("error", event.message || "window error", event.error?.stack ?? null);
+    };
     const onRejection = (event: PromiseRejectionEvent) => pushError("unhandledrejection", String(event.reason?.message ?? event.reason));
-    const onConsoleError = (event: ErrorEvent) => pushError("resource-error", event.message || "resource load error");
+    const onResourceError = (event: Event) => {
+      if (!(event.target instanceof Element)) return;
+      pushError("resource-error", `${event.target.tagName.toLowerCase()} resource failed to load`);
+    };
     const onPointerDown = (event: PointerEvent) => interactionStartRef.current.set(event.pointerId, { at: performance.now(), x: event.clientX, y: event.clientY, pointerType: event.pointerType });
     const onPointerUp = (event: PointerEvent) => {
       const start = interactionStartRef.current.get(event.pointerId);
@@ -159,10 +164,11 @@ export function BodyMapB2IphoneQaHarness() {
           pointerType: start.pointerType,
           eventType: event.type,
           target: targetSummary(event.target),
+          gestureCompleted: event.type === "pointerup",
           normalizedX: Number((event.clientX / Math.max(1, window.innerWidth)).toFixed(4)),
           normalizedY: Number((event.clientY / Math.max(1, window.innerHeight)).toFixed(4)),
           gestureDurationMs: Number((performance.now() - start.at).toFixed(1)),
-          urlAfterSettle: `${location.pathname}${location.search}`,
+          urlAfterSettle: summarizeBodyMapUrl(location.href),
           selectedHeading: document.querySelector('[aria-current="page"]')?.textContent?.trim() ?? null,
           focusReady: latest.focusReady,
           sceneReady: latest.ready,
@@ -174,20 +180,7 @@ export function BodyMapB2IphoneQaHarness() {
       const next = JSON.stringify(current);
       if (next !== lastViewport) { lastViewport = next; viewportSnapshots.push(current); }
     };
-    const onContextLost = (event: Event) => { event.preventDefault(); contextLossEvents += 1; };
-    const observeCanvas = () => {
-      const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="glb-viewport"] canvas');
-      if (canvas === observedCanvas) return;
-      observedCanvas?.removeEventListener("webglcontextlost", onContextLost);
-      observedCanvas = canvas;
-      observedCanvas?.addEventListener("webglcontextlost", onContextLost);
-    };
-    const observer = new MutationObserver(() => {
-      observeCanvas();
-      const snapshot = sceneSnapshot();
-      if (snapshot.ready && sceneReadyAt === null) sceneReadyAt = performance.now();
-    });
-    observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, characterData: true });
+    const onContextLost = () => { contextLossEvents += 1; };
     try {
       longTaskObserver = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) longTasks.push({ startTimeMs: Number(entry.startTime.toFixed(1)), durationMs: Number(entry.duration.toFixed(1)) });
@@ -196,12 +189,13 @@ export function BodyMapB2IphoneQaHarness() {
     } catch { /* Safari may not expose Long Tasks */ }
     window.addEventListener("error", onError);
     window.addEventListener("unhandledrejection", onRejection);
-    window.addEventListener("error", onConsoleError, true);
+    window.addEventListener("error", onResourceError, true);
     window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("pointerup", onPointerUp, true);
     window.addEventListener("pointercancel", onPointerUp, true);
     window.addEventListener("resize", onViewportChange, { passive: true });
     window.visualViewport?.addEventListener("resize", onViewportChange, { passive: true });
+    document.addEventListener("webglcontextlost", onContextLost, true);
     const record = () => {
       if (!active) return;
       const now = performance.now();
@@ -229,18 +223,17 @@ export function BodyMapB2IphoneQaHarness() {
       active = false;
       window.cancelAnimationFrame(rafId);
       window.clearInterval(intervalId);
-      observer.disconnect();
       longTaskObserver?.disconnect();
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onRejection);
-      window.removeEventListener("error", onConsoleError, true);
+      window.removeEventListener("error", onResourceError, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerUp, true);
       window.removeEventListener("resize", onViewportChange);
       window.visualViewport?.removeEventListener("resize", onViewportChange);
+      document.removeEventListener("webglcontextlost", onContextLost, true);
       window.removeEventListener("bodycast-b2-finish-capture", finishCapture);
-      observedCanvas?.removeEventListener("webglcontextlost", onContextLost);
       const resources = glbResourceEntries();
       const finalScene = sceneSnapshot();
       const finalRun: BodyMapQaRun = {
@@ -279,7 +272,6 @@ export function BodyMapB2IphoneQaHarness() {
       setRafSummary(summarizeFrameIntervals(rafIntervals));
       setStatus(`Capture saved (${Math.round((performance.now() - started) / 1000)} s, ${resources.length} GLB resource entries).`);
     };
-    observeCanvas();
     const finishCapture = () => finish();
     window.addEventListener("bodycast-b2-finish-capture", finishCapture);
     const begin = () => { rafId = requestAnimationFrame(tick); intervalId = window.setInterval(record, 1000); record(); };
@@ -289,17 +281,16 @@ export function BodyMapB2IphoneQaHarness() {
       window.clearTimeout(showCapture);
       window.cancelAnimationFrame(rafId);
       window.clearInterval(intervalId);
-      observer.disconnect();
       longTaskObserver?.disconnect();
-      observedCanvas?.removeEventListener("webglcontextlost", onContextLost);
       window.removeEventListener("error", onError);
       window.removeEventListener("unhandledrejection", onRejection);
-      window.removeEventListener("error", onConsoleError, true);
+      window.removeEventListener("error", onResourceError, true);
       window.removeEventListener("pointerdown", onPointerDown, true);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerUp, true);
       window.removeEventListener("resize", onViewportChange);
       window.visualViewport?.removeEventListener("resize", onViewportChange);
+      document.removeEventListener("webglcontextlost", onContextLost, true);
       window.removeEventListener("bodycast-b2-finish-capture", finishCapture);
     };
   }, []);
@@ -330,8 +321,9 @@ export function BodyMapB2IphoneQaHarness() {
   if (!isOpen) return <button className={styles.launcher} aria-label="Open B2 iPhone QA tools" onClick={() => setIsOpen(true)}>QA</button>;
   return <aside className={styles.panel} aria-label="B2 iPhone Safari QA harness">
     <header className={styles.header}><strong>B2 iPhone QA</strong><button className={styles.close} onClick={() => setIsOpen(false)} aria-label="Minimize QA tools">−</button></header>
-    <label>Candidate SHA<input value={candidateSha} onChange={(event) => setCandidateSha(event.target.value)} autoComplete="off" /></label>
-    <label>Device label<input value={deviceLabel} onChange={(event) => setDeviceLabel(event.target.value)} autoComplete="off" /></label>
+    <label>Candidate SHA<input value={candidateSha} readOnly aria-describedby="qa-candidate-sha-note" autoComplete="off" /></label>
+    <small id="qa-candidate-sha-note">Build-provided label; reports are not cryptographic device/build attestation.</small>
+    <label>Device label (self-reported)<input value={deviceLabel} onChange={(event) => setDeviceLabel(event.target.value)} autoComplete="off" /></label>
     <div className={styles.actions}>
       <button onClick={() => armRun("cold")} disabled={Boolean(pending)}>Arm cold run</button>
       <button onClick={() => armRun("warm")} disabled={Boolean(pending)}>Arm warm run</button>

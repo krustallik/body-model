@@ -1,3 +1,5 @@
+import { parseBodyMapUrlStateV1 } from "@/modules/training/body-map-url-state-v1";
+
 export type GlbCacheEvidence = {
   transferSize: number | null;
   encodedBodySize: number | null;
@@ -60,6 +62,16 @@ export function summarizeFrameIntervals(intervals: readonly number[]) {
   };
 }
 
+export function summarizeBodyMapUrl(href: string) {
+  const url = new URL(href, "http://localhost");
+  const state = parseBodyMapUrlStateV1(url);
+  return { pathname: url.pathname, ...state };
+}
+
+export function sanitizeResourcePath(href: string) {
+  return new URL(href, "http://localhost").pathname;
+}
+
 export function buildBodyMapQaReport(input: {
   exportedAt: string;
   candidateSha: string;
@@ -78,6 +90,7 @@ export function buildBodyMapQaReport(input: {
       "GLB cache classification uses Resource Timing fields when Safari exposes them; cache reuse marked likely is not proof of a CDN cache hit.",
       "Scene-ready observation includes parse and rendering work and is not a pure GLB parser duration.",
       "Browser animation-frame cadence is separate from renderer frame timing; the runtime p95 comes from the existing BodyMap renderer counters.",
+      "Candidate SHA and target device identity are self-reported/build-labeled context, not cryptographic proof of the running build or physical device.",
     ],
   };
 }

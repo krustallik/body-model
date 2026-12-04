@@ -23,6 +23,7 @@ export const config = {
     "/history/:path*",
     "/training/:path*",
     "/body-map/:path*",
+    "/qa/body-map-iphone/:path*",
     "/forecast/:path*",
     "/goal/:path*",
     "/diagnostics/:path*",

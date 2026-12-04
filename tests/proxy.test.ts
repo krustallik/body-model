@@ -5,7 +5,7 @@ const { getSessionCookie } = vi.hoisted(() => ({ getSessionCookie: vi.fn() }));
 
 vi.mock("better-auth/cookies", () => ({ getSessionCookie }));
 
-import { proxy } from "@/proxy";
+import { config, proxy } from "@/proxy";
 
 describe("page proxy", () => {
   beforeEach(() => getSessionCookie.mockReturnValue(null));
@@ -22,6 +22,13 @@ describe("page proxy", () => {
 
   it("still redirects protected Training pages without a session", () => {
     const response = proxy(new NextRequest("https://bodycast.example/training/programs/new"));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://bodycast.example/login");
+  });
+
+  it("protects the gated BodyMap QA harness route", () => {
+    expect(config.matcher).toContain("/qa/body-map-iphone/:path*");
+    const response = proxy(new NextRequest("https://bodycast.example/qa/body-map-iphone"));
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toBe("https://bodycast.example/login");
   });

@@ -6,6 +6,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{
       source: "/body-map/bodyparts3d-v3/:asset(.*\\.glb)",
+      has: [{ type: "query", key: "v", value: "[a-f0-9]{64}" }],
       headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
     }];
   },

@@ -33,17 +33,18 @@ describe("B2 iPhone QA report helpers", () => {
   });
 
   it("always includes GPU-memory and cache-evidence limitations in exported reports", () => {
-    const report = buildBodyMapQaReport({ exportedAt: "2026-12-04T00:00:00.000Z", candidateSha: "  abc123  ", targetDeviceLabel: " iPhone 14 Pro ", runs: [] });
-    expect(report.candidateSha).toBe("abc123");
+    const report = buildBodyMapQaReport({ exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: " iPhone 14 Pro ", runs: [] });
     expect(report.targetDeviceLabel).toBe("iPhone 14 Pro");
     expect(report.limitations.join(" ")).toContain("cannot directly measure GPU memory in bytes");
     expect(report.limitations.join(" ")).toContain("not proof of a CDN cache hit");
     expect(report.limitations.join(" ")).toContain("A cache miss is never inferred from sequence position");
-    expect(report.schemaVersion).toBe(2);
+    expect(report.limitations.join(" ")).toContain("do not establish physical iPhone gesture behavior");
+    expect(report.schemaVersion).toBe(3);
     expect(report.cacheComparison.sameVersionedAssetPaths).toBeNull();
+    expect("candidateSha" in report).toBe(false);
   });
 
-  it("compares the same versioned resource paths while keeping cache condition unverified", () => {
+  it("compares only identical lowercase SHA-256 versioned URLs and keeps cache condition unverified", () => {
     const run = (runId: string, mode: "first-load" | "repeat-load", resourcePath: string) => ({
       runId, mode, startedAt: "2026-12-04T00:00:00.000Z", finishedAt: "2026-12-04T00:01:00.000Z", captureComplete: true,
       cacheCondition: "unverified" as const, environment: {}, viewport: {},
@@ -51,19 +52,34 @@ describe("B2 iPhone QA report helpers", () => {
       scene: {}, frameMetrics: {}, browserAnimationFrameCadence: {}, interactions: [], pageErrors: [],
       memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
     });
+    const hash = "a".repeat(64);
     const report = buildBodyMapQaReport({
-      exportedAt: "2026-12-04T00:00:00.000Z", candidateSha: "abc", targetDeviceLabel: "Safari", runs: [
-        run("first", "first-load", "/body-map/v9/model.glb"),
-        run("repeat", "repeat-load", "/body-map/v9/model.glb"),
+      exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: "Safari", runs: [
+        run("first", "first-load", `/body-map/model.glb?v=${hash}`),
+        run("repeat", "repeat-load", `/body-map/model.glb?v=${hash}`),
       ],
     });
     expect(report.cacheComparison).toEqual({
       sameVersionedAssetPaths: true,
-      matchingResourcePaths: ["/body-map/v9/model.glb"],
+      matchingResourcePaths: [`/body-map/model.glb?v=${hash}`],
       firstLoadEvidence: ["cache-reuse-likely"],
       repeatLoadEvidence: ["cache-reuse-likely"],
     });
     expect(report.runs.every((item) => item.cacheCondition === "unverified")).toBe(true);
+  });
+
+  it("rejects unversioned or uppercase-hash GLB paths as a version comparison", () => {
+    const run = (runId: string, mode: "first-load" | "repeat-load", resourcePath: string) => ({
+      runId, mode, startedAt: "2026-12-04T00:00:00.000Z", captureComplete: true, cacheCondition: "unverified" as const,
+      environment: {}, viewport: {}, glbResources: [{ resourcePath, transferSize: 1, encodedBodySize: 1, decodedBodySize: 1 }],
+      scene: {}, frameMetrics: {}, browserAnimationFrameCadence: {}, interactions: [], pageErrors: [],
+      memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
+    });
+    const reportFor = (path: string) => buildBodyMapQaReport({
+      exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: "Safari", runs: [run("first", "first-load", path), run("repeat", "repeat-load", path)],
+    });
+    expect(reportFor("/body-map/model.glb").cacheComparison.sameVersionedAssetPaths).toBe(false);
+    expect(reportFor(`/body-map/model.glb?v=${"A".repeat(64)}`).cacheComparison.sameVersionedAssetPaths).toBe(false);
   });
 
   it("reports a versioned resource mismatch instead of implying a paired comparison", () => {
@@ -73,9 +89,9 @@ describe("B2 iPhone QA report helpers", () => {
       memory: { javascriptHeapBytes: null, gpuMemoryBytes: null, note: "unavailable" },
     };
     const report = buildBodyMapQaReport({
-      exportedAt: "2026-12-04T00:00:00.000Z", candidateSha: "abc", targetDeviceLabel: "Safari", runs: [
-        { ...base, runId: "first", mode: "first-load", glbResources: [{ resourcePath: "/model-v9.glb", transferSize: 1, encodedBodySize: 1, decodedBodySize: 1, cacheEvidence: "network-transfer-observed" }] },
-        { ...base, runId: "repeat", mode: "repeat-load", glbResources: [{ resourcePath: "/model-v10.glb", transferSize: 1, encodedBodySize: 1, decodedBodySize: 1, cacheEvidence: "network-transfer-observed" }] },
+      exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: "Safari", runs: [
+        { ...base, runId: "first", mode: "first-load", glbResources: [{ resourcePath: `/model.glb?v=${"a".repeat(64)}`, transferSize: 1, encodedBodySize: 1, decodedBodySize: 1, cacheEvidence: "network-transfer-observed" }] },
+        { ...base, runId: "repeat", mode: "repeat-load", glbResources: [{ resourcePath: `/model.glb?v=${"b".repeat(64)}`, transferSize: 1, encodedBodySize: 1, decodedBodySize: 1, cacheEvidence: "network-transfer-observed" }] },
       ],
     });
     expect(report.cacheComparison.sameVersionedAssetPaths).toBe(false);

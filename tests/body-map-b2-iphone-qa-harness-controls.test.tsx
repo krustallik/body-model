@@ -27,30 +27,24 @@ describe("BodyMap iPhone QA workflow controls", () => {
     expect(screen.queryByTestId("body-map-prototype")).toBeNull();
   });
 
-  it("requires a truthful cache-process confirmation and stores a first-load workflow without a reload", () => {
+  it("starts the first-load workflow from the prominent button without a preflight dialog", () => {
     render(<BodyMapB2IphoneQaHarness />);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const confirm = vi.spyOn(window, "confirm");
 
     fireEvent.click(screen.getByRole("button", { name: "Почати тестування" }));
 
-    expect(confirm).toHaveBeenCalledOnce();
-    expect(confirm.mock.calls[0]?.[0]).toContain("Кеш Safari сторінка очистити не може");
-    expect(window.sessionStorage.getItem(storageKey)).toBeNull();
-
-    confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "Почати тестування" }));
     const stored = JSON.parse(window.sessionStorage.getItem(storageKey) ?? "null") as {
       pending: { runId: string; mode: string; environment: Record<string, unknown> };
       completedRuns: unknown[];
     };
     expect(stored.pending).toMatchObject({ runId: "qa-run-123", mode: "first-load", environment: { runOrder: 1 } });
     expect(stored.completedRuns).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Завершити запуск" })).toBeTruthy();
   });
 
   it("blocks concurrent starts and offers retry if session storage cannot be used", () => {
     render(<BodyMapB2IphoneQaHarness />);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
 
     const start = screen.getByRole("button", { name: "Почати тестування" });

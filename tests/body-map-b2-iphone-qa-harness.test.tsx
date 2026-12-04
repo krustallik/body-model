@@ -120,7 +120,9 @@ describe("BodyMap iPhone QA harness", () => {
     expect(anchorClick).toHaveBeenCalledOnce();
     expect(exportedJson).toContain("synthetic page error");
     expect(exportedJson).toContain("resourcePath");
+    expect(exportedJson).not.toContain('"candidateSha"');
     expect(exportedJson).not.toContain("signature=secret");
+    expect(screen.getByText(/Звіт JSON завантажено/)).toBeTruthy();
     expect(exportedJson).toContain('"gestureCompleted": false');
     expect(JSON.parse(exportedJson).runs[0].scene.webglContextLossEvents).toBe(1);
     expect(JSON.parse(exportedJson).runs[0].interactions[0].target).toBe("canvas[data-testid=mesh-canvas]");

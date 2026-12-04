@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import sharp from "sharp";
 import { chromium, webkit } from "playwright";
 
 const baseUrl = process.env.BODY_MAP_QA_URL ?? "http://127.0.0.1:3337/qa/body-map-iphone";
@@ -8,7 +9,106 @@ const stamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-")
 const outputDir = resolve(process.env.BODY_MAP_QA_OUTPUT ?? `artifacts/b2-iphone-workflow-${stamp}`);
 await mkdir(outputDir, { recursive: false });
 
+async function visibleRenderEvidence(page) {
+  const canvas = page.locator("canvas").first();
+  const dimensions = await canvas.evaluate((element) => ({ width: element.width, height: element.height }));
+  if (!dimensions.width || !dimensions.height) return { available: false, reason: "Canvas has no drawing dimensions", canvasWidth: dimensions.width, canvasHeight: dimensions.height };
+  const image = await canvas.screenshot({ animations: "disabled" });
+  const { data: pixels, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  if (!info.width || !info.height) return { available: false, reason: "Canvas screenshot is empty", canvasWidth: info.width, canvasHeight: info.height };
+  const width = info.width;
+  const height = info.height;
+  let sampledCount = 0;
+  let visibleCount = 0;
+  const colors = new Set();
+  for (let index = 0; index < pixels.length; index += 12) {
+    const red = pixels[index] ?? 0;
+    const green = pixels[index + 1] ?? 0;
+    const blue = pixels[index + 2] ?? 0;
+    sampledCount += 1;
+    if (Math.max(red, green, blue) > 36) visibleCount += 1;
+    colors.add(`${red >> 3}:${green >> 3}:${blue >> 3}`);
+  }
+  return {
+    available: true,
+    canvasWidth: width,
+    canvasHeight: height,
+    sampledPixelCount: sampledCount,
+    visiblePixelRatio: Number((visibleCount / Math.max(1, sampledCount)).toFixed(4)),
+    distinctSampledColors: colors.size,
+  };
+}
+
+async function dispatchMobileTouchOrbit(page) {
+  return page.evaluate(async () => {
+    const canvas = document.querySelector("canvas");
+    const debug = window.__bodycastBodyMapDebug;
+    if (!canvas || !debug) throw new Error("3D canvas or Body Map camera probe is unavailable");
+    const rect = canvas.getBoundingClientRect();
+    const before = debug.getCameraPosition();
+    Object.defineProperty(canvas, "setPointerCapture", { configurable: true, value: () => undefined });
+    Object.defineProperty(canvas, "hasPointerCapture", { configurable: true, value: () => false });
+    Object.defineProperty(canvas, "releasePointerCapture", { configurable: true, value: () => undefined });
+    const event = (type, pointerId, x, y, isPrimary) => new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      pointerType: "touch",
+      isPrimary,
+      button: type === "pointermove" ? -1 : 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: x,
+      clientY: y,
+    });
+    canvas.dispatchEvent(event("pointerdown", 81, rect.left + rect.width * 0.64, rect.top + rect.height * 0.5, true));
+    canvas.dispatchEvent(event("pointermove", 81, rect.left + rect.width * 0.73, rect.top + rect.height * 0.56, true));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    canvas.dispatchEvent(event("pointerup", 81, rect.left + rect.width * 0.73, rect.top + rect.height * 0.56, true));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    return { before, after: debug.getCameraPosition() };
+  });
+}
+
+async function dispatchMobileTouchZoom(page) {
+  return page.evaluate(async () => {
+    const canvas = document.querySelector("canvas");
+    const debug = window.__bodycastBodyMapDebug;
+    if (!canvas || !debug) throw new Error("3D canvas or Body Map camera probe is unavailable");
+    const rect = canvas.getBoundingClientRect();
+    const distance = () => {
+      const camera = debug.getCameraPosition();
+      const target = debug.getCameraTarget();
+      return Math.hypot((camera[0] ?? 0) - (target[0] ?? 0), (camera[1] ?? 0) - (target[1] ?? 0), (camera[2] ?? 0) - (target[2] ?? 0));
+    };
+    const before = distance();
+    Object.defineProperty(canvas, "setPointerCapture", { configurable: true, value: () => undefined });
+    Object.defineProperty(canvas, "hasPointerCapture", { configurable: true, value: () => false });
+    Object.defineProperty(canvas, "releasePointerCapture", { configurable: true, value: () => undefined });
+    const event = (type, pointerId, x, isPrimary) => new PointerEvent(type, {
+      bubbles: true,
+      cancelable: true,
+      pointerId,
+      pointerType: "touch",
+      isPrimary,
+      button: type === "pointermove" ? -1 : 0,
+      buttons: type === "pointerup" ? 0 : 1,
+      clientX: rect.left + rect.width * x,
+      clientY: rect.top + rect.height * 0.5,
+    });
+    canvas.dispatchEvent(event("pointerdown", 82, 0.46, true));
+    canvas.dispatchEvent(event("pointerdown", 83, 0.54, false));
+    canvas.dispatchEvent(event("pointermove", 82, 0.34, true));
+    canvas.dispatchEvent(event("pointermove", 83, 0.66, false));
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    canvas.dispatchEvent(event("pointerup", 82, 0.34, true));
+    canvas.dispatchEvent(event("pointerup", 83, 0.66, false));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    return { before, after: distance() };
+  });
+}
+
 const results = [];
+const validationFailures = [];
 for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]]) {
   const browser = await engine.launch({ headless: true, ...(engineName === "chromium" ? { args: ["--enable-webgl", "--ignore-gpu-blocklist"] } : {}) });
   try {
@@ -19,12 +119,13 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     const page = await context.newPage();
     const errors = { page: [], console: [], failedRequests: [], badResponses: [] };
     const glbRequests = [];
+    let startDialogCount = 0;
     page.on("pageerror", (error) => errors.page.push(error.message));
     page.on("console", (message) => { if (message.type() === "error") errors.console.push(message.text()); });
     page.on("request", (request) => { if (/\.glb(?:$|[?#])/i.test(request.url())) glbRequests.push(request.url()); });
     page.on("requestfailed", (request) => errors.failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
     page.on("response", (response) => { if (response.status() >= 400) errors.badResponses.push({ url: response.url(), status: response.status() }); });
-    page.on("dialog", (dialog) => dialog.accept());
+    page.on("dialog", (dialog) => { startDialogCount += 1; void dialog.accept(); });
 
     const route = await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
     assert.equal(route?.status(), 200, `${engineName}: QA route did not return 200`);
@@ -41,6 +142,7 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await page.waitForTimeout(500);
     assert.equal(glbRequests.length, 0, `${engineName}: model loaded before Start`);
     await page.getByRole("button", { name: "Почати тестування" }).tap();
+    assert.equal(startDialogCount, 0, `${engineName}: Start showed an unnecessary preflight dialog`);
 
     const awaitScene = async () => page.waitForFunction(() => {
       const viewport = document.querySelector('[data-testid="glb-viewport"]');
@@ -50,6 +152,11 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
         && typeof window.__bodycastBodyMapDebug?.getPickCandidates === "function";
     }, undefined, { timeout: 90_000 });
     await awaitScene();
+    const firstVisibleRenderEvidence = await visibleRenderEvidence(page);
+    const firstRenderVisible = firstVisibleRenderEvidence.available
+      && firstVisibleRenderEvidence.visiblePixelRatio > 0.02
+      && firstVisibleRenderEvidence.distinctSampledColors > 48;
+    if (!firstRenderVisible) validationFailures.push(`${engineName}: first run did not show a verifiably visible 3D model (${JSON.stringify(firstVisibleRenderEvidence)})`);
     await page.waitForTimeout(450);
     const firstAssetRequests = [...glbRequests];
     assert.ok(firstAssetRequests.length > 0, `${engineName}: no GLB request observed after Start`);
@@ -60,28 +167,29 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     assert.equal(targetAtChest, "canvas", `${engineName}: QA overlay blocks the muscle pick target (${targetAtChest})`);
     const raycastAtChest = await page.evaluate(({ x, y }) => window.__bodycastBodyMapDebug.getPickAtClient(x, y), chestPoint);
     await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-before-pick.png`), fullPage: true });
-    const firstCamera = await page.evaluate(() => window.__bodycastBodyMapDebug.getCameraPosition());
     await page.touchscreen.tap(Math.round(chestPoint.x), Math.round(chestPoint.y));
-    await page.waitForTimeout(500);
+    await page.waitForFunction(() => document.querySelector('[data-testid="glb-viewport"]')?.getAttribute("data-focus-ready") === "true", undefined, { timeout: 15_000 });
+    await page.waitForTimeout(350);
     const pickedGroup = await page.locator('[data-testid="glb-viewport"]').getAttribute("data-navigation-group");
     await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-after-pick.png`), fullPage: true });
     assert.equal(pickedGroup, "chest", `${engineName}: touch did not select chest (raycast=${JSON.stringify(raycastAtChest)}, target=${targetAtChest})`);
 
-    // The mobile profile provides trusted touch taps; mouse drag probes the same canvas orbit controls.
-    const canvas = page.locator("canvas").first();
-    const canvasBounds = await canvas.boundingBox();
-    assert.ok(canvasBounds, `${engineName}: canvas has no bounds`);
-    await page.mouse.move(canvasBounds.x + canvasBounds.width * 0.65, canvasBounds.y + canvasBounds.height * 0.50);
-    await page.mouse.down();
-    await page.mouse.move(canvasBounds.x + canvasBounds.width * 0.72, canvasBounds.y + canvasBounds.height * 0.55, { steps: 5 });
-    await page.mouse.up();
-    await page.waitForTimeout(350);
-    const rotatedCamera = await page.evaluate(() => window.__bodycastBodyMapDebug.getCameraPosition());
+    const touchOrbit = await dispatchMobileTouchOrbit(page);
+    const orbitCameraDelta = Math.sqrt(touchOrbit.before.reduce((sum, item, index) => sum + ((touchOrbit.after[index] ?? 0) - item) ** 2, 0));
+    assert.ok(orbitCameraDelta > 0.02, `${engineName}: touch-pointer orbit did not move the camera (${orbitCameraDelta})`);
+    const touchZoom = await dispatchMobileTouchZoom(page);
+    const zoomDistanceDelta = touchZoom.after - touchZoom.before;
+    assert.ok(Math.abs(zoomDistanceDelta) > 0.02, `${engineName}: two-pointer pinch did not change camera distance (${zoomDistanceDelta})`);
     await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-first-load.png`), fullPage: true });
     await page.getByRole("button", { name: "Завершити запуск" }).tap();
     await page.waitForURL(/qa\/body-map-iphone/, { timeout: 30_000 });
     await page.getByRole("button", { name: "Завершити запуск" }).waitFor({ state: "visible", timeout: 30_000 });
     await awaitScene();
+    const repeatVisibleRenderEvidence = await visibleRenderEvidence(page);
+    const repeatRenderVisible = repeatVisibleRenderEvidence.available
+      && repeatVisibleRenderEvidence.visiblePixelRatio > 0.02
+      && repeatVisibleRenderEvidence.distinctSampledColors > 48;
+    if (!repeatRenderVisible) validationFailures.push(`${engineName}: repeat run did not show a verifiably visible 3D model (${JSON.stringify(repeatVisibleRenderEvidence)})`);
     const allAssets = [...glbRequests];
     const repeatedAssetRequests = allAssets.slice(firstAssetRequests.length);
     assert.ok(repeatedAssetRequests.length > 0, `${engineName}: repeat load did not request the GLB through the browser cache`);
@@ -98,10 +206,14 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await download.saveAs(reportPath);
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     assert.equal(report.runs.length, 2);
+    assert.equal(report.schemaVersion, 3);
+    assert.equal("candidateSha" in report, false, `${engineName}: report claims a page-provided build SHA`);
     assert.deepEqual(report.runs.map((run) => run.mode), ["first-load", "repeat-load"]);
     assert.ok(report.runs.every((run) => run.cacheCondition === "unverified"));
     assert.equal(report.cacheComparison.sameVersionedAssetPaths, true, `${engineName}: versioned asset path changed between sequence stages`);
+    assert.ok(report.cacheComparison.matchingResourcePaths.every((path) => /\.glb\?v=[a-f0-9]{64}$/.test(path)), `${engineName}: cache comparison accepted an unversioned GLB URL`);
     assert.ok(report.runs.every((run) => run.interactions.some((interaction) => interaction.pointerType === "touch")), `${engineName}: touch interaction was not captured`);
+    await page.getByText(/Звіт JSON завантажено/).waitFor({ state: "visible" });
 
     const loadErrorPage = await context.newPage();
     const loadErrors = [];
@@ -110,7 +222,6 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await loadErrorPage.route(/\.glb(?:$|[?#])/, (requestRoute) => requestRoute.abort());
     await loadErrorPage.goto(baseUrl, { waitUntil: "domcontentloaded" });
     await loadErrorPage.getByRole("button", { name: "Почати тестування" }).tap();
-    await page.waitForTimeout(100);
     await loadErrorPage.waitForTimeout(4000);
     assert.ok(loadErrors.length > 0, `${engineName}: synthetic failed GLB request was not observed`);
     await loadErrorPage.getByRole("button", { name: "Завершити запуск" }).tap();
@@ -128,15 +239,21 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       modelRequestsBeforeStart: 0,
       firstLoadRequestCount: firstAssetRequests.length,
       repeatLoadRequestCount: repeatedAssetRequests.length,
+      firstVisibleRenderEvidence,
+      firstRenderVisible,
+      repeatVisibleRenderEvidence,
+      repeatRenderVisible,
       selectedMuscleByTouch: "chest",
-      cameraChangeAfterMobileViewportMouseDrag: Number(Math.sqrt(firstCamera.reduce((sum, item, index) => sum + ((rotatedCamera[index] ?? 0) - item) ** 2, 0)).toFixed(5)),
+      cameraChangeAfterTouchPointerOrbit: Number(orbitCameraDelta.toFixed(5)),
+      cameraDistanceDeltaAfterTwoTouchPointerPinch: Number(zoomDistanceDelta.toFixed(5)),
       repeatCamera: repeatCamera.map((value) => Number(value.toFixed(4))),
       reportDownload: reportPath,
       reportCacheComparison: report.cacheComparison,
       failedGlbRequestObserved: true,
       retryReturnedToStart: true,
-      emulationLimit: "Playwright mobile WebKit is touch emulation, not a physical iPhone; its public touchscreen API does not expose a trusted two-finger pinch gesture. The orbit drag probe uses Playwright mouse input in the mobile viewport.",
+      emulationLimit: "Playwright mobile WebKit is touch emulation, not a physical iPhone. The touchscreen API does not expose trusted drag or two-finger pinch gestures, so orbit and zoom are exercised with synthetic touch PointerEvents in the mobile context; a physical iPhone pinch still needs device testing.",
       errors,
+      status: firstRenderVisible && repeatRenderVisible ? "passed" : "failed",
     });
     await context.close();
   } finally {
@@ -144,5 +261,7 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
   }
 }
 
-await writeFile(resolve(outputDir, "report.json"), `${JSON.stringify({ status: "passed", baseUrl, results }, null, 2)}\n`, { flag: "wx" });
-console.log(JSON.stringify({ status: "passed", outputDir, results }, null, 2));
+const status = validationFailures.length === 0 ? "passed" : "failed";
+await writeFile(resolve(outputDir, "report.json"), `${JSON.stringify({ status, baseUrl, validationFailures, results }, null, 2)}\n`, { flag: "wx" });
+console.log(JSON.stringify({ status, outputDir, validationFailures, results }, null, 2));
+if (status !== "passed") process.exitCode = 1;

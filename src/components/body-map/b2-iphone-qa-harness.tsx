@@ -116,7 +116,6 @@ export function BodyMapB2IphoneQaHarness() {
   const [pending, setPending] = useState<PendingRun | null>(null);
   const [runs, setRuns] = useState<BodyMapQaRun[]>([]);
   const [deviceLabel, setDeviceLabel] = useState("");
-  const candidateSha = process.env.NEXT_PUBLIC_BODYCAST_CANDIDATE_SHA ?? "not-provided";
   const [phase, setPhase] = useState<"welcome" | "running" | "complete" | "error">("welcome");
   const [status, setStatus] = useState("Натисніть «Почати тестування». Анатомія завантажиться лише після цього.");
   const [captureSeconds, setCaptureSeconds] = useState(0);
@@ -355,11 +354,10 @@ export function BodyMapB2IphoneQaHarness() {
 
   function startWorkflow() {
     if (startingRef.current || pending || phase === "running") return;
-    if (!window.confirm("Почати послідовний тест? Перший запуск і повторний запуск використовуватимуть ту саму версійовану адресу. Кеш Safari сторінка очистити не може, тому стан кешу буде позначено лише за доступними вимірами.")) return;
     startingRef.current = true;
     const run: PendingRun = {
       runId: crypto.randomUUID(), mode: "first-load", startedAt: new Date().toISOString(),
-      environment: { runOrder: 1, cachePolicy: "browser-managed-same-versioned-url", candidateSha: candidateSha.trim() || "not-provided" },
+      environment: { runOrder: 1, cachePolicy: "browser-managed-same-versioned-url" },
       interactions: [], pageErrors: [],
     };
     try {
@@ -372,7 +370,7 @@ export function BodyMapB2IphoneQaHarness() {
     } catch {
       startingRef.current = false;
       setPhase("error");
-      setStatus("Safari не дозволив зберегти стан тесту. Перевірте приватний режим або налаштування сховища й натисніть «Спробувати ще раз». ");
+      setStatus("Safari не дозволив зберегти стан тесту. Перевірте приватний режим або налаштування сховища й натисніть «Почати знову».");
     }
   }
 
@@ -386,7 +384,7 @@ export function BodyMapB2IphoneQaHarness() {
   }
 
   function downloadReport() {
-    const report = buildBodyMapQaReport({ exportedAt: new Date().toISOString(), candidateSha, targetDeviceLabel: deviceLabel, runs });
+    const report = buildBodyMapQaReport({ exportedAt: new Date().toISOString(), targetDeviceLabel: deviceLabel, runs });
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
@@ -394,7 +392,7 @@ export function BodyMapB2IphoneQaHarness() {
     anchor.download = `bodycast-b2-iphone-safari-${new Date().toISOString().replaceAll(":", "-")}.json`;
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatus(`Downloaded report with ${runs.length} completed run${runs.length === 1 ? "" : "s"}.`);
+    setStatus(`Звіт JSON завантажено: запусків — ${runs.length}.`);
   }
 
   return <>
@@ -429,7 +427,7 @@ export function BodyMapB2IphoneQaHarness() {
         <h1>{phase === "complete" ? "Тестування завершено" : "Потрібен повторний запуск"}</h1>
         <p className={styles.status} role="status">{status}</p>
         <label className={styles.deviceLabel}>Мітка пристрою (необов’язково)<input value={deviceLabel} onChange={(event) => setDeviceLabel(event.target.value)} autoComplete="off" placeholder="Наприклад, iPhone 15 · Safari" /></label>
-        <p className={styles.cacheNote}>Звіт містить кандидатну ревізію {candidateSha.trim() || "не вказано"}, зібрані показники, помилки та обмеження браузерного вимірювання. Емулятор не підтверджує фізичний iPhone.</p>
+        <p className={styles.cacheNote}>Звіт містить зібрані показники, помилки та обмеження браузерного вимірювання. Емулятор не підтверджує фізичний iPhone.</p>
         <div className={styles.resultActions}>
           {(phase === "complete" || runs.length > 0) && <button className={styles.primary} onClick={downloadReport}>Завантажити звіт JSON</button>}
           <button className={styles.secondary} onClick={retryWorkflow}>Почати знову</button>

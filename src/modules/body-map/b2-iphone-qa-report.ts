@@ -30,10 +30,9 @@ export type BodyMapQaRun = {
 };
 
 export type BodyMapQaReport = {
-  schemaVersion: 2;
+  schemaVersion: 3;
   reportType: "bodycast-b2-iphone-safari-runtime-qa";
   exportedAt: string;
-  candidateSha: string;
   targetDeviceLabel: string;
   runs: BodyMapQaRun[];
   cacheComparison: {
@@ -84,24 +83,30 @@ export function sanitizeResourcePath(href: string) {
 
 export function buildBodyMapQaReport(input: {
   exportedAt: string;
-  candidateSha: string;
   targetDeviceLabel: string;
   runs: readonly BodyMapQaRun[];
 }): BodyMapQaReport {
   const first = input.runs.find((run) => run.mode === "first-load");
   const repeat = input.runs.find((run) => run.mode === "repeat-load");
-  const paths = (run: BodyMapQaRun | undefined) => new Set((run?.glbResources ?? []).map((item) => String(item.resourcePath ?? "")).filter(Boolean));
-  const firstPaths = paths(first);
-  const repeatPaths = paths(repeat);
+  const paths = (run: BodyMapQaRun | undefined) => (run?.glbResources ?? []).map((item) => String(item.resourcePath ?? "")).filter(Boolean);
+  const firstResources = paths(first);
+  const repeatResources = paths(repeat);
+  const firstPaths = new Set(firstResources);
+  const repeatPaths = new Set(repeatResources);
   const matchingResourcePaths = [...firstPaths].filter((path) => repeatPaths.has(path)).sort();
+  const versionedGlbPath = (path: string) => /^\/[^?]+\.glb\?v=[a-f0-9]{64}$/.test(path);
   const sameVersionedAssetPaths = first && repeat
-    ? firstPaths.size > 0 && firstPaths.size === repeatPaths.size && matchingResourcePaths.length === firstPaths.size
+    ? firstResources.length > 0
+      && repeatResources.length > 0
+      && firstResources.every(versionedGlbPath)
+      && repeatResources.every(versionedGlbPath)
+      && firstPaths.size === repeatPaths.size
+      && matchingResourcePaths.length === firstPaths.size
     : null;
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     reportType: "bodycast-b2-iphone-safari-runtime-qa",
     exportedAt: input.exportedAt,
-    candidateSha: input.candidateSha.trim() || "not-provided",
     targetDeviceLabel: input.targetDeviceLabel.trim() || "not-provided",
     runs: [...input.runs],
     cacheComparison: {
@@ -115,9 +120,10 @@ export function buildBodyMapQaReport(input: {
       "GLB cache classification uses Resource Timing fields when Safari exposes them; cache reuse marked likely is not proof of a CDN cache hit.",
       "Scene-ready observation includes parse and rendering work and is not a pure GLB parser duration.",
       "Browser animation-frame cadence is separate from renderer frame timing; the runtime p95 comes from the existing BodyMap renderer counters.",
-      "Candidate SHA and target device identity are self-reported/build-labeled context, not cryptographic proof of the running build or physical device.",
+      "The report omits a build SHA because a page-provided build label cannot attest the loaded bundle's identity. Target device label is self-reported, not proof of physical hardware.",
+      "Automated touch orbit and zoom checks use synthetic touch PointerEvents in mobile browser emulation; they do not establish physical iPhone gesture behavior.",
       "First-load and repeat-load name the automatic sequence only. A cache miss is never inferred from sequence position; cache condition stays unverified unless browser timing reports evidence, and a network transfer can include cache revalidation.",
-      "The comparison only confirms that the same versioned GLB paths appeared in both runs. It does not prove a CDN cache hit or a cold cache.",
+      "The comparison is true only when every captured GLB path in both runs includes the same lowercase 64-character v hash. It does not prove a CDN cache hit or a cold cache.",
     ],
   };
 }

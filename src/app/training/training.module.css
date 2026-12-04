@@ -1841,6 +1841,37 @@ a.editMenuItem + .editMenuDanger {
   align-items: baseline;
 }
 
+.workoutShell .liveSetSurface > .liveSetCopyButton {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr) auto;
+  grid-template-areas: "num load meta" "time time time" "comment comment comment";
+  gap: 0.2rem 0.45rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.3rem 0.2rem;
+  border: 0;
+  border-radius: 0.35rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workoutShell .liveSetCopyButton:hover { background: color-mix(in srgb, var(--training-elevated) 70%, transparent); }
+.workoutShell .liveSetCopyButton:disabled { cursor: default; }
+.workoutShell .liveSetCopyButton:disabled:hover { background: transparent; }
+.workoutShell .liveSetCopyButton:focus-visible { outline: 2px solid var(--training-primary); outline-offset: 1px; }
+.workoutShell .liveSetCopyButton:active { transform: var(--training-press); }
+.workoutShell .liveSetCopyButton .liveSetNum { grid-area: num; }
+.workoutShell .liveSetCopyButton .liveSetLoad { grid-area: load; }
+.workoutShell .liveSetCopyButton .liveSetRir { grid-area: auto; }
+.workoutShell .liveSetCopyButton .liveSetClock { grid-area: time; }
+.workoutShell .liveSetCopyButton .liveSetComment { grid-area: comment; }
+
 .workoutShell .liveSetNum { grid-area: num; }
 .workoutShell .liveSetLoad {
   grid-area: load;

@@ -1729,6 +1729,8 @@ describe("Session edit exercise pager", () => {
     await user.click(within(historySet).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(within(historySet).getByText(/30 kg × 11/)).toBeTruthy());
+    expect(historySet.getAttribute("data-open")).toBeNull();
+    expect(historySet.querySelector("[class*='workoutHistorySwipeSurface']")?.getAttribute("style")).toContain("translateX(0px)");
     expect(fetch).toHaveBeenCalledWith(
       "/api/v1/training/sessions/40/sets/71",
       expect.objectContaining({

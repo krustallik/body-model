@@ -236,6 +236,86 @@ describe("Live training session mobile UI", () => {
     expect((activePane().getByLabelText("Повтори") as HTMLInputElement).value).toBe("12");
   });
 
+  it("copies only the tapped set from the ongoing session into the new set draft", async () => {
+    const user = userEvent.setup();
+    const currentSet = {
+      id: 501,
+      sessionExerciseId: 1,
+      setNumber: 4,
+      reps: 9,
+      weightKg: 41.5,
+      bandNominalResistanceKg: null,
+      rir: 3,
+      restBeforeSeconds: 90,
+      comment: "today's set",
+      completedAt: "2026-09-17T17:00:00.000Z",
+      createdAt: "2026-09-17T17:00:00.000Z",
+      updatedAt: "2026-09-17T17:00:00.000Z",
+    };
+    const session = buildSession({
+      exercises: [{ ...buildSession().exercises[0]!, sets: [currentSet] }],
+    });
+    stubSessionFetch(session);
+
+    render(<SessionClient sessionId={42} />);
+    await screen.findByTestId("active-exercise-pane");
+    await user.click(within(activePane().getByTestId("logged-set-501")).getByRole("button", { name: "Підставити дані підходу 4" }));
+
+    expect((activePane().getByLabelText("Вага, кг") as HTMLInputElement).value).toBe("41.5");
+    expect((activePane().getByLabelText("Повтори") as HTMLInputElement).value).toBe("9");
+    expect((activePane().getByLabelText("RIR") as HTMLInputElement).value).toBe("3");
+    expect((activePane().getByLabelText("Відпочинок перед підходом, с") as HTMLInputElement).value).toBe("90");
+    expect(screen.getByText("Поля підставлено — додай підхід, коли будеш готовий.")).toBeTruthy();
+  });
+
+  it("returns the edited current-session set card to its resting swipe state after save", async () => {
+    const user = userEvent.setup();
+    let updatedSet = {
+      id: 502,
+      sessionExerciseId: 1,
+      setNumber: 1,
+      reps: 10,
+      weightKg: 30,
+      bandNominalResistanceKg: null,
+      rir: 2,
+      restBeforeSeconds: null,
+      comment: null,
+      completedAt: "2026-09-17T17:00:00.000Z",
+      createdAt: "2026-09-17T17:00:00.000Z",
+      updatedAt: "2026-09-17T17:00:00.000Z",
+    };
+    const session = buildSession({
+      exercises: [{ ...buildSession().exercises[0]!, sets: [updatedSet] }],
+    });
+    stubSessionFetch(session, (url, init) => {
+      if (url === "/api/v1/training/sessions/42/sets/502" && init?.method === "PATCH") {
+        const payload = JSON.parse(String(init.body)) as Record<string, unknown>;
+        updatedSet = { ...updatedSet, reps: Number(payload.reps), updatedAt: "2026-09-17T17:05:00.000Z" };
+        return Response.json({ set: updatedSet });
+      }
+      return null;
+    });
+
+    render(<SessionClient sessionId={42} />);
+    await screen.findByTestId("active-exercise-pane");
+    const row = activePane().getByTestId("logged-set-502");
+    setViewportWidth(360);
+    fireEvent.pointerDown(row, { pointerId: 31, pointerType: "touch", clientX: 300, clientY: 20 });
+    fireEvent.pointerMove(row, { pointerId: 31, pointerType: "touch", clientX: 220, clientY: 20 });
+    fireEvent.pointerUp(row, { pointerId: 31, pointerType: "touch", clientX: 220, clientY: 20 });
+    expect(row.getAttribute("data-open")).toBe("true");
+    await user.click(within(row).getByRole("button", { name: "Редагувати підхід 1" }));
+    await user.clear(within(row).getByLabelText("Повтори"));
+    await user.type(within(row).getByLabelText("Повтори"), "11");
+    await user.click(within(row).getByRole("button", { name: "Оновити підхід" }));
+
+    await waitFor(() => expect(row.getAttribute("data-editing")).toBeNull());
+    expect(row.getAttribute("data-open")).toBeNull();
+    expect(row.querySelector("[class*='liveSetSurface']")?.getAttribute("style")).toContain("translateX(0px)");
+    expect(within(row).getByRole("button", { name: "Редагувати підхід 1" })).toBeTruthy();
+    expect(within(row).queryByRole("button", { name: "Видалити підхід 1" })).toBeTruthy();
+  });
+
   it("resumes Garmin matching from the manual no-sync review panel", async () => {
     const unmatched = buildSession({
       status: SESSION_STATUS.COMPLETED,
@@ -1504,8 +1584,8 @@ describe("Live training session mobile UI", () => {
     await user.click(within(loggedSet).getByRole("button", { name: "Оновити підхід" }));
     await waitFor(() => expect(activePane().getByText("власна вага +12,5 кг × 10")).toBeTruthy());
     await waitFor(() => expect(document.activeElement).toBe(activePane().getByRole("button", { name: "Редагувати підхід 1" })));
-    expect(loggedSet.getAttribute("data-open")).toBe("true");
-    expect(loggedSet.querySelector(`.${styles.liveSetSurface}`)?.getAttribute("style")).toContain("translateX(-104px)");
+    expect(loggedSet.getAttribute("data-open")).toBeNull();
+    expect(loggedSet.querySelector(`.${styles.liveSetSurface}`)?.getAttribute("style")).toContain("translateX(0px)");
     expect(scrollTo).not.toHaveBeenCalled();
     expect(requests[1]).toMatchObject({
       method: "PATCH",

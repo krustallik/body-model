@@ -144,6 +144,7 @@ export type ExercisePaneProps = {
   onNext: () => void;
   onDraftChange: (next: SetDraft) => void;
   onSaveSet: () => void;
+  onCopyTodaySet: (set: StrengthSetDto) => void;
   onBeginEditSet: (set: StrengthSetDto) => void;
   onCancelEditSet: () => void;
   onDeleteSet: (setId: number) => void;
@@ -227,6 +228,7 @@ function HistoricalSetRow({
   const [additionalLoadDirty, setAdditionalLoadDirty] = useState(false);
   const pointerStart = useRef<{ x: number; y: number; id: number; offset: number; deleteThreshold: number } | null>(null);
   const suppressClickUntil = useRef(0);
+  const suppressOpenOnNextFocus = useRef(false);
   const wasEditing = useRef(false);
   const editActionRef = useRef<HTMLButtonElement | null>(null);
   const firstEditorRef = useRef<HTMLInputElement | null>(null);
@@ -413,6 +415,7 @@ function HistoricalSetRow({
     try {
       await onUpdate(entry, set, payload);
       preserveScroll(() => {
+        suppressOpenOnNextFocus.current = true;
         setEditing(false);
         setAdditionalLoadDirty(false);
       });
@@ -525,7 +528,10 @@ function HistoricalSetRow({
     >
       {interactive && !editing && (
         <div className={styles.workoutSetActionsRail} role="group" aria-label={uk ? `Дії для підходу ${set.setNumber}` : `Actions for set ${set.setNumber}`}>
-          <button ref={editActionRef} type="button" data-history-action="edit" className={styles.workoutSetIconButton} aria-label={uk ? `Редагувати підхід ${set.setNumber}` : `Edit set ${set.setNumber}`} title={uk ? "Редагувати" : "Edit"} disabled={!canPreserveOverride || busy || mutationBlocked} onFocus={onOpenActions} onClick={beginEdit}>
+          <button ref={editActionRef} type="button" data-history-action="edit" className={styles.workoutSetIconButton} aria-label={uk ? `Редагувати підхід ${set.setNumber}` : `Edit set ${set.setNumber}`} title={uk ? "Редагувати" : "Edit"} disabled={!canPreserveOverride || busy || mutationBlocked} onFocus={() => {
+            if (suppressOpenOnNextFocus.current) suppressOpenOnNextFocus.current = false;
+            else onOpenActions();
+          }} onClick={beginEdit}>
             <SetActionIcon kind="edit" />
           </button>
           <button type="button" data-history-action="delete" className={`${styles.workoutSetIconButton} ${styles.workoutHistoryDelete}`} aria-label={uk ? `Видалити підхід ${set.setNumber}` : `Delete set ${set.setNumber}`} title={uk ? "Видалити" : "Delete"} disabled={busy || mutationBlocked} onFocus={onOpenActions} onClick={() => void remove()}>
@@ -610,6 +616,7 @@ function LiveLoggedSetRow({
   draft,
   onDraftChange,
   onSave,
+  onCopySet,
   onEdit,
   onCancel,
   onDelete,
@@ -630,6 +637,7 @@ function LiveLoggedSetRow({
   draft: SetDraft;
   onDraftChange: (next: SetDraft) => void;
   onSave: () => void;
+  onCopySet: (set: StrengthSetDto) => void;
   onEdit: () => void;
   onCancel: () => void;
   onDelete: () => void;
@@ -640,6 +648,7 @@ function LiveLoggedSetRow({
   const editActionRef = useRef<HTMLButtonElement | null>(null);
   const pointerStart = useRef<{ x: number; y: number; id: number; offset: number; deleteThreshold: number } | null>(null);
   const suppressClickUntil = useRef(0);
+  const suppressOpenOnNextFocus = useRef(false);
   const wasEditing = useRef(false);
   const [dragging, setDragging] = useState(false);
   const [dragOffset, setDragOffset] = useState(0);
@@ -738,7 +747,8 @@ function LiveLoggedSetRow({
           suppressClickUntil.current = 0;
           return;
         }
-        if (actionsOpen && event.target instanceof Element && event.target.closest(`.${styles.liveSetSurface}`)) {
+        if (actionsOpen && event.target instanceof Element && event.target.closest(`.${styles.liveSetSurface}`)
+            && !event.target.closest("[data-copy-set]")) {
           event.preventDefault();
           event.stopPropagation();
           setDragOffset(0);
@@ -747,7 +757,10 @@ function LiveLoggedSetRow({
       }}
     >
       {interactive && !editing && <div className={styles.workoutSetActionsRail} role="group" aria-label={uk ? `Дії для підходу ${set.setNumber}` : `Actions for set ${set.setNumber}`}>
-        <button ref={editActionRef} type="button" data-set-action className={styles.workoutSetIconButton} aria-label={uk ? `Редагувати підхід ${set.setNumber}` : `Edit set ${set.setNumber}`} title={uk ? "Редагувати" : "Edit"} disabled={busy || mutationBlocked} onFocus={onOpenActions} onClick={onEdit}>
+        <button ref={editActionRef} type="button" data-set-action className={styles.workoutSetIconButton} aria-label={uk ? `Редагувати підхід ${set.setNumber}` : `Edit set ${set.setNumber}`} title={uk ? "Редагувати" : "Edit"} disabled={busy || mutationBlocked} onFocus={() => {
+          if (suppressOpenOnNextFocus.current) suppressOpenOnNextFocus.current = false;
+          else onOpenActions();
+        }} onClick={onEdit}>
           <SetActionIcon kind="edit" />
         </button>
         <button type="button" data-set-action className={`${styles.workoutSetIconButton} ${styles.workoutHistoryDelete}`} disabled={busy || mutationBlocked} aria-label={uk ? `Видалити підхід ${set.setNumber}` : `Delete set ${set.setNumber}`} title={uk ? "Видалити" : "Delete"} onFocus={onOpenActions} onClick={onDelete}>
@@ -774,20 +787,31 @@ function LiveLoggedSetRow({
             </div>
             {asymmetricReps && <p className={styles.workoutInfoLine}>{uk ? "Асиметричні повтори зберігаються окремо для кожної сторони." : "Asymmetric reps remain stored separately for each side."}</p>}
             <div className={styles.liveSaveRow}>
-              <button className={styles.liveSave} type="button" disabled={busy || saveBlocked} aria-busy={busy || undefined} onClick={onSave}>{busy ? (busyLabel ?? (uk ? "Збереження…" : "Saving…")) : (uk ? "Оновити підхід" : "Update set")}</button>
-              <button className={styles.liveSecondary} type="button" disabled={busy || saveBlocked} onClick={onCancel}>{uk ? "Скасувати" : "Cancel"}</button>
+              <button className={styles.liveSave} type="button" disabled={busy || saveBlocked} aria-busy={busy || undefined} onClick={() => {
+                suppressOpenOnNextFocus.current = true;
+                onSave();
+              }}>{busy ? (busyLabel ?? (uk ? "Збереження…" : "Saving…")) : (uk ? "Оновити підхід" : "Update set")}</button>
+              <button className={styles.liveSecondary} type="button" disabled={busy || saveBlocked} onClick={() => {
+                suppressOpenOnNextFocus.current = false;
+                onCancel();
+              }}>{uk ? "Скасувати" : "Cancel"}</button>
             </div>
           </section>
         </>
       ) : (
         <>
-          <span className={styles.liveSetNum}>#{set.setNumber}</span>
-          <span className={styles.liveSetLoad}>{setLoadLabel(exercise, set, uk)}{" × "}{set.reps}</span>
-          {asymmetricReps ? <span className={styles.liveSetRir}>{uk ? `Л/П ${asymmetricReps.left}/${asymmetricReps.right}` : `L/R ${asymmetricReps.left}/${asymmetricReps.right}`}</span> : null}
-          <span className={styles.liveSetRir}>{set.rir != null ? `RIR ${set.rir}` : ""}</span>
-          <span className={styles.liveSetRir}>{set.restBeforeSeconds != null ? `${set.restBeforeSeconds} ${uk ? "с відпочинку" : "s rest"}` : ""}</span>
-          {clockIso ? <time className={styles.liveSetClock} dateTime={clockIso}>{formatSetCompletionClock(set, uk ? "uk-UA" : "en-US")}</time> : <span className={styles.liveSetClock}>{uk ? "час недоступний" : "time unavailable"}</span>}
-          {set.comment ? <p className={styles.liveSetComment}>{set.comment}</p> : null}
+          <button type="button" data-copy-set className={styles.liveSetCopyButton} aria-label={uk ? `Підставити дані підходу ${set.setNumber}` : `Use values from set ${set.setNumber}`} disabled={!interactive || busy || mutationBlocked} onClick={() => {
+            onCopySet(set);
+            onCloseActions();
+          }}>
+            <span className={styles.liveSetNum}>#{set.setNumber}</span>
+            <span className={styles.liveSetLoad}>{setLoadLabel(exercise, set, uk)}{" × "}{set.reps}</span>
+            {asymmetricReps ? <span className={styles.liveSetRir}>{uk ? `Л/П ${asymmetricReps.left}/${asymmetricReps.right}` : `L/R ${asymmetricReps.left}/${asymmetricReps.right}`}</span> : null}
+            <span className={styles.liveSetRir}>{set.rir != null ? `RIR ${set.rir}` : ""}</span>
+            <span className={styles.liveSetRir}>{set.restBeforeSeconds != null ? `${set.restBeforeSeconds} ${uk ? "с відпочинку" : "s rest"}` : ""}</span>
+            {clockIso ? <time className={styles.liveSetClock} dateTime={clockIso}>{formatSetCompletionClock(set, uk ? "uk-UA" : "en-US")}</time> : <span className={styles.liveSetClock}>{uk ? "час недоступний" : "time unavailable"}</span>}
+            {set.comment ? <span className={styles.liveSetComment}>{set.comment}</span> : null}
+          </button>
         </>
       )}
       </div>
@@ -817,6 +841,7 @@ export function ExercisePane(props: ExercisePaneProps) {
     onNext,
     onDraftChange,
     onSaveSet,
+    onCopyTodaySet,
     onBeginEditSet,
     onCancelEditSet,
     onDeleteSet,
@@ -1137,6 +1162,7 @@ export function ExercisePane(props: ExercisePaneProps) {
                     draft={paneDraft}
                     onDraftChange={onDraftChange}
                     onSave={onSaveSet}
+                    onCopySet={onCopyTodaySet}
                     onEdit={() => { closeSetActions(actionKey); onBeginEditSet(set); }}
                     onCancel={onCancelEditSet}
                     onDelete={() => onDeleteSet(set.id)}

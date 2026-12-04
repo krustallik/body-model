@@ -463,7 +463,7 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
     animateTo(decision.direction === "left" ? -width : width, durationMs, () => finishCommit(decision.direction));
   }
 
-  function copyHistorySet(set: ExerciseHistorySetDto) {
+  function copyHistorySet(set: ExerciseHistorySetDto | StrengthSetDto) {
     if (busy || mutationUncertain) return;
     const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
     onDraftChange({
@@ -640,6 +640,7 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
           onNext={() => requestNeighbor(1)}
           onDraftChange={interactive ? onDraftChange : () => undefined}
           onSaveSet={interactive ? onSaveSet : () => undefined}
+          onCopyTodaySet={copyHistorySet}
           onBeginEditSet={interactive ? onBeginEditSet : () => undefined}
           onCancelEditSet={interactive ? onCancelEditSet : () => undefined}
           onDeleteSet={interactive ? onDeleteSet : () => undefined}

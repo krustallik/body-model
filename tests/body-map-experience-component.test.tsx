@@ -517,4 +517,23 @@ describe("BodyMapExperience component lifecycle", () => {
     fireEvent.click(screen.getByTestId("fallback-group-back"));
     expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBe("back");
   });
+
+  it("keeps the WebGL failure fallback and group navigation localized in Ukrainian", async () => {
+    mocks.locale = "uk";
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    mocks.useGLTF.mockImplementation(() => { throw new Error("synthetic asset decode failure"); });
+
+    render(<BodyMapExperience delivery="development" />);
+
+    expect(await screen.findByTestId("body-map-2d-fallback")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("3D-модель недоступна");
+    expect(screen.getByText("РЕЗЕРВНА 2D КАРТА ТІЛА")).toBeTruthy();
+    expect(screen.getByText("Вибери групу")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Схематичний вибір групи м’язів" })).toBeTruthy();
+    expect(screen.getByText(/Схематичні ділянки слугують для навігації/)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("fallback-list-chest"));
+    expect(await screen.findByTestId("subregion-pectoralis_major")).toBeTruthy();
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBe("chest");
+  });
 });

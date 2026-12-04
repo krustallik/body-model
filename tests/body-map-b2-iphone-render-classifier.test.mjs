@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyB2BrowserErrors, classifyB2DynamicResize, classifyB2VisibleRender } from "../scripts/body-map/b2-iphone-render-classifier.mjs";
+import { classifyB2BrowserErrors, classifyB2DynamicResize, classifyB2ViewportCapture, classifyB2VisibleRender, projectB2ModelBounds, selectB2VisibleModelBounds } from "../scripts/body-map/b2-iphone-render-classifier.mjs";
 
 describe("B2 screenshot render classification", () => {
   const compositorCapture = "page-compositor-clip-after-two-animation-frames";
@@ -15,6 +15,11 @@ describe("B2 screenshot render classification", () => {
 
   it("classifies a rendered model only when visible pixels and color variation are present", () => {
     expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: true, captureMethod: compositorCapture, visiblePixelRatio: 0.0667, highContrastPixelRatio: 0.28, distinctSampledColors: 180 })).toBe("visible");
+  });
+
+  it("recognizes the small but fully framed silhouette in short landscape canvases", () => {
+    expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: true, captureMethod: compositorCapture, visiblePixelRatio: 0.014, highContrastPixelRatio: 0.0125, distinctSampledColors: 139 })).toBe("visible");
+    expect(classifyB2VisibleRender({ available: true, compositorCaptureReliable: true, captureMethod: compositorCapture, visiblePixelRatio: 0.014, highContrastPixelRatio: 0.009, distinctSampledColors: 139 })).toBe("blank");
   });
 
   it("does not treat a direct WebGL canvas snapshot as evidence of what WebKit presented", () => {
@@ -39,6 +44,54 @@ describe("B2 dynamic resize classification", () => {
   it("does not hide a stopped or lost WebKit renderer as an emulation limitation", () => {
     expect(classifyB2DynamicResize({ engine: "webkit", renderStatus: "blank", captureReliable: true, contextLost: true, framesBefore: 55, framesAfter: 55, drawCallsAfter: 337 })).toBe("failed");
     expect(classifyB2DynamicResize({ engine: "webkit", renderStatus: "unavailable", captureReliable: false, contextLost: false, framesBefore: 55, framesAfter: 58, drawCallsAfter: 337 })).toBe("unavailable");
+  });
+});
+
+describe("B2 full-body framing measurement", () => {
+  const scene = {
+    bounds: { min: [-0.5, -1, -0.3], max: [0.5, 1, 0.3] },
+    cameraPosition: [0, 0, 5],
+    cameraTarget: [0, 0, 0],
+    canvasRect: { left: 20, top: 20, width: 400, height: 200 },
+    viewport: { width: 440, height: 240 },
+    fovDegrees: 35,
+  };
+
+  it("accepts a model whose projected bounds fit inside the viewport", () => {
+    const result = projectB2ModelBounds(scene);
+    expect(result.available).toBe(true);
+    expect(result.fullyVisible).toBe(true);
+    expect(result.boundsOnScreen.top).toBeGreaterThanOrEqual(0);
+    expect(result.boundsOnScreen.bottom).toBeLessThanOrEqual(scene.viewport.height);
+  });
+
+  it("rejects nonblank scenes whose projected body is cropped below the viewport", () => {
+    const result = projectB2ModelBounds({ ...scene, canvasRect: { ...scene.canvasRect, top: 220 }, viewport: { width: 440, height: 240 } });
+    expect(result.available).toBe(true);
+    expect(result.fullyVisible).toBe(false);
+    expect(result.boundsOnScreen.bottom).toBeGreaterThan(240);
+  });
+
+  it("rejects a projected body outside the canvas even if the point remains inside the page viewport", () => {
+    const result = projectB2ModelBounds({ ...scene, canvasRect: { left: 20, top: 160, width: 400, height: 200 }, viewport: { width: 440, height: 600 }, fovDegrees: 10 });
+    expect(result.fullyInsideViewport).toBe(true);
+    expect(result.fullyInsideCanvas).toBe(false);
+    expect(result.fullyVisible).toBe(false);
+  });
+
+  it("keeps missing bounds unavailable instead of treating pixels as full-body evidence", () => {
+    expect(projectB2ModelBounds({ ...scene, bounds: null })).toMatchObject({ available: false });
+  });
+
+  it("projects visible geometry bounds instead of hidden-scene outliers", () => {
+    expect(selectB2VisibleModelBounds({ allMin: [-100, -100, -100], allMax: [100, 100, 100], visibleMin: [-1, -2, -1], visibleMax: [1, 2, 1] }))
+      .toEqual({ min: [-1, -2, -1], max: [1, 2, 1] });
+    expect(selectB2VisibleModelBounds({ allMin: [0, 0, 0], allMax: [1, 1, 1] })).toBeNull();
+  });
+
+  it("does not pass a bright but vertically cropped scene", () => {
+    expect(classifyB2ViewportCapture({ renderStatus: "visible", bodyFraming: { available: true, fullyVisible: false } })).toBe("cropped");
+    expect(classifyB2ViewportCapture({ renderStatus: "visible", bodyFraming: { available: true, fullyVisible: true } })).toBe("passed");
   });
 });
 

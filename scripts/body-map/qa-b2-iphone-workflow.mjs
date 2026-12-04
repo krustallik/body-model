@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { chromium, webkit } from "playwright";
-import { classifyB2BrowserErrors, classifyB2DynamicResize, classifyB2VisibleRender } from "./b2-iphone-render-classifier.mjs";
+import { classifyB2BrowserErrors, classifyB2DynamicResize, classifyB2ViewportCapture, classifyB2VisibleRender, projectB2ModelBounds, selectB2VisibleModelBounds } from "./b2-iphone-render-classifier.mjs";
 
 const baseUrl = process.env.BODY_MAP_QA_URL ?? "http://127.0.0.1:3337/qa/body-map-iphone";
 const stamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-");
@@ -130,6 +130,25 @@ async function getSceneViewportDiagnostics(page) {
   });
 }
 
+async function getProjectedBodyFraming(page) {
+  const scene = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    const debug = window.__bodycastBodyMapDebug;
+    if (!canvas || !debug) return null;
+    const rect = canvas.getBoundingClientRect();
+    const bounds = debug.getModelBounds();
+    return {
+      modelBounds: bounds,
+      cameraPosition: debug.getCameraPosition(),
+      cameraTarget: debug.getCameraTarget(),
+      canvasRect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+      viewport: { width: innerWidth, height: innerHeight },
+    };
+  });
+  if (!scene) return { available: false, reason: "Model bounds or camera diagnostics are unavailable" };
+  return projectB2ModelBounds({ ...scene, bounds: selectB2VisibleModelBounds(scene.modelBounds), fovDegrees: 35 });
+}
+
 function assertSceneViewportDiagnostics(diagnostics, label) {
   assert.equal(diagnostics.available, true, `${label}: Body Map renderer diagnostics unavailable`);
   assert.equal(diagnostics.contextLost, false, `${label}: WebGL context is lost`);
@@ -192,6 +211,9 @@ async function captureFreshViewport(browser, engineName, viewportCase, composito
     assert.deepEqual(beforeStart, { width: viewportCase.width, height: viewportCase.height, scrollWidth: viewportCase.width }, `${engineName} ${viewportCase.name}: fresh welcome viewport mismatch/overflow`);
     const welcomePath = resolve(outputDir, `${engineName}-welcome-fresh-${viewportCase.name}.png`);
     await page.screenshot({ path: welcomePath, fullPage: true });
+    const modelRequestsBeforeStart = glbRequests.length;
+    assert.equal(modelRequestsBeforeStart, 0, `${engineName} ${viewportCase.name}: GLB requested before Start (${glbRequests.join(", ")})`);
+    assert.equal(await page.evaluate(() => typeof window.__bodycastBodyMapDebug), "undefined", `${engineName} ${viewportCase.name}: renderer diagnostics were exposed before Start`);
     const start = page.getByRole("button", { name: "Почати тестування" });
     if (viewportCase.mobile || viewportCase.width <= 768) await start.tap(); else await start.click();
     await waitForScene(page, engineName);
@@ -200,7 +222,11 @@ async function captureFreshViewport(browser, engineName, viewportCase, composito
     const renderEvidence = await visibleRenderEvidence(page, scenePath);
     const renderStatus = classifyB2VisibleRender({ ...renderEvidence, compositorCaptureReliable });
     const diagnostics = await getSceneViewportDiagnostics(page);
+    const bodyFraming = await getProjectedBodyFraming(page);
+    const viewportStatus = classifyB2ViewportCapture({ renderStatus, bodyFraming });
     assertSceneViewportDiagnostics(diagnostics, `${engineName} ${viewportCase.name} fresh context`);
+    assert.equal(bodyFraming.available, true, `${engineName} ${viewportCase.name}: full-body projected bounds unavailable`);
+    assert.equal(bodyFraming.fullyVisible, true, `${engineName} ${viewportCase.name}: projected full-body bounds exceed the viewport (${JSON.stringify(bodyFraming.boundsOnScreen)})`);
     const horizontalOverflow = beforeStart.scrollWidth > beforeStart.width + 1;
     assert.equal(horizontalOverflow, false, `${engineName} ${viewportCase.name}: responsive layout overflows`);
     assert.ok(glbRequests.length > 0, `${engineName} ${viewportCase.name}: fresh context did not request model after Start`);
@@ -210,13 +236,15 @@ async function captureFreshViewport(browser, engineName, viewportCase, composito
       routeStatus: route.status(),
       welcomeScreenshot: welcomePath,
       sceneScreenshot: scenePath,
-      modelRequestsBeforeStart: 0,
-      firstLoadRequestCount: glbRequests.length,
+      modelRequestsBeforeStart,
+      modelRequestsAfterStart: glbRequests.length,
+      firstLoadRequestCount: glbRequests.length - modelRequestsBeforeStart,
       beforeStart,
       visibleRenderEvidence: renderEvidence,
       renderStatus,
+      bodyFraming,
       diagnostics,
-      status: renderStatus === "visible" ? "passed" : renderStatus,
+      status: viewportStatus,
     };
   } finally {
     await context.close();

@@ -149,3 +149,19 @@
   .fallbackGroupList { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .fallbackGroupOption { min-width: 0; overflow-wrap: anywhere; }
 }
+@media (max-width: 930px) and (orientation: landscape) and (max-height: 500px) {
+  .page { padding: 6px 14px 10px; }
+  .header { gap: 8px; margin-bottom: 4px; }
+  .header h1 { font-size: clamp(20px, 2.8vw, 25px); }
+  .breadcrumbs { gap: 6px; margin-bottom: 3px; font-size: 12px; }
+  .breadcrumbs button { min-height: 34px; }
+  .viewer { height: clamp(170px, calc(100svh - 180px), 250px); min-height: 0; }
+  .layoutFocused .viewer { height: clamp(170px, calc(100svh - 180px), 250px); min-height: 0; max-height: 250px; }
+  .layoutViewerExpanded .viewer { height: clamp(190px, 68svh, 265px); min-height: 0; max-height: 265px; }
+  .layoutFocused .viewer[data-fallback-active="true"] { height: clamp(170px, calc(100svh - 180px), 250px); min-height: 0; max-height: 250px; }
+  .layoutViewerExpanded .viewer[data-fallback-active="true"] { height: clamp(190px, 68svh, 265px); min-height: 0; max-height: 265px; }
+  .layoutFocused .viewer[data-fallback-active="true"] .fallback2d,
+  .layoutViewerExpanded .viewer[data-fallback-active="true"] .fallback2d { padding: 6px; }
+  .layoutFocused .viewer[data-fallback-active="true"] .fallbackBody,
+  .layoutViewerExpanded .viewer[data-fallback-active="true"] .fallbackBody { min-height: 0; }
+}

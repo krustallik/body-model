@@ -469,6 +469,7 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
     onDraftChange({
       ...draft,
       reps: String(set.reps),
+      comment: set.comment ?? "",
       additionalLoadKg: exercise.resistanceType === RESISTANCE.BODYWEIGHT
         && parsedOverride.success
         && parsedOverride.data.additionalLoadKg !== undefined

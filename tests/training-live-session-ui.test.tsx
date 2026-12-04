@@ -259,12 +259,16 @@ describe("Live training session mobile UI", () => {
 
     render(<SessionClient sessionId={42} />);
     await screen.findByTestId("active-exercise-pane");
+    await user.click(activePane().getByRole("button", { name: "+ Коментар" }));
+    const comment = activePane().getByLabelText("Коментар") as HTMLInputElement;
+    await user.type(comment, "stale draft");
     await user.click(within(activePane().getByTestId("logged-set-501")).getByRole("button", { name: "Підставити дані підходу 4" }));
 
     expect((activePane().getByLabelText("Вага, кг") as HTMLInputElement).value).toBe("41.5");
     expect((activePane().getByLabelText("Повтори") as HTMLInputElement).value).toBe("9");
     expect((activePane().getByLabelText("RIR") as HTMLInputElement).value).toBe("3");
     expect((activePane().getByLabelText("Відпочинок перед підходом, с") as HTMLInputElement).value).toBe("90");
+    expect(comment.value).toBe("today's set");
     expect(screen.getByText("Поля підставлено — додай підхід, коли будеш готовий.")).toBeTruthy();
   });
 
@@ -2426,10 +2430,18 @@ describe("Live training session mobile UI", () => {
     stubSessionFetch();
     render(<SessionClient sessionId={42} />);
     await waitFor(() => expect(activePane().getByText(/32 кг × 10/)).toBeTruthy());
+    await user.click(activePane().getByRole("button", { name: "+ Коментар" }));
+    const comment = activePane().getByLabelText("Коментар") as HTMLInputElement;
+    await user.type(comment, "stale draft");
     await user.click(activePane().getByRole("button", { name: "Підставити дані підходу 2" }));
     expect((activePane().getByLabelText("Вага, кг") as HTMLInputElement).value).toBe("32");
     expect((activePane().getByLabelText("Повтори") as HTMLInputElement).value).toBe("10");
     expect((activePane().getByLabelText("RIR") as HTMLInputElement).value).toBe("2");
+    expect(comment.value).toBe("важко");
+    await user.clear(comment);
+    await user.type(comment, "stale draft");
+    await user.click(activePane().getByRole("button", { name: "Підставити дані підходу 1" }));
+    expect(comment.value).toBe("");
     expect(activePane().getByText(/Поля підставлено/)).toBeTruthy();
   });
 

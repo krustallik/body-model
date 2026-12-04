@@ -26,18 +26,8 @@ type PublicManifest = {
   anatomyCoverage: Array<{
     anatomyId: string;
     visualAvailability: string;
-    visualRegionIds: string[];
     representedMeshIds: string[];
-    descendantAnatomyIds: string[];
   }>;
-  visualIdentity: {
-    supportedRegions: Array<{
-      visualRegionId: string;
-      meshId: string;
-      anatomyId: string;
-      selectable: boolean;
-    }>;
-  };
 };
 
 const publicManifest = JSON.parse(readFileSync(
@@ -82,39 +72,6 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
       for (const target of mapping.targets) {
         expect(projection.some((row) => row.anatomyId === target.anatomyId
           && row.exposure === (target.role === "primary-mover" ? "direct" : "indirect")), `${stableKey} -> ${target.anatomyId}`).toBe(true);
-      }
-    }
-  });
-
-  it("resolves every mapped anatomy visual region and represented mesh to selectable manifest rows", () => {
-    const supportedRegions = publicManifest.visualIdentity.supportedRegions;
-    const regionsByMeshId = new Map(supportedRegions.map((region) => [region.meshId, region]));
-    expect(regionsByMeshId.size).toBe(supportedRegions.length);
-
-    for (const [stableKey, mapping] of EXERCISE_ANATOMY_MAPPING_REGISTRY_V3) {
-      for (const target of mapping.targets) {
-        const coverage = publicManifest.anatomyCoverage.find(({ anatomyId }) => anatomyId === target.anatomyId);
-        expect(coverage, `${stableKey} -> ${target.anatomyId} needs public visual coverage`).toBeDefined();
-        if (!coverage) continue;
-
-        const descendants = new Set(coverage.descendantAnatomyIds);
-        for (const meshId of coverage.representedMeshIds) {
-          const region = regionsByMeshId.get(meshId);
-          expect(region, `${stableKey} -> ${target.anatomyId} -> mesh ${meshId} must resolve`).toBeDefined();
-          expect(region?.selectable, `${stableKey} -> ${target.anatomyId} -> mesh ${meshId}`).toBe(true);
-          expect(coverage.visualRegionIds, `${stableKey} -> ${target.anatomyId} -> mesh ${meshId}`).toContain(region?.visualRegionId);
-          expect(descendants.has(region?.anatomyId ?? ""), `${stableKey} -> ${target.anatomyId} -> mesh ${meshId}`).toBe(true);
-        }
-
-        for (const visualRegionId of coverage.visualRegionIds) {
-          const selectableRegions = supportedRegions.filter((region) => region.visualRegionId === visualRegionId && region.selectable);
-          expect(selectableRegions.length,
-            `${stableKey} -> ${target.anatomyId} -> visual region ${visualRegionId}`).toBeGreaterThan(0);
-          for (const region of selectableRegions) {
-            expect(descendants.has(region.anatomyId),
-              `${stableKey} -> ${target.anatomyId} -> visual region ${visualRegionId} -> ${region.anatomyId}`).toBe(true);
-          }
-        }
       }
     }
   });

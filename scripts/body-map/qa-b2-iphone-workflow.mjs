@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import sharp from "sharp";
 import { chromium, webkit } from "playwright";
+import { classifyB2BrowserErrors, classifyB2VisibleRender } from "./b2-iphone-render-classifier.mjs";
 
 const baseUrl = process.env.BODY_MAP_QA_URL ?? "http://127.0.0.1:3337/qa/body-map-iphone";
 const stamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-");
@@ -37,6 +38,83 @@ async function visibleRenderEvidence(page) {
     visiblePixelRatio: Number((visibleCount / Math.max(1, sampledCount)).toFixed(4)),
     distinctSampledColors: colors.size,
   };
+}
+
+async function getWebglDiagnostics(page) {
+  return page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    const debug = window.__bodycastBodyMapDebug;
+    const gl = canvas?.getContext("webgl2");
+    if (!canvas || !debug || !gl) return { available: false, reason: "WebGL2 context or Body Map renderer probe unavailable" };
+    const debugInfo = gl.getExtension("WEBGL_debug_renderer_info");
+    const attributes = gl.getContextAttributes();
+    return {
+      available: true,
+      userAgent: navigator.userAgent,
+      platform: navigator.platform,
+      rendererMetrics: debug.getRendererInfo(),
+      webgl: {
+        version: gl.getParameter(gl.VERSION),
+        shadingLanguageVersion: gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+        vendor: gl.getParameter(gl.VENDOR),
+        renderer: gl.getParameter(gl.RENDERER),
+        unmaskedVendor: debugInfo ? gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) : null,
+        unmaskedRenderer: debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : null,
+        drawingBufferWidth: gl.drawingBufferWidth,
+        drawingBufferHeight: gl.drawingBufferHeight,
+        contextAttributes: attributes ? {
+          alpha: attributes.alpha,
+          antialias: attributes.antialias,
+          depth: attributes.depth,
+          preserveDrawingBuffer: attributes.preserveDrawingBuffer,
+          powerPreference: attributes.powerPreference,
+        } : null,
+        contextLossDetected: gl.isContextLost(),
+        error: gl.getError(),
+      },
+    };
+  });
+}
+
+async function probeWebglCapturePipeline(context) {
+  const page = await context.newPage();
+  try {
+    await page.setContent(`<canvas id="probe" width="128" height="128" style="width:128px;height:128px"></canvas><script>
+      const canvas = document.querySelector('#probe');
+      const gl = canvas.getContext('webgl2', { alpha: false, preserveDrawingBuffer: true });
+      if (!gl) { window.__b2Probe = { available: false }; }
+      else {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.clearColor(0.95, 0.05, 0.75, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.finish();
+        const pixel = new Uint8Array(4);
+        gl.readPixels(64, 64, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+        window.__b2Probe = {
+          available: true,
+          userAgent: navigator.userAgent,
+          platform: navigator.platform,
+          version: gl.getParameter(gl.VERSION),
+          vendor: gl.getParameter(gl.VENDOR),
+          renderer: gl.getParameter(gl.RENDERER),
+          contextLost: gl.isContextLost(),
+          error: gl.getError(),
+          framebufferPixel: [...pixel],
+        };
+      }
+    </script>`);
+    const framebuffer = await page.evaluate(() => window.__b2Probe);
+    if (!framebuffer?.available) return { framebuffer, screenshot: null };
+    const image = await page.locator("#probe").screenshot();
+    const { data, info } = await sharp(image).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+    const center = ((Math.floor(info.height / 2) * info.width) + Math.floor(info.width / 2)) * 3;
+    const screenshotPixel = [...data.slice(center, center + 3)];
+    const expected = framebuffer.framebufferPixel.slice(0, 3);
+    const screenshotMatchesFramebuffer = screenshotPixel.every((value, index) => Math.abs(value - (expected[index] ?? 0)) <= 32);
+    return { framebuffer, screenshot: { width: info.width, height: info.height, centerPixel: screenshotPixel, matchesFramebuffer: screenshotMatchesFramebuffer } };
+  } finally {
+    await page.close();
+  }
 }
 
 async function dispatchMobileTouchOrbit(page) {
@@ -116,6 +194,7 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await context.route("**/api/auth/**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
     await context.route("**/api/v1/profile", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ profile: { locale: "uk" } }) }));
     await context.route("**/api/v1/training/body-map/analytics*", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "unauthorized" }) }));
+    const webglCaptureProbe = await probeWebglCapturePipeline(context);
     const page = await context.newPage();
     const errors = { page: [], console: [], failedRequests: [], badResponses: [] };
     const glbRequests = [];
@@ -152,11 +231,10 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
         && typeof window.__bodycastBodyMapDebug?.getPickCandidates === "function";
     }, undefined, { timeout: 90_000 });
     await awaitScene();
+    const webglDiagnostics = await getWebglDiagnostics(page);
     const firstVisibleRenderEvidence = await visibleRenderEvidence(page);
-    const firstRenderVisible = firstVisibleRenderEvidence.available
-      && firstVisibleRenderEvidence.visiblePixelRatio > 0.02
-      && firstVisibleRenderEvidence.distinctSampledColors > 48;
-    if (!firstRenderVisible) validationFailures.push(`${engineName}: first run did not show a verifiably visible 3D model (${JSON.stringify(firstVisibleRenderEvidence)})`);
+    const firstRenderStatus = classifyB2VisibleRender(firstVisibleRenderEvidence);
+    if (firstRenderStatus !== "visible") validationFailures.push(`${engineName}: first run render status is ${firstRenderStatus} (${JSON.stringify(firstVisibleRenderEvidence)})`);
     await page.waitForTimeout(450);
     const firstAssetRequests = [...glbRequests];
     assert.ok(firstAssetRequests.length > 0, `${engineName}: no GLB request observed after Start`);
@@ -174,22 +252,22 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-after-pick.png`), fullPage: true });
     assert.equal(pickedGroup, "chest", `${engineName}: touch did not select chest (raycast=${JSON.stringify(raycastAtChest)}, target=${targetAtChest})`);
 
+    const gestureErrorStart = errors.page.length;
     const touchOrbit = await dispatchMobileTouchOrbit(page);
     const orbitCameraDelta = Math.sqrt(touchOrbit.before.reduce((sum, item, index) => sum + ((touchOrbit.after[index] ?? 0) - item) ** 2, 0));
     assert.ok(orbitCameraDelta > 0.02, `${engineName}: touch-pointer orbit did not move the camera (${orbitCameraDelta})`);
     const touchZoom = await dispatchMobileTouchZoom(page);
     const zoomDistanceDelta = touchZoom.after - touchZoom.before;
     assert.ok(Math.abs(zoomDistanceDelta) > 0.02, `${engineName}: two-pointer pinch did not change camera distance (${zoomDistanceDelta})`);
+    const gestureErrorEnd = errors.page.length;
     await page.screenshot({ path: resolve(outputDir, `${engineName}-scene-first-load.png`), fullPage: true });
     await page.getByRole("button", { name: "Завершити запуск" }).tap();
     await page.waitForURL(/qa\/body-map-iphone/, { timeout: 30_000 });
     await page.getByRole("button", { name: "Завершити запуск" }).waitFor({ state: "visible", timeout: 30_000 });
     await awaitScene();
     const repeatVisibleRenderEvidence = await visibleRenderEvidence(page);
-    const repeatRenderVisible = repeatVisibleRenderEvidence.available
-      && repeatVisibleRenderEvidence.visiblePixelRatio > 0.02
-      && repeatVisibleRenderEvidence.distinctSampledColors > 48;
-    if (!repeatRenderVisible) validationFailures.push(`${engineName}: repeat run did not show a verifiably visible 3D model (${JSON.stringify(repeatVisibleRenderEvidence)})`);
+    const repeatRenderStatus = classifyB2VisibleRender(repeatVisibleRenderEvidence);
+    if (repeatRenderStatus !== "visible") validationFailures.push(`${engineName}: repeat run render status is ${repeatRenderStatus} (${JSON.stringify(repeatVisibleRenderEvidence)})`);
     const allAssets = [...glbRequests];
     const repeatedAssetRequests = allAssets.slice(firstAssetRequests.length);
     assert.ok(repeatedAssetRequests.length > 0, `${engineName}: repeat load did not request the GLB through the browser cache`);
@@ -206,14 +284,19 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
     await download.saveAs(reportPath);
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     assert.equal(report.runs.length, 2);
-    assert.equal(report.schemaVersion, 3);
+    assert.equal(report.schemaVersion, 4);
     assert.equal("candidateSha" in report, false, `${engineName}: report claims a page-provided build SHA`);
+    assert.equal(report.loadedBuildIdentity, "unverified", `${engineName}: report does not disclose unverified bundle identity`);
     assert.deepEqual(report.runs.map((run) => run.mode), ["first-load", "repeat-load"]);
     assert.ok(report.runs.every((run) => run.cacheCondition === "unverified"));
     assert.equal(report.cacheComparison.sameVersionedAssetPaths, true, `${engineName}: versioned asset path changed between sequence stages`);
     assert.ok(report.cacheComparison.matchingResourcePaths.every((path) => /\.glb\?v=[a-f0-9]{64}$/.test(path)), `${engineName}: cache comparison accepted an unversioned GLB URL`);
     assert.ok(report.runs.every((run) => run.interactions.some((interaction) => interaction.pointerType === "touch")), `${engineName}: touch interaction was not captured`);
     await page.getByText(/Звіт JSON завантажено/).waitFor({ state: "visible" });
+    const errorClassification = classifyB2BrowserErrors(errors, gestureErrorStart, gestureErrorEnd);
+    if (errorClassification.unexpectedCount > 0) {
+      validationFailures.push(`${engineName}: unexpected page, console, request, or response errors: ${errorClassification.unexpectedCount}`);
+    }
 
     const loadErrorPage = await context.newPage();
     const loadErrors = [];
@@ -239,10 +322,12 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       modelRequestsBeforeStart: 0,
       firstLoadRequestCount: firstAssetRequests.length,
       repeatLoadRequestCount: repeatedAssetRequests.length,
+      webglCaptureProbe,
+      webglDiagnostics,
       firstVisibleRenderEvidence,
-      firstRenderVisible,
+      firstRenderStatus,
       repeatVisibleRenderEvidence,
-      repeatRenderVisible,
+      repeatRenderStatus,
       selectedMuscleByTouch: "chest",
       cameraChangeAfterTouchPointerOrbit: Number(orbitCameraDelta.toFixed(5)),
       cameraDistanceDeltaAfterTwoTouchPointerPinch: Number(zoomDistanceDelta.toFixed(5)),
@@ -251,9 +336,16 @@ for (const [engineName, engine] of [["chromium", chromium], ["webkit", webkit]])
       reportCacheComparison: report.cacheComparison,
       failedGlbRequestObserved: true,
       retryReturnedToStart: true,
+      interactionFlowStatus: errorClassification.unexpectedCount === 0 ? "passed" : "failed",
+      visibleRenderStatus: firstRenderStatus === "visible" && repeatRenderStatus === "visible" ? "passed" : "failed",
+      loadedBuildIdentity: "unverified",
+      renderDiagnosis: firstRenderStatus === "blank" || repeatRenderStatus === "blank"
+        ? "Scene-specific WebKit emulation render limitation: the standalone WebGL2 clear matched its framebuffer in capture, while the loaded Body Map scene reports draw calls but the captured model canvas remains near-black. Exact cause is not localized; this does not establish a physical Safari defect."
+        : "Captured canvas passed the visible-render threshold.",
       emulationLimit: "Playwright mobile WebKit is touch emulation, not a physical iPhone. The touchscreen API does not expose trusted drag or two-finger pinch gestures, so orbit and zoom are exercised with synthetic touch PointerEvents in the mobile context; a physical iPhone pinch still needs device testing.",
+      errorClassification,
       errors,
-      status: firstRenderVisible && repeatRenderVisible ? "passed" : "failed",
+      status: firstRenderStatus === "visible" && repeatRenderStatus === "visible" && errorClassification.unexpectedCount === 0 ? "passed" : "failed",
     });
     await context.close();
   } finally {

@@ -30,10 +30,11 @@ export type BodyMapQaRun = {
 };
 
 export type BodyMapQaReport = {
-  schemaVersion: 3;
+  schemaVersion: 4;
   reportType: "bodycast-b2-iphone-safari-runtime-qa";
   exportedAt: string;
   targetDeviceLabel: string;
+  loadedBuildIdentity: "unverified";
   runs: BodyMapQaRun[];
   cacheComparison: {
     sameVersionedAssetPaths: boolean | null;
@@ -104,10 +105,11 @@ export function buildBodyMapQaReport(input: {
       && matchingResourcePaths.length === firstPaths.size
     : null;
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     reportType: "bodycast-b2-iphone-safari-runtime-qa",
     exportedAt: input.exportedAt,
     targetDeviceLabel: input.targetDeviceLabel.trim() || "not-provided",
+    loadedBuildIdentity: "unverified",
     runs: [...input.runs],
     cacheComparison: {
       sameVersionedAssetPaths,
@@ -120,7 +122,7 @@ export function buildBodyMapQaReport(input: {
       "GLB cache classification uses Resource Timing fields when Safari exposes them; cache reuse marked likely is not proof of a CDN cache hit.",
       "Scene-ready observation includes parse and rendering work and is not a pure GLB parser duration.",
       "Browser animation-frame cadence is separate from renderer frame timing; the runtime p95 comes from the existing BodyMap renderer counters.",
-      "The report omits a build SHA because a page-provided build label cannot attest the loaded bundle's identity. Target device label is self-reported, not proof of physical hardware.",
+      "Loaded build identity is unverified because a page-provided build label cannot attest the loaded bundle's identity. Target device label is self-reported, not proof of physical hardware.",
       "Automated touch orbit and zoom checks use synthetic touch PointerEvents in mobile browser emulation; they do not establish physical iPhone gesture behavior.",
       "First-load and repeat-load name the automatic sequence only. A cache miss is never inferred from sequence position; cache condition stays unverified unless browser timing reports evidence, and a network transfer can include cache revalidation.",
       "The comparison is true only when every captured GLB path in both runs includes the same lowercase 64-character v hash. It does not prove a CDN cache hit or a cold cache.",

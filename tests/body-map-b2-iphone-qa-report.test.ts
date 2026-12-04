@@ -39,7 +39,8 @@ describe("B2 iPhone QA report helpers", () => {
     expect(report.limitations.join(" ")).toContain("not proof of a CDN cache hit");
     expect(report.limitations.join(" ")).toContain("A cache miss is never inferred from sequence position");
     expect(report.limitations.join(" ")).toContain("do not establish physical iPhone gesture behavior");
-    expect(report.schemaVersion).toBe(3);
+    expect(report.schemaVersion).toBe(4);
+    expect(report.loadedBuildIdentity).toBe("unverified");
     expect(report.cacheComparison.sameVersionedAssetPaths).toBeNull();
     expect("candidateSha" in report).toBe(false);
   });

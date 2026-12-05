@@ -193,8 +193,8 @@ grep -Fq 'stage_release_helper_package "$RELEASE_HELPER_DIR"' "$SCRIPT"
 grep -Fq 'source "$RELEASE_HELPER_DIR/production-release-marker.sh"' "$SCRIPT"
 grep -Fq 'current_app_ready_marker_matches "$APP_RELEASE_SHA"' "$SCRIPT"
 grep -Fq 'assert_bodycast_release_marker_matches "$RELEASE_MARKER_SHA" "app-ready" "$RELEASE_MARKER_DIGEST"' "$SCRIPT"
-grep -Fq 'production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256"' "$SCRIPT"
-grep -Fq 'production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256"' "$SCRIPT"
+grep -Fq 'verify_pinned_release_file "$RELEASE_HELPER_DIR/production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256"' "$SCRIPT"
+grep -Fq 'verify_pinned_release_file "$RELEASE_HELPER_DIR/production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256"' "$SCRIPT"
 grep -Fq 'cd -- "$DEPLOY_PATH"' "$SCRIPT"
 [[ "$(grep -Fc 'verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-lock.sh"' "$SCRIPT")" == 2 ]]
 trusted_validator_sha="$(sha256sum "$ROOT/scripts/production-schema-deploy-handoff.mjs" | awk '{print $1}')"
@@ -272,7 +272,7 @@ if BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-release-helper-test \
 fi
 grep -Fq 'staged production-release-marker.sh helper differs from exact main' "$TEMP/stale-stage.stderr"
 [[ ! -e "$TEMP/stale-main-helper-stage/production-release-marker.sh" ]]
-validator_check="$(grep -nF 'production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256"' "$SCRIPT" | cut -d: -f1)"
+validator_check="$(grep -nF 'verify_pinned_release_file "$RELEASE_HELPER_DIR/production-schema-deploy-handoff.mjs"' "$SCRIPT" | cut -d: -f1)"
 marker_read="$(grep -nF 'if read_bodycast_release_marker; then' "$SCRIPT" | cut -d: -f1)"
 [[ "$validator_check" -lt "$marker_read" ]]
 grep -Fq 'DEPLOY_PATH" == "/srv/bodycast"' "$SCRIPT"

@@ -409,9 +409,9 @@ RELEASE_HELPER_DIR="$(mktemp -d /var/tmp/bodycast-auth-release-helpers.XXXXXX)"
 chmod 700 "$RELEASE_HELPER_DIR"
 stage_release_helper_package "$RELEASE_HELPER_DIR" || exit 1
 FAILURE_STAGE=schema_handoff_validation
-verify_pinned_release_file "$DEPLOY_PATH/scripts/production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256" "schema handoff validator" || exit 1
+verify_pinned_release_file "$RELEASE_HELPER_DIR/production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256" "schema handoff validator" || exit 1
 FAILURE_STAGE=app_capabilities_validation
-verify_pinned_release_file "$DEPLOY_PATH/scripts/production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256" "app capabilities dependency" || exit 1
+verify_pinned_release_file "$RELEASE_HELPER_DIR/production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256" "app capabilities dependency" || exit 1
 FAILURE_STAGE=production_compose_validation
 verify_pinned_release_file "$DEPLOY_PATH/docker-compose.prod.yml" "$PROD_COMPOSE_SHA256" "production Compose" || exit 1
 

@@ -115,12 +115,11 @@ jobs:
           SSH_HOST_FINGERPRINT: ${{ secrets.SSH_HOST_FINGERPRINT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           APP_HOST: ${{ secrets.APP_HOST }}
-          AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED: ${{ secrets.AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
         run: |
           set -Eeuo pipefail
           : "$SSH_PRIVATE_KEY"; : "$SSH_HOST"; : "$SSH_USER"; : "$SSH_PORT"; : "$SSH_HOST_FINGERPRINT"
-          : "$DEPLOY_PATH"; : "$APP_HOST"; : "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED"; : "$BREVO_API_KEY"
+          : "$DEPLOY_PATH"; : "$APP_HOST"; : "$BREVO_API_KEY"
           [[ "$SSH_HOST" == "169.58.239.149" && "$APP_HOST" == "bodycast.ihorhub.eu" ]] || {
             echo "::error::Protected production host or app hostname differs from the authorized BodyCast target."; exit 1;
           }
@@ -128,13 +127,6 @@ jobs:
           [[ "$SSH_PORT" =~ ^[0-9]{1,5}$ ]] && (( SSH_PORT > 0 && SSH_PORT <= 65535 )) || { echo "::error::Invalid production SSH port metadata."; exit 1; }
           [[ "$SSH_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || { echo "::error::Invalid pinned production SSH fingerprint metadata."; exit 1; }
           [[ "$DEPLOY_PATH" == "/srv/bodycast" ]] || { echo "::error::DEPLOY_PATH does not match the pinned BodyCast checkout."; exit 1; }
-          owner_email="$(printf '%s' "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')"
-          if ! OWNER_EMAIL="$owner_email" node --input-type=module <<'NODE'
-          const email = process.env.OWNER_EMAIL ?? "";
-          const pattern = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
-          if (!pattern.test(email)) process.exit(1);
-          NODE
-          then echo "::error::Protected Profile 1 owner email binding is missing or invalid."; exit 1; fi
           [[ "$BREVO_API_KEY" != *$'\n'* && "$BREVO_API_KEY" != *$'\r'* ]] || { echo "::error::Brevo key is malformed."; exit 1; }
           umask 077
           install -d -m 700 "$RUNNER_TEMP/bodycast-auth-config-ssh"
@@ -157,7 +149,6 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           APP_HOST: ${{ secrets.APP_HOST }}
-          AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED: ${{ secrets.AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED }}
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           WORKFLOW_RUN_ID: ${{ github.run_id }}
@@ -178,7 +169,6 @@ jobs:
             echo "::error::Could not fingerprint the exact-main release helpers."; exit 1;
           }
           b64() { printf '%s' "$1" | base64 -w0; }
-          owner_email="$(printf '%s' "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')"
           REMOTE_OUTPUT="$RUNNER_TEMP/bodycast-auth-config-output"
           REMOTE_ERROR="$RUNNER_TEMP/bodycast-auth-config-error"
           umask 077
@@ -191,7 +181,6 @@ jobs:
             printf 'set +x\nset -Eeuo pipefail\n'
             printf 'BODYCAST_DEPLOY_PATH_B64=%s\n' "$(b64 "$DEPLOY_PATH")"
             printf 'BODYCAST_APP_HOST_B64=%s\n' "$(b64 "$APP_HOST")"
-            printf 'BODYCAST_OWNER_EMAIL_B64=%s\n' "$(b64 "$owner_email")"
             printf 'BODYCAST_BREVO_API_KEY_B64=%s\n' "$(b64 "$BREVO_API_KEY")"
             printf 'BODYCAST_RELEASE_SHA=%s\n' "$RELEASE_SHA"
             printf 'BODYCAST_WORKFLOW_RUN_ID=%s\n' "$WORKFLOW_RUN_ID"
@@ -214,8 +203,8 @@ jobs:
           import { readFileSync } from "node:fs";
           const allowed = new Set([
             "auth_config_node_env_production", "auth_config_secret_valid", "auth_config_url_matches",
-            "auth_config_origins_valid", "auth_config_proxy_matches_caddy", "auth_config_owner_email_valid",
-            "auth_config_bootstrap_enabled", "auth_config_public_registration_disabled", "auth_config_brevo_configured",
+            "auth_config_origins_valid", "auth_config_proxy_matches_caddy", "auth_config_bootstrap_disabled",
+            "auth_config_public_registration_enabled", "auth_config_public_otp_quota_valid", "auth_config_brevo_configured",
             "auth_config_legacy_shortcut_enabled", "auth_config_database_url_unchanged", "auth_config_shortcut_key_unchanged",
             "auth_config_brevo_api", "auth_config_brevo_api_status", "auth_config_brevo_sender_active", "auth_config_brevo_domain_authenticated",
             "auth_config_brevo_transactional_relay_enabled", "auth_config_brevo_transactional_stats_available",
@@ -249,8 +238,8 @@ jobs:
             process.exit(1);
           }
           const required = ["auth_config_node_env_production", "auth_config_secret_valid", "auth_config_url_matches",
-            "auth_config_origins_valid", "auth_config_proxy_matches_caddy", "auth_config_owner_email_valid",
-            "auth_config_bootstrap_enabled", "auth_config_public_registration_disabled", "auth_config_brevo_configured",
+            "auth_config_origins_valid", "auth_config_proxy_matches_caddy", "auth_config_bootstrap_disabled",
+            "auth_config_public_registration_enabled", "auth_config_public_otp_quota_valid", "auth_config_brevo_configured",
             "auth_config_legacy_shortcut_enabled", "auth_config_database_url_unchanged", "auth_config_shortcut_key_unchanged",
             "auth_config_brevo_api", "auth_config_brevo_sender_active", "auth_config_brevo_domain_authenticated",
             "auth_config_brevo_transactional_relay_enabled", "auth_config_brevo_transactional_stats_available",

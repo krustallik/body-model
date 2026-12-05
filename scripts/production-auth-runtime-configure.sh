@@ -6,7 +6,103 @@ set +x
 export LC_ALL=C
 umask 077
 
-MANAGED_KEYS="BETTER_AUTH_SECRET BETTER_AUTH_URL AUTH_TRUSTED_ORIGINS AUTH_TRUSTED_PROXIES AUTH_PROFILE_ONE_OWNER_EMAIL AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED AUTH_PUBLIC_REGISTRATION_ENABLED BREVO_API_KEY BREVO_SENDER_EMAIL BREVO_SENDER_NAME LEGACY_IOS_SHORTCUT_ENABLED"
+MANAGED_KEYS="BETTER_AUTH_SECRET BETTER_AUTH_URL AUTH_TRUSTED_ORIGINS AUTH_TRUSTED_PROXIES AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED AUTH_PUBLIC_REGISTRATION_ENABLED AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT BREVO_API_KEY BREVO_SENDER_EMAIL BREVO_SENDER_NAME LEGACY_IOS_SHORTCUT_ENABLED"
+
+read_runtime_env_setting() {
+  local env_file="$1" key="$2" value
+  value="$(awk -v wanted="$key" '
+  function parse_assignment(line, equal, colon, separator) {
+    sub(/^[[:space:]]+/, "", line)
+    if (line ~ /^export[[:space:]]+/) sub(/^export[[:space:]]+/, "", line)
+    if (line == "" || line ~ /^#/) return 0
+    equal = index(line, "=")
+    colon = index(line, ":")
+    if (!equal && !colon) return 0
+    separator = colon && (!equal || colon < equal) ? colon : equal
+    parsed_key = substr(line, 1, separator - 1)
+    sub(/^[[:space:]]+/, "", parsed_key)
+    sub(/[[:space:]]+$/, "", parsed_key)
+    parsed_value = substr(line, separator + 1)
+    sub(/^[[:space:]]+/, "", parsed_value)
+    return 1
+  }
+  {
+    if (!parse_assignment($0) || parsed_key != wanted) next
+    count++
+    value = parsed_value
+    sub(/^[[:space:]]+/, "", value)
+    if (value ~ /^["\047]/) {
+      quote = substr(value, 1, 1)
+      remainder = substr(value, 2)
+      end = index(remainder, quote)
+      if (!end) exit 3
+      trailing = substr(remainder, end + 1)
+      if (trailing !~ /^[[:space:]]*(#.*)?$/) exit 3
+      value = substr(remainder, 1, end - 1)
+    } else {
+      sub(/[[:space:]]+#.*$/, "", value)
+      sub(/[[:space:]]+$/, "", value)
+    }
+  } END {
+    if (count > 1) exit 2
+    if (count == 1) print value; else print "__BODYCAST_ABSENT__"
+  }' "$env_file")" || {
+    echo "Runtime setting is duplicated or malformed: $key" >&2
+    return 1
+  }
+  printf '%s' "$value"
+}
+
+normalize_integer_limit() {
+  local value="$1" minimum="$2" maximum="$3"
+  awk -v value="$value" -v minimum="$minimum" -v maximum="$maximum" 'BEGIN {
+    value = trim(value)
+    if (value ~ /^0[xX][[:xdigit:]]+$/) {
+      digits = substr(value, 3)
+      for (i = 1; i <= length(digits); i++) number = number * 16 + index("0123456789abcdef", tolower(substr(digits, i, 1))) - 1
+    } else if (value ~ /^0[bB][01]+$/) {
+      digits = substr(value, 3)
+      for (i = 1; i <= length(digits); i++) number = number * 2 + substr(digits, i, 1)
+    } else if (value ~ /^0[oO][0-7]+$/) {
+      digits = substr(value, 3)
+      for (i = 1; i <= length(digits); i++) number = number * 8 + substr(digits, i, 1)
+    } else if (value ~ /^[[:space:]]*[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?[[:space:]]*$/) {
+      number = value + 0
+    } else {
+      exit 1
+    }
+    if (number < minimum || number > maximum || number != int(number)) exit 1
+    printf "%.0f", number
+  }
+  function trim(input) {
+    sub(/^[[:space:]]+/, "", input)
+    sub(/[[:space:]]+$/, "", input)
+    return input
+  }'
+}
+
+select_public_otp_daily_limit() {
+  local env_file="$1" shared public
+  shared="$(read_runtime_env_setting "$env_file" AUTH_EMAIL_DAILY_LIMIT)" || return 1
+  [[ "$shared" == "__BODYCAST_ABSENT__" ]] && shared=250
+  shared="$(normalize_integer_limit "$shared" 1 100000)" || {
+    echo "AUTH_EMAIL_DAILY_LIMIT must be an integer from 1 to 100000." >&2
+    return 1
+  }
+  (( shared >= 2 )) || {
+    echo "Public OTP requires AUTH_EMAIL_DAILY_LIMIT to be at least 2." >&2
+    return 1
+  }
+
+  public="$(read_runtime_env_setting "$env_file" AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT)" || return 1
+  if public="$(normalize_integer_limit "$public" 1 "$((shared - 1))")"; then
+    printf '%s' "$public"
+    return 0
+  fi
+  public=100
+  (( public < shared )) || public=$((shared - 1))
+  printf '%s' "$public"
+}
 
 verify_pinned_release_file() {
   local path="$1" expected="$2" label="$3" actual
@@ -33,15 +129,26 @@ rewrite_runtime_env() {
   done
 
   awk -v managed_keys="$MANAGED_KEYS" '
+    function parse_assignment(line, equal, colon, separator) {
+      sub(/^[[:space:]]+/, "", line)
+      if (line ~ /^export[[:space:]]+/) sub(/^export[[:space:]]+/, "", line)
+      if (line == "" || line ~ /^#/) return 0
+      equal = index(line, "=")
+      colon = index(line, ":")
+      if (!equal && !colon) return 0
+      separator = colon && (!equal || colon < equal) ? colon : equal
+      parsed_key = substr(line, 1, separator - 1)
+      sub(/^[[:space:]]+/, "", parsed_key)
+      sub(/[[:space:]]+$/, "", parsed_key)
+      return 1
+    }
     BEGIN {
       count = split(managed_keys, keys, " ")
       for (i = 1; i <= count; i++) managed[keys[i]] = 1
     }
     {
-      separator = index($0, "=")
-      key = separator ? substr($0, 1, separator - 1) : ""
-      if (key in managed) {
-        seen[key]++
+      if (parse_assignment($0) && parsed_key in managed) {
+        seen[parsed_key]++
         next
       }
       print
@@ -127,6 +234,10 @@ if [[ "${BODYCAST_AUTH_CONFIG_TEST_ONLY:-}" == "1" ]]; then
     current_app_ready_marker_matches "$4"
     exit $?
   fi
+  if [[ "$#" == 2 && "$1" == "--select-public-otp-daily-limit-test" ]]; then
+    select_public_otp_daily_limit "$2"
+    exit $?
+  fi
   [[ "$#" == 3 && "$1" == "--rewrite-test" ]] || exit 2
   rewrite_runtime_env "$2" "$3"
   exit 0
@@ -142,7 +253,6 @@ decode_input() {
 
 DEPLOY_PATH="$(decode_input BODYCAST_DEPLOY_PATH_B64)"
 APP_HOST="$(decode_input BODYCAST_APP_HOST_B64)"
-OWNER_EMAIL="$(decode_input BODYCAST_OWNER_EMAIL_B64)"
 BREVO_API_KEY="$(decode_input BODYCAST_BREVO_API_KEY_B64)"
 RELEASE_SHA="${BODYCAST_RELEASE_SHA:-}"
 RUN_ID="${BODYCAST_WORKFLOW_RUN_ID:-}"
@@ -152,7 +262,7 @@ RELEASE_MARKER_SHA256="${BODYCAST_RELEASE_MARKER_SHA256:-}"
 SCHEMA_HANDOFF_SHA256="${BODYCAST_SCHEMA_HANDOFF_SHA256:-}"
 APP_CAPABILITIES_SHA256="${BODYCAST_APP_CAPABILITIES_SHA256:-}"
 PROD_COMPOSE_SHA256="${BODYCAST_PROD_COMPOSE_SHA256:-}"
-unset BODYCAST_DEPLOY_PATH_B64 BODYCAST_APP_HOST_B64 BODYCAST_OWNER_EMAIL_B64 BODYCAST_BREVO_API_KEY_B64
+unset BODYCAST_DEPLOY_PATH_B64 BODYCAST_APP_HOST_B64 BODYCAST_BREVO_API_KEY_B64
 
 [[ "$DEPLOY_PATH" == "/srv/bodycast" && "$APP_HOST" == "bodycast.ihorhub.eu" \
   && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ \
@@ -379,18 +489,19 @@ SHORTCUT_LINES_BEFORE="$(awk -F= '$1 == "IOS_SHORTCUT_API_KEY" { count++; print 
   echo "IOS_SHORTCUT_API_KEY must occur exactly once in the existing runtime environment." >&2; exit 1;
 }
 BETTER_AUTH_SECRET="$(select_better_auth_secret "$ENV_FILE")"
+AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT="$(select_public_otp_daily_limit "$ENV_FILE")"
 
 BETTER_AUTH_URL="https://$APP_HOST"
 AUTH_TRUSTED_ORIGINS="https://$APP_HOST"
 AUTH_TRUSTED_PROXIES="$CADDY_IP/32"
-AUTH_PROFILE_ONE_OWNER_EMAIL="$(printf '%s' "$OWNER_EMAIL" | tr '[:upper:]' '[:lower:]')"
-AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=true
-AUTH_PUBLIC_REGISTRATION_ENABLED=false
+AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=false
+AUTH_PUBLIC_REGISTRATION_ENABLED=true
 BREVO_SENDER_EMAIL="no-reply@ihorhub.eu"
 BREVO_SENDER_NAME="BodyCast"
 LEGACY_IOS_SHORTCUT_ENABLED=true
 export BETTER_AUTH_SECRET BETTER_AUTH_URL AUTH_TRUSTED_ORIGINS AUTH_TRUSTED_PROXIES \
-  AUTH_PROFILE_ONE_OWNER_EMAIL AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED AUTH_PUBLIC_REGISTRATION_ENABLED \
+  AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED AUTH_PUBLIC_REGISTRATION_ENABLED \
+  AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT \
   BREVO_API_KEY BREVO_SENDER_EMAIL BREVO_SENDER_NAME LEGACY_IOS_SHORTCUT_ENABLED
 
 CANDIDATE_ENV="$TEMP_ROOT/.env"
@@ -439,7 +550,6 @@ try {
   const env = doc?.services?.app?.environment;
   if (!env || typeof env !== "object" || Array.isArray(env)) throw new Error("compose");
   const origin = `https://${process.env.BODYCAST_CONFIG_APP_HOST}`;
-  const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   const secretValid = typeof env.BETTER_AUTH_SECRET === "string" && /^[A-Za-z0-9_+\/=\-]{32,}$/.test(env.BETTER_AUTH_SECRET);
   const origins = String(env.AUTH_TRUSTED_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean);
   const proxies = String(env.AUTH_TRUSTED_PROXIES ?? "").split(",").map((value) => value.trim()).filter(Boolean);
@@ -449,9 +559,12 @@ try {
   yes("auth_config_origins_valid", origins.length > 0 && origins.every((value) => value === origin));
   const { isIP } = await import("node:net");
   yes("auth_config_proxy_matches_caddy", isIP(caddyIp) === 4 && proxies.length === 1 && proxies[0] === `${caddyIp}/32`);
-  yes("auth_config_owner_email_valid", emailPattern.test(env.AUTH_PROFILE_ONE_OWNER_EMAIL ?? ""));
-  yes("auth_config_bootstrap_enabled", env.AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED === "true");
-  yes("auth_config_public_registration_disabled", env.AUTH_PUBLIC_REGISTRATION_ENABLED === "false");
+  yes("auth_config_bootstrap_disabled", env.AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED === "false");
+  yes("auth_config_public_registration_enabled", env.AUTH_PUBLIC_REGISTRATION_ENABLED === "true");
+  const sharedEmailLimit = Number(env.AUTH_EMAIL_DAILY_LIMIT ?? 250);
+  const publicOtpLimit = Number(env.AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT);
+  yes("auth_config_public_otp_quota_valid", Number.isInteger(sharedEmailLimit) && sharedEmailLimit >= 2 && sharedEmailLimit <= 100000
+    && Number.isInteger(publicOtpLimit) && publicOtpLimit >= 1 && publicOtpLimit < sharedEmailLimit && publicOtpLimit <= 100000);
   yes("auth_config_brevo_configured", typeof env.BREVO_API_KEY === "string" && env.BREVO_API_KEY.length > 0
     && env.BREVO_SENDER_EMAIL === "no-reply@ihorhub.eu" && env.BREVO_SENDER_NAME === "BodyCast");
   yes("auth_config_legacy_shortcut_enabled", env.LEGACY_IOS_SHORTCUT_ENABLED === "true");

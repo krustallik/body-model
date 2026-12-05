@@ -52,6 +52,7 @@ POSTGRES_USER=bodycast
 POSTGRES_PASSWORD=fixture-db-password
 DATABASE_URL=postgresql://bodycast:fixture-db-password@db:5432/bodycast
 IOS_SHORTCUT_API_KEY=fixture-shortcut-key-with-more-than-sixteen
+AUTH_EMAIL_DAILY_LIMIT=30
 BETTER_AUTH_SECRET=replace_with_at_least_32_random_characters
 BETTER_AUTH_URL=https://old.example.test
 AUTH_TRUSTED_ORIGINS=https://old.example.test
@@ -72,8 +73,11 @@ export BETTER_AUTH_URL="https://bodycast.ihorhub.eu"
 export AUTH_TRUSTED_ORIGINS="https://bodycast.ihorhub.eu"
 export AUTH_TRUSTED_PROXIES="172.19.0.4/32"
 export AUTH_PROFILE_ONE_OWNER_EMAIL="owner@example.test"
-export AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=true
-export AUTH_PUBLIC_REGISTRATION_ENABLED=false
+export AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=false
+export AUTH_PUBLIC_REGISTRATION_ENABLED=true
+selected_public_otp_limit="$(BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --select-public-otp-daily-limit-test "$TEMP/.env")"
+[[ "$selected_public_otp_limit" == 29 ]]
+export AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT="$selected_public_otp_limit"
 export BREVO_API_KEY="fixture-brevo-api-key-not-a-secret"
 export BREVO_SENDER_EMAIL="no-reply@ihorhub.eu"
 export BREVO_SENDER_NAME="BodyCast"
@@ -83,11 +87,29 @@ BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --rewrite-test "$TEMP/.env" "$TE
 grep -Fxq 'DATABASE_URL=postgresql://bodycast:fixture-db-password@db:5432/bodycast' "$TEMP/.env.next"
 grep -Fxq 'IOS_SHORTCUT_API_KEY=fixture-shortcut-key-with-more-than-sixteen' "$TEMP/.env.next"
 grep -Fxq 'OTHER_RUNTIME_VALUE=preserve-this-line' "$TEMP/.env.next"
-grep -Fxq 'AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=true' "$TEMP/.env.next"
-grep -Fxq 'AUTH_PUBLIC_REGISTRATION_ENABLED=false' "$TEMP/.env.next"
+grep -Fxq 'AUTH_PROFILE_ONE_OWNER_EMAIL=old@example.test' "$TEMP/.env.next"
+grep -Fxq 'AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=false' "$TEMP/.env.next"
+grep -Fxq 'AUTH_PUBLIC_REGISTRATION_ENABLED=true' "$TEMP/.env.next"
+grep -Fxq 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=29' "$TEMP/.env.next"
 grep -Fxq 'BREVO_API_KEY=fixture-brevo-api-key-not-a-secret' "$TEMP/.env.next"
 [[ "$(grep -c '^DATABASE_URL=' "$TEMP/.env.next")" == 1 ]]
 [[ "$(grep -c '^IOS_SHORTCUT_API_KEY=' "$TEMP/.env.next")" == 1 ]]
+printf '%s\n' 'AUTH_EMAIL_DAILY_LIMIT=30' 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=7' > "$TEMP/.env.with-public-quota"
+[[ "$(BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --select-public-otp-daily-limit-test "$TEMP/.env.with-public-quota")" == 7 ]]
+printf '%s\n' 'AUTH_EMAIL_DAILY_LIMIT=30' 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=30' > "$TEMP/.env.invalid-public-quota"
+[[ "$(BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --select-public-otp-daily-limit-test "$TEMP/.env.invalid-public-quota")" == 29 ]]
+printf '%s\n' 'AUTH_EMAIL_DAILY_LIMIT=3e1' 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=2.5e1' > "$TEMP/.env.numeric-spellings"
+[[ "$(BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --select-public-otp-daily-limit-test "$TEMP/.env.numeric-spellings")" == 25 ]]
+printf '%s\n' 'AUTH_EMAIL_DAILY_LIMIT=0x1e' 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=0x19' > "$TEMP/.env.numeric-prefixes"
+[[ "$(BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --select-public-otp-daily-limit-test "$TEMP/.env.numeric-prefixes")" == 25 ]]
+printf '%s\n' 'AUTH_EMAIL_DAILY_LIMIT=30 # existing shared cap' 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT="25" # owner cap' > "$TEMP/.env.inline-comments"
+[[ "$(BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --select-public-otp-daily-limit-test "$TEMP/.env.inline-comments")" == 25 ]]
+printf '%s\n' 'export AUTH_EMAIL_DAILY_LIMIT = 30' 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT: 25 # existing cap' > "$TEMP/.env.compose-assignment-forms"
+[[ "$(BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --select-public-otp-daily-limit-test "$TEMP/.env.compose-assignment-forms")" == 25 ]]
+export AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=25
+BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --rewrite-test "$TEMP/.env.compose-assignment-forms" "$TEMP/.env.compose-assignment-forms.next"
+[[ "$(grep -c '^AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=' "$TEMP/.env.compose-assignment-forms.next")" == 1 ]]
+grep -Fxq 'AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT=25' "$TEMP/.env.compose-assignment-forms.next"
 ! grep -Fq 'fixture-brevo-api-key-not-a-secret' "$TEMP/stdout" "$TEMP/stderr"
 ! grep -Fq "$fixture_secret" "$TEMP/stdout" "$TEMP/stderr"
 

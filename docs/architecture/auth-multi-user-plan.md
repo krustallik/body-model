@@ -5,6 +5,12 @@
 **Implementation source baseline:** `26ba69fb9c2997559826d0cd7ee8786121c5109d`; this readiness change also adds the missing Profile API-key UI.
 **Auth API basis:** The implementation pins Better Auth `1.7.14`; this checkout uses Next.js `16.3.6` and Prisma `6.19`.
 
+## Current owner amendment — public self-service registration (2026-12-05)
+
+This amendment supersedes earlier rollout wording that made public signup depend on Profile 1 owner bootstrap acceptance. Public registration is the intended runtime mode after the protected Auth configuration workflow has prepared the exact-main runtime file and the next ordinary app deployment has started healthy. The supported workflow atomically sets `AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=false` and `AUTH_PUBLIC_REGISTRATION_ENABLED=true`; it preserves a valid existing public OTP quota or chooses a safe default no greater than 100 and strictly below the existing shared daily email limit (the app default is 250). It validates the composed candidate and transactional-email account/sender/provider quota state without sending OTP, and confirms the currently serving app/database remain healthy and unchanged. It does not restart the app or alter PostgreSQL. The following normal deployment loads the prepared settings; `instrumentation.register()` validates the runtime environment before serving, and the deploy path checks container health, `/api/health`, and `/api/readiness`.
+
+An ordinary new signup proves mailbox ownership through the existing one-time OTP and receives its own Profile through the existing idempotent provisioning path. It is not assigned to Profile 1 or 2. Existing users and Profile ownership remain intact. Profile 1 owner bootstrap stays a separate compatibility path and is not required for public registration. Database-backed IP/email limits, public OTP quotas, hashed single-use OTPs, and generic acknowledgements remain in force.
+
 ## 1. Decisions and constraints
 
 - Public registration is open to all users. Invite-only is out of scope.
@@ -124,7 +130,7 @@ Isolated PostgreSQL must prove that failure after OTP consumption creates no ses
 - The owner starts registration and proves mailbox control with OTP1. Only after Better Auth consumes OTP1 does the server transaction bind the verified User to the existing Profile 1. It rejects a missing Profile 1, a Profile 1 bound to another User, or an owner User already attached elsewhere. It does not create an owner Profile or touch Profile 1's existing data.
 - The verification callback creates no session. The owner then requests OTP2 and sets their own password through the guarded Better Auth password-reset flow. The callback clears `passwordChangeRequired` only for a verified User that already has a Profile. No temporary password is sent or handed over.
 - Ordinary login is allowed after OTP2 succeeds. If the password update succeeds but its callback fails, keep the account restricted and repeat the OTP-backed reset; never clear the flag because a session exists. Existing sessions are revoked on reset/change.
-- Do not accept client writes to `passwordChangeRequired`. Do not open public registration until owner/Profile 1 binding, password setup/login, raw-data integrity and tenant-isolation postflight have passed.
+- Do not accept client writes to `passwordChangeRequired`. The earlier requirement to gate general public signup on Profile 1 binding is superseded by the current owner amendment above. Keep the separately invoked legacy Profile 1 bootstrap protected and mutually exclusive with public signup.
 
 ## 6. Tenant ownership and isolation contract
 
@@ -169,7 +175,7 @@ The former runtime Profile 1 fallbacks in Training, Stepper, V7, Energy, and For
 4. **Ownership backfill under separate authorization:** map existing rows to Profile 1 only, using the pre-reviewed row inventory and a release lock. Do not change primary payload values, timestamps, provenance, or derived records. Compare pre/post strict raw projections and separately prove that only the authorized new ownership fields changed.
 5. **Deploy tenant-aware code with public signup disabled:** server-side auth is required on all personal reads/writes; owner bootstrap and the existing Shortcut are the only enabled access paths. Confirm both old and candidate code behavior against the expanded schema in isolated rehearsal. No rollback may return to code that exposes unscoped user data.
 6. **Bootstrap User 1:** only after separate owner email and exact bootstrap authorization. Link User 1 to existing Profile 1 atomically. Do not alter Profile 1's historical data.
-7. **Activate owner auth, then public signup:** verify route isolation, sync-key scope, workers, caches, data integrity, and profile currentness before enabling public registration. Use a controlled feature/config activation; do not infer activation from successful deployment.
+7. **Activate public self-service signup through the supported runtime workflow:** require exact-main CI, protected host/config validation, atomic `.env` replacement with rollback, Brevo sender/quota validation without OTP transmission, unchanged current-serving health, and then a healthy next ordinary deployment. Do not bind a new account to Profile 1/2 or treat deployment success alone as proof that the flags were applied.
 
 ### Pre-DDL and release gates
 
@@ -210,7 +216,7 @@ The UI creates, lists, rotates, and revokes per-Profile keys; only a digest is s
 
 - Core Auth, owner bootstrap, Profile 1 binding, tenant scoping, API-key endpoints, migrations, and targeted integration tests are implemented on the recorded source baseline and merged to `main`. This readiness change adds the missing Profile settings UI for personal API-key creation, one-time copy, rotation, and revocation; it reuses the existing scoped endpoints.
 - No production schema/data/owner changes, email OTP, activation, or deployment were performed by this readiness pass.
-- Future production work follows section 7’s protected preflight, separate backup/restore and DDL authorization, maintenance, exact migration, tenant-aware serving with public registration off, OTP1 Profile 1 binding, OTP2 password setup, integrity/currentness acceptance, and only then public signup activation.
+- Public registration enablement no longer requires an owner/Profile 1 OTP bootstrap. It uses the protected, atomic runtime configuration workflow and the next normal deployment's startup/health checks. Existing DDL, backup/restore, data-integrity, and production-release gates remain separate and unchanged.
 - Rollback remains limited to a schema-compatible, tenant-safe code/schema pair. After owner/multi-user activation, never return to code that serves user data without tenant scoping. Retire the legacy Shortcut key only after its personal Profile 1 key is verified.
 
 No new queue, generalized tenancy framework, custom OTP store, custom cryptographic primitive, social-auth provider, broad release runner, or duplicate test framework is planned.
@@ -235,7 +241,7 @@ Do not expand into a broad test framework; add these to the existing targeted in
 
 ## 10. Owner decisions and authorization still required
 
-Already decided: public registration is the product direction, email OTP is mandatory, the owner uses the existing Profile 1, the owner sets their own first password through the two-OTP flow, temporary-password delivery is not used, and HealthSyncAudit retains its approved 30-day policy. Invite-only is rejected. Public registration remains operationally disabled until after owner bootstrap acceptance.
+Already decided: public registration is open to ordinary new users; email OTP is mandatory; existing Profile ownership is preserved; no temporary password is delivered; and HealthSyncAudit retains its approved 30-day policy. Invite-only is rejected. The prior Profile 1 two-OTP bootstrap remains a separate legacy account path, not a prerequisite for unrelated user registration. Runtime activation is controlled by the protected configuration workflow and takes effect at the next ordinary deploy.
 
 Still required before production activation:
 

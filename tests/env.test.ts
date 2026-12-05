@@ -19,6 +19,39 @@ describe("environment validation", () => {
     });
   });
 
+  it("accepts public signup without a Profile 1 bootstrap or owner email binding", () => {
+    expect(validateEnv({
+      ...validEnv,
+      AUTH_PUBLIC_REGISTRATION_ENABLED: "true",
+      AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED: "false",
+      BREVO_API_KEY: "isolated-test-provider-key",
+      BREVO_SENDER_EMAIL: "noreply@example.invalid",
+      BREVO_SENDER_NAME: "BodyCast Test",
+    })).toMatchObject({
+      AUTH_PUBLIC_REGISTRATION_ENABLED: "true",
+      AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED: "false",
+    });
+  });
+
+  it("accepts the production public-signup flags without a legacy owner email", () => {
+    expect(validateEnv({
+      ...validEnv,
+      NODE_ENV: "production",
+      IOS_SHORTCUT_API_KEY: "isolated-production-shortcut-key",
+      BETTER_AUTH_SECRET: "isolated-production-auth-secret-0123456789",
+      BETTER_AUTH_URL: "https://bodycast.example.invalid",
+      AUTH_TRUSTED_PROXIES: "127.0.0.1/32",
+      AUTH_PUBLIC_REGISTRATION_ENABLED: "true",
+      AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED: "false",
+      BREVO_API_KEY: "isolated-test-provider-key",
+      BREVO_SENDER_EMAIL: "noreply@example.invalid",
+      BREVO_SENDER_NAME: "BodyCast Test",
+    })).toMatchObject({
+      AUTH_PUBLIC_REGISTRATION_ENABLED: "true",
+      AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED: "false",
+    });
+  });
+
   it("reports missing critical variables without exposing secrets", () => {
     expect(() => validateEnv({ NODE_ENV: "test" })).toThrow(
       /DATABASE_URL.*IOS_SHORTCUT_API_KEY/,

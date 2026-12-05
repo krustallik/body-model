@@ -61,7 +61,13 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("environment: production");
     expect(workflow).toContain("secrets.SSH_PRIVATE_KEY");
     expect(workflow).toContain("secrets.SSH_HOST_FINGERPRINT");
-    expect(workflow).toContain("secrets.AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED");
+    expect(workflow).not.toContain("AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED");
+    expect(remote).toContain('AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED=false');
+    expect(remote).toContain('AUTH_PUBLIC_REGISTRATION_ENABLED=true');
+    expect(remote).toContain('auth_config_bootstrap_disabled');
+    expect(remote).toContain('auth_config_public_registration_enabled');
+    expect(remote).toContain('auth_config_public_otp_quota_valid');
+    expect(remote).toContain('AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT');
     expect(workflow).toContain("secrets.BREVO_API_KEY");
     expect(workflow).toContain('StrictHostKeyChecking=yes');
     expect(workflow).toContain("BODYCAST_SCHEMA_HANDOFF_SHA256");

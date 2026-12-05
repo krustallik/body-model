@@ -275,6 +275,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM HUP
 
+FAILURE_STAGE=input_validation
 decode_input() {
   [[ "${!1-}" =~ ^[A-Za-z0-9+/]*={0,2}$ ]] || {
     echo "Protected configuration input is malformed." >&2
@@ -310,6 +311,7 @@ unset BODYCAST_DEPLOY_PATH_B64 BODYCAST_APP_HOST_B64 BODYCAST_BREVO_API_KEY_B64
   exit 1
 }
 
+FAILURE_STAGE=checkout_validation
 DEPLOY_CANONICAL="$(realpath -e -- "$DEPLOY_PATH")"
 [[ "$DEPLOY_CANONICAL" == "$DEPLOY_PATH" && -d "$DEPLOY_PATH" && ! -L "$DEPLOY_PATH" ]] || {
   echo "The configured BodyCast deployment path is not canonical." >&2
@@ -328,6 +330,7 @@ ORIGIN_URL="$(git -C "$DEPLOY_PATH" remote get-url origin)"
 }
 # Reuse only release primitives whose bytes match exact main. The server
 # checkout may serve an older app SHA, so its HEAD is intentionally not pinned.
+FAILURE_STAGE=release_lock_validation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-lock.sh" "$RELEASE_LOCK_SHA256" "lock" || exit 1
 cd -- "$DEPLOY_PATH"
 [[ "$(git rev-parse --absolute-git-dir 2>/dev/null)" == "$GIT_DIR" ]] || {
@@ -344,12 +347,14 @@ bodycast_acquire_production_release_lock
   echo "The BodyCast checkout changed or is dirty under the release lock." >&2
   exit 1
 }
+FAILURE_STAGE=release_helpers_validation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-lock.sh" "$RELEASE_LOCK_SHA256" "lock" || exit 1
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-marker.sh" "$RELEASE_MARKER_SHA256" "marker" || exit 1
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256" "schema handoff validator" || exit 1
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256" "app capabilities dependency" || exit 1
 verify_pinned_release_file "$DEPLOY_PATH/docker-compose.prod.yml" "$PROD_COMPOSE_SHA256" "production Compose" || exit 1
 
+FAILURE_STAGE=deploy_key_validation
 if [[ "$ORIGIN_URL" == "git@github.com:krustallik/body-model.git" ]]; then
   GITHUB_DEPLOY_KEY="/root/.ssh/bodycast_github_deploy"
   [[ -f "$GITHUB_DEPLOY_KEY" && ! -L "$GITHUB_DEPLOY_KEY" \
@@ -360,6 +365,7 @@ if [[ "$ORIGIN_URL" == "git@github.com:krustallik/body-model.git" ]]; then
   }
   export GIT_SSH_COMMAND="ssh -i $GITHUB_DEPLOY_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"
 fi
+FAILURE_STAGE=remote_main_verification
 export GIT_TERMINAL_PROMPT=0
 REMOTE_MAIN="$(git -C "$DEPLOY_PATH" ls-remote origin refs/heads/main | awk 'NR == 1 { print $1 }')" || {
   echo "The current BodyCast main SHA could not be verified from the production checkout." >&2
@@ -370,6 +376,7 @@ REMOTE_MAIN="$(git -C "$DEPLOY_PATH" ls-remote origin refs/heads/main | awk 'NR 
   exit 1
 }
 
+FAILURE_STAGE=runtime_env_validation
 ENV_FILE="$DEPLOY_PATH/.env"
 [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" && "$(stat -c '%u' "$ENV_FILE")" == "0" ]] || {
   echo "The BodyCast runtime environment file is absent or not root-owned." >&2
@@ -430,6 +437,7 @@ db_state() {
   docker inspect --format '{{.Id}}|{{.State.Running}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.RestartCount}}' bodycast-db-prod 2>/dev/null
 }
 
+FAILURE_STAGE=live_container_validation
 APP_BEFORE="$(app_state)" || { echo "The existing BodyCast app container is unavailable." >&2; exit 1; }
 DB_BEFORE="$(db_state)" || { echo "The existing BodyCast PostgreSQL container is unavailable." >&2; exit 1; }
 APP_ID_BEFORE="${APP_BEFORE%%|*}"
@@ -467,8 +475,10 @@ else
     exit 1
   }
 fi
+FAILURE_STAGE=public_endpoint_validation
 PUBLIC_STATE_BEFORE="$(capture_public_state before)" || exit 1
 
+FAILURE_STAGE=proxy_validation
 CADDY_IDS="$(docker ps -aq --filter name=caddy)"
 CADDY_MATCHES=0
 CADDY_IP=""
@@ -487,6 +497,7 @@ done <<< "$CADDY_IDS"
   exit 1
 }
 
+FAILURE_STAGE=runtime_env_content_validation
 DB_LINES_BEFORE="$(awk -F= '$1 == "DATABASE_URL" { count++; print } END { if (count != 1) exit 1 }' "$ENV_FILE")" || {
   echo "DATABASE_URL must occur exactly once in the existing runtime environment." >&2; exit 1;
 }
@@ -518,6 +529,7 @@ CANDIDATE_DIGEST="$(sha256sum "$CANDIDATE_ENV" | awk '{print $1}')"
   echo "The candidate environment did not preserve database and Shortcut entries exactly." >&2; exit 1;
 }
 
+FAILURE_STAGE=candidate_compose_validation
 COMPOSE_DIR="$TEMP_ROOT/compose"
 mkdir -m 700 "$COMPOSE_DIR"
 cp -- "$DEPLOY_PATH/docker-compose.prod.yml" "$COMPOSE_DIR/docker-compose.prod.yml"

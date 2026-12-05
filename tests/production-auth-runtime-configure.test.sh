@@ -164,6 +164,18 @@ grep -Fq 'BODYCAST_PROD_COMPOSE_SHA256' "$WORKFLOW"
 grep -Fq 'auth_config_failure_stage' "$WORKFLOW"
 grep -Fq 'Protected remote configuration failure stage:' "$WORKFLOW"
 grep -Fq 'FAILURE_STAGE=preflight' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=input_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=checkout_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=release_lock_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=release_helpers_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=deploy_key_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=remote_main_verification' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=runtime_env_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=live_container_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=public_endpoint_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=proxy_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=runtime_env_content_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=candidate_compose_validation' "$SCRIPT"
 grep -Fq 'FAILURE_STAGE=candidate_validation' "$SCRIPT"
 grep -Fq 'FAILURE_STAGE=atomic_update' "$SCRIPT"
 grep -Fq 'FAILURE_STAGE=post_commit_validation' "$SCRIPT"
@@ -207,14 +219,14 @@ if (end < 0) throw new Error("Could not find the protected workflow parser termi
 const parser = workflow.slice(bodyStart, end).split(/\r?\n/).map((line) => line.replace(/^          /, "")).join("\n");
 writeFileSync(process.argv[3], parser);
 NODE
-printf '%s\n' 'auth_config_failure_stage=candidate_validation' > "$TEMP/remote-config-stage.out"
+printf '%s\n' 'auth_config_failure_stage=release_helpers_validation' > "$TEMP/remote-config-stage.out"
 if node --input-type=module - "$TEMP/remote-config-stage.out" 1 < "$TEMP/auth-config-parser.mjs" \
   > "$TEMP/parser.stdout" 2> "$TEMP/parser.stderr"; then
   echo "A failed remote run must stay failed while exposing its allowlisted diagnostic stage." >&2
   exit 1
 fi
-grep -Fxq 'auth_config_failure_stage=candidate_validation' "$TEMP/parser.stdout"
-grep -Fq 'Protected remote configuration failure stage: candidate_validation.' "$TEMP/parser.stderr"
+grep -Fxq 'auth_config_failure_stage=release_helpers_validation' "$TEMP/parser.stdout"
+grep -Fq 'Protected remote configuration failure stage: release_helpers_validation.' "$TEMP/parser.stderr"
 printf '%s\n' 'auth_config_failure_stage=unexpected_secret' > "$TEMP/remote-config-invalid-stage.out"
 if node --input-type=module - "$TEMP/remote-config-invalid-stage.out" 1 < "$TEMP/auth-config-parser.mjs" \
   > "$TEMP/parser-invalid.stdout" 2> "$TEMP/parser-invalid.stderr"; then

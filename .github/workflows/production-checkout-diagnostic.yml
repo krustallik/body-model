@@ -397,7 +397,6 @@ jobs:
               echo "The full production report and fingerprints remain in the private ephemeral runner directory and are not uploaded. Only bounded escaped blocker messages follow. This diagnostic grants no migration or deployment authorization."
               node --input-type=module - "$DB_RESULT" <<'NODE'
           import { readFileSync } from "node:fs";
-          import { sanitizeConflictingLockDiagnostics } from "./scripts/production-migration-preflight.mjs";
           const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
           if (!Array.isArray(result.blockers) || result.blockers.some((item) => typeof item !== "string")) {
             throw new Error("Read-only database diagnostic result has no valid blocker list.");
@@ -409,11 +408,17 @@ jobs:
           process.stdout.write(`Blocker count: ${result.blockers.length}\n`);
           for (const blocker of result.blockers.slice(0, 100)) process.stdout.write(`- ${escapeMarkdown(blocker)}\n`);
           if (result.blockers.length > 100) process.stdout.write(`- ${result.blockers.length - 100} additional blockers omitted.\n`);
-          const locks = sanitizeConflictingLockDiagnostics(result.conflictingLocks);
-          if (locks?.totalCount) process.stdout.write(`Sanitized DDL lock details: ${JSON.stringify(locks)}\n`);
           NODE
             } | tee -a "$GITHUB_STEP_SUMMARY"
           fi
+          node --input-type=module - "$DB_RESULT" <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
+          import { readFileSync } from "node:fs";
+          import { sanitizeConflictingLockDiagnostics } from "./scripts/production-migration-preflight.mjs";
+          const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
+          const locks = sanitizeConflictingLockDiagnostics(result.conflictingLocks);
+          if (locks === null) process.stdout.write("Sanitized DDL lock details unavailable: malformed lock inventory.\n");
+          else process.stdout.write(`Sanitized DDL lock details: ${JSON.stringify(locks)}\n`);
+          NODE
 
       - name: Remove temporary SSH credentials
         if: always()

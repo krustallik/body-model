@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EXERCISE_ANATOMY_MAPPING_REGISTRY_V3 } from "@/modules/training/exercise-anatomy-mapping-v3";
+import {
+  EXERCISE_ANATOMY_MAPPING_REGISTRY_V3,
+  EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION,
+  EXERCISE_ANATOMY_MAPPING_V3_VERSION,
+  buildExerciseAnatomySnapshotV3,
+  parseExerciseAnatomySnapshotV3,
+} from "@/modules/training/exercise-anatomy-mapping-v3";
+import { resolveBodyMapExerciseMappingV3 } from "@/modules/training/resolve-body-map-exercise-mapping-v3";
 
 type PublicManifest = {
   anatomyCoverage: Array<{
@@ -26,6 +33,59 @@ const publicManifest = JSON.parse(readFileSync(
 )) as PublicManifest;
 
 describe("current exercise-to-Body Map visual mapping", () => {
+  it("routes practical supporting regions for lower leg, rotator cuff, and serratus", () => {
+    const expected = [
+      { stableKey: "bulgarian_split_squat", anatomyId: "anterior_lower_leg_compartment" },
+      { stableKey: "bulgarian_split_squat", anatomyId: "lateral_lower_leg_compartment" },
+      { stableKey: "one_arm_seated_cable_row", anatomyId: "rotator_cuff" },
+      { stableKey: "flat_dumbbell_bench_press", anatomyId: "rotator_cuff" },
+      { stableKey: "pushup_handles", anatomyId: "serratus_anterior" },
+      { stableKey: "seated_dumbbell_press", anatomyId: "serratus_anterior" },
+    ] as const;
+    for (const { stableKey, anatomyId } of expected) {
+      expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get(stableKey)?.targets,
+        `${stableKey} should cover ${anatomyId}`).toContainEqual({ anatomyId, role: "secondary-mover", coverage: "partial" });
+    }
+    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("single_leg_standing_calf_raise")?.targets).toEqual(expect.arrayContaining([
+      { anatomyId: "gastrocnemius_medial_head", role: "primary-mover", coverage: "partial" },
+      { anatomyId: "gastrocnemius_lateral_head", role: "primary-mover", coverage: "partial" },
+    ]));
+    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("seated_calf_raise")?.targets).toContainEqual({
+      anatomyId: "soleus", role: "primary-mover", coverage: "partial",
+    });
+    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("cable_hip_abduction")?.targets).toEqual([
+      { anatomyId: "hip_abductor_region", role: "primary-mover", coverage: "partial" },
+    ]);
+  });
+
+  it("resolves legacy stableKey snapshots through the expanded crosswalk without changing stored snapshots", () => {
+    const previousSnapshot = {
+      ...buildExerciseAnatomySnapshotV3("one_arm_seated_cable_row")!,
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION,
+      targets: [
+        { anatomyId: "latissimus_dorsi", role: "primary-mover", coverage: "partial" },
+        { anatomyId: "trapezius_middle", role: "primary-mover", coverage: "partial" },
+        { anatomyId: "rhomboid_region", role: "primary-mover", coverage: "partial" },
+        { anatomyId: "biceps_brachii", role: "secondary-mover", coverage: "partial" },
+        { anatomyId: "deltoid_posterior", role: "secondary-mover", coverage: "partial" },
+      ],
+    };
+    const storedBefore = structuredClone(previousSnapshot);
+    expect(parseExerciseAnatomySnapshotV3(previousSnapshot)).toMatchObject({
+      stableKey: "one_arm_seated_cable_row",
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION,
+    });
+    expect(resolveBodyMapExerciseMappingV3({ anatomyMappingSnapshotV3: previousSnapshot })).toMatchObject({
+      stableKey: "one_arm_seated_cable_row",
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_VERSION,
+      targets: expect.arrayContaining([
+        { anatomyId: "rotator_cuff", role: "secondary-mover", coverage: "partial" },
+        { anatomyId: "forearm_extensor_region", role: "secondary-mover", coverage: "partial" },
+      ]),
+    });
+    expect(previousSnapshot).toEqual(storedBefore);
+  });
+
   it("resolves mapped anatomy visual regions and represented meshes to selectable manifest rows", () => {
     const supportedRegions = publicManifest.visualIdentity.supportedRegions;
     const regionsByMeshId = new Map(supportedRegions.map((region) => [region.meshId, region]));

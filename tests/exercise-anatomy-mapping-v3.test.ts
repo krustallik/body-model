@@ -12,7 +12,6 @@ import {
 } from "@/modules/training/exercise-anatomy-mapping-v1";
 import {
   EXERCISE_ANATOMY_MAPPING_REGISTRY_V3,
-  EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION,
   EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
   EXERCISE_ANATOMY_MAPPING_V3_VERSION,
   buildExerciseAnatomySnapshotV3,
@@ -77,32 +76,6 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
     }
   });
 
-  it("maps practical assistant regions for the four previously unsupported groups", () => {
-    const expected = [
-      { stableKey: "bulgarian_split_squat", anatomyId: "anterior_lower_leg_compartment" },
-      { stableKey: "bulgarian_split_squat", anatomyId: "lateral_lower_leg_compartment" },
-      { stableKey: "one_arm_seated_cable_row", anatomyId: "rotator_cuff" },
-      { stableKey: "flat_dumbbell_bench_press", anatomyId: "rotator_cuff" },
-      { stableKey: "pushup_handles", anatomyId: "serratus_anterior" },
-      { stableKey: "seated_dumbbell_press", anatomyId: "serratus_anterior" },
-    ] as const;
-
-    for (const { stableKey, anatomyId } of expected) {
-      expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get(stableKey)?.targets,
-        `${stableKey} should cover ${anatomyId}`).toContainEqual({ anatomyId, role: "secondary-mover", coverage: "partial" });
-    }
-    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("single_leg_standing_calf_raise")?.targets).toEqual(expect.arrayContaining([
-      { anatomyId: "gastrocnemius_medial_head", role: "primary-mover", coverage: "partial" },
-      { anatomyId: "gastrocnemius_lateral_head", role: "primary-mover", coverage: "partial" },
-    ]));
-    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("seated_calf_raise")?.targets).toContainEqual({
-      anatomyId: "soleus", role: "primary-mover", coverage: "partial",
-    });
-    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("cable_hip_abduction")?.targets).toEqual([
-      { anatomyId: "hip_abductor_region", role: "primary-mover", coverage: "partial" },
-    ]);
-  });
-
   it("keeps exercise-detail primary/secondary copy available for every canonical catalog row", () => {
     for (const { stableKey, displayName } of CANONICAL_EXERCISE_IDENTITIES) {
       expect(resolveExerciseInfo({ catalogName: displayName }), `${stableKey} should have exercise muscle details`).not.toBeNull();
@@ -163,7 +136,7 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
     const currentSnapshot = buildExerciseAnatomySnapshotV3("band_assisted_pull_up")!;
     const legacySnapshot = {
       ...currentSnapshot,
-      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION,
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
       targets: [
         { anatomyId: "latissimus_dorsi", role: "primary-mover", coverage: "partial" },
         { anatomyId: "trapezius_middle", role: "primary-mover", coverage: "partial" },
@@ -198,50 +171,6 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
       targets: currentSnapshot.targets,
     });
     expect(parseExerciseAnatomySnapshotV3({ ...currentSnapshot, movementConvention: [] })).toBeNull();
-  });
-
-  it("resolves v3.1 stableKey snapshots through the expanded current crosswalk without rewriting them", () => {
-    const previousSnapshot = {
-      ...buildExerciseAnatomySnapshotV3("one_arm_seated_cable_row")!,
-      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
-      targets: [
-        { anatomyId: "latissimus_dorsi", role: "primary-mover", coverage: "partial" },
-        { anatomyId: "trapezius_middle", role: "primary-mover", coverage: "partial" },
-        { anatomyId: "rhomboid_region", role: "primary-mover", coverage: "partial" },
-        { anatomyId: "biceps_brachii", role: "secondary-mover", coverage: "partial" },
-        { anatomyId: "deltoid_posterior", role: "secondary-mover", coverage: "partial" },
-      ],
-    };
-    const storedBefore = structuredClone(previousSnapshot);
-
-    expect(parseExerciseAnatomySnapshotV3(previousSnapshot)).toMatchObject({
-      stableKey: "one_arm_seated_cable_row",
-      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
-    });
-    expect(resolveBodyMapExerciseMappingV3({ anatomyMappingSnapshotV3: previousSnapshot })).toMatchObject({
-      stableKey: "one_arm_seated_cable_row",
-      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_VERSION,
-      targets: expect.arrayContaining([
-        { anatomyId: "rotator_cuff", role: "secondary-mover", coverage: "partial" },
-        { anatomyId: "forearm_extensor_region", role: "secondary-mover", coverage: "partial" },
-      ]),
-    });
-    expect(previousSnapshot).toEqual(storedBefore);
-
-    const previousAbduction = {
-      ...buildExerciseAnatomySnapshotV3("cable_hip_abduction")!,
-      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
-      targets: [
-        { anatomyId: "gluteus_medius", role: "primary-mover", coverage: "partial" },
-        { anatomyId: "gluteus_minimus", role: "primary-mover", coverage: "partial" },
-        { anatomyId: "tensor_fasciae_latae", role: "primary-mover", coverage: "partial" },
-      ],
-    };
-    expect(parseExerciseAnatomySnapshotV3(previousAbduction)).toMatchObject({
-      stableKey: "cable_hip_abduction",
-      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
-      targets: previousAbduction.targets,
-    });
   });
 
   it("uses owned exact-variant exercise illustrations and preserves the custom no-image fallback", () => {

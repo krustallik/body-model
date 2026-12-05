@@ -6,7 +6,9 @@ import type { AnatomyIdV2 } from "./body-map-catalog-v2";
 
 /** Current qualitative exercise-to-anatomy crosswalk; it is not a muscle-dose model. */
 export const EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION = "bodycast-exercise-anatomy-mapping-v3.0.0" as const;
-export const EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION = "bodycast-exercise-anatomy-mapping-v3.1.0" as const;
+/** Preserve the former public name for callers that construct v3.0 snapshots. */
+export const EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION = EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION;
+export const EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION = "bodycast-exercise-anatomy-mapping-v3.1.0" as const;
 export const EXERCISE_ANATOMY_MAPPING_V3_VERSION = "bodycast-exercise-anatomy-mapping-v3.2.0" as const;
 export const EXERCISE_ANATOMY_TAXONOMY_V3_VERSION = "bodycast-anatomy-taxonomy-v2" as const;
 export const EXERCISE_ANATOMY_SNAPSHOT_V3_CONTRACT = "bodycast-exercise-anatomy-snapshot-v3" as const;
@@ -20,7 +22,7 @@ export type ExerciseAnatomyMappingV3Target = {
   coverage: "partial";
 };
 export type ExerciseAnatomyMappingV3 = {
-  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION;
+  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION;
   taxonomyVersion: typeof EXERCISE_ANATOMY_TAXONOMY_V3_VERSION;
   stableKey: CanonicalExerciseStableKey;
   coverage: "partial";
@@ -29,7 +31,7 @@ export type ExerciseAnatomyMappingV3 = {
 };
 export type ExerciseAnatomySnapshotV3 = {
   contractVersion: typeof EXERCISE_ANATOMY_SNAPSHOT_V3_CONTRACT;
-  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION;
+  mappingVersion: typeof EXERCISE_ANATOMY_MAPPING_V3_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION;
   taxonomyVersion: typeof EXERCISE_ANATOMY_TAXONOMY_V3_VERSION;
   stableKey: CanonicalExerciseStableKey;
   availability: "available";
@@ -205,12 +207,14 @@ const previousTargetsV31Overrides: Partial<Record<CanonicalExerciseStableKey, re
   ],
 };
 
-function buildPreviousExerciseAnatomySnapshotV3(stableKey: string, version: typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION): ExerciseAnatomySnapshotV3 | null {
+function buildPreviousExerciseAnatomySnapshotV3(stableKey: string, version: typeof EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION): ExerciseAnatomySnapshotV3 | null {
   const current = buildExerciseAnatomySnapshotV3(stableKey);
   if (!current) return null;
-  const targets = previousTargetsV31Overrides[current.stableKey]
-    ?? current.targets.filter((target) => !targetsAddedInV32[current.stableKey]?.includes(target.anatomyId));
-  const versionOneTargets = version === EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION && (stableKey === "pull_up" || stableKey === "band_assisted_pull_up")
+  const targets = version === EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION
+    ? previousTargetsV31Overrides[current.stableKey]
+      ?? current.targets.filter((target) => !targetsAddedInV32[current.stableKey]?.includes(target.anatomyId))
+    : current.targets.filter((target) => !targetsAddedInV32[current.stableKey]?.includes(target.anatomyId));
+  const versionOneTargets = version === EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION && (stableKey === "pull_up" || stableKey === "band_assisted_pull_up")
     ? [
         { anatomyId: "latissimus_dorsi", role: "primary-mover" as const, coverage: "partial" as const },
         { anatomyId: "trapezius_middle", role: "primary-mover" as const, coverage: "partial" as const },
@@ -231,7 +235,7 @@ function buildPreviousExerciseAnatomySnapshotV3(stableKey: string, version: type
 export function parseExerciseAnatomySnapshotV3(value: unknown): ExerciseAnatomySnapshotV3 | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const raw = value as Record<string, unknown>;
-  const expected = raw.mappingVersion === EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION || raw.mappingVersion === EXERCISE_ANATOMY_MAPPING_V3_LEGACY_VERSION
+  const expected = raw.mappingVersion === EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION || raw.mappingVersion === EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION
     ? (typeof raw.stableKey === "string" ? buildPreviousExerciseAnatomySnapshotV3(raw.stableKey, raw.mappingVersion) : null)
     : (raw.mappingVersion === EXERCISE_ANATOMY_MAPPING_V3_VERSION && typeof raw.stableKey === "string"
       ? buildExerciseAnatomySnapshotV3(raw.stableKey)

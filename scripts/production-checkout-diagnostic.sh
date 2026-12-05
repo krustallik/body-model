@@ -961,6 +961,29 @@ emit git_index_owner_matches_effective_user "$(bool "$([[ "$INDEX_UID" == "$EUID
 
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   emit docker_daemon_available yes
+  docker_default_bridge_network_status=not_checked
+  docker0_interface_status=not_checked
+  if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+    docker_default_bridge_network_status=unavailable
+    bridge_identity=""
+    if bridge_identity="$(docker network inspect --format '{{.Name}}|{{.Driver}}|{{.Scope}}' bridge 2>/dev/null)"; then
+      if [[ "$bridge_identity" == "bridge|bridge|local" ]]; then
+        docker_default_bridge_network_status=available
+      else
+        docker_default_bridge_network_status=mismatch
+      fi
+    fi
+    docker0_interface_status=unavailable
+    if command -v ip >/dev/null 2>&1; then
+      if ip link show dev docker0 >/dev/null 2>&1; then
+        docker0_interface_status=present
+      else
+        docker0_interface_status=absent
+      fi
+    fi
+  fi
+  emit docker_default_bridge_network_status "$docker_default_bridge_network_status"
+  emit docker0_interface_status "$docker0_interface_status"
   production_db_ready=false
   if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
   caddy_named_inventory="unknown"
@@ -1342,6 +1365,8 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   fi
 else
   emit docker_daemon_available no
+  emit docker_default_bridge_network_status unavailable
+  emit docker0_interface_status unavailable
   emit bodycast_db_prod_found unknown
   emit bodycast_app_prod_found unavailable
   emit bodycast_app_prod_state unavailable

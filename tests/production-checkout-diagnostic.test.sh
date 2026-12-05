@@ -18,6 +18,13 @@ if [[ "$1" == info ]]; then
   [[ "${DOCKER_INFO_FAIL:-0}" == 0 ]] || exit 91
   exit 0
 fi
+if [[ "$1" == network ]]; then
+  [[ "$#" == 5 && "${2:-}" == inspect && "${3:-}" == --format \
+    && "${4:-}" == '{{.Name}}|{{.Driver}}|{{.Scope}}' && "${5:-}" == bridge ]] || exit 88
+  [[ "${DOCKER_BRIDGE_NETWORK_FAIL:-0}" == 0 ]] || exit 87
+  printf '%s\n' "${DOCKER_BRIDGE_NETWORK_OUTPUT:-bridge|bridge|local}"
+  exit 0
+fi
 if [[ "$1" == compose ]]; then
   [[ "$#" == 6 && "${2:-}" == -f && "${3:-}" == docker-compose.prod.yml \
     && "${4:-}" == config && "${5:-}" == --format && "${6:-}" == json ]] || exit 89
@@ -283,7 +290,13 @@ RESPONSE
     ;;
 esac
 CURL
-chmod +x "$FIXTURE_BIN/docker" "$FIXTURE_BIN/curl"
+cat > "$FIXTURE_BIN/ip" <<'IP'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "$*" == "link show dev docker0" ]] || exit 89
+[[ "${IP_DOCKER0_STATUS:-present}" == present ]]
+IP
+chmod +x "$FIXTURE_BIN/docker" "$FIXTURE_BIN/curl" "$FIXTURE_BIN/ip"
 : > "$FIXTURE_ROOT/curl-events"
 : > "$FIXTURE_ROOT/docker-events"
 
@@ -444,6 +457,8 @@ assert_field "$CLEAN_REPORT" tracked_unstaged_path_count 0
 assert_field "$CLEAN_REPORT" tracked_staged_path_count 0
 assert_field "$CLEAN_REPORT" untracked_path_count 0
 assert_field "$CLEAN_REPORT" docker_daemon_available yes
+assert_field "$CLEAN_REPORT" docker_default_bridge_network_status available
+assert_field "$CLEAN_REPORT" docker0_interface_status present
 assert_field "$CLEAN_REPORT" caddy_named_container_inventory gymbeam-caddy
 if [[ "$IS_LINUX" == 1 ]]; then
   assert_field "$CLEAN_REPORT" route_diagnostic_status available
@@ -804,6 +819,8 @@ fi
 
 DOCKER_UNAVAILABLE_REPORT="$(DOCKER_INFO_FAIL=1 run_inspector "$TEST_REPO")"
 assert_field "$DOCKER_UNAVAILABLE_REPORT" docker_daemon_available no
+assert_field "$DOCKER_UNAVAILABLE_REPORT" docker_default_bridge_network_status unavailable
+assert_field "$DOCKER_UNAVAILABLE_REPORT" docker0_interface_status unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_found unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_release_matches_current_main unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" bodycast_app_prod_image_release_label_status unavailable
@@ -819,6 +836,10 @@ assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_target_date
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" caddy_named_container_inventory unknown
 assert_field "$DOCKER_UNAVAILABLE_REPORT" deploy_rollback_pin_state unknown
+
+DOCKER_BRIDGE_UNAVAILABLE_REPORT="$(DOCKER_BRIDGE_NETWORK_FAIL=1 IP_DOCKER0_STATUS=absent run_inspector "$TEST_REPO")"
+assert_field "$DOCKER_BRIDGE_UNAVAILABLE_REPORT" docker_default_bridge_network_status unavailable
+assert_field "$DOCKER_BRIDGE_UNAVAILABLE_REPORT" docker0_interface_status absent
 
 CADDY_VARIANT_REPORT="$(DOCKER_CADDY_NAMES=gymbeam-caddy-1 run_inspector "$TEST_REPO")"
 assert_field "$CADDY_VARIANT_REPORT" caddy_named_container_inventory gymbeam-caddy-1

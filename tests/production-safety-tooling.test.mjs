@@ -572,6 +572,21 @@ describe("disposable restore safety gate", () => {
 });
 
 describe("workflow mutation boundary", () => {
+  it("rehearses the Training manifest from the exact 79-migration production predecessor", async () => {
+    const workflow = (await readFile(new URL("../.github/workflows/production-migration-safety-ci.yml", import.meta.url), "utf8"))
+      .replace(/\r\n/g, "\n");
+    const setupStart = workflow.indexOf("# Production advances from the 77-migration Auth release");
+    const trainingPreflight = workflow.indexOf('SESSION_CONTEXT_CANONICAL_FINGERPRINT_BEFORE=');
+    expect(setupStart).toBeGreaterThanOrEqual(0);
+    expect(trainingPreflight).toBeGreaterThan(setupStart);
+    const setup = workflow.slice(setupStart, trainingPreflight);
+    expect(setup).toContain("20261121130000_training_plan_intent");
+    expect(setup).toContain("20261122140000_session_load_assessment");
+    expect(setup).toContain('test "$training_baseline_count" = 79');
+    expect(setup).toContain('test "$training_applied_count" = 79');
+    expect(setup).toContain('npx prisma migrate deploy --schema "$training_baseline_root/prisma/schema.prisma"');
+  });
+
   it("keeps only the safety-only unit and syntax checks while retaining the shell regression", async () => {
     const safetyWorkflow = (await readFile(new URL("../.github/workflows/production-migration-safety-ci.yml", import.meta.url), "utf8"))
       .replace(/\r\n/g, "\n");

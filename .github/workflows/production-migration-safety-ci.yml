@@ -346,7 +346,7 @@ jobs:
           BODYCAST_DYNAMIC_MIGRATION_TEST_DATABASE_URL: postgresql://bodycast:bodycast_ci_only@127.0.0.1:5432/bodycast
         run: node scripts/ci/programless-session-migration-postgres-smoke.mjs
 
-      - name: Rehearse the exact Auth manifest from the pinned 74-migration baseline
+      - name: Rehearse Auth and training schema manifests from the pinned 74-migration baseline
         env:
           BASELINE_SHA: 0f93f37dd6a4208cfc74331a0fb4c063c542c6bd
           AUTH_RELEASE_SHA: 18e67d53856af1f4742bbe9626abbd005b70e8bf
@@ -532,7 +532,27 @@ jobs:
           NODE
             exit "$postflight_status"
           fi
-          # Rehearse the later 77-to-79 schema as a separate exact manifest.
+          # Production advances from the 77-migration Auth release through the
+          # two already-reviewed training-context migrations before the current
+          # 8-migration release. Build that exact 79-migration predecessor so
+          # the Training preflight checks the same baseline as production.
+          training_baseline_root="$RUNNER_TEMP/bodycast-training-79-baseline"
+          mkdir -p "$training_baseline_root"
+          cp -a "$auth_release_root/." "$training_baseline_root/"
+          for migration in \
+            20261121130000_training_plan_intent \
+            20261122140000_session_load_assessment; do
+            cp -a "$GITHUB_WORKSPACE/prisma/migrations/$migration" \
+              "$training_baseline_root/prisma/migrations/"
+          done
+          training_baseline_count="$(find "$training_baseline_root/prisma/migrations" -mindepth 2 -maxdepth 2 -name migration.sql -type f | wc -l | tr -d ' ')"
+          test "$training_baseline_count" = 79
+          DATABASE_URL="$DATABASE_URL" npx prisma migrate deploy --schema "$training_baseline_root/prisma/schema.prisma"
+          training_applied_count="$(psql "$DATABASE_URL" --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+            --command='SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')"
+          test "$training_applied_count" = 79
+
+          # Rehearse the later 79-to-current schema as a separate exact manifest.
           export BODYCAST_TEST_DATABASE_URL=postgresql://bodycast:bodycast_ci_only@127.0.0.1:5432/bodycast
           SESSION_CONTEXT_CANONICAL_FINGERPRINT_BEFORE="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
           [[ "$SESSION_CONTEXT_CANONICAL_FINGERPRINT_BEFORE" =~ ^[a-f0-9]{64}$ ]] || {

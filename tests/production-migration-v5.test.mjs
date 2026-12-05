@@ -639,7 +639,11 @@ function validTrainingSessionContextPreflightReport({ applied = false } = {}) {
     }
     object.present = applied;
     object.kind = applied ? (name.includes(".") ? "column" : "constraint") : "missing";
-    object.signature = applied ? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name] : null;
+    object.signature = applied
+      ? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name]
+        ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes[name]
+        ?? "reviewed-signature"
+      : null;
   }
   report.tables = Object.fromEntries(TRAINING_SESSION_CONTEXT_MANIFEST.requiredTablesBefore.map((name) => [
     name, { exists: true, estimatedRows: 1, totalBytes: 128 },
@@ -1732,8 +1736,22 @@ describe("V5 closed migration manifest and full pending set", () => {
     const duplicate = evaluateProductionMigrationTree([...dirs, dirs[0]], TRAINING_SESSION_CONTEXT_MANIFEST.id);
     expect(duplicate.blockers).toContain("Release tree contains duplicate migration directory names.");
 
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects).not.toContain("StrengthDiarySession.sessionLoadAssessment");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectsBefore).toContain("StrengthDiarySession.sessionLoadAssessment");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectsBefore).toContain("ProgramExercise.plannedRepsMin");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects).toContain("Profile.healthSyncPreferences");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["Profile.healthSyncPreferences"])
+      .toBe("jsonb|nullable=false|default='{\"fat\": true, \"carbs\": true, \"steps\": true, \"weight\": true, \"protein\": true, \"calories\": true, \"walkingSpeed\": true, \"sleepDuration\": true, \"bodyFatPercent\": true, \"trainingMinutes\": true, \"walkingDistance\": true, \"restingHeartRate\": true, \"watchForStrengthTraining\": true}'::jsonb");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["StrengthDiarySession_manual_retrospective_date_check"])
+      .toBe("c|validated=true|table=\"StrengthDiarySession\"|definition=CHECK (\"entryMode\"::text = 'MANUAL_RETROSPECTIVE'::text AND \"trainingLocalDate\"::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text AND \"webStartedAt\" IS NULL AND \"webEndedAt\" IS NULL AND \"effectiveAccountingAt\" IS NULL AND \"matchedWorkoutId\" IS NULL AND \"matchStatus\"::text = 'UNMATCHED'::text AND \"matchMethod\"::text = 'MANUAL'::text OR \"entryMode\"::text <> 'MANUAL_RETROSPECTIVE'::text AND \"trainingLocalDate\" IS NULL)");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["BodyCompositionReferenceMeasurement.weightUncertaintyKg"])
+      .toBe("numeric(7,3)|nullable=true|default=");
+    for (const name of TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects) {
+      expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name], `${name} postflight signature`).toBeTruthy();
+    }
+
     const partial = structuredClone(preReport);
-    partial.objects.find((object) => object.name === "StrengthDiarySession.sessionLoadAssessment").present = true;
+    partial.objects.find((object) => object.name === "Profile.healthSyncPreferences").present = true;
     expect(evaluateProductionPreflight(partial, dirs, TRAINING_SESSION_CONTEXT_MANIFEST.id).blockers.join(" "))
       .toContain("Migration output objects already exist");
     const wrongBaseline = structuredClone(preReport);
@@ -1753,6 +1771,14 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(postflight.ready, postflight.blockers.join(" | ")).toBe(true);
     expect(postReport.objects.find((object) => object.name === "StrengthDiarySession.sessionLoadAssessment")?.signature)
       .toBe("character varying(16)|nullable=true|default=");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["BodyCompositionReferenceMeasurement.weightUncertaintyKg"])
+      .toBe("numeric(7,3)|nullable=true|default=");
+    const invalidBodyCompositionNullability = structuredClone(postReport);
+    invalidBodyCompositionNullability.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement.weightUncertaintyKg").signature
+      = "numeric(7,3)|nullable=false|default=";
+    expect(evaluateProductionPostflight(invalidBodyCompositionNullability, dirs, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
+      expectedDatabase: "bodycast_restore", expectedRole: "bodycast",
+    }).blockers.join(" ")).toContain("Postflight schema signatures differ from the exact reviewed contract");
 
     const changedConstraint = structuredClone(postReport);
     changedConstraint.objects.find((object) => object.name === "StrengthDiarySession_session_load_assessment_check").signature += " OR TRUE";

@@ -1951,6 +1951,83 @@ const TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES = Object.freeze({
   "StrengthSet_rest_before_seconds_check": "c|validated=true|table=\"StrengthSet\"|definition=CHECK (\"restBeforeSeconds\" IS NULL OR \"restBeforeSeconds\" >= 0 AND \"restBeforeSeconds\" <= 86400)",
 });
 const TRAINING_SESSION_CONTEXT_OBJECTS = Object.freeze(Object.keys(TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES).sort());
+// These are the schema objects introduced by the currently pending
+// training-session-context release migrations. The context fields above are
+// already part of the authenticated production baseline; treating all of
+// them as pending outputs rejects a database whose migration history is
+// correct.
+const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS = Object.freeze([
+  "TrainingRefreshJob.manualRecalculationGeneration",
+  "Profile.healthSyncPreferences",
+  "StrengthDiarySession.trainingLocalDate",
+  "StrengthDiarySession_manual_retrospective_date_check",
+  "StrengthDiarySession_profileId_trainingLocalDate_idx",
+  "BodyCompositionReferenceMeasurement",
+  "BodyCompositionReferenceMeasurement_id_seq",
+  "BodyCompositionReferenceMeasurement.id",
+  "BodyCompositionReferenceMeasurement.profileId",
+  "BodyCompositionReferenceMeasurement.measuredOn",
+  "BodyCompositionReferenceMeasurement.enteredAt",
+  "BodyCompositionReferenceMeasurement.source",
+  "BodyCompositionReferenceMeasurement.deviceModel",
+  "BodyCompositionReferenceMeasurement.deviceModelKey",
+  "BodyCompositionReferenceMeasurement.protocolNotes",
+  "BodyCompositionReferenceMeasurement.weightKg",
+  "BodyCompositionReferenceMeasurement.bodyFatPercent",
+  "BodyCompositionReferenceMeasurement.weightUncertaintyKg",
+  "BodyCompositionReferenceMeasurement.bodyFatUncertaintyPercentagePoints",
+  "BodyCompositionReferenceMeasurement.uncertaintyBasis",
+  "BodyCompositionReferenceMeasurement.schemaVersion",
+  "BodyCompositionReferenceMeasurement_pkey",
+  "BodyCompositionReferenceMeasurement_profileId_fkey",
+  "BodyCompositionReferenceMeasurement_source_check",
+  "BodyCompositionReferenceMeasurement_device_model_check",
+  "BodyCompositionReferenceMeasurement_weight_check",
+  "BodyCompositionReferenceMeasurement_body_fat_check",
+  "BodyCompositionReferenceMeasurement_weight_uncertainty_check",
+  "BodyCompositionReferenceMeasurement_body_fat_uncertainty_check",
+  "BodyCompositionReferenceMeasurement_uncertainty_basis_check",
+  "BodyCompositionReferenceMeasurement_uncertainty_presence_check",
+  "BodyCompositionReferenceMeasurement_schema_version_check",
+  "BodyCompositionReferenceMeasurement_profileId_measuredOn_deviceModelKey_key",
+  "BodyCompositionReferenceMeasurement_profileId_enteredAt_idx",
+].sort());
+const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES = Object.freeze({
+  "TrainingRefreshJob.manualRecalculationGeneration": "integer|nullable=false|default=0",
+  "Profile.healthSyncPreferences": "jsonb|nullable=false|default='{\"fat\": true, \"carbs\": true, \"steps\": true, \"weight\": true, \"protein\": true, \"calories\": true, \"walkingSpeed\": true, \"sleepDuration\": true, \"bodyFatPercent\": true, \"trainingMinutes\": true, \"walkingDistance\": true, \"restingHeartRate\": true, \"watchForStrengthTraining\": true}'::jsonb",
+  "StrengthDiarySession.trainingLocalDate": "character varying(10)|nullable=true|default=",
+  "StrengthDiarySession_manual_retrospective_date_check": "c|validated=true|table=\"StrengthDiarySession\"|definition=CHECK (\"entryMode\"::text = 'MANUAL_RETROSPECTIVE'::text AND \"trainingLocalDate\"::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text AND \"webStartedAt\" IS NULL AND \"webEndedAt\" IS NULL AND \"effectiveAccountingAt\" IS NULL AND \"matchedWorkoutId\" IS NULL AND \"matchStatus\"::text = 'UNMATCHED'::text AND \"matchMethod\"::text = 'MANUAL'::text OR \"entryMode\"::text <> 'MANUAL_RETROSPECTIVE'::text AND \"trainingLocalDate\" IS NULL)",
+  "StrengthDiarySession_profileId_trainingLocalDate_idx": "unique=false|valid=true|definition=CREATE INDEX \"StrengthDiarySession_profileId_trainingLocalDate_idx\" ON public.\"StrengthDiarySession\" USING btree (\"profileId\", \"trainingLocalDate\")",
+  "BodyCompositionReferenceMeasurement": "relkind=r",
+  "BodyCompositionReferenceMeasurement_id_seq": "sequence=integer|start=1|increment=1|min=1|max=2147483647|ownedBy=BodyCompositionReferenceMeasurement.id",
+  "BodyCompositionReferenceMeasurement.id": "integer|nullable=false|default=nextval('\\\"BodyCompositionReferenceMeasurement_id_seq\\\"'::regclass)",
+  "BodyCompositionReferenceMeasurement.profileId": "integer|nullable=false|default=",
+  "BodyCompositionReferenceMeasurement.measuredOn": "date|nullable=false|default=",
+  "BodyCompositionReferenceMeasurement.enteredAt": "timestamp(3) with time zone|nullable=false|default=CURRENT_TIMESTAMP",
+  "BodyCompositionReferenceMeasurement.source": "character varying(16)|nullable=false|default='INBODY'::character varying",
+  "BodyCompositionReferenceMeasurement.deviceModel": "character varying(80)|nullable=false|default=",
+  "BodyCompositionReferenceMeasurement.deviceModelKey": "character varying(80)|nullable=false|default=",
+  "BodyCompositionReferenceMeasurement.protocolNotes": "character varying(500)|nullable=true|default=",
+  "BodyCompositionReferenceMeasurement.weightKg": "numeric(7,3)|nullable=false|default=",
+  "BodyCompositionReferenceMeasurement.bodyFatPercent": "numeric(6,3)|nullable=false|default=",
+  "BodyCompositionReferenceMeasurement.weightUncertaintyKg": "numeric(7,3)|nullable=true|default=",
+  "BodyCompositionReferenceMeasurement.bodyFatUncertaintyPercentagePoints": "numeric(6,3)|nullable=true|default=",
+  "BodyCompositionReferenceMeasurement.uncertaintyBasis": "character varying(32)|nullable=false|default=",
+  "BodyCompositionReferenceMeasurement.schemaVersion": "integer|nullable=false|default=1",
+  "BodyCompositionReferenceMeasurement_pkey": "p|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=PRIMARY KEY (id)",
+  "BodyCompositionReferenceMeasurement_profileId_fkey": "f|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=FOREIGN KEY (\"profileId\") REFERENCES \"Profile\"(id) ON UPDATE CASCADE ON DELETE CASCADE",
+  "BodyCompositionReferenceMeasurement_source_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (source::text = 'INBODY'::text)",
+  "BodyCompositionReferenceMeasurement_device_model_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (length(btrim(\"deviceModel\"::text)) > 0 AND \"deviceModelKey\"::text = lower(btrim(\"deviceModel\"::text)))",
+  "BodyCompositionReferenceMeasurement_weight_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"weightKg\" > 0::numeric AND \"weightKg\" <= 1000::numeric)",
+  "BodyCompositionReferenceMeasurement_body_fat_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"bodyFatPercent\" >= 0::numeric AND \"bodyFatPercent\" <= 100::numeric)",
+  "BodyCompositionReferenceMeasurement_weight_uncertainty_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"weightUncertaintyKg\" > 0::numeric AND \"weightUncertaintyKg\" <= 1000::numeric)",
+  "BodyCompositionReferenceMeasurement_body_fat_uncertainty_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"bodyFatUncertaintyPercentagePoints\" > 0::numeric AND \"bodyFatUncertaintyPercentagePoints\" <= 100::numeric)",
+  "BodyCompositionReferenceMeasurement_uncertainty_basis_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"uncertaintyBasis\"::text = ANY (ARRAY['device-reported'::character varying, 'published-study'::character varying, 'operator-estimate'::character varying, 'unquantified'::character varying]::text[]))",
+  "BodyCompositionReferenceMeasurement_uncertainty_presence_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"uncertaintyBasis\"::text = 'unquantified'::text AND \"weightUncertaintyKg\" IS NULL AND \"bodyFatUncertaintyPercentagePoints\" IS NULL OR \"uncertaintyBasis\"::text <> 'unquantified'::text AND \"weightUncertaintyKg\" IS NOT NULL AND \"bodyFatUncertaintyPercentagePoints\" IS NOT NULL)",
+  "BodyCompositionReferenceMeasurement_schema_version_check": "c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"schemaVersion\" = 1)",
+  "BodyCompositionReferenceMeasurement_profileId_measuredOn_deviceModelKey_key": "unique=true|valid=true|definition=CREATE UNIQUE INDEX \"BodyCompositionReferenceMeasurement_profileId_measuredOn_device\" ON public.\"BodyCompositionReferenceMeasurement\" USING btree (\"profileId\", \"measuredOn\", \"deviceModelKey\")",
+  "BodyCompositionReferenceMeasurement_profileId_enteredAt_idx": "unique=false|valid=true|definition=CREATE INDEX \"BodyCompositionReferenceMeasurement_profileId_enteredAt_idx\" ON public.\"BodyCompositionReferenceMeasurement\" USING btree (\"profileId\", \"enteredAt\")",
+});
 const V7_DAILY_SOURCE_OBJECTS = Object.freeze([
   "function:physiology_v7_daily_source_trigger()",
   ...V7_BASELINE_DAILY_SOURCE_TRIGGERS,
@@ -1961,16 +2038,20 @@ const V7_DAILY_SOURCE_BASELINE_SIGNATURES = Object.freeze({
 });
 const TRAINING_SESSION_CONTEXT_BASELINE_ABSENT = new Set(AUTH_MULTIUSER_MANIFEST.postflightAbsentObjects);
 const TRAINING_SESSION_CONTEXT_BASELINE_OBJECTS = Object.freeze(
-  [...AUTH_MULTIUSER_MANIFEST.postflightObjects.filter((name) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)), ...V7_DAILY_SOURCE_OBJECTS].sort(),
+  [...AUTH_MULTIUSER_MANIFEST.postflightObjects.filter((name) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)), ...V7_DAILY_SOURCE_OBJECTS, ...TRAINING_SESSION_CONTEXT_OBJECTS].sort(),
 );
 const TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_INCLUDES = Object.freeze(Object.fromEntries(
-  Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureIncludes)
-    .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
+  [
+    ...Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureIncludes)
+      .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
+    ...Object.entries(TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES),
+  ],
 ));
 const TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_EQUALS = Object.freeze(Object.fromEntries(
   [
     ...Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureEquals)
       .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
+    ...Object.entries(TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES),
     ...Object.entries(V7_DAILY_SOURCE_BASELINE_SIGNATURES),
   ],
 ));
@@ -1993,16 +2074,17 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
   requiredObjectsBefore: TRAINING_SESSION_CONTEXT_BASELINE_OBJECTS,
   requiredObjectSignatureIncludes: TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_INCLUDES,
   requiredObjectSignatureEquals: TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_EQUALS,
-  partialObjects: TRAINING_SESSION_CONTEXT_OBJECTS,
+  partialObjects: TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS,
   requiredAbsentObjectsBefore: Object.freeze([
     ...AUTH_MULTIUSER_MANIFEST.postflightAbsentObjects,
-    ...TRAINING_SESSION_CONTEXT_OBJECTS,
+    ...TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS,
   ].sort()),
   postflightAbsentObjects: AUTH_MULTIUSER_MANIFEST.postflightAbsentObjects,
   postflightSignatureIncludes: Object.freeze({
     ...AUTH_MULTIUSER_MANIFEST.postflightSignatureIncludes,
     ...TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_INCLUDES,
     ...TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES,
+    ...TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES,
     "function:physiology_v7_daily_source_trigger()": V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE,
     ...V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES,
     "function:physiology_v7_workout_source_trigger()": V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE,
@@ -2012,6 +2094,7 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
     ...AUTH_MULTIUSER_MANIFEST.postflightSignatureEquals,
     ...TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_EQUALS,
     ...TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES,
+    ...TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES,
     "function:physiology_v7_daily_source_trigger()": V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE,
     ...V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES,
     "function:physiology_v7_workout_source_trigger()": V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE,
@@ -2020,6 +2103,7 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
   postflightObjects: Object.freeze([
     ...AUTH_MULTIUSER_MANIFEST.postflightObjects,
     ...TRAINING_SESSION_CONTEXT_OBJECTS,
+    ...TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS,
     ...V7_DAILY_SOURCE_OBJECTS,
   ]),
   ddlLockTargets: Object.freeze([

@@ -245,7 +245,8 @@ bodycast_loaded_serving_upstream() {
 }
 
 bodycast_reconcile_unknown_route() {
-  local marker_dir marker upstream staged recovery_stage="" staged_count=0 marker_present=false staged_route=false
+  local marker_dir marker upstream loaded_upstream staged recovery_stage="" staged_count=0 marker_present=false staged_route=false
+  local -a staged_files=()
   marker_dir="$(dirname "$CADDY_ROUTES_PATH")"
   marker="$marker_dir/.bodycast-route-unknown"
   if [[ -e "$marker" || -L "$marker" ]]; then marker_present=true; fi
@@ -270,10 +271,45 @@ bodycast_reconcile_unknown_route() {
     }
     staged_count=$((staged_count + 1))
     recovery_stage="$staged"
+    staged_files+=("$staged")
   done
   if [[ "$marker_present" != true && "$staged_count" -gt 0 ]]; then
-    echo "A staged route exists without its unresolved marker; route ownership is ambiguous and automatic reconciliation is blocked." >&2
-    return 1
+    upstream="$(bodycast_serving_upstream_from_route_file)" || return 1
+    loaded_upstream="$(bodycast_loaded_serving_upstream)" || return 1
+    [[ "$upstream" == "bodycast-app-prod" && "$loaded_upstream" == "$upstream" ]] || {
+      echo "A staged route exists without its unresolved marker; route ownership is ambiguous and automatic reconciliation is blocked. It is not an exact unpublished production route." >&2
+      return 1
+    }
+    for staged in "${staged_files[@]}"; do
+      [[ "$(bodycast_serving_upstream_from_route_file "$staged")" == "bodycast-app-prod" ]] || {
+        echo "A staged route exists without its unresolved marker; route ownership is ambiguous and automatic reconciliation is blocked. It is not an exact unpublished production route." >&2
+        return 1
+      }
+    done
+    bodycast_verify_exact_serving_route bodycast-app-prod || return 1
+    BODYCAST_BLUE_GREEN_SERVING=1 bodycast_probe_public_current_app || return 1
+    [[ ! -e "$marker" && ! -L "$marker" ]] || {
+      echo "Route recovery evidence changed during unpublished-stage validation; automatic reconciliation is blocked." >&2
+      return 1
+    }
+    for staged in "${staged_files[@]}"; do
+      [[ -f "$staged" && ! -L "$staged" \
+        && "$(bodycast_serving_upstream_from_route_file "$staged")" == "bodycast-app-prod" ]] || {
+        echo "A staged route changed during unpublished-stage validation; automatic reconciliation is blocked." >&2
+        return 1
+      }
+      rm -f -- "$staged" || {
+        echo "An exact unpublished production route stage could not be removed." >&2
+        return 1
+      }
+    done
+    sync -f "$marker_dir" || {
+      echo "Unpublished production route stages were removed but cleanup was not durable." >&2
+      return 1
+    }
+    bodycast_route_state_known || return 1
+    printf 'Removed %s exact unpublished production route stage(s) after confirming the loaded production route is healthy.\n' "$staged_count" >&2
+    return 0
   fi
   if [[ "$marker_present" == true && "$staged_count" -gt 0 ]]; then
     [[ "$staged_count" -eq 1 ]] || {

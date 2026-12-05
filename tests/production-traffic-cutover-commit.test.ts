@@ -639,6 +639,49 @@ describe("serving-route commit boundary", () => {
     expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("true");
   }, 30_000);
 
+  it.skipIf(!bashAvailable)("removes only exact unpublished production stages when disk, loaded route, and public health agree", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routeParent = path.dirname(fixture.routes);
+    const stagedPaths = Array.from({ length: 4 }, (_, index) =>
+      path.join(routeParent, `.bodycast-route-stage.unpublished-${index}`));
+    for (const stagedPath of stagedPaths) writeFileSync(stagedPath, servingRoute("bodycast-app-prod"));
+
+    const result = runFixture(fixture,
+      "source scripts/production-route-primitives.sh; bodycast_reconcile_unknown_route",
+      { BODYCAST_BLUE_GREEN_SERVING: "1" });
+    const eventsPath = path.join(fixture.root, "events.log");
+    const events = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : "";
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.stderr).toContain("Removed 4 exact unpublished production route stage(s)");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(servingRoute("bodycast-app-prod"));
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim()).toBe("bodycast-app-prod");
+    expect(readdirSync(routeParent).some((name) => name.startsWith(".bodycast-route-stage."))).toBe(false);
+    expect(events).not.toContain("caddy-reload:");
+    expect(events).not.toMatch(/compose|live-route-mutation/);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("keeps an unpublished candidate stage when the live production route is healthy", () => {
+    const fixture = prepareBlueGreenServingFixture();
+    const routeParent = path.dirname(fixture.routes);
+    const candidateStage = path.join(routeParent, ".bodycast-route-stage.unpublished-candidate");
+    writeFileSync(candidateStage, servingRoute("bodycast-app-candidate"));
+
+    const result = runFixture(fixture,
+      "source scripts/production-route-primitives.sh; bodycast_reconcile_unknown_route",
+      { BODYCAST_BLUE_GREEN_SERVING: "1" });
+    const eventsPath = path.join(fixture.root, "events.log");
+    const events = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : "";
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("not an exact unpublished production route");
+    expect(existsSync(candidateStage)).toBe(true);
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(servingRoute("bodycast-app-prod"));
+    expect(readFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "utf8").trim()).toBe("bodycast-app-prod");
+    expect(events).not.toContain("caddy-reload:");
+    expect(events).not.toMatch(/compose|live-route-mutation/);
+  }, 30_000);
+
   it.skipIf(!bashAvailable)("keeps an Auth candidate blocked when its saved prior route stage is missing", () => {
     const { fixture } = prepareBlueGreenAuthServingFixture();
     const routePath = path.join(fixture.routes, "bodycast.caddy");

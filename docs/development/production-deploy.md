@@ -319,7 +319,12 @@ route; the exact parent app reads the same session back within 30 seconds. A
 successful automatic restoration may leave no unresolved-route marker; route
 reconciliation may then be a no-op, but the parent must still be verified as
 current-serving with no staged route files before the next rotation. A staged
-route without its marker remains fail-closed. Only after that does the rehearsal
+route without its marker remains fail-closed unless every staged file is the
+exact production serving route, the live route and loaded Caddy upstream both
+resolve to that same production slot, and public health/readiness passes. Under
+the release lock, that narrowly verified state can remove only those unserved
+production route stages. Candidate, maintenance, malformed, or mismatched route
+state stays blocked for explicit reconciliation. Only after that does the rehearsal
 complete a BLUE-to-GREEN deployment and a healthy GREEN-to-BLUE slot rotation.
 A synthetic
 PostgreSQL write ledger uses the existing empty-install `HealthCheck` table,

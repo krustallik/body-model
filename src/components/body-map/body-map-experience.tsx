@@ -505,11 +505,6 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
   const activeExposure = selectedGroup
     ? (delivery === "public" ? (analyticsGroup ?? exposureStates.find(({ groupId }) => groupId === selectedGroup.groupId)) : exposureStates.find(({ groupId }) => groupId === selectedGroup.groupId)) ?? null
     : null;
-  const selectedAnatomy = analyticsGroup?.anatomy.find(({ anatomyId }) => anatomyId === selectedSubregion?.anatomyId) ?? null;
-  const selectedAnatomyCoverage = selectedSubregion && manifest
-    ? manifest.anatomyCoverage.find(({ anatomyId }) => anatomyId === selectedSubregion.anatomyId)
-    : null;
-
   const onCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     pointerGesture.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
   };
@@ -548,8 +543,7 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
     : analyticsRequestState === "loading" ? uk ? "ЗАВАНТАЖЕННЯ ЖУРНАЛУ" : "LOADING DIARY"
       : analyticsRequestState === "unauthorized" ? uk ? "ПОТРІБЕН ВХІД" : "SIGN IN REQUIRED"
         : analyticsRequestState === "error" ? uk ? "АНАЛІТИКА НЕДОСТУПНА" : "ANALYTICS UNAVAILABLE"
-          : analytics?.coverage.mapping === "partial" ? uk ? "ЧАСТКОВІ ДАНІ ЖУРНАЛУ" : "PARTIAL DIARY DATA"
-            : analytics?.coverage.mapping === "complete-for-input" ? uk ? "ДАНІ З ЖУРНАЛУ" : "DIARY DATA"
+          : analytics ? uk ? "ДАНІ З ЖУРНАЛУ" : "DIARY DATA"
               : uk ? "ЗАПИСІВ НЕМАЄ" : "NO DIARY RECORDS";
 
   if (loadError || !manifest || !assetUrl) {
@@ -718,7 +712,6 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
             {delivery === "development" && <div className={styles.metricCard} data-testid="group-report"><span>{uk ? "Демонстраційна експозиція" : "Demo exposure"}</span><strong>{exposureLabel(activeExposure, uk)}</strong><small>{uk ? "Фіктивні демодані; це не історія тренувань." : "Fixture data only; this is not training history."}</small></div>}
             <h3>{uk ? "М’язи та частини" : "Muscles and regions"}</h3>
             <SubregionList group={selectedGroup} manifest={manifest} locale={locale} onSelect={selectSubregion} />
-            <p className={styles.coverageNotice}>{uk ? "Підхід потрапляє до частини м’яза лише тоді, коли це підтримує збережений мапінг вправи. Дані про групу не розподіляються довільно між її частинами." : "Sets are assigned to a muscle part only when the stored exercise mapping supports it. Group totals are not arbitrarily split across child regions."}</p>
             <details className={styles.otherGroups}><summary>{uk ? "Усі групи м’язів" : "All muscle groups"}</summary><GroupList groups={manifest.bodyMapGroups} exposureStates={exposureStates} hoveredGroupId={hoveredGroupId} onHover={setHoveredGroupId} onSelect={selectGroup} compact locale={locale} /></details>
           </>}
 
@@ -732,10 +725,8 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
               && deepDetailAnatomyId === selectedSubregion.anatomyId
               ? <p className={styles.coverageNotice} data-testid="deep-context-status">{uk ? "Показано вибрану глибоку структуру. Поверхневі м’язи цієї групи тимчасово приглушені; решта тіла залишається видимою." : "The selected deep structure is shown in place. Superficial muscles in this group are temporarily muted; the rest of the body remains visible."}</p>
               : null}
-            {selectedAnatomyCoverage?.visualAvailability === "unavailable" ? <p className={styles.coverageNotice} data-testid="source-geometry-unavailable">{uk ? "У BodyParts3D немає відповідної геометрії для цієї структури. Штучну модель не показуємо." : "No matching BodyParts3D geometry is available for this structure. No synthetic mesh is shown."}</p> : null}{selectedAnatomyCoverage?.visualAvailability === "partial" ? <p className={styles.coverageNotice} data-testid="source-geometry-partial">{uk ? "Геометрія цієї структури в BodyParts3D неповна." : "This structure has partial geometry in BodyParts3D."}</p> : null}
             {delivery === "public" && <BodyMapTrainingAnalyticsPanel key={`subregion:${selectedGroup.groupId}:${selectedSubregion.anatomyId}`} level="SUBREGION_DETAIL" months={analyticsMonths} onMonthsChange={setAnalyticsMonths} analytics={analytics} requestState={analyticsRequestState} groupLabel={selectedGroupLabel} anatomyId={selectedSubregion.anatomyId} anatomyLabel={selectedSubregionLabel} groupReport={analyticsGroup} />}
             {delivery === "development" && <div className={styles.metricCard}><span>{uk ? "Дані про цю частину" : "Subregion exposure"}</span><strong>{uk ? "Недоступно в деморежимі" : "Unavailable in demo mode"}</strong><small>{uk ? "Демодані не підміняють ваш журнал." : "Demo fixtures never replace your diary."}</small></div>}
-            {selectedAnatomy?.mappingCoverage === "partial" && <p className={styles.coverageNotice}>{uk ? "Підрахунок частковий: мапінг вправи не охоплює всі відповідні анатомічні дані." : "The count is partial because exercise mappings do not cover all relevant anatomy."}</p>}
           </>}
 
           <footer className={styles.footer}>
@@ -745,28 +736,26 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
           </footer>
         </aside>
       </section>
-      <details className={styles.footnote}><summary>{uk ? "Модель та ліцензії" : "Assets & licenses"}</summary><p>{uk ? <>Версійна анатомічна модель BodyParts3D 4.0. <a href="https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/README_e.html" target="_blank" rel="noreferrer">Офіційний опис</a> зазначає ліцензію CC BY 4.0 та умови атрибуції. У заголовках архівних OBJ також залишилися старіші згадки CC BY-SA 2.1 Japan; цю розбіжність описано в повідомленні до моделі. Чотири відсутні об’єми м’язів є навчальними наближеннями BodyCast і потребують анатомічної перевірки.</> : <>Versioned BodyParts3D 4.0 anatomy. The <a href="https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/README_e.html" target="_blank" rel="noreferrer">official documentation</a> states CC BY 4.0 and attribution terms. Archived OBJ headers also retain older CC BY-SA 2.1 Japan notices; this discrepancy is disclosed in the bundled notice. Four missing muscle volumes are BodyCast educational approximations and need anatomy review.</>}</p></details>
+    <details className={styles.footnote}><summary>{uk ? "Модель та ліцензії" : "Assets & licenses"}</summary><p>{uk ? <>Версійна анатомічна модель BodyParts3D 4.0. <a href="https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/README_e.html" target="_blank" rel="noreferrer">Офіційний опис</a> зазначає ліцензію CC BY 4.0 та умови атрибуції. У заголовках архівних OBJ також залишилися старіші згадки CC BY-SA 2.1 Japan; цю розбіжність описано в повідомленні до моделі.</> : <>Versioned BodyParts3D 4.0 anatomy. The <a href="https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/README_e.html" target="_blank" rel="noreferrer">official documentation</a> states CC BY 4.0 and attribution terms. Archived OBJ headers also retain older CC BY-SA 2.1 Japan notices; this discrepancy is disclosed in the bundled notice.</>}</p></details>
     </main>
   );
 }
 
 function exposureLabel(exposure: ExposureState | null | undefined, uk: boolean) {
-  if (!exposure) return uk ? "Недоступно" : "Unavailable";
-  if (exposure.status === "recorded-direct") return `${uk ? (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Прямі й допоміжні записані підходи" : "Прямі записані підходи") : (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Recorded direct and assisting exposure" : "Recorded direct exposure")}${exposure.mappingCoverage === "partial" ? ` · ${uk ? "мапінг частковий" : "partial mapping"}` : exposure.mappingCoverage === "unknown" ? ` · ${uk ? "охоплення невідоме" : "coverage unknown"}` : ""}`;
-  if (exposure.status === "recorded-indirect") return `${uk ? "Допоміжні записані підходи" : "Recorded indirect exposure"}${exposure.mappingCoverage === "partial" ? ` · ${uk ? "мапінг частковий" : "partial mapping"}` : exposure.mappingCoverage === "unknown" ? ` · ${uk ? "охоплення невідоме" : "coverage unknown"}` : ""}`;
-  if (exposure.status === "partial-mapping") return uk ? "Частковий мапінг" : "Partial mapping";
-  if (exposure.status === "unavailable") return uk ? "Недоступно" : "Unavailable";
-  return uk ? "Немає зіставлених записів" : "No recorded mapped exposure";
+  if (!exposure) return uk ? "Немає записаних підходів" : "No recorded sets";
+  if (exposure.status === "recorded-direct") return uk ? (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Основні й допоміжні підходи" : "Основні підходи") : (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Primary and assisting sets" : "Primary sets");
+  if (exposure.status === "recorded-indirect") return uk ? "Допоміжні підходи" : "Assisting sets";
+  return uk ? "Немає записаних підходів" : "No recorded sets";
 }
 
 function exposureCountLabel(exposure: ExposureState | null | undefined, uk: boolean) {
-  if (!exposure || [exposure.directUniqueSetCount, exposure.indirectUniqueSetCount, exposure.totalUniqueSetCount].every((value) => value === null)) return null;
-  const format = (value: number | null) => value === null
-    ? (uk ? "н/д" : "n/a")
-    : new Intl.NumberFormat(uk ? "uk-UA" : "en-US").format(value);
+  if (!exposure) return null;
+  const { directUniqueSetCount, indirectUniqueSetCount, totalUniqueSetCount } = exposure;
+  if (directUniqueSetCount === null || indirectUniqueSetCount === null || totalUniqueSetCount === null) return null;
+  const format = (value: number) => new Intl.NumberFormat(uk ? "uk-UA" : "en-US").format(value);
   return uk
-    ? `Прямі: ${format(exposure.directUniqueSetCount)} · допоміжні: ${format(exposure.indirectUniqueSetCount)} · унікальні разом: ${format(exposure.totalUniqueSetCount)}`
-    : `Direct: ${format(exposure.directUniqueSetCount)} · assisting: ${format(exposure.indirectUniqueSetCount)} · unique total: ${format(exposure.totalUniqueSetCount)}`;
+    ? `Основні: ${format(directUniqueSetCount)} · допоміжні: ${format(indirectUniqueSetCount)} · унікальні разом: ${format(totalUniqueSetCount)}`
+    : `Primary: ${format(directUniqueSetCount)} · assisting: ${format(indirectUniqueSetCount)} · unique total: ${format(totalUniqueSetCount)}`;
 }
 
 function selectedSubregionMeshIds(group: ManifestGroup, anatomyId: AnatomyIdV2): string[] {
@@ -786,8 +775,7 @@ function GroupList({ groups, exposureStates, hoveredGroupId, onHover, onSelect, 
   const stateByGroup = new Map(exposureStates.map((state) => [state.groupId, state]));
   const recorded = groups.filter((group) => ["recorded-direct", "recorded-indirect"].includes(stateByGroup.get(group.groupId)?.status ?? ""))
     .sort((left, right) => Number(stateByGroup.get(left.groupId)?.status !== "recorded-direct") - Number(stateByGroup.get(right.groupId)?.status !== "recorded-direct"));
-  const uncertain = groups.filter((group) => ["partial-mapping", "unavailable"].includes(stateByGroup.get(group.groupId)?.status ?? ""));
-  const withoutRecorded = groups.filter((group) => stateByGroup.get(group.groupId)?.status === "no-recorded-mapped-exposure");
+  const withoutRecorded = groups.filter((group) => !["recorded-direct", "recorded-indirect"].includes(stateByGroup.get(group.groupId)?.status ?? ""));
   const renderGroup = (group: ManifestGroup, muted = false) => {
     const exposure = stateByGroup.get(group.groupId);
     const counts = exposureCountLabel(exposure, uk);
@@ -808,8 +796,7 @@ function GroupList({ groups, exposureStates, hoveredGroupId, onHover, onSelect, 
   };
   return <div className={`${styles.groupList} ${compact ? styles.groupListCompact : ""}`}>
     {recorded.length > 0 && <section className={styles.exposureSection}><h3>{uk ? "Записані підходи" : "Recorded exposure"}</h3>{recorded.map((group) => renderGroup(group))}</section>}
-    {uncertain.length > 0 && <section className={styles.exposureSection}><h3>{uk ? "Частково або недоступно" : "Partial or unavailable"}</h3>{uncertain.map((group) => renderGroup(group))}</section>}
-    {withoutRecorded.length > 0 && <section className={styles.exposureSection}><h3>{uk ? "Немає зіставлених записів" : "No recorded mapped exposure"}</h3>{withoutRecorded.map((group) => renderGroup(group, true))}<p className={styles.muted}>{uk ? "Це означає лише, що в доступному журналі немає зіставлених підходів для цих груп; це не доводить відсутність тренувань." : "The supplied diary has no mapped sets for these groups; this does not establish inactivity."}</p></section>}
+    {withoutRecorded.length > 0 && <section className={styles.exposureSection}><h3>{uk ? "Інші групи" : "Other muscles"}</h3>{withoutRecorded.map((group) => renderGroup(group, true))}</section>}
     {groups.filter((group) => !stateByGroup.has(group.groupId)).map((group) => renderGroup(group, true))}
   </div>;
 }
@@ -821,7 +808,7 @@ function SubregionList({ group, manifest, locale, onSelect }: { group: ManifestG
       const representedMeshIds = subregion.representedMeshIds;
       const regionRows = manifest.visualIdentity.supportedRegions.filter(({ meshId }) => representedMeshIds.includes(meshId));
       const hasDeepGeometry = regionRows.some(({ depthLayer }) => depthLayer === "deep");
-      const availability = subregion.visualAvailability === "unavailable" ? uk ? "Немає в моделі джерела" : "Not represented in source model" : subregion.visualAvailability === "partial" ? uk ? "Часткове покриття джерела" : "Partial source coverage" : hasDeepGeometry ? uk ? "Містить глибокий м’яз" : "Includes deep muscle" : uk ? "Деталізація м’яза" : "Muscle detail";
+      const availability = hasDeepGeometry ? uk ? "Глибокий м’яз" : "Deep muscle" : uk ? "М’яз" : "Muscle";
       return <button key={subregion.anatomyId} data-testid={`subregion-${subregion.anatomyId}`} onClick={() => onSelect(subregion.anatomyId)}>
         <span>{bodyMapAnatomyLabel(subregion.anatomyId, subregion.label, locale)}</span><small>{availability}</small>
       </button>;

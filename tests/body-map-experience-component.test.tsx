@@ -344,10 +344,10 @@ describe("BodyMapExperience component lifecycle", () => {
   });
 
   it.each([
-    { mapping: "partial", expectedBadge: "PARTIAL DIARY DATA" },
+    { mapping: "partial", expectedBadge: "DIARY DATA" },
     { mapping: "complete-for-input", expectedBadge: "DIARY DATA" },
-    { mapping: "unknown", expectedBadge: "NO DIARY RECORDS" },
-  ])("presents successful analytics with $mapping mapping coverage", async ({ mapping, expectedBadge }) => {
+    { mapping: "unknown", expectedBadge: "DIARY DATA" },
+  ])("keeps internal $mapping mapping state out of the product badge", async ({ mapping, expectedBadge }) => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/analytics?")) return {
@@ -391,7 +391,7 @@ describe("BodyMapExperience component lifecycle", () => {
     await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("ANALYTICS UNAVAILABLE"));
   });
 
-  it("shows partial anatomy provenance in the selected region detail", async () => {
+  it("keeps internal partial mapping state out of selected muscle detail", async () => {
     const chestExposure = {
       groupId: "chest",
       source: "canonical-analytics-contract",
@@ -447,13 +447,13 @@ describe("BodyMapExperience component lifecycle", () => {
 
     render(<BodyMapExperience delivery="public" />);
 
-    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("PARTIAL DIARY DATA"));
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("DIARY DATA"));
     fireEvent.click(screen.getByTestId("group-select-chest"));
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
     fireEvent.click(screen.getByTestId("subregion-pectoralis_major_clavicular_head"));
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-region"))
       .toBe("pectoralis_major_clavicular_head"));
-    expect(screen.getByText(/count is partial because exercise mappings do not cover all relevant anatomy/)).toBeTruthy();
+    expect(screen.queryByText(/count is partial|partial mapping|coverage unknown/i)).toBeNull();
   });
 
   it("chooses conservative automatic quality on a low-core device", async () => {

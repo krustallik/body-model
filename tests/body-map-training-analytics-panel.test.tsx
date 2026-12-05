@@ -66,7 +66,7 @@ function analytics(sessions: BodyMapAnalyticsSessionInputV1[]): BodyMapTrainingA
   };
 }
 
-function renderMuscle(data: BodyMapTrainingAnalyticsResponseV1, onMonthsChange = vi.fn()) {
+function renderMuscle(data: BodyMapTrainingAnalyticsResponseV1, onMonthsChange = vi.fn(), anatomyId: "pectoralis_major_sternum" | null = null) {
   const groupReport = data.groups.find(({ groupId }) => groupId === "chest")!;
   return render(<BodyMapTrainingAnalyticsPanel
     level="GROUP_DETAIL"
@@ -75,8 +75,8 @@ function renderMuscle(data: BodyMapTrainingAnalyticsResponseV1, onMonthsChange =
     analytics={data}
     requestState="ready"
     groupLabel="Chest"
-    anatomyId={null}
-    anatomyLabel={null}
+    anatomyId={anatomyId}
+    anatomyLabel={anatomyId}
     groupReport={groupReport}
   />);
 }
@@ -142,29 +142,25 @@ describe("Body Map training analytics panel", () => {
     const coverage = screen.getByTestId("body-map-coverage-review");
     expect(coverage.querySelector("summary")?.textContent).toContain("1 sessions · 3 sets");
 
-    await user.click(within(coverage).getByText("Diary coverage and sources"));
+    await user.click(within(coverage).getByText("Training history"));
     await user.click(screen.getByTestId("coverage-filter-sessions"));
     expect(screen.getByTestId("coverage-filter-sessions").getAttribute("aria-expanded")).toBe("true");
     expect(within(screen.getByTestId("body-map-source-records")).getByRole("link", { name: "Review session" }).getAttribute("href")).toBe("/training/sessions/7");
     await user.click(within(screen.getByTestId("body-map-source-records")).getByRole("button", { name: "Close" }));
     expect(screen.queryByTestId("body-map-source-records")).toBeNull();
 
-    await user.click(screen.getByTestId("coverage-filter-mapped"));
-    expect(within(screen.getByTestId("body-map-source-records")).getAllByRole("listitem")).toHaveLength(2);
-    expect(within(screen.getByTestId("body-map-source-records")).getByText(/Set 1 · 8 reps · 20 kg · RIR 2/)).toBeTruthy();
     await user.click(screen.getByTestId("coverage-filter-recorded"));
     expect(within(screen.getByTestId("body-map-source-records")).getAllByRole("listitem")).toHaveLength(3);
-    await user.click(screen.getByTestId("coverage-filter-partial"));
-    expect(within(screen.getByTestId("body-map-source-records")).getByText(/15 kg band nominal/)).toBeTruthy();
-    await user.click(screen.getByTestId("coverage-filter-unmapped"));
-    expect(within(screen.getByTestId("body-map-source-records")).getByText("Not mapped to the Body Map")).toBeTruthy();
-    expect(within(screen.getByTestId("body-map-source-records")).getByRole("link", { name: "Review session" }).getAttribute("href")).toBe("/training/sessions/7?exercise=3");
+    expect(within(screen.getByTestId("body-map-source-records")).getByText(/Set 1 · 8 reps · 20 kg · RIR 2/)).toBeTruthy();
+    expect(within(coverage).queryByText("Partial mappings")).toBeNull();
+    expect(within(coverage).queryByText("Sets without mapping")).toBeNull();
+    expect(within(screen.getByTestId("body-map-source-records")).queryByText("Not mapped to the Body Map")).toBeNull();
   });
 
   it("renders an explicit empty source state when a coverage count has no records", async () => {
     const user = userEvent.setup();
     render(<BodyMapTrainingAnalyticsPanel level="OVERVIEW" months={3} onMonthsChange={vi.fn()} analytics={analytics([])} requestState="ready" groupLabel={null} anatomyId={null} anatomyLabel={null} groupReport={null} />);
-    await user.click(screen.getByText("Diary coverage and sources"));
+    await user.click(screen.getByText("Training history"));
     await user.click(screen.getByTestId("coverage-filter-sessions"));
     expect(screen.getByText("No completed source sessions are available.")).toBeTruthy();
     await user.click(screen.getByTestId("coverage-filter-recorded"));
@@ -189,6 +185,50 @@ describe("Body Map training analytics panel", () => {
     expect(screen.queryByText(/RIR\s*[:=]/i)).toBeNull();
     expect(screen.queryByText(/matched set pairs|unmapped sets|mapping coverage/i)).toBeNull();
     expect(screen.getByRole("combobox", { name: "Analysis period" })).toBeTruthy();
+  });
+
+  it("includes primary and assisting sets for a selected muscle exactly once with their role", async () => {
+    const user = userEvent.setup();
+    const data = analytics([20, 20, 22, 22, 24, 24].map((weightKg, index) => session({ id: index + 1, date: dates[index]!, weightKg })));
+    const chest = data.groups.find(({ groupId }) => groupId === "chest")!;
+    for (const [index, set] of chest.exercises[0]!.sets.entries()) {
+      set.directAnatomyIds = index === 0 ? [] : ["pectoralis_major_sternum"];
+      set.indirectAnatomyIds = index === 0 ? ["pectoralis_major_sternum"] : [];
+    }
+    renderMuscle(data, vi.fn(), "pectoralis_major_sternum");
+
+    await user.click(screen.getByTestId("body-map-exercise-list").querySelector("summary")!);
+    const exercise = screen.getByTestId("body-map-exercise-progress");
+    await user.click(exercise.querySelector("summary")!);
+    const rows = within(exercise).getAllByRole("listitem").filter((row) => row.hasAttribute("data-muscle-role"));
+    expect(rows).toHaveLength(18);
+    expect(rows.filter((row) => row.getAttribute("data-muscle-role") === "assisting")).toHaveLength(1);
+    expect(rows[0]?.getAttribute("data-muscle-role")).toBe("assisting");
+    expect(rows[0]?.textContent).toContain("Assisting role");
+    expect(rows[0]?.textContent).toContain("Set 1");
+  });
+
+  it("keeps assisting-only exercises visible when they are not part of progress comparisons", () => {
+    const data = analytics([20, 20, 22, 22, 24, 24].map((weightKg, index) => session({ id: index + 1, date: dates[index]!, weightKg })));
+    const chest = data.groups.find(({ groupId }) => groupId === "chest")!;
+    const assistedExercise = structuredClone(chest.exercises[0]!);
+    assistedExercise.stableKey = "flat_dumbbell_fly";
+    assistedExercise.exerciseName = "Dumbbell fly";
+    assistedExercise.sets = assistedExercise.sets.map((set) => ({
+      ...set,
+      id: set.id + 10_000,
+      directAnatomyIds: [],
+      indirectAnatomyIds: ["pectoralis_major_sternum"],
+    }));
+    chest.exercises.push(assistedExercise);
+    renderMuscle(data, vi.fn(), "pectoralis_major_sternum");
+
+    const assistedRows = within(screen.getByTestId("body-map-assisting-sets")).getAllByRole("listitem");
+    expect(assistedRows).toHaveLength(18);
+    expect(assistedRows.every((row) => row.getAttribute("data-muscle-role") === "assisting")).toBe(true);
+    expect(assistedRows[0]?.textContent).toContain("Dumbbell fly");
+    expect(assistedRows[0]?.textContent).toContain("Assisting role");
+    expect(assistedRows[0]?.querySelector("a")?.getAttribute("href")).toMatch(/^\/training\/sessions\//);
   });
 
   it("lists every analyzed exercise and keeps its records available when expanded", async () => {

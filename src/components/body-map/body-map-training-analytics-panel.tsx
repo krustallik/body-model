@@ -6,7 +6,6 @@ import type { AnatomyIdV2 } from "@/modules/training/body-map-catalog-v2";
 import type {
   BodyMapAnalyticsExerciseV1,
   BodyMapAnalyticsSetV1,
-  BodyMapAnalyticsCoverageSourceV1,
   BodyMapAnalyticsMonthsV1,
   BodyMapTrainingAnalyticsResponseV1,
 } from "@/modules/training/body-map-training-analytics-v1";
@@ -18,29 +17,17 @@ import styles from "./body-map-training-analytics-panel.module.css";
 
 type GroupReport = BodyMapTrainingAnalyticsResponseV1["groups"][number];
 type ViewLevel = "OVERVIEW" | "GROUP_DETAIL" | "SUBREGION_DETAIL";
-type CoverageSourceFilter = "sessions" | "recorded" | "mapped" | "partial" | "unmapped";
+type CoverageSourceFilter = "sessions" | "recorded";
 
 const COVERAGE_FILTERS: Array<{ key: CoverageSourceFilter; labelUk: string; labelEn: string }> = [
   { key: "sessions", labelUk: "Завершені сесії", labelEn: "Completed sessions" },
   { key: "recorded", labelUk: "Записані підходи", labelEn: "Recorded sets" },
-  { key: "mapped", labelUk: "Зіставлені підходи", labelEn: "Mapped sets" },
-  { key: "partial", labelUk: "Частковий мапінг", labelEn: "Partial mappings" },
-  { key: "unmapped", labelUk: "Підходи без мапінгу", labelEn: "Sets without mapping" },
 ];
 
 function coverageValue(analytics: BodyMapTrainingAnalyticsResponseV1, filter: CoverageSourceFilter): number {
   if (filter === "sessions") return analytics.coverage.completedSessionCount;
   if (filter === "recorded") return analytics.coverage.recordedSetCount;
-  if (filter === "mapped") return analytics.coverage.mappedSetCount;
-  if (filter === "partial") return analytics.coverage.partiallyMappedSetCount;
-  return analytics.coverage.unmappedSetCount;
-}
-
-function coverageRows(analytics: BodyMapTrainingAnalyticsResponseV1, filter: Exclude<CoverageSourceFilter, "sessions">): BodyMapAnalyticsCoverageSourceV1[] {
-  if (filter === "mapped") return analytics.coverage.sources.filter((source) => source.projectedToBodyMap);
-  if (filter === "partial") return analytics.coverage.sources.filter((source) => source.mappingCoverage === "partial");
-  if (filter === "unmapped") return analytics.coverage.sources.filter((source) => !source.projectedToBodyMap);
-  return analytics.coverage.sources;
+  return analytics.coverage.recordedSetCount;
 }
 
 function statusLabel(status: BodyMapMuscleProgressStatusV1, uk: boolean): string {
@@ -143,8 +130,8 @@ function explanation(
     ? "Записані вага, повторення, зусилля або порядок виконання відрізнялися настільки, що надійно зіставити типові результати не вдалося."
     : "Load, reps, effort, or exercise order changed enough that typical results could not be compared reliably.";
   if (assessment.exercises.length === 0) return uk
-    ? "У цьому періоді немає зіставлених записів тренувань для вибраного м’яза."
-    : "There are no matched training records for this muscle in the selected period.";
+    ? "У вибраному періоді немає даних для порівняння виконання цього м’яза."
+    : "No performance comparison is available for this muscle in the selected period.";
   if (assessment.exercises.every(({ stableKey }) => stableKey === null)) return uk
     ? "Не вдалося підтвердити, що це ті самі вправи між сесіями, тому напрямок не визначався."
     : "The log does not reliably identify the same exercises across sessions, so no direction was assigned.";
@@ -160,13 +147,9 @@ function statusCaveats(
   const exercises = assessment.exercises;
   const comparabilityChanged = exercises.some(({ hasOrderShift, hasDuplicateOccurrences, hasProgramChange, hasSetCountChange, hasLongGap }) =>
     hasOrderShift || hasDuplicateOccurrences || hasProgramChange || hasSetCountChange || hasLongGap);
-  const recordsIncomplete = assessment.mappingIncomplete
-    || exercises.some(({ hasUnreportedRir, hasEffortMismatch, hasUncertainSessionLoad, lighterSessionCount, hasConflictingLoadAndReps }) =>
+  const recordsIncomplete = exercises.some(({ hasUnreportedRir, hasEffortMismatch, hasUncertainSessionLoad, lighterSessionCount, hasConflictingLoadAndReps }) =>
       hasUnreportedRir || hasEffortMismatch || hasUncertainSessionLoad || lighterSessionCount > 0 || hasConflictingLoadAndReps);
   return [
-    assessment.mappingIncomplete ? (uk
-      ? "Висновок охоплює лише вправи, які вдалося зіставити з цим м’язом."
-      : "The result includes only exercises that could be matched to this muscle.") : null,
     comparabilityChanged ? (uk
       ? "Порядок, програма або кількість підходів місцями змінювалися; зіставляли лише подібні записи."
       : "Exercise order, program, or set count changed; only comparable records were used.") : null,
@@ -242,8 +225,8 @@ function ExerciseDisclosure({
           ? uk ? "Порівнюються повторення за тієї самої позначки резинки; її номінал не є прямим виміром сили." : "Reps are compared at the same band setting; its nominal rating is not a direct strength measurement."
           : uk ? "Це підсумок записаних підходів цієї вправи." : "This summarizes the recorded set results for this exercise.";
   const sourceSets = (analyticsExercise?.sets ?? []).filter((set) => anatomyId === null
-    ? set.directAnatomyIds.length > 0
-    : set.directAnatomyIds.includes(anatomyId));
+    ? set.directAnatomyIds.length > 0 || set.indirectAnatomyIds.length > 0
+    : set.directAnatomyIds.includes(anatomyId) || set.indirectAnatomyIds.includes(anatomyId));
   const setsBySession = new Map<number, BodyMapAnalyticsSetV1[]>();
   for (const set of sourceSets) setsBySession.set(set.sessionId, [...(setsBySession.get(set.sessionId) ?? []), set]);
   const contexts = new Map(analytics.sessionContexts.map((context) => [context.sessionId, context]));
@@ -359,7 +342,10 @@ function ExerciseDisclosure({
                     load,
                     set.rir === null ? null : `RIR ${set.rir}`,
                   ].filter(Boolean).join(" · ");
-                  return <li key={set.id}>{uk ? `Підхід ${set.setNumber}` : `Set ${set.setNumber}`}: {details}</li>;
+                  const role = anatomyId === null
+                    ? (set.directAnatomyIds.length > 0 ? "primary" : "assisting")
+                    : set.directAnatomyIds.includes(anatomyId) ? "primary" : "assisting";
+                  return <li key={set.id} data-muscle-role={role}>{uk ? `Підхід ${set.setNumber}` : `Set ${set.setNumber}`}: {details} · {role === "primary" ? (uk ? "Основна роль" : "Primary role") : (uk ? "Допоміжна роль" : "Assisting role")}</li>;
                 })}
               </ul>
               <div className={styles.contextGrid}>
@@ -383,6 +369,39 @@ function ExerciseDisclosure({
   </details>;
 }
 
+function OtherMuscleSetList({ groupReport, anatomyId, exercises, uk }: { groupReport: GroupReport | null; anatomyId: AnatomyIdV2 | null; exercises: readonly BodyMapExerciseProgressV1[]; uk: boolean }) {
+  if (!groupReport) return null;
+  const seenSetIds = new Set<number>();
+  const rows = groupReport.exercises.flatMap((exercise) => {
+    const alreadyShown = exercises.some((progress) => progress.resistanceType === exercise.resistanceType
+      && (progress.stableKey === null ? exercise.exerciseName === progress.name : exercise.stableKey === progress.stableKey));
+    if (alreadyShown) return [];
+    return exercise.sets.flatMap((set) => {
+      const primary = anatomyId === null ? set.directAnatomyIds.length > 0 : set.directAnatomyIds.includes(anatomyId);
+      const assisting = anatomyId === null ? set.indirectAnatomyIds.length > 0 : set.indirectAnatomyIds.includes(anatomyId);
+      return primary || assisting ? [{ exercise, set, role: (primary ? "primary" : "assisting") as "primary" | "assisting" }] : [];
+    });
+  }).filter(({ set }) => {
+    if (seenSetIds.has(set.id)) return false;
+    seenSetIds.add(set.id);
+    return true;
+  });
+  if (rows.length === 0) return null;
+  return <section className={styles.evidenceSection} data-testid="body-map-assisting-sets">
+    <h4>{uk ? "Інші підходи для цього м’яза" : "Other sets for this muscle"}</h4>
+    <ul className={styles.setEvidenceList}>{rows.map(({ exercise, set, role }) => {
+      const load = set.resistanceType === "RESISTANCE_BAND"
+        ? set.bandNominalResistanceKg === null ? null : `${set.bandNominalResistanceKg} ${uk ? "кг номіналу резинки" : "kg band nominal"}`
+        : set.assistanceLoadKgSigned !== null ? `${set.assistanceLoadKgSigned} ${uk ? "кг допомоги" : "kg assistance estimate"}`
+          : set.weightKg === null ? null : `${set.weightKg} kg`;
+      const details = [`${set.reps} ${uk ? "повт." : "reps"}`, load, set.rir === null ? null : `RIR ${set.rir}`].filter(Boolean).join(" · ");
+      return <li key={set.id} data-muscle-role={role}>
+        <a href={`/training/sessions/${set.sessionId}?exercise=${set.exerciseIndex}`}>{exercise.exerciseName} · {set.sessionDate}</a>: {uk ? `Підхід ${set.setNumber}` : `Set ${set.setNumber}`} · {details} · {role === "primary" ? (uk ? "Основна роль" : "Primary role") : (uk ? "Допоміжна роль" : "Assisting role")}
+      </li>;
+    })}</ul>
+  </section>;
+}
+
 function PeriodField({ months, onChange, uk }: { months: BodyMapAnalyticsMonthsV1; onChange: (months: BodyMapAnalyticsMonthsV1) => void; uk: boolean }) {
   return <label className={styles.periodField}>
     <span>{uk ? "Період аналізу" : "Analysis period"}</span>
@@ -398,7 +417,7 @@ function PeriodField({ months, onChange, uk }: { months: BodyMapAnalyticsMonthsV
 function CoverageSourceReview({ analytics, uk, locale }: { analytics: BodyMapTrainingAnalyticsResponseV1; uk: boolean; locale: string }) {
   const [filter, setFilter] = useState<CoverageSourceFilter | null>(null);
   const selectedFilter = filter;
-  const rows = selectedFilter && selectedFilter !== "sessions" ? coverageRows(analytics, selectedFilter) : [];
+  const rows = selectedFilter === "recorded" ? analytics.coverage.sources : [];
   const selectedSessions = selectedFilter === "sessions" ? analytics.sessions : [];
   const selectedLabel = COVERAGE_FILTERS.find(({ key }) => key === selectedFilter);
   const dateLabel = (date: string) => new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${date.slice(0, 10)}T12:00:00Z`));
@@ -406,12 +425,10 @@ function CoverageSourceReview({ analytics, uk, locale }: { analytics: BodyMapTra
 
   return <details className={styles.coverageReview} data-testid="body-map-coverage-review">
     <summary>
-      <strong>{uk ? "Покриття журналу та джерела" : "Diary coverage and sources"}</strong>
+      <strong>{uk ? "Історія тренувань" : "Training history"}</strong>
       <span>{uk ? `${analytics.coverage.completedSessionCount} сес. · ${analytics.coverage.recordedSetCount} підх.` : `${analytics.coverage.completedSessionCount} sessions · ${analytics.coverage.recordedSetCount} sets`}</span>
     </summary>
-    <p>{uk
-      ? "Кожен показник відкриває збережені джерельні записи. Частковий мапінг може входити до кількості зіставлених підходів; записи без мапінгу залишаються доступними окремо."
-      : "Each count opens its saved source records. Partially mapped sets may also be included in mapped totals; records without a mapping remain reviewable separately."}</p>
+    <p>{uk ? "Переглянь збережені тренування та підходи." : "Review saved workouts and sets."}</p>
     <div className={styles.coverageFilters}>
       {COVERAGE_FILTERS.map(({ key, labelUk, labelEn }) => {
         const label = uk ? labelUk : labelEn;
@@ -432,9 +449,7 @@ function CoverageSourceReview({ analytics, uk, locale }: { analytics: BodyMapTra
     {selectedFilter && selectedLabel && <section className={styles.coverageSourceRecords} id="body-map-source-records" data-testid="body-map-source-records" aria-label={uk ? "Джерельні записи" : "Source records"} aria-live="polite">
       <header>
         <div><h3>{uk ? `Джерела: ${selectedLabel.labelUk.toLocaleLowerCase(locale)}` : `Sources: ${selectedLabel.labelEn.toLocaleLowerCase(locale)}`}</h3>
-          <p>{selectedFilter === "mapped" || selectedFilter === "partial"
-            ? (uk ? "Частковий мапінг може одночасно входити до зіставлених записів." : "A partially mapped record may also be counted as mapped.")
-            : uk ? "Показано збережені джерельні записи за вибраним показником." : "Saved source records for the selected count."}</p></div>
+          <p>{uk ? "Показано первинні записи з історії тренувань." : "Showing original records from training history."}</p></div>
         <button type="button" onClick={() => setFilter(null)}>{uk ? "Закрити" : "Close"}</button>
       </header>
       {selectedFilter === "sessions"
@@ -447,9 +462,6 @@ function CoverageSourceReview({ analytics, uk, locale }: { analytics: BodyMapTra
           : <p>{uk ? "Джерельних завершених сесій немає." : "No completed source sessions are available."}</p>
         : rows.length > 0
           ? <ul>{rows.map((source) => {
-            const mapping = !source.projectedToBodyMap ? (uk ? "Без зіставлення з картою тіла" : "Not mapped to the Body Map")
-              : source.mappingCoverage === "partial" ? (uk ? "Частковий мапінг" : "Partial mapping")
-                : (uk ? "Зіставлено" : "Mapped");
             const load = source.resistanceType === "RESISTANCE_BAND" && source.bandNominalResistanceKg !== null
               ? `${numberLabel(source.bandNominalResistanceKg)} ${uk ? "кг номіналу резинки" : "kg band nominal"}`
               : source.weightKg === null ? null : `${numberLabel(source.weightKg)} kg`;
@@ -459,10 +471,9 @@ function CoverageSourceReview({ analytics, uk, locale }: { analytics: BodyMapTra
               load,
               source.rir === null ? null : `RIR ${source.rir}`,
             ].filter(Boolean).join(" · ");
-            return <li key={source.setId} data-mapping-coverage={source.mappingCoverage} data-projected={source.projectedToBodyMap}>
+            return <li key={source.setId}>
               <strong>{dateLabel(source.sessionDate)} · {source.exerciseName}</strong>
               <span>{setDetails}</span>
-              <small>{mapping}</small>
               <a href={`/training/sessions/${source.sessionId}?exercise=${source.exerciseIndex}`}>{uk ? "Переглянути сесію" : "Review session"}</a>
             </li>;
           })}</ul>
@@ -552,8 +563,9 @@ export function BodyMapTrainingAnalyticsPanel({
               return <ExerciseDisclosure key={exercise.key} exercise={exercise} locale={intlLocale} uk={uk} analyticsExercise={analyticsExercise} analytics={analytics} anatomyId={anatomyId} />;
             })}
           </div>
-          : <p className={styles.emptyState}>{uk ? "У цьому періоді немає прямо зіставлених підходів для оцінки виконання; облік прямих і допоміжних експозицій лишається доступним окремо." : "No directly mapped sets are available for a performance comparison in this period; direct and assisting exposure counts remain available separately."}</p>}
+          : <p className={styles.emptyState}>{uk ? "У цьому періоді немає даних для порівняння виконання; збережені підходи для м’яза показано нижче." : "No performance comparison is available for this period; recorded sets for the muscle are shown below."}</p>}
       </details>
+      <OtherMuscleSetList groupReport={groupReport} anatomyId={anatomyId} exercises={assessment.exercises} uk={uk} />
     </>}
   </section>;
 }

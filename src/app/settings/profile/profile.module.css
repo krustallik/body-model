@@ -1020,3 +1020,184 @@
     transition-duration: 0.01ms;
   }
 }
+
+.referenceCard {
+  margin-top: 1.25rem;
+}
+
+.referenceBody {
+  min-width: 0;
+  padding: 1.5rem;
+}
+
+.referenceHint,
+.referenceUncertainty {
+  max-width: 52rem;
+  margin: 0 0 0.8rem;
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.55;
+}
+
+.referenceUncertainty {
+  padding: 0.75rem 0.85rem;
+  color: var(--text-secondary);
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+}
+
+.referenceForm {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem 1.25rem;
+  margin-top: 1.25rem;
+}
+
+.referenceDerived {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 0.95rem 1rem;
+  background: var(--inset);
+  border: 1px solid var(--border-strong);
+  border-radius: 0.75rem;
+}
+
+.referenceDerivedTitle {
+  margin: 0 0 0.7rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.referenceDerived dl,
+.referenceList dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem 1rem;
+  margin: 0;
+}
+
+.referenceDerived dl > div,
+.referenceList dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.referenceDerived dt,
+.referenceList dt {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.73rem;
+  line-height: 1.4;
+}
+
+.referenceDerived dd,
+.referenceList dd {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.referenceEmpty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.referenceActions {
+  grid-column: 1 / -1;
+  align-items: start;
+  margin-top: 0;
+  padding-top: 1rem;
+}
+
+.referenceStatus {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.referenceStatus > p {
+  margin: 0;
+}
+
+.referenceHistory {
+  margin-top: 1.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.referenceHistory h3 {
+  margin: 0 0 0.8rem;
+  color: var(--text);
+  font-size: 0.98rem;
+  letter-spacing: -0.02em;
+}
+
+.referenceList {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.referenceList li {
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.9rem;
+  background: var(--field-bg);
+  border: 1px solid var(--field-border);
+  border-radius: 0.75rem;
+}
+
+.referenceListHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  color: var(--ink);
+  font-size: 0.83rem;
+}
+
+.referenceListHeading span,
+.referenceList li > small {
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
+@media (max-width: 620px) {
+  .referenceBody {
+    padding: 1rem;
+  }
+
+  .referenceForm,
+  .referenceDerived dl,
+  .referenceList dl {
+    grid-template-columns: 1fr;
+  }
+
+  .referenceDerived dl > div,
+  .referenceList dl > div {
+    align-items: flex-start;
+  }
+
+  .referenceActions {
+    align-items: stretch;
+  }
+
+  .referenceActions button {
+    width: 100%;
+  }
+}

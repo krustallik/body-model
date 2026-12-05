@@ -50,6 +50,7 @@ describe("ProfileClient goal ownership", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url === "/api/v1/profile") return Response.json({ profile: legacyProfile });
       if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      if (url === "/api/v1/profile/body-composition-reference-measurements") return Response.json({ measurements: [] });
       throw new Error(`unexpected ${url}`);
     }));
 
@@ -71,6 +72,7 @@ describe("ProfileClient goal ownership", () => {
       }
       if (url === "/api/v1/profile") return Response.json({ profile: legacyProfile });
       if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      if (url === "/api/v1/profile/body-composition-reference-measurements") return Response.json({ measurements: [] });
       throw new Error(`unexpected ${url}`);
     }));
 
@@ -98,6 +100,7 @@ describe("ProfileClient goal ownership", () => {
       if (url === "/api/auth/sign-out") return new Response(null, { status: 200 });
       if (url === "/api/v1/profile") return Response.json({ profile: legacyProfile });
       if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      if (url === "/api/v1/profile/body-composition-reference-measurements") return Response.json({ measurements: [] });
       throw new Error("unexpected request");
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -134,6 +137,7 @@ describe("ProfileClient goal ownership", () => {
       }
       if (url === "/api/v1/profile") return Response.json({ profile: { ...legacyProfile, healthSyncPreferences: preferences } });
       if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      if (url === "/api/v1/profile/body-composition-reference-measurements") return Response.json({ measurements: [] });
       throw new Error(`unexpected ${url}`);
     });
     vi.stubGlobal("fetch", fetchMock);

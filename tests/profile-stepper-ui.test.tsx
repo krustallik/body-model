@@ -17,12 +17,15 @@ describe("ProfileClient stepper equipment", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
       String(input).includes("/api/v1/profile/api-keys")
         ? Response.json({ keys: [] })
+        : String(input).includes("/api/v1/profile/body-composition-reference-measurements")
+          ? Response.json({ measurements: [] })
         : Response.json({ profile }),
     );
     vi.stubGlobal("fetch", fetchMock);
     render(<ProfileClient />);
     expect(await screen.findByRole("heading", { name: "Your profile." })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Body-composition measurements" })).toBeTruthy();
     expect(screen.queryByText(/MS100/i)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

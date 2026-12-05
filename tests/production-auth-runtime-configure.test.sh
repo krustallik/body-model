@@ -161,6 +161,12 @@ grep -Fq 'BODYCAST_RELEASE_MARKER_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_SCHEMA_HANDOFF_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_APP_CAPABILITIES_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_PROD_COMPOSE_SHA256' "$WORKFLOW"
+grep -Fq 'auth_config_failure_stage' "$WORKFLOW"
+grep -Fq 'Protected remote configuration failure stage:' "$WORKFLOW"
+grep -Fq 'FAILURE_STAGE=preflight' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=candidate_validation' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=atomic_update' "$SCRIPT"
+grep -Fq 'FAILURE_STAGE=post_commit_validation' "$SCRIPT"
 grep -Fq 'BREVO_API_KEY' "$WORKFLOW"
 ! grep -Fq 'BODYCAST_AUTH_CONFIG_TEST_ONLY' "$WORKFLOW"
 grep -Fq 'production-release-lock.sh' "$SCRIPT"
@@ -188,5 +194,33 @@ grep -Fq 'docker compose' "$SCRIPT"
 ! grep -Eq 'docker (compose )?(up|down|stop|start|restart|rm|run)([[:space:]]|$)' "$SCRIPT"
 ! grep -Eq 'prisma|psql|ALTER TABLE|DELETE FROM|UPDATE ' "$SCRIPT"
 ! grep -Fq 'BREVO_API_KEY=' "$WORKFLOW"
+
+node --input-type=module - "$WORKFLOW" "$TEMP/auth-config-parser.mjs" <<'NODE'
+import { readFileSync, writeFileSync } from "node:fs";
+const workflow = readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
+const marker = 'node --input-type=module - "$REMOTE_OUTPUT" "$SSH_STATUS" <<\'NODE\'\n';
+const start = workflow.indexOf(marker);
+if (start < 0) throw new Error("Could not find the protected workflow evidence parser.");
+const bodyStart = start + marker.length;
+const end = workflow.indexOf("\n          NODE", bodyStart);
+if (end < 0) throw new Error("Could not find the protected workflow parser terminator.");
+const parser = workflow.slice(bodyStart, end).split(/\r?\n/).map((line) => line.replace(/^          /, "")).join("\n");
+writeFileSync(process.argv[3], parser);
+NODE
+printf '%s\n' 'auth_config_failure_stage=candidate_validation' > "$TEMP/remote-config-stage.out"
+if node --input-type=module - "$TEMP/remote-config-stage.out" 1 < "$TEMP/auth-config-parser.mjs" \
+  > "$TEMP/parser.stdout" 2> "$TEMP/parser.stderr"; then
+  echo "A failed remote run must stay failed while exposing its allowlisted diagnostic stage." >&2
+  exit 1
+fi
+grep -Fxq 'auth_config_failure_stage=candidate_validation' "$TEMP/parser.stdout"
+grep -Fq 'Protected remote configuration failure stage: candidate_validation.' "$TEMP/parser.stderr"
+printf '%s\n' 'auth_config_failure_stage=unexpected_secret' > "$TEMP/remote-config-invalid-stage.out"
+if node --input-type=module - "$TEMP/remote-config-invalid-stage.out" 1 < "$TEMP/auth-config-parser.mjs" \
+  > "$TEMP/parser-invalid.stdout" 2> "$TEMP/parser-invalid.stderr"; then
+  echo "Unallowlisted remote failure stages must fail closed." >&2
+  exit 1
+fi
+grep -Fq 'Remote Auth configuration report was malformed.' "$TEMP/parser-invalid.stderr"
 
 printf 'production Auth runtime configuration regression: PASS\n'

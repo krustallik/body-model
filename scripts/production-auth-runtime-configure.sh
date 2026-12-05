@@ -5,6 +5,7 @@ set -Eeuo pipefail
 set +x
 export LC_ALL=C
 umask 077
+FAILURE_STAGE=preflight
 
 MANAGED_KEYS="BETTER_AUTH_SECRET BETTER_AUTH_URL AUTH_TRUSTED_ORIGINS AUTH_TRUSTED_PROXIES AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED AUTH_PUBLIC_REGISTRATION_ENABLED AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT BREVO_API_KEY BREVO_SENDER_EMAIL BREVO_SENDER_NAME LEGACY_IOS_SHORTCUT_ENABLED"
 
@@ -243,6 +244,37 @@ if [[ "${BODYCAST_AUTH_CONFIG_TEST_ONLY:-}" == "1" ]]; then
   exit 0
 fi
 
+TEMP_ROOT=""
+TEMP_ENV=""
+BACKUP_FILE=""
+committed=0
+cleanup() {
+  local status=$? rollback_tmp
+  trap - EXIT INT TERM HUP
+  if (( status != 0 )); then
+    printf 'auth_config_failure_stage=%s\n' "$FAILURE_STAGE" || true
+  fi
+  if [[ "$committed" == "1" && -f "$BACKUP_FILE" && ! -L "$BACKUP_FILE" ]]; then
+    rollback_tmp="$(mktemp "$DEPLOY_PATH/.env.bodycast-auth-rollback.XXXXXX")"
+    cp -- "$BACKUP_FILE" "$rollback_tmp"
+    chmod 600 "$rollback_tmp"
+    sync -f "$rollback_tmp"
+    mv -fT -- "$rollback_tmp" "$ENV_FILE"
+    sync -f "$DEPLOY_PATH"
+    committed=0
+    rm -f -- "$BACKUP_FILE"
+    echo "Previous Auth runtime configuration restored." >&2
+  elif [[ "$committed" == "0" && -n "$BACKUP_FILE" ]]; then
+    rm -f -- "$BACKUP_FILE"
+  fi
+  [[ -z "$TEMP_ENV" ]] || rm -f -- "$TEMP_ENV"
+  [[ -z "$TEMP_ROOT" ]] || rm -rf -- "$TEMP_ROOT"
+  [[ "$committed" != "2" || -z "$BACKUP_FILE" ]] || rm -f -- "$BACKUP_FILE"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
 decode_input() {
   [[ "${!1-}" =~ ^[A-Za-z0-9+/]*={0,2}$ ]] || {
     echo "Protected configuration input is malformed." >&2
@@ -352,33 +384,6 @@ ENV_DIGEST_BEFORE="$(sha256sum "$ENV_FILE" | awk '{print $1}')"
 
 TEMP_ROOT="$(mktemp -d /var/tmp/bodycast-auth-config.XXXXXX)"
 chmod 700 "$TEMP_ROOT"
-TEMP_ENV=""
-BACKUP_FILE=""
-committed=0
-cleanup() {
-  local status=$? rollback_tmp
-  trap - EXIT INT TERM HUP
-  if [[ "$committed" == "1" && -f "$BACKUP_FILE" && ! -L "$BACKUP_FILE" ]]; then
-    rollback_tmp="$(mktemp "$DEPLOY_PATH/.env.bodycast-auth-rollback.XXXXXX")"
-    cp -- "$BACKUP_FILE" "$rollback_tmp"
-    chmod 600 "$rollback_tmp"
-    sync -f "$rollback_tmp"
-    mv -fT -- "$rollback_tmp" "$ENV_FILE"
-    sync -f "$DEPLOY_PATH"
-    committed=0
-    rm -f -- "$BACKUP_FILE"
-    echo "Previous Auth runtime configuration restored." >&2
-  elif [[ "$committed" == "0" && -n "$BACKUP_FILE" ]]; then
-    rm -f -- "$BACKUP_FILE"
-  fi
-  [[ -z "$TEMP_ENV" ]] || rm -f -- "$TEMP_ENV"
-  [[ -z "$TEMP_ROOT" ]] || rm -rf -- "$TEMP_ROOT"
-  [[ "$committed" != "2" || -z "$BACKUP_FILE" ]] || rm -f -- "$BACKUP_FILE"
-  exit "$status"
-}
-trap cleanup EXIT
-trap 'exit 130' INT TERM HUP
-
 capture_public_state() {
   local tag="$1" home_status home_state api_status api_state
   command -v curl >/dev/null 2>&1 || { echo "HTTPS state probe is unavailable." >&2; return 1; }
@@ -622,6 +627,7 @@ if (!ready || !Object.entries(report).every(([key, value]) => key.endsWith("_can
   fi
 }
 
+FAILURE_STAGE=candidate_validation
 VALIDATION_RESULT="$TEMP_ROOT/validation.result"
 # Extract the existing live container environment without exposing it in output.
 RUNTIME_JSON="$(docker inspect --format '{{json .Config.Env}}' bodycast-app-prod 2>/dev/null)" || {
@@ -631,6 +637,7 @@ if ! validate_candidate "$RUNTIME_JSON" "$VALIDATION_RESULT"; then exit 1; fi
 
 # Keep an owner-only rollback copy until the on-disk config has passed its
 # post-commit Compose/provider checks. The currently serving container is never restarted.
+FAILURE_STAGE=atomic_update
 BACKUP_CANDIDATE="$DEPLOY_PATH/.env.bodycast-auth-backup.${RUN_ID}.${RUN_ATTEMPT}"
 [[ ! -e "$BACKUP_CANDIDATE" && ! -L "$BACKUP_CANDIDATE" ]] || {
   echo "A prior Auth configuration recovery copy exists; refusing to overwrite it." >&2
@@ -673,6 +680,7 @@ sync -f "$TEMP_ENV"
 committed=1
 mv -fT -- "$TEMP_ENV" "$ENV_FILE"
 sync -f "$DEPLOY_PATH"
+FAILURE_STAGE=post_commit_validation
 # Re-render the committed file and repeat all candidate checks before removing
 # the recovery copy. This remains read-only with respect to Docker and PostgreSQL.
 cp -- "$ENV_FILE" "$COMPOSE_DIR/.env"

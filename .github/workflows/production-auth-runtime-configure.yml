@@ -209,7 +209,7 @@ jobs:
             "auth_config_brevo_api", "auth_config_brevo_api_status", "auth_config_brevo_sender_active", "auth_config_brevo_domain_authenticated",
             "auth_config_brevo_transactional_relay_enabled", "auth_config_brevo_transactional_stats_available",
             "auth_config_brevo_send_limit_status", "auth_config_candidate_ready", "auth_config_prepared",
-            "current_live_container_unchanged", "candidate_runtime_verified",
+            "current_live_container_unchanged", "candidate_runtime_verified", "auth_config_failure_stage",
           ]);
           const remoteStatus = Number(process.argv[3]);
           const raw = readFileSync(process.argv[2], "utf8").trim();
@@ -223,7 +223,9 @@ jobs:
           if (!entries.length || entries.some(([key, value]) => !allowed.has(key)
             || (key === "auth_config_brevo_api_status" && !/^(?:account=\d{3},senders=\d{3},domains=\d{3},smtp_report=\d{3}|network_or_response_error)$/.test(value))
             || (key === "auth_config_brevo_send_limit_status" && !["positive", "zero", "not_reported"].includes(value))
-            || (!key.endsWith("_status") && key !== "auth_config_brevo_send_limit_status" && !["yes", "no", "not_verified"].includes(value)))) {
+            || (key === "auth_config_failure_stage" && !["preflight", "candidate_validation", "atomic_update", "post_commit_validation"].includes(value))
+            || (!key.endsWith("_status") && key !== "auth_config_brevo_send_limit_status" && key !== "auth_config_failure_stage"
+              && !["yes", "no", "not_verified"].includes(value)))) {
             console.error("Remote Auth configuration report was malformed.");
             process.exit(1);
           }
@@ -234,6 +236,8 @@ jobs:
           const values = new Map(entries);
           for (const [key, value] of entries) console.log(`${key}=${value}`);
           if (remoteStatus !== 0) {
+            const failureStage = values.get("auth_config_failure_stage");
+            if (failureStage) console.error(`Protected remote configuration failure stage: ${failureStage}.`);
             console.error(`Protected remote configuration failed with SSH status ${remoteStatus}.`);
             process.exit(1);
           }

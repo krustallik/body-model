@@ -120,9 +120,10 @@ verify_pinned_release_file() {
 
 stage_pinned_release_helper() {
   local target_dir="$1" name="$2" expected="$3" encoded="$4" target actual
-  [[ "$name" =~ ^production-[a-z0-9-]+\.(sh|mjs)$ && "$expected" =~ ^[a-f0-9]{64}$ \
+  [[ ( "$name" =~ ^production-[a-z0-9-]+\.(sh|mjs)$ || "$name" == "docker-compose.prod.yml" ) \
+    && "$expected" =~ ^[a-f0-9]{64}$ \
     && "$encoded" =~ ^[A-Za-z0-9+/]*={0,2}$ ]] || {
-    echo "The exact-main release helper package is malformed." >&2
+    echo "The exact-main release package is malformed." >&2
     return 1
   }
   target="$target_dir/$name"
@@ -276,6 +277,15 @@ if [[ "${BODYCAST_AUTH_CONFIG_TEST_ONLY:-}" == "1" ]]; then
     stage_release_helper_package "$RELEASE_HELPER_DIR"
     exit $?
   fi
+  if [[ "$#" == 4 && "$1" == "--stage-compose-test" ]]; then
+    RELEASE_HELPER_DIR="$2"
+    PROD_COMPOSE_SHA256="$3"
+    BODYCAST_PROD_COMPOSE_B64="$(base64 -w0 < "$4")"
+    mkdir -p -- "$RELEASE_HELPER_DIR"
+    stage_pinned_release_helper "$RELEASE_HELPER_DIR" docker-compose.prod.yml \
+      "$PROD_COMPOSE_SHA256" "$BODYCAST_PROD_COMPOSE_B64"
+    exit $?
+  fi
   if [[ "$#" == 4 && "$1" == "--public-route-state-test" ]]; then
     public_route_state "$2" "$3" "$4"
     exit $?
@@ -413,7 +423,9 @@ verify_pinned_release_file "$RELEASE_HELPER_DIR/production-schema-deploy-handoff
 FAILURE_STAGE=app_capabilities_validation
 verify_pinned_release_file "$RELEASE_HELPER_DIR/production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256" "app capabilities dependency" || exit 1
 FAILURE_STAGE=production_compose_validation
-verify_pinned_release_file "$DEPLOY_PATH/docker-compose.prod.yml" "$PROD_COMPOSE_SHA256" "production Compose" || exit 1
+stage_pinned_release_helper "$RELEASE_HELPER_DIR" docker-compose.prod.yml \
+  "$PROD_COMPOSE_SHA256" "${BODYCAST_PROD_COMPOSE_B64:-}" || exit 1
+verify_pinned_release_file "$RELEASE_HELPER_DIR/docker-compose.prod.yml" "$PROD_COMPOSE_SHA256" "production Compose" || exit 1
 
 FAILURE_STAGE=deploy_key_validation
 if [[ "$ORIGIN_URL" == "git@github.com:krustallik/body-model.git" ]]; then
@@ -593,7 +605,7 @@ CANDIDATE_DIGEST="$(sha256sum "$CANDIDATE_ENV" | awk '{print $1}')"
 FAILURE_STAGE=candidate_compose_validation
 COMPOSE_DIR="$TEMP_ROOT/compose"
 mkdir -m 700 "$COMPOSE_DIR"
-cp -- "$DEPLOY_PATH/docker-compose.prod.yml" "$COMPOSE_DIR/docker-compose.prod.yml"
+cp -- "$RELEASE_HELPER_DIR/docker-compose.prod.yml" "$COMPOSE_DIR/docker-compose.prod.yml"
 cp -- "$CANDIDATE_ENV" "$COMPOSE_DIR/.env"
 chmod 600 "$COMPOSE_DIR/.env"
 COMPOSE_JSON="$TEMP_ROOT/compose.json"

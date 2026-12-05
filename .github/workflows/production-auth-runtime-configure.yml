@@ -198,6 +198,7 @@ jobs:
             printf 'BODYCAST_SCHEMA_HANDOFF_B64=%s\n' "$(base64 -w0 scripts/production-schema-deploy-handoff.mjs)"
             printf 'BODYCAST_APP_CAPABILITIES_B64=%s\n' "$(base64 -w0 scripts/production-app-capabilities.mjs)"
             printf 'BODYCAST_MIGRATION_MANIFESTS_B64=%s\n' "$(base64 -w0 scripts/production-migration-manifests.mjs)"
+            printf 'BODYCAST_PROD_COMPOSE_B64=%s\n' "$(base64 -w0 docker-compose.prod.yml)"
             cat scripts/production-auth-runtime-configure.sh
           } | timeout 5m ssh -T -p "$SSH_PORT" \
             -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes \

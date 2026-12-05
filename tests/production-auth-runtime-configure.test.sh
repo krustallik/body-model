@@ -161,6 +161,7 @@ grep -Fq 'BODYCAST_RELEASE_MARKER_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_SCHEMA_HANDOFF_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_APP_CAPABILITIES_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_RELEASE_MARKER_B64' "$WORKFLOW"
+grep -Fq 'BODYCAST_PROD_COMPOSE_B64' "$WORKFLOW"
 grep -Fq 'BODYCAST_MIGRATION_MANIFESTS_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_PROD_COMPOSE_SHA256' "$WORKFLOW"
 grep -Fq 'auth_config_failure_stage' "$WORKFLOW"
@@ -193,6 +194,7 @@ grep -Fq 'stage_release_helper_package "$RELEASE_HELPER_DIR"' "$SCRIPT"
 grep -Fq 'source "$RELEASE_HELPER_DIR/production-release-marker.sh"' "$SCRIPT"
 grep -Fq 'current_app_ready_marker_matches "$APP_RELEASE_SHA"' "$SCRIPT"
 grep -Fq 'assert_bodycast_release_marker_matches "$RELEASE_MARKER_SHA" "app-ready" "$RELEASE_MARKER_DIGEST"' "$SCRIPT"
+grep -Fq 'verify_pinned_release_file "$RELEASE_HELPER_DIR/docker-compose.prod.yml" "$PROD_COMPOSE_SHA256"' "$SCRIPT"
 grep -Fq 'verify_pinned_release_file "$RELEASE_HELPER_DIR/production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256"' "$SCRIPT"
 grep -Fq 'verify_pinned_release_file "$RELEASE_HELPER_DIR/production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256"' "$SCRIPT"
 grep -Fq 'cd -- "$DEPLOY_PATH"' "$SCRIPT"
@@ -218,6 +220,7 @@ grep -Fq 'differs from exact main' "$TEMP/stale-production.stderr"
 current_schema_digest="$(sha256sum "$ROOT/scripts/production-schema-deploy-handoff.mjs" | awk '{print $1}')"
 current_capabilities_digest="$(sha256sum "$ROOT/scripts/production-app-capabilities.mjs" | awk '{print $1}')"
 current_manifests_digest="$(sha256sum "$ROOT/scripts/production-migration-manifests.mjs" | awk '{print $1}')"
+current_compose_digest="$(sha256sum "$ROOT/docker-compose.prod.yml" | awk '{print $1}')"
 BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-release-helper-test \
   "$TEMP/current-main-helper-stage" "$current_marker_digest" "$current_schema_digest" \
   "$current_capabilities_digest" "$current_manifests_digest" \
@@ -230,6 +233,18 @@ cmp -s "$ROOT/scripts/production-app-capabilities.mjs" "$TEMP/current-main-helpe
 cmp -s "$ROOT/scripts/production-migration-manifests.mjs" "$TEMP/current-main-helper-stage/production-migration-manifests.mjs"
 [[ "$(sha256sum "$TEMP/current-main-helper-stage/production-release-marker.sh" | awk '{print $1}')" == "$current_marker_digest" ]]
 [[ "$(sha256sum "$ROOT/scripts/production-release-marker.sh" | awk '{print $1}')" == "$current_marker_digest" ]]
+BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-compose-test \
+  "$TEMP/current-main-compose-stage" "$current_compose_digest" "$ROOT/docker-compose.prod.yml"
+cmp -s "$ROOT/docker-compose.prod.yml" "$TEMP/current-main-compose-stage/docker-compose.prod.yml"
+printf '%s\n' 'services: {}' > "$TEMP/stale-production-compose.yml"
+if BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-compose-test \
+  "$TEMP/stale-main-compose-stage" "$current_compose_digest" "$TEMP/stale-production-compose.yml" \
+  > "$TEMP/stale-compose.stdout" 2> "$TEMP/stale-compose.stderr"; then
+  echo "A stale Compose document must fail exact-main validation." >&2
+  exit 1
+fi
+grep -Fq 'staged docker-compose.prod.yml helper differs from exact main' "$TEMP/stale-compose.stderr"
+[[ ! -e "$TEMP/stale-main-compose-stage/docker-compose.prod.yml" ]]
 # Exercise a staged V2 marker from a deployment cwd whose manifest is stale.
 # The staged marker validator must resolve its manifest beside its own verified
 # helper bytes, not from the production checkout's scripts/ directory.

@@ -73,9 +73,12 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("BODYCAST_SCHEMA_HANDOFF_SHA256");
     expect(workflow).toContain("BODYCAST_MIGRATION_MANIFESTS_SHA256");
     expect(workflow).toContain("BODYCAST_RELEASE_MARKER_B64");
+    expect(workflow).toContain("BODYCAST_PROD_COMPOSE_B64");
     expect(workflow).toContain("BODYCAST_APP_CAPABILITIES_SHA256");
     expect(remote).toContain('verify_pinned_release_file "$RELEASE_HELPER_DIR/production-schema-deploy-handoff.mjs"');
     expect(remote).toContain('verify_pinned_release_file "$RELEASE_HELPER_DIR/production-app-capabilities.mjs"');
+    expect(remote).toContain('verify_pinned_release_file "$RELEASE_HELPER_DIR/docker-compose.prod.yml"');
+    expect(remote).toContain('cp -- "$RELEASE_HELPER_DIR/docker-compose.prod.yml" "$COMPOSE_DIR/docker-compose.prod.yml"');
     expect(remote).toContain('stage_release_helper_package "$RELEASE_HELPER_DIR"');
     expect(remote).toContain('source "$RELEASE_HELPER_DIR/production-release-marker.sh"');
     expect(remote).not.toContain('source "$DEPLOY_PATH/scripts/production-release-marker.sh"');

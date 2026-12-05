@@ -350,7 +350,7 @@ jobs:
           }
           cd -- "$deploy_path"
           APP_HOST="$app_host" CADDY_ROUTES_PATH="$routes_path" BODYCAST_DB_PREFLIGHT_MANIFEST=training-session-context-v1 \
-            bash scripts/production-db-target.sh --previous-app-compatibility-snapshot bodycast-db-prod
+            bash scripts/production-db-target.sh --pre-maintenance-snapshot bodycast-db-prod
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
@@ -360,13 +360,13 @@ jobs:
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$RUNNER_TEMP/bodycast-checkout-diagnostic-ssh/known_hosts" \
             -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND" > "$DB_REPORT"
-          if node scripts/production-migration-preflight.mjs --preflight --manifest training-session-context-v1 \
+          if node scripts/production-migration-preflight.mjs --pre-maintenance --manifest training-session-context-v1 \
             --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" --report "$DB_REPORT" > "$DB_RESULT"; then
-            echo "### Read-only Training schema diagnostic: checks passed" >> "$GITHUB_STEP_SUMMARY"
-            echo "The exact production database report passes the manifest checks. This diagnostic grants no migration or deployment authorization." >> "$GITHUB_STEP_SUMMARY"
+            echo "### Read-only Training pre-maintenance diagnostic: checks passed" >> "$GITHUB_STEP_SUMMARY"
+            echo "The exact production database report passes the current manifest and pre-maintenance checks. This diagnostic grants no migration or deployment authorization." >> "$GITHUB_STEP_SUMMARY"
           else
             {
-              echo "### Read-only Training schema diagnostic blockers"
+              echo "### Read-only Training pre-maintenance diagnostic blockers"
               echo "The full production report and fingerprints remain in the private ephemeral runner directory and are not uploaded. Only bounded escaped blocker messages follow. This diagnostic grants no migration or deployment authorization."
               node --input-type=module - "$DB_RESULT" <<'NODE'
           import { readFileSync } from "node:fs";

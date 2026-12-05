@@ -126,7 +126,7 @@ export function buildBodyMapQaReport(input: {
   const repeatHasCacheEvidence = repeatEvidence.some((evidence) => evidence === "cache-reported" || evidence === "cache-reuse-likely");
   const repeatHasNetworkEvidence = repeatEvidence.includes("network-transfer-observed");
   let browserCacheOutcome: BodyMapQaReport["cacheComparison"]["browserCacheOutcome"];
-  if (repeatHasUnknownEvidence) browserCacheOutcome = "unavailable";
+  if (!sameVersionedAssetPaths || repeatHasUnknownEvidence) browserCacheOutcome = "unavailable";
   else if (repeatHasCacheEvidence && repeatHasNetworkEvidence) browserCacheOutcome = "mixed-repeat-transfer-and-cache-evidence";
   else if (repeatHasCacheEvidence) browserCacheOutcome = "browser-cache-reuse-observed";
   else if (repeatHasNetworkEvidence) browserCacheOutcome = "network-transfer-observed-on-repeat";

@@ -160,7 +160,11 @@ describe("B2 iPhone QA report helpers", () => {
     };
     const makeRun = (runId: string, mode: "first-load" | "repeat-load", qaRun: string) => ({
       ...base, runId, mode,
-      glbResources: [{ resourcePath: `/body-map/model.glb?v=${hash}&qaRun=${qaRun}`, transferSize: 1, encodedBodySize: 1, decodedBodySize: 1, cacheEvidence: "network-transfer-observed" }],
+      glbResources: [{
+        resourcePath: `/body-map/model.glb?v=${hash}&qaRun=${qaRun}`, transferSize: mode === "first-load" ? 1024 : 0,
+        encodedBodySize: 900, decodedBodySize: 900,
+        cacheEvidence: mode === "first-load" ? "network-transfer-observed" : "cache-reuse-likely",
+      }],
     });
     const report = buildBodyMapQaReport({
       exportedAt: "2026-12-04T00:00:00.000Z", targetDeviceLabel: "Chromium", runs: [
@@ -169,6 +173,7 @@ describe("B2 iPhone QA report helpers", () => {
       ],
     });
     expect(report.cacheComparison.sameVersionedAssetPaths).toBe(false);
+    expect(report.cacheComparison.browserCacheOutcome).toBe("unavailable");
     expect(report.cacheComparison.browserCacheAcceptance).toBe("unavailable");
     expect(report.cacheComparison.matchingResourcePaths).toEqual([]);
   });

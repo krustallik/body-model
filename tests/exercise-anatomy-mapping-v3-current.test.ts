@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   EXERCISE_ANATOMY_MAPPING_REGISTRY_V3,
   EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION,
+  EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
   EXERCISE_ANATOMY_MAPPING_V3_VERSION,
   buildExerciseAnatomySnapshotV3,
   parseExerciseAnatomySnapshotV3,
@@ -84,6 +85,30 @@ describe("current exercise-to-Body Map visual mapping", () => {
       ]),
     });
     expect(previousSnapshot).toEqual(storedBefore);
+  });
+
+  it("parses v3.0 cable hip-abduction snapshots and resolves them without rewriting stored targets", () => {
+    const snapshot = {
+      ...buildExerciseAnatomySnapshotV3("cable_hip_abduction")!,
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
+      targets: [
+        { anatomyId: "gluteus_medius", role: "primary-mover", coverage: "partial" },
+        { anatomyId: "gluteus_minimus", role: "primary-mover", coverage: "partial" },
+        { anatomyId: "tensor_fasciae_latae", role: "primary-mover", coverage: "partial" },
+      ],
+    };
+    const storedBefore = structuredClone(snapshot);
+    expect(parseExerciseAnatomySnapshotV3(snapshot)).toMatchObject({
+      stableKey: "cable_hip_abduction",
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION,
+      targets: snapshot.targets,
+    });
+    expect(resolveBodyMapExerciseMappingV3({ anatomyMappingSnapshotV3: snapshot })).toMatchObject({
+      stableKey: "cable_hip_abduction",
+      mappingVersion: EXERCISE_ANATOMY_MAPPING_V3_VERSION,
+      targets: [{ anatomyId: "hip_abductor_region", role: "primary-mover", coverage: "partial" }],
+    });
+    expect(snapshot).toEqual(storedBefore);
   });
 
   it("resolves mapped anatomy visual regions and represented meshes to selectable manifest rows", () => {

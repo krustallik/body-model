@@ -210,10 +210,8 @@ const previousTargetsV31Overrides: Partial<Record<CanonicalExerciseStableKey, re
 function buildPreviousExerciseAnatomySnapshotV3(stableKey: string, version: typeof EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION | typeof EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION): ExerciseAnatomySnapshotV3 | null {
   const current = buildExerciseAnatomySnapshotV3(stableKey);
   if (!current) return null;
-  const targets = version === EXERCISE_ANATOMY_MAPPING_V3_INTERMEDIATE_VERSION
-    ? previousTargetsV31Overrides[current.stableKey]
-      ?? current.targets.filter((target) => !targetsAddedInV32[current.stableKey]?.includes(target.anatomyId))
-    : current.targets.filter((target) => !targetsAddedInV32[current.stableKey]?.includes(target.anatomyId));
+  const targets = previousTargetsV31Overrides[current.stableKey]
+    ?? current.targets.filter((target) => !targetsAddedInV32[current.stableKey]?.includes(target.anatomyId));
   const versionOneTargets = version === EXERCISE_ANATOMY_MAPPING_V3_PREVIOUS_VERSION && (stableKey === "pull_up" || stableKey === "band_assisted_pull_up")
     ? [
         { anatomyId: "latissimus_dorsi", role: "primary-mover" as const, coverage: "partial" as const },

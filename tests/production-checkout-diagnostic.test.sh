@@ -298,6 +298,16 @@ cp "$REPO_ROOT/docker-compose.prod.yml" "$TEST_REPO/docker-compose.prod.yml"
 git -C "$TEST_REPO" add tracked.txt docker-compose.prod.yml
 git -C "$TEST_REPO" commit --quiet -m 'fixture baseline'
 
+ROUTE_FIXTURE_PARENT="$FIXTURE_ROOT/caddy"
+ROUTE_FIXTURE_DIR="$ROUTE_FIXTURE_PARENT/live"
+mkdir -p "$ROUTE_FIXTURE_DIR"
+APP_HOST=bodycast.example.test CADDY_ROUTES_PATH="$ROUTE_FIXTURE_DIR"
+source "$REPO_ROOT/scripts/production-route-primitives.sh"
+{
+  bodycast_render_route_header
+  printf '%s\n' '    reverse_proxy bodycast-app-prod:3000' '}'
+} > "$ROUTE_FIXTURE_DIR/bodycast.caddy"
+
 AUTH_TEST_BETTER_AUTH_SECRET="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("hex"))')"
 AUTH_TEST_SHORTCUT_KEY="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')"
 AUTH_COMPOSE_CONFIG="$FIXTURE_ROOT/auth-compose-config.json" \
@@ -352,10 +362,21 @@ run_inspector() {
   local app_host_b64="$(printf '%s' 'bodycast.example.test' | base64 -w0)"
   local compose_file_sha256="${COMPOSE_FILE_SHA256:-$(sha256sum "$REPO_ROOT/docker-compose.prod.yml" | awk '{print $1}')}"
   local expected_owner_email_b64="$(printf '%s' 'owner@example.test' | base64 -w0)"
+  local caddy_routes_path_b64=""
+  local route_path_helper_b64=""
+  local route_primitives_b64=""
+  local caddy_upstream_helper_b64=""
+  if [[ "${INCLUDE_ROUTE_DIAGNOSTIC:-0}" == 1 ]]; then
+    caddy_routes_path_b64="$(printf '%s' "$ROUTE_FIXTURE_DIR" | base64 -w0)"
+    route_path_helper_b64="$(base64 -w0 "$REPO_ROOT/scripts/production-route-path.sh")"
+    route_primitives_b64="$(base64 -w0 "$REPO_ROOT/scripts/production-route-primitives.sh")"
+    caddy_upstream_helper_b64="$(base64 -w0 "$REPO_ROOT/scripts/production-caddy-upstream.mjs")"
+  fi
   if [[ "${OMIT_CHECKOUT_INPUTS:-0}" == 1 ]]; then
     app_host_b64=""
     compose_file_sha256=""
     expected_owner_email_b64=""
+    caddy_routes_path_b64=""
   fi
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null PATH="$FIXTURE_BIN:$PATH" \
     CURL_EVENTS="$FIXTURE_ROOT/curl-events" \
@@ -397,11 +418,19 @@ run_inspector() {
     APP_HOST_B64="$app_host_b64" \
     COMPOSE_FILE_SHA256="$compose_file_sha256" \
     EXPECTED_OWNER_EMAIL_B64="$expected_owner_email_b64" \
+    CADDY_ROUTES_PATH_B64="$caddy_routes_path_b64" \
+    BODYCAST_ROUTE_PATH_HELPER_B64="$route_path_helper_b64" \
+    BODYCAST_ROUTE_PRIMITIVES_B64="$route_primitives_b64" \
+    BODYCAST_CADDY_UPSTREAM_HELPER_B64="$caddy_upstream_helper_b64" \
     DEPLOY_PATH_B64="$(printf '%s' "$path" | base64 -w0)" bash "$INSPECTOR"
 }
 
 INDEX_BEFORE="$(sha256sum "$TEST_REPO/.git/index" | awk '{print $1}')"
-CLEAN_REPORT="$(run_inspector "$TEST_REPO")"
+if [[ "$IS_LINUX" == 1 ]]; then
+  CLEAN_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 run_inspector "$TEST_REPO")"
+else
+  CLEAN_REPORT="$(run_inspector "$TEST_REPO")"
+fi
 INDEX_AFTER="$(sha256sum "$TEST_REPO/.git/index" | awk '{print $1}')"
 [[ "$INDEX_BEFORE" == "$INDEX_AFTER" ]] || { echo 'Read-only status inspection changed the Git index.' >&2; exit 1; }
 assert_field "$CLEAN_REPORT" diagnostic_status complete
@@ -416,9 +445,39 @@ assert_field "$CLEAN_REPORT" tracked_staged_path_count 0
 assert_field "$CLEAN_REPORT" untracked_path_count 0
 assert_field "$CLEAN_REPORT" docker_daemon_available yes
 assert_field "$CLEAN_REPORT" caddy_named_container_inventory gymbeam-caddy
+if [[ "$IS_LINUX" == 1 ]]; then
+  assert_field "$CLEAN_REPORT" route_diagnostic_status available
+  assert_field "$CLEAN_REPORT" route_live_file_upstream bodycast-app-prod
+  assert_field "$CLEAN_REPORT" route_loaded_upstream unavailable
+  assert_field "$CLEAN_REPORT" route_unknown_marker_status absent
+  assert_field "$CLEAN_REPORT" route_stage_count 0
+  assert_field "$CLEAN_REPORT" route_stage_prod_count 0
+  assert_field "$CLEAN_REPORT" route_stage_candidate_count 0
+  assert_field "$CLEAN_REPORT" route_stage_unclassified_count 0
+else
+  assert_field "$CLEAN_REPORT" route_diagnostic_status unavailable
+fi
 if grep -Fq 'logs ' "$FIXTURE_ROOT/docker-events"; then
   echo 'Checkout scope unexpectedly read production app logs.' >&2
   exit 1
+fi
+
+if [[ "$IS_LINUX" == 1 ]]; then
+  {
+    bodycast_render_route_header
+    printf '%s\n' '    reverse_proxy bodycast-app-candidate:3000' '}'
+  } > "$ROUTE_FIXTURE_PARENT/.bodycast-route-stage.fixture"
+  STAGED_ROUTE_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 run_inspector "$TEST_REPO")"
+  assert_field "$STAGED_ROUTE_REPORT" route_live_file_upstream bodycast-app-prod
+  assert_field "$STAGED_ROUTE_REPORT" route_unknown_marker_status absent
+  assert_field "$STAGED_ROUTE_REPORT" route_stage_count 1
+  assert_field "$STAGED_ROUTE_REPORT" route_stage_candidate_count 1
+  assert_field "$STAGED_ROUTE_REPORT" route_stage_unclassified_count 0
+  rm -f -- "$ROUTE_FIXTURE_PARENT/.bodycast-route-stage.fixture"
+  printf 'malformed=1\n' > "$ROUTE_FIXTURE_PARENT/.bodycast-route-unknown"
+  MALFORMED_ROUTE_MARKER_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 run_inspector "$TEST_REPO")"
+  assert_field "$MALFORMED_ROUTE_MARKER_REPORT" route_unknown_marker_status malformed
+  rm -f -- "$ROUTE_FIXTURE_PARENT/.bodycast-route-unknown"
 fi
 
 : > "$FIXTURE_ROOT/curl-events"

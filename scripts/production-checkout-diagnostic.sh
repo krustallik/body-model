@@ -793,6 +793,29 @@ if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
     emit diagnostic_status invalid_owner_email_expectation_input
     exit 2
   fi
+  if [[ -n "${CADDY_ROUTES_PATH_B64:-}" ]]; then
+    if [[ ! "$CADDY_ROUTES_PATH_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+      emit diagnostic_status invalid_route_path_input
+      exit 2
+    fi
+    CADDY_ROUTES_PATH="$(printf '%s' "$CADDY_ROUTES_PATH_B64" | base64 --decode 2>/dev/null)" || {
+      emit diagnostic_status invalid_route_path_input
+      exit 2
+    }
+    if [[ "$CADDY_ROUTES_PATH" != /* || "$CADDY_ROUTES_PATH" == *$'\n'* || "$CADDY_ROUTES_PATH" == *$'\r'* ]]; then
+      emit diagnostic_status invalid_route_path_input
+      exit 2
+    fi
+    for helper_variable in BODYCAST_ROUTE_PATH_HELPER_B64 BODYCAST_ROUTE_PRIMITIVES_B64 BODYCAST_CADDY_UPSTREAM_HELPER_B64; do
+      helper_payload="${!helper_variable:-}"
+      if [[ ! "$helper_payload" =~ ^[A-Za-z0-9+/]+={0,2}$ || ${#helper_payload} -gt 131072 ]]; then
+        emit diagnostic_status invalid_route_helper_payload
+        exit 2
+      fi
+    done
+  else
+    CADDY_ROUTES_PATH=""
+  fi
 fi
 
 DEPLOY_EXISTS=0
@@ -961,6 +984,83 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     fi
   fi
   emit caddy_named_container_inventory "$caddy_named_inventory"
+  if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+    route_diagnostic_status=unavailable
+    route_live_file_upstream=unknown
+    route_loaded_upstream=unknown
+    route_unknown_marker_status=unknown
+    route_stage_count=unknown
+    route_stage_prod_count=unknown
+    route_stage_candidate_count=unknown
+    route_stage_unclassified_count=unknown
+    if [[ -n "$CADDY_ROUTES_PATH" && -n "${BODYCAST_ROUTE_PATH_HELPER_B64:-}" \
+      && -n "${BODYCAST_ROUTE_PRIMITIVES_B64:-}" && -n "${BODYCAST_CADDY_UPSTREAM_HELPER_B64:-}" ]]; then
+      export APP_HOST CADDY_ROUTES_PATH
+      source <(printf '%s' "$BODYCAST_ROUTE_PATH_HELPER_B64" | base64 --decode) 2>/dev/null || true
+      source <(printf '%s' "$BODYCAST_ROUTE_PRIMITIVES_B64" | base64 --decode) 2>/dev/null || true
+      if bodycast_canonicalize_routes_path >/dev/null 2>&1 && bodycast_assert_safe_routes_location >/dev/null 2>&1; then
+        route_live_file_upstream=unavailable
+        if route_live_file_upstream="$(bodycast_serving_upstream_from_route_file 2>/dev/null)"; then :; else route_live_file_upstream=unavailable; fi
+        route_loaded_upstream=unavailable
+        if route_admin_source="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "/run/caddy-admin"}}{{.Source}}{{end}}{{end}}' gymbeam-caddy 2>/dev/null)" \
+          && [[ "$route_admin_source" == /* && "$route_admin_source" != *$'\n'* && "$route_admin_source" != *$'\r'* ]]; then
+          route_loaded_upstream="$(BODYCAST_CADDY_UPSTREAM_HELPER_B64="$BODYCAST_CADDY_UPSTREAM_HELPER_B64" \
+            CADDY_ADMIN_SOCKET="${route_admin_source%/}/admin.sock" APP_HOST="$APP_HOST" \
+            node --input-type=module -e '
+              const source = Buffer.from(process.env.BODYCAST_CADDY_UPSTREAM_HELPER_B64, "base64").toString("utf8");
+              const helper = await import(`data:text/javascript;base64,${Buffer.from(source).toString("base64")}`);
+              process.stdout.write(`${await helper.readLoadedBodyCastUpstream(process.env.CADDY_ADMIN_SOCKET, process.env.APP_HOST)}\n`);
+            ' 2>/dev/null
+          )" || route_loaded_upstream=unavailable
+        fi
+        route_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"
+        if [[ -L "$route_marker" || ( -e "$route_marker" && ! -f "$route_marker" ) ]]; then
+          route_unknown_marker_status=malformed
+        elif [[ -f "$route_marker" ]]; then
+          if cmp -s <(printf 'state=unknown\nreason=blue-green-route-rollback\n') "$route_marker"; then
+            route_unknown_marker_status=valid
+          else
+            route_unknown_marker_status=malformed
+          fi
+        else
+          route_unknown_marker_status=absent
+        fi
+        shopt -s nullglob
+        route_stages=("$(dirname "$CADDY_ROUTES_PATH")"/.bodycast-route-stage.*)
+        shopt -u nullglob
+        route_stage_count=0
+        route_stage_prod_count=0
+        route_stage_candidate_count=0
+        route_stage_unclassified_count=0
+        for route_stage in "${route_stages[@]}"; do
+          route_stage_count=$((route_stage_count + 1))
+          if [[ ! -f "$route_stage" || -L "$route_stage" ]]; then
+            route_stage_unclassified_count=$((route_stage_unclassified_count + 1))
+          else
+            staged_upstream=unclassified
+            if staged_upstream="$(bodycast_serving_upstream_from_route_file "$route_stage" 2>/dev/null)"; then
+              case "$staged_upstream" in
+                bodycast-app-prod) route_stage_prod_count=$((route_stage_prod_count + 1)) ;;
+                bodycast-app-candidate) route_stage_candidate_count=$((route_stage_candidate_count + 1)) ;;
+                *) route_stage_unclassified_count=$((route_stage_unclassified_count + 1)) ;;
+              esac
+            else
+              route_stage_unclassified_count=$((route_stage_unclassified_count + 1))
+            fi
+          fi
+        done
+        route_diagnostic_status=available
+      fi
+    fi
+    emit route_diagnostic_status "$route_diagnostic_status"
+    emit route_live_file_upstream "$route_live_file_upstream"
+    emit route_loaded_upstream "$route_loaded_upstream"
+    emit route_unknown_marker_status "$route_unknown_marker_status"
+    emit route_stage_count "$route_stage_count"
+    emit route_stage_prod_count "$route_stage_prod_count"
+    emit route_stage_candidate_count "$route_stage_candidate_count"
+    emit route_stage_unclassified_count "$route_stage_unclassified_count"
+  fi
   for container in bodycast-app-prod bodycast-db-prod gymbeam-caddy; do
     key="${container//-/_}"
     fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}|{{index .Config.Labels "org.bodycast.release-sha"}}' "$container" 2>/dev/null)"
@@ -1251,6 +1351,14 @@ else
   emit bodycast_app_prod_release_matches_current_main unavailable
   emit gymbeam_caddy_found unknown
   emit caddy_named_container_inventory unknown
+  emit route_diagnostic_status unavailable
+  emit route_live_file_upstream unavailable
+  emit route_loaded_upstream unavailable
+  emit route_unknown_marker_status unavailable
+  emit route_stage_count unavailable
+  emit route_stage_prod_count unavailable
+  emit route_stage_candidate_count unavailable
+  emit route_stage_unclassified_count unavailable
   emit deploy_rollback_pin_state unknown
   emit deploy_rollback_pin_image_id unavailable
   emit energy_diagnostic_inventory_status unavailable

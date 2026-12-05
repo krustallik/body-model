@@ -222,6 +222,7 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           APP_HOST: ${{ needs.authorize.outputs.diagnostic_scope == 'checkout' && secrets.APP_HOST || '' }}
+          CADDY_ROUTES_PATH: ${{ needs.authorize.outputs.diagnostic_scope == 'checkout' && secrets.CADDY_ROUTES_PATH || '' }}
           AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED: ${{ needs.authorize.outputs.diagnostic_scope == 'checkout' && secrets.AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED || '' }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           DIAGNOSTIC_SCOPE: ${{ needs.authorize.outputs.diagnostic_scope }}
@@ -233,8 +234,9 @@ jobs:
           }
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
-            : "$APP_HOST"; : "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED"
+            : "$APP_HOST"; : "$CADDY_ROUTES_PATH"; : "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED"
             APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
+            CADDY_ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
             EXPECTED_OWNER_EMAIL_NORMALIZED="$(printf '%s' "$AUTH_PROFILE_ONE_OWNER_EMAIL_EXPECTED" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | tr '[:upper:]' '[:lower:]')"
             if ! EXPECTED_OWNER_EMAIL_NORMALIZED="$EXPECTED_OWNER_EMAIL_NORMALIZED" node --input-type=module <<'NODE'
           const emailPattern = /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/;
@@ -245,7 +247,15 @@ jobs:
             fi
             EXPECTED_OWNER_EMAIL_B64="$(printf '%s' "$EXPECTED_OWNER_EMAIL_NORMALIZED" | base64 -w0)"
             COMPOSE_FILE_SHA256="$(sha256sum docker-compose.prod.yml | awk '{print $1}')"
-            [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$COMPOSE_FILE_SHA256" =~ ^[a-f0-9]{64}$ ]] || {
+            ROUTE_PATH_HELPER_B64="$(base64 -w0 scripts/production-route-path.sh)"
+            ROUTE_PRIMITIVES_B64="$(base64 -w0 scripts/production-route-primitives.sh)"
+            CADDY_UPSTREAM_HELPER_B64="$(base64 -w0 scripts/production-caddy-upstream.mjs)"
+            [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* \
+              && "$CADDY_ROUTES_PATH" != *$'\n'* && "$CADDY_ROUTES_PATH" != *$'\r'* \
+              && "$COMPOSE_FILE_SHA256" =~ ^[a-f0-9]{64}$ \
+              && "$ROUTE_PATH_HELPER_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ \
+              && "$ROUTE_PRIMITIVES_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ \
+              && "$CADDY_UPSTREAM_HELPER_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || {
               echo "::error::Checkout diagnostic inputs are malformed."; exit 1;
             }
           fi
@@ -267,8 +277,12 @@ jobs:
             fi
             if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
               printf 'APP_HOST_B64=%s\n' "$APP_HOST_B64"
+              printf 'CADDY_ROUTES_PATH_B64=%s\n' "$CADDY_ROUTES_PATH_B64"
               printf 'COMPOSE_FILE_SHA256=%s\n' "$COMPOSE_FILE_SHA256"
               printf 'EXPECTED_OWNER_EMAIL_B64=%s\n' "$EXPECTED_OWNER_EMAIL_B64"
+              printf 'BODYCAST_ROUTE_PATH_HELPER_B64=%s\n' "$ROUTE_PATH_HELPER_B64"
+              printf 'BODYCAST_ROUTE_PRIMITIVES_B64=%s\n' "$ROUTE_PRIMITIVES_B64"
+              printf 'BODYCAST_CADDY_UPSTREAM_HELPER_B64=%s\n' "$CADDY_UPSTREAM_HELPER_B64"
             fi
             cat scripts/production-checkout-diagnostic.sh
           } | timeout 5m ssh -T -p "$SSH_PORT" \

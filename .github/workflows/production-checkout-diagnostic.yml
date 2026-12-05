@@ -322,16 +322,31 @@ jobs:
           }
           [[ "$REMOTE_CHECKOUT_SHA" =~ ^[a-f0-9]{40}$ ]] \
             && git merge-base --is-ancestor "$REMOTE_CHECKOUT_SHA" "$RELEASE_SHA" \
-            && git diff --quiet "$REMOTE_CHECKOUT_SHA" "$RELEASE_SHA" -- scripts prisma docker-compose.prod.yml || {
-            echo "::error::Production DB diagnostic code or schema differs from the exact current-main tree."; exit 1;
+            && git diff --quiet "$REMOTE_CHECKOUT_SHA" "$RELEASE_SHA" -- \
+              scripts/production-db-target.sh \
+              scripts/production-db-target-url.mjs \
+              scripts/production-db-endpoint-binding.mjs \
+              scripts/production-db-data-fingerprint.sh \
+              scripts/production-writer-drain.sh \
+              scripts/production-route-path.sh \
+              scripts/production-route-primitives.sh \
+              scripts/production-caddy-upstream.mjs || {
+            echo "::error::A read-only production DB diagnostic helper differs from the captured production checkout."; exit 1;
           }
           DB_REPORT="$RUNNER_TEMP/bodycast-read-only-db-report.json"
           DB_RESULT="$RUNNER_TEMP/bodycast-read-only-db-result.json"
+          PREFLIGHT_SQL="$RUNNER_TEMP/bodycast-read-only-preflight.sql"
           umask 077
           : > "$DB_REPORT"
           : > "$DB_RESULT"
-          chmod 600 "$DB_REPORT" "$DB_RESULT"
-          trap 'rm -f -- "$DB_REPORT" "$DB_RESULT"' EXIT
+          BODYCAST_DB_PREFLIGHT_MANIFEST=training-session-context-v1 \
+            node scripts/production-db-preflight.mjs --manifest training-session-context-v1 > "$PREFLIGHT_SQL"
+          chmod 600 "$DB_REPORT" "$DB_RESULT" "$PREFLIGHT_SQL"
+          PREFLIGHT_SQL_SHA256="$(sha256sum "$PREFLIGHT_SQL" | awk '{print $1}')"
+          [[ "$PREFLIGHT_SQL_SHA256" =~ ^[a-f0-9]{64}$ && -s "$PREFLIGHT_SQL" ]] || {
+            echo "::error::Exact-main read-only production DB query is missing or malformed."; exit 1;
+          }
+          trap 'rm -f -- "$DB_REPORT" "$DB_RESULT" "$PREFLIGHT_SQL"' EXIT
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           CADDY_ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
@@ -342,24 +357,36 @@ jobs:
           remote_sha="$2"
           app_host="$(printf '%s' "$3" | base64 --decode)"
           routes_path="$(printf '%s' "$4" | base64 --decode)"
+          expected_sql_sha="$5"
           [[ "$deploy_path" == /* && -d "$deploy_path" && ! -L "$deploy_path" \
             && "$(git -C "$deploy_path" rev-parse --show-toplevel)" == "$deploy_path" \
             && "$(git -C "$deploy_path" rev-parse HEAD)" == "$remote_sha" \
             && -z "$(git -C "$deploy_path" status --porcelain=v1 --untracked-files=all)" ]] || {
             echo "Production checkout changed since the read-only metadata capture." >&2; exit 1;
           }
+          [[ "$expected_sql_sha" =~ ^[a-f0-9]{64}$ ]] || { echo "Candidate preflight SQL digest is malformed." >&2; exit 1; }
+          stage="$(mktemp -d /tmp/bodycast-read-only-preflight.XXXXXX)"
+          chmod 700 "$stage"
+          trap 'rm -rf -- "$stage"' EXIT
+          sql_file="$stage/preflight.sql"
+          umask 077
+          cat > "$sql_file"
+          [[ -s "$sql_file" && "$(sha256sum "$sql_file" | awk '{print $1}')" == "$expected_sql_sha" ]] || {
+            echo "Exact-main read-only preflight SQL transfer failed digest verification." >&2; exit 1;
+          }
           cd -- "$deploy_path"
-          APP_HOST="$app_host" CADDY_ROUTES_PATH="$routes_path" BODYCAST_DB_PREFLIGHT_MANIFEST=training-session-context-v1 \
+          BODYCAST_PREFLIGHT_SQL_FILE="$sql_file" APP_HOST="$app_host" CADDY_ROUTES_PATH="$routes_path" \
+            BODYCAST_DB_PREFLIGHT_MANIFEST=training-session-context-v1 \
             bash scripts/production-db-target.sh --pre-maintenance-snapshot bodycast-db-prod
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
-          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$DEPLOY_PATH_B64' '$REMOTE_CHECKOUT_SHA' '$APP_HOST_B64' '$CADDY_ROUTES_PATH_B64'"
+          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$DEPLOY_PATH_B64' '$REMOTE_CHECKOUT_SHA' '$APP_HOST_B64' '$CADDY_ROUTES_PATH_B64' '$PREFLIGHT_SQL_SHA256'"
           timeout 5m ssh -T -p "$SSH_PORT" \
             -i "$RUNNER_TEMP/bodycast-checkout-diagnostic-ssh/id" \
             -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$RUNNER_TEMP/bodycast-checkout-diagnostic-ssh/known_hosts" \
-            -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND" > "$DB_REPORT"
+            -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND" < "$PREFLIGHT_SQL" > "$DB_REPORT"
           if node scripts/production-migration-preflight.mjs --pre-maintenance --manifest training-session-context-v1 \
             --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" --report "$DB_REPORT" > "$DB_RESULT"; then
             echo "### Read-only Training pre-maintenance diagnostic: checks passed" >> "$GITHUB_STEP_SUMMARY"

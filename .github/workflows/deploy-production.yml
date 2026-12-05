@@ -86,16 +86,27 @@ jobs:
           FRESH_EMPTY_INSTALL: ${{ inputs.fresh_empty_install }}
         run: |
           set -Eeuo pipefail
+          AUTHORIZATION_STAGE=run_identity
+          report_authorization_failure() {
+            local status=$?
+            if (( status != 0 )); then
+              printf '::error::Production deploy authorization failed at stage=%s (exit=%s).\n' \
+                "$AUTHORIZATION_STAGE" "$status" >&2
+            fi
+          }
+          trap report_authorization_failure EXIT
           [[ "$REPOSITORY" == "krustallik/body-model" && "$REF" == "refs/heads/main" ]] || {
             echo "::error::Production deploy must run from the canonical repository and main branch."; exit 1;
           }
           gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-deploy-run.json"
+          AUTHORIZATION_STAGE=current_main
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
           MAIN_TIP="$(gh api repos/krustallik/body-model/commits/main --jq .sha)"
           [[ "$MAIN_TIP" == "$(git rev-parse refs/remotes/origin/main)" ]] || { echo "::error::GitHub and fetched canonical main tips disagree."; exit 1; }
           CI_RUN_URL=""
           MIGRATION_CI_RUN_URL=""
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            AUTHORIZATION_STAGE=owner_run_identity
             [[ "$DISPATCH_ACTOR_ID" == "126446430" ]] || { echo "::error::Only the pinned BodyCast owner may use manual deploy."; exit 1; }
             node --input-type=module - "$RUNNER_TEMP/current-deploy-run.json" <<'NODE'
           import { readFileSync } from "node:fs";
@@ -110,10 +121,12 @@ jobs:
             requireInProgress: true,
           });
           NODE
+            AUTHORIZATION_STAGE=exact_candidate_sha
             CANDIDATE="$DISPATCH_SHA"
             [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" == "$MAIN_TIP" && "$RUN_SHA" == "$MAIN_TIP" ]] || {
               echo "::error::Manual deploy candidate, workflow checkout, and canonical main must be the same exact SHA."; exit 1;
             }
+            AUTHORIZATION_STAGE=exact_sha_ci_lookup
             gh api --paginate --jq '.workflow_runs[] | @json' \
               "repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100" > "$RUNNER_TEMP/ci-runs.jsonl"
             IFS=$'\t' read -r CI_RUN_ID CI_RUN_ATTEMPT CI_RUN_URL MIGRATION_CI_RUN_ID MIGRATION_CI_RUN_URL < <(CANDIDATE="$CANDIDATE" node --input-type=module - "$RUNNER_TEMP/ci-runs.jsonl" <<'NODE'
@@ -138,6 +151,7 @@ jobs:
           fi
           [[ "$RUN_SHA" == "$MAIN_TIP" ]] || { echo "::error::Deploy workflow source is not current main."; exit 1; }
           if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            AUTHORIZATION_STAGE=deploy_mode_gate
             [[ "$CI_RUN_ID" =~ ^[1-9][0-9]*$ && "$CI_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || {
               echo "::error::The exact-SHA CI run attempt binding is malformed."; exit 1;
             }
@@ -160,6 +174,7 @@ jobs:
           console.log(JSON.stringify(result, null, 2));
           NODE
           fi
+          AUTHORIZATION_STAGE=authorization_summary
           DECISION="$(grep '^decision=' "$GITHUB_OUTPUT" | tail -n 1 | cut -d= -f2-)"
           if [[ "$DECISION" == "skip" ]]; then
             echo "The requested SHA is no longer current main; no production job will start." >> "$GITHUB_STEP_SUMMARY"
@@ -185,6 +200,7 @@ jobs:
           else
             echo "- mode: owner-authorized non-serving schema-cutover deploy; traffic remains in maintenance" >> "$GITHUB_STEP_SUMMARY"
           fi
+          AUTHORIZATION_STAGE=complete
 
   deploy:
     name: Deploy exact current-main SHA

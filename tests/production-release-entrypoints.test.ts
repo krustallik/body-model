@@ -34,6 +34,10 @@ describe("active production release entrypoints", () => {
 
   it("requires successful exact-main runs for both required CI workflows before deployment", () => {
     const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8").replace(/\r\n/g, "\n");
+    expect(workflow).toContain("Production deploy authorization failed at stage=%s (exit=%s).");
+    for (const stage of ["run_identity", "current_main", "owner_run_identity", "exact_candidate_sha", "exact_sha_ci_lookup", "deploy_mode_gate", "authorization_summary", "complete"]) {
+      expect(workflow).toContain(`AUTHORIZATION_STAGE=${stage}`);
+    }
     expect(workflow).toContain("repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100");
     expect(workflow).toContain('latestSuccessful(".github/workflows/ci.yml", true)');
     expect(workflow).toContain('latestSuccessful(".github/workflows/production-migration-safety-ci.yml")');

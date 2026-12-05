@@ -218,14 +218,11 @@ grep -Fq 'differs from exact main' "$TEMP/stale-production.stderr"
 current_schema_digest="$(sha256sum "$ROOT/scripts/production-schema-deploy-handoff.mjs" | awk '{print $1}')"
 current_capabilities_digest="$(sha256sum "$ROOT/scripts/production-app-capabilities.mjs" | awk '{print $1}')"
 current_manifests_digest="$(sha256sum "$ROOT/scripts/production-migration-manifests.mjs" | awk '{print $1}')"
-marker_b64="$(base64 -w0 "$ROOT/scripts/production-release-marker.sh")"
-schema_b64="$(base64 -w0 "$ROOT/scripts/production-schema-deploy-handoff.mjs")"
-capabilities_b64="$(base64 -w0 "$ROOT/scripts/production-app-capabilities.mjs")"
-manifests_b64="$(base64 -w0 "$ROOT/scripts/production-migration-manifests.mjs")"
 BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-release-helper-test \
   "$TEMP/current-main-helper-stage" "$current_marker_digest" "$current_schema_digest" \
-  "$current_capabilities_digest" "$current_manifests_digest" "$marker_b64" "$schema_b64" \
-  "$capabilities_b64" "$manifests_b64"
+  "$current_capabilities_digest" "$current_manifests_digest" \
+  "$ROOT/scripts/production-release-marker.sh" "$ROOT/scripts/production-schema-deploy-handoff.mjs" \
+  "$ROOT/scripts/production-app-capabilities.mjs" "$ROOT/scripts/production-migration-manifests.mjs"
 [[ "$(sha256sum "$TEMP/stale-production-checkout/production-release-marker.sh" | awk '{print $1}')" == "$stale_production_helper_digest" ]]
 cmp -s "$ROOT/scripts/production-release-marker.sh" "$TEMP/current-main-helper-stage/production-release-marker.sh"
 cmp -s "$ROOT/scripts/production-schema-deploy-handoff.mjs" "$TEMP/current-main-helper-stage/production-schema-deploy-handoff.mjs"
@@ -265,11 +262,11 @@ MARKER
 )
 mkdir "$TEMP/stale-main-helper-stage"
 printf '%s\n' '# stale staged helper must fail exact-main hash validation' > "$TEMP/stale-marker.b64-source"
-stale_marker_b64="$(base64 -w0 "$TEMP/stale-marker.b64-source")"
 if BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-release-helper-test \
-  "$TEMP/stale-main-helper-stage" "$current_marker_digest" "$current_schema_digest" \
-  "$current_capabilities_digest" "$current_manifests_digest" "$stale_marker_b64" "$schema_b64" \
-  "$capabilities_b64" "$manifests_b64" > "$TEMP/stale-stage.stdout" 2> "$TEMP/stale-stage.stderr"; then
+    "$TEMP/stale-main-helper-stage" "$current_marker_digest" "$current_schema_digest" \
+    "$current_capabilities_digest" "$current_manifests_digest" "$TEMP/stale-marker.b64-source" \
+    "$ROOT/scripts/production-schema-deploy-handoff.mjs" "$ROOT/scripts/production-app-capabilities.mjs" \
+    "$ROOT/scripts/production-migration-manifests.mjs" > "$TEMP/stale-stage.stdout" 2> "$TEMP/stale-stage.stderr"; then
   echo "A stale staged release marker helper must fail exact-main hash validation." >&2
   exit 1
 fi

@@ -513,6 +513,124 @@ This evidence inventory does not authorize anatomy, taxonomy, mapping, asset, ph
 **Reverse coverage limits (exact anatomy targets, not proof of inactivity):** no current catalog variant maps to any anatomy ID in four supported Body Map groups: `anterior_lower_leg` (`anterior_lower_leg_compartment`, `tibialis_anterior`, `extensor_digitorum_longus`), `lateral_lower_leg` (`lateral_lower_leg_compartment`, `fibularis_longus`, `fibularis_brevis`), `rotator_cuff` (`rotator_cuff`, `supraspinatus`, `infraspinatus`, `teres_minor`, `subscapularis`), or `serratus_anterior` (`serratus_anterior`). These are catalog coverage gaps, not resolver omissions: no exercise key in the 52-item catalog describes a clear matching movement whose mapping can be added without an evidence-backed variant decision. Other taxonomy IDs lack an exact V3 target (some appear only through a broader parent/group association): `pectoralis_major_sternocostal_head`; `rhomboid_major`, `rhomboid_minor`, `trapezius`, `trapezius_lower`; `biceps_brachii_long_head`, `biceps_brachii_short_head`; `forearm_extensor_region`; `erector_spinae_lumbar_region`, `erector_spinae_thoracic_region`; `biceps_femoris_long_head`, `biceps_femoris_short_head`, `semitendinosus`, `semimembranosus`; `transversus_abdominis`; `rectus_femoris`, `vastus_lateralis`, `vastus_medialis`, `vastus_intermedius`; `gastrocnemius_lateral_head`, `gastrocnemius_medial_head`, `soleus`; `adductor_longus`, `adductor_brevis`, `adductor_magnus`, `gracilis`, `pectineus`; `hip_abductor_region`; `hip_flexor_region`, `iliacus`, `psoas_major`; and `triceps_long_head`, `triceps_lateral_head`, `triceps_medial_head`. A broader target does not imply a head-specific or child-specific exercise association. The hip-abductor and hip-flexor group views also receive the mapped TFL target through intentional membership; that does not establish iliopsoas involvement.
 
 **Bounded disposition:** keep these areas distinguishable as no-recorded-mapped-exposure / partial mapping under the existing coverage contract; do not infer inactivity or extend parent targets to children. If coverage is later required, select an exact catalog movement/variant first, establish a traceable source for its broad anatomy and role disposition, then make an additive versioned mapping change with snapshot compatibility and mapping-to-mesh tests. No mapping change is warranted by this audit alone. Focused validation on the isolated worktree passed **5 files / 37 tests** (`exercise-anatomy-mapping-v1`, `v2`, `v3`, `v3-current`, and `body-map-catalog-v2`).
+
+**A1 52-variant evidence coverage index (2026-12-05; reuses accepted A1/V1/V2 evidence, no new literature search):** tiers classify the strength of the link between a stable key and the existing exercise/anatomy source, not validation of the full V3 target list. **E1 (11 keys)** means an accepted source studies the same named exercise or a close same-family form and measures at least one relevant broad target; it does not establish exact setup, every mapped target, primary/secondary rank, dose, or hypertrophy. **E2 (40 keys)** means related-form evidence with an explicit equipment, technique, posture, population, or measurement transfer. **U (1 key)** means the available record is anatomy reference only and provides no exercise-specific evidence for that key. Any more specific unmeasured target or role is UNKNOWN even for E1. Acute EMG is activation evidence under its tested protocol, not an adaptation outcome. The existing per-key A1 crosswalk above retains the source links for the 32 V3-only keys; the V1/V2 rows below point to their accepted source identifiers and limitations in the versioned registries.
+
+| Stable key (one distinct catalog variant) | Tier | Existing accepted source and concrete limit |
+|---|---:|---|
+| `incline_dumbbell_press_30deg` | E2 | Bench-angle and pectoral/deltoid evidence; key fixes incline angle, but the cited bench-angle protocol is not this exact dumbbell setup; clavicular/head ranking remains unknown. |
+| `flat_dumbbell_fly` | E1 | Dumbbell-fly studies support broad pectoralis involvement; exact ROM, arm path, and head allocation are not established. |
+| `pushup_handles` | E2 | Push-up hand-position evidence; handles, body angle, depth, and resulting role ranks are not tested as logged. |
+| `seated_dumbbell_press` | E2 | Shoulder-press/deltoid exercise evidence; backrest angle, grip, press plane, and exact target ranking are not recorded. |
+| `one_arm_lateral_raise` | E2 | Lateral-raise EMG/review and DB/cable training evidence; exact one-arm execution and non-middle deltoid contributions are not resolved. |
+| `one_arm_cable_triceps_extension` | E2 | Overhead-versus-neutral triceps evidence; it does not identify this exact one-arm cable execution or head-specific rank. |
+| `bent_over_one_arm_dumbbell_triceps_extension` | E2 | Same triceps position evidence is only a close extension analogue; bent-over shoulder position and head emphasis are not tested. |
+| `one_arm_seated_cable_row` | E2 | Row review plus anatomy references; grip/path are absent, and V1 explicitly left broad row roles unspecified while V3 assigns primary roles. Rank remains unknown. |
+| `pull_up` | E1 | Pull-up technique/EMG sources study pull-up variants; the user's grip and path are unrecorded, so exact role rank is unknown. |
+| `band_assisted_pull_up` | E2 | General pull-up evidence transfers; the band-assistance study measured repetitions to fatigue, not muscle response. Band-specific anatomy remains unknown. |
+| `hyperextension` | E2 | Back-extension comparisons show hip/spine strategy changes loading; logged strategy is unknown, and V1 role-unspecified targets do not validate V3 primary ranks. |
+| `one_arm_concentration_curl` | E2 | Curl grip/hand-position evidence; the exact concentration setup and supination timing are not measured. |
+| `incline_seated_rotating_dumbbell_curl` | E2 | Curl grip/hand-position evidence; incline position and rotation timing are not resolved for this key or its target ranks. |
+| `supported_dumbbell_wrist_curl` | U | V1's cited basis is forearm anatomy, with no exercise-specific study linked to this supported dumbbell variant; flexor-region association and role are not independently validated. |
+| `barbell_wrist_curl` | E2 | Wrist-curl EMG uses a supinated dumbbell protocol, not the barbell/support setup; it measured selected flexor-pronator muscles, not a universal forearm response. |
+| `bulgarian_split_squat` | E1 | Bulgarian/rear-foot-elevated split-squat study evidence supports broad involvement; exact stance, trunk angle, depth, and all stabilizer roles remain unmeasured. |
+| `forward_dumbbell_lunge` | E2 | Forward-lunge studies show step/stride changes activity; exact dumbbell loading and execution are not jointly tested, and stabilizer rank is not a dose. |
+| `goblet_squat` | E1 | Named goblet-squat comparison measured selected vasti/hamstrings; it does not support a gluteal dose or all V3 secondary/stabilizer roles. |
+| `dumbbell_crunch` | E1 | Loaded crunch/curl-up EMG supports broad trunk-flexor association; dumbbell placement, ROM, and oblique ranking are unresolved. |
+| `dumbbell_russian_twist` | E2 | Trunk-rotation/curl-up sources are related postures, not this exact seated dumbbell twist; foot support, ROM, hip motion, and role ranks are unknown. |
+| `front_foot_elevated_split_squat` | E2 | Split-squat/RFESS sources measure selected lower-limb sites but do not test front-foot elevation; full posterior-thigh/calf targets and rank are not established. |
+| `romanian_deadlift` | E1 | RDL/step-RDL/stiff-leg comparison measures broad posterior-chain sites; transfer across variants does not establish universal ranks or full hamstring coverage. |
+| `cable_leg_curl` | E2 | Leg-curl EMG is an analogue, not the cable setup; the cited calf measurement was medial gastrocnemius only, so `calf_complex` secondary coverage (including soleus) is UNKNOWN. |
+| `barbell_hip_thrust` | E1 | Barbell hip-thrust study supports broad glute association and measured biceps femoris; it does not establish the entire hamstring group as secondary. |
+| `cable_glute_kickback` | E1 | Cable-kickback acute EMG supports measured glute-max/biceps-femoris regions; it does not establish hypertrophy or universal role rank. |
+| `single_leg_standing_calf_raise` | E1 | Standing heel-raise study supports broad calf sites; unilateral setup and fine role distinctions are not resolved. |
+| `seated_calf_raise` | E1 | Knee-flexed plantar-flexion evidence supports broad calf association, with moderate transfer from kneeling dynamometer work to a seated machine; exact role rank is unknown. |
+| `cable_hip_adduction` | E2 | Non-cable adductor studies sampled limited sites; the exact cable setup and full `adductor_region` target are not established. |
+| `cable_hip_abduction` | E1 | Cable-training study measured GMax and combined GMed+GMin, not TFL; reported outcomes do not justify the current GMed/GMin/TFL target set or role ranks. Preserve the focused no-change disposition. |
+| `flat_dumbbell_bench_press` | E2 | DB bench evidence sampled pectoralis major/anterior deltoid and separate barbell evidence sampled triceps; it does not validate every V3 target or rank. |
+| `dumbbell_front_raise_bilateral` | E2 | Frontal-raise EMG sampled several upper-body sites; it does not isolate this bilateral key, clavicular-pectoralis mapping, or V3 ranks. |
+| `dumbbell_front_raise_alternating` | E2 | Same frontal-raise source family; alternating execution and clavicular-pectoralis contribution are not isolated. |
+| `dumbbell_lateral_raise_bilateral` | E2 | Lateral-raise evidence supports broad deltoid involvement; bilateral-specific exposure and trapezius rank are not established. |
+| `barbell_upright_row` | E2 | Upright-row EMG/review evidence measures selected muscles; source population/protocol differs and does not establish all V3 targets or ranks. |
+| `dumbbell_hammer_curl_bilateral` | E2 | Curl comparisons include neutral-grip analogues but not this exact bilateral dumbbell variant; brachialis and rank remain unmeasured. |
+| `dumbbell_hammer_curl_alternating` | E2 | An alternating curl is represented in related studies, but neutral grip, brachialis, and unilateral-versus-bilateral effects are not isolated. |
+| `dumbbell_supinated_curl_bilateral` | E2 | Supinated curl sources use other implements; dumbbell-specific setup, brachialis, and role ranks are not resolved. |
+| `dumbbell_supinated_curl_alternating` | E2 | Alternating dumbbell curl evidence is related; exact supinated execution and comparison against bilateral form are absent. |
+| `knee_push_up_floor` | E2 | Knee-versus-toe push-up EMG includes a related condition; the full V3 role ranking and user technique are not established. |
+| `knee_push_up_hands_bench` | E2 | Knee-position and hand-elevation evidence were studied separately; the combined condition has no exact muscle-measurement protocol. |
+| `incline_push_up_hands_bench` | E2 | Push-up review/elevated-hand sources are related; bench height, all mapped targets, and role ranking are unresolved. |
+| `one_arm_dumbbell_row_bench_supported` | E2 | Seated-row and symptomatic-cohort one-arm-row studies are analogues; neither tests this exact supported row or all mapped ranks. |
+| `lying_single_arm_dumbbell_triceps_extension_flat` | E2 | Lying/overhead dumbbell-extension EMG sampled long/lateral heads; medial head and single-arm execution are not measured. |
+| `lying_two_hand_dumbbell_triceps_extension_flat` | E2 | Same extension evidence supports broad triceps involvement only; two-hand setup, medial head, and rank are not tested. |
+| `overhead_single_arm_dumbbell_triceps_extension_incline_30` | E2 | Overhead/lying extension EMG and overhead cable training are analogues; single-arm DB at 30° and medial-head response are unknown. |
+| `overhead_two_hand_dumbbell_triceps_extension_incline_30` | E2 | Same close-variant evidence; two-hand DB at 30° and head-level ranks are unmeasured. |
+| `overhead_single_arm_dumbbell_triceps_extension_seated_90` | E2 | Overhead cable/DB extension evidence is related; exact seated back angle and single-arm setup are not jointly tested. |
+| `overhead_two_hand_dumbbell_triceps_extension_seated_90` | E2 | Same evidence group; two-hand loading and exact seated setup are not established. |
+| `lying_ez_bar_triceps_extension_flat_0` | E2 | Lying/overhead DB extension evidence does not test EZ-bar grip or this exact setup; head-level role ranks are unknown. |
+| `lying_ez_bar_triceps_extension_incline_30` | E2 | Same close-variant evidence; incline/EZ-bar interaction is not studied. |
+| `overhead_ez_bar_triceps_extension_seated_90` | E2 | Overhead cable/DB extension evidence is related; EZ-bar grip and seated 90° setup are not resolved. |
+| `overhead_ez_bar_triceps_extension_seated_30` | E2 | Same related evidence; 30° seated back angle and EZ-bar-specific target distribution are unknown. |
+
+**Per-key interpretation:** the E1/E2 counts are mutually exclusive evidence-link classifications, not coverage percentages. E1 = **11**, E2 = **40**, U = **1** (sum **52**). All V3 targets remain `coverage: partial`. For every key, exact primary/secondary rank, muscle dose, and adaptation are **UNKNOWN** unless a separate validated contract says otherwise; retain the owner-approved broad V3 exposure disposition and V2 stabilizers as indirect exposure without presenting them as measured ranks. `hyperextension` and `one_arm_seated_cable_row` have the explicit V1/V3 role discrepancies above. The `cable_leg_curl` calf association and `cable_hip_abduction` target set retain their specific UNKNOWN limits. No study absence is evidence of no muscle involvement.
+
+**Reverse coverage index — every active BodyMap group and every V3 target anatomy ID:** group support below is the union of keys mapping to a member target anatomy ID; it does not mean each key directly targets every descendant or that each anatomy target has equal evidence. Zero-support regions are separated from the 29 positively targeted anatomy IDs. The 46 taxonomy/manifest anatomy IDs without an exact V3 target remain as listed in the preceding reverse-coverage limit; 12 of these lie in the four zero-support regions, while the other 34 lack a direct child/head target even though their broader group has keys. This is a catalog mapping limitation, not a finding that those tissues lack scientific support.
+
+| BodyMap group | Supporting stableKeys, by membership | Count |
+|---|---|---:|
+| `chest` | `dumbbell_front_raise_alternating`, `dumbbell_front_raise_bilateral`, `flat_dumbbell_bench_press`, `flat_dumbbell_fly`, `incline_dumbbell_press_30deg`, `incline_push_up_hands_bench`, `knee_push_up_floor`, `knee_push_up_hands_bench`, `pushup_handles`, `seated_dumbbell_press` | 10 |
+| `deltoids` | `barbell_upright_row`, `dumbbell_front_raise_alternating`, `dumbbell_front_raise_bilateral`, `dumbbell_lateral_raise_bilateral`, `flat_dumbbell_bench_press`, `flat_dumbbell_fly`, `incline_dumbbell_press_30deg`, `incline_push_up_hands_bench`, `knee_push_up_floor`, `knee_push_up_hands_bench`, `one_arm_dumbbell_row_bench_supported`, `one_arm_lateral_raise`, `one_arm_seated_cable_row`, `pushup_handles`, `seated_dumbbell_press` | 15 |
+| `triceps` | `bent_over_one_arm_dumbbell_triceps_extension`, `flat_dumbbell_bench_press`, `incline_dumbbell_press_30deg`, `incline_push_up_hands_bench`, `knee_push_up_floor`, `knee_push_up_hands_bench`, `lying_ez_bar_triceps_extension_flat_0`, `lying_ez_bar_triceps_extension_incline_30`, `lying_single_arm_dumbbell_triceps_extension_flat`, `lying_two_hand_dumbbell_triceps_extension_flat`, `one_arm_cable_triceps_extension`, `overhead_ez_bar_triceps_extension_seated_30`, `overhead_ez_bar_triceps_extension_seated_90`, `overhead_single_arm_dumbbell_triceps_extension_incline_30`, `overhead_single_arm_dumbbell_triceps_extension_seated_90`, `overhead_two_hand_dumbbell_triceps_extension_incline_30`, `overhead_two_hand_dumbbell_triceps_extension_seated_90`, `pushup_handles`, `seated_dumbbell_press` | 19 |
+| `back` | `band_assisted_pull_up`, `barbell_upright_row`, `dumbbell_lateral_raise_bilateral`, `one_arm_dumbbell_row_bench_supported`, `one_arm_seated_cable_row`, `pull_up` | 6 |
+| `biceps` | `band_assisted_pull_up`, `barbell_upright_row`, `dumbbell_hammer_curl_alternating`, `dumbbell_hammer_curl_bilateral`, `dumbbell_supinated_curl_alternating`, `dumbbell_supinated_curl_bilateral`, `incline_seated_rotating_dumbbell_curl`, `one_arm_concentration_curl`, `one_arm_dumbbell_row_bench_supported`, `one_arm_seated_cable_row`, `pull_up` | 11 |
+| `forearms` | `barbell_wrist_curl`, `dumbbell_hammer_curl_alternating`, `dumbbell_hammer_curl_bilateral`, `dumbbell_supinated_curl_alternating`, `dumbbell_supinated_curl_bilateral`, `one_arm_concentration_curl`, `supported_dumbbell_wrist_curl` | 7 |
+| `spinal_extensors` | `hyperextension`, `romanian_deadlift` | 2 |
+| `hip_extensors` | `barbell_hip_thrust`, `bulgarian_split_squat`, `cable_glute_kickback`, `cable_leg_curl`, `forward_dumbbell_lunge`, `front_foot_elevated_split_squat`, `goblet_squat`, `hyperextension`, `romanian_deadlift` | 9 |
+| `core` | `bulgarian_split_squat`, `dumbbell_crunch`, `dumbbell_russian_twist`, `forward_dumbbell_lunge`, `goblet_squat` | 5 |
+| `quadriceps` | `bulgarian_split_squat`, `forward_dumbbell_lunge`, `front_foot_elevated_split_squat`, `goblet_squat` | 4 |
+| `hamstrings` | `barbell_hip_thrust`, `bulgarian_split_squat`, `cable_leg_curl`, `forward_dumbbell_lunge`, `front_foot_elevated_split_squat`, `hyperextension`, `romanian_deadlift` | 7 |
+| `gluteals` | `barbell_hip_thrust`, `bulgarian_split_squat`, `cable_glute_kickback`, `cable_hip_abduction`, `forward_dumbbell_lunge`, `front_foot_elevated_split_squat`, `goblet_squat`, `hyperextension`, `romanian_deadlift` | 9 |
+| `hip_adductors` | `cable_hip_adduction`, `goblet_squat` | 2 |
+| `hip_abductors` | `cable_hip_abduction` | 1 |
+| `hip_flexors` | `cable_hip_abduction` | 1 |
+| `calves` | `bulgarian_split_squat`, `cable_leg_curl`, `forward_dumbbell_lunge`, `front_foot_elevated_split_squat`, `seated_calf_raise`, `single_leg_standing_calf_raise` | 6 |
+| `anterior_lower_leg` | **ZERO SUPPORT:** no V3 stableKey targets its compartment or muscles. | 0 |
+| `lateral_lower_leg` | **ZERO SUPPORT:** no V3 stableKey targets its compartment or muscles. | 0 |
+| `rotator_cuff` | **ZERO SUPPORT:** no V3 stableKey targets the cuff region or its four muscles. | 0 |
+| `serratus_anterior` | **ZERO SUPPORT:** no V3 stableKey targets this region. | 0 |
+
+| V3 target anatomy ID | Supporting stableKeys | Count |
+|---|---|---:|
+| `abdominal_wall` | `bulgarian_split_squat`, `forward_dumbbell_lunge`, `goblet_squat` | 3 |
+| `adductor_region` | `goblet_squat`, `cable_hip_adduction` | 2 |
+| `biceps_brachii` | `one_arm_seated_cable_row`, `pull_up`, `band_assisted_pull_up`, `one_arm_concentration_curl`, `incline_seated_rotating_dumbbell_curl`, `barbell_upright_row`, `dumbbell_hammer_curl_bilateral`, `dumbbell_hammer_curl_alternating`, `dumbbell_supinated_curl_bilateral`, `dumbbell_supinated_curl_alternating`, `one_arm_dumbbell_row_bench_supported` | 11 |
+| `brachialis` | `pull_up`, `one_arm_concentration_curl`, `incline_seated_rotating_dumbbell_curl`, `dumbbell_hammer_curl_bilateral`, `dumbbell_hammer_curl_alternating`, `dumbbell_supinated_curl_bilateral`, `dumbbell_supinated_curl_alternating` | 7 |
+| `brachioradialis` | `one_arm_concentration_curl`, `dumbbell_hammer_curl_bilateral`, `dumbbell_hammer_curl_alternating`, `dumbbell_supinated_curl_bilateral`, `dumbbell_supinated_curl_alternating` | 5 |
+| `calf_complex` | `bulgarian_split_squat`, `forward_dumbbell_lunge`, `front_foot_elevated_split_squat`, `cable_leg_curl`, `single_leg_standing_calf_raise`, `seated_calf_raise` | 6 |
+| `deltoid` | `seated_dumbbell_press` | 1 |
+| `deltoid_anterior` | `incline_dumbbell_press_30deg`, `flat_dumbbell_fly`, `pushup_handles`, `flat_dumbbell_bench_press`, `dumbbell_front_raise_bilateral`, `dumbbell_front_raise_alternating`, `knee_push_up_floor`, `knee_push_up_hands_bench`, `incline_push_up_hands_bench` | 9 |
+| `deltoid_middle` | `one_arm_lateral_raise`, `dumbbell_lateral_raise_bilateral`, `barbell_upright_row` | 3 |
+| `deltoid_posterior` | `one_arm_seated_cable_row`, `one_arm_dumbbell_row_bench_supported` | 2 |
+| `erector_spinae` | `hyperextension`, `romanian_deadlift` | 2 |
+| `external_oblique` | `dumbbell_crunch`, `dumbbell_russian_twist` | 2 |
+| `forearm_flexor_region` | `supported_dumbbell_wrist_curl`, `barbell_wrist_curl` | 2 |
+| `gluteus_maximus` | `hyperextension`, `bulgarian_split_squat`, `forward_dumbbell_lunge`, `goblet_squat`, `front_foot_elevated_split_squat`, `romanian_deadlift`, `barbell_hip_thrust`, `cable_glute_kickback` | 8 |
+| `gluteus_medius` | `cable_hip_abduction` | 1 |
+| `gluteus_minimus` | `cable_hip_abduction` | 1 |
+| `hamstrings` | `hyperextension`, `romanian_deadlift`, `cable_leg_curl`, `barbell_hip_thrust` | 4 |
+| `internal_oblique` | `dumbbell_crunch`, `dumbbell_russian_twist` | 2 |
+| `latissimus_dorsi` | `one_arm_seated_cable_row`, `pull_up`, `band_assisted_pull_up`, `one_arm_dumbbell_row_bench_supported` | 4 |
+| `pectoralis_major` | `flat_dumbbell_fly`, `pushup_handles`, `flat_dumbbell_bench_press`, `knee_push_up_floor`, `knee_push_up_hands_bench`, `incline_push_up_hands_bench` | 6 |
+| `pectoralis_major_clavicular_head` | `incline_dumbbell_press_30deg`, `seated_dumbbell_press`, `dumbbell_front_raise_bilateral`, `dumbbell_front_raise_alternating` | 4 |
+| `posterior_thigh` | `bulgarian_split_squat`, `forward_dumbbell_lunge`, `front_foot_elevated_split_squat` | 3 |
+| `quadriceps_femoris` | `bulgarian_split_squat`, `forward_dumbbell_lunge`, `goblet_squat`, `front_foot_elevated_split_squat` | 4 |
+| `rectus_abdominis` | `dumbbell_crunch`, `dumbbell_russian_twist` | 2 |
+| `rhomboid_region` | `one_arm_seated_cable_row`, `one_arm_dumbbell_row_bench_supported` | 2 |
+| `tensor_fasciae_latae` | `cable_hip_abduction` | 1 |
+| `trapezius_middle` | `one_arm_seated_cable_row`, `pull_up`, `band_assisted_pull_up`, `one_arm_dumbbell_row_bench_supported` | 4 |
+| `trapezius_upper` | `dumbbell_lateral_raise_bilateral`, `barbell_upright_row` | 2 |
+| `triceps_brachii` | `incline_dumbbell_press_30deg`, `pushup_handles`, `seated_dumbbell_press`, `one_arm_cable_triceps_extension`, `bent_over_one_arm_dumbbell_triceps_extension`, `flat_dumbbell_bench_press`, `knee_push_up_floor`, `knee_push_up_hands_bench`, `incline_push_up_hands_bench`, `lying_single_arm_dumbbell_triceps_extension_flat`, `lying_two_hand_dumbbell_triceps_extension_flat`, `overhead_single_arm_dumbbell_triceps_extension_incline_30`, `overhead_two_hand_dumbbell_triceps_extension_incline_30`, `overhead_single_arm_dumbbell_triceps_extension_seated_90`, `overhead_two_hand_dumbbell_triceps_extension_seated_90`, `lying_ez_bar_triceps_extension_flat_0`, `lying_ez_bar_triceps_extension_incline_30`, `overhead_ez_bar_triceps_extension_seated_90`, `overhead_ez_bar_triceps_extension_seated_30` | 19 |
+
+The 20-group table counts unique exercise keys per group via current membership; group support may be indirect/overlapping because a target anatomy ID belongs to multiple groups. The 29-anatomy table lists exact V3 target IDs, not inferred descendants. The four zero-support groups and the 46 non-target taxonomy IDs above are not to be filled from parent mappings or visual mesh proximity; future additions need exact-variant source support and a versioned contract review.
 ### H1 — History optimization та вузький UI cleanup
 
 - **Мінімальний refactor:** до змін зафіксувати client request waterfall, query count/durations, DB query plans, server response time, payload bytes, hydration/render time, model reads і page transitions. Залишити chart-range loader окремим від table paging.

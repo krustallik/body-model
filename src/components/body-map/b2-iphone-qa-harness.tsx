@@ -341,7 +341,7 @@ export function BodyMapB2IphoneQaHarness() {
           runId: crypto.randomUUID(),
           mode: "repeat-load",
           startedAt: new Date().toISOString(),
-          environment: { ...armed.environment, runOrder: 2, cachePolicy: "same-versioned-url-and-fresh-qaRun-key" },
+          environment: { ...armed.environment, runOrder: 2, cachePolicy: "same-versioned-url-and-same-test-specific-qaRun-key" },
           interactions: [],
           pageErrors: [],
         };

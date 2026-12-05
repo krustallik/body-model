@@ -143,7 +143,7 @@ jobs:
             }
             return includeAttempt ? `${latest.id}\t${latest.run_attempt}\t${latest.html_url}` : `${latest.id}\t${latest.html_url}`;
           }
-          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml")}`);
+          process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", true)}\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml")}\n`);
           NODE
             )
           else

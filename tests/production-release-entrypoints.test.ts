@@ -41,6 +41,7 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("repos/krustallik/body-model/actions/runs?branch=main&event=push&per_page=100");
     expect(workflow).toContain('latestSuccessful(".github/workflows/ci.yml", true)');
     expect(workflow).toContain('latestSuccessful(".github/workflows/production-migration-safety-ci.yml")');
+    expect(workflow).toContain('process.stdout.write(`${latestSuccessful(".github/workflows/ci.yml", true)}\\t${latestSuccessful(".github/workflows/production-migration-safety-ci.yml")}\\n`);');
     expect(workflow).toContain('run.path?.split("@")[0] === path');
     expect(workflow).toContain('run.head_sha === candidate && run.head_branch === "main" && run.event === "push"');
     expect(workflow).toContain('latest.status !== "completed" || latest.conclusion !== "success"');

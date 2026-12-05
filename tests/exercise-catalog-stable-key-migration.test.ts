@@ -66,6 +66,7 @@ describe("ExerciseCatalog stable-key migration contract", () => {
   });
 
   it("fails closed before assigning canonical identity to a catalog row referenced by source history", () => {
+    expect(kneeFriendlyExerciseMigration).toContain('IF EXISTS (SELECT 1 FROM "Profile" WHERE "id" = 1) THEN');
     const nameLookup = kneeFriendlyExerciseMigration.indexOf('AND "name" = exercise."name"\n     FOR UPDATE;');
     const referenceGuard = kneeFriendlyExerciseMigration.indexOf('FROM "ProgramExercise" WHERE "exerciseCatalogId" = catalog_by_name_id');
     const sessionGuard = kneeFriendlyExerciseMigration.indexOf('FROM "StrengthSessionExercise" WHERE "sourceExerciseCatalogId" = catalog_by_name_id');
@@ -78,5 +79,6 @@ describe("ExerciseCatalog stable-key migration contract", () => {
     expect(kneeFriendlyExerciseMigration).toMatch(/IF EXISTS\s*\([\s\S]*?\)\s*OR EXISTS\s*\([\s\S]*?\)\s*THEN\s*RAISE EXCEPTION/i);
     expect(kneeFriendlyExerciseMigration).toContain('"createdAt", "updatedAt"');
     expect(kneeFriendlyExerciseMigration).toContain('"updatedAt" = CURRENT_TIMESTAMP');
+    expect(kneeFriendlyExerciseMigration).toContain('existing training history and unrelated catalog rows are untouched');
   });
 });

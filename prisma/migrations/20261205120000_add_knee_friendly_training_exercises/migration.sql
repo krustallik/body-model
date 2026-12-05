@@ -8,6 +8,10 @@ DECLARE
   catalog_by_name_id INTEGER;
   catalog_by_name_key VARCHAR(80);
 BEGIN
+  -- The legacy-owner catalog exists only when Profile 1 is present. Fresh/public-registration
+  -- databases may have no profiles at migration time; new profiles receive canonical rows
+  -- through the existing profile-provisioning path.
+  IF EXISTS (SELECT 1 FROM "Profile" WHERE "id" = 1) THEN
   FOR exercise IN
     SELECT * FROM (VALUES
       ('chair_sit_to_stand', 'Вставання зі стільця'),
@@ -58,4 +62,5 @@ BEGIN
       VALUES (1, exercise."name", exercise."stableKey", TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
     END IF;
   END LOOP;
+  END IF;
 END $$;

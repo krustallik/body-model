@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ADDITIONAL_CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
   CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
   CANONICAL_EXERCISE_IDENTITIES,
 } from "@/modules/training/canonical-exercise-identity";
@@ -21,9 +22,13 @@ describe("ExerciseMuscleMappingV7 registry", () => {
     const coverage = approvedExerciseMuscleMappingCoverageV7();
     expect(coverage).toEqual({ expected: 15, mapped: 15, missingStableKeys: [] });
     expect(EXERCISE_MUSCLE_MAPPING_REGISTRY_V7.size).toBe(15);
+    const explicitlyUnmapped = new Set<string>([
+      ...CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
+      ...ADDITIONAL_CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
+    ]);
 
     for (const identity of CANONICAL_EXERCISE_IDENTITIES.filter(({ stableKey }) =>
-      !CANONICAL_EXERCISES_WITHOUT_V7_MAPPING.includes(stableKey as (typeof CANONICAL_EXERCISES_WITHOUT_V7_MAPPING)[number]),
+      !explicitlyUnmapped.has(stableKey),
     )) {
       const mapping = lookupExerciseMuscleMappingV7(identity.stableKey);
       expect(mapping).not.toBeNull();
@@ -35,7 +40,7 @@ describe("ExerciseMuscleMappingV7 registry", () => {
       ))).toBe(true);
       assertMappingHasNoNumericWeights(mapping!);
     }
-    for (const stableKey of CANONICAL_EXERCISES_WITHOUT_V7_MAPPING) {
+    for (const stableKey of explicitlyUnmapped) {
       expect(buildExerciseMuscleMappingSnapshotV7(stableKey)).toMatchObject({
         availability: "unavailable",
         reason: "unregistered-stable-key",

@@ -554,6 +554,10 @@ jobs:
             --manifest training-session-context-v1 --release-sha "$GITHUB_SHA" \
             --repository "$GITHUB_WORKSPACE" --report "$RUNNER_TEMP/bodycast-session-context-preflight-report.json"
           export BODYCAST_TEST_DATABASE_URL=postgresql://bodycast:bodycast_ci_only@127.0.0.1:5432/bodycast_restore
+          psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --set=ON_ERROR_STOP=1 <<'SQL'
+          INSERT INTO public."ExerciseCatalog" ("profileId", "name", "stableKey", "isActive", "createdAt", "updatedAt")
+          VALUES (1, 'fingerprint-custom-null-key', NULL, TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+          SQL
           SESSION_CONTEXT_SOURCE_FINGERPRINT_BEFORE="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
           [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_BEFORE" =~ ^[a-f0-9]{64}$ ]] || {
             echo "Training session-context source-input fingerprint before migration is malformed." >&2; exit 1;
@@ -562,6 +566,42 @@ jobs:
           SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
           [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_BEFORE" == "$SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER" ]] || {
             echo "Training session-context migrations changed immutable source-input rows or provenance in isolated PostgreSQL." >&2; exit 1;
+          }
+          psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --set=ON_ERROR_STOP=1 \
+            --command="UPDATE public.\"ExerciseCatalog\" SET \"name\" = 'fingerprint-custom-null-key-mutated' WHERE \"profileId\" = 1 AND \"stableKey\" IS NULL AND \"name\" = 'fingerprint-custom-null-key'"
+          SESSION_CONTEXT_CUSTOM_CATALOG_MUTATION_FINGERPRINT="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
+          [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER" != "$SESSION_CONTEXT_CUSTOM_CATALOG_MUTATION_FINGERPRINT" ]] || {
+            echo "Training session-context source fingerprint failed to detect a null-key custom catalog-row mutation." >&2; exit 1;
+          }
+          psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --set=ON_ERROR_STOP=1 \
+            --command="UPDATE public.\"ExerciseCatalog\" SET \"name\" = 'fingerprint-custom-null-key' WHERE \"profileId\" = 1 AND \"stableKey\" IS NULL AND \"name\" = 'fingerprint-custom-null-key-mutated'"
+          SESSION_CONTEXT_CUSTOM_CATALOG_RESTORED_FINGERPRINT="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
+          [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER" == "$SESSION_CONTEXT_CUSTOM_CATALOG_RESTORED_FINGERPRINT" ]] || {
+            echo "Training session-context source fingerprint did not restore after the null-key custom catalog row was restored." >&2; exit 1;
+          }
+          psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --set=ON_ERROR_STOP=1 \
+            --command="UPDATE public.\"ExerciseCatalog\" SET \"name\" = 'fingerprint-canonical-name-conflict' WHERE \"profileId\" = 1 AND \"stableKey\" = 'chair_sit_to_stand'"
+          SESSION_CONTEXT_CANONICAL_NAME_CONFLICT_FINGERPRINT="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
+          [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER" != "$SESSION_CONTEXT_CANONICAL_NAME_CONFLICT_FINGERPRINT" ]] || {
+            echo "Training session-context source fingerprint failed to detect a canonical-key/name conflict." >&2; exit 1;
+          }
+          psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --set=ON_ERROR_STOP=1 \
+            --command="UPDATE public.\"ExerciseCatalog\" SET \"name\" = 'Вставання зі стільця' WHERE \"profileId\" = 1 AND \"stableKey\" = 'chair_sit_to_stand'"
+          SESSION_CONTEXT_CANONICAL_NAME_RESTORED_FINGERPRINT="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
+          [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER" == "$SESSION_CONTEXT_CANONICAL_NAME_RESTORED_FINGERPRINT" ]] || {
+            echo "Training session-context source fingerprint did not restore after canonical name correction." >&2; exit 1;
+          }
+          psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --set=ON_ERROR_STOP=1 \
+            --command="UPDATE public.\"ExerciseCatalog\" SET \"stableKey\" = 'fingerprint-canonical-key-conflict' WHERE \"profileId\" = 1 AND \"name\" = 'Вставання зі стільця'"
+          SESSION_CONTEXT_CANONICAL_KEY_CONFLICT_FINGERPRINT="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
+          [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER" != "$SESSION_CONTEXT_CANONICAL_KEY_CONFLICT_FINGERPRINT" ]] || {
+            echo "Training session-context source fingerprint failed to detect a canonical-name/key conflict." >&2; exit 1;
+          }
+          psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --set=ON_ERROR_STOP=1 \
+            --command="UPDATE public.\"ExerciseCatalog\" SET \"stableKey\" = 'chair_sit_to_stand' WHERE \"profileId\" = 1 AND \"name\" = 'Вставання зі стільця'"
+          SESSION_CONTEXT_CANONICAL_KEY_RESTORED_FINGERPRINT="$(bash scripts/production-db-data-fingerprint.sh --test-url --training-session-context-source-inputs)"
+          [[ "$SESSION_CONTEXT_SOURCE_FINGERPRINT_AFTER" == "$SESSION_CONTEXT_CANONICAL_KEY_RESTORED_FINGERPRINT" ]] || {
+            echo "Training session-context source fingerprint did not restore after canonical key correction." >&2; exit 1;
           }
           node scripts/production-db-preflight.mjs --manifest training-session-context-v1 \
             | psql "$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align \

@@ -175,8 +175,9 @@ fingerprint_digest="$(
     printf 'excluded-ownership-columns:ActivationRollbackEntry.profileId,ActiveEnergyCandidate.profileId,ActiveEnergyResolutionRevision.profileId,DailyHealthData.profileId,ExerciseLoadConfiguration.profileId,HealthActivityInterval.profileId,HealthMetricSample.profileId,HealthSyncAudit.profileId,HealthSyncSnapshot.profileId,Profile.userId,ProgramExercise.profileId,StepperReconciliationCandidate.profileId,StrengthSessionExercise.profileId,TrainingProgramVersion.profileId,WorkInterval.profileId,Workout.profileId\n'
     printf 'excluded-owned-sequences:profile_id_seq\n'
   elif [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
-    printf 'bodycast-training-session-context-source-fingerprint-v3\n'
+    printf 'bodycast-training-session-context-source-fingerprint-v4\n'
     printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,PhysiologyV7Lifecycle\n'
+    printf 'allowed-catalog-additions:Profile1 canonical knee-friendly exercise identities only\n'
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthDiarySession.trainingLocalDate,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
     printf 'excluded-operational-columns:Profile.healthSyncPreferences,TrainingRefreshJob.manualRecalculationGeneration\n'
@@ -214,6 +215,11 @@ fingerprint_digest="$(
       esac
     elif [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
       case "$table" in
+        ExerciseCatalog)
+          projection="to_jsonb(row_value)"
+          run_psql --command "COPY (SELECT ${projection}::text FROM public.\"${table}\" AS row_value WHERE NOT (row_value.\"profileId\" = 1 AND (COALESCE((row_value.\"stableKey\", row_value.\"name\") IN (('chair_sit_to_stand', 'Вставання зі стільця'), ('standing_hip_abduction_short_loop_band', 'Відведення стегна стоячи з короткою еластичною петлею'), ('side_lying_hip_abduction_short_loop_band', 'Відведення стегна лежачи на боці з короткою еластичною петлею'), ('supported_shallow_reverse_lunge', 'Неглибокий зворотний випад з опорою'), ('seated_knee_extension_self_resisted_loop_band', 'Розгинання коліна сидячи з опором короткої петлі іншою ногою'), ('supported_standing_calf_raise', 'Підйом на носки стоячи з опорою')), FALSE) OR (row_value.\"stableKey\" IS NULL AND row_value.\"name\" IN ('Вставання зі стільця', 'Відведення стегна стоячи з короткою еластичною петлею', 'Відведення стегна лежачи на боці з короткою еластичною петлею', 'Неглибокий зворотний випад з опорою', 'Розгинання коліна сидячи з опором короткої петлі іншою ногою', 'Підйом на носки стоячи з опорою')))) ORDER BY ${projection}::text) TO STDOUT;"
+          continue
+          ;;
         ProgramExercise|StrengthSessionExercise) projection="(to_jsonb(row_value) - 'plannedRepsMin' - 'plannedRepsMax' - 'plannedRir')" ;;
         StrengthDiarySession) projection="(to_jsonb(row_value) - 'sessionIntent' - 'trainingBlockLabel' - 'trainingWeekNumber' - 'sessionLoadAssessment' - 'trainingLocalDate')" ;;
         StrengthSet) projection="(to_jsonb(row_value) - 'restBeforeSeconds')" ;;
@@ -243,7 +249,7 @@ fingerprint_digest="$(
       if [[ "$fingerprint_mode" == "v4-replay-stable-state" ]]; then
         sequence_owners="'UnifiedExperimentalPhysiologyStateV2'"
       else
-        sequence_owners="'BodyCompositionReferenceMeasurement', 'PhysiologyV7Lifecycle'"
+        sequence_owners="'BodyCompositionReferenceMeasurement', 'PhysiologyV7Lifecycle', 'ExerciseCatalog'"
       fi
     fi
     run_psql --command "COPY (SELECT s.schemaname || '.' || s.sequencename || ':' || COALESCE(s.last_value::text, 'null')

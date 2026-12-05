@@ -68,7 +68,7 @@ export const CANONICAL_EXERCISE_IDENTITIES = [
   ...ADDITIONAL_CANONICAL_EXERCISE_IDENTITIES,
 ] as const;
 
-/** New entries whose anatomy is shown as coaching copy but lacks a v7 model group. */
+/** Compatibility list retained for the frozen V7 mapping coverage contract. */
 export const CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
   "bulgarian_split_squat",
   "forward_dumbbell_lunge",
@@ -107,6 +107,10 @@ export const CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
   "lying_ez_bar_triceps_extension_incline_30",
   "overhead_ez_bar_triceps_extension_seated_90",
   "overhead_ez_bar_triceps_extension_seated_30",
+] as const;
+
+/** Additional profile-provisioned identities without a V7 physiology model. */
+export const ADDITIONAL_CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
   "chair_sit_to_stand",
   "standing_hip_abduction_short_loop_band",
   "side_lying_hip_abduction_short_loop_band",
@@ -118,6 +122,7 @@ export const CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
 /** V1's richer anatomy evidence registry has explicit no-map dispositions for new V7 mappings. */
 export const CANONICAL_EXERCISES_WITHOUT_V1_MAPPING = [
   ...CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
+  ...ADDITIONAL_CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
 ] as const;
 
 export type CanonicalExerciseStableKey = (typeof CANONICAL_EXERCISE_IDENTITIES)[number]["stableKey"];

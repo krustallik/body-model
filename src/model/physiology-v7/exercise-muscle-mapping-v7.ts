@@ -1,5 +1,6 @@
 import type { CanonicalExerciseStableKey } from "@/modules/training/canonical-exercise-identity";
 import {
+  ADDITIONAL_CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
   CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
   CANONICAL_EXERCISE_IDENTITIES,
 } from "@/modules/training/canonical-exercise-identity";
@@ -241,7 +242,10 @@ export function approvedExerciseMuscleMappingCoverageV7(): {
   mapped: number;
   missingStableKeys: CanonicalExerciseStableKey[];
 } {
-  const explicitlyUnmapped = new Set<string>(CANONICAL_EXERCISES_WITHOUT_V7_MAPPING);
+  const explicitlyUnmapped = new Set<string>([
+    ...CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
+    ...ADDITIONAL_CANONICAL_EXERCISES_WITHOUT_V7_MAPPING,
+  ]);
   const modelMappedIdentities = CANONICAL_EXERCISE_IDENTITIES
     .filter(({ stableKey }) => !explicitlyUnmapped.has(stableKey));
   const missingStableKeys = modelMappedIdentities

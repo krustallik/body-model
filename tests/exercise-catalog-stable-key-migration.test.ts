@@ -76,5 +76,7 @@ describe("ExerciseCatalog stable-key migration contract", () => {
     expect(identityUpdate).toBeGreaterThan(sessionGuard);
     expect(kneeFriendlyExerciseMigration).toContain("ExerciseCatalog canonical identity migration requires an unreferenced legacy row");
     expect(kneeFriendlyExerciseMigration).toMatch(/IF EXISTS\s*\([\s\S]*?\)\s*OR EXISTS\s*\([\s\S]*?\)\s*THEN\s*RAISE EXCEPTION/i);
+    expect(kneeFriendlyExerciseMigration).toContain('"createdAt", "updatedAt"');
+    expect(kneeFriendlyExerciseMigration).toContain('"updatedAt" = CURRENT_TIMESTAMP');
   });
 });

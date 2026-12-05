@@ -42,7 +42,7 @@ describe("ExerciseCatalog stable identity with PostgreSQL", () => {
     }
   });
 
-  it("exposes all fifty canonical rows through the catalog repository surface", async () => {
+  it("exposes all canonical rows through the catalog repository surface", async () => {
     const existing = await prisma.exerciseCatalog.findMany({
       where: {
         profileId: 1,
@@ -59,7 +59,7 @@ describe("ExerciseCatalog stable identity with PostgreSQL", () => {
       const rows = (await trainingRepository.listCatalog({ profileId: 1, activeOnly: false }))
         .filter((row) => CANONICAL_EXERCISE_IDENTITIES.some((exercise) => exercise.displayName === row.name));
 
-      expect(rows).toHaveLength(52);
+      expect(rows).toHaveLength(58);
       expect(new Map(rows.map((row) => [row.name, row.stableKey]))).toEqual(new Map(
         CANONICAL_EXERCISE_IDENTITIES.map((exercise) => [exercise.displayName, exercise.stableKey]),
       ));
@@ -235,7 +235,7 @@ describe("ExerciseCatalog stable identity with PostgreSQL", () => {
 
     const ensured = await trainingRepository.ensureCanonicalExerciseCatalog(profileSeed);
     const keyed = ensured.filter((row) => row.stableKey != null);
-    expect(keyed).toHaveLength(52);
+    expect(keyed).toHaveLength(58);
     expect(new Map(keyed.map((row) => [row.stableKey, row.name]))).toEqual(new Map(
       CANONICAL_EXERCISE_IDENTITIES.map((exercise) => [exercise.stableKey, exercise.displayName]),
     ));
@@ -245,7 +245,7 @@ describe("ExerciseCatalog stable identity with PostgreSQL", () => {
     await trainingRepository.ensureCanonicalExerciseCatalog(secondProfile);
     await trainingRepository.ensureCanonicalExerciseCatalog(secondProfile);
     const fresh = await trainingRepository.listCatalog({ profileId: secondProfile, activeOnly: false });
-    expect(fresh).toHaveLength(52);
+    expect(fresh).toHaveLength(58);
     expect(new Set(fresh.map((row) => row.stableKey))).toEqual(
       new Set(CANONICAL_EXERCISE_IDENTITIES.map((exercise) => exercise.stableKey)),
     );

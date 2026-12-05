@@ -198,6 +198,12 @@ describe("versioned exercise anatomy mapping v1", () => {
       "lying_ez_bar_triceps_extension_incline_30",
       "overhead_ez_bar_triceps_extension_seated_90",
       "overhead_ez_bar_triceps_extension_seated_30",
+      "chair_sit_to_stand",
+      "standing_hip_abduction_short_loop_band",
+      "side_lying_hip_abduction_short_loop_band",
+      "supported_shallow_reverse_lunge",
+      "seated_knee_extension_self_resisted_loop_band",
+      "supported_standing_calf_raise",
     ]);
     for (const stableKey of CANONICAL_EXERCISES_WITHOUT_V7_MAPPING) {
       expect(buildExerciseAnatomySnapshotV1(stableKey)).toMatchObject({

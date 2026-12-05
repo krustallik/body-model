@@ -1,4 +1,4 @@
--- Add six distinct catalog variants; existing sessions and catalog rows are untouched.
+-- Add six catalog variants; existing training history and unrelated catalog rows are untouched.
 -- Resolve by stable key or exact name and fail on conflicting identities.
 DO $$
 DECLARE
@@ -36,7 +36,9 @@ BEGIN
       IF catalog_by_name_id IS NOT NULL AND catalog_by_name_id <> catalog_by_key_id THEN
         RAISE EXCEPTION 'ExerciseCatalog stableKey/name rows conflict for canonical exercise %', exercise."stableKey";
       END IF;
-      UPDATE "ExerciseCatalog" SET "isActive" = TRUE WHERE "id" = catalog_by_key_id;
+      UPDATE "ExerciseCatalog"
+         SET "isActive" = TRUE, "updatedAt" = CURRENT_TIMESTAMP
+       WHERE "id" = catalog_by_key_id;
     ELSIF catalog_by_name_id IS NOT NULL THEN
       IF catalog_by_name_key IS NOT NULL AND catalog_by_name_key <> exercise."stableKey" THEN
         RAISE EXCEPTION 'ExerciseCatalog stableKey conflict for canonical exercise %', exercise."stableKey";
@@ -49,11 +51,11 @@ BEGIN
         RAISE EXCEPTION 'ExerciseCatalog canonical identity migration requires an unreferenced legacy row for %', exercise."stableKey";
       END IF;
       UPDATE "ExerciseCatalog"
-         SET "stableKey" = exercise."stableKey", "isActive" = TRUE
+         SET "stableKey" = exercise."stableKey", "isActive" = TRUE, "updatedAt" = CURRENT_TIMESTAMP
        WHERE "id" = catalog_by_name_id;
     ELSE
-      INSERT INTO "ExerciseCatalog" ("profileId", "name", "stableKey", "isActive")
-      VALUES (1, exercise."name", exercise."stableKey", TRUE);
+      INSERT INTO "ExerciseCatalog" ("profileId", "name", "stableKey", "isActive", "createdAt", "updatedAt")
+      VALUES (1, exercise."name", exercise."stableKey", TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
     END IF;
   END LOOP;
 END $$;

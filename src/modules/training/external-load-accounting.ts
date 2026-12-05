@@ -120,6 +120,12 @@ const REGISTRY_ENTRIES: readonly RegistryEntry[] = [
   { stableKey: "lying_ez_bar_triceps_extension_incline_30", accounting: { entryBasis: "total-external-load", setExecution: "single-total-load", ordinaryTonnageFactor: 1 } },
   { stableKey: "overhead_ez_bar_triceps_extension_seated_90", accounting: { entryBasis: "total-external-load", setExecution: "single-total-load", ordinaryTonnageFactor: 1 } },
   { stableKey: "overhead_ez_bar_triceps_extension_seated_30", accounting: { entryBasis: "total-external-load", setExecution: "single-total-load", ordinaryTonnageFactor: 1 } },
+  { stableKey: "chair_sit_to_stand", accounting: notApplicable },
+  { stableKey: "standing_hip_abduction_short_loop_band", accounting: notApplicable },
+  { stableKey: "side_lying_hip_abduction_short_loop_band", accounting: notApplicable },
+  { stableKey: "supported_shallow_reverse_lunge", accounting: notApplicable },
+  { stableKey: "seated_knee_extension_self_resisted_loop_band", accounting: notApplicable },
+  { stableKey: "supported_standing_calf_raise", accounting: notApplicable },
 ] as const;
 
 export const EXTERNAL_LOAD_ACCOUNTING_REGISTRY_V1: ReadonlyMap<

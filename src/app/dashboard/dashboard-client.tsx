@@ -86,6 +86,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
     { key: "fatG", label: uk ? "Жири" : "Fat", unit: "g" },
     { key: "carbsG", label: uk ? "Вуглеводи" : "Carbs", unit: "g" },
     { key: "steps", label: uk ? "Кроки" : "Steps" },
+    { key: "activeEnergyKcal", label: uk ? "Активна енергія" : "Active Energy", unit: "kcal" },
     { key: "walkingDistanceKm", label: uk ? "Дистанція ходьби" : "Walking Distance", unit: "km" },
     { key: "averageWalkingSpeedKmh", label: uk ? "Середня швидкість ходьби" : "Average Walking Speed", unit: "km/h" },
     { key: "totalWorkoutMinutes", label: uk ? "Тренування" : "Training", unit: "min" },
@@ -108,7 +109,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
     {
       key: "movement",
       label: uk ? "Рух і тренування" : "Movement & training",
-      metricKeys: new Set(["steps", "walkingDistanceKm", "averageWalkingSpeedKmh", "totalWorkoutMinutes"]),
+      metricKeys: new Set(["steps", "activeEnergyKcal", "walkingDistanceKm", "averageWalkingSpeedKmh", "totalWorkoutMinutes"]),
     },
   ];
   const groupedMetrics = metricGroups.map((group) => ({

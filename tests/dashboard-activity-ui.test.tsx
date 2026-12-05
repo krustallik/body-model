@@ -126,6 +126,54 @@ describe("Dashboard activity and priority cards", () => {
     expect(screen.queryByText("No sessions need matching.")).toBeNull();
   });
 
+  it("shows the day-level Active Energy measurement in the movement group", async () => {
+    const today = todayInCalendarTimeZone();
+    const day = {
+      date: today,
+      updatedAt: null,
+      weightKg: null,
+      bodyFatPercent: null,
+      caloriesKcal: null,
+      proteinG: null,
+      fatG: null,
+      carbsG: null,
+      steps: null,
+      activeEnergyKcal: 735,
+      averageWalkingSpeedKmh: null,
+      walkingDistanceKm: null,
+      strengthTrainingMinutes: null,
+      workoutFeedObserved: null,
+      workouts: [],
+      totalWorkoutMinutes: 0,
+      workoutSource: "none",
+    };
+    const fact = emptyTrainingDayFact(today);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/dashboard")) {
+        return Response.json({
+          today: day,
+          todayTrainingDay: fact,
+          recentDays: [day],
+          recentTrainingDays: [fact],
+          hasToday: true,
+          lastSync: { at: null, status: null },
+          restingHeartRate: { latestBpm: null, timestamp: null },
+          sleep: null,
+        });
+      }
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response(null, { status: 404 });
+    }));
+
+    render(<DashboardClient demoMode />);
+
+    await screen.findByText("No work intervals recorded today.");
+    const metric = screen.getByText("Active Energy").closest("div");
+    expect(metric?.querySelector("strong")?.textContent).toBe("735");
+    expect(metric?.querySelector("span")?.textContent).toBe("kcal");
+  });
+
   it("does not request live training sessions in local demo mode", async () => {
     const requests: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {

@@ -117,6 +117,8 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("StrictHostKeyChecking=yes");
     expect(workflow).toContain("Inspect checkout metadata read-only");
     expect(workflow).toContain("bodycast-checkout-diagnostic-output");
+    expect(workflow).toContain("sanitizeConflictingLockDiagnostics");
+    expect(workflow).toContain("Sanitized DDL lock details:");
     expect(workflow).toContain("production-stepper-shadow-diagnostic.mjs");
     expect(workflow).toContain("production-migration-safety-ci.yml/runs?branch=main&event=push&per_page=100");
     expect(workflow).toContain("Exact current-main SHA has no completed successful Migration Safety CI run.");

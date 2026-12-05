@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -132,6 +132,40 @@ function migrationFunctionBody(source, functionName) {
 }
 
 describe("production schema signature normalization", () => {
+  it("reports actionable migration lock context without exposing backend identities", () => {
+    expect(sanitizeConflictingLockDiagnostics([{
+      pid: 12345,
+      user: "private-user",
+      relation: "StrengthDiarySession",
+      mode: "AccessShareLock",
+      requiredLockMode: "AccessExclusiveLock",
+      granted: true,
+      blockerType: "backend",
+      state: "active",
+      waitEventType: "Client",
+      waitEvent: "ClientRead",
+      xactAgeSeconds: 42,
+    }])).toEqual({ totalCount: 1, omittedCount: 0, shown: [{
+      relation: "StrengthDiarySession",
+      mode: "AccessShareLock",
+      requiredLockMode: "AccessExclusiveLock",
+      granted: true,
+      blockerType: "backend",
+      waitEventType: "Client",
+      waitEvent: "ClientRead",
+      xactAgeSeconds: 42,
+    }] });
+    const manyLocks = sanitizeConflictingLockDiagnostics(Array.from({ length: 75 }, (_, index) => ({
+      relation: `BodycastTable${index}`,
+      mode: "AccessShareLock",
+      requiredLockMode: "AccessExclusiveLock",
+      blockerType: "backend",
+    })));
+    expect(manyLocks).toMatchObject({ totalCount: 75, omittedCount: 25 });
+    expect(manyLocks.shown).toHaveLength(50);
+    expect(sanitizeConflictingLockDiagnostics(null)).toBeNull();
+  });
+
   it("normalizes SQL formatting without changing string-literal contents", () => {
     const formatted = "CREATE FUNCTION public.sample ( p integer , label text ) AS $function$ -- owner's comment\n BEGIN PERFORM 'a,  b'; END; $function$";
     const canonical = "CREATE FUNCTION public.sample(p integer,label text) AS $function$ BEGIN PERFORM 'a,  b'; END; $function$";

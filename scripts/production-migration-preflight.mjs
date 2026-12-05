@@ -346,6 +346,26 @@ export function schemaInventoryDifferenceSummary(sourceObjects, restoredObjects,
   };
 }
 
+export function sanitizeConflictingLockDiagnostics(locks) {
+  if (!Array.isArray(locks)) return null;
+  const maxVisibleLocks = 50;
+  const identifier = (value) => typeof value === "string" && /^[A-Za-z0-9_.$\"-]{1,128}$/.test(value) ? value : "unknown";
+  const allowedBlockerTypes = new Set(["backend", "prepared-transaction"]);
+  const sanitized = locks.slice(0, maxVisibleLocks).map((lock) => ({
+    relation: identifier(lock?.relation),
+    mode: identifier(lock?.mode),
+    requiredLockMode: identifier(lock?.requiredLockMode),
+    granted: typeof lock?.granted === "boolean" ? lock.granted : null,
+    blockerType: allowedBlockerTypes.has(lock?.blockerType) ? lock.blockerType : "unknown",
+    waitEventType: identifier(lock?.waitEventType),
+    waitEvent: identifier(lock?.waitEvent),
+    xactAgeSeconds: Number.isSafeInteger(lock?.xactAgeSeconds) && lock.xactAgeSeconds >= 0
+      ? lock.xactAgeSeconds
+      : null,
+  })).sort((a, b) => `${a.relation}|${a.mode}|${a.blockerType}`.localeCompare(`${b.relation}|${b.mode}|${b.blockerType}`));
+  return { totalCount: locks.length, shown: sanitized, omittedCount: Math.max(0, locks.length - sanitized.length) };
+}
+
 export function assertProductionDatabaseIdentityMatches(expectedIdentity, actualIdentity) {
   if (!isHistoricalPostgresDatabaseIdentity(expectedIdentity) || !isCanonicalPostgresDatabaseIdentity(actualIdentity)
     || !samePostgresDatabaseIdentity(expectedIdentity, actualIdentity)) {

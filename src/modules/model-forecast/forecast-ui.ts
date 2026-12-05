@@ -96,6 +96,15 @@ export function forecastAccuracyEvidence(locale: Locale = "en"): {
 
 export function blockedPresentation(result: ForecastBlockedResult, locale: Locale = "en"): QualityPresentation {
   const uk = locale === "uk";
+  if (result.reasonCode === "inbody-baseline-unavailable") {
+    return {
+      tone: "blocked",
+      title: uk ? "Потрібно оновити модель після InBody" : "Model refresh needed after InBody",
+      detail: uk
+        ? "Не вдалося безпечно продовжити прогноз від дати вимірювання InBody. Перерахуйте модель; попередні збережені результати не змінено."
+        : "The forecast could not be safely propagated from the InBody measurement date. Recalculate the model; earlier saved results were not changed.",
+    };
+  }
   if (result.reasonCode === "unified-v4-not-current") {
     return {
       tone: "blocked",

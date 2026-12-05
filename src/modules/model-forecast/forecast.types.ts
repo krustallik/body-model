@@ -249,7 +249,7 @@ export type ForecastBlockedResult = {
   recoveryVersion: string | null;
   initialStateQuality: "degenerate" | "awaiting";
   reason: string;
-  reasonCode?: "unified-v4-not-current" | "physical-glycogen-unavailable" | "production-glycogen-null" | "nutrition-evidence-unavailable";
+  reasonCode?: "unified-v4-not-current" | "physical-glycogen-unavailable" | "production-glycogen-null" | "nutrition-evidence-unavailable" | "inbody-baseline-unavailable";
 };
 
 export type RunForecastInput = {

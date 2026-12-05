@@ -67,6 +67,9 @@ function forecastClient(overrides: {
     ...overrides.lifecycle,
   };
   return {
+    profile: { findUnique: vi.fn().mockResolvedValue(null) },
+    dailyModelState: { findUnique: vi.fn().mockResolvedValue(null), update: vi.fn() },
+    bodyCompositionReferenceMeasurement: { findMany: vi.fn().mockResolvedValue([]) },
     physiologyV7Lifecycle: { findUnique: vi.fn().mockResolvedValue(lifecycle) },
     unifiedExperimentalPhysiologyStateV2: {
       findUnique: vi.fn().mockResolvedValue({
@@ -151,6 +154,137 @@ describe("forecast application service", () => {
     expect("dates" in result && result.dates).toHaveLength(7);
     expect(repositories.loadCurrentEnsemble).not.toHaveBeenCalled();
     expect(Object.keys(repositories).filter((key) => key.startsWith("persist"))).toHaveLength(0);
+  });
+
+  it("restarts the forecast trajectory from the latest as-of InBody baseline without rewriting saved history", async () => {
+    const history = sources([sourceDay("2026-08-22"), sourceDay("2026-08-23")]);
+    repositories.loadSources.mockResolvedValue(history);
+    const baseline = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, forecastClient());
+    const calibratedClient = forecastClient() as unknown as {
+      bodyCompositionReferenceMeasurement: { findMany: ReturnType<typeof vi.fn> };
+      profile: { findUnique: ReturnType<typeof vi.fn> };
+      dailyModelState: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    };
+    calibratedClient.bodyCompositionReferenceMeasurement.findMany.mockResolvedValue([{
+      id: 501,
+      measuredOn: new Date("2026-08-23T00:00:00.000Z"),
+      enteredAt: new Date("2026-08-23T10:00:00.000Z"),
+      source: "INBODY",
+      deviceModel: "InBody 580",
+      protocolNotes: null,
+      weightKg: { toNumber: () => 74.2 },
+      bodyFatPercent: { toNumber: () => 21.5 },
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      schemaVersion: 1,
+    }]);
+    calibratedClient.profile.findUnique.mockResolvedValue({
+      sex: "male",
+      dateOfBirth: new Date("1990-01-01T00:00:00.000Z"),
+      heightCm: { toNumber: () => 180 },
+    });
+    calibratedClient.dailyModelState.findUnique.mockResolvedValue({
+      status: "complete",
+      modelVersion: episode.modelVersion,
+      glycogenKg: episode.initialState.glycogenKg,
+      extracellularFluidDeviationLiters: episode.initialState.extracellularFluidDeviationLiters,
+      adaptiveThermogenesisKcalPerDay: episode.initialState.adaptiveThermogenesisKcalPerDay,
+      filteredWeightKg: 80,
+      weightFilterVarianceKg2: 0.5,
+    });
+
+    const calibrated = await forecastModelEpisode(
+      { profileId: 1, ...fixedRequest, now },
+      calibratedClient as never,
+    );
+
+    expect(baseline.status).toBe("ok");
+    expect(calibrated.status).toBe("ok");
+    if (baseline.status !== "ok" || calibrated.status !== "ok") return;
+    expect(calibrated.experimentalCurrent?.fatMassKg).toBeCloseTo(74.2 * 0.215, 8);
+    expect(calibrated.dates[0]!.fatMassKg.median).not.toBe(baseline.dates[0]!.fatMassKg.median);
+    expect(calibrated.dates[0]!.tdeeKcalPerDay.median).not.toBe(baseline.dates[0]!.tdeeKcalPerDay.median);
+    expect(calibratedClient.bodyCompositionReferenceMeasurement.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ profileId: 1 }),
+    }));
+    expect(calibratedClient.dailyModelState.update).not.toHaveBeenCalled();
+  });
+
+  it("returns a typed blocked forecast when a valid InBody point cannot reconcile with modeled water compartments", async () => {
+    repositories.loadSources.mockResolvedValue(sources([sourceDay("2026-08-22"), sourceDay("2026-08-23")]));
+    const client = forecastClient() as unknown as {
+      bodyCompositionReferenceMeasurement: { findMany: ReturnType<typeof vi.fn> };
+      profile: { findUnique: ReturnType<typeof vi.fn> };
+      dailyModelState: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    client.bodyCompositionReferenceMeasurement.findMany.mockResolvedValue([{
+      id: 502,
+      measuredOn: new Date("2026-08-23T00:00:00.000Z"),
+      enteredAt: new Date("2026-08-23T10:00:00.000Z"),
+      source: "INBODY",
+      deviceModel: "InBody 580",
+      protocolNotes: null,
+      weightKg: { toNumber: () => 74.2 },
+      bodyFatPercent: { toNumber: () => 100 },
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      schemaVersion: 1,
+    }]);
+    client.profile.findUnique.mockResolvedValue({
+      sex: "male",
+      dateOfBirth: new Date("1990-01-01T00:00:00.000Z"),
+      heightCm: { toNumber: () => 180 },
+    });
+    client.dailyModelState.findUnique.mockResolvedValue({
+      status: "complete",
+      modelVersion: episode.modelVersion,
+      glycogenKg: episode.initialState.glycogenKg,
+      extracellularFluidDeviationLiters: episode.initialState.extracellularFluidDeviationLiters,
+      adaptiveThermogenesisKcalPerDay: episode.initialState.adaptiveThermogenesisKcalPerDay,
+      filteredWeightKg: 80,
+      weightFilterVarianceKg2: 0.5,
+    });
+
+    const result = await forecastModelEpisode(
+      { profileId: 1, ...fixedRequest, now },
+      client as never,
+    );
+
+    expect(result.status).toBe("initial-state-unavailable");
+    if (result.status === "initial-state-unavailable") expect(result.reasonCode).toBe("inbody-baseline-unavailable");
+  });
+
+  it("does not reinterpret a report from before the active episode as an episode-start measurement", async () => {
+    repositories.loadSources.mockResolvedValue(sources([sourceDay("2026-08-22"), sourceDay("2026-08-23")]));
+    const client = forecastClient() as unknown as {
+      bodyCompositionReferenceMeasurement: { findMany: ReturnType<typeof vi.fn> };
+      dailyModelState: { findUnique: ReturnType<typeof vi.fn> };
+    };
+    client.bodyCompositionReferenceMeasurement.findMany.mockResolvedValue([{
+      id: 503,
+      measuredOn: new Date("2026-08-21T00:00:00.000Z"),
+      enteredAt: new Date("2026-08-21T10:00:00.000Z"),
+      source: "INBODY",
+      deviceModel: "InBody 580",
+      protocolNotes: null,
+      weightKg: { toNumber: () => 74.2 },
+      bodyFatPercent: { toNumber: () => 21.5 },
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      schemaVersion: 1,
+    }]);
+
+    const result = await forecastModelEpisode(
+      { profileId: 1, ...fixedRequest, now },
+      client as never,
+    );
+
+    expect(result.status).toBe("initial-state-unavailable");
+    if (result.status === "initial-state-unavailable") expect(result.reasonCode).toBe("inbody-baseline-unavailable");
+    expect(client.dailyModelState.findUnique).not.toHaveBeenCalled();
   });
 
   it("returns a typed V2 block when the current production glycogen row is explicitly null", async () => {

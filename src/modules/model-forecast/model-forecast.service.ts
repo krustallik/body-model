@@ -36,6 +36,9 @@ import { UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION } from "@/model/unified-exp
 import { calculateGlycogenAssociatedMassKg, calculateGlycogenAssociatedWaterKg } from "@/model/body-composition/state";
 import { minimumGoalDate } from "@/modules/model-target-solver/goal-date";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
+import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
+import { BodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
+import { applyInBodyForecastBaseline } from "./inbody-forecast-baseline";
 import {
   dataQualityChip,
   nutritionSourceChip,
@@ -153,6 +156,9 @@ export async function getForecastContext(input: {
 }
 
 const finiteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+function decimalNumber(value: number | { toNumber(): number }): number {
+  return typeof value === "number" ? value : value.toNumber();
+}
 const recordValue = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value)
   ? value as Record<string, unknown>
   : {};
@@ -454,6 +460,120 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     modelVersion: episode.modelVersion,
   });
   const continuity = analyzeStateContinuity(builtDays, episode.ecfPolicy);
+  const bodyCompositionRows = await new BodyCompositionReferenceMeasurementRepository(client).list(
+    episode.profileId,
+    { measuredOnThrough: latestCompletedDate, enteredBefore: now.toISOString() },
+  );
+  const bodyCompositionReferences = bodyCompositionReferencesAsOf(bodyCompositionRows, {
+    measuredOnThrough: latestCompletedDate,
+    enteredBefore: now.toISOString(),
+  });
+  const inBodyReference = bodyCompositionReferences.at(-1) ?? null;
+  let inBodyForecastState: PhysiologicalSimulatorState | null = null;
+  let inBodyForecastParameters = episode.simulatorParameters;
+  if (inBodyReference) {
+    if (inBodyReference.measuredOn < episode.startDate) return blockedV2({
+      episode,
+      reasonCode: "inbody-baseline-unavailable",
+      reason: "The latest InBody measurement predates this model episode; no continuous model path exists to propagate it to the episode boundary.",
+    });
+    const profile = await client.profile.findUnique({
+      where: { id: episode.profileId },
+      select: { sex: true, dateOfBirth: true, heightCm: true },
+    });
+    if (!profile || !profile.sex || !profile.dateOfBirth || profile.heightCm === null) {
+      return blockedV2({
+        episode,
+        reasonCode: "inbody-baseline-unavailable",
+        reason: "The profile inputs needed to apply the dated InBody baseline are unavailable.",
+      });
+    }
+    const effectiveDate = inBodyReference.measuredOn;
+    let baselineState: PhysiologicalSimulatorState | null = null;
+    const rebaseAtEpisodeStart = effectiveDate === episode.startDate;
+    if (rebaseAtEpisodeStart) {
+      baselineState = episode.initialState;
+    } else {
+      const dailyState = await client.dailyModelState.findUnique({
+        where: { episodeId_date: { episodeId: episode.id, date: effectiveDate } },
+        select: {
+          status: true,
+          modelVersion: true,
+          glycogenKg: true,
+          extracellularFluidDeviationLiters: true,
+          adaptiveThermogenesisKcalPerDay: true,
+          filteredWeightKg: true,
+          weightFilterVarianceKg2: true,
+        },
+      });
+      if (dailyState?.status === "complete" && dailyState.modelVersion === episode.modelVersion
+          && finiteNumber(dailyState.glycogenKg) && dailyState.glycogenKg >= 0
+          && finiteNumber(dailyState.extracellularFluidDeviationLiters)
+          && finiteNumber(dailyState.adaptiveThermogenesisKcalPerDay)) {
+        baselineState = {
+          ...episode.initialState,
+          glycogenKg: dailyState.glycogenKg,
+          extracellularFluidDeviationLiters: dailyState.extracellularFluidDeviationLiters,
+          adaptiveThermogenesisKcalPerDay: dailyState.adaptiveThermogenesisKcalPerDay,
+          weightFilterState: finiteNumber(dailyState.filteredWeightKg)
+            && finiteNumber(dailyState.weightFilterVarianceKg2)
+            ? { estimatedWeightKg: dailyState.filteredWeightKg, varianceKg2: dailyState.weightFilterVarianceKg2 }
+            : episode.initialState.weightFilterState,
+        };
+      }
+    }
+    if (baselineState) {
+      let calibrated: ReturnType<typeof applyInBodyForecastBaseline>;
+      try {
+        calibrated = applyInBodyForecastBaseline({
+          state: baselineState,
+          parameters: episode.simulatorParameters,
+          reference: inBodyReference,
+          baselineDate: effectiveDate,
+          profile: {
+            sex: profile.sex as "male" | "female",
+            dateOfBirth: profile.dateOfBirth.toISOString().slice(0, 10),
+            heightCm: decimalNumber(profile.heightCm),
+          },
+        });
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        return blockedV2({
+          episode,
+          reasonCode: "inbody-baseline-unavailable",
+          reason: "The InBody reference cannot be reconciled with the model's as-of water and glycogen compartments.",
+        });
+      }
+      const tailDays = builtDays.filter(({ input: day }) => (
+        rebaseAtEpisodeStart ? day.date >= effectiveDate : day.date > effectiveDate
+      ));
+      const tailIsComplete = tailDays.every(({ input: day }) => (
+        missingPhysiologicalTransitionFields(day, episode.ecfPolicy).length === 0
+      ));
+      if (tailIsComplete) {
+        const replay = tailDays.length === 0 ? [] : simulateDays({
+          initialState: calibrated.state,
+          parameters: calibrated.parameters,
+          days: tailDays.map(({ input: day }) => day),
+          options: { ecfPolicy: episode.ecfPolicy },
+          personalization: {
+            personalOffsetKcalPerDay: episode.personalOffsetKcalPerDay,
+            activityCalibration: episode.activityCalibration,
+          },
+        });
+        const last = replay.at(-1);
+        if (tailDays.length === 0 || last?.status === "complete") {
+          inBodyForecastState = last?.status === "complete" ? last.endState : calibrated.state;
+          inBodyForecastParameters = calibrated.parameters;
+        }
+      }
+    }
+    if (!inBodyForecastState) return blockedV2({
+      episode,
+      reasonCode: "inbody-baseline-unavailable",
+      reason: "A complete model state on or after the InBody date is required to propagate the measured baseline safely.",
+    });
+  }
   // A current-day scale measurement may anchor the future level, but its
   // incomplete food/activity row remains excluded from historical replay.
   const currentDate = addCalendarDays(latestCompletedDate, 1);
@@ -505,12 +625,19 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   let recoveryFingerprint: string | null = null;
   let startDate: string;
   let currentStateSource: unknown;
-  if (continuity.unknownIntervals.length === 0) {
-    const state = { ...replayResolvedState(episode, continuity.resolvedDays), glycogenKg: physicalGlycogenKg };
+  if (inBodyForecastState || continuity.unknownIntervals.length === 0) {
+    const state = {
+      ...(inBodyForecastState ?? replayResolvedState(episode, continuity.resolvedDays)),
+      glycogenKg: physicalGlycogenKg,
+    };
     initialParticles = [{ state, weight: 1 }];
     initialStateQuality = "deterministic";
     startDate = addCalendarDays(latestCompletedDate, 1);
-    currentStateSource = { latestCompletedDate, observedAnchorWeightKg, builtDays, state, unifiedResultFingerprint: latestUnifiedRow.resultFingerprint, fallbackNutrition };
+    currentStateSource = {
+      latestCompletedDate, observedAnchorWeightKg, builtDays, state,
+      inBodyReference: inBodyReference ?? null,
+      unifiedResultFingerprint: latestUnifiedRow.resultFingerprint, fallbackNutrition,
+    };
   } else {
     const recovery = await recoveryRepository.loadCurrentEnsemble(episode.id);
     if (!recovery) return blocked({
@@ -572,7 +699,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     recoverySourceFingerprint: recoveryFingerprint,
     currentStateSource,
     personalization,
-    parameters: episode.simulatorParameters,
+    parameters: inBodyForecastParameters,
   });
   const artifacts = runForecastWithInternalArtifacts({
     seed: request.seed,
@@ -646,6 +773,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     reasons: [
       ...(reliableDonors.length === 0 ? ["no-complete-valid-recent-nutrition-donor; explicit engineering fallback retained"] : []),
       `physical-glycogen:${String(physicalGlycogen.physicalProvenance)}`,
+      ...(inBodyReference ? [`inbody-baseline:${inBodyReference.measuredOn}:${inBodyReference.deviceModel}`] : []),
     ],
     improvements: ["Add complete recent nutrition days to replace the explicit engineering nutrition fallback."],
   };

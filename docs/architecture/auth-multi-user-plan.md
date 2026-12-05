@@ -11,6 +11,8 @@ This amendment supersedes earlier rollout wording that made public signup depend
 
 An ordinary new signup proves mailbox ownership through the existing one-time OTP and receives its own Profile through the existing idempotent provisioning path. It is not assigned to Profile 1 or 2. Existing users and Profile ownership remain intact. Profile 1 owner bootstrap stays a separate compatibility path and is not required for public registration. Database-backed IP/email limits, public OTP quotas, hashed single-use OTPs, and generic acknowledgements remain in force.
 
+**Operational status:** implementation is integrated at exact main `2d43498ca18197d99233838dd77067d2a340f1d9`; BodyCast CI `47517087355` and Production Migration Safety `47517087351` passed. Protected runtime-config workflow `47517754019` was dispatched after those gates but failed before returning verification evidence (`auth_config_prepared=yes` was not reported). The sanitized workflow output does not establish the failure cause or the final `.env` state; therefore treat runtime preparation as **NOT VERIFIED** and do not assume public registration will be enabled by the next deploy. No app restart, database operation, OTP send, or deployment occurred. Investigate/retry the protected workflow after owner review; deploy remains separately gated.
+
 ## 1. Decisions and constraints
 
 - Public registration is open to all users. Invite-only is out of scope.

@@ -143,6 +143,8 @@ describe("dated InBody forecast calibration", () => {
     if (baseline.status !== "ok" || withoutReference.status !== "ok") return;
     expect(baseline.experimentalCurrent?.fatMassKg).toBeCloseTo(74.2 * 0.215, 8);
     expect(baseline.dates[0]!.fatMassKg.median).not.toBe(withoutReference.dates[0]!.fatMassKg.median);
+    expect(baseline.dates[0]!.dynamicRmrKcalPerDay.median)
+      .not.toBe(withoutReference.dates[0]!.dynamicRmrKcalPerDay.median);
     expect(baseline.dates[0]!.tdeeKcalPerDay.median).not.toBe(withoutReference.dates[0]!.tdeeKcalPerDay.median);
     expect(withReferenceClient.dailyModelState.update).not.toHaveBeenCalled();
     expect(withoutReferenceClient.dailyModelState.update).not.toHaveBeenCalled();

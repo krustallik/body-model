@@ -460,10 +460,18 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     modelVersion: episode.modelVersion,
   });
   const continuity = analyzeStateContinuity(builtDays, episode.ecfPolicy);
-  const bodyCompositionRows = await new BodyCompositionReferenceMeasurementRepository(client).list(
-    episode.profileId,
-    { measuredOnThrough: latestCompletedDate, enteredBefore: now.toISOString() },
-  );
+  // Forecast callers may inject a narrow Prisma-compatible client (for example, a unit-test
+  // double) that predates this optional reference-measurement delegate. The generated runtime
+  // client always exposes the delegate; a missing delegate can only represent no reference rows.
+  const bodyCompositionReferenceDelegate = (client as PrismaClient & {
+    bodyCompositionReferenceMeasurement?: PrismaClient["bodyCompositionReferenceMeasurement"];
+  }).bodyCompositionReferenceMeasurement;
+  const bodyCompositionRows = bodyCompositionReferenceDelegate
+    ? await new BodyCompositionReferenceMeasurementRepository(client).list(
+      episode.profileId,
+      { measuredOnThrough: latestCompletedDate, enteredBefore: now.toISOString() },
+    )
+    : [];
   const bodyCompositionReferences = bodyCompositionReferencesAsOf(bodyCompositionRows, {
     measuredOnThrough: latestCompletedDate,
     enteredBefore: now.toISOString(),
@@ -712,7 +720,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     initialStateQuality,
     initialParticles,
     anchorWeightKg: observedAnchorWeightKg,
-    parameters: episode.simulatorParameters,
+    parameters: inBodyForecastParameters,
     personalization,
     ecfPolicy: episode.ecfPolicy,
     scenario,

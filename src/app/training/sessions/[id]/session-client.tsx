@@ -336,6 +336,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     () => (session?.exercises ?? []).slice().sort((a, b) => a.order - b.order),
     [session],
   );
+  const hasLoggedSet = exercises.some((exercise) => exercise.sets.length > 0);
   const exerciseIndex = indexOfExerciseId(exercises, focusedExerciseId);
   const current = exercises.find((exercise) => exercise.id === focusedExerciseId) ?? exercises[0] ?? null;
   const previousExercise = exerciseIndex > 0 ? exercises[exerciseIndex - 1] ?? null : null;
@@ -1242,7 +1243,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   }
 
   async function finishSession(skipConfirm = false) {
-    if (!session || finishInFlightRef.current) return;
+    if (!session || finishInFlightRef.current || !session.exercises.some((exercise) => exercise.sets.length > 0)) return;
     if (!skipConfirm) {
       setFinishOffer(true);
       return;
@@ -1340,17 +1341,29 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   async function cancelSession() {
     if (!session) return;
     if (!window.confirm(
-      uk
-        ? "Скасувати тренування? Програма залишиться, ACTIVE-сесію буде скасовано."
-        : "Cancel this workout? The program stays; the ACTIVE session will be cancelled.",
+      !hasLoggedSet
+        ? uk
+          ? "Відкинути порожнє тренування? Незавершену сесію буде видалено, програму буде збережено."
+          : "Discard the empty workout? The unfinished session will be removed; the program stays."
+        : uk
+          ? "Скасувати тренування? Записані підходи залишаться в історії."
+          : "Cancel this workout? Logged sets will remain in history.",
     )) return;
     setBusy(true);
     setError(null);
     try {
       const response = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}/cancel`, { method: "POST" });
       if (!response.ok) {
+        if (response.status === 404) {
+          router.push(returnHref);
+          return;
+        }
         if (response.status >= 500) {
           const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000).catch(() => null);
+          if (current?.status === 404) {
+            router.push(returnHref);
+            return;
+          }
           if (current?.ok) {
             const body = await current.json() as { session: StrengthSessionDto };
             setSession(body.session);
@@ -1366,6 +1379,10 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       router.push(returnHref);
     } catch {
       const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000).catch(() => null);
+      if (current?.status === 404) {
+        router.push(returnHref);
+        return;
+      }
       if (current?.ok) {
         const body = await current.json() as { session: StrengthSessionDto };
         setSession(body.session);
@@ -1503,9 +1520,11 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
               <button className={styles.liveSave} type="button" disabled={busy} onClick={() => void openExercisePicker()}>
                 {uk ? "Додати вправу" : "Add exercise"}
               </button>
-              <button className={styles.liveSecondary} type="button" disabled={busy} onClick={() => void finishSession()}>
-                {uk ? "Завершити тренування" : "Finish workout"}
-              </button>
+              {hasLoggedSet && (
+                <button className={styles.liveSecondary} type="button" disabled={busy} onClick={() => void finishSession()}>
+                  {uk ? "Завершити тренування" : "Finish workout"}
+                </button>
+              )}
               <button className={styles.editMenuDanger} type="button" disabled={busy} onClick={() => void cancelSession()}>
                 {uk ? "Скасувати тренування" : "Cancel workout"}
               </button>
@@ -1575,14 +1594,16 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             >
               {uk ? "Додати вправу" : "Add exercise"}
             </button>
-            <button
-              type="button"
-              className={styles.editMenuItem}
-              disabled={busy}
-              onClick={() => void finishSession()}
-            >
-              {uk ? "Завершити тренування" : "Finish workout"}
-            </button>
+            {hasLoggedSet && (
+              <button
+                type="button"
+                className={styles.editMenuItem}
+                disabled={busy}
+                onClick={() => void finishSession()}
+              >
+                {uk ? "Завершити тренування" : "Finish workout"}
+              </button>
+            )}
             <button
               type="button"
               className={styles.editMenuDanger}
@@ -1593,7 +1614,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             </button>
           </div>
         )}
-        desktopPrimaryActions={isLast ? (
+        desktopPrimaryActions={hasLoggedSet && isLast ? (
           <button
             type="button"
             className={styles.workoutDesktopActionBtn}
@@ -1629,7 +1650,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           setDraft(emptySetDraft());
         }}
         onDeleteSet={(setId) => void deleteSet(setId)}
-        trailingAction={isLast ? (
+        trailingAction={hasLoggedSet && isLast ? (
           <button
             className={styles.liveSecondary}
             type="button"

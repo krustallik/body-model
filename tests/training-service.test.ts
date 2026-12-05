@@ -11,6 +11,7 @@ import {
 } from "@/modules/training/training.constants";
 import {
   ActiveSessionExistsError,
+  SetCreateOperationUnresolvedError,
   SetValidationError,
   StaleStrengthEnergySourceError,
   WorkoutAlreadyMatchedError,
@@ -704,7 +705,29 @@ describe("TrainingService programs", () => {
     ]);
   });
 
-  it("rejects a program category that conflicts with the catalog identity", async () => {
+  it("uses catalog resistance when a reordered program sends a stale legacy category", async () => {
+    const bodyweightCatalog = { ...catalogC };
+    const dto = { id: 10, name: "Reordered", currentVersionNumber: 1, exercises: [] };
+    const repository = {
+      getProgram: vi.fn().mockResolvedValue(dto),
+      findCatalogByIds: vi.fn().mockResolvedValue([bodyweightCatalog]),
+      updateProgramWithNewVersion: vi.fn().mockResolvedValue(dto),
+    };
+    const serviceWithCatalogOwnedResistance = new TrainingService(prisma, repository as never);
+
+    await expect(serviceWithCatalogOwnedResistance.updateProgram(10, {
+      exercises: [
+      // Older clients can send this field; the catalog is authoritative.
+        { catalogId: bodyweightCatalog.id, plannedSets: 3, resistanceType: RESISTANCE.EXTERNAL_WEIGHT, order: 0 },
+      ],
+    }, 1)).resolves.toEqual(dto);
+    expect(repository.updateProgramWithNewVersion).toHaveBeenCalledWith(expect.objectContaining({
+      programId: 10,
+      exercises: [expect.objectContaining({ resistanceType: RESISTANCE.BODYWEIGHT })],
+    }));
+  });
+
+  it("rejects a conflicting category when creating a program", async () => {
     db.exerciseCatalog.findMany.mockResolvedValue([catalogA]);
     await expect(service.createProgram({
       name: "Tampered category",
@@ -945,6 +968,49 @@ describe("TrainingService live session", () => {
     await expect(serviceWithEmptySession.finishSession(50, 1)).resolves.toBeNull();
     expect(repository.deleteDiarySession).toHaveBeenCalledWith(50, 1, { onlyIfEmptyActiveLive: true });
     expect(repository.materializeAccounting).not.toHaveBeenCalled();
+  });
+
+  it("discards an empty live session on cancel without creating a cancelled history row", async () => {
+    const active = sessionDetail();
+    const repository = {
+      getSession: vi.fn().mockResolvedValue(active),
+      deleteDiarySession: vi.fn().mockResolvedValue({ deleted: true, matchedWorkoutId: null }),
+      markSessionCancelled: vi.fn(),
+    };
+    const serviceWithEmptySession = new TrainingService(prisma, repository as never);
+
+    await expect(serviceWithEmptySession.cancelSession(50, 1)).resolves.toBeNull();
+    expect(repository.deleteDiarySession).toHaveBeenCalledWith(50, 1, { onlyIfEmptyActiveLive: true });
+    expect(repository.markSessionCancelled).not.toHaveBeenCalled();
+  });
+
+  it("keeps an empty live session when cancel races an unresolved set create", async () => {
+    const active = sessionDetail();
+    const repository = {
+      getSession: vi.fn().mockResolvedValue(active),
+      deleteDiarySession: vi.fn().mockResolvedValue({ deleted: false, matchedWorkoutId: null }),
+      markSessionCancelled: vi.fn(),
+    };
+    const serviceWithPendingCreate = new TrainingService(prisma, repository as never);
+
+    await expect(serviceWithPendingCreate.cancelSession(50, 1)).rejects.toBeInstanceOf(SetCreateOperationUnresolvedError);
+    expect(repository.getSession).toHaveBeenCalledTimes(2);
+    expect(repository.markSessionCancelled).not.toHaveBeenCalled();
+  });
+
+  it("preserves a set that wins the race with cancel of an empty live session", async () => {
+    const active = sessionDetail();
+    const recorded = withRecordedSet(active);
+    const cancelled = { ...recorded, status: SESSION_STATUS.CANCELLED };
+    const repository = {
+      getSession: vi.fn().mockResolvedValueOnce(active).mockResolvedValueOnce(recorded).mockResolvedValueOnce(cancelled),
+      deleteDiarySession: vi.fn().mockResolvedValue({ deleted: false, matchedWorkoutId: null }),
+      markSessionCancelled: vi.fn(),
+    };
+    const serviceWithRace = new TrainingService(prisma, repository as never);
+
+    await expect(serviceWithRace.cancelSession(50, 1)).resolves.toEqual(cancelled);
+    expect(repository.markSessionCancelled).toHaveBeenCalledWith(50, expect.any(Date), 1);
   });
 
   it("deletes only an empty active live session under the set-writer profile lock", async () => {

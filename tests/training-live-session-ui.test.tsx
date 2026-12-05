@@ -1148,8 +1148,15 @@ describe("Live training session mobile UI", () => {
 
   it("returns after finish only when the response or authoritative GET confirms completion", async () => {
     const user = userEvent.setup();
-    const active = buildSession();
+    const active = buildSession({ exercises: [{
+      ...buildSession().exercises[0]!,
+      sets: [{ id: 700, sessionExerciseId: 1, setNumber: 1, reps: 8, weightKg: 20,
+        bandNominalResistanceKg: null, rir: null, restBeforeSeconds: null, comment: null,
+        completedAt: "2026-10-16T06:25:00.000Z", createdAt: "2026-10-16T06:25:00.000Z",
+        updatedAt: "2026-10-16T06:25:00.000Z" }],
+    }] });
     const completed = buildSession({
+      exercises: active.exercises,
       status: SESSION_STATUS.COMPLETED,
       webEndedAt: "2026-10-16T06:30:00.000Z",
       updatedAt: "2026-10-16T06:30:00.000Z",
@@ -1185,7 +1192,7 @@ describe("Live training session mobile UI", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("returns to the caller when manual finish confirms an empty-session deletion", async () => {
+  it("hides Finish and discards an empty active session through Cancel", async () => {
     const user = userEvent.setup();
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1194,26 +1201,37 @@ describe("Live training session mobile UI", () => {
       if (url.includes("/history")) return Response.json({ entries: [] });
       if (url.includes("/match-candidates")) return Response.json({ candidates: [] });
       if (url === "/api/v1/training/sessions/42" && method === "GET") return Response.json({ session: buildSession() });
-      if (url.endsWith("/finish") && method === "POST") return Response.json({ session: null, removed: true });
+      if (url.endsWith("/cancel") && method === "POST") return Response.json({ session: null, removed: true });
       return Response.json({ session: buildSession() });
     }));
     searchParams.set("returnTo", "/dashboard");
 
     render(<SessionClient sessionId={42} />);
     await screen.findByText("ТИСНИ");
+    expect(screen.queryByRole("button", { name: "Завершити тренування" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Меню сесії" }));
-    await user.click(within(screen.getByRole("dialog", { name: "Дії" })).getByRole("button", { name: "Завершити тренування" }));
-    await user.click(screen.getByRole("button", { name: "Завершити" }));
+    const menu = screen.getByRole("dialog", { name: "Дії" });
+    expect(within(menu).queryByRole("button", { name: "Завершити тренування" })).toBeNull();
+    await user.click(within(menu).getByRole("button", { name: "Скасувати тренування" }));
 
     await waitFor(() => expect(routerPush).toHaveBeenCalledWith("/dashboard"));
-    expect(confirmSpy).not.toHaveBeenCalled();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith("/finish"))).toBe(false);
+    expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).endsWith("/cancel") && init?.method === "POST")).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("returns to the safe Training Hub URL with an active-session refresh", async () => {
     const user = userEvent.setup();
-    const active = buildSession();
+    const active = buildSession({ exercises: [{
+      ...buildSession().exercises[0]!,
+      sets: [{ id: 701, sessionExerciseId: 1, setNumber: 1, reps: 8, weightKg: 20,
+        bandNominalResistanceKg: null, rir: null, restBeforeSeconds: null, comment: null,
+        completedAt: "2026-10-16T06:25:00.000Z", createdAt: "2026-10-16T06:25:00.000Z",
+        updatedAt: "2026-10-16T06:25:00.000Z" }],
+    }] });
     const completed = buildSession({
+      exercises: active.exercises,
       status: SESSION_STATUS.COMPLETED,
       webEndedAt: "2026-10-16T06:30:00.000Z",
       updatedAt: "2026-10-16T06:30:00.000Z",
@@ -1284,7 +1302,7 @@ describe("Live training session mobile UI", () => {
     });
   });
 
-  it("exposes Cancel workout in menu and confirms cancel flow", async () => {
+  it("exposes Cancel but not Finish for an empty session", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);
@@ -1303,7 +1321,7 @@ describe("Live training session mobile UI", () => {
     await user.click(screen.getByRole("button", { name: /Меню сесії/i }));
     const dialog = screen.getByRole("dialog", { name: "Дії" });
     expect(dialog).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: "Завершити тренування" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Завершити тренування" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Закрити" })).toBeNull();
     await user.click(within(dialog).getByRole("button", { name: "Скасувати тренування" }));
 
@@ -2488,7 +2506,13 @@ describe("Live training session mobile UI", () => {
   it("opens the exercise from the URL query", async () => {
     const user = userEvent.setup();
     searchParams.set("exercise", "2");
-    stubSessionFetch();
+    const session = buildSession({ exercises: buildSession().exercises.map((exercise, index) => index === 0
+      ? { ...exercise, sets: [{ id: 702, sessionExerciseId: exercise.id, setNumber: 1, reps: 8,
+        weightKg: 20, bandNominalResistanceKg: null, rir: null, restBeforeSeconds: null,
+        comment: null, completedAt: "2026-10-16T06:25:00.000Z", createdAt: "2026-10-16T06:25:00.000Z",
+        updatedAt: "2026-10-16T06:25:00.000Z" }] }
+      : exercise) });
+    stubSessionFetch(session);
     render(<SessionClient sessionId={42} />);
     await waitFor(() => {
       expect(screen.getByRole("heading", {

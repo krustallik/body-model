@@ -870,7 +870,7 @@ export class TrainingService {
     let ordered: OrderedProgramExerciseWrite[] | undefined;
     if (input.exercises) {
       ordered = normalizeProgramExercises(input.exercises);
-      ordered = await this.snapshotProgramExerciseConfigs(ordered, profileId);
+      ordered = await this.snapshotProgramExerciseConfigs(ordered, profileId, { ignoreLegacyResistanceType: true });
     }
 
     // Program edits always create a new version; never mutate old version exercises.
@@ -1898,12 +1898,27 @@ export class TrainingService {
   async cancelSession(
     sessionId: number,
     profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.getSession(sessionId, profileId);
+  ): Promise<StrengthSessionDto | null> {
+    let session = await this.repo.getSession(sessionId, profileId);
     if (!session) throw new SessionNotFoundError();
     if (session.status === SESSION_STATUS.CANCELLED) return session;
     if (session.status !== SESSION_STATUS.ACTIVE) {
       throw new SessionNotFoundError();
+    }
+    if (session.entryMode === ENTRY_MODE.LIVE && session.exercises.every((exercise) => exercise.sets.length === 0)) {
+      const deleted = await this.repo.deleteDiarySession(sessionId, profileId, { onlyIfEmptyActiveLive: true });
+      if (deleted.deleted) return null;
+      session = await this.repo.getSession(sessionId, profileId);
+      if (!session) return null;
+      if (session.status === SESSION_STATUS.ACTIVE
+          && session.entryMode === ENTRY_MODE.LIVE
+          && session.exercises.every((exercise) => exercise.sets.length === 0)) {
+        // A pending set operation may still commit. Keep the session so its
+        // operation can be reconciled instead of leaving an empty history row.
+        throw new SetCreateOperationUnresolvedError();
+      }
+      if (session.status === SESSION_STATUS.CANCELLED) return session;
+      if (session.status !== SESSION_STATUS.ACTIVE) throw new SessionNotFoundError();
     }
     await this.repo.markSessionCancelled(sessionId, new Date(), profileId);
     const refreshed = await this.repo.getSession(sessionId, profileId);
@@ -2403,6 +2418,7 @@ export class TrainingService {
   private async snapshotProgramExerciseConfigs(
     exercises: OrderedProgramExerciseWrite[],
     profileId: number,
+    options: { ignoreLegacyResistanceType?: boolean } = {},
   ): Promise<OrderedProgramExerciseWrite[]> {
     const unique = [...new Set(exercises.map((exercise) => exercise.exerciseCatalogId))];
     const found = await this.repo.findCatalogByIds(unique, profileId);
@@ -2424,7 +2440,9 @@ export class TrainingService {
         config = catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey);
       }
       const resistanceType = catalogResistanceType(catalog.stableKey, config);
-      if (exercise.resistanceType !== undefined && exercise.resistanceType !== resistanceType) {
+      if (!options.ignoreLegacyResistanceType
+          && exercise.resistanceType !== undefined
+          && exercise.resistanceType !== resistanceType) {
         throw new SetValidationError("exercise resistance category must match its catalog entry");
       }
       const expectedAccountingType = resistanceType === RESISTANCE.RESISTANCE_BAND ? "band-nominal"

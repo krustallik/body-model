@@ -575,6 +575,13 @@ describe("/api/v1/training/sessions", () => {
     expect(trainingService.cancelSession).toHaveBeenCalledWith(42, 42);
   });
 
+  it("reports that cancel removed an empty active session", async () => {
+    trainingService.cancelSession.mockResolvedValue(null);
+    const response = await CANCEL(new Request(`${base}/42/cancel`, { method: "POST" }), sessionCtx("42"));
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({ session: null, removed: true });
+  });
+
   it("maps finish/cancel not-found to 404", async () => {
     trainingService.finishSession.mockRejectedValue(new SessionNotFoundError());
     trainingService.cancelSession.mockRejectedValue(new SessionNotFoundError());

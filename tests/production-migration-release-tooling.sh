@@ -379,11 +379,15 @@ grep -Fq 'Deployment SHA/state does not match' "$TMP/old-app-blocked.log" || {
   exit 1
 }
 CI_IMAGE="bodycast-app:$OLD_RELEASE_SHA"
+CI_MIGRATOR_IMAGE="bodycast-migrator:$OLD_RELEASE_SHA"
 mapfile -t docker_commands < "$DOCKER_LOG"
-[[ "${#docker_commands[@]}" -eq 3 ]]
+[[ "${#docker_commands[@]}" -eq 6 ]]
 [[ "${docker_commands[0]}" == "image inspect --format {{ index .Config.Labels \"org.bodycast.release-sha\" }} $CI_IMAGE" ]]
 [[ "${docker_commands[1]}" == "image inspect --format {{.Id}} $CI_IMAGE" ]]
-[[ "${docker_commands[2]}" == "image rm $CI_IMAGE" ]]
+[[ "${docker_commands[2]}" == "image inspect --format {{ index .Config.Labels \"org.bodycast.release-sha\" }} $CI_MIGRATOR_IMAGE" ]]
+[[ "${docker_commands[3]}" == "image inspect --format {{.Id}} $CI_MIGRATOR_IMAGE" ]]
+[[ "${docker_commands[4]}" == "image rm $CI_MIGRATOR_IMAGE" ]]
+[[ "${docker_commands[5]}" == "image rm $CI_IMAGE" ]]
 
 # With no marker, prior-release deploy reaches only the read-only/preflight path;
 # this fixture deliberately stops at config validation before any app mutation.

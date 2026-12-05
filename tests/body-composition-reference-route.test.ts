@@ -67,6 +67,16 @@ describe("/api/v1/profile/body-composition-reference-measurements", () => {
     expect(repository.create).toHaveBeenCalledWith(42, expect.objectContaining({ measuredOn: payload.measuredOn }));
   });
 
+  it("rejects future-dated measurements at the API boundary", async () => {
+    const response = await POST(post({ ...payload, measuredOn: "2999-12-31" }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: "validation_error",
+      details: [{ path: ["measuredOn"], message: "measurement date must not be in the future" }],
+    });
+    expect(repository.create).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["profile id spoof", { ...payload, profileId: 99 }],
     ["daily-health payload", { ...payload, rawPayload: { weightKg: 80 } }],

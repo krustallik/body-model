@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { MODEL_INPUT_LIMITS } from "@/model/constants";
+import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import type { BodyCompositionReferenceMeasurementDto } from "@/modules/body-composition/reference-measurement.schema";
 import styles from "./profile.module.css";
 
@@ -18,14 +19,6 @@ const emptyForm: MeasurementForm = {
   weightKg: "",
   bodyFatPercent: "",
 };
-
-function localToday(): string {
-  const date = new Date();
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
 
 function isThreeDecimalPlaces(value: number): boolean {
   return Math.abs(value * 1_000 - Math.round(value * 1_000)) < 1e-7;
@@ -104,10 +97,10 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || loading) return;
     const weightKg = numberFromField(form.weightKg);
     const bodyFat = numberFromField(form.bodyFatPercent);
-    if (!form.measuredOn || form.measuredOn > localToday()) {
+    if (!form.measuredOn || form.measuredOn > todayInCalendarTimeZone()) {
       setError(uk ? "Оберіть фактичну дату вимірювання, не пізнішу за сьогодні." : "Choose the actual measurement date, no later than today.");
       return;
     }
@@ -182,18 +175,18 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
         </p>
         <p className={styles.referenceUncertainty}>
           {uk
-            ? "Звіт InBody 580 не надає стандартного відхилення похибки; невизначеність збережено як кількісно не встановлену."
-            : "The InBody 580 report does not provide a standard deviation for measurement error; uncertainty is recorded as unquantified."}
+            ? "У звіті не вказано стандартне відхилення похибки; невизначеність збережено як кількісно не встановлену."
+            : "The report does not provide a standard deviation for measurement error; uncertainty is recorded as unquantified."}
         </p>
 
         <form className={styles.referenceForm} onSubmit={(event) => void handleSubmit(event)}>
           <label className={styles.field}>
             <span>{uk ? "Дата вимірювання *" : "Measurement date *"}</span>
-            <input type="date" required value={form.measuredOn} onChange={(event) => updateField("measuredOn", event.target.value)} />
+            <input type="date" required max={todayInCalendarTimeZone()} disabled={loading || saving} value={form.measuredOn} onChange={(event) => updateField("measuredOn", event.target.value)} />
           </label>
           <label className={styles.field}>
             <span>{uk ? "Модель приладу *" : "Device model *"}</span>
-            <input type="text" required maxLength={80} value={form.deviceModel} onChange={(event) => updateField("deviceModel", event.target.value)} />
+            <input type="text" required maxLength={80} disabled={loading || saving} value={form.deviceModel} onChange={(event) => updateField("deviceModel", event.target.value)} />
           </label>
           <label className={styles.field}>
             <span>{uk ? "Вага зі звіту, кг *" : "Report weight, kg *"}</span>
@@ -204,6 +197,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
               max={MODEL_INPUT_LIMITS.weightKg.maximumInclusive}
               step="0.001"
               required
+              disabled={loading || saving}
               value={form.weightKg}
               onChange={(event) => updateField("weightKg", event.target.value)}
             />
@@ -217,6 +211,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
               max="100"
               step="0.001"
               required
+              disabled={loading || saving}
               value={form.bodyFatPercent}
               onChange={(event) => updateField("bodyFatPercent", event.target.value)}
             />
@@ -232,8 +227,8 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
             ) : <p className={styles.referenceEmpty}>{uk ? "Введіть вагу та відсоток жиру, щоб побачити похідні значення." : "Enter weight and body-fat percentage to see derived values."}</p>}
           </div>
 
-          <div className={styles.referenceActions}>
-            <button type="submit" disabled={saving}>{saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти вимірювання" : "Save measurement")}</button>
+          <div className={`${styles.actions} ${styles.referenceActions}`}>
+            <button type="submit" disabled={loading || saving}>{saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти вимірювання" : "Save measurement")}</button>
             <div className={styles.referenceStatus} aria-live="polite">
               {saved && <p className={styles.success} role="status">{uk ? "Вимірювання збережено." : "Measurement saved."}</p>}
               {error && <p className={styles.error} role="alert">{error}</p>}

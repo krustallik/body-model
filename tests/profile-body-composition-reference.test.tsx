@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ProfileBodyCompositionReference } from "@/app/settings/profile/profile-body-composition-reference";
 
@@ -71,6 +71,35 @@ describe("ProfileBodyCompositionReference", () => {
     });
     expect(screen.getByText("16 kg")).toBeTruthy();
     expect(screen.getByText("64 kg")).toBeTruthy();
+  });
+
+  it("locks the form during initial load and save so a newer draft cannot be discarded", async () => {
+    let resolveList!: (response: Response) => void;
+    let resolveCreate!: (response: Response) => void;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => init?.method === "POST"
+      ? new Promise<Response>((resolve) => { resolveCreate = resolve; })
+      : new Promise<Response>((resolve) => { resolveList = resolve; }));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<ProfileBodyCompositionReference locale="en" />);
+
+    const dateInput = await screen.findByLabelText("Measurement date *");
+    const saveButton = screen.getByRole("button", { name: "Save measurement" });
+    expect((dateInput as HTMLInputElement).disabled).toBe(true);
+    expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+
+    resolveList(Response.json({ measurements: [] }));
+    await waitFor(() => expect((dateInput as HTMLInputElement).disabled).toBe(false));
+    fireEvent.change(dateInput, { target: { value: "2026-12-03" } });
+    await user.type(screen.getByLabelText("Report weight, kg *"), "80");
+    await user.type(screen.getByLabelText("Report body-fat percentage, % *"), "20");
+    await user.click(saveButton);
+
+    expect((dateInput as HTMLInputElement).disabled).toBe(true);
+    expect((saveButton as HTMLButtonElement).disabled).toBe(true);
+    resolveCreate(Response.json({ measurement: { ...measurement, measuredOn: "2026-12-03", weightKg: 80, bodyFatPercent: 20 } }, { status: 201 }));
+    expect(await screen.findByText("Measurement saved.")).toBeTruthy();
+    expect((dateInput as HTMLInputElement).value).toBe("");
   });
 
   it("explains immutable same-date conflicts without clearing or retrying", async () => {

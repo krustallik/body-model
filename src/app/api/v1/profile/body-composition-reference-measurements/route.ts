@@ -2,6 +2,7 @@ import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { CalendarDateSchema } from "@/modules/days/day.schema";
+import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import {
   BodyCompositionReferenceMeasurementInputSchema,
 } from "@/modules/body-composition/reference-measurement.schema";
@@ -55,6 +56,12 @@ export async function POST(request: Request): Promise<Response> {
   if (body instanceof Response) return body;
   const parsed = BodyCompositionReferenceMeasurementInputSchema.safeParse(body);
   if (!parsed.success) return validationResponse(parsed.error);
+  if (parsed.data.measuredOn > todayInCalendarTimeZone()) {
+    return Response.json({
+      error: "validation_error",
+      details: [{ path: ["measuredOn"], message: "measurement date must not be in the future" }],
+    }, { status: 400 });
+  }
   try {
     const result = await bodyCompositionReferenceMeasurementRepository.create(principal.profileId, parsed.data);
     return Response.json({ measurement: result.measurement }, {

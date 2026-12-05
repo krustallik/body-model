@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import sharp from "sharp";
 import {
   knownExerciseImageCatalogNames,
+  resolveExerciseImageAlt,
   resolveExerciseImageSrc,
 } from "@/app/training/exercise-images";
 import { EXERCISE_PICKER_CATEGORIES } from "@/app/training/exercise-picker-catalog";
@@ -43,7 +45,7 @@ describe("exercise image catalog mapping", () => {
   });
 
   it("covers every canonical catalog exercise and resolves the supplied images", () => {
-    expect(knownExerciseImageCatalogNames()).toHaveLength(50);
+    expect(knownExerciseImageCatalogNames()).toHaveLength(56);
     const expected = [
       ["Болгарські присідання з упором задньої ноги на лаву", "bulgarian-split-squat.png"],
       ["Випади вперед", "forward-dumbbell-lunge.png"],
@@ -70,18 +72,61 @@ describe("exercise image catalog mapping", () => {
   it("has a real image file for every canonical exercise and picker category", () => {
     for (const exercise of CANONICAL_EXERCISE_IDENTITIES) {
       const image = resolveExerciseImageSrc({ stableKey: exercise.stableKey, catalogName: exercise.displayName });
-      if ([
-        "chair_sit_to_stand", "standing_hip_abduction_short_loop_band", "side_lying_hip_abduction_short_loop_band",
-        "supported_shallow_reverse_lunge", "seated_knee_extension_self_resisted_loop_band", "supported_standing_calf_raise",
-      ].includes(exercise.stableKey)) {
-        expect(image, exercise.stableKey).toBeNull();
-        continue;
-      }
       expect(image, exercise.stableKey).not.toBeNull();
       expect(existsSync(join(process.cwd(), "public", image!.replace(/^\//, ""))), exercise.stableKey).toBe(true);
     }
     for (const category of EXERCISE_PICKER_CATEGORIES) {
       expect(existsSync(join(process.cwd(), "public", category.imageSrc.replace(/^\//, ""))), category.id).toBe(true);
+    }
+  });
+
+  it("maps the six knee-friendly variants to distinct optimized images and localized alt text", () => {
+    const expected = [
+      ["chair_sit_to_stand", "Вставання зі стільця", "chair-sit-to-stand.webp"],
+      ["standing_hip_abduction_short_loop_band", "Відведення стегна стоячи з короткою еластичною петлею", "standing-hip-abduction-short-loop.webp"],
+      ["side_lying_hip_abduction_short_loop_band", "Відведення стегна лежачи на боці з короткою еластичною петлею", "side-lying-hip-abduction-short-loop.webp"],
+      ["supported_shallow_reverse_lunge", "Неглибокий зворотний випад з опорою", "supported-shallow-reverse-lunge.webp"],
+      ["seated_knee_extension_self_resisted_loop_band", "Розгинання коліна сидячи з опором короткої петлі іншою ногою", "seated-self-resisted-knee-extension.webp"],
+      ["supported_standing_calf_raise", "Підйом на носки стоячи з опорою", "supported-standing-calf-raise.webp"],
+    ] as const;
+    const imagePaths = new Set<string>();
+    for (const [stableKey, catalogName, file] of expected) {
+      const path = `/training/exercises/${file}`;
+      imagePaths.add(path);
+      expect(resolveExerciseImageSrc({ stableKey, catalogName })).toBe(path);
+      expect(resolveExerciseImageSrc({ catalogName })).toBe(path);
+      expect(existsSync(join(process.cwd(), "public", path.replace(/^\//, "")))).toBe(true);
+      expect(resolveExerciseImageAlt({ stableKey, catalogName, uk: true }).length).toBeGreaterThan(0);
+      expect(resolveExerciseImageAlt({ stableKey, catalogName, uk: false }).length).toBeGreaterThan(0);
+    }
+    expect(imagePaths.size).toBe(6);
+  });
+
+  it("keeps the six new exercise illustrations monochrome and consistently sized", async () => {
+    const files = [
+      "chair-sit-to-stand.webp",
+      "standing-hip-abduction-short-loop.webp",
+      "side-lying-hip-abduction-short-loop.webp",
+      "supported-shallow-reverse-lunge.webp",
+      "seated-self-resisted-knee-extension.webp",
+      "supported-standing-calf-raise.webp",
+    ];
+
+    for (const file of files) {
+      const { data, info } = await sharp(join(process.cwd(), "public", "training", "exercises", file))
+        .removeAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      expect(info.width, file).toBe(768);
+      expect(info.height, file).toBe(768);
+      let maxChannelDifference = 0;
+      for (let index = 0; index < data.length; index += info.channels) {
+        maxChannelDifference = Math.max(maxChannelDifference,
+          Math.abs(data[index] - data[index + 1]),
+          Math.abs(data[index + 1] - data[index + 2]),
+        );
+      }
+      expect(maxChannelDifference, file).toBeLessThanOrEqual(1);
     }
   });
 });

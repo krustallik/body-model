@@ -4,6 +4,12 @@
  * Lookup never uses program/session index.
  */
 const EXERCISE_IMAGE_BY_CATALOG_NAME: Record<string, string> = {
+  "Вставання зі стільця": "/training/exercises/chair-sit-to-stand.webp",
+  "Відведення стегна стоячи з короткою еластичною петлею": "/training/exercises/standing-hip-abduction-short-loop.webp",
+  "Відведення стегна лежачи на боці з короткою еластичною петлею": "/training/exercises/side-lying-hip-abduction-short-loop.webp",
+  "Неглибокий зворотний випад з опорою": "/training/exercises/supported-shallow-reverse-lunge.webp",
+  "Розгинання коліна сидячи з опором короткої петлі іншою ногою": "/training/exercises/seated-self-resisted-knee-extension.webp",
+  "Підйом на носки стоячи з опорою": "/training/exercises/supported-standing-calf-raise.webp",
   "Жим гантелей на похилій лаві вгору (30°)": "/training/exercises/incline-dumbbell-press-30.jpg",
   "Розведення гантелей на горизонтальній лаві": "/training/exercises/flat-dumbbell-fly.jpg",
   "Віджимання від ручок": "/training/exercises/push-up-on-handles.jpg",
@@ -60,6 +66,12 @@ const EXERCISE_IMAGE_BY_CATALOG_NAME: Record<string, string> = {
 // illustrations by the linked catalog identity first, then retain the exact
 // name lookup for older snapshots and program previews.
 const EXERCISE_IMAGE_BY_STABLE_KEY: Record<string, string> = {
+  chair_sit_to_stand: "/training/exercises/chair-sit-to-stand.webp",
+  standing_hip_abduction_short_loop_band: "/training/exercises/standing-hip-abduction-short-loop.webp",
+  side_lying_hip_abduction_short_loop_band: "/training/exercises/side-lying-hip-abduction-short-loop.webp",
+  supported_shallow_reverse_lunge: "/training/exercises/supported-shallow-reverse-lunge.webp",
+  seated_knee_extension_self_resisted_loop_band: "/training/exercises/seated-self-resisted-knee-extension.webp",
+  supported_standing_calf_raise: "/training/exercises/supported-standing-calf-raise.webp",
   dumbbell_russian_twist: "/training/exercises/dumbbell-russian-twist.png",
   bulgarian_split_squat: "/training/exercises/bulgarian-split-squat.png",
   forward_dumbbell_lunge: "/training/exercises/forward-dumbbell-lunge.png",
@@ -114,6 +126,15 @@ const EXERCISE_IMAGE_BY_STABLE_KEY: Record<string, string> = {
   one_arm_seated_cable_row: "/training/exercises/seated-one-arm-cable-row.jpg",
 };
 
+const EXERCISE_IMAGE_ALT_BY_STABLE_KEY: Record<string, { uk: string; en: string }> = {
+  chair_sit_to_stand: { uk: "Вставання зі стійкого стільця", en: "Standing up from a stable chair" },
+  standing_hip_abduction_short_loop_band: { uk: "Відведення ноги вбік стоячи з опорою та короткою петлею вище щиколоток", en: "Standing leg abduction holding a chair, short loop above the ankles" },
+  side_lying_hip_abduction_short_loop_band: { uk: "Відведення верхньої ноги лежачи на боці з короткою петлею вище колін", en: "Side-lying upper-leg abduction with a short loop above the knees" },
+  supported_shallow_reverse_lunge: { uk: "Неглибокий крок назад у випад із рукою на стійкому стільці", en: "Shallow reverse lunge while holding a stable chair" },
+  seated_knee_extension_self_resisted_loop_band: { uk: "Розгинання коліна сидячи: робоча щиколотка з петлею, інша стопа утримує її", en: "Seated knee extension: loop at working ankle, opposite planted foot anchors it" },
+  supported_standing_calf_raise: { uk: "Підйом на носки стоячи з опорою на стілець", en: "Supported standing calf raise holding a chair" },
+};
+
 export function resolveExerciseImageSrc(input: {
   stableKey?: string | null;
   catalogName?: string | null;
@@ -136,6 +157,16 @@ export function resolveExerciseImageSrc(input: {
   // Null is the deliberate neutral no-image fallback for catalog entries with
   // no owned or license-verified illustration; callers render their text/card UI.
   return null;
+}
+
+export function resolveExerciseImageAlt(input: {
+  stableKey?: string | null;
+  catalogName?: string | null;
+  uk: boolean;
+}): string {
+  const stableKey = input.stableKey?.trim();
+  const description = stableKey ? EXERCISE_IMAGE_ALT_BY_STABLE_KEY[stableKey] : undefined;
+  return description ? (input.uk ? description.uk : description.en) : "";
 }
 
 export function knownExerciseImageCatalogNames(): string[] {

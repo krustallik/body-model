@@ -343,6 +343,50 @@ describe("Body Map training analytics v1", () => {
     expect(curlSet.indirectAnatomyIds).toContain("brachialis");
   });
 
+  it("shows each knee-friendly exercise set once under its primary and secondary Body Map target", () => {
+    const cases = [
+      { stableKey: "chair_sit_to_stand", name: "Вставання зі стільця", primary: "quadriceps_femoris", secondary: "hamstrings" },
+      { stableKey: "standing_hip_abduction_short_loop_band", name: "Відведення стегна стоячи з короткою еластичною петлею", primary: "hip_abductor_region", secondary: "gluteus_maximus" },
+      { stableKey: "side_lying_hip_abduction_short_loop_band", name: "Відведення стегна лежачи на боці з короткою еластичною петлею", primary: "hip_abductor_region", secondary: "gluteus_maximus" },
+      { stableKey: "supported_shallow_reverse_lunge", name: "Неглибокий зворотний випад з опорою", primary: "gluteus_maximus", secondary: "hamstrings" },
+      { stableKey: "seated_knee_extension_self_resisted_loop_band", name: "Розгинання коліна сидячи з опором короткої петлі іншою ногою", primary: "quadriceps_femoris", secondary: null },
+      { stableKey: "supported_standing_calf_raise", name: "Підйом на носки стоячи з опорою", primary: "calf_complex", secondary: "soleus" },
+    ] as const;
+    const sessions = cases.map((entry, index) => {
+      const current = session({ id: 80 + index, date: `2026-09-0${index + 1}`, weightKg: 0 });
+      const exercise = current.exercises[0]!;
+      exercise.snapshotExerciseName = entry.name;
+      exercise.sourceExerciseCatalog = { stableKey: entry.stableKey };
+      exercise.muscleMappingSnapshot = trainingExerciseMappingSnapshotJsonV1(entry.stableKey);
+      return current;
+    });
+    const result = buildBodyMapTrainingAnalyticsV1({
+      weeks: 4,
+      now: new Date("2026-09-10T00:00:00Z"),
+      sessions,
+    });
+
+    expect(result.coverage).toMatchObject({ recordedSetCount: 6, mappedSetCount: 6, unmappedSetCount: 0 });
+    expect(result.coverage.sources.map(({ setId }) => setId)).toHaveLength(6);
+    expect(new Set(result.coverage.sources.map(({ setId }) => setId)).size).toBe(6);
+
+    for (const [index, entry] of cases.entries()) {
+      const setId = (80 + index) * 100;
+      for (const [anatomyId, exposure] of [
+        [entry.primary, "direct"],
+        ...(entry.secondary ? [[entry.secondary, "indirect"]] : []),
+      ] as const) {
+        const selectedGroup = result.groups.find(({ anatomy }) => anatomy.some((row) => row.anatomyId === anatomyId));
+        const selectedExercise = selectedGroup?.exercises.find(({ stableKey }) => stableKey === entry.stableKey);
+        const selectedSets = selectedExercise?.sets.filter(({ id }) => id === setId) ?? [];
+        expect(selectedSets, `${entry.stableKey} in selected ${anatomyId}`).toHaveLength(1);
+        expect(selectedSets[0]?.anatomyIds).toContain(anatomyId);
+        expect(exposure === "direct" ? selectedSets[0]?.directAnatomyIds : selectedSets[0]?.indirectAnatomyIds)
+          .toContain(anatomyId);
+      }
+    }
+  });
+
   it("projects old hyperextension records with a role-unspecified v1 snapshot through the current Body Map mapping", () => {
     const historic = session({ id: 31, date: "2026-09-01", weightKg: 0 });
     historic.exercises[0]!.snapshotExerciseName = "Гіперекстензія";

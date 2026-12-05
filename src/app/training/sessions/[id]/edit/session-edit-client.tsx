@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
-import { ENTRY_MODE, RESISTANCE, SESSION_STATUS, TRAINING_LIMITS } from "@/modules/training/training.constants";
+import { bandResistanceMayBeUnspecified, ENTRY_MODE, RESISTANCE, SESSION_STATUS, TRAINING_LIMITS } from "@/modules/training/training.constants";
 import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
 import {
   setExecutionOverrideReadSchema,
@@ -1152,8 +1152,10 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       payload.weightKg = weight;
     }
     if (current.resistanceType === RESISTANCE.RESISTANCE_BAND) {
-      const band = parseTrainingDecimal(draft.bandNominalResistanceKg);
-      if (!Number.isFinite(band) || band <= 0) {
+      const isUnspecified = draft.bandNominalResistanceKg.trim() === ""
+        && bandResistanceMayBeUnspecified(current.stableKey);
+      const band = isUnspecified ? null : parseTrainingDecimal(draft.bandNominalResistanceKg);
+      if (!isUnspecified && (!Number.isFinite(band) || band! <= 0)) {
         setError(resistanceRequiredMessage(uk, current.stableKey, current.snapshotExerciseName));
         return;
       }

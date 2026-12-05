@@ -5,6 +5,7 @@ import {
   EXERCISE_ORIGIN,
   RESISTANCE,
   TRAINING_LIMITS,
+  bandResistanceMayBeUnspecified,
 } from "@/modules/training/training.constants";
 import { externalWeightEntryLabel } from "@/modules/training/external-load-accounting";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
@@ -21,7 +22,7 @@ import { setExecutionOverrideWriteSchema } from "@/modules/training/training.sch
 import { resolveExerciseImageSrc } from "./exercise-images";
 import { resolveExerciseInfo } from "./exercise-info";
 import { exercisePickerMetadata } from "./exercise-picker-catalog";
-import { formatLoadKg, formatSetCompletionClock, resistanceInputLabel, resistanceLabel, resistanceLoadValueLabel, resistanceRequiredMessage, setCompletionTimestampIso, trainingSessionTitle } from "./training-labels";
+import { formatLoadKg, formatSetCompletionClock, resistanceInputLabel, resistanceLabel, resistanceLoadValueLabel, resistanceRequiredMessage, setCompletionTimestampIso, trainingSessionTitle, unspecifiedBandResistanceLabel } from "./training-labels";
 import type { SetDraft } from "./training-exercise-workspace";
 import styles from "./training.module.css";
 
@@ -47,6 +48,9 @@ function setLoadLabel(
     && set.bandNominalResistanceKg !== null
   ) {
     return resistanceLoadValueLabel(set.bandNominalResistanceKg, uk, exercise.stableKey, exercise.snapshotExerciseName);
+  }
+  if (exercise.resistanceType === RESISTANCE.RESISTANCE_BAND) {
+    return unspecifiedBandResistanceLabel(uk, exercise.stableKey, exercise.snapshotExerciseName);
   }
   const bodyweightLabel = uk ? "власна вага" : "bodyweight";
   const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
@@ -77,6 +81,9 @@ function historyLoadLabel(
   }
   if (resistanceType === RESISTANCE.RESISTANCE_BAND && set.bandNominalResistanceKg !== null) {
     return resistanceLoadValueLabel(set.bandNominalResistanceKg, uk, stableKey, exerciseName);
+  }
+  if (resistanceType === RESISTANCE.RESISTANCE_BAND) {
+    return unspecifiedBandResistanceLabel(uk, stableKey, exerciseName);
   }
   const bodyweightLabel = uk ? "власна вага" : "bodyweight";
   if (resistanceType === RESISTANCE.ASSISTANCE) {
@@ -352,8 +359,10 @@ function HistoricalSetRow({
       }
       payload.weightKg = weightKg;
     } else if (entry.resistanceType === RESISTANCE.RESISTANCE_BAND) {
-      const bandNominalResistanceKg = parseTrainingDecimal(draft.bandNominalResistanceKg);
-      if (!Number.isFinite(bandNominalResistanceKg) || bandNominalResistanceKg < 0) {
+      const isUnspecified = draft.bandNominalResistanceKg.trim() === ""
+        && bandResistanceMayBeUnspecified(stableKey);
+      const bandNominalResistanceKg = isUnspecified ? null : parseTrainingDecimal(draft.bandNominalResistanceKg);
+      if (!isUnspecified && (!Number.isFinite(bandNominalResistanceKg) || bandNominalResistanceKg! < 0)) {
         setError(resistanceRequiredMessage(uk, stableKey, exerciseName));
         return;
       }
@@ -870,6 +879,7 @@ export function ExercisePane(props: ExercisePaneProps) {
   const weightOk = exercise.resistanceType !== RESISTANCE.EXTERNAL_WEIGHT
     || (Number.isFinite(weightValue) && weightValue > 0);
   const bandOk = exercise.resistanceType !== RESISTANCE.RESISTANCE_BAND
+    || (bandResistanceMayBeUnspecified(exercise.stableKey) && paneDraft.bandNominalResistanceKg.trim() === "")
     || (Number.isFinite(bandValue) && bandValue > 0);
   const canSave = interactive && !busy && repsOk && weightOk && bandOk;
   const progressLabel = plannedSets > 0

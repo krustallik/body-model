@@ -14,6 +14,15 @@ export const RESISTANCE = {
 
 export type ResistanceType = (typeof RESISTANCE)[keyof typeof RESISTANCE];
 
+/** Short-loop exercises often have no known nominal kg rating; keep the raw field optional. */
+export function bandResistanceMayBeUnspecified(stableKey: string | null | undefined): boolean {
+  return [
+    "standing_hip_abduction_short_loop_band",
+    "side_lying_hip_abduction_short_loop_band",
+    "seated_knee_extension_self_resisted_loop_band",
+  ].includes(stableKey ?? "");
+}
+
 /**
  * Catalog identity determines the exercise category. Band provenance remains
  * in load-accounting configuration; assistance is distinct from bodyweight.
@@ -26,8 +35,7 @@ export function recommendedResistanceTypeForCatalogStableKey(
     "pull_up", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench", "pushup_handles",
     "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
     "chair_sit_to_stand", "supported_shallow_reverse_lunge",
-    "standing_hip_abduction_short_loop_band", "side_lying_hip_abduction_short_loop_band",
-    "seated_knee_extension_self_resisted_loop_band", "supported_standing_calf_raise",
+    "supported_standing_calf_raise",
   ]
     .includes(stableKey ?? "")) return RESISTANCE.BODYWEIGHT;
   if ([
@@ -37,6 +45,9 @@ export function recommendedResistanceTypeForCatalogStableKey(
     "cable_glute_kickback",
     "cable_hip_adduction",
     "cable_hip_abduction",
+    "standing_hip_abduction_short_loop_band",
+    "side_lying_hip_abduction_short_loop_band",
+    "seated_knee_extension_self_resisted_loop_band",
   ].includes(stableKey ?? "")) return RESISTANCE.RESISTANCE_BAND;
   return RESISTANCE.EXTERNAL_WEIGHT;
 }

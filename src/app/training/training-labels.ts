@@ -1,5 +1,5 @@
 import type { MatchStatus, ResistanceType } from "@/modules/training/training.constants";
-import { DIARY_COMPLETENESS, MATCH_STATUS, RESISTANCE } from "@/modules/training/training.constants";
+import { bandResistanceMayBeUnspecified, DIARY_COMPLETENESS, MATCH_STATUS, RESISTANCE } from "@/modules/training/training.constants";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import {
@@ -36,7 +36,15 @@ export function resistanceEquipmentLabel(uk: boolean, stableKey?: string | null,
 }
 
 export function resistanceInputLabel(uk: boolean, stableKey?: string | null, exerciseName?: string | null): string {
-  return `${resistanceEquipmentLabel(uk, stableKey, exerciseName)}, ${uk ? "кг" : "kg"}`;
+  const optional = bandResistanceMayBeUnspecified(stableKey)
+    ? (uk ? " (необов’язково)" : " (optional)")
+    : "";
+  return `${resistanceEquipmentLabel(uk, stableKey, exerciseName)}, ${uk ? "кг" : "kg"}${optional}`;
+}
+
+export function unspecifiedBandResistanceLabel(uk: boolean, stableKey?: string | null, exerciseName?: string | null): string {
+  const equipment = resistanceEquipmentLabel(uk, stableKey, exerciseName);
+  return `${equipment} · ${uk ? "опір не вказано" : "resistance not recorded"}`;
 }
 
 export function resistanceLoadValueLabel(value: number, uk: boolean, stableKey?: string | null, exerciseName?: string | null): string {

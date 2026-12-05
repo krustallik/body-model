@@ -643,6 +643,81 @@ describe("Live training session mobile UI", () => {
     });
   });
 
+  it("records a short-loop band set without inventing a nominal resistance", async () => {
+    const user = userEvent.setup();
+    const baseExercise = buildSession().exercises[0]!;
+    const session = buildSession({
+      exercises: [{
+        ...baseExercise,
+        stableKey: "standing_hip_abduction_short_loop_band",
+        snapshotExerciseName: "Відведення стегна стоячи з короткою еластичною петлею",
+        resistanceType: RESISTANCE.RESISTANCE_BAND,
+        sets: [],
+      }],
+    });
+    const postPayloads: Record<string, unknown>[] = [];
+    stubSessionFetch(session, (url, init) => {
+      if (init?.method === "POST" && url.includes("/sets")) {
+        postPayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json({ set: {
+          id: 901, sessionExerciseId: 1, setNumber: 1, reps: 10, weightKg: null,
+          bandNominalResistanceKg: null, rir: null, comment: null,
+          completedAt: "2026-09-17T16:05:00.000Z", createdAt: "2026-09-17T16:05:00.000Z",
+          updatedAt: "2026-09-17T16:05:00.000Z",
+        } }, { status: 201 });
+      }
+      return null;
+    });
+
+    render(<SessionClient sessionId={42} />);
+    await screen.findByRole("heading", { name: "Відведення стегна стоячи з короткою еластичною петлею" });
+    const resistance = activePane().getByLabelText("Резинки, кг (необов’язково)");
+    expect((resistance as HTMLInputElement).value).toBe("");
+    await user.type(activePane().getByLabelText("Повтори"), "10");
+    const save = screen.getByRole("button", { name: "Додати підхід" });
+    expect((save as HTMLButtonElement).disabled).toBe(false);
+    await user.click(save);
+
+    await waitFor(() => expect(postPayloads).toHaveLength(1));
+    expect(postPayloads[0]).toMatchObject({ reps: 10, bandNominalResistanceKg: null });
+  });
+
+  it("labels an unrated loop-band set as unrecorded resistance in current and historical rows", async () => {
+    const baseExercise = buildSession().exercises[0]!;
+    const session = buildSession({
+      exercises: [{
+        ...baseExercise,
+        stableKey: "standing_hip_abduction_short_loop_band",
+        snapshotExerciseName: "Відведення стегна стоячи з короткою еластичною петлею",
+        resistanceType: RESISTANCE.RESISTANCE_BAND,
+        sets: [{
+          id: 901, sessionExerciseId: 1, setNumber: 1, reps: 10, weightKg: null,
+          bandNominalResistanceKg: null, rir: null, comment: null,
+          completedAt: "2026-09-17T16:05:00.000Z", createdAt: "2026-09-17T16:05:00.000Z",
+          updatedAt: "2026-09-17T16:05:00.000Z",
+        }],
+      }],
+    });
+    stubSessionFetch(session, undefined, [{
+      sessionId: 40,
+      occurredAt: "2026-09-10T16:00:00.000Z",
+      programName: null,
+      resistanceType: RESISTANCE.RESISTANCE_BAND,
+      sets: [{
+        id: 71, setNumber: 1, completedAt: "2026-09-10T16:05:00.000Z", reps: 8,
+        weightKg: null, bandNominalResistanceKg: null, rir: null, comment: null,
+        loadAccountingOverride: null,
+      }],
+    }]);
+
+    render(<SessionClient sessionId={42} />);
+    await screen.findByText("Резинки · опір не вказано × 10");
+    const historySet = await within(activePane().getByLabelText("Історія вправи"))
+      .findByTestId("history-set-40-71");
+    expect(historySet.textContent).toContain("Резинки · опір не вказано × 8");
+    expect(activePane().queryByText(/власна вага/)).toBeNull();
+  });
+
   it("fails closed when the set-create draft cannot be persisted", async () => {
     const user = userEvent.setup();
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

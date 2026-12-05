@@ -76,4 +76,34 @@ describe("manual retrospective draft flow", () => {
     });
     expect(payload.firstSet).not.toHaveProperty("completedAt");
   });
+
+  it("records a short-loop first set without an unknown nominal band value", async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        return Response.json({ session: { id: 45, exercises: [{ sourceExerciseCatalogId: 6 }] } }, { status: 201 });
+      }
+      if (url.endsWith("/api/v1/training/programs")) return Response.json({ programs: [] });
+      if (url.endsWith("/api/v1/training/exercises")) {
+        return Response.json({ exercises: [{
+          id: 6, name: "Відведення стегна стоячи з короткою еластичною петлею",
+          stableKey: "standing_hip_abduction_short_loop_band",
+        }] });
+      }
+      return Response.json({}, { status: 404 });
+    });
+
+    render(<ManualRetrospectiveClient />);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    await screen.findByLabelText("Reps");
+    const resistance = screen.getByLabelText("Band nominal resistance, kg (optional)");
+    expect((resistance as HTMLInputElement).required).toBe(false);
+    fireEvent.change(screen.getByLabelText("Reps"), { target: { value: "10" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save first set" }));
+
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith("/training/sessions/45/edit?returnTo=%2Fhistory&exercise=1"));
+    const [, init] = fetchMock.mock.calls.find(([, callInit]) => (callInit as RequestInit | undefined)?.method === "POST")!;
+    const payload = JSON.parse(String((init as RequestInit).body));
+    expect(payload.firstSet).toMatchObject({ reps: 10, bandNominalResistanceKg: null });
+  });
 });

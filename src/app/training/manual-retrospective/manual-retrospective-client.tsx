@@ -6,9 +6,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
 import {
+  bandResistanceMayBeUnspecified,
   recommendedResistanceTypeForCatalogStableKey,
   RESISTANCE,
 } from "@/modules/training/training.constants";
+import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
 import type {
   ExerciseCatalogDto,
   StrengthSessionDto,
@@ -18,7 +20,7 @@ import type {
 import { readApiError } from "../training-labels";
 import styles from "../training.module.css";
 
-type DraftExercise = { catalogId: number; name: string; resistanceType: string };
+type DraftExercise = { catalogId: number; name: string; stableKey: string | null; resistanceType: string };
 
 function validDate(value: string | null): value is string {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -90,6 +92,7 @@ export function ManualRetrospectiveClient() {
           return body.program.exercises.map((exercise) => ({
             catalogId: exercise.catalogId,
             name: exercise.catalogName,
+            stableKey: CANONICAL_EXERCISE_IDENTITIES.find((identity) => identity.displayName === exercise.catalogName)?.stableKey ?? null,
             resistanceType: exercise.resistanceType,
           }));
         })
@@ -100,6 +103,7 @@ export function ManualRetrospectiveClient() {
           return body.exercises.map((exercise) => ({
             catalogId: exercise.id,
             name: exercise.name,
+            stableKey: exercise.stableKey,
             resistanceType: recommendedResistanceTypeForCatalogStableKey(exercise.stableKey),
           }));
         });
@@ -154,8 +158,10 @@ export function ManualRetrospectiveClient() {
       }
       firstSet.weightKg = value;
     } else if (selectedExercise.resistanceType === RESISTANCE.RESISTANCE_BAND) {
-      const value = Number(loadKg);
-      if (!Number.isFinite(value) || value <= 0) {
+      const isUnspecified = loadKg.trim() === ""
+        && bandResistanceMayBeUnspecified(selectedExercise.stableKey);
+      const value = isUnspecified ? null : Number(loadKg);
+      if (!isUnspecified && (!Number.isFinite(value) || value! <= 0)) {
         setError(uk ? "Вкажіть номінальний опір стрічки." : "Enter the band's nominal resistance.");
         return;
       }
@@ -200,8 +206,12 @@ export function ManualRetrospectiveClient() {
 
   const showLoad = selectedExercise?.resistanceType === RESISTANCE.EXTERNAL_WEIGHT
     || selectedExercise?.resistanceType === RESISTANCE.RESISTANCE_BAND;
+  const optionalBandLoad = selectedExercise?.resistanceType === RESISTANCE.RESISTANCE_BAND
+    && bandResistanceMayBeUnspecified(selectedExercise.stableKey);
   const loadLabel = selectedExercise?.resistanceType === RESISTANCE.RESISTANCE_BAND
-    ? (uk ? "Номінальний опір стрічки, кг" : "Band nominal resistance, kg")
+    ? (uk
+      ? `Номінальний опір стрічки, кг${optionalBandLoad ? " (необов’язково)" : ""}`
+      : `Band nominal resistance, kg${optionalBandLoad ? " (optional)" : ""}`)
     : (uk ? "Вага, кг" : "Weight, kg");
 
   return (
@@ -252,7 +262,7 @@ export function ManualRetrospectiveClient() {
           </label>
           {showLoad && <label className={styles.field}>
             <span>{loadLabel}</span>
-            <input type="number" min="0.01" max="1000" step="0.01" required value={loadKg} onChange={(event) => setLoadKg(event.target.value)} />
+            <input type="number" min="0.01" max="1000" step="0.01" required={!optionalBandLoad} value={loadKg} onChange={(event) => setLoadKg(event.target.value)} />
           </label>}
           <label className={styles.field}>
             <span>{uk ? "RIR (необов’язково)" : "RIR (optional)"}</span>

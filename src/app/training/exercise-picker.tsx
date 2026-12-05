@@ -8,7 +8,7 @@ import {
   RESISTANCE,
 } from "@/modules/training/training.constants";
 import type { ExerciseCatalogDto } from "@/modules/training/training.types";
-import { resolveExerciseImageSrc } from "./exercise-images";
+import { resolveExerciseImageAlt, resolveExerciseImageSrc } from "./exercise-images";
 import { resistanceLabel, usesCableResistanceEquipment } from "./training-labels";
 import trainingStyles from "./training.module.css";
 import { EXERCISE_PICKER_URL_PARAMS, ensureExercisePickerUrlDefaults, updateExercisePickerUrl } from "./exercise-picker-url-state";
@@ -367,6 +367,7 @@ export function ExercisePicker({
                 {results.map((exercise) => {
                   const meta = exercisePickerMetadata(exercise);
                   const imageSrc = resolveExerciseImageSrc({ stableKey: exercise.stableKey, catalogName: exercise.name });
+                  const imageAlt = resolveExerciseImageAlt({ stableKey: exercise.stableKey, catalogName: exercise.name, uk });
                   const isSelected = selectedId === exercise.id;
                   const equipmentList = meta?.equipment ?? ["other"];
                   return (
@@ -377,7 +378,7 @@ export function ExercisePicker({
                       }}>
                       <span className={styles.exerciseImage}>
                         {imageSrc
-                          ? <Image src={imageSrc} alt="" fill sizes="(max-width: 640px) 45vw, (max-width: 980px) 30vw, 18rem" unoptimized={process.env.NODE_ENV !== "production"} />
+                          ? <Image src={imageSrc} alt={imageAlt} fill sizes="(max-width: 640px) 45vw, (max-width: 980px) 30vw, 18rem" unoptimized={process.env.NODE_ENV !== "production"} />
                           : <span className={styles.imagePlaceholder} aria-hidden="true"><span>＋</span></span>}
                         {isSelected && <span className={styles.selectedMark} aria-hidden="true">✓</span>}
                       </span>

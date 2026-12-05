@@ -14,6 +14,7 @@ import {
   RESISTANCE,
   SESSION_STATUS,
   TRAINING_LIMITS,
+  bandResistanceMayBeUnspecified,
 } from "@/modules/training/training.constants";
 import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
 import { setExecutionOverrideReadSchema, setExecutionOverrideV2Schema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
@@ -855,8 +856,10 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       payload.weightKg = weightKg;
       payload.bandNominalResistanceKg = null;
     } else if (current.resistanceType === RESISTANCE.RESISTANCE_BAND) {
-      const band = parseTrainingDecimal(draft.bandNominalResistanceKg);
-      if (!Number.isFinite(band) || band <= 0) {
+      const isUnspecified = draft.bandNominalResistanceKg.trim() === ""
+        && bandResistanceMayBeUnspecified(current.stableKey);
+      const band = isUnspecified ? null : parseTrainingDecimal(draft.bandNominalResistanceKg);
+      if (!isUnspecified && (!Number.isFinite(band) || band! <= 0)) {
         setError(resistanceRequiredMessage(uk, current.stableKey, current.snapshotExerciseName));
         return;
       }

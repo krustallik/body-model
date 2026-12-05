@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
-import { recommendedResistanceTypeForCatalogStableKey, RESISTANCE, SEEDED_EXERCISE_NAMES } from "@/modules/training/training.constants";
+import { bandResistanceMayBeUnspecified, recommendedResistanceTypeForCatalogStableKey, RESISTANCE, SEEDED_EXERCISE_NAMES } from "@/modules/training/training.constants";
 
 describe("SEEDED_EXERCISE_NAMES", () => {
   it("matches the supported Ukrainian names in the canonical catalog", () => {
@@ -81,13 +81,25 @@ describe("SEEDED_EXERCISE_NAMES", () => {
     for (const stableKey of [
       "pushup_handles", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench",
       "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
-      "chair_sit_to_stand", "standing_hip_abduction_short_loop_band",
-      "side_lying_hip_abduction_short_loop_band", "supported_shallow_reverse_lunge",
-      "seated_knee_extension_self_resisted_loop_band", "supported_standing_calf_raise",
+      "chair_sit_to_stand", "supported_shallow_reverse_lunge", "supported_standing_calf_raise",
     ]) expect(recommendedResistanceTypeForCatalogStableKey(stableKey)).toBe(RESISTANCE.BODYWEIGHT);
+    for (const stableKey of [
+      "standing_hip_abduction_short_loop_band",
+      "side_lying_hip_abduction_short_loop_band",
+      "seated_knee_extension_self_resisted_loop_band",
+    ]) expect(recommendedResistanceTypeForCatalogStableKey(stableKey)).toBe(RESISTANCE.RESISTANCE_BAND);
     expect(recommendedResistanceTypeForCatalogStableKey("band_assisted_pull_up")).toBe(RESISTANCE.ASSISTANCE);
     expect(recommendedResistanceTypeForCatalogStableKey("one_arm_cable_triceps_extension")).toBe(RESISTANCE.RESISTANCE_BAND);
     expect(recommendedResistanceTypeForCatalogStableKey("barbell_wrist_curl")).toBe(RESISTANCE.EXTERNAL_WEIGHT);
+  });
+
+  it("allows an unspecified nominal kg value only for the three short-loop exercises", () => {
+    expect(bandResistanceMayBeUnspecified("standing_hip_abduction_short_loop_band")).toBe(true);
+    expect(bandResistanceMayBeUnspecified("side_lying_hip_abduction_short_loop_band")).toBe(true);
+    expect(bandResistanceMayBeUnspecified("seated_knee_extension_self_resisted_loop_band")).toBe(true);
+    expect(bandResistanceMayBeUnspecified("one_arm_cable_triceps_extension")).toBe(false);
+    expect(bandResistanceMayBeUnspecified("band_assisted_pull_up")).toBe(false);
+    expect(bandResistanceMayBeUnspecified(null)).toBe(false);
   });
 
   it("keeps portable identity independent from database numeric ids and display-name changes", () => {

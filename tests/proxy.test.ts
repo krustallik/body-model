@@ -31,6 +31,13 @@ describe("page proxy", () => {
     expect(response.headers.get("location")).toBe("https://bodycast.example/login");
   }
 
+  function expectNonCacheableLoginRedirect(path: string, method = "GET") {
+    const response = proxy(request(path, method));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("https://bodycast.example/login");
+    expect(response.headers.get("cache-control")).toBe("private, no-store, max-age=0");
+  }
+
   it.each([
     "/training/categories/arms.webp",
     "/training/exercises/lying-ez-bar-triceps-extension-flat.webp",
@@ -59,6 +66,14 @@ describe("page proxy", () => {
   it("allows only a single-file v3 GLB with exactly one lowercase SHA-256 v query", () => {
     const version = "a".repeat(64);
     expectNext(`/body-map/bodyparts3d-v3/bodyparts3d-v4.0-full-body-v3.glb?v=${version}`);
+  });
+
+  it.each([
+    ["unversioned", "/body-map/bodyparts3d-v3/model.glb", "GET"],
+    ["malformed version", `/body-map/bodyparts3d-v3/model.glb?v=${"a".repeat(63)}`, "GET"],
+    ["HEAD", `/body-map/bodyparts3d-v3/model.glb?v=${"a".repeat(64)}`, "HEAD"],
+  ])("does not cache a %s v3 GLB auth redirect", (_description, path, method) => {
+    expectNonCacheableLoginRedirect(path, method);
   });
 
   it("allows a fresh QA cache key only while the exact QA feature flag is enabled", () => {

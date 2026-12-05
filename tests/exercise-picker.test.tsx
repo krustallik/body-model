@@ -105,7 +105,7 @@ describe("ExercisePicker", () => {
     expect(screen.getByText("Seated self-resisted knee extension with short loop band")).toBeTruthy();
     expect(screen.getByText("Chair")).toBeTruthy();
     expect(screen.getByText("Resistance band")).toBeTruthy();
-    expect(screen.getByText(/other foot holds the loop/i)).toBeTruthy();
+    expect(screen.getByText(/opposite foot planted to press the loop down/i)).toBeTruthy();
   });
 
   it("opens with muscle groups, drills into arms and triceps, then confirms a selection", async () => {

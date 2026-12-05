@@ -85,12 +85,19 @@ describe("exercise presentation copy", () => {
 
   it("keeps the self-resisted knee-extension setup unambiguous in both languages", () => {
     const info = resolveExerciseInfo({ catalogName: "Розгинання коліна сидячи з опором короткої петлі іншою ногою" });
-    expect(info?.cuesUk.join(" ")).toContain("нерухомій опорі на висоті щиколотки");
-    expect(info?.cuesUk.join(" ")).toContain("інша стопа утримує петлю");
+    expect(info?.cuesUk.join(" ")).toContain("коротку замкнену петлю");
+    expect(info?.cuesUk.join(" ")).toContain("передньої частини стопи іншої ноги");
+    expect(info?.cuesUk.join(" ")).toContain("іншу стопу на підлозі, притискайте нею петлю донизу");
+    expect(info?.cuesUk.join(" ")).toContain("невеликому комфортному діапазоні");
     expect(info?.cuesUk.join(" ")).toContain("поміняйте ноги");
-    expect(info?.cuesEn.join(" ")).toContain("fixed support at ankle height");
-    expect(info?.cuesEn.join(" ")).toContain("the other foot holds the loop");
-    expect(info?.cuesEn.join(" ")).toContain("switch sides");
+    expect(info?.cuesUk.join(" ")).not.toContain("нерухомій опорі");
+    expect(info?.cuesEn.join(" ")).toContain("short closed loop");
+    expect(info?.cuesEn.join(" ")).toContain("opposite forefoot");
+    expect(info?.cuesEn.join(" ")).toContain("keep the opposite foot planted and press the loop down");
+    expect(info?.cuesEn.join(" ")).toContain("small comfortable range");
+    expect(info?.cuesEn.join(" ")).toContain("switch legs");
     expect(info?.cuesEn.join(" ")).toContain("2 sets of 8–12");
+    expect(info?.cuesEn.join(" ")).not.toContain("fixed support");
+    expect(info?.cuesEn.join(" ")).not.toContain("fixed point");
   });
 });

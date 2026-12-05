@@ -14,7 +14,7 @@ For the requested beginner with knee osteoarthritis grade 2 and persistent pain,
 | `standing_hip_abduction_short_loop_band` | Supported standing hip abduction with short loop band | Short loop band above ankles; stable hand support |
 | `side_lying_hip_abduction_short_loop_band` | Side-lying hip abduction with short loop band | Short loop band above knees |
 | `supported_shallow_reverse_lunge` | Shallow supported reverse lunge | Stable hand support; short step and shallow range |
-| `seated_knee_extension_self_resisted_loop_band` | Seated self-resisted knee extension with short loop band | Secure loop to a fixed point at ankle height; the working ankle wears the loop while the other foot holds it to create resistance; switch sides |
+| `seated_knee_extension_self_resisted_loop_band` | Seated self-resisted knee extension with short loop band | Short closed loop around the working ankle and the planted opposite forefoot; the opposite foot presses the loop down while the working knee extends through a small comfortable range; switch legs |
 | `supported_standing_calf_raise` | Supported standing calf raise | Stable hand support |
 
-The seated knee-extension loop setup is intentionally explicit: the loop is secured to a fixed point at ankle height and resistance comes from the other foot holding the loop. The exercise is performed on both sides. No exercise image is currently supplied for these six keys; the picker uses its existing neutral, decorative placeholder and retains localized text.
+The seated knee-extension loop setup uses no external anchor: put the short closed loop around the working ankle and the planted opposite forefoot. Keep the opposite foot planted and press the loop down with it while the working knee extends through a small comfortable range, then switch legs. No exercise image is currently supplied for these six keys; the picker uses its existing neutral, decorative placeholder and retains localized text.

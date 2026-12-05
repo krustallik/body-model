@@ -1746,6 +1746,8 @@ describe("V5 closed migration manifest and full pending set", () => {
       .toBe("c|validated=true|table=\"StrengthDiarySession\"|definition=CHECK (\"entryMode\"::text = 'MANUAL_RETROSPECTIVE'::text AND \"trainingLocalDate\"::text ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'::text AND \"webStartedAt\" IS NULL AND \"webEndedAt\" IS NULL AND \"effectiveAccountingAt\" IS NULL AND \"matchedWorkoutId\" IS NULL AND \"matchStatus\"::text = 'UNMATCHED'::text AND \"matchMethod\"::text = 'MANUAL'::text OR \"entryMode\"::text <> 'MANUAL_RETROSPECTIVE'::text AND \"trainingLocalDate\" IS NULL)");
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["BodyCompositionReferenceMeasurement.weightUncertaintyKg"])
       .toBe("numeric(7,3)|nullable=true|default=");
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["BodyCompositionReferenceMeasurement.id"])
+      .toBe(`integer|nullable=false|default=nextval('"BodyCompositionReferenceMeasurement_id_seq"'::regclass)`);
     for (const name of TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects) {
       expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name], `${name} postflight signature`).toBeTruthy();
     }

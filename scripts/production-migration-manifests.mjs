@@ -2000,7 +2000,7 @@ const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES = Object.freeze({
   "StrengthDiarySession_profileId_trainingLocalDate_idx": "unique=false|valid=true|definition=CREATE INDEX \"StrengthDiarySession_profileId_trainingLocalDate_idx\" ON public.\"StrengthDiarySession\" USING btree (\"profileId\", \"trainingLocalDate\")",
   "BodyCompositionReferenceMeasurement": "relkind=r",
   "BodyCompositionReferenceMeasurement_id_seq": "sequence=integer|start=1|increment=1|min=1|max=2147483647|ownedBy=BodyCompositionReferenceMeasurement.id",
-  "BodyCompositionReferenceMeasurement.id": "integer|nullable=false|default=nextval('\\\"BodyCompositionReferenceMeasurement_id_seq\\\"'::regclass)",
+  "BodyCompositionReferenceMeasurement.id": "integer|nullable=false|default=nextval('\"BodyCompositionReferenceMeasurement_id_seq\"'::regclass)",
   "BodyCompositionReferenceMeasurement.profileId": "integer|nullable=false|default=",
   "BodyCompositionReferenceMeasurement.measuredOn": "date|nullable=false|default=",
   "BodyCompositionReferenceMeasurement.enteredAt": "timestamp(3) with time zone|nullable=false|default=CURRENT_TIMESTAMP",

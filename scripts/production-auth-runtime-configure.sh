@@ -118,6 +118,43 @@ verify_pinned_release_file() {
   }
 }
 
+stage_pinned_release_helper() {
+  local target_dir="$1" name="$2" expected="$3" encoded="$4" target actual
+  [[ "$name" =~ ^production-[a-z0-9-]+\.(sh|mjs)$ && "$expected" =~ ^[a-f0-9]{64}$ \
+    && "$encoded" =~ ^[A-Za-z0-9+/]*={0,2}$ ]] || {
+    echo "The exact-main release helper package is malformed." >&2
+    return 1
+  }
+  target="$target_dir/$name"
+  printf '%s' "$encoded" | base64 --decode > "$target" || {
+    echo "The exact-main release helper could not be staged." >&2
+    return 1
+  }
+  if [[ "${BODYCAST_AUTH_CONFIG_TEST_ONLY:-}" == "1" ]]; then
+    chmod 600 "$target" 2>/dev/null || true
+  else
+    chmod 600 "$target" || return 1
+  fi
+  actual="$(sha256sum "$target" | awk '{print $1}')"
+  [[ "$actual" == "$expected" ]] || {
+    rm -f -- "$target"
+    echo "The staged $name helper differs from exact main." >&2
+    return 1
+  }
+}
+
+stage_release_helper_package() {
+  local target_dir="$1"
+  stage_pinned_release_helper "$target_dir" production-release-marker.sh \
+    "$RELEASE_MARKER_SHA256" "${BODYCAST_RELEASE_MARKER_B64:-}" \
+    && stage_pinned_release_helper "$target_dir" production-schema-deploy-handoff.mjs \
+      "$SCHEMA_HANDOFF_SHA256" "${BODYCAST_SCHEMA_HANDOFF_B64:-}" \
+    && stage_pinned_release_helper "$target_dir" production-app-capabilities.mjs \
+      "$APP_CAPABILITIES_SHA256" "${BODYCAST_APP_CAPABILITIES_B64:-}" \
+    && stage_pinned_release_helper "$target_dir" production-migration-manifests.mjs \
+      "$MIGRATION_MANIFESTS_SHA256" "${BODYCAST_MIGRATION_MANIFESTS_B64:-}"
+}
+
 rewrite_runtime_env() {
   local source_file="$1" target_file="$2"
   local key value
@@ -225,6 +262,20 @@ if [[ "${BODYCAST_AUTH_CONFIG_TEST_ONLY:-}" == "1" ]]; then
     verify_pinned_release_file "$2" "$3" "$4"
     exit $?
   fi
+  if [[ "$#" == 10 && "$1" == "--stage-release-helper-test" ]]; then
+    RELEASE_HELPER_DIR="$2"
+    RELEASE_MARKER_SHA256="$3"
+    SCHEMA_HANDOFF_SHA256="$4"
+    APP_CAPABILITIES_SHA256="$5"
+    MIGRATION_MANIFESTS_SHA256="$6"
+    BODYCAST_RELEASE_MARKER_B64="$7"
+    BODYCAST_SCHEMA_HANDOFF_B64="$8"
+    BODYCAST_APP_CAPABILITIES_B64="$9"
+    BODYCAST_MIGRATION_MANIFESTS_B64="${10}"
+    mkdir -p -- "$RELEASE_HELPER_DIR"
+    stage_release_helper_package "$RELEASE_HELPER_DIR"
+    exit $?
+  fi
   if [[ "$#" == 4 && "$1" == "--public-route-state-test" ]]; then
     public_route_state "$2" "$3" "$4"
     exit $?
@@ -245,6 +296,7 @@ if [[ "${BODYCAST_AUTH_CONFIG_TEST_ONLY:-}" == "1" ]]; then
 fi
 
 TEMP_ROOT=""
+RELEASE_HELPER_DIR=""
 TEMP_ENV=""
 BACKUP_FILE=""
 committed=0
@@ -269,6 +321,7 @@ cleanup() {
   fi
   [[ -z "$TEMP_ENV" ]] || rm -f -- "$TEMP_ENV"
   [[ -z "$TEMP_ROOT" ]] || rm -rf -- "$TEMP_ROOT"
+  [[ -z "$RELEASE_HELPER_DIR" ]] || rm -rf -- "$RELEASE_HELPER_DIR"
   [[ "$committed" != "2" || -z "$BACKUP_FILE" ]] || rm -f -- "$BACKUP_FILE"
   exit "$status"
 }
@@ -294,6 +347,7 @@ RELEASE_LOCK_SHA256="${BODYCAST_RELEASE_LOCK_SHA256:-}"
 RELEASE_MARKER_SHA256="${BODYCAST_RELEASE_MARKER_SHA256:-}"
 SCHEMA_HANDOFF_SHA256="${BODYCAST_SCHEMA_HANDOFF_SHA256:-}"
 APP_CAPABILITIES_SHA256="${BODYCAST_APP_CAPABILITIES_SHA256:-}"
+MIGRATION_MANIFESTS_SHA256="${BODYCAST_MIGRATION_MANIFESTS_SHA256:-}"
 PROD_COMPOSE_SHA256="${BODYCAST_PROD_COMPOSE_SHA256:-}"
 unset BODYCAST_DEPLOY_PATH_B64 BODYCAST_APP_HOST_B64 BODYCAST_BREVO_API_KEY_B64
 
@@ -305,6 +359,7 @@ unset BODYCAST_DEPLOY_PATH_B64 BODYCAST_APP_HOST_B64 BODYCAST_BREVO_API_KEY_B64
   && "$RELEASE_MARKER_SHA256" =~ ^[0-9a-f]{64}$ \
   && "$SCHEMA_HANDOFF_SHA256" =~ ^[0-9a-f]{64}$ \
   && "$APP_CAPABILITIES_SHA256" =~ ^[0-9a-f]{64}$ \
+  && "$MIGRATION_MANIFESTS_SHA256" =~ ^[0-9a-f]{64}$ \
   && "$PROD_COMPOSE_SHA256" =~ ^[0-9a-f]{64}$ \
   && "$BREVO_API_KEY" =~ ^[A-Za-z0-9_-]{20,}$ ]] || {
   echo "Pinned production Auth configuration inputs are invalid." >&2
@@ -350,7 +405,9 @@ bodycast_acquire_production_release_lock
 FAILURE_STAGE=release_lock_revalidation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-lock.sh" "$RELEASE_LOCK_SHA256" "lock" || exit 1
 FAILURE_STAGE=release_marker_validation
-verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-marker.sh" "$RELEASE_MARKER_SHA256" "marker" || exit 1
+RELEASE_HELPER_DIR="$(mktemp -d /var/tmp/bodycast-auth-release-helpers.XXXXXX)"
+chmod 700 "$RELEASE_HELPER_DIR"
+stage_release_helper_package "$RELEASE_HELPER_DIR" || exit 1
 FAILURE_STAGE=schema_handoff_validation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256" "schema handoff validator" || exit 1
 FAILURE_STAGE=app_capabilities_validation
@@ -459,7 +516,7 @@ APP_RELEASE_SHA="$(docker inspect --format '{{index .Config.Labels "org.bodycast
 
 # Auth configuration may run during a held app-ready handoff. Keep that
 # marker intact and require it to identify the healthy live app exactly.
-source "$DEPLOY_PATH/scripts/production-release-marker.sh"
+source "$RELEASE_HELPER_DIR/production-release-marker.sh"
 RELEASE_MARKER_SHA=""
 RELEASE_MARKER_DIGEST=""
 if read_bodycast_release_marker; then
@@ -731,5 +788,6 @@ cat "$VALIDATION_RESULT"
 printf 'auth_config_prepared=yes\ncurrent_live_container_unchanged=yes\ncandidate_runtime_verified=yes\n'
 committed=2
 rm -f -- "$BACKUP_FILE"
+[[ -z "$RELEASE_HELPER_DIR" ]] || rm -rf -- "$RELEASE_HELPER_DIR"
 trap - EXIT INT TERM HUP
 rm -rf -- "$TEMP_ROOT"

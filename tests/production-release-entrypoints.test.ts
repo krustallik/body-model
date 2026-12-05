@@ -71,9 +71,13 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("secrets.BREVO_API_KEY");
     expect(workflow).toContain('StrictHostKeyChecking=yes');
     expect(workflow).toContain("BODYCAST_SCHEMA_HANDOFF_SHA256");
-    expect(workflow).not.toContain("BODYCAST_MIGRATION_MANIFESTS_SHA256");
+    expect(workflow).toContain("BODYCAST_MIGRATION_MANIFESTS_SHA256");
+    expect(workflow).toContain("BODYCAST_RELEASE_MARKER_B64");
     expect(workflow).toContain("BODYCAST_APP_CAPABILITIES_SHA256");
     expect(remote).toContain('verify_pinned_release_file "$DEPLOY_PATH/scripts/production-schema-deploy-handoff.mjs"');
+    expect(remote).toContain('stage_release_helper_package "$RELEASE_HELPER_DIR"');
+    expect(remote).toContain('source "$RELEASE_HELPER_DIR/production-release-marker.sh"');
+    expect(remote).not.toContain('source "$DEPLOY_PATH/scripts/production-release-marker.sh"');
     expect(remote).toContain("mv -fT -- \"$TEMP_ENV\" \"$ENV_FILE\"");
     expect(remote).toContain("current_live_container_unchanged");
     expect(remote).not.toMatch(/docker compose[^\n]*(?:\bup\b|\brestart\b|\bstop\b|\bdown\b)/);

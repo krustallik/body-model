@@ -131,8 +131,12 @@ read_bodycast_release_marker() {
       echo "Legacy production release marker manifest is not recognized." >&2; return 2;
     }
   elif [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == 2 ]]; then
-    node --input-type=module - "$BODYCAST_MARKER_MANIFEST_ID" <<'NODE' || {
-import { PRODUCTION_MIGRATION_MANIFESTS } from "./scripts/production-migration-manifests.mjs";
+    BODYCAST_RELEASE_HELPER_DIRECTORY="$(dirname "${BASH_SOURCE[0]}")" \
+      node --input-type=module - "$BODYCAST_MARKER_MANIFEST_ID" <<'NODE' || {
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+const manifestsPath = resolve(process.env.BODYCAST_RELEASE_HELPER_DIRECTORY, "production-migration-manifests.mjs");
+const { PRODUCTION_MIGRATION_MANIFESTS } = await import(pathToFileURL(manifestsPath).href);
 const [manifestId] = process.argv.slice(2);
 const manifest = PRODUCTION_MIGRATION_MANIFESTS[manifestId];
 if (!Object.hasOwn(PRODUCTION_MIGRATION_MANIFESTS, manifestId) || manifest.ciOnly === true) {

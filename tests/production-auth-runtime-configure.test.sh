@@ -160,6 +160,8 @@ grep -Fq 'BODYCAST_RELEASE_LOCK_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_RELEASE_MARKER_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_SCHEMA_HANDOFF_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_APP_CAPABILITIES_SHA256' "$WORKFLOW"
+grep -Fq 'BODYCAST_RELEASE_MARKER_B64' "$WORKFLOW"
+grep -Fq 'BODYCAST_MIGRATION_MANIFESTS_SHA256' "$WORKFLOW"
 grep -Fq 'BODYCAST_PROD_COMPOSE_SHA256' "$WORKFLOW"
 grep -Fq 'auth_config_failure_stage' "$WORKFLOW"
 grep -Fq 'Protected remote configuration failure stage:' "$WORKFLOW"
@@ -187,6 +189,8 @@ grep -Fq 'BREVO_API_KEY' "$WORKFLOW"
 ! grep -Fq 'BODYCAST_AUTH_CONFIG_TEST_ONLY' "$WORKFLOW"
 grep -Fq 'production-release-lock.sh' "$SCRIPT"
 grep -Fq 'verify_pinned_release_file' "$SCRIPT"
+grep -Fq 'stage_release_helper_package "$RELEASE_HELPER_DIR"' "$SCRIPT"
+grep -Fq 'source "$RELEASE_HELPER_DIR/production-release-marker.sh"' "$SCRIPT"
 grep -Fq 'current_app_ready_marker_matches "$APP_RELEASE_SHA"' "$SCRIPT"
 grep -Fq 'assert_bodycast_release_marker_matches "$RELEASE_MARKER_SHA" "app-ready" "$RELEASE_MARKER_DIGEST"' "$SCRIPT"
 grep -Fq 'production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256"' "$SCRIPT"
@@ -200,6 +204,77 @@ if BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --verify-pinned-file-test "$T
   exit 1
 fi
 grep -Fq 'differs from exact main' "$TEMP/stale.stderr"
+mkdir "$TEMP/stale-production-checkout" "$TEMP/current-main-helper-stage"
+printf '%s\n' '# stale production marker helper fixture' > "$TEMP/stale-production-checkout/production-release-marker.sh"
+stale_production_helper_digest="$(sha256sum "$TEMP/stale-production-checkout/production-release-marker.sh" | awk '{print $1}')"
+current_marker_digest="$(sha256sum "$ROOT/scripts/production-release-marker.sh" | awk '{print $1}')"
+if BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --verify-pinned-file-test \
+  "$TEMP/stale-production-checkout/production-release-marker.sh" "$current_marker_digest" marker \
+  > "$TEMP/stale-production.stdout" 2> "$TEMP/stale-production.stderr"; then
+  echo "A stale production checkout marker helper must fail exact-main validation." >&2
+  exit 1
+fi
+grep -Fq 'differs from exact main' "$TEMP/stale-production.stderr"
+current_schema_digest="$(sha256sum "$ROOT/scripts/production-schema-deploy-handoff.mjs" | awk '{print $1}')"
+current_capabilities_digest="$(sha256sum "$ROOT/scripts/production-app-capabilities.mjs" | awk '{print $1}')"
+current_manifests_digest="$(sha256sum "$ROOT/scripts/production-migration-manifests.mjs" | awk '{print $1}')"
+marker_b64="$(base64 -w0 "$ROOT/scripts/production-release-marker.sh")"
+schema_b64="$(base64 -w0 "$ROOT/scripts/production-schema-deploy-handoff.mjs")"
+capabilities_b64="$(base64 -w0 "$ROOT/scripts/production-app-capabilities.mjs")"
+manifests_b64="$(base64 -w0 "$ROOT/scripts/production-migration-manifests.mjs")"
+BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-release-helper-test \
+  "$TEMP/current-main-helper-stage" "$current_marker_digest" "$current_schema_digest" \
+  "$current_capabilities_digest" "$current_manifests_digest" "$marker_b64" "$schema_b64" \
+  "$capabilities_b64" "$manifests_b64"
+[[ "$(sha256sum "$TEMP/stale-production-checkout/production-release-marker.sh" | awk '{print $1}')" == "$stale_production_helper_digest" ]]
+cmp -s "$ROOT/scripts/production-release-marker.sh" "$TEMP/current-main-helper-stage/production-release-marker.sh"
+cmp -s "$ROOT/scripts/production-schema-deploy-handoff.mjs" "$TEMP/current-main-helper-stage/production-schema-deploy-handoff.mjs"
+cmp -s "$ROOT/scripts/production-app-capabilities.mjs" "$TEMP/current-main-helper-stage/production-app-capabilities.mjs"
+cmp -s "$ROOT/scripts/production-migration-manifests.mjs" "$TEMP/current-main-helper-stage/production-migration-manifests.mjs"
+[[ "$(sha256sum "$TEMP/current-main-helper-stage/production-release-marker.sh" | awk '{print $1}')" == "$current_marker_digest" ]]
+[[ "$(sha256sum "$ROOT/scripts/production-release-marker.sh" | awk '{print $1}')" == "$current_marker_digest" ]]
+# Exercise a staged V2 marker from a deployment cwd whose manifest is stale.
+# The staged marker validator must resolve its manifest beside its own verified
+# helper bytes, not from the production checkout's scripts/ directory.
+mkdir -p "$TEMP/remote-checkout/scripts" "$TEMP/fake-git-dir/bodycast-production-release-marker" \
+  "$TEMP/test-bin"
+printf '%s\n' 'throw new Error("stale checkout manifest must not be used");' \
+  > "$TEMP/remote-checkout/scripts/production-migration-manifests.mjs"
+cat > "$TEMP/test-bin/git" <<'GIT'
+#!/usr/bin/env bash
+[[ "$*" == "rev-parse --absolute-git-dir" ]] || exit 2
+printf '%s\n' "$BODYCAST_TEST_GIT_DIR"
+GIT
+chmod 700 "$TEMP/test-bin/git"
+cat > "$TEMP/fake-git-dir/bodycast-production-release-marker/marker" <<'MARKER'
+schemaVersion=2
+manifestId=auth-multiuser-v1
+releaseSha=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+state=app-ready
+workflowRunId=1
+workflowRunAttempt=1
+authorizationId=1234567890123456
+lineageDigest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+spawnState=started
+MARKER
+(
+  cd "$TEMP/remote-checkout"
+  BODYCAST_TEST_GIT_DIR="$TEMP/fake-git-dir" PATH="$TEMP/test-bin:$PATH" \
+    bash -c 'source "$1"; read_bodycast_release_marker' _ \
+      "$TEMP/current-main-helper-stage/production-release-marker.sh"
+)
+mkdir "$TEMP/stale-main-helper-stage"
+printf '%s\n' '# stale staged helper must fail exact-main hash validation' > "$TEMP/stale-marker.b64-source"
+stale_marker_b64="$(base64 -w0 "$TEMP/stale-marker.b64-source")"
+if BODYCAST_AUTH_CONFIG_TEST_ONLY=1 bash "$SCRIPT" --stage-release-helper-test \
+  "$TEMP/stale-main-helper-stage" "$current_marker_digest" "$current_schema_digest" \
+  "$current_capabilities_digest" "$current_manifests_digest" "$stale_marker_b64" "$schema_b64" \
+  "$capabilities_b64" "$manifests_b64" > "$TEMP/stale-stage.stdout" 2> "$TEMP/stale-stage.stderr"; then
+  echo "A stale staged release marker helper must fail exact-main hash validation." >&2
+  exit 1
+fi
+grep -Fq 'staged production-release-marker.sh helper differs from exact main' "$TEMP/stale-stage.stderr"
+[[ ! -e "$TEMP/stale-main-helper-stage/production-release-marker.sh" ]]
 validator_check="$(grep -nF 'production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256"' "$SCRIPT" | cut -d: -f1)"
 marker_read="$(grep -nF 'if read_bodycast_release_marker; then' "$SCRIPT" | cut -d: -f1)"
 [[ "$validator_check" -lt "$marker_read" ]]

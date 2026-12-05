@@ -49,22 +49,27 @@ migration safety CI` (`.github/workflows/production-migration-safety-ci.yml`).
 The app deployment workflow checks both runs for the exact SHA; a green result
 from only one workflow is insufficient.
 
-The exact-SHA `BodyCast CI/CD` push run builds the production app image once,
-labels it with `org.bodycast.release-sha`, and retains an artifact scoped to the
-exact workflow run attempt for 90 days. The deploy authorization selects the
-successful push run and attempt for the exact SHA and downloads only that
-attempt's artifact. The workflow
-copies it to a per-run temporary path on the host. `scripts/deploy.sh` loads the
-archive, verifies the SHA label and immutable Docker image ID, tags the inactive
-slot, removes the temporary SHA alias, and starts it with Compose `--no-build`.
+The exact-SHA `BodyCast CI/CD` push run builds the production app and migrator
+images, labels both with `org.bodycast.release-sha`, and retains one artifact
+scoped to the exact workflow run attempt for 90 days. The deploy authorization
+selects the successful push run and attempt for the exact SHA and downloads
+only that attempt's artifact. The workflow copies it to a per-run temporary
+path on the host. `scripts/deploy.sh` loads the archive and verifies the app's
+SHA label and immutable Docker image ID before tagging the inactive slot and
+starting it with Compose `--no-build`.
 Saving and uploading the image artifact are best-effort CI steps so the
 image-independent schema-ready serving mode remains available; building and
 testing the image remain required. Every mode that consumes the image requires
 its exact artifact before SSH, and missing, expired, or mismatched artifacts
-stop before host changes. Fresh-empty-install loads and verifies the same image
-before any schema DDL, then reuses the loaded image. Rerun exact-SHA CI to
-produce a fresh artifact. The separate migration tooling image may still be
-built on the host when required; the application image is never rebuilt there.
+stop before host changes. Migration-free serving also verifies the migrator
+image's exact release-SHA label and immutable image ID, uses that CI-built image
+for the read-only schema preflight, and skips migrator builds on the release
+host. The production checkout and image archive are therefore independent of
+the host's Docker default-bridge interface. Fresh-empty-install verifies both
+images before any schema DDL and removes their temporary SHA tags at exit.
+Rerun exact-SHA CI to produce a fresh artifact. Other paths that need a
+migrator build retain their existing behavior; the application image is never
+rebuilt on the release host.
 
 Owner-confirmed serving modes:
 

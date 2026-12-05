@@ -31,6 +31,9 @@ describe("fresh empty install release mode", () => {
     expect(hostBootstrap).toContain('trap cleanup_fresh_install EXIT');
     expect(hostBootstrap.indexOf('trap cleanup_fresh_install EXIT')).toBeLessThan(baselineDdlAt);
     expect(hostBootstrap).toContain('docker image rm "$CI_IMAGE"');
+    expect(ci).toContain('docker save "bodycast-app:$RELEASE_SHA" "bodycast-migrator:$RELEASE_SHA"');
+    expect(hostBootstrap).toContain('readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$RELEASE_SHA"');
+    expect(hostBootstrap).toContain('docker image rm "$CI_MIGRATOR_IMAGE"');
     expect(hostBootstrap.indexOf("--production-empty-install-preflight")).toBeLessThan(
       hostBootstrap.indexOf('< "$ROOT_DIR/prisma/empty-install-baseline.sql"'),
     );

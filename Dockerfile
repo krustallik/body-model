@@ -41,6 +41,8 @@ RUN mkdir -p /app/dist && \
 FROM dependencies AS migrator
 WORKDIR /app
 ENV NODE_ENV=production
+ARG BODYCAST_RELEASE_SHA
+LABEL org.bodycast.release-sha=${BODYCAST_RELEASE_SHA}
 RUN apk add --no-cache postgresql17-client
 COPY prisma ./prisma
 RUN DATABASE_URL=postgresql://build:build@localhost:5432/build npx prisma generate --schema prisma/schema.prisma

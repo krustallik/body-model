@@ -52,7 +52,7 @@ services:
       - backend
 
   migrate:
-    image: bodycast-migrator:latest
+    image: ${BODYCAST_MIGRATOR_IMAGE:-bodycast-migrator:latest}
     build:
       context: .
       dockerfile: Dockerfile

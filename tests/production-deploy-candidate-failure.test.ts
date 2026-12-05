@@ -68,6 +68,9 @@ describe("maintenance-first candidate verification failures", () => {
     expect(candidateStop).toBeGreaterThan(priorPublicProbe);
     expect(events).not.toContain("direct-app-stop");
     expect(events.split(/\r?\n/)).not.toContain("compose-stop-app");
+    expect(events).toContain(`ci-migrator-image-alias-removed:bodycast-migrator:${fixture.candidateSha}`);
+    const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
+    expect(dockerLog).not.toContain("build migrate");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("retains the candidate when active Caddy route certainty is lost", () => {

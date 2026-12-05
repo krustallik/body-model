@@ -128,6 +128,7 @@ describe("maintenance-first deploy fail-closed checks", () => {
     expect(appBuildAt).toBeGreaterThan(pinAt);
     expect(stopAt).toBeGreaterThan(appBuildAt);
     expect(events).toContain("schema-preflight-no-deps");
+    expect(events).toContain(`ci-migrator-image-alias-removed:bodycast-migrator:${fixture.candidateSha}`);
     expect(events).not.toContain("forbidden-db-start");
     const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
     expect(dockerLog).not.toContain("up -d db");
@@ -286,6 +287,20 @@ describe("maintenance-first deploy fail-closed checks", () => {
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Loaded CI image is not labelled for the exact deployment SHA.");
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
+    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("compose-stop-app");
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("rejects an exact-SHA migrator image label mismatch before serving-state changes", () => {
+    const fixture = createFixture();
+    const result = runFixture(fixture, "bash scripts/deploy.sh", {
+      DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_NON_SERVING_DEPLOY: "0",
+      CI_MIGRATOR_IMAGE_LABEL_SHA: PREVIOUS_SHA,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Loaded CI migrator image is not labelled for the exact deployment SHA.");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("serving");
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("compose-stop-app");
   }, 30_000);

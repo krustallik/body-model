@@ -26,6 +26,7 @@ export const PREVIOUS_IMAGE_ID = `sha256:${"a".repeat(64)}`;
 export const LATEST_IMAGE_ID = `sha256:${"b".repeat(64)}`;
 export const CANDIDATE_IMAGE_ID = `sha256:${"c".repeat(64)}`;
 export const WRONG_IMAGE_ID = `sha256:${"d".repeat(64)}`;
+export const CANDIDATE_MIGRATOR_IMAGE_ID = `sha256:${"9".repeat(64)}`;
 export const PRODUCTION_DB_CONTAINER_ID = "a".repeat(64);
 export const PRODUCTION_DB_IMAGE_ID = `sha256:${"b".repeat(64)}`;
 export const PRODUCTION_DB_ENDPOINT_IDENTITY = "bodycast|16384|7419276301947620311|bodycast|17.5|172.20.0.2|5432";
@@ -232,6 +233,10 @@ if [[ "$1" == "exec" && "$joined" == *" bodycast-db-prod "* && "$joined" == *"pg
 fi
 if [[ "$1" == "image" && "$2" == "inspect" ]]; then
   if [[ "$3" == "--format" ]]; then format="$4"; image="$5"; else format=""; image="$3"; fi
+  if [[ "$image" == "bodycast-migrator:$CANDIDATE_SHA" ]]; then
+    if [[ "$format" == *".Config.Labels"* ]]; then printf '%s\n' "\${CI_MIGRATOR_IMAGE_LABEL_SHA:-$CANDIDATE_SHA}"; else printf '%s\n' "$CANDIDATE_MIGRATOR_IMAGE_ID"; fi
+    exit 0
+  fi
   if [[ "$format" == *".Config.Labels"* && "$image" == "bodycast-app:$CANDIDATE_SHA" ]]; then
     printf '%s\n' "\${CI_IMAGE_LABEL_SHA:-$CANDIDATE_SHA}"
     exit 0
@@ -328,6 +333,7 @@ if [[ "$1" == "image" && "$2" == "rm" ]]; then
     exit 55
   fi
   case "$3" in
+    bodycast-migrator:*) event "ci-migrator-image-alias-removed:$3" ;;
     bodycast-app:deploy-rollback) rm -f "$IMAGE_DEPLOY_ROLLBACK" ;;
     bodycast-app:rollback) rm -f "$IMAGE_ROLLBACK" ;;
     bodycast-app:rollback-preflight-*)
@@ -1361,6 +1367,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     PREVIOUS_IMAGE_ID,
     LATEST_IMAGE_ID,
     CANDIDATE_IMAGE_ID,
+    CANDIDATE_MIGRATOR_IMAGE_ID,
     CANDIDATE_CONTAINER_ID,
     WORKER_CONTAINER_ID,
     PRODUCTION_DB_CONTAINER_ID,

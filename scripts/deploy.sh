@@ -51,6 +51,7 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "0" && "$BODYCAST_MIGRATION_FREE_C
   echo "BODYCAST_MIGRATION_FREE_CANDIDATE must be 0 or 1." >&2
   exit 1
 fi
+ci_migrator_image_verified=false
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
   [[ "$BODYCAST_RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ \
     && "$BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || {
@@ -138,8 +139,26 @@ readonly CI_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")"
   echo "Loaded CI image does not have an immutable image ID." >&2
   exit 1
 }
+readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$DEPLOY_SHA"
+readonly CI_MIGRATOR_RELEASE_SHA="$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "$CI_MIGRATOR_IMAGE")"
+[[ "$CI_MIGRATOR_RELEASE_SHA" == "$DEPLOY_SHA" ]] || {
+  echo "Loaded CI migrator image is not labelled for the exact deployment SHA." >&2
+  exit 1
+}
+readonly CI_MIGRATOR_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$CI_MIGRATOR_IMAGE")"
+[[ "$CI_MIGRATOR_IMAGE_ID" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+  echo "Loaded CI migrator image does not have an immutable image ID." >&2
+  exit 1
+}
+ci_migrator_image_verified=true
+if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
+  export BODYCAST_MIGRATOR_IMAGE="$CI_MIGRATOR_IMAGE"
+fi
 ci_image_alias_removed=false
 cleanup_ci_image_sha_alias() {
+  if [[ "$ci_migrator_image_verified" == "true" ]] && ! docker image rm "$CI_MIGRATOR_IMAGE" >/dev/null 2>&1; then
+    echo "Could not remove the temporary exact-SHA migrator tag; Compose tools remain authoritative." >&2
+  fi
   if [[ "$ci_image_alias_removed" != "true" ]] && ! docker image rm "$CI_IMAGE" >/dev/null 2>&1; then
     echo "Could not remove the temporary exact-SHA Docker image tag; slot and rollback tags remain authoritative." >&2
   fi
@@ -754,7 +773,9 @@ fi
 # Pin the exact running image before applying the already-built candidate tag.
 # The candidate image itself was built and retained by exact-SHA CI.
 assert_current_main_sha
-compose --profile tools build migrate
+if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" ]]; then
+  compose --profile tools build migrate
+fi
 if [[ "$active_recovered_v4_release" == "true" ]]; then
   bodycast_assert_completed_v4_recovery_for_release "$DEPLOY_SHA"
 fi

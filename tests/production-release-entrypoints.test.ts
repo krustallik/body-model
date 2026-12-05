@@ -393,6 +393,28 @@ describe("active production release entrypoints", () => {
     expect(isProductionV4RecoveryEvidenceEntrypoint(undefined)).toBe(false);
   });
 
+  it("loads and verifies the exact-SHA migrator image only for migration-free deployment", () => {
+    const workflow = readFileSync(resolve(workflowDir, "ci.yml"), "utf8");
+    const deploy = readFileSync(resolve("scripts/deploy.sh"), "utf8");
+    const preflight = readFileSync(resolve("scripts/deploy-preflight-schema.sh"), "utf8");
+    const compose = readFileSync(resolve("docker-compose.prod.yml"), "utf8");
+    const dockerfile = readFileSync(resolve("Dockerfile"), "utf8");
+
+    expect(workflow).toContain('docker build --target migrator --build-arg BODYCAST_RELEASE_SHA="$RELEASE_SHA" --tag "bodycast-migrator:$RELEASE_SHA" .');
+    expect(workflow).toContain('docker save "bodycast-app:$RELEASE_SHA" "bodycast-migrator:$RELEASE_SHA"');
+    expect(dockerfile).toMatch(/FROM dependencies AS migrator[\s\S]*?ARG BODYCAST_RELEASE_SHA\s+LABEL org\.bodycast\.release-sha=\$\{BODYCAST_RELEASE_SHA\}/);
+    expect(compose).toContain('image: ${BODYCAST_MIGRATOR_IMAGE:-bodycast-migrator:latest}');
+    expect(deploy).toMatch(/readonly CI_MIGRATOR_IMAGE="bodycast-migrator:\$DEPLOY_SHA"[\s\S]*?CI_MIGRATOR_RELEASE_SHA[\s\S]*?== "\$DEPLOY_SHA"[\s\S]*?ci_migrator_image_verified=true/);
+    expect(deploy).toMatch(/if \[\[ "\$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \]\]; then\s+export BODYCAST_MIGRATOR_IMAGE=/);
+    expect(deploy).toMatch(/if \[\[ "\$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" \]\]; then\s+compose --profile tools build migrate\s+fi/);
+    expect(deploy).toContain('docker image rm "$CI_MIGRATOR_IMAGE"');
+    expect(preflight).toMatch(/if \[\[ "\$\{BODYCAST_MIGRATION_FREE_CANDIDATE:-0\}" == "1" \]\]; then[\s\S]*?BODYCAST_MIGRATOR_IMAGE[\s\S]*?else\s+compose --profile tools build migrate\s+fi/);
+    expect(preflight).toContain('compose --profile tools run --rm --no-deps --entrypoint npx migrate prisma migrate status');
+    expect(preflight).toContain('compose --profile tools run --rm --no-deps --entrypoint npx migrate prisma migrate diff');
+    expect(deploy).toContain("Exact-SHA CI image archive is required.");
+    expect(deploy).toContain("run_schema_preflight");
+  });
+
   it("assembles the current retention helper into the isolated legacy recovery image", () => {
     const workflow = readFileSync(resolve(workflowDir, "production-migration-safety-ci.yml"), "utf8");
     expect(workflow).toContain('mkdir -p "$RUNNER_TEMP/bodycast-v4-tool/source/src/modules/health"');

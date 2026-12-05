@@ -25,7 +25,14 @@ fi
   exit 2
 }
 
-compose --profile tools build migrate
+if [[ "${BODYCAST_MIGRATION_FREE_CANDIDATE:-0}" == "1" ]]; then
+  [[ "${BODYCAST_MIGRATOR_IMAGE:-}" == "bodycast-migrator:${DEPLOY_SHA:?DEPLOY_SHA is required}" ]] || {
+    echo "BLOCKED: migration-free preflight requires the verified exact-SHA CI migrator image." >&2
+    exit 2
+  }
+else
+  compose --profile tools build migrate
+fi
 
 if [[ -n "$EXPECTED_PRODUCTION_DB_IDENTITY" ]]; then
   bodycast_assert_production_db_identity_unchanged "$EXPECTED_PRODUCTION_DB_IDENTITY"

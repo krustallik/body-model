@@ -522,13 +522,14 @@ jobs:
         run: |
           set -Eeuo pipefail
           docker build --target production --build-arg BODYCAST_RELEASE_SHA="$RELEASE_SHA" --tag "bodycast-app:$RELEASE_SHA" .
+          docker build --target migrator --build-arg BODYCAST_RELEASE_SHA="$RELEASE_SHA" --tag "bodycast-migrator:$RELEASE_SHA" .
 
       - name: Save exact-SHA production image
         if: github.event_name == 'push'
         continue-on-error: true
         env:
           RELEASE_SHA: ${{ github.sha }}
-        run: docker save "bodycast-app:$RELEASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$RELEASE_SHA.tar"
+        run: docker save "bodycast-app:$RELEASE_SHA" "bodycast-migrator:$RELEASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$RELEASE_SHA.tar"
 
       - name: Retain exact-SHA production image
         if: github.event_name == 'push'

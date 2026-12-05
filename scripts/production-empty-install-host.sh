@@ -110,9 +110,17 @@ readonly CI_IMAGE="bodycast-app:$RELEASE_SHA"
 [[ "$(docker image inspect --format '{{.Id}}' "$CI_IMAGE")" =~ ^sha256:[a-f0-9]{64}$ ]] || {
   echo "Loaded CI image does not have an immutable image ID; no database initialization was started." >&2; exit 2;
 }
+readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$RELEASE_SHA"
+[[ "$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "$CI_MIGRATOR_IMAGE")" == "$RELEASE_SHA" ]] || {
+  echo "Loaded CI migrator image is not labelled for the exact release SHA; no database initialization was started." >&2; exit 2;
+}
+[[ "$(docker image inspect --format '{{.Id}}' "$CI_MIGRATOR_IMAGE")" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+  echo "Loaded CI migrator image does not have an immutable image ID; no database initialization was started." >&2; exit 2;
+}
 env_tmp=""
 cleanup_fresh_install() {
   if [[ -n "$env_tmp" ]]; then rm -f -- "$env_tmp"; fi
+  docker image rm "$CI_MIGRATOR_IMAGE" >/dev/null 2>&1 || true
   docker image rm "$CI_IMAGE" >/dev/null 2>&1 || true
 }
 trap cleanup_fresh_install EXIT

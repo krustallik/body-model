@@ -347,11 +347,15 @@ bodycast_acquire_production_release_lock
   echo "The BodyCast checkout changed or is dirty under the release lock." >&2
   exit 1
 }
-FAILURE_STAGE=release_helpers_validation
+FAILURE_STAGE=release_lock_revalidation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-lock.sh" "$RELEASE_LOCK_SHA256" "lock" || exit 1
+FAILURE_STAGE=release_marker_validation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-release-marker.sh" "$RELEASE_MARKER_SHA256" "marker" || exit 1
+FAILURE_STAGE=schema_handoff_validation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-schema-deploy-handoff.mjs" "$SCHEMA_HANDOFF_SHA256" "schema handoff validator" || exit 1
+FAILURE_STAGE=app_capabilities_validation
 verify_pinned_release_file "$DEPLOY_PATH/scripts/production-app-capabilities.mjs" "$APP_CAPABILITIES_SHA256" "app capabilities dependency" || exit 1
+FAILURE_STAGE=production_compose_validation
 verify_pinned_release_file "$DEPLOY_PATH/docker-compose.prod.yml" "$PROD_COMPOSE_SHA256" "production Compose" || exit 1
 
 FAILURE_STAGE=deploy_key_validation

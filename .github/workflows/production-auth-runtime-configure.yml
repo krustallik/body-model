@@ -225,7 +225,9 @@ jobs:
             || (key === "auth_config_brevo_send_limit_status" && !["positive", "zero", "not_reported"].includes(value))
             || (key === "auth_config_failure_stage" && ![
               "preflight", "input_validation", "checkout_validation", "release_lock_validation",
-              "release_helpers_validation", "deploy_key_validation", "remote_main_verification", "runtime_env_validation",
+              "release_helpers_validation", "release_lock_revalidation", "release_marker_validation",
+              "schema_handoff_validation", "app_capabilities_validation", "production_compose_validation",
+              "deploy_key_validation", "remote_main_verification", "runtime_env_validation",
               "live_container_validation", "public_endpoint_validation", "proxy_validation",
               "runtime_env_content_validation", "candidate_compose_validation", "candidate_validation",
               "atomic_update", "post_commit_validation",

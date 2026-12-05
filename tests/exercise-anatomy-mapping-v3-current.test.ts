@@ -34,6 +34,25 @@ const publicManifest = JSON.parse(readFileSync(
 )) as PublicManifest;
 
 describe("current exercise-to-Body Map visual mapping", () => {
+  it("maps the six knee-friendly variants to existing selectable anatomy targets", () => {
+    const expected = {
+      chair_sit_to_stand: ["quadriceps_femoris", "gluteus_maximus"],
+      standing_hip_abduction_short_loop_band: ["hip_abductor_region"],
+      side_lying_hip_abduction_short_loop_band: ["hip_abductor_region"],
+      supported_shallow_reverse_lunge: ["quadriceps_femoris", "gluteus_maximus"],
+      seated_knee_extension_self_resisted_loop_band: ["quadriceps_femoris"],
+      supported_standing_calf_raise: ["calf_complex", "gastrocnemius_medial_head", "gastrocnemius_lateral_head"],
+    } as const;
+    for (const [stableKey, primaryTargets] of Object.entries(expected)) {
+      const targets = EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get(stableKey as keyof typeof expected)?.targets ?? [];
+      for (const anatomyId of primaryTargets) {
+        expect(targets, `${stableKey} primary ${anatomyId}`).toContainEqual({ anatomyId, role: "primary-mover", coverage: "partial" });
+      }
+    }
+    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("chair_sit_to_stand")?.targets).toContainEqual({ anatomyId: "hamstrings", role: "secondary-mover", coverage: "partial" });
+    expect(EXERCISE_ANATOMY_MAPPING_REGISTRY_V3.get("supported_standing_calf_raise")?.targets).toContainEqual({ anatomyId: "soleus", role: "secondary-mover", coverage: "partial" });
+  });
+
   it("routes practical supporting regions for lower leg, rotator cuff, and serratus", () => {
     const expected = [
       { stableKey: "bulgarian_split_squat", anatomyId: "anterior_lower_leg_compartment" },

@@ -20,6 +20,7 @@ import { setExecutionOverrideReadSchema, setExecutionOverrideV2Schema, signedAss
 import { setExecutionOverrideWriteSchema } from "@/modules/training/training.schema";
 import { resolveExerciseImageSrc } from "./exercise-images";
 import { resolveExerciseInfo } from "./exercise-info";
+import { exercisePickerMetadata } from "./exercise-picker-catalog";
 import { formatLoadKg, formatSetCompletionClock, resistanceInputLabel, resistanceLabel, resistanceLoadValueLabel, resistanceRequiredMessage, setCompletionTimestampIso, trainingSessionTitle } from "./training-labels";
 import type { SetDraft } from "./training-exercise-workspace";
 import styles from "./training.module.css";
@@ -859,6 +860,9 @@ export function ExercisePane(props: ExercisePaneProps) {
   const info = resolveExerciseInfo({
     snapshotExerciseName: exercise.snapshotExerciseName,
   });
+  const localizedExerciseName = !uk
+    ? exercisePickerMetadata(exercise)?.nameEn ?? exercise.snapshotExerciseName
+    : exercisePickerMetadata(exercise)?.nameUk ?? exercise.snapshotExerciseName;
   const paneDraft = draft;
   const repsOk = Number.isFinite(Number(paneDraft.reps)) && Number(paneDraft.reps) >= 1;
   const weightValue = parseTrainingDecimal(paneDraft.weightKg);
@@ -883,7 +887,7 @@ export function ExercisePane(props: ExercisePaneProps) {
           tabIndex={-1}
           className={styles.workoutTitle}
         >
-          {exercise.snapshotExerciseName}
+          {localizedExerciseName}
         </h1>
         <div className={styles.workoutStatusRow}>
           <span className={styles.liveBadge}>{resistanceLabel(exercise.resistanceType, uk, exercise.stableKey, exercise.snapshotExerciseName)}</span>
@@ -908,7 +912,7 @@ export function ExercisePane(props: ExercisePaneProps) {
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={imageSrc}
-            alt={interactive ? exercise.snapshotExerciseName : ""}
+            alt={interactive ? localizedExerciseName : ""}
             className={styles.workoutImage}
           />
         ) : (

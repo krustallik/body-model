@@ -1,7 +1,5 @@
-import type { ExerciseCatalogDto } from "@/modules/training/training.types";
-
 export type ExercisePickerCategoryId = "chest" | "back" | "legs" | "glutes" | "shoulders" | "arms" | "abs";
-export type ExercisePickerEquipment = "dumbbells" | "barbell" | "ez-bar" | "cable" | "bodyweight" | "bench" | "handles" | "pull-up-bar" | "machine" | "other";
+export type ExercisePickerEquipment = "dumbbells" | "barbell" | "ez-bar" | "cable" | "bodyweight" | "bench" | "chair" | "resistance-band" | "handles" | "pull-up-bar" | "machine" | "other";
 export type ExercisePickerSubcategory = "biceps" | "triceps" | "forearms";
 
 export type ExercisePickerMetadata = {
@@ -14,6 +12,8 @@ export type ExercisePickerMetadata = {
   requiresBodyweightSetup?: boolean;
   noteUk?: string;
   noteEn?: string;
+  nameUk?: string;
+  nameEn?: string;
 };
 
 export const EXERCISE_PICKER_CATEGORIES: readonly {
@@ -57,6 +57,12 @@ export const EXERCISE_PICKER_METADATA_BY_STABLE_KEY: Readonly<Record<string, Exe
   forward_dumbbell_lunge: metadata("legs", ["dumbbells"], { aliases: ["forward lunge"] }),
   goblet_squat: metadata("legs", ["dumbbells"], { aliases: ["goblet squat"] }),
   front_foot_elevated_split_squat: metadata("legs", ["dumbbells", "bench"], { aliases: ["front foot elevated split squat", "ffess"] }),
+  chair_sit_to_stand: metadata("legs", ["bodyweight", "chair"], { aliases: ["sit to stand", "chair stand", "sit to chair"], execution: "bodyweight", requiresBodyweightSetup: true, nameUk: "Вставання зі стільця", nameEn: "Chair sit-to-stand", noteUk: "Стійкий стілець; неглибокий комфортний рух", noteEn: "Stable chair; use a comfortable shallow range" }),
+  standing_hip_abduction_short_loop_band: metadata("glutes", ["resistance-band", "chair"], { aliases: ["standing band hip abduction", "standing loop band abduction"], execution: "unilateral", repsPerSide: true, nameUk: "Відведення стегна стоячи з короткою еластичною петлею", nameEn: "Supported standing hip abduction with short loop band" }),
+  side_lying_hip_abduction_short_loop_band: metadata("glutes", ["resistance-band"], { aliases: ["side lying band hip abduction", "side lying loop band abduction"], execution: "unilateral", repsPerSide: true, nameUk: "Відведення стегна лежачи на боці з короткою еластичною петлею", nameEn: "Side-lying hip abduction with short loop band" }),
+  supported_shallow_reverse_lunge: metadata("legs", ["bodyweight", "chair"], { aliases: ["supported reverse lunge", "shallow reverse lunge"], execution: "unilateral", repsPerSide: true, nameUk: "Неглибокий зворотний випад з опорою", nameEn: "Shallow supported reverse lunge", noteUk: "Тримайтеся за стійку опору; крок і глибина комфортні", noteEn: "Hold a stable support; keep step and depth comfortable" }),
+  seated_knee_extension_self_resisted_loop_band: metadata("legs", ["bodyweight", "chair", "resistance-band"], { aliases: ["self resisted knee extension", "seated loop band knee extension"], execution: "unilateral", repsPerSide: true, nameUk: "Розгинання коліна сидячи з опором короткої петлі іншою ногою", nameEn: "Seated self-resisted knee extension with short loop band", noteUk: "Закріпіть петлю на нерухомій опорі на висоті щиколотки; інша стопа утримує петлю. Поміняйте ноги.", noteEn: "Secure the loop to a fixed support at ankle height; the other foot holds the loop. Switch sides." }),
+  supported_standing_calf_raise: metadata("legs", ["bodyweight", "chair"], { aliases: ["supported calf raise", "standing calf raise holding chair"], execution: "unilateral", repsPerSide: true, nameUk: "Підйом на носки стоячи з опорою", nameEn: "Supported standing calf raise", noteUk: "Тримайтеся за стійку опору й рухайтеся контрольовано", noteEn: "Hold a stable support and move with control" }),
   romanian_deadlift: metadata("legs", ["barbell"], { aliases: ["romanian deadlift", "rdl"] }),
   cable_leg_curl: metadata("legs", ["cable"], { aliases: ["cable leg curl", "ankle cuff leg curl"] }),
   single_leg_standing_calf_raise: metadata("legs", ["bodyweight", "dumbbells"], { aliases: ["single leg calf raise"], execution: "unilateral", repsPerSide: true }),
@@ -99,7 +105,7 @@ export const EXERCISE_PICKER_METADATA_BY_STABLE_KEY: Readonly<Record<string, Exe
   dumbbell_russian_twist: metadata("abs", ["dumbbells"], { aliases: ["russian twist", "weighted russian twist"] }),
 };
 
-export function exercisePickerMetadata(exercise: ExerciseCatalogDto): ExercisePickerMetadata | null {
+export function exercisePickerMetadata<T extends { stableKey?: string | null }>(exercise: T): ExercisePickerMetadata | null {
   return exercise.stableKey ? EXERCISE_PICKER_METADATA_BY_STABLE_KEY[exercise.stableKey] ?? null : null;
 }
 

@@ -82,4 +82,15 @@ describe("exercise presentation copy", () => {
       expect(info?.cuesEn.length, exercise.stableKey).toBeGreaterThan(0);
     }
   });
+
+  it("keeps the self-resisted knee-extension setup unambiguous in both languages", () => {
+    const info = resolveExerciseInfo({ catalogName: "Розгинання коліна сидячи з опором короткої петлі іншою ногою" });
+    expect(info?.cuesUk.join(" ")).toContain("нерухомій опорі на висоті щиколотки");
+    expect(info?.cuesUk.join(" ")).toContain("інша стопа утримує петлю");
+    expect(info?.cuesUk.join(" ")).toContain("поміняйте ноги");
+    expect(info?.cuesEn.join(" ")).toContain("fixed support at ankle height");
+    expect(info?.cuesEn.join(" ")).toContain("the other foot holds the loop");
+    expect(info?.cuesEn.join(" ")).toContain("switch sides");
+    expect(info?.cuesEn.join(" ")).toContain("2 sets of 8–12");
+  });
 });

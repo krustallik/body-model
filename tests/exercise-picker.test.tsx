@@ -95,6 +95,19 @@ describe("ExercisePicker", () => {
     expect(cableCurl.textContent).not.toContain("Resistance bands");
   });
 
+  it("localizes new movement names and shows support/band equipment", async () => {
+    const user = userEvent.setup();
+    renderPicker({ uk: false });
+    await user.click(screen.getByRole("button", { name: "Open picker" }));
+    await user.click(screen.getByRole("button", { name: /^Legs/ }));
+    expect(screen.getByText("Chair sit-to-stand")).toBeTruthy();
+    expect(screen.getByText("Shallow supported reverse lunge")).toBeTruthy();
+    expect(screen.getByText("Seated self-resisted knee extension with short loop band")).toBeTruthy();
+    expect(screen.getByText("Chair")).toBeTruthy();
+    expect(screen.getByText("Resistance band")).toBeTruthy();
+    expect(screen.getByText(/other foot holds the loop/i)).toBeTruthy();
+  });
+
   it("opens with muscle groups, drills into arms and triceps, then confirms a selection", async () => {
     const user = userEvent.setup();
     const { onSelect, onConfirm } = renderPicker();

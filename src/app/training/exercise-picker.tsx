@@ -23,7 +23,7 @@ import {
 import styles from "./exercise-picker.module.css";
 
 const EQUIPMENT_ORDER: readonly ExercisePickerEquipment[] = [
-  "dumbbells", "barbell", "ez-bar", "cable", "bodyweight", "bench", "handles", "pull-up-bar", "machine", "other",
+  "dumbbells", "barbell", "ez-bar", "cable", "bodyweight", "bench", "chair", "resistance-band", "handles", "pull-up-bar", "machine", "other",
 ];
 
 function equipmentLabel(value: ExercisePickerEquipment, uk: boolean): string {
@@ -34,6 +34,8 @@ function equipmentLabel(value: ExercisePickerEquipment, uk: boolean): string {
     cable: ["Блок", "Cable"],
     bodyweight: ["Вага тіла", "Bodyweight"],
     bench: ["Лава", "Bench"],
+    chair: ["Стілець", "Chair"],
+    "resistance-band": ["Еластична стрічка", "Resistance band"],
     handles: ["Ручки", "Handles"],
     "pull-up-bar": ["Перекладина", "Pull-up bar"],
     machine: ["Тренажер", "Machine"],
@@ -88,6 +90,8 @@ function matchesSearch(exercise: ExerciseCatalogDto, query: string, uk: boolean)
   const meta = exercisePickerMetadata(exercise);
   const searchable = [
     exercise.name,
+    meta?.nameUk ?? "",
+    meta?.nameEn ?? "",
     exercise.stableKey ?? "",
     ...(meta?.aliases ?? []),
     ...(meta?.equipment ?? []).map((item) => equipmentLabel(item, uk)),
@@ -379,7 +383,7 @@ export function ExercisePicker({
                       </span>
                       <span className={styles.exerciseText}>
                         {meta?.subcategory && <span className={styles.subcategoryTag}>{subcategoryLabel(meta.subcategory, uk)}</span>}
-                        <strong>{exercise.name}</strong>
+                        <strong>{uk ? meta?.nameUk ?? exercise.name : meta?.nameEn ?? exercise.name}</strong>
                         <span className={styles.equipmentLine}>{equipmentList.map((item) => equipmentLabel(item, uk)).join(" · ")}</span>
                         <span className={styles.resistanceTag}>{resistanceDescription(exercise, uk)}</span>
                         {(meta?.noteUk || meta?.noteEn) && <span className={styles.movementNote}>{uk ? meta.noteUk : meta.noteEn}</span>}

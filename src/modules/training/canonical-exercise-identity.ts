@@ -38,6 +38,12 @@ export const ADDITIONAL_CANONICAL_EXERCISE_IDENTITIES = [
   { stableKey: "lying_ez_bar_triceps_extension_incline_30", displayName: "Французький жим з EZ-грифом лежачи на похилій лаві (30°)" },
   { stableKey: "overhead_ez_bar_triceps_extension_seated_90", displayName: "Французький жим з EZ-грифом з-за голови сидячи, спинка 90°" },
   { stableKey: "overhead_ez_bar_triceps_extension_seated_30", displayName: "Французький жим з EZ-грифом з-за голови сидячи, спинка 30°" },
+  { stableKey: "chair_sit_to_stand", displayName: "Вставання зі стільця" },
+  { stableKey: "standing_hip_abduction_short_loop_band", displayName: "Відведення стегна стоячи з короткою еластичною петлею" },
+  { stableKey: "side_lying_hip_abduction_short_loop_band", displayName: "Відведення стегна лежачи на боці з короткою еластичною петлею" },
+  { stableKey: "supported_shallow_reverse_lunge", displayName: "Неглибокий зворотний випад з опорою" },
+  { stableKey: "seated_knee_extension_self_resisted_loop_band", displayName: "Розгинання коліна сидячи з опором короткої петлі іншою ногою" },
+  { stableKey: "supported_standing_calf_raise", displayName: "Підйом на носки стоячи з опорою" },
 ] as const;
 
 export const CANONICAL_EXERCISE_IDENTITIES = [
@@ -101,6 +107,12 @@ export const CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
   "lying_ez_bar_triceps_extension_incline_30",
   "overhead_ez_bar_triceps_extension_seated_90",
   "overhead_ez_bar_triceps_extension_seated_30",
+  "chair_sit_to_stand",
+  "standing_hip_abduction_short_loop_band",
+  "side_lying_hip_abduction_short_loop_band",
+  "supported_shallow_reverse_lunge",
+  "seated_knee_extension_self_resisted_loop_band",
+  "supported_standing_calf_raise",
 ] as const;
 
 /** V1's richer anatomy evidence registry has explicit no-map dispositions for new V7 mappings. */

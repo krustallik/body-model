@@ -25,6 +25,9 @@ export function recommendedResistanceTypeForCatalogStableKey(
   if ([
     "pull_up", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench", "pushup_handles",
     "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
+    "chair_sit_to_stand", "supported_shallow_reverse_lunge",
+    "standing_hip_abduction_short_loop_band", "side_lying_hip_abduction_short_loop_band",
+    "seated_knee_extension_self_resisted_loop_band", "supported_standing_calf_raise",
   ]
     .includes(stableKey ?? "")) return RESISTANCE.BODYWEIGHT;
   if ([

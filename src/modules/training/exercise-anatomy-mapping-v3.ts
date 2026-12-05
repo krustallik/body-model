@@ -99,6 +99,12 @@ const definitions = [
   { stableKey: "lying_ez_bar_triceps_extension_incline_30", primary: ["triceps_brachii"], secondary: ["rotator_cuff"] },
   { stableKey: "overhead_ez_bar_triceps_extension_seated_90", primary: ["triceps_brachii"], secondary: ["rotator_cuff"] },
   { stableKey: "overhead_ez_bar_triceps_extension_seated_30", primary: ["triceps_brachii"], secondary: ["rotator_cuff"] },
+  { stableKey: "chair_sit_to_stand", primary: ["quadriceps_femoris", "gluteus_maximus"], secondary: ["hamstrings", "calf_complex"] },
+  { stableKey: "standing_hip_abduction_short_loop_band", primary: ["hip_abductor_region"], secondary: ["gluteus_maximus"] },
+  { stableKey: "side_lying_hip_abduction_short_loop_band", primary: ["hip_abductor_region"], secondary: ["gluteus_maximus"] },
+  { stableKey: "supported_shallow_reverse_lunge", primary: ["quadriceps_femoris", "gluteus_maximus"], secondary: ["hamstrings", "calf_complex"] },
+  { stableKey: "seated_knee_extension_self_resisted_loop_band", primary: ["quadriceps_femoris"] },
+  { stableKey: "supported_standing_calf_raise", primary: ["calf_complex", "gastrocnemius_medial_head", "gastrocnemius_lateral_head"], secondary: ["soleus"] },
 ] as const satisfies readonly MappingDefinition[];
 
 const movementNotRecorded = Object.freeze([

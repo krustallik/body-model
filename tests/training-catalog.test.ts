@@ -4,7 +4,7 @@ import { recommendedResistanceTypeForCatalogStableKey, RESISTANCE, SEEDED_EXERCI
 
 describe("SEEDED_EXERCISE_NAMES", () => {
   it("matches the supported Ukrainian names in the canonical catalog", () => {
-    expect(SEEDED_EXERCISE_NAMES).toHaveLength(52);
+    expect(SEEDED_EXERCISE_NAMES).toHaveLength(58);
     expect([...SEEDED_EXERCISE_NAMES]).toEqual([
       "Жим гантелей на похилій лаві вгору (30°)",
       "Розведення гантелей на горизонтальній лаві",
@@ -58,16 +58,22 @@ describe("SEEDED_EXERCISE_NAMES", () => {
       "Французький жим з EZ-грифом лежачи на похилій лаві (30°)",
       "Французький жим з EZ-грифом з-за голови сидячи, спинка 90°",
       "Французький жим з EZ-грифом з-за голови сидячи, спинка 30°",
+      "Вставання зі стільця",
+      "Відведення стегна стоячи з короткою еластичною петлею",
+      "Відведення стегна лежачи на боці з короткою еластичною петлею",
+      "Неглибокий зворотний випад з опорою",
+      "Розгинання коліна сидячи з опором короткої петлі іншою ногою",
+      "Підйом на носки стоячи з опорою",
     ]);
   });
 
   it("assigns every supported exercise an explicit immutable ASCII stable key", () => {
-    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(52);
+    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(58);
     expect(CANONICAL_EXERCISE_IDENTITIES.map((exercise) => exercise.displayName))
       .toEqual([...SEEDED_EXERCISE_NAMES]);
 
     const stableKeys = CANONICAL_EXERCISE_IDENTITIES.map((exercise) => exercise.stableKey);
-    expect(new Set(stableKeys)).toHaveLength(52);
+    expect(new Set(stableKeys)).toHaveLength(58);
     expect(stableKeys.every((stableKey) => /^[a-z0-9_]+$/.test(stableKey))).toBe(true);
   });
 
@@ -75,6 +81,9 @@ describe("SEEDED_EXERCISE_NAMES", () => {
     for (const stableKey of [
       "pushup_handles", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench",
       "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
+      "chair_sit_to_stand", "standing_hip_abduction_short_loop_band",
+      "side_lying_hip_abduction_short_loop_band", "supported_shallow_reverse_lunge",
+      "seated_knee_extension_self_resisted_loop_band", "supported_standing_calf_raise",
     ]) expect(recommendedResistanceTypeForCatalogStableKey(stableKey)).toBe(RESISTANCE.BODYWEIGHT);
     expect(recommendedResistanceTypeForCatalogStableKey("band_assisted_pull_up")).toBe(RESISTANCE.ASSISTANCE);
     expect(recommendedResistanceTypeForCatalogStableKey("one_arm_cable_triceps_extension")).toBe(RESISTANCE.RESISTANCE_BAND);

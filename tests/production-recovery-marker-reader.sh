@@ -10,6 +10,9 @@ mkdir -m 700 "$GIT_DIR_PATH"
 git init --bare --quiet "$GIT_DIR_PATH"
 sed -e "s|/var/lib/bodycast/recovery/marker-v2.json|$V2_PATH|g" -e 's/\r$//' \
   "$ROOT/scripts/production-release-marker.sh" > "$TMP/production-release-marker.sh"
+cp "$ROOT/scripts/production-migration-manifests.mjs" "$TMP/production-migration-manifests.mjs"
+cp "$ROOT/scripts/production-app-capabilities.mjs" "$TMP/production-app-capabilities.mjs"
+cp "$ROOT/scripts/production-schema-deploy-handoff.mjs" "$TMP/production-schema-deploy-handoff.mjs"
 
 export GIT_DIR="$GIT_DIR_PATH"
 source "$TMP/production-release-marker.sh"
@@ -111,11 +114,14 @@ status=0
 read_bodycast_release_marker || status=$?
 [[ "$status" -eq 2 ]] || { echo "New manifest was incorrectly admitted through a legacy V1 marker." >&2; exit 1; }
 
-printf 'schemaVersion=3\nmanifestId=unified-v4-republication-v1\nreleaseSha=%040d\nstate=schema-applied\nworkflowRunId=390001\nworkflowRunAttempt=1\nauthorizationId=authorization-marker-test-12345\nlineageDigest=%064d\nspawnState=started\nmigrationOriginSha=%040d\ndeploySha=%040d\nsourceMarkerDigest=%064d\ncompatibilityDigest=%064d\n' 1 2 3 4 5 6 \
+printf 'schemaVersion=3\nmanifestId=unified-v4-republication-v1\nmigrationOriginSha=%040d\ndeploySha=%040d\nstate=schema-applied\nworkflowRunId=390001\nworkflowRunAttempt=1\nauthorizationId=authorization-marker-test-12345\nlineageDigest=%064d\nspawnState=started\nsourceMarkerDigest=%064d\ncompatibilityDigest=%064d\n' 1 2 3 4 5 \
   > "$BODYCAST_RELEASE_MARKER_PATH"
 status=0
-read_bodycast_release_marker || status=$?
+read_bodycast_release_marker 2> "$TMP/v3-marker-validation.stderr" || status=$?
 [[ "$status" -eq 2 ]] || { echo "New manifest was incorrectly admitted through a legacy V3 deploy-handoff marker." >&2; exit 1; }
+grep -Fq 'Production schema deploy handoff marker is not recognized.' "$TMP/v3-marker-validation.stderr"
+grep -Fq 'schema deploy handoff marker provenance is not admitted' "$TMP/v3-marker-validation.stderr"
+! grep -Fq 'ERR_MODULE_NOT_FOUND' "$TMP/v3-marker-validation.stderr"
 
 rm "$BODYCAST_RELEASE_MARKER_PATH"
 ln -s "$TMP/missing-target" "$V2_PATH"

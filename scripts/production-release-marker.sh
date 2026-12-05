@@ -159,7 +159,10 @@ NODE
     [[ "$BODYCAST_MARKER_STATE" =~ ^(schema-applied|app-ready|v4-ready|database-restored|rollback-app-ready)$ ]] || {
       echo "Production release marker V3 state is not a deploy handoff state." >&2; return 2;
     }
-    node "$(dirname "${BASH_SOURCE[0]}")/production-schema-deploy-handoff.mjs" --validate-marker "$marker_file"
+    node "$(dirname "${BASH_SOURCE[0]}")/production-schema-deploy-handoff.mjs" --validate-marker "$marker_file" || {
+      echo "Production schema deploy handoff marker is not recognized." >&2
+      return 2
+    }
   fi
   BODYCAST_MARKER_FILE_PATH="$marker_file"
   return 0

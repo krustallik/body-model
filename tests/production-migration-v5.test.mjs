@@ -1250,10 +1250,13 @@ describe("V5 closed migration manifest and full pending set", () => {
       routeFile: { verified: true, servingResponse: true, maintenanceResponse: false,
         containsReverseProxy: true, sha256: "e".repeat(64) },
     };
+    report.conflictingLocks.push({ relation: "DailyHealthData", mode: "RowExclusiveLock", requiredLockMode: "ShareRowExclusiveLock", granted: true });
     const result = evaluateProductionPreflight(report, dirs, ACTIVE_ENERGY_UNIFIED_MANIFEST.id, { preMaintenance: true, now });
     expect(result.readyForPreMaintenance, result.blockers.join(" | ")).toBe(true);
     expect(result.readyForOwnerAuthorization).toBe(false);
     expect(result.writerDrainReady).toBe(false);
+    expect(result.blockers.join(" ")).not.toContain("lock(s) conflict");
+    expect(evaluateProductionPreflight(report, dirs).blockers.join(" ")).toContain("lock(s) conflict");
 
     const wrongDatabase = { ...report, identity: { ...report.identity, database: "wrong_target" } };
     expect(evaluateProductionPreflight(wrongDatabase, dirs, ACTIVE_ENERGY_UNIFIED_MANIFEST.id,

@@ -686,10 +686,11 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   if (!String(report?.identity?.serverVersion ?? "").startsWith("17.")) blockers.push("Production PostgreSQL version differs from the reviewed major version 17.");
   if (!hasConcretePostgresEndpoint(report?.identity)) blockers.push("Production database endpoint identity is incomplete.");
 
+  const preMaintenance = options.preMaintenance === true;
   const conflictingLocks = report?.conflictingLocks;
   if (!Array.isArray(conflictingLocks)) {
     blockers.push("DDL-conflicting lock inventory is unknown or malformed.");
-  } else if (conflictingLocks.length) {
+  } else if (!preMaintenance && conflictingLocks.length) {
     blockers.push(`${conflictingLocks.length} lock(s) conflict with the exact migration DDL operations.`);
   }
   const preparedTransactions = report?.preparedTransactions;
@@ -710,7 +711,6 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   if (!preparedTransactionsValid) {
     blockers.push("Prepared transaction state is unknown or prepared-transaction diagnostics are malformed.");
   }
-  const preMaintenance = options.preMaintenance === true;
   const writerDrain = preMaintenance
     ? evaluateProductionPreMaintenanceReadiness(report, { now: options.now ?? Date.now(), maxAgeMs: options.maxPreMaintenanceAgeMs ?? 30_000 })
     : evaluateProductionWriterDrain(report);

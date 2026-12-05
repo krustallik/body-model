@@ -455,7 +455,7 @@ describe("stepper section in Training", () => {
     render(<TrainingClient />);
 
     expect(await screen.findByText("Ручний запис")).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: "Перевірити / повторити запис" }));
+    await user.click(await screen.findByRole("button", { name: "Перевірити / повторити запис" }));
     await waitFor(() => expect(stepperOperationStore.remove).toHaveBeenCalledWith(operationId));
     expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/stepper-workouts") && init?.method === "POST")).toBe(false);
     expect(stepperOperationStore.store).not.toHaveBeenCalled();

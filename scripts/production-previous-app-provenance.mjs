@@ -228,6 +228,15 @@ function recordFields(recordOrVersion) {
   throw new Error("Previous-app provenance schema version is unsupported.");
 }
 
+function isGitAncestor(ancestorSha, descendantSha) {
+  try {
+    execFileSync("git", ["merge-base", "--is-ancestor", ancestorSha, descendantSha], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function serializePreviousAppProvenance(record) {
   validatePreviousAppProvenance(record);
   return `${recordFields(record).map(([field, key]) => `${field}=${record[key]}`).join("\n")}\n`;
@@ -283,7 +292,7 @@ export function validatePreviousAppProvenance(record, expectedTargetSha) {
   return true;
 }
 
-export function verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateSha, marker }) {
+export function verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateSha, marker, captureTargetSha }) {
   if (!RELEASE_SHA.test(String(candidateSha ?? ""))) {
     throw new Error("Schema handoff candidate SHA is invalid.");
   }
@@ -294,8 +303,17 @@ export function verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateS
     || (Number(marker.schemaVersion) === 3 && !RELEASE_SHA.test(String(marker.migrationOriginSha ?? "")))) {
     throw new Error("Schema handoff marker does not identify a supported Training release.");
   }
-  const schemaReleaseSha = Number(marker.schemaVersion) === 3 ? marker.migrationOriginSha : marker.releaseSha;
-  validatePreviousAppProvenance(record, schemaReleaseSha);
+  const isV3 = Number(marker.schemaVersion) === 3;
+  const schemaReleaseSha = isV3 ? marker.migrationOriginSha : marker.releaseSha;
+  const expectedCaptureSha = isV3 ? captureTargetSha : schemaReleaseSha;
+  if (isV3 && !RELEASE_SHA.test(String(expectedCaptureSha ?? ""))) {
+    throw new Error("V3 schema handoff requires the exact SHA from the verified pre-handoff marker backup.");
+  }
+  validatePreviousAppProvenance(record, expectedCaptureSha);
+  if (isV3
+    && (!isGitAncestor(schemaReleaseSha, record.targetSha) || !isGitAncestor(record.targetSha, candidateSha))) {
+    throw new Error("The pre-DDL capture SHA is outside the verified schema-origin to current-candidate ancestry.");
+  }
   return Object.freeze({ verified: true, schemaReleaseSha, candidateSha });
 }
 

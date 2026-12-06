@@ -694,11 +694,13 @@ load_schema_change_previous_app_identity() {
     BODYCAST_SCHEMA_MARKER_MANIFEST="$BODYCAST_MARKER_MANIFEST_ID" \
     BODYCAST_SCHEMA_MARKER_RELEASE_SHA="$BODYCAST_MARKER_RELEASE_SHA" \
     BODYCAST_SCHEMA_MARKER_MIGRATION_ORIGIN_SHA="$BODYCAST_MARKER_MIGRATION_ORIGIN_SHA" \
+    BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="${BODYCAST_SCHEMA_CAPTURE_TARGET_SHA:-}" \
     BODYCAST_SCHEMA_MARKER_STATE="$BODYCAST_MARKER_STATE" node --input-type=module -e '
     import { verifyPreviousAppProvenanceForSchemaHandoff } from "./scripts/production-previous-app-provenance.mjs";
     const record = JSON.parse(process.env.BODYCAST_VERIFIED_CAPTURE ?? "null");
     verifyPreviousAppProvenanceForSchemaHandoff(record, {
       candidateSha: process.env.BODYCAST_EXPECTED_CANDIDATE_SHA,
+      captureTargetSha: process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA,
       marker: {
         schemaVersion: Number(process.env.BODYCAST_SCHEMA_MARKER_VERSION),
         manifestId: process.env.BODYCAST_SCHEMA_MARKER_MANIFEST,

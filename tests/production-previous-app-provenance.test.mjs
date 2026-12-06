@@ -85,24 +85,53 @@ describe("versioned previous-app provenance", () => {
   });
 
   it("binds a V3 app-ready capture to migration origin, independently of prior and current app SHAs", () => {
-    const migrationOriginSha = "b".repeat(40);
-    const priorDeploySha = "c".repeat(40);
-    const currentCandidateSha = "a".repeat(40);
-    const record = capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: migrationOriginSha });
+    const migrationOriginSha = execFileSync("git", ["rev-parse", "HEAD~3"], { encoding: "utf8" }).trim();
+    const preHandoffReleaseSha = execFileSync("git", ["rev-parse", "HEAD~1"], { encoding: "utf8" }).trim();
+    const currentCandidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const record = capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: preHandoffReleaseSha });
     const marker = {
       schemaVersion: 3,
       manifestId: "training-session-context-v1",
-      releaseSha: priorDeploySha,
+      releaseSha: preHandoffReleaseSha,
       migrationOriginSha,
       state: "app-ready",
     };
 
-    expect(verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateSha: currentCandidateSha, marker }))
+    expect(verifyPreviousAppProvenanceForSchemaHandoff(record, {
+      candidateSha: currentCandidateSha, marker, captureTargetSha: preHandoffReleaseSha,
+    }))
       .toEqual({ verified: true, schemaReleaseSha: migrationOriginSha, candidateSha: currentCandidateSha });
     expect(() => verifyPreviousAppProvenanceForSchemaHandoff(
-      capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: priorDeploySha }),
-      { candidateSha: currentCandidateSha, marker },
+      capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: migrationOriginSha }),
+      { candidateSha: currentCandidateSha, marker, captureTargetSha: preHandoffReleaseSha },
     )).toThrow(/identity or compatibility fields are malformed/);
+  });
+
+  it("binds V3 recovery to the captured migration release within the origin-to-candidate ancestry", () => {
+    const currentCandidateSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const migrationReleaseSha = execFileSync("git", ["rev-parse", "HEAD~1"], { encoding: "utf8" }).trim();
+    const migrationOriginSha = execFileSync("git", ["rev-parse", "HEAD~2"], { encoding: "utf8" }).trim();
+    const record = capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: migrationReleaseSha });
+    const marker = {
+      schemaVersion: 3,
+      manifestId: "training-session-context-v1",
+      releaseSha: migrationReleaseSha,
+      migrationOriginSha,
+      state: "app-ready",
+    };
+
+    expect(verifyPreviousAppProvenanceForSchemaHandoff(record, {
+      candidateSha: currentCandidateSha, marker, captureTargetSha: migrationReleaseSha,
+    }))
+      .toEqual({ verified: true, schemaReleaseSha: migrationOriginSha, candidateSha: currentCandidateSha });
+    const outOfLineageRecord = capturePreviousAppProvenance({
+      container: container(), databaseReport, targetSha: "f".repeat(40),
+    });
+    expect(() => verifyPreviousAppProvenanceForSchemaHandoff(outOfLineageRecord, {
+      candidateSha: currentCandidateSha,
+      marker: { ...marker, releaseSha: migrationReleaseSha },
+      captureTargetSha: "f".repeat(40),
+    })).toThrow(/outside the verified schema-origin to current-candidate ancestry/);
   });
 
   it("accepts only an explicit read-only compatibility snapshot that cannot satisfy writer drain", () => {

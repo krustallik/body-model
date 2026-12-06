@@ -150,6 +150,39 @@ export function parseSchemaDeployMarker(text) {
   reject("marker schema is not an admitted migration or deploy handoff");
 }
 
+export function matchesPreDdlCaptureMarkerWitness(backupText, currentText, captureTargetSha) {
+  if (!SHA.test(String(captureTargetSha ?? ""))) return false;
+  let backup;
+  let current;
+  try {
+    backup = parseSchemaDeployMarker(backupText);
+    current = parseSchemaDeployMarker(currentText);
+  } catch {
+    return false;
+  }
+  const backupMarker = backup.marker;
+  const currentMarker = current.marker;
+  const backupReleaseSha = backupMarker.schemaVersion === 3 ? backupMarker.deploySha : backupMarker.releaseSha;
+  if (backupReleaseSha !== captureTargetSha
+    || backupMarker.manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST_ID
+    || currentMarker.manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST_ID
+    || !["schema-applied", "app-ready"].includes(backupMarker.state)
+    || !["schema-applied", "app-ready"].includes(currentMarker.state)
+    || backupMarker.workflowRunId !== currentMarker.workflowRunId
+    || backupMarker.workflowRunAttempt !== currentMarker.workflowRunAttempt
+    || backupMarker.authorizationId !== currentMarker.authorizationId
+    || backupMarker.lineageDigest !== currentMarker.lineageDigest
+    || backupMarker.spawnState !== currentMarker.spawnState) return false;
+  if (currentMarker.schemaVersion === 3) {
+    return currentMarker.sourceMarkerDigest === backup.digest
+      && DIGEST.test(currentMarker.compatibilityDigest)
+      && (backupMarker.schemaVersion === 3
+        ? backupMarker.migrationOriginSha === currentMarker.migrationOriginSha
+        : backupMarker.releaseSha === currentMarker.migrationOriginSha);
+  }
+  return backupMarker.schemaVersion === 2 && backupMarker.releaseSha === currentMarker.releaseSha;
+}
+
 function provenanceMatches(marker, pinned) {
   return marker.manifestId === pinned.manifestId
     && marker.workflowRunId === pinned.workflowRunId

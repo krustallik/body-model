@@ -238,6 +238,7 @@ migration_free_marker_backup=""
 migration_free_marker_original_digest=""
 migration_free_marker_original_sha=""
 migration_free_marker_original_state=""
+schema_capture_target_sha=""
 
 stop_exact_app_container() {
   local expected_sha="$1" expected_image_id="$2" expected_container_id="${3:-}" target_container="${4:-$APP_CONTAINER}" target_service="${5:-$APP_SERVICE}"
@@ -429,6 +430,40 @@ capture_migration_free_marker_for_rollback() {
   [[ "$migration_free_marker_original_digest" =~ ^[a-f0-9]{64}$ ]] || return 1
   migration_free_marker_original_sha="$BODYCAST_MARKER_RELEASE_SHA"
   migration_free_marker_original_state="$BODYCAST_MARKER_STATE"
+  if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" && "$migration_free_marker_mode" == "training" ]]; then
+    local git_dir capture capture_record_sha backup backup_count=0 backup_matches
+    git_dir="$(git rev-parse --absolute-git-dir)" || return 1
+    capture="$git_dir/bodycast-production-pre-ddl-release"
+    [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact pre-DDL capture is unavailable for marker binding." >&2; return 1; }
+    capture_record_sha="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture" \
+      | node --input-type=module -e 'let s="";for await(const c of process.stdin)s+=c;const r=JSON.parse(s);process.stdout.write(r.targetSha)')" || return 1
+    [[ "$capture_record_sha" =~ ^[a-f0-9]{40}$ ]] || { echo "The pre-DDL capture target SHA is malformed." >&2; return 1; }
+    if [[ "$capture_record_sha" == "$migration_free_marker_original_sha" ]]; then
+      schema_capture_target_sha="$capture_record_sha"
+    else
+      for backup in "$BODYCAST_MARKER_FILE_PATH".blue-green-backup.*; do
+        [[ -f "$backup" && ! -L "$backup" ]] || continue
+        backup_matches="$(BODYCAST_SCHEMA_MARKER_BACKUP_PATH="$backup" BODYCAST_SCHEMA_CURRENT_MARKER_PATH="$BODYCAST_MARKER_FILE_PATH" \
+          BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="$capture_record_sha" node --input-type=module -e '
+          import { readFileSync } from "node:fs";
+          import { matchesPreDdlCaptureMarkerWitness } from "./scripts/production-schema-deploy-handoff.mjs";
+          const matches = matchesPreDdlCaptureMarkerWitness(
+            readFileSync(process.env.BODYCAST_SCHEMA_MARKER_BACKUP_PATH, "utf8"),
+            readFileSync(process.env.BODYCAST_SCHEMA_CURRENT_MARKER_PATH, "utf8"),
+            process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA,
+          );
+          process.stdout.write(matches ? "yes" : "no");
+        ' 2>/dev/null)" || continue
+        [[ "$backup_matches" == "yes" ]] || continue
+        backup_count=$((backup_count + 1))
+      done
+      [[ "$backup_count" -eq 1 ]] || {
+        echo "The exact pre-DDL capture SHA is not bound to one verified prior release marker." >&2
+        return 1
+      }
+      schema_capture_target_sha="$capture_record_sha"
+    fi
+  fi
   migration_free_marker_backup="$(mktemp "${BODYCAST_MARKER_FILE_PATH}.blue-green-backup.XXXXXX")" || return 1
   chmod 0600 "$migration_free_marker_backup"
   if ! cp -- "$BODYCAST_MARKER_FILE_PATH" "$migration_free_marker_backup" \
@@ -992,6 +1027,7 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
     BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID="$previous_app_image_id" \
     BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID="$previous_app_container_id" \
     BODYCAST_MIGRATION_FREE_MARKER_MODE="$migration_free_marker_mode" \
+    BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="$schema_capture_target_sha" \
     BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" \
     bash "$ROOT_DIR/scripts/production-traffic-cutover.sh" migration-free-serving
   if [[ -n "$migration_free_marker_backup" ]]; then

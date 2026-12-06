@@ -8,6 +8,7 @@ import {
   SCHEMA_DEPLOY_HANDOFF_PROVENANCE, SCHEMA_DEPLOY_MIGRATION_ORIGIN_SHA,
   V4_REPUBLICATION_HANDOFF_PROVENANCE, V4_REPUBLICATION_MIGRATION_ORIGIN_SHA,
   applySchemaDeployHandoff, evaluateSchemaDeployHandoff, parseSchemaDeployMarker,
+  matchesPreDdlCaptureMarkerWitness,
   readGitCompatibility, renderSchemaDeployTransition,
   validateAuthMarkerForTrainingMigrationHandoff,
   validateTrainingCaptureMarkerWitness,
@@ -303,6 +304,38 @@ afterEach(async () => {
 });
 
 describe("schema deploy compatibility handoff", () => {
+  it("binds a V2 pre-DDL backup to its V3 schema-ready successor across the marker upgrade", () => {
+    const backup = trainingSessionContextMarkerText({
+      releaseSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      state: "schema-applied",
+    });
+    const parsedBackup = parseSchemaDeployMarker(backup);
+    const sourceDigest = parsedBackup.digest;
+    const prior = parsedBackup.marker;
+    const current = [
+      "schemaVersion=3",
+      `manifestId=${prior.manifestId}`,
+      `migrationOriginSha=${TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA}`,
+      `deploySha=${DEPLOY_SHA}`,
+      "state=app-ready",
+      `workflowRunId=${prior.workflowRunId}`,
+      `workflowRunAttempt=${prior.workflowRunAttempt}`,
+      `authorizationId=${prior.authorizationId}`,
+      `lineageDigest=${prior.lineageDigest}`,
+      `spawnState=${prior.spawnState}`,
+      `sourceMarkerDigest=${sourceDigest}`,
+      `compatibilityDigest=${"c".repeat(64)}`,
+      "",
+    ].join("\n");
+
+    expect(matchesPreDdlCaptureMarkerWitness(backup, current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA)).toBe(true);
+    expect(matchesPreDdlCaptureMarkerWitness(backup, current, "f".repeat(40))).toBe(false);
+    expect(matchesPreDdlCaptureMarkerWitness(backup, current.replace(sourceDigest, "d".repeat(64)),
+      TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA)).toBe(false);
+    expect(matchesPreDdlCaptureMarkerWitness(backup.replace(TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA, "e".repeat(40)),
+      current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA)).toBe(false);
+  });
+
   it("preserves the terminal marker newline through Base64 transport", () => {
     const markerText = [
       "schemaVersion=3",

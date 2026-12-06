@@ -96,6 +96,10 @@ if [[ "$1" == logs ]]; then
 fi
 if [[ "$1" == exec ]]; then
   [[ "${DOCKER_EXEC_FAIL:-0}" == 0 ]] || exit 99
+  if [[ "${2:-}" == gymbeam-caddy && "${3:-}" == caddy && "${4:-}" == validate ]]; then
+    [[ "${DOCKER_CADDY_CONFIG_VALIDATE_FAIL:-0}" == 0 ]]
+    exit $?
+  fi
   if [[ "${5:-}" == bodycast-app-prod && "${6:-}" == node && "${7:-}" == --input-type=module ]]; then
     [[ "$#" == 7 && "${2:-}" == --interactive && "${3:-}" == --env \
       && "${4:-}" == BODYCAST_AUTH_DIAGNOSTIC_APP_HOST=* ]] || exit 98
@@ -245,6 +249,11 @@ if [[ "$container" == bodycast-db-prod && "${2:-}" == --format \
   printf '%s\n' 'running|healthy'
   exit 0
 fi
+if [[ "$container" == gymbeam-caddy && "${2:-}" == --format && "${3:-}" == "{{.State.Status}}" ]]; then
+  [[ "${DOCKER_CADDY_STATE:-running}" == running ]] || { printf '%s\n' "${DOCKER_CADDY_STATE}"; exit 0; }
+  printf '%s\\n' running
+  exit 0
+fi
 case "$container" in
   bodycast-app-prod)
     printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|running|healthy|unless-stopped|1111111111111111111111111111111111111111'
@@ -258,6 +267,15 @@ case "$container" in
   *) exit 1 ;;
 esac
 DOCKER
+
+cat > "$FIXTURE_BIN/timeout" <<'TIMEOUT'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "${1:-}" == 8s ]] || exit 98
+shift
+if [[ "${CADDY_TIMEOUT_TEST:-0}" == 1 ]]; then exit 124; fi
+exec "$@"
+TIMEOUT
 
 cat > "$FIXTURE_BIN/curl" <<'CURL'
 #!/usr/bin/env bash
@@ -398,6 +416,9 @@ run_inspector() {
     BODYCAST_APP_LOG_PARSER_B64="$(base64 -w0 "$REPO_ROOT/scripts/parse-production-app-logs.mjs")" \
     BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA="${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-1111111111111111111111111111111111111111}" \
     DOCKER_INSPECT_FAIL="${DOCKER_INSPECT_FAIL:-}" \
+    DOCKER_CADDY_STATE="${DOCKER_CADDY_STATE:-running}" \
+    DOCKER_CADDY_CONFIG_VALIDATE_FAIL="${DOCKER_CADDY_CONFIG_VALIDATE_FAIL:-0}" \
+    CADDY_TIMEOUT_TEST="${CADDY_TIMEOUT_TEST:-0}" \
     DOCKER_APP_IMAGE_INSPECT_FAIL="${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" \
     DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT="${DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT:-1}" \
     DOCKER_APP_IMAGE_RELEASE_SHA="${DOCKER_APP_IMAGE_RELEASE_SHA-1111111111111111111111111111111111111111}" \
@@ -464,11 +485,22 @@ if [[ "$IS_LINUX" == 1 ]]; then
   assert_field "$CLEAN_REPORT" route_diagnostic_status available
   assert_field "$CLEAN_REPORT" route_live_file_upstream bodycast-app-prod
   assert_field "$CLEAN_REPORT" route_loaded_upstream unavailable
+  assert_field "$CLEAN_REPORT" route_caddy_config_validation valid
   assert_field "$CLEAN_REPORT" route_unknown_marker_status absent
   assert_field "$CLEAN_REPORT" route_stage_count 0
   assert_field "$CLEAN_REPORT" route_stage_prod_count 0
   assert_field "$CLEAN_REPORT" route_stage_candidate_count 0
   assert_field "$CLEAN_REPORT" route_stage_unclassified_count 0
+  CADDY_FAILED_REPORT="$(DOCKER_CADDY_CONFIG_VALIDATE_FAIL=1 run_inspector "$TEST_REPO")"
+  assert_field "$CADDY_FAILED_REPORT" route_live_file_upstream bodycast-app-prod
+  assert_field "$CADDY_FAILED_REPORT" route_loaded_upstream unavailable
+  assert_field "$CADDY_FAILED_REPORT" route_caddy_config_validation failed
+  CADDY_STOPPED_REPORT="$(DOCKER_CADDY_STATE=exited run_inspector "$TEST_REPO")"
+  assert_field "$CADDY_STOPPED_REPORT" route_caddy_config_validation unavailable
+  CADDY_INSPECT_UNAVAILABLE_REPORT="$(DOCKER_INSPECT_FAIL=gymbeam-caddy run_inspector "$TEST_REPO")"
+  assert_field "$CADDY_INSPECT_UNAVAILABLE_REPORT" route_caddy_config_validation unavailable
+  CADDY_TIMEOUT_REPORT="$(CADDY_TIMEOUT_TEST=1 run_inspector "$TEST_REPO")"
+  assert_field "$CADDY_TIMEOUT_REPORT" route_caddy_config_validation timeout
 else
   assert_field "$CLEAN_REPORT" route_diagnostic_status unavailable
 fi

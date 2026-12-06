@@ -1011,6 +1011,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     route_diagnostic_status=unavailable
     route_live_file_upstream=unknown
     route_loaded_upstream=unknown
+    route_caddy_config_validation=unavailable
     route_unknown_marker_status=unknown
     route_stage_count=unknown
     route_stage_prod_count=unknown
@@ -1035,6 +1036,21 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
               process.stdout.write(`${await helper.readLoadedBodyCastUpstream(process.env.CADDY_ADMIN_SOCKET, process.env.APP_HOST)}\n`);
             ' 2>/dev/null
           )" || route_loaded_upstream=unavailable
+        fi
+        caddy_container_state="$(docker inspect --format '{{.State.Status}}' gymbeam-caddy 2>/dev/null || true)"
+        if [[ "$caddy_container_state" == running ]]; then
+          if timeout 8s docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+            route_caddy_config_validation=valid
+          else
+            caddy_validation_status=$?
+            if [[ "$caddy_validation_status" == 124 ]]; then
+              route_caddy_config_validation=timeout
+            else
+              route_caddy_config_validation=failed
+            fi
+          fi
+        else
+          route_caddy_config_validation=unavailable
         fi
         route_marker="$(dirname "$CADDY_ROUTES_PATH")/.bodycast-route-unknown"
         if [[ -L "$route_marker" || ( -e "$route_marker" && ! -f "$route_marker" ) ]]; then
@@ -1078,6 +1094,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit route_diagnostic_status "$route_diagnostic_status"
     emit route_live_file_upstream "$route_live_file_upstream"
     emit route_loaded_upstream "$route_loaded_upstream"
+    emit route_caddy_config_validation "$route_caddy_config_validation"
     emit route_unknown_marker_status "$route_unknown_marker_status"
     emit route_stage_count "$route_stage_count"
     emit route_stage_prod_count "$route_stage_prod_count"
@@ -1379,6 +1396,7 @@ else
   emit route_diagnostic_status unavailable
   emit route_live_file_upstream unavailable
   emit route_loaded_upstream unavailable
+  emit route_caddy_config_validation unavailable
   emit route_unknown_marker_status unavailable
   emit route_stage_count unavailable
   emit route_stage_prod_count unavailable

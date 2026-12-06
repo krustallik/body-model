@@ -241,6 +241,9 @@ describe("preserved isolated app writer drain", () => {
       expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
       expect(result.stdout).not.toContain('"ready":true');
       expect(result.stderr).toMatch(expectedError);
+      if (overridesMap.BODYCAST_FAKE_BACKEND_CONTAINERS) {
+        expect(result.stderr).toContain("observed members: bodycast-db-prod,unknown-client");
+      }
       expect(`${result.stdout}${result.stderr}`).not.toContain("TEST_PASSWORD");
     }
   }, 20_000);

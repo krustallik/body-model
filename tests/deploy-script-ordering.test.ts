@@ -173,6 +173,26 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deploySh.slice(reloadAt)).not.toContain("stop_candidate_fail_closed");
   });
 
+  it("admits the exact V2 Training migration origin only through schema-ready handoff", () => {
+    const schemaReadyMarkerGate = deploySh.slice(
+      deploySh.indexOf('if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then\n    bodycast_verify_exact_maintenance_route'),
+      deploySh.indexOf("else\n    bodycast_reconcile_unknown_route", deploySh.indexOf('if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then\n    bodycast_verify_exact_maintenance_route')),
+    );
+    const migrationFreeGateStart = deploySh.indexOf('if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" && "$marker_status" -ne 1 ]]');
+    const trainingMarkerStart = deploySh.indexOf("    training-session-context-v1)", migrationFreeGateStart);
+    const trainingMarkerEnd = deploySh.indexOf("    *)", trainingMarkerStart);
+    const trainingMarkerCase = deploySh.slice(trainingMarkerStart, trainingMarkerEnd);
+    const handoffCheckAt = deploySh.indexOf('node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check');
+    const candidateStartAt = deploySh.indexOf('compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"');
+
+    expect(schemaReadyMarkerGate).toContain('( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" || "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" )');
+    expect(schemaReadyMarkerGate).toContain('"$BODYCAST_MARKER_STATE" == "schema-applied"');
+    expect(trainingMarkerCase).toContain('if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then');
+    expect(trainingMarkerCase).toContain('( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" )');
+    expect(handoffCheckAt).toBeGreaterThan(-1);
+    expect(candidateStartAt).toBeGreaterThan(handoffCheckAt);
+  });
+
   it("reserves a bounded route window after the observed production fence verification time", () => {
     const transactionTimeoutMs = Number(trafficCheck.match(/const transactionTimeoutMs = (\d+)_000;/)?.[1]) * 1_000;
     const routeSafetyMarginMs = Number(trafficCheck.match(/const routeSafetyMarginMs = (\d+)_000;/)?.[1]) * 1_000;

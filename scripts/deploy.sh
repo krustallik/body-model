@@ -107,10 +107,11 @@ if [[ "$blue_green_serving" == "true" ]]; then
     # The migration marker can identify the SHA that applied DDL. The exact
     # current-main candidate is separately bound to that origin by the
     # content-pinned schema handoff and read-only schema preflight below.
-    [[ "$marker_status" -eq 0 && "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
+    [[ "$marker_status" -eq 0 \
+      && ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" || "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" ) \
       && "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" \
       && "$BODYCAST_MARKER_STATE" == "schema-applied" ]] || {
-      echo "Schema-change blue-green requires a V3 Training schema-applied marker under maintenance." >&2
+      echo "Schema-change blue-green requires a valid Training schema-applied marker under maintenance." >&2
       exit 1
     }
   else
@@ -654,11 +655,20 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" && "$marker_status" -ne 1 ]]; 
       migration_free_marker_mode=auth
       ;;
     training-session-context-v1)
-      [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
-        && ( "$BODYCAST_MARKER_STATE" == "app-ready" || "$BODYCAST_MARKER_STATE" == "schema-applied" ) ]] || {
-        echo "Migration-free Training serving requires a V3 app-ready or schema-applied handoff marker." >&2
-        release_failure 1
-      }
+      if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then
+        [[ ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" ) \
+          || ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
+            && ( "$BODYCAST_MARKER_STATE" == "app-ready" || "$BODYCAST_MARKER_STATE" == "schema-applied" ) ) ]] || {
+          echo "Schema-ready Training serving requires a valid V2 migration origin or V3 handoff marker." >&2
+          release_failure 1
+        }
+      else
+        [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
+          && ( "$BODYCAST_MARKER_STATE" == "app-ready" || "$BODYCAST_MARKER_STATE" == "schema-applied" ) ]] || {
+          echo "Migration-free Training serving requires a V3 app-ready or schema-applied handoff marker." >&2
+          release_failure 1
+        }
+      fi
       migration_free_marker_mode=training
       ;;
     *)

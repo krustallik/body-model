@@ -78,8 +78,13 @@ assert_preserved_app_isolated() {
 
   backend_containers="$(docker network inspect --format '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' "$DB_NETWORK" 2>/dev/null \
     | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
-  [[ "$backend_containers" == "$DB_CONTAINER" ]] \
-    || blockers+=("The PostgreSQL network contains an unknown or unapproved client container.")
+  if [[ "$backend_containers" != "$DB_CONTAINER" ]]; then
+    local safe_backend_containers=unavailable
+    if [[ "$backend_containers" =~ ^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$ ]]; then
+      safe_backend_containers="$backend_containers"
+    fi
+    blockers+=("The PostgreSQL network contains an unknown or unapproved client container (observed members: ${safe_backend_containers}).")
+  fi
 
   caddy_state="$(docker inspect --format '{{.State.Status}}' "$CADDY_CONTAINER" 2>/dev/null || true)"
   [[ "$caddy_state" == running ]] && docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 \

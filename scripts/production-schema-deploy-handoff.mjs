@@ -66,6 +66,16 @@ const CONTENT_BOUND_PATHS = Object.freeze({
     deployBlob: "7256cf45844deade0685f82eb470bf79a396c497",
   }),
 });
+// Exact Prisma metadata-only alignment for indexes already present in the
+// training-session-context schema-applied release. Physical schema equality is
+// still required by deploy preflight; this binding only permits that reviewed
+// schema declaration to cross the release marker.
+const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
+  "prisma/schema.prisma": Object.freeze({
+    migrationOriginBlob: "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
+    deployBlob: "a4eb1752d025a3d8ecb355df0679ea3ff57fc74a",
+  }),
+});
 /** Prisma history identity carried by the handoff. */
 const CRITICAL_TREES = ["prisma"];
 const CRITICAL_FILES = [];
@@ -79,7 +89,7 @@ const DYNAMIC_WORKOUT_CRITICAL_FILES = Object.freeze([
   "scripts/production-app-capabilities.mjs",
   "scripts/production-app-capabilities.json",
 ]);
-const TRAINING_SESSION_CONTEXT_CRITICAL_TREES = Object.freeze(["prisma", "src", "public"]);
+const TRAINING_SESSION_CONTEXT_CRITICAL_TREES = Object.freeze(["prisma/migrations", "src", "public"]);
 const TRAINING_SESSION_CONTEXT_CRITICAL_FILES = Object.freeze([
   ...CRITICAL_FILES,
   ".dockerignore",
@@ -385,7 +395,10 @@ function buildHandoffWrite({
   provenance,
 }) {
   assertChangedPathEvidence(changedPaths, changedPathObjects);
-  assertCriticalObjects(criticalObjects);
+  const trainingSessionContextRelease = provenance.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID;
+  assertCriticalObjects(criticalObjects,
+    trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES : CRITICAL_TREES,
+    trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES : CRITICAL_FILES);
   const digest = compatibilityDigest({
     migrationOriginSha,
     deploySha,
@@ -426,7 +439,8 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
     if (marker.releaseSha === deploySha) {
       return { action: "not-needed", marker, sourceDigest: observed.digest };
     }
-    assertCompatibleChangedPaths(changedPaths, changedPathObjects, Object.freeze({}), TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH);
+    assertCompatibleChangedPaths(changedPaths, changedPathObjects,
+      TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS, TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH);
     assertCriticalObjects(criticalObjects, TRAINING_SESSION_CONTEXT_CRITICAL_TREES, TRAINING_SESSION_CONTEXT_CRITICAL_FILES);
     if (isAncestor !== true) reject("Training session-context deploy candidate is not a descendant of its migration SHA");
     return buildHandoffWrite({
@@ -443,7 +457,7 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
       lineageDigest: marker.lineageDigest,
       spawnState: marker.spawnState,
       provenance: { manifestId: TRAINING_SESSION_CONTEXT_MANIFEST_ID },
-      contentBoundPaths: Object.freeze({}),
+      contentBoundPaths: TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS,
       unboundNonRuntimePath: TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH,
     });
   }
@@ -567,8 +581,8 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
     const dynamicWorkoutRelease = marker.manifestId === DYNAMIC_WORKOUT_MANIFEST_ID;
     const trainingRelease = marker.manifestId === TRAINING_MUTATION_LEDGER_MANIFEST_ID;
     const trainingSessionContextRelease = marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID;
-    const contentBoundPaths = authMultiuserRelease || v4Release || dynamicWorkoutRelease
-      || trainingRelease || trainingSessionContextRelease ? Object.freeze({}) : CONTENT_BOUND_PATHS;
+    const contentBoundPaths = trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS
+      : authMultiuserRelease || v4Release || dynamicWorkoutRelease || trainingRelease ? Object.freeze({}) : CONTENT_BOUND_PATHS;
     const unboundNonRuntimePath = dynamicWorkoutRelease ? DYNAMIC_WORKOUT_NON_RUNTIME_PATH
       : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH
       : undefined;
@@ -850,8 +864,9 @@ export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEM
     criticalObjects[objectPath] = deployId;
   }
   const changedPathObjects = {};
-  const contentBoundPaths = authMultiuserRelease || migrationOriginSha === V4_REPUBLICATION_MIGRATION_ORIGIN_SHA
-    || dynamicWorkoutRelease || trainingSessionContextRelease ? Object.freeze({}) : CONTENT_BOUND_PATHS;
+  const contentBoundPaths = trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS
+    : authMultiuserRelease || migrationOriginSha === V4_REPUBLICATION_MIGRATION_ORIGIN_SHA
+      || dynamicWorkoutRelease ? Object.freeze({}) : CONTENT_BOUND_PATHS;
   for (const objectPath of changedPaths.filter((changed) => Object.hasOwn(contentBoundPaths, changed))) {
     changedPathObjects[objectPath] = {
       migrationOriginBlob: regularFileBlobId(repo, origin, objectPath, true),

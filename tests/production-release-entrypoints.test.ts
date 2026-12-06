@@ -50,6 +50,28 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain('echo "- migration safety CI: $MIGRATION_CI_RUN_URL"');
   });
 
+  it("resolves ordinary deploys to blue-green before entering production and rejects legacy non-serving mode", () => {
+    const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8").replace(/\r\n/g, "\n");
+    const gate = readFileSync(resolve("scripts/ci/production-deploy-gate.ts"), "utf8");
+    const remoteCaseStart = workflow.indexOf('case "$DEPLOY_MODE" in');
+    const remoteCaseEnd = workflow.indexOf("esac", remoteCaseStart);
+    const remoteCase = workflow.slice(remoteCaseStart, remoteCaseEnd);
+    const deployModeGate = workflow.indexOf("AUTHORIZATION_STAGE=deploy_mode_gate");
+    const productionEnvironment = workflow.indexOf("environment: production");
+    expect(workflow).toMatch(/non_serving_deploy:[\s\S]*?default: false/);
+    expect(remoteCase).not.toContain('blue-green-serving) NON_SERVING="0" ;;');
+    expect(workflow).toContain('"$DEPLOY_MODE" == "blue-green-serving"');
+    expect(workflow).toContain('blue-green-serving|migration-free-serving)');
+    expect(remoteCase.indexOf("blue-green-serving")).toBe(remoteCase.indexOf("blue-green-serving|migration-free-serving"));
+    expect(workflow).toContain('BODYCAST_MIGRATION_FREE_CANDIDATE=1');
+    expect(workflow).toContain('if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then');
+    expect(deployModeGate).toBeGreaterThan(-1);
+    expect(productionEnvironment).toBeGreaterThan(deployModeGate);
+    expect(gate).toContain('mode?: "blue-green-serving"');
+    expect(gate).toContain('input.nonServingDeploy !== false');
+    expect(gate).toContain('Non-serving is not an ordinary release mode');
+  });
+
   it("keeps Auth runtime configuration owner-gated, exact-main, and non-restarting", () => {
     const workflow = readFileSync(resolve(workflowDir, "production-auth-runtime-configure.yml"), "utf8").replace(/\r\n/g, "\n");
     const remote = readFileSync(resolve("scripts/production-auth-runtime-configure.sh"), "utf8");

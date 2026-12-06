@@ -964,6 +964,39 @@ describe("schema deploy compatibility handoff", () => {
       runtimeCandidate.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id)).toThrow(/src differs from the migration origin/);
   }, 30_000);
 
+  it("admits only the exact Prisma index-name alignment after schema migration preflight", async () => {
+    const schema = await readFile(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    const aligned = await createTrainingSessionContextHandoffRepository({
+      file: "prisma/schema.prisma",
+      contents: schema,
+    });
+    const compatibility = readGitCompatibility(aligned.repository, aligned.candidateSha,
+      aligned.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(compatibility.changedPathObjects).toMatchObject({
+      "prisma/schema.prisma": {
+        migrationOriginBlob: "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
+        deployBlob: "a4eb1752d025a3d8ecb355df0679ea3ff57fc74a",
+      },
+    });
+    expect(evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: aligned.originSha }),
+      deploySha: aligned.candidateSha,
+      ...compatibility,
+    }).action).toBe("write");
+
+    const altered = await createTrainingSessionContextHandoffRepository({
+      file: "prisma/schema.prisma",
+      contents: schema.replace("trainingLocalDate_idx", "trainingLocalDate_bad"),
+    });
+    const alteredCompatibility = readGitCompatibility(altered.repository, altered.candidateSha,
+      altered.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: altered.originSha }),
+      deploySha: altered.candidateSha,
+      ...alteredCompatibility,
+    })).toThrow(/exact reviewed content binding/);
+  }, 30_000);
+
   it("rejects an altered Training migration checksum at the declared origin", async () => {
     const migration = TRAINING_MUTATION_LEDGER_MANIFEST.migrations[0];
     const migrationPath = `prisma/migrations/${migration.name}/migration.sql`;

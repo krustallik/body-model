@@ -15,21 +15,24 @@ function manualGate(overrides: Partial<DeployGateInput> = {}) {
     mainTipSha: tip,
     candidateSha: tip,
     dispatchConfirm: "deploy",
-    nonServingDeploy: true,
+    nonServingDeploy: false,
     ...overrides,
   });
 }
 
 describe("evaluateProductionDeployGate", () => {
-  it("allows only exact current-main owner-authorized manual non-serving deploys", () => {
+  it("defaults ordinary exact-current-main dispatches to blue-green serving", () => {
     expect(manualGate()).toEqual({
       decision: "deploy",
-      reason: "Owner-authorized non-serving deploy is bound to the exact current main SHA.",
+      reason: "Owner-authorized blue-green serving is bound to the exact current main SHA and keeps the prior serving slot until candidate readiness and atomic route cutover.",
       candidateSha: tip,
-      mode: "non-serving",
+      mode: "blue-green-serving",
     });
     expect(manualGate({ dispatchConfirm: "nope" })).toMatchObject({ decision: "block" });
-    expect(manualGate({ nonServingDeploy: false })).toMatchObject({ decision: "block" });
+    expect(manualGate({ nonServingDeploy: true })).toMatchObject({
+      decision: "block",
+      reason: "Non-serving is not an ordinary release mode; use the separately authorized migration/recovery path.",
+    });
     expect(manualGate({ candidateSha: stale })).toMatchObject({ decision: "skip" });
   });
 
@@ -71,7 +74,7 @@ describe("evaluateProductionDeployGate", () => {
     expect(manualGate({ dispatchConfirm: "serve-schema-ready", nonServingDeploy: false, schemaReadyServing: true }))
       .toEqual({
         decision: "deploy",
-        reason: "Owner-authorized serving is bound to the exact current main SHA and requires the staged app-ready schema marker, exact database identity, and application readiness.",
+        reason: "Owner-authorized schema-ready recovery is bound to the exact current main SHA and requires the migration marker, database identity, schema compatibility, candidate readiness, and atomic route cutover.",
         candidateSha: tip,
         mode: "schema-ready-serving",
       });

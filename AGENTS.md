@@ -96,6 +96,21 @@ The following require an explicit user order beyond ordinary code changes:
 
 Merge of source code to `main` is not authorization for those operations. Production deploy is manual (`workflow_dispatch` + confirmation) and must not run on pull requests.
 
+For every ordinary production app release, verify fetched `origin/main`, the full
+candidate SHA, and successful required CI for that exact SHA before dispatch.
+Use the standard `confirm_production_deploy=deploy` path with
+`non_serving_deploy=false` and all special-mode inputs false; authorization must
+resolve this to `blue-green-serving` before the production environment or SSH
+credentials are entered. Never run an ordinary deploy with
+`non_serving_deploy=true` or describe a maintenance-only staging run as
+blue-green. Keep the prior healthy app serving until the exact candidate passes
+container health and application readiness, then use the atomic Caddy route
+cutover and verify the loaded route plus public HTTPS/API postflight. If there is
+no healthy prior app, do not claim continuous Blue-Green availability; preserve
+maintenance and use only the separately authorized schema/recovery serving mode
+that proves the exact schema marker and candidate readiness before route cutover.
+Explain that maintenance window explicitly in release evidence.
+
 ## Tooling notes
 
 See `docs/development/agent-tooling.md` for optional user-level tools (Context7, Playwright MCP, Figma MCP, IDE extensions) versus required project files.

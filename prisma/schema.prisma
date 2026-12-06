@@ -176,7 +176,7 @@ model BodyCompositionReferenceMeasurement {
   schemaVersion                      Int      @default(1)
   profile                            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
-  @@unique([profileId, measuredOn, deviceModelKey])
+  @@unique([profileId, measuredOn, deviceModelKey], map: "BodyCompositionReferenceMeasurement_profileId_measuredOn_device")
   @@index([profileId, enteredAt])
 }
 
@@ -733,6 +733,7 @@ model StrengthDiarySession {
   @@unique([profileId, id])
   @@unique([profileId, matchedWorkoutId])
   @@index([profileId, status])
+  @@index([profileId, trainingLocalDate], map: "StrengthDiarySession_profileId_trainingLocalDate_idx")
   @@index([profileId, webStartedAt])
   @@index([profileId, entryMode])
   @@index([matchStatus])

@@ -6,9 +6,11 @@ Treat this as dated evidence. Before a future operation, verify the current
 deployed SHA, route, health, and database migration state. The V4 replay was a
 one-time derived-data operation and is not part of an ordinary app release.
 
-The production app workflow is manual-only (`workflow_dispatch`). It exposes
-owner-only, exact-current-main dispatches for
-non-serving deployment and the explicitly selected serving/recovery modes below.
+The production app workflow is manual-only (`workflow_dispatch`). Ordinary
+owner-only, exact-current-main dispatches resolve to the standard blue-green
+serving mode. Separately named schema/recovery modes require their own explicit
+confirmation and keep maintenance active when the live schema has already
+changed and no healthy prior app is available.
 The fresh-empty-install workflow enforces owner-only dispatch and exact-current-main
 CI for both required workflows. Before using this path in production, the operator
 must separately review retained isolated-rehearsal evidence and independent
@@ -30,13 +32,33 @@ verify current `main`, its exact successful CI run, and live app, route, and
 database state.
 
 Use the manual workflow entrypoints rather than invoking host scripts directly.
-For non-serving app staging, use `confirm_production_deploy=deploy` with
-`non_serving_deploy=true`. Every app deploy requires the full exact current-main
-SHA and successful CI for that SHA. Ordinary release preflight and DDL use
+For an ordinary release, use `confirm_production_deploy=deploy`,
+`non_serving_deploy=false`, and leave all special-mode inputs false. Authorization
+must resolve this to `blue-green-serving` before entering the protected production
+environment or reading SSH credentials. The workflow input defaults to serving;
+`non_serving_deploy=true` is rejected for ordinary releases and is never the
+default. Every app deploy requires the full exact current-main SHA and successful
+CI for that SHA. Ordinary release preflight and DDL use
 their separate manual workflows; see the V5 migration runbook for their exact
 confirmation inputs and authorization sequence. The distinct
 `fresh_empty_install=true` dispatch performs its own owner-confirmed host and
 database preflight, schema baseline, and Prisma deployment in the same workflow.
+The ordinary `blue-green-serving` mode reuses the exact-SHA migration-free
+candidate path only for its signed run attestation and read-only schema check;
+it performs no migrations. It keeps the healthy prior slot serving until the
+inactive candidate passes readiness and public probes, then commits the route
+atomically and restores the prior route if cutover probes fail.
+
+If an authorized schema migration has already put production into maintenance,
+and the old app is not a healthy serving rollback target, use the separate
+`serve_schema_ready_release=true`, `non_serving_deploy=false`,
+`confirm_production_deploy=serve-schema-ready` path. It stages the exact-SHA
+candidate behind maintenance, verifies the migration marker, live schema and
+candidate health/readiness, and only then commits the route. This is a
+maintenance recovery cutover, not a continuous-availability blue-green release.
+Do not route back to an unhealthy or schema-incompatible old app. If a healthy
+prior app exists for an ordinary serving release, it must remain serving until
+the exact candidate is ready and the atomic Caddy cutover succeeds.
 
 In the **Production app deploy** workflow, enter the full 40-character current
 `main` SHA in the required `commit_sha` input. Authorization checks that it

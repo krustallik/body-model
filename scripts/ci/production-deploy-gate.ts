@@ -15,7 +15,7 @@ export type DeployGateResult = {
   decision: "deploy" | "block" | "skip";
   reason: string;
   candidateSha: string | null;
-  mode?: "non-serving" | "recovered-v4-serving" | "migration-free-serving" | "schema-ready-serving" | "fresh-empty-install";
+  mode?: "blue-green-serving" | "recovered-v4-serving" | "migration-free-serving" | "schema-ready-serving" | "fresh-empty-install";
 };
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -27,8 +27,8 @@ export function isCurrentMainSha(candidateSha: string, observedMainSha: string):
 }
 
 /**
- * Manual deployment supports non-serving schema cutover and the owner-confirmed
- * recovered-V4, migration-free, staged schema-ready, and fresh-empty-install modes.
+ * Manual deployment defaults to the standard blue-green serving path. Schema
+ * and recovery transitions require their separately named, owner-confirmed modes.
  */
 export function evaluateProductionDeployGate(input: DeployGateInput): DeployGateResult {
   if (input.repositoryFullName !== REPOSITORY) {
@@ -72,10 +72,10 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
         return { decision: "block", reason: "Recovered-V4 serving must explicitly select serving mode.", candidateSha: null };
       }
     } else if (input.dispatchConfirm !== "deploy") {
-      return { decision: "block", reason: "Manual deploy requires confirm_production_deploy=deploy.", candidateSha: null };
+      return { decision: "block", reason: "Ordinary blue-green serving requires confirm_production_deploy=deploy.", candidateSha: null };
     }
-    if (!recoveredV4Serve && !migrationFreeServing && !schemaReadyServing && !freshEmptyInstall && input.nonServingDeploy !== true) {
-      return { decision: "block", reason: "Manual deploy is reserved for the owner-authorized non-serving schema-cutover path.", candidateSha: null };
+    if (input.nonServingDeploy !== false) {
+      return { decision: "block", reason: "Non-serving is not an ordinary release mode; use the separately authorized migration/recovery path.", candidateSha: null };
     }
     if (!FULL_SHA.test(input.candidateSha)) {
       return { decision: "block", reason: "Manual deploy requires a full 40-character candidate SHA.", candidateSha: null };
@@ -92,13 +92,13 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
         : recoveredV4Serve
           ? "Owner-authorized recovered-V4 serving is bound to the exact current main SHA and requires the completed production recovery marker plus the atomic currentness fence."
           : schemaReadyServing
-            ? "Owner-authorized serving is bound to the exact current main SHA and requires the staged app-ready schema marker, exact database identity, and application readiness."
-        : "Owner-authorized non-serving deploy is bound to the exact current main SHA.",
+            ? "Owner-authorized schema-ready recovery is bound to the exact current main SHA and requires the migration marker, database identity, schema compatibility, candidate readiness, and atomic route cutover."
+        : "Owner-authorized blue-green serving is bound to the exact current main SHA and keeps the prior serving slot until candidate readiness and atomic route cutover.",
       candidateSha: input.candidateSha,
       mode: freshEmptyInstall ? "fresh-empty-install"
         : migrationFreeServing ? "migration-free-serving"
         : schemaReadyServing ? "schema-ready-serving"
-        : recoveredV4Serve ? "recovered-v4-serving" : "non-serving",
+        : recoveredV4Serve ? "recovered-v4-serving" : "blue-green-serving",
     };
   }
 

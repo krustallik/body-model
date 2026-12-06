@@ -1808,6 +1808,8 @@ fi
 if [[ "$MODE" == "v3-postflight" ]]; then
   require_ready_release_marker
   bodycast_verify_exact_maintenance_route
+  maintenance_marker="$(bodycast_maintenance_marker_from_route)"
+  bodycast_probe_public_maintenance "$maintenance_marker"
   compose --profile tools build migrate
   compose --profile tools run --rm --no-deps --entrypoint node migrate \
     /app/scripts/unified-v3-postflight.mjs --profile-id 1

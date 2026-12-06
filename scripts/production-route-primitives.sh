@@ -206,8 +206,10 @@ EOF
 }
 
 bodycast_verify_exact_maintenance_route() {
+  # Full Caddyfile validation belongs to the writer-drain/preflight gate.
+  # This helper verifies route-file identity; callers that need active-route
+  # evidence pair it with the public maintenance probe.
   bodycast_maintenance_marker_from_route >/dev/null || return 1
-  timeout 8s docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null
 }
 
 bodycast_serving_upstream_from_route_file() {
@@ -383,7 +385,9 @@ bodycast_verify_exact_serving_route() {
     echo "Live Caddy route is not the exact fixed serving route." >&2
     return 1
   fi
-  timeout 8s docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null || return 1
+  # The writer-drain/preflight gate validates the complete active Caddyfile;
+  # staged route bytes are validated before publication. Here, use the exact
+  # live file and loaded Admin API upstream as route identity evidence.
   loaded_upstream="$(bodycast_loaded_serving_upstream)" || return 1
   [[ "$loaded_upstream" == "$upstream" ]] || {
     echo "Loaded Caddy upstream $loaded_upstream does not match the expected $upstream route." >&2

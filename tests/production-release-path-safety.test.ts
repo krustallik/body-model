@@ -5,6 +5,31 @@ import { describe, expect, it } from "vitest";
 import { bashAvailable, bashExecutable, createFixture, runFixture } from "./helpers/production-release-cutover-fixture";
 
 describe("direct SSH-script production release path safety", () => {
+  it("keeps full Caddy validation at preflight and uses route identity probes without the duplicate eight-second parse", () => {
+    const primitives = readFileSync(path.resolve("scripts/production-route-primitives.sh"), "utf8");
+    const writerDrain = readFileSync(path.resolve("scripts/production-writer-drain.sh"), "utf8");
+    const cutover = readFileSync(path.resolve("scripts/production-traffic-cutover.sh"), "utf8");
+    const maintenanceCheck = primitives.slice(
+      primitives.indexOf("bodycast_verify_exact_maintenance_route() {"),
+      primitives.indexOf("\n}\n", primitives.indexOf("bodycast_verify_exact_maintenance_route() {")),
+    );
+    const servingCheck = primitives.slice(
+      primitives.indexOf("bodycast_verify_exact_serving_route() {"),
+      primitives.indexOf("\n}\n", primitives.indexOf("bodycast_verify_exact_serving_route() {")),
+    );
+
+    expect(maintenanceCheck).not.toContain("caddy validate");
+    expect(servingCheck).not.toContain("caddy validate");
+    expect(servingCheck).toContain("bodycast_loaded_serving_upstream");
+    expect(writerDrain).toContain('docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile');
+    expect(writerDrain).toContain("bodycast_probe_public_maintenance \"$maintenance_marker\"");
+    expect(primitives).toContain("caddy validate --adapter caddyfile --config -");
+    expect(primitives).toContain("timeout 8s docker exec gymbeam-caddy caddy reload");
+    const v3Postflight = cutover.slice(cutover.indexOf('if [[ "$MODE" == "v3-postflight" ]]'), cutover.indexOf('if [[ "$MODE" == "full-history-recalculate" ]]'));
+    expect(v3Postflight.indexOf("bodycast_verify_exact_maintenance_route")).toBeGreaterThanOrEqual(0);
+    expect(v3Postflight.indexOf("bodycast_probe_public_maintenance")).toBeGreaterThan(v3Postflight.indexOf("bodycast_verify_exact_maintenance_route"));
+  });
+
   it.skipIf(!bashAvailable)("keeps production probe origin fixed and permits only isolated localhost rehearsal ports", () => {
     const primitives = path.resolve("scripts/production-route-primitives.sh");
     const origin = (host: string, isolated: string, port: string) => spawnSync(bashExecutable!, ["-c",

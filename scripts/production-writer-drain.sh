@@ -36,7 +36,7 @@ assert_preserved_app_isolated() {
   local expected_pre_maintenance_health="${BODYCAST_EXPECTED_ISOLATED_APP_HEALTH:-}"
   local app_names app_id app_image_id app_state app_health app_release_sha app_restart app_networks
   local db_id db_state db_health db_networks db_ports backend_containers caddy_state
-  local route_file route_sha psql_url query activity_output activity_count wait_seconds attempt
+  local route_file route_sha psql_url query activity_output activity_count wait_seconds attempt maintenance_marker
   local blockers=()
 
   [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || blockers+=("APP_HOST is missing or invalid.")
@@ -90,8 +90,14 @@ assert_preserved_app_isolated() {
   source "$ROOT_DIR/scripts/production-route-path.sh"
   source "$ROOT_DIR/scripts/production-route-primitives.sh"
   bodycast_canonicalize_routes_path || blockers+=("The BodyCast route directory is ambiguous.")
-  bodycast_verify_exact_maintenance_route >/dev/null 2>&1 \
-    || blockers+=("The configured Caddy route is not the exact maintenance-only route for APP_HOST.")
+  if ! bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
+    blockers+=("The configured Caddy route is not the exact maintenance-only route for APP_HOST.")
+  else
+    maintenance_marker="$(bodycast_maintenance_marker_from_route 2>/dev/null || true)"
+    [[ -n "$maintenance_marker" ]] \
+      && bodycast_probe_public_maintenance "$maintenance_marker" >/dev/null 2>&1 \
+      || blockers+=("The exact maintenance route is not serving publicly.")
+  fi
   [[ "$route_sha" =~ ^[a-f0-9]{64}$ ]] || blockers+=("The maintenance route digest is unavailable.")
 
   wait_seconds="${BODYCAST_ISOLATED_APP_DRAIN_TIMEOUT_SECONDS:-30}"
@@ -333,7 +339,14 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     if bodycast_verify_exact_serving_route >/dev/null 2>&1; then
       serving_response=true; maintenance_response=false; contains_reverse_proxy=true
     elif bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
-      serving_response=false; maintenance_response=true; contains_reverse_proxy=false
+      maintenance_marker="$(bodycast_maintenance_marker_from_route 2>/dev/null || true)"
+      if [[ -n "$maintenance_marker" ]] \
+        && bodycast_probe_public_maintenance "$maintenance_marker" >/dev/null 2>&1; then
+        serving_response=false; maintenance_response=true; contains_reverse_proxy=false
+      else
+        blockers+=("The exact maintenance route is not serving publicly.")
+        serving_response=false; maintenance_response=false; contains_reverse_proxy=false
+      fi
     else
       blockers+=("The BodyCast route is neither the exact serving route nor the exact maintenance route.")
       serving_response=false; maintenance_response=false; contains_reverse_proxy=false
@@ -470,6 +483,14 @@ EOF
   route_sha="$(sha256sum "$route_file" 2>/dev/null | awk '{print $1}')"
 fi
 [[ "$route_verified" == true ]] || blockers+=("The configured Caddy route is not the exact maintenance-only route for APP_HOST.")
+if [[ "$route_verified" == true ]]; then
+  source "$ROOT_DIR/scripts/production-route-path.sh"
+  source "$ROOT_DIR/scripts/production-route-primitives.sh"
+  maintenance_marker="$(bodycast_maintenance_marker_from_route 2>/dev/null || true)"
+  [[ -n "$maintenance_marker" ]] \
+    && bodycast_probe_public_maintenance "$maintenance_marker" >/dev/null 2>&1 \
+    || blockers+=("The exact maintenance route is not serving publicly.")
+fi
 [[ "$route_sha" =~ ^[a-f0-9]{64}$ ]] || blockers+=("The maintenance route file digest is unavailable.")
 
 ready=false

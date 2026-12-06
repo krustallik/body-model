@@ -709,6 +709,11 @@ esac
     expect(host).toContain("serverAddress");
     expect(host).toContain("serverPort !== 5432");
     expect(host).toContain("assert_maintenance_no_app");
+    const caddyValidation = host.indexOf('docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile');
+    const maintenanceAssertion = host.indexOf("assert_maintenance_no_app() {");
+    expect(caddyValidation).toBeGreaterThanOrEqual(0);
+    expect(maintenanceAssertion).toBeGreaterThan(caddyValidation);
+    expect(host).toContain('fail "caddy-config-validation"');
     expect(host).toContain("bodycast_probe_public_maintenance");
     expect(workflow).toContain("training-mutation-ledger-refresh-queue-v1");
     expect(workflow).toContain("bodycast_canonical74");

@@ -83,6 +83,10 @@ db_id="$(docker inspect --format '{{.Id}}' "$db" 2>/dev/null)" || fail "db-conta
 db_image="$(docker inspect --format '{{.Image}}' "$db")"
 db_status="$(docker inspect --format '{{.State.Status}}' "$db")"
 [[ "$db_id" =~ ^[a-f0-9]{64}$ && "$db_image" =~ ^sha256:[a-f0-9]{64}$ && "$db_status" == running ]] || fail "db-container-identity"
+caddy_state="$(docker inspect --format '{{.State.Status}}' gymbeam-caddy 2>/dev/null)"
+[[ "$caddy_state" == running ]] \
+  && docker exec gymbeam-caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
+  || fail "caddy-config-validation"
 assert_maintenance_no_app() {
   local compose_project app_ids route_marker exact_name_ids
   compose_project="$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}}' "$db" 2>/dev/null)" || fail "db-compose-project"

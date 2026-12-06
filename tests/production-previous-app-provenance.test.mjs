@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { canonicalSha256 } from "../scripts/production-migration-authorization.mjs";
 import { createPreflightEvidence } from "../scripts/production-migration-evidence.mjs";
 import { evaluateProductionWriterDrain, PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT, PRODUCTION_WRITER_TOPOLOGY_CONTRACT } from "../scripts/production-writer-drain.mjs";
@@ -67,6 +68,13 @@ function container(labels = {}) {
 }
 
 describe("versioned previous-app provenance", () => {
+  it("bounds stdin before parsing an untrusted provenance record", () => {
+    const script = fileURLToPath(new URL("../scripts/production-previous-app-provenance.mjs", import.meta.url));
+    expect(() => execFileSync(process.execPath, [script, "--verify-record"], {
+      input: "x".repeat(64 * 1024 + 1), encoding: "utf8",
+    })).toThrow();
+  });
+
   it("binds a schema-change app candidate to the schema release recorded by the Training marker", () => {
     const schemaReleaseSha = "b".repeat(40);
     const record = capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: schemaReleaseSha });
@@ -77,7 +85,7 @@ describe("versioned previous-app provenance", () => {
     expect(() => verifyPreviousAppProvenanceForSchemaHandoff(record, {
       candidateSha: targetSha,
       marker: { ...marker, releaseSha: "3".repeat(40) },
-    })).toThrow(/identity or compatibility fields are malformed/);
+    })).toThrow(/pre-DDL capture target SHA b{40} does not match the verified Training marker-chain SHA 3{40}/);
     expect(() => verifyPreviousAppProvenanceForSchemaHandoff(record, {
       candidateSha: targetSha,
       marker: { ...marker, manifestId: "unrelated" },
@@ -104,7 +112,7 @@ describe("versioned previous-app provenance", () => {
     expect(() => verifyPreviousAppProvenanceForSchemaHandoff(
       capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: migrationOriginSha }),
       { candidateSha: currentCandidateSha, marker, captureTargetSha: preHandoffReleaseSha },
-    )).toThrow(/identity or compatibility fields are malformed/);
+    )).toThrow(new RegExp(`pre-DDL capture target SHA ${migrationOriginSha} does not match the verified Training marker-chain SHA ${preHandoffReleaseSha}`));
   });
 
   it("binds V3 recovery to the captured migration release within the origin-to-candidate ancestry", () => {

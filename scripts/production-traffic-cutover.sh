@@ -681,23 +681,20 @@ finish_blue_green_route_transition() {
   blue_green_worker_handoff_committed=false
 }
 load_schema_change_previous_app_identity() {
-  local git_dir capture verified fields
+  local git_dir capture fields
   git_dir="$(git rev-parse --absolute-git-dir)" || return 1
   capture="$git_dir/bodycast-production-pre-ddl-release"
   [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact captured prior-app provenance is unavailable." >&2; return 1; }
   read_bodycast_release_marker || return 1
-  verified="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture")" || {
-    echo "The exact captured prior-app provenance could not be verified." >&2; return 1;
-  }
-  fields="$(BODYCAST_VERIFIED_CAPTURE="$verified" BODYCAST_EXPECTED_CANDIDATE_SHA="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}" \
+  fields="$(BODYCAST_EXPECTED_CANDIDATE_SHA="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}" \
     BODYCAST_SCHEMA_MARKER_VERSION="$BODYCAST_MARKER_SCHEMA_VERSION" \
     BODYCAST_SCHEMA_MARKER_MANIFEST="$BODYCAST_MARKER_MANIFEST_ID" \
     BODYCAST_SCHEMA_MARKER_RELEASE_SHA="$BODYCAST_MARKER_RELEASE_SHA" \
     BODYCAST_SCHEMA_MARKER_MIGRATION_ORIGIN_SHA="$BODYCAST_MARKER_MIGRATION_ORIGIN_SHA" \
     BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="${BODYCAST_SCHEMA_CAPTURE_TARGET_SHA:-}" \
     BODYCAST_SCHEMA_MARKER_STATE="$BODYCAST_MARKER_STATE" node --input-type=module -e '
-    import { verifyPreviousAppProvenanceForSchemaHandoff } from "./scripts/production-previous-app-provenance.mjs";
-    const record = JSON.parse(process.env.BODYCAST_VERIFIED_CAPTURE ?? "null");
+    import { readPreviousAppProvenanceFromStdin, verifyPreviousAppProvenanceForSchemaHandoff } from "./scripts/production-previous-app-provenance.mjs";
+    const record = await readPreviousAppProvenanceFromStdin();
     verifyPreviousAppProvenanceForSchemaHandoff(record, {
       candidateSha: process.env.BODYCAST_EXPECTED_CANDIDATE_SHA,
       captureTargetSha: process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA,
@@ -714,7 +711,9 @@ load_schema_change_previous_app_identity() {
       || !/^sha256:[a-f0-9]{64}$/.test(record.previousImageId ?? "")
       || !/^[a-f0-9]{40}$/.test(record.previousSha ?? "")) throw new Error("Captured prior-app identity is incomplete or bound to another release.");
     process.stdout.write([record.previousContainerId, record.previousImageId, record.previousSha, record.previousHealth].join("\n"));
-  ')" || return 1
+  ' < "$capture")" || {
+    echo "The exact captured prior-app provenance could not be verified for schema handoff." >&2; return 1;
+  }
   mapfile -t fields <<< "$fields"
   [[ "${#fields[@]}" -eq 4 ]] || { echo "The verified prior-app identity fields are incomplete." >&2; return 1; }
   BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID="${fields[0]}"

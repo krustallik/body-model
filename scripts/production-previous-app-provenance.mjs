@@ -309,7 +309,10 @@ export function verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateS
   if (isV3 && !RELEASE_SHA.test(String(expectedCaptureSha ?? ""))) {
     throw new Error("V3 schema handoff requires the exact SHA from the verified pre-handoff marker backup.");
   }
-  validatePreviousAppProvenance(record, expectedCaptureSha);
+  validatePreviousAppProvenance(record);
+  if (expectedCaptureSha && record.targetSha !== expectedCaptureSha) {
+    throw new Error(`The pre-DDL capture target SHA ${record.targetSha} does not match the verified Training marker-chain SHA ${expectedCaptureSha}.`);
+  }
   if (isV3
     && (!isGitAncestor(schemaReleaseSha, record.targetSha) || !isGitAncestor(record.targetSha, candidateSha))) {
     throw new Error("The pre-DDL capture SHA is outside the verified schema-origin to current-candidate ancestry.");
@@ -494,6 +497,10 @@ function readBoundedStdin(maxBytes = 64 * 1024) {
   });
 }
 
+export async function readPreviousAppProvenanceFromStdin() {
+  return parsePreviousAppProvenance(await readBoundedStdin());
+}
+
 async function readReceiptFile(receiptPath) {
   const details = await lstat(receiptPath).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
   if (!details) return null;
@@ -600,7 +607,7 @@ async function main() {
   }
   if (mode === "--verify-record") {
     if (args.length !== 0) throw new Error("Usage: --verify-record (canonical provenance record on stdin)");
-    const record = parsePreviousAppProvenance(await readBoundedStdin());
+    const record = await readPreviousAppProvenanceFromStdin();
     process.stdout.write(`${JSON.stringify({ recordDigest: canonicalSha256(record), targetSha: record.targetSha,
       previousSha: record.previousSha, previousImageId: record.previousImageId, previousContainerId: record.previousContainerId,
       previousHealth: record.previousHealth, previousImagePin: previousAppImagePin(record), schemaVersion: record.schemaVersion })}\n`);

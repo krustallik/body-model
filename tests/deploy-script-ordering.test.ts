@@ -429,6 +429,9 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deploySh).toContain("The exact pre-DDL capture SHA is not bound to exactly one verified prior release marker chain.");
     expect(deploySh).toContain("matchesPreDdlCaptureMarkerWitnessChain");
     expect(cutoverSh).toContain('captureTargetSha: process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA');
+    expect(cutoverSh).toContain("await readPreviousAppProvenanceFromStdin()");
+    expect(cutoverSh).toContain("' < \"$capture\")\"");
+    expect(cutoverSh).not.toContain("BODYCAST_VERIFIED_CAPTURE");
     expect(deploySh).toContain('&& ( "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" || "$BODYCAST_NON_SERVING_DEPLOY" != "1" )');
     expect(deploySh).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated');
     const markerHelperAt = deploySh.indexOf('source "$ROOT_DIR/scripts/production-release-marker.sh"');

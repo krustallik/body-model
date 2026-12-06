@@ -36,4 +36,5 @@ export function capturePreviousAppProvenance(input: {
 export function previousAppProvenanceBinding(record: PreviousAppProvenanceRecord): PreviousAppProvenanceBinding;
 export function validatePreviousAppProvenanceBinding(binding: unknown): boolean;
 export function parsePreviousAppProvenance(text: string): PreviousAppProvenanceRecord;
+export function readPreviousAppProvenanceFromStdin(): Promise<PreviousAppProvenanceRecord>;
 export function serializePreviousAppProvenance(record: PreviousAppProvenanceRecord): string;

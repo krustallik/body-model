@@ -16,8 +16,9 @@ MODE="${1:-}"
 APP_HOST="${APP_HOST:-}"
 CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}"
 
-[[ "$MODE" == "--report" || "$MODE" == "--assert" || "$MODE" == "--pre-maintenance-report" ]] || {
-  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-writer-drain.sh --report|--assert|--pre-maintenance-report" >&2
+[[ "$MODE" == "--report" || "$MODE" == "--assert" || "$MODE" == "--pre-maintenance-report" \
+  || "$MODE" == "--report-preserved-app-isolated" || "$MODE" == "--assert-preserved-app-isolated" ]] || {
+  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-writer-drain.sh --report|--assert|--pre-maintenance-report|--report-preserved-app-isolated|--assert-preserved-app-isolated" >&2
   exit 2
 }
 
@@ -26,6 +27,143 @@ app_state=""; app_restart=""; db_state=""; db_health=""; db_networks=""; db_port
 backend_containers=""; caddy_state=""; caddy_validated=false; route_verified=false
 route_sha=""
 observed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+assert_preserved_app_isolated() {
+  local expected_app_id="${BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID:-}"
+  local expected_image_id="${BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID:-}"
+  local expected_release_sha="${BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA:-}"
+  local expected_pre_maintenance_health="${BODYCAST_EXPECTED_ISOLATED_APP_HEALTH:-}"
+  local app_names app_id app_image_id app_state app_health app_release_sha app_restart app_networks
+  local db_id db_state db_health db_networks db_ports backend_containers caddy_state
+  local route_file route_sha psql_url query activity_output activity_count wait_seconds attempt
+  local blockers=()
+
+  [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || blockers+=("APP_HOST is missing or invalid.")
+  [[ "$CADDY_ROUTES_PATH" == /* && -d "$CADDY_ROUTES_PATH" && ! -L "$CADDY_ROUTES_PATH" \
+    && "$(realpath -e "$CADDY_ROUTES_PATH" 2>/dev/null || true)" == "$CADDY_ROUTES_PATH" ]] \
+    || blockers+=("CADDY_ROUTES_PATH is missing, non-canonical, or unsafe.")
+  [[ "$expected_app_id" =~ ^[a-f0-9]{64}$ && "$expected_image_id" =~ ^sha256:[a-f0-9]{64}$ \
+    && "$expected_release_sha" =~ ^[a-f0-9]{40}$ && "$expected_pre_maintenance_health" == healthy ]] \
+    || blockers+=("Exact pre-maintenance app identity evidence is missing or malformed.")
+  docker info >/dev/null 2>&1 || blockers+=("Docker daemon identity/state is unavailable.")
+
+  app_names="$(docker ps --all --filter "name=^/${APP_CONTAINER}$" --format '{{.Names}}' 2>/dev/null || true)"
+  [[ "$app_names" == "$APP_CONTAINER" ]] || blockers+=("The exact prior app container is absent or ambiguous.")
+  app_id="$(docker inspect --format '{{.Id}}' "$APP_CONTAINER" 2>/dev/null || true)"
+  app_image_id="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER" 2>/dev/null || true)"
+  app_state="$(docker inspect --format '{{.State.Status}}' "$APP_CONTAINER" 2>/dev/null || true)"
+  app_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER" 2>/dev/null || true)"
+  app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER" 2>/dev/null || true)"
+  app_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER" 2>/dev/null || true)"
+  app_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$APP_CONTAINER" 2>/dev/null \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
+  [[ "$app_id" == "$expected_app_id" && "$app_image_id" == "$expected_image_id" \
+    && "$app_release_sha" == "$expected_release_sha" && "$app_state" == running \
+    && "$app_restart" == unless-stopped && "$app_health" =~ ^(healthy|unhealthy|starting)$ ]] \
+    || blockers+=("The preserved app is not the exact captured immutable running container.")
+  if [[ ",$app_networks," == *",$DB_NETWORK,"* ]]; then
+    blockers+=("The preserved app is still attached to the PostgreSQL network.")
+  fi
+
+  db_id="$(docker inspect --format '{{.Id}}' "$DB_CONTAINER" 2>/dev/null || true)"
+  db_state="$(docker inspect --format '{{.State.Status}}' "$DB_CONTAINER" 2>/dev/null || true)"
+  db_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$DB_CONTAINER" 2>/dev/null || true)"
+  db_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$DB_CONTAINER" 2>/dev/null \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
+  db_ports="$(docker port "$DB_CONTAINER" 5432/tcp 2>/dev/null || true)"
+  [[ "$db_id" =~ ^[a-f0-9]{64}$ && "$db_state" == running && "$db_health" == healthy \
+    && "$db_networks" == "$DB_NETWORK" && -z "$db_ports" ]] \
+    || blockers+=("The reviewed private PostgreSQL container is not healthy or its identity/topology is unknown.")
+
+  backend_containers="$(docker network inspect --format '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' "$DB_NETWORK" 2>/dev/null \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
+  [[ "$backend_containers" == "$DB_CONTAINER" ]] \
+    || blockers+=("The PostgreSQL network contains an unknown or unapproved client container.")
+
+  caddy_state="$(docker inspect --format '{{.State.Status}}' "$CADDY_CONTAINER" 2>/dev/null || true)"
+  [[ "$caddy_state" == running ]] && docker exec "$CADDY_CONTAINER" caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1 \
+    || blockers+=("The production Caddy configuration is not positively healthy.")
+
+  route_file="${CADDY_ROUTES_PATH%/}/bodycast.caddy"
+  route_sha="$(sha256sum "$route_file" 2>/dev/null | awk '{print $1}')"
+  source "$ROOT_DIR/scripts/production-route-path.sh"
+  source "$ROOT_DIR/scripts/production-route-primitives.sh"
+  bodycast_canonicalize_routes_path || blockers+=("The BodyCast route directory is ambiguous.")
+  bodycast_verify_exact_maintenance_route >/dev/null 2>&1 \
+    || blockers+=("The configured Caddy route is not the exact maintenance-only route for APP_HOST.")
+  [[ "$route_sha" =~ ^[a-f0-9]{64}$ ]] || blockers+=("The maintenance route digest is unavailable.")
+
+  wait_seconds="${BODYCAST_ISOLATED_APP_DRAIN_TIMEOUT_SECONDS:-30}"
+  [[ "$wait_seconds" =~ ^[1-9][0-9]?$ ]] && (( wait_seconds <= 60 )) \
+    || blockers+=("The isolated-app backend drain timeout is malformed.")
+  if (( ${#blockers[@]} == 0 )); then
+    psql_url="$(docker compose -f "$ROOT_DIR/docker-compose.prod.yml" --profile tools config --format json 2>/dev/null \
+      | node "$ROOT_DIR/scripts/production-db-target-url.mjs" --compose-json 2>/dev/null)" \
+      || blockers+=("The fixed production PostgreSQL target could not be resolved.")
+    [[ "$psql_url" == postgresql://* || "$psql_url" == postgres://* ]] \
+      || blockers+=("The fixed production PostgreSQL target is malformed.")
+  fi
+  if (( ${#blockers[@]} == 0 )); then
+    query="BEGIN READ ONLY; SET LOCAL statement_timeout = '5000ms'; SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid(); COMMIT;"
+    activity_count=""
+    for ((attempt = 1; attempt <= wait_seconds; attempt++)); do
+      activity_output="$(printf '%s\n' "$query" | BODYCAST_PSQL_DATABASE_URL="$psql_url" docker exec -i \
+        --env BODYCAST_PSQL_DATABASE_URL \
+        --env 'PGAPPNAME=bodycast-production-preflight' \
+        --env 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000' \
+        "$DB_CONTAINER" sh -c 'exec psql "$BODYCAST_PSQL_DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 --file=-' 2>/dev/null)" \
+        || { blockers+=("Read-only PostgreSQL session inventory failed."); break; }
+      activity_count="$(printf '%s' "$activity_output" | tr -d '[:space:]')"
+      [[ "$activity_count" =~ ^[0-9]+$ ]] || { blockers+=("Read-only PostgreSQL session inventory is malformed."); break; }
+      [[ "$activity_count" == 0 ]] && break
+      sleep 1
+    done
+    [[ "$activity_count" == 0 ]] || blockers+=("PostgreSQL still has other client sessions after the preserved app was isolated.")
+  fi
+
+  if (( ${#blockers[@]} > 0 )); then
+    printf '%s\n' "${blockers[@]}" >&2
+    return 1
+  fi
+
+  BODYCAST_ISOLATED_APP_TOPOLOGY_JSON="$(APP_ID="$app_id" APP_IMAGE_ID="$app_image_id" APP_HEALTH="$app_health" APP_RELEASE_SHA="$app_release_sha" \
+    APP_PRE_MAINTENANCE_HEALTH="$expected_pre_maintenance_health" \
+    APP_NETWORKS="$app_networks" DB_ID="$db_id" DB_NETWORKS="$db_networks" BACKEND_CONTAINERS="$backend_containers" \
+    CADDY_STATE="$caddy_state" ROUTE_SHA="$route_sha" ACTIVITY_COUNT="$activity_count" OBSERVED_AT="$observed_at" node --input-type=module <<'NODE'
+const topology = {
+  schemaVersion: 1,
+  contract: "bodycast-compose-internal-db-isolated-old-app-v1",
+  ready: true,
+  blockers: [],
+  observedAt: process.env.OBSERVED_AT,
+  app: { name: "bodycast-app-prod", containerId: process.env.APP_ID, imageId: process.env.APP_IMAGE_ID,
+    state: "running-isolated", health: process.env.APP_HEALTH, restartPolicy: "unless-stopped",
+    releaseSha: process.env.APP_RELEASE_SHA, preMaintenanceHealth: process.env.APP_PRE_MAINTENANCE_HEALTH,
+    databaseNetworkAttached: false, networks: process.env.APP_NETWORKS ? process.env.APP_NETWORKS.split(",") : [] },
+  database: { name: "bodycast-db-prod", containerId: process.env.DB_ID, state: "running", health: "healthy",
+    publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
+  backendNetwork: { name: "bodycast-backend-prod", containers: process.env.BACKEND_CONTAINERS.split(",") },
+  caddy: { name: "gymbeam-caddy", state: process.env.CADDY_STATE, configValidated: true },
+  routeFile: { verified: true, servingResponse: false, maintenanceResponse: true, containsReverseProxy: false,
+    sha256: process.env.ROUTE_SHA },
+  postgresActivity: { otherClientBackendCount: Number(process.env.ACTIVITY_COUNT) },
+};
+process.stdout.write(`${JSON.stringify(topology)}\n`);
+NODE
+  )" || { echo "The isolated-app topology report could not be serialized." >&2; return 1; }
+  [[ -n "$BODYCAST_ISOLATED_APP_TOPOLOGY_JSON" ]] || { echo "The isolated-app topology report is empty." >&2; return 1; }
+  return 0
+}
+
+if [[ "$MODE" == "--report-preserved-app-isolated" || "$MODE" == "--assert-preserved-app-isolated" ]]; then
+  assert_preserved_app_isolated || exit 1
+  if [[ "$MODE" == "--report-preserved-app-isolated" ]]; then
+    printf '%s\n' "$BODYCAST_ISOLATED_APP_TOPOLOGY_JSON"
+  else
+    echo "The exact captured app remains running but isolated from PostgreSQL; route, DB topology, and zero-session checks passed."
+  fi
+  exit 0
+fi
 
 if [[ "$MODE" == "--pre-maintenance-report" ]]; then
   blockers=()

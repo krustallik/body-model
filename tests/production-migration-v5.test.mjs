@@ -281,10 +281,13 @@ describe("production schema signature normalization", () => {
       StepperCreateOperation_result_check: `c|validated=true|table="StepperCreateOperation"|definition=CHECK (state::text = 'PENDING'::text AND "workoutId" IS NULL OR (state::text = ANY (ARRAY['COMMITTED'::character varying::text, 'TOMBSTONED'::character varying::text])) AND "workoutId" IS NOT NULL)`,
       TrainingSetCreateOperation_state_check: `c|validated=true|table="TrainingSetCreateOperation"|definition=CHECK (state::text = ANY (ARRAY['PENDING'::character varying::text, 'COMMITTED'::character varying::text, 'TOMBSTONED'::character varying::text, 'REJECTED'::character varying::text]))`,
       TrainingSetCreateOperation_result_check: `c|validated=true|table="TrainingSetCreateOperation"|definition=CHECK ((state::text = ANY (ARRAY['PENDING'::character varying::text, 'REJECTED'::character varying::text])) AND "canonicalSetId" IS NULL OR (state::text = ANY (ARRAY['COMMITTED'::character varying::text, 'TOMBSTONED'::character varying::text])) AND "canonicalSetId" IS NOT NULL)`,
+      StrengthDiarySession_session_intent_check: `c|validated=true|table="StrengthDiarySession"|definition=CHECK ("sessionIntent" IS NULL OR ("sessionIntent"::text = ANY (ARRAY['regular'::character varying::text, 'easy-deload'::character varying::text, 'strength'::character varying::text, 'test'::character varying::text, 'return-from-break'::character varying::text])))`,
+      StrengthDiarySession_session_load_assessment_check: `c|validated=true|table="StrengthDiarySession"|definition=CHECK ("sessionLoadAssessment" IS NULL OR ("sessionLoadAssessment"::text = ANY (ARRAY['LIGHTER'::character varying::text, 'NOT_LIGHTER'::character varying::text])))`,
     };
 
     for (const [name, signature] of Object.entries(actualPg17)) {
-      const expected = TRAINING_MUTATION_LEDGER_MANIFEST.postflightSignatureEquals[name];
+      const expected = TRAINING_MUTATION_LEDGER_MANIFEST.postflightSignatureEquals[name]
+        ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name];
       expect(expected).toBeTruthy();
       const expectedObject = { name, present: true, kind: "constraint", signature: expected };
       const pg17Object = { ...expectedObject, signature };
@@ -300,8 +303,11 @@ describe("production schema signature normalization", () => {
       ["StepperCreateOperation_result_check", (signature) => signature.replace("'COMMITTED'", "'PENDING'")],
       ["TrainingSetCreateOperation_state_check", (signature) => signature.replace("'REJECTED'", "'COMMITTED'")],
       ["TrainingSetCreateOperation_result_check", (signature) => signature.replace("'REJECTED'", "'COMMITTED'")],
+      ["StrengthDiarySession_session_intent_check", (signature) => signature.replace("'strength'", "'unknown'")],
+      ["StrengthDiarySession_session_load_assessment_check", (signature) => signature.replace("'LIGHTER'", "'HEAVIER'")],
     ]) {
-      const expected = TRAINING_MUTATION_LEDGER_MANIFEST.postflightSignatureEquals[name];
+      const expected = TRAINING_MUTATION_LEDGER_MANIFEST.postflightSignatureEquals[name]
+        ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name];
       const sourceObject = { name, present: true, kind: "constraint", signature: expected };
       const altered = { ...sourceObject, signature: mutate(actualPg17[name]) };
       expect(schemaInventoryDigest([altered])).not.toBe(schemaInventoryDigest([sourceObject]));

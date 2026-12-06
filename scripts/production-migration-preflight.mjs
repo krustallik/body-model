@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
+import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
 import { verifyManifestBlob, verifyExecutionFileMatchesBlob, readCommittedMigrationTree, readCommittedGitBlob, sha256 } from "./production-migration-integrity.mjs";
 import { canonicalSha256, verifyAuthorizationEnvelope } from "./production-migration-authorization.mjs";
 import { evaluateProductionPreMaintenanceReadiness, evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
@@ -250,6 +250,12 @@ const TRAINING_PG17_RESTORED_CONSTRAINT_SIGNATURES = Object.freeze({
   TrainingSetCreateOperation_result_check: Object.freeze([
     `c|validated=true|table="TrainingSetCreateOperation"|definition=CHECK ((state::text = ANY (ARRAY['PENDING'::character varying::text, 'REJECTED'::character varying::text])) AND "canonicalSetId" IS NULL OR (state::text = ANY (ARRAY['COMMITTED'::character varying::text, 'TOMBSTONED'::character varying::text])) AND "canonicalSetId" IS NOT NULL)`,
   ]),
+  StrengthDiarySession_session_intent_check: Object.freeze([
+    `c|validated=true|table="StrengthDiarySession"|definition=CHECK ("sessionIntent" IS NULL OR ("sessionIntent"::text = ANY (ARRAY['regular'::character varying::text, 'easy-deload'::character varying::text, 'strength'::character varying::text, 'test'::character varying::text, 'return-from-break'::character varying::text])))`,
+  ]),
+  StrengthDiarySession_session_load_assessment_check: Object.freeze([
+    `c|validated=true|table="StrengthDiarySession"|definition=CHECK ("sessionLoadAssessment" IS NULL OR ("sessionLoadAssessment"::text = ANY (ARRAY['LIGHTER'::character varying::text, 'NOT_LIGHTER'::character varying::text])))`,
+  ]),
 });
 
 function canonicalInventorySignature(object) {
@@ -275,6 +281,8 @@ function canonicalInventorySignature(object) {
     && Array.isArray(trainingPg17Signatures) && trainingPg17Signatures.includes(object.signature)) {
     return TRAINING_MUTATION_LEDGER_MANIFEST.postflightSignatureEquals[object.name]
       ?? TRAINING_MUTATION_LEDGER_MANIFEST.postflightSignatureIncludes[object.name]
+      ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[object.name]
+      ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes[object.name]
       ?? object.signature;
   }
   return object?.signature ?? null;

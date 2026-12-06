@@ -164,7 +164,8 @@ describe("maintenance-first deploy fail-closed checks", () => {
     expect(events).not.toContain("compose-stop-app");
     expect(events).not.toContain("compose-remove-app");
     const dockerLog = readFileSync(path.join(fixture.root, "docker.log"), "utf8");
-    expect(dockerLog).toMatch(/compose -f docker-compose\.prod\.yml --profile tools build migrate/);
+    expect(dockerLog).toContain(`image inspect --format {{ index .Config.Labels "org.bodycast.release-sha" }} bodycast-migrator:${fixture.candidateSha}`);
+    expect(dockerLog).not.toMatch(/compose -f docker-compose\.prod\.yml --profile tools build migrate/);
     expect(dockerLog).not.toMatch(/compose -f docker-compose\.prod\.yml build app/);
     expect(dockerLog).not.toMatch(/prisma migrate deploy|unified-v4-activate-replay\.mjs/);
     expectNoDatabaseContainerMutation(dockerLog);
@@ -305,13 +306,13 @@ describe("maintenance-first deploy fail-closed checks", () => {
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).not.toContain("compose-stop-app");
   }, 30_000);
 
-  it.skipIf(!bashAvailable)("keeps the prior serving app untouched when main advances during preflight tooling build", () => {
+  it.skipIf(!bashAvailable)("keeps the prior serving app untouched when main advances while loading exact-SHA CI images", () => {
     const fixture = createFixture();
     const beforeRoute = readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8");
     const result = runFixture(fixture, "bash scripts/deploy.sh", {
       DEPLOY_SHA: fixture.candidateSha,
       BODYCAST_NON_SERVING_DEPLOY: "0",
-      ADVANCE_ON_MIGRATOR_BUILD: "1",
+      ADVANCE_ON_CI_IMAGE_LOAD: "1",
     });
 
     expect(result.status).not.toBe(0);

@@ -199,6 +199,7 @@ advance_main() {
     final-v3) [[ "\${ADVANCE_ON_FINAL_V3:-}" == "1" ]] || return 0 ;;
     final-schema) [[ "\${ADVANCE_ON_FINAL_SCHEMA_PREFLIGHT:-}" == "1" ]] || return 0 ;;
     migrator-build) [[ "\${ADVANCE_ON_MIGRATOR_BUILD:-}" == "1" ]] || return 0 ;;
+    ci-image-load) [[ "\${ADVANCE_ON_CI_IMAGE_LOAD:-}" == "1" ]] || return 0 ;;
     validate) [[ "\${ADVANCE_ON_VALIDATE:-}" == "1" ]] || return 0 ;;
   esac
   [[ ! -e "$ADVANCE_MARKER" ]] || return 0
@@ -210,6 +211,7 @@ joined=" $* "
 if [[ "$1" == "load" && "$2" == "--input" ]]; then
   [[ -s "$3" && "\${FAIL_CI_IMAGE_LOAD:-0}" != "1" ]] || exit 54
   event "ci-image-load"
+  advance_main ci-image-load
   exit 0
 fi
 if [[ "$1" == "inspect" && "$2" == "--format" && "$4" == "bodycast-db-prod" ]]; then

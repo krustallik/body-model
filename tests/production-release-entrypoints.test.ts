@@ -227,7 +227,7 @@ describe("active production release entrypoints", () => {
     expect(inspector).toContain("if [[ \"$DIAGNOSTIC_SCOPE\" == checkout ]] && command -v curl");
     expect(inspector).toContain("auth_runtime_candidate_compose_match not_checked");
     const dockerRootCommands = [...inspector.matchAll(/\bdocker\s+([a-z][a-z-]*)\b/g)].map((match) => match[1]).sort();
-    expect(dockerRootCommands).toEqual(["compose", "exec", "exec", "exec", "image", "image", "image", "info", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "logs", "network", "ps", "ps"]);
+    expect(dockerRootCommands).toEqual(["compose", "exec", "exec", "exec", "image", "image", "image", "info", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "inspect", "logs", "network", "network", "ps", "ps"]);
     expect(inspector.match(/\bdocker\s+compose\b/g)).toHaveLength(1);
     expect(inspector).toContain("docker compose -f docker-compose.prod.yml config --format json");
     expect(inspector.match(/\bdocker\s+exec\b/g)).toHaveLength(3);

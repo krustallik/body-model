@@ -329,9 +329,15 @@ describe("production maintenance-first deploy safety contracts", () => {
     const markerHelperAt = deploySh.indexOf('source "$ROOT_DIR/scripts/production-release-marker.sh"');
     const markerWrapperAt = deploySh.indexOf("read_release_marker() {");
     const markerReadAt = deploySh.indexOf("if read_release_marker; then marker_status=0; else marker_status=$?; fi");
+    const schemaGuardEnd = deploySh.indexOf("\n  else\n    bodycast_reconcile_unknown_route", markerReadAt);
+    const handoffCheckAt = deploySh.indexOf('production-schema-deploy-handoff.mjs" --check', schemaGuardEnd);
+    const candidateStartAt = deploySh.indexOf('BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" compose_app_slot up', handoffCheckAt);
     expect(markerHelperAt).toBeGreaterThan(-1);
     expect(markerWrapperAt).toBeGreaterThan(markerHelperAt);
     expect(markerReadAt).toBeGreaterThan(markerWrapperAt);
+    expect(deploySh.slice(markerReadAt, schemaGuardEnd)).not.toContain('BODYCAST_MARKER_DEPLOY_SHA" == "$DEPLOY_SHA"');
+    expect(handoffCheckAt).toBeGreaterThan(schemaGuardEnd);
+    expect(candidateStartAt).toBeGreaterThan(handoffCheckAt);
 
     const isolateStart = writerDrainSh.indexOf("isolate_captured_app() {");
     const isolateEnd = writerDrainSh.indexOf("if [[ \"$MODE\" == \"--report-preserved-app-isolated\"", isolateStart);

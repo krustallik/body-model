@@ -24,6 +24,7 @@ const DEPLOY_SHA = "71c091cd712cd3862d2cebe2714963917c9b5ca2";
 const V4_MIGRATION_SHA = V4_REPUBLICATION_MIGRATION_ORIGIN_SHA;
 const DYNAMIC_WORKOUT_MIGRATION_ORIGIN_SHA = "263a4a9215db1963d07143f9c17b2f6936775a67";
 const TRAINING_MIGRATION_SHA = "73f0e49aa2fbb4595f7acfc00d16f76bfa2e2da1";
+const TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA = "78f0f9492b66dad875f5a8b5d90dec8f42f54443";
 const AUTH_MULTIUSER_MIGRATION_APP_SHA = "18e67d53856af1f4742bbe9626abbd005b70e8bf";
 const provenance = SCHEMA_DEPLOY_HANDOFF_PROVENANCE;
 const directories = [];
@@ -241,7 +242,7 @@ async function createTrainingSessionContextHandoffRepository({ file, contents })
   directories.push(directory);
   const repository = path.join(directory, "repo");
   execFileSync("git", ["clone", "--quiet", "--no-hardlinks", "--shared", process.cwd(), repository]);
-  execFileSync("git", ["-C", repository, "checkout", "--quiet", "--detach", "HEAD"]);
+  execFileSync("git", ["-C", repository, "checkout", "--quiet", "--detach", TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA]);
   const originSha = execFileSync("git", ["-C", repository, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
   await writeFile(path.join(repository, file), contents);
   execFileSync("git", ["-C", repository, "add", file]);
@@ -929,7 +930,7 @@ describe("schema deploy compatibility handoff", () => {
   });
 
   it("hands the Training session-context marker to a tooling-only descendant and rejects runtime changes", async () => {
-    const originSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const originSha = TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA;
     const toolingCandidate = await createTrainingSessionContextHandoffRepository({
       file: "tests/training-context-handoff-fixture.txt",
       contents: "tooling-only compatibility fixture\n",

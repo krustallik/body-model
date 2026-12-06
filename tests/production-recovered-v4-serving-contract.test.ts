@@ -23,7 +23,7 @@ describe("recovered V4 serving release contract", () => {
     expect(workflow).toContain('latestSuccessful(".github/workflows/production-migration-safety-ci.yml")');
     expect(deployGate).toContain('input.dispatchConfirm !== "serve-after-current-v4-recovery"');
     expect(deployGate).toContain('mode: freshEmptyInstall ? "fresh-empty-install"');
-    expect(deployGate).toContain(': recoveredV4Serve ? "recovered-v4-serving" : "non-serving"');
+    expect(deployGate).toContain(': recoveredV4Serve ? "recovered-v4-serving" : "blue-green-serving"');
   });
 
   it("stages the exact app behind maintenance and invokes only the existing atomic Training serve path", () => {

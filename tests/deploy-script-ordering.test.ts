@@ -114,7 +114,7 @@ describe("production maintenance-first deploy safety contracts", () => {
 
   });
 
-  it.skipIf(!bashExecutable)("passes the authorized deploy mode through SSH and routes migration-free serving through the fenced runner", () => {
+  it.skipIf(!bashExecutable)("passes only authorized serving modes through SSH and routes blue-green through the fenced runner", () => {
     const remoteScript = deployWorkflow.match(/REMOTE_SCRIPT="\$\(cat <<'REMOTE'\n([\s\S]*?)\n\s*REMOTE\n/)?.[1];
     expect(remoteScript).toBeTruthy();
       expect(remoteScript).toContain('DEPLOY_MODE="${5:-}"');
@@ -122,15 +122,8 @@ describe("production maintenance-first deploy safety contracts", () => {
 
     const modeBlock = remoteScript!.match(/case "\$DEPLOY_MODE" in[\s\S]*?esac/)?.[0];
     expect(modeBlock).toBeTruthy();
-    for (const [mode, expected] of [["non-serving", "1"]] as const) {
-      const result = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", `${modeBlock}; printf '%s' "$NON_SERVING"`], {
-        encoding: "utf8",
-        env: { ...process.env, DEPLOY_MODE: mode },
-      });
-      expect(result.status, mode).toBe(0);
-      expect(result.stdout, mode).toBe(expected);
-    }
-    expect(modeBlock).toContain("migration-free-serving)");
+    expect(modeBlock).not.toMatch(/^\s*non-serving\)/m);
+    expect(modeBlock).toContain("blue-green-serving|migration-free-serving)");
     expect(modeBlock).toContain("BODYCAST_MIGRATION_FREE_CANDIDATE=1");
     expect(modeBlock).toContain('bash scripts/deploy.sh');
   });

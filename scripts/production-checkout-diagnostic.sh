@@ -1076,6 +1076,43 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     fi
   fi
   emit caddy_named_container_inventory "$caddy_named_inventory"
+  db_network_client_inventory=unavailable
+  if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+    db_network_client_inventory=unknown
+    if backend_names="$(docker network inspect --format '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' bodycast-backend-prod 2>/dev/null)"; then
+      db_network_client_inventory=empty
+      backend_members=()
+      invalid_backend_inventory=false
+      while IFS= read -r backend_name; do
+        [[ -n "$backend_name" ]] || continue
+        if [[ ! "$backend_name" =~ ^[A-Za-z0-9_.-]{1,128}$ || ${#backend_members[@]} -ge 8 ]]; then
+          invalid_backend_inventory=true
+          break
+        fi
+        backend_fields="$(docker inspect --format '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}|{{index .Config.Labels "org.bodycast.release-sha"}}' "$backend_name" 2>/dev/null)" || {
+          invalid_backend_inventory=true
+          break
+        }
+        IFS='|' read -r observed_name backend_state backend_health backend_restart backend_release_sha <<< "$backend_fields"
+        [[ "$observed_name" == "/$backend_name" \
+          && "$backend_state" =~ ^(running|created|restarting|paused|exited|dead|removing)$ \
+          && "$backend_health" =~ ^(healthy|unhealthy|starting|none)$ \
+          && "$backend_restart" =~ ^(no|always|unless-stopped|on-failure)$ \
+          && ( "$backend_release_sha" =~ ^[a-f0-9]{40}$ || -z "$backend_release_sha" || "$backend_release_sha" == "<no value>" ) ]] || {
+          invalid_backend_inventory=true
+          break
+        }
+        [[ -n "$backend_release_sha" && "$backend_release_sha" != "<no value>" ]] || backend_release_sha=unknown
+        backend_members+=("$backend_name:$backend_state:$backend_health:$backend_restart:$backend_release_sha")
+      done <<< "$backend_names"
+      if [[ "$invalid_backend_inventory" == true ]]; then
+        db_network_client_inventory=unknown
+      elif [[ ${#backend_members[@]} -gt 0 ]]; then
+        db_network_client_inventory="$(IFS=,; printf '%s' "${backend_members[*]}")"
+      fi
+    fi
+  fi
+  emit database_network_client_inventory "$db_network_client_inventory"
   if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
     route_diagnostic_status=unavailable
     route_live_file_upstream=unknown
@@ -1462,6 +1499,7 @@ else
   emit bodycast_app_prod_release_matches_current_main unavailable
   emit gymbeam_caddy_found unknown
   emit caddy_named_container_inventory unknown
+  emit database_network_client_inventory unavailable
   emit route_diagnostic_status unavailable
   emit route_live_file_upstream unavailable
   emit route_loaded_upstream unavailable

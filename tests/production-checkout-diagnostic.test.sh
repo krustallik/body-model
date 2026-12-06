@@ -19,11 +19,20 @@ if [[ "$1" == info ]]; then
   exit 0
 fi
 if [[ "$1" == network ]]; then
-  [[ "$#" == 5 && "${2:-}" == inspect && "${3:-}" == --format \
-    && "${4:-}" == '{{.Name}}|{{.Driver}}|{{.Scope}}' && "${5:-}" == bridge ]] || exit 88
-  [[ "${DOCKER_BRIDGE_NETWORK_FAIL:-0}" == 0 ]] || exit 87
-  printf '%s\n' "${DOCKER_BRIDGE_NETWORK_OUTPUT:-bridge|bridge|local}"
-  exit 0
+  if [[ "$#" == 5 && "${2:-}" == inspect && "${3:-}" == --format \
+    && "${4:-}" == '{{.Name}}|{{.Driver}}|{{.Scope}}' && "${5:-}" == bridge ]]; then
+    [[ "${DOCKER_BRIDGE_NETWORK_FAIL:-0}" == 0 ]] || exit 87
+    printf '%s\n' "${DOCKER_BRIDGE_NETWORK_OUTPUT:-bridge|bridge|local}"
+    exit 0
+  fi
+  if [[ "$#" == 5 && "${2:-}" == inspect && "${3:-}" == --format \
+    && "${4:-}" == '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' \
+    && "${5:-}" == bodycast-backend-prod ]]; then
+    [[ "${DOCKER_BACKEND_NETWORK_FAIL:-0}" == 0 ]] || exit 87
+    printf '%s\n' "${DOCKER_BACKEND_NETWORK_OUTPUT-bodycast-db-prod}"
+    exit 0
+  fi
+  exit 88
 fi
 if [[ "$1" == compose ]]; then
   [[ "$#" == 6 && "${2:-}" == -f && "${3:-}" == docker-compose.prod.yml \
@@ -224,6 +233,22 @@ fi
 [[ "$1" == inspect ]] || exit 90
 container="${@: -1}"
 [[ "${DOCKER_INSPECT_FAIL:-}" != "$container" ]] || exit 1
+if [[ "${2:-}" == --format \
+  && "${3:-}" == '{{.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}|{{index .Config.Labels "org.bodycast.release-sha"}}' ]]; then
+  case "$container" in
+    bodycast-db-prod) printf '%s\n' '/bodycast-db-prod|running|healthy|unless-stopped|' ;;
+    bodycast-app-prod) printf '%s\n' '/bodycast-app-prod|running|healthy|unless-stopped|1111111111111111111111111111111111111111' ;;
+    bodycast-sidecar)
+      if [[ "${DOCKER_BACKEND_CLIENT_MALFORMED:-0}" == 1 ]]; then
+        printf '%s\n' '/bodycast-sidecar|secret-raw-state|none|no|<no value>'
+      else
+        printf '%s\n' '/bodycast-sidecar|exited|none|no|<no value>'
+      fi
+      ;;
+    *) exit 92 ;;
+  esac
+  exit 0
+fi
 if [[ "$container" == bodycast-db-prod && "${2:-}" == --format \
   && "${3:-}" == *NetworkSettings.Networks* ]]; then
   printf '%s\n' '172.20.0.2'
@@ -426,6 +451,9 @@ run_inspector() {
     BODYCAST_APP_LOG_PARSER_B64="$(base64 -w0 "$REPO_ROOT/scripts/parse-production-app-logs.mjs")" \
     BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA="${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-1111111111111111111111111111111111111111}" \
     DOCKER_INSPECT_FAIL="${DOCKER_INSPECT_FAIL:-}" \
+    DOCKER_BACKEND_NETWORK_FAIL="${DOCKER_BACKEND_NETWORK_FAIL:-0}" \
+    DOCKER_BACKEND_NETWORK_OUTPUT="${DOCKER_BACKEND_NETWORK_OUTPUT-bodycast-db-prod}" \
+    DOCKER_BACKEND_CLIENT_MALFORMED="${DOCKER_BACKEND_CLIENT_MALFORMED:-0}" \
     DOCKER_CADDY_STATE="${DOCKER_CADDY_STATE:-running}" \
     DOCKER_CADDY_CONFIG_VALIDATE_FAIL="${DOCKER_CADDY_CONFIG_VALIDATE_FAIL:-0}" \
     CADDY_TIMEOUT_TEST="${CADDY_TIMEOUT_TEST:-0}" \
@@ -497,6 +525,25 @@ assert_field "$CLEAN_REPORT" docker_daemon_available yes
 assert_field "$CLEAN_REPORT" docker_default_bridge_network_status available
 assert_field "$CLEAN_REPORT" docker0_interface_status present
 assert_field "$CLEAN_REPORT" caddy_named_container_inventory gymbeam-caddy
+assert_field "$CLEAN_REPORT" database_network_client_inventory bodycast-db-prod:running:healthy:unless-stopped:unknown
+NETWORK_CLIENT_REPORT="$(DOCKER_BACKEND_NETWORK_OUTPUT=$'bodycast-db-prod\nbodycast-sidecar' run_inspector "$TEST_REPO")"
+assert_field "$NETWORK_CLIENT_REPORT" database_network_client_inventory 'bodycast-db-prod:running:healthy:unless-stopped:unknown,bodycast-sidecar:exited:none:no:unknown'
+NETWORK_INSPECT_FAILURE_REPORT="$(DOCKER_BACKEND_NETWORK_FAIL=1 run_inspector "$TEST_REPO")"
+assert_field "$NETWORK_INSPECT_FAILURE_REPORT" database_network_client_inventory unknown
+NETWORK_MEMBER_INSPECT_FAILURE_REPORT="$(DOCKER_BACKEND_NETWORK_OUTPUT=$'bodycast-db-prod\nbodycast-sidecar' DOCKER_INSPECT_FAIL=bodycast-sidecar run_inspector "$TEST_REPO")"
+assert_field "$NETWORK_MEMBER_INSPECT_FAILURE_REPORT" database_network_client_inventory unknown
+NETWORK_MALFORMED_DETAILS_REPORT="$(DOCKER_BACKEND_NETWORK_OUTPUT=$'bodycast-db-prod\nbodycast-sidecar' DOCKER_BACKEND_CLIENT_MALFORMED=1 run_inspector "$TEST_REPO")"
+assert_field "$NETWORK_MALFORMED_DETAILS_REPORT" database_network_client_inventory unknown
+if [[ "$NETWORK_MALFORMED_DETAILS_REPORT" == *'secret-raw-state'* ]]; then
+  echo 'Database network inventory leaked malformed container state.' >&2
+  exit 1
+fi
+NETWORK_INVALID_REPORT="$(DOCKER_BACKEND_NETWORK_OUTPUT=$'bodycast-db-prod\ninvalid/name' run_inspector "$TEST_REPO")"
+assert_field "$NETWORK_INVALID_REPORT" database_network_client_inventory unknown
+if [[ "$NETWORK_INVALID_REPORT" == *'invalid/name'* ]]; then
+  echo 'Database network inventory leaked an unvalidated container name.' >&2
+  exit 1
+fi
 if [[ "$IS_LINUX" == 1 ]]; then
   assert_field "$CLEAN_REPORT" route_diagnostic_status available
   assert_field "$CLEAN_REPORT" route_live_file_upstream bodycast-app-prod
@@ -883,6 +930,7 @@ assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_source_chan
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_target_date_changes_acknowledged_in_window unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" caddy_named_container_inventory unknown
+assert_field "$DOCKER_UNAVAILABLE_REPORT" database_network_client_inventory unavailable
 assert_field "$DOCKER_UNAVAILABLE_REPORT" deploy_rollback_pin_state unknown
 
 DOCKER_BRIDGE_UNAVAILABLE_REPORT="$(DOCKER_BRIDGE_NETWORK_FAIL=1 IP_DOCKER0_STATUS=absent run_inspector "$TEST_REPO")"

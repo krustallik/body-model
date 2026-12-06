@@ -1825,7 +1825,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["BodyCompositionReferenceMeasurement.reportData"])
       .toBe("jsonb|nullable=true|default=");
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals["BodyCompositionReferenceMeasurement_schema_version_check"])
-      .toBe("c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK ((((\"schemaVersion\" = 1) AND (\"reportData\" IS NULL)) OR ((\"schemaVersion\" = 2) AND (\"reportData\" IS NOT NULL))))");
+      .toBe("c|validated=true|table=\"BodyCompositionReferenceMeasurement\"|definition=CHECK (\"schemaVersion\" = 1 AND \"reportData\" IS NULL OR \"schemaVersion\" = 2 AND \"reportData\" IS NOT NULL)");
     for (const name of TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects) {
       expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name], `${name} postflight signature`).toBeTruthy();
     }

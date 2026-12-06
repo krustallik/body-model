@@ -87,6 +87,7 @@ case "$1:$2:$3" in
   inspect:--format:'{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}') printf 'bodycast-test-net\\n' ;;
   inspect:--format:'{{range .Config.Env}}{{println .}}{{end}}') printf 'DATABASE_URL=postgresql://bodycast-db-prod:5432/bodycast\\n' ;;
   inspect:--format:'{{json .NetworkSettings.Networks}}') printf '{"bodycast-test-net":{"IPAddress":"172.30.0.2","Aliases":["bodycast-db-prod"]}}\\n' ;;
+  exec:gymbeam-caddy:caddy) [[ "$#" == 6 && "$4" == validate && "$5" == --config && "$6" == /etc/caddy/Caddyfile ]] ;;
   image:inspect:*)
     candidate="\${!#}"
     if [[ "$candidate" == "$BODYCAST_TEST_IMAGE_ID" && "$BODYCAST_TEST_CONFIG_IMAGE_PRESENT" == true ]]; then printf '%s\\n' "$candidate"; exit 0; fi

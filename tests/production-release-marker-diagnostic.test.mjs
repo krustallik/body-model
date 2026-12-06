@@ -1,4 +1,5 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -41,7 +42,8 @@ function v2Marker() {
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "bodycast-release-marker-diagnostic-"));
   directories.push(root);
-  const gitDirectory = path.join(root, "git");
+  execFileSync("git", ["init", "--quiet", root]);
+  const gitDirectory = execFileSync("git", ["-C", root, "rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim();
   const markerDirectory = path.join(gitDirectory, "bodycast-production-release-marker");
   await mkdir(markerDirectory, { recursive: true });
   const backup = v2Marker();
@@ -75,7 +77,7 @@ async function fixture() {
   await writeFile(path.join(gitDirectory, "bodycast-production-pre-ddl-release"), serializePreviousAppProvenance(capture));
   await writeFile(path.join(markerDirectory, "marker"), marker);
   await writeFile(path.join(markerDirectory, "marker.blue-green-backup.fixture"), backup);
-  return { gitDirectory, markerDirectory, markerDirectoryPath: markerDirectory };
+  return { gitDirectory, markerDirectory, markerDirectoryPath: markerDirectory, repositoryRoot: root };
 }
 
 afterEach(async () => {
@@ -128,5 +130,17 @@ describe("sanitized production release marker diagnostic", () => {
     expect(summary.release_marker_state).toBe("unrecognized");
     expect(JSON.stringify(summary)).not.toContain("api-key-secret-value");
     expect(JSON.stringify(summary)).not.toContain("owner-token-secret-value");
+  });
+
+  it("uses the explicit checkout root when launched from the remote shell's home directory", async () => {
+    const input = await fixture();
+    const output = execFileSync(process.execPath, [path.join(process.cwd(), "scripts/production-release-marker-diagnostic.mjs")], {
+      cwd: os.tmpdir(),
+      encoding: "utf8",
+      env: { ...process.env, BODYCAST_DIAGNOSTIC_REPO_ROOT: input.repositoryRoot },
+    });
+    expect(output).toContain("release_marker_diagnostic_status=available\n");
+    expect(output).toContain("release_marker_backup_full_witness_matches=1\n");
+    expect(output).not.toContain(authorizationId);
   });
 });

@@ -816,13 +816,6 @@ if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
   else
     CADDY_ROUTES_PATH=""
   fi
-  if release_marker_summary="$(node scripts/production-release-marker-diagnostic.mjs 2>/dev/null)"; then
-    while IFS= read -r line; do
-      if [[ "$line" =~ ^[a-z][a-z0-9_]*=[A-Za-z0-9._-]+$ ]]; then printf '%s\n' "$line"; fi
-    done <<< "$release_marker_summary"
-  else
-    emit release_marker_diagnostic_status unavailable
-  fi
 fi
 
 DEPLOY_EXISTS=0
@@ -913,6 +906,29 @@ read -r COMMON_UID COMMON_GID COMMON_MODE <<< "$(stat_fields "$COMMON_DIR")"
 read -r INDEX_UID INDEX_GID INDEX_MODE <<< "$(stat_fields "$INDEX_PATH")"
 CHECKOUT_CLEAN=0
 if [[ "$STATUS_RC" == 0 && "$STATUS_DIRTY" == 0 ]]; then CHECKOUT_CLEAN=1; fi
+
+if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+  release_marker_summary=''
+  if [[ "$DEPLOY_PATH" == "$DEPLOY_CANONICAL" \
+    && "$GIT_ROOT_CANONICAL" == "$DEPLOY_CANONICAL" \
+    && "$DEPLOY_HAS_SYMLINK_COMPONENT" == 0 \
+    && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ \
+    && "$HEAD_SHA" == "${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-}" \
+    && "$ORIGIN_MAIN_SHA" == "$HEAD_SHA" \
+    && "$CHECKOUT_CLEAN" == 1 \
+    && "$(git_ro -C "$GIT_ROOT" ls-files --error-unmatch -- scripts/production-release-marker-diagnostic.mjs 2>/dev/null)" == scripts/production-release-marker-diagnostic.mjs ]]; then
+    if release_marker_summary="$(BODYCAST_DIAGNOSTIC_REPO_ROOT="$GIT_ROOT" \
+      node "$GIT_ROOT/scripts/production-release-marker-diagnostic.mjs" 2>/dev/null)"; then
+      while IFS= read -r line; do
+        if [[ "$line" =~ ^[a-z][a-z0-9_]*=[A-Za-z0-9._-]+$ ]]; then printf '%s\n' "$line"; fi
+      done <<< "$release_marker_summary"
+    else
+      emit release_marker_diagnostic_status unavailable
+    fi
+  else
+    emit release_marker_diagnostic_status checkout_not_verified
+  fi
+fi
 
 emit diagnostic_status complete
 emit deploy_path_exists "$(bool "$DEPLOY_EXISTS")"

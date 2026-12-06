@@ -118,7 +118,10 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
 
 function main() {
   try {
-    const gitDirectory = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim();
+    const repositoryRoot = process.env.BODYCAST_DIAGNOSTIC_REPO_ROOT ?? process.cwd();
+    const gitDirectory = execFileSync("git", ["-C", repositoryRoot, "rev-parse", "--absolute-git-dir"], {
+      encoding: "utf8",
+    }).trim();
     const markerDirectory = path.join(gitDirectory, "bodycast-production-release-marker");
     for (const [key, value] of Object.entries(summarizeProductionReleaseMarkers({ gitDirectory, markerDirectory }))) {
       if (!/^[a-z][a-z0-9_]*$/.test(key) || !/^[A-Za-z0-9._-]+$/.test(value)) throw new Error("Diagnostic output is malformed.");

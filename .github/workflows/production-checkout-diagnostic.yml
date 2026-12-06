@@ -267,8 +267,10 @@ jobs:
           {
             printf 'DEPLOY_PATH_B64=%s\n' "$DEPLOY_PATH_B64"
             printf 'BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE=%s\n' "$DIAGNOSTIC_SCOPE"
-            if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
+            if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy || "$DIAGNOSTIC_SCOPE" == checkout ]]; then
               printf 'BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA=%s\n' "$RELEASE_SHA"
+            fi
+            if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
               APP_LOG_PARSER_B64="$(base64 -w0 scripts/parse-production-app-logs.mjs)"
               [[ "$APP_LOG_PARSER_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ && ${#APP_LOG_PARSER_B64} -le 65536 ]] || {
                 echo "::error::Bounded production app-log parser payload is malformed."; exit 1;

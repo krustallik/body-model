@@ -25,9 +25,13 @@ fi
   exit 2
 }
 
-readonly DEPLOY_SHA="${DEPLOY_SHA:?DEPLOY_SHA is required}"
-readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$DEPLOY_SHA"
 if [[ -n "${BODYCAST_MIGRATOR_IMAGE:-}" ]]; then
+  [[ "${DEPLOY_SHA:-}" =~ ^[a-f0-9]{40}$ ]] || {
+    echo "BLOCKED: exact-SHA schema preflight requires a full lowercase release SHA." >&2
+    exit 2
+  }
+  readonly DEPLOY_SHA
+  readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$DEPLOY_SHA"
   [[ "$BODYCAST_MIGRATOR_IMAGE" == "$CI_MIGRATOR_IMAGE" ]] || {
     echo "BLOCKED: schema preflight was given a migrator image for a different release SHA." >&2
     exit 2

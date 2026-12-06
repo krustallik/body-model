@@ -432,6 +432,7 @@ describe("active production release entrypoints", () => {
     expect(preflight).toContain('readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$DEPLOY_SHA"');
     expect(preflight).toContain('[[ "$BODYCAST_MIGRATOR_IMAGE" == "$CI_MIGRATOR_IMAGE" ]]');
     expect(preflight).toMatch(/if \[\[ -n "\$\{BODYCAST_MIGRATOR_IMAGE:-\}" \]\]; then[\s\S]*?else\s+compose --profile tools build migrate\s+fi/);
+    expect(preflight).toMatch(/if \[\[ -n "\$\{BODYCAST_MIGRATOR_IMAGE:-\}" \]\]; then\s+\[\[ "\$\{DEPLOY_SHA:-\}" =~ \^\[a-f0-9\]\{40\}\$ \]\][\s\S]*?else\s+compose --profile tools build migrate\s+fi/);
     expect(migrationWorkflow).toContain("Download exact-SHA CI images for migration");
     expect(migrationWorkflow).toContain("Verify and prepare the exact-SHA CI migrator image");
     expect(migrationWorkflow).toContain("Load only the exact-SHA CI migrator image on production");

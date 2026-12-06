@@ -247,7 +247,15 @@ capture_pre_ddl_previous_release() {
       -e "s/^previousContainerId=[a-f0-9]{64}$/previousContainerId=$previous_container_id/" \
       "$record_path")"
     [[ "$normalized_existing_capture" == "$capture_text" ]] || {
-      echo "The existing pre-DDL recovery capture differs from fresh live app or database provenance; it was preserved for review." >&2
+      local -a differing_fields=()
+      local field stored_value live_value
+      while IFS='=' read -r field stored_value; do
+        [[ "$field" == "targetSha" || "$field" == "previousContainerId" ]] && continue
+        live_value="$(printf '%s\n' "$capture_text" | sed -n "s/^${field}=//p")"
+        [[ "$stored_value" == "$live_value" ]] || differing_fields+=("$field")
+      done < "$record_path"
+      printf 'The existing pre-DDL recovery capture differs from fresh live app or database provenance (fields: %s); it was preserved for review.\n' \
+        "${differing_fields[*]:-unclassified}" >&2
       return 1
     }
   fi

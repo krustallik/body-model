@@ -557,6 +557,8 @@ describe("maintenance-first deploy fail-closed checks", () => {
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("differs from fresh live app or database provenance");
+    expect(result.stderr).toContain("preDdlSchemaInventoryDigest");
+    expect(result.stderr).toContain("preDdlDatabaseCompatibilityDigest");
     expect(readFileSync(recordPath, "utf8")).toBe(originalCapture);
     expect(readFileSync(path.join(fixture.root, "image-rollback"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
     expect(appState(fixture)).toMatchObject({ status: "healthy", present: "true" });

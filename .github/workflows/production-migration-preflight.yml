@@ -432,12 +432,15 @@ jobs:
           CADDY_ROUTES_PATH: ${{ secrets.CADDY_ROUTES_PATH }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          PREFLIGHT_RUN_ID: ${{ github.run_id }}
+          PREFLIGHT_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -Eeuo pipefail
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
           MANIFEST_ID_B64="$(printf '%s' "$MANIFEST_ID" | base64 -w0)"
+          [[ "$PREFLIGHT_RUN_ID" =~ ^[1-9][0-9]*$ && "$PREFLIGHT_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2
           REMOTE_SCRIPT="$(cat <<'REMOTE'
           set -Eeuo pipefail
           RELEASE_SHA="$1"
@@ -445,8 +448,11 @@ jobs:
           APP_HOST="$(printf '%s' "$3" | base64 --decode)"
           CADDY_ROUTES_PATH="$(printf '%s' "$4" | base64 --decode)"
           MANIFEST_ID="$(printf '%s' "$5" | base64 --decode)"
+          PREFLIGHT_RUN_ID="$6"
+          PREFLIGHT_RUN_ATTEMPT="$7"
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_PATH" == /* \
-            && "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* ]] || exit 2
+            && "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* \
+            && "$PREFLIGHT_RUN_ID" =~ ^[1-9][0-9]*$ && "$PREFLIGHT_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2
           cd -- "$DEPLOY_PATH"
           [[ "$(git rev-parse --show-toplevel)" == "$DEPLOY_PATH" \
             && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
@@ -480,11 +486,13 @@ jobs:
             APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
             BODYCAST_DEPLOY_SHA="$RELEASE_SHA" BODYCAST_CAPTURE_PRE_DDL_RELEASE=1 \
             BODYCAST_PRESERVE_PRIOR_APP="$PRESERVE_PRIOR_APP" \
+            BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ID="$PREFLIGHT_RUN_ID" \
+            BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ATTEMPT="$PREFLIGHT_RUN_ATTEMPT" \
             exec bash scripts/production-traffic-cutover.sh maintenance
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
-          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$RELEASE_SHA' '$DEPLOY_PATH_B64' '$APP_HOST_B64' '$ROUTES_PATH_B64' '$MANIFEST_ID_B64'"
+          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$RELEASE_SHA' '$DEPLOY_PATH_B64' '$APP_HOST_B64' '$ROUTES_PATH_B64' '$MANIFEST_ID_B64' '$PREFLIGHT_RUN_ID' '$PREFLIGHT_RUN_ATTEMPT'"
           timeout 20m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 \
             "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"

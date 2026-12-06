@@ -555,6 +555,10 @@ describe("active production release entrypoints", () => {
     expect(capture).toContain("--pre-maintenance \\");
     expect(capture).toContain("bodycast_assert_current_main_sha \"$target_sha\"");
     expect(workflow).toContain("BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID=\"$MANIFEST_ID\"");
+    expect(workflow).toContain("PREFLIGHT_RUN_ID: ${{ github.run_id }}");
+    expect(workflow).toContain("PREFLIGHT_RUN_ATTEMPT: ${{ github.run_attempt }}");
+    expect(workflow).toContain("BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ID=\"$PREFLIGHT_RUN_ID\"");
+    expect(workflow).toContain("BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ATTEMPT=\"$PREFLIGHT_RUN_ATTEMPT\"");
     expect(capture).toContain('[[ "${BODYCAST_CAPTURE_PRE_DDL_RELEASE:-0}" == "1" ]]');
   });
 

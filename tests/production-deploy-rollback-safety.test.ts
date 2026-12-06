@@ -530,6 +530,57 @@ describe("maintenance-first deploy fail-closed checks", () => {
     expect(appState(fixture)).toMatchObject({ status: "exited", present: "false" });
   }, 30_000);
 
+  it.skipIf(!bashAvailable)("archives and rebases stale pre-DDL provenance only for allowlisted current-app and schema changes", () => {
+    const fixture = createFixture();
+    const recordPath = path.join(fixture.repo, ".git", "bodycast-production-pre-ddl-release");
+    const archivePath = path.join(fixture.repo, ".git", `bodycast-production-pre-ddl-release.archive-${fixture.candidateSha}-123456-2`);
+    const report = JSON.parse(readFileSync(path.join(fixture.root, "previous-db-report.json"), "utf8"));
+    const [originalContainer] = JSON.parse(readFileSync(path.join(fixture.root, "app-inspect.json"), "utf8"));
+    const oldImagePin = "bodycast-app:rollback-preflight-40123456790-1";
+    const oldCapture = serializePreviousAppProvenance(capturePreviousAppProvenance({
+      container: originalContainer,
+      databaseReport: report,
+      targetSha: PREVIOUS_SHA,
+      imagePin: oldImagePin,
+    }));
+    writeFileSync(recordPath, oldCapture, { mode: 0o600 });
+    writeFileSync(path.join(fixture.root, "image-rollback-preflight-40123456790-1"), `${PREVIOUS_IMAGE_ID}\n`);
+    const current = replaceCurrentAppAndDatabase(fixture);
+    writeFileSync(path.join(fixture.root, "app-restart"), "unless-stopped\n");
+
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh maintenance", {
+      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_CAPTURE_PRE_DDL_RELEASE: "1",
+      BODYCAST_PRESERVE_PRIOR_APP: "0",
+      BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ID: "123456",
+      BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ATTEMPT: "2",
+      ASSERT_CAPTURE_BEFORE_STOP: "1",
+    });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const refreshed = parsePreviousAppProvenance(readFileSync(recordPath, "utf8"));
+    expect(refreshed).toMatchObject({
+      targetSha: fixture.candidateSha,
+      previousImageId: current.appImageId,
+      previousContainerId: current.appContainerId,
+      previousImagePin: "bodycast-app:rollback-preflight-123456-2",
+      preDdlDatabaseIdentityDigest: capturePreviousAppProvenance({
+        container: originalContainer,
+        databaseReport: report,
+        targetSha: PREVIOUS_SHA,
+      }).preDdlDatabaseIdentityDigest,
+    });
+    expect(refreshed.preDdlSchemaInventoryDigest).not.toBe(
+      capturePreviousAppProvenance({ container: originalContainer, databaseReport: report, targetSha: PREVIOUS_SHA }).preDdlSchemaInventoryDigest,
+    );
+    expect(readFileSync(archivePath, "utf8")).toBe(oldCapture);
+    expect(readFileSync(path.join(fixture.root, "image-rollback-preflight-40123456790-1"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "image-rollback-preflight-123456-2"), "utf8").trim()).toBe(current.appImageId);
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
+    expect(appState(fixture)).toMatchObject({ status: "exited", present: "false" });
+    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("capture-and-pin-verified-before-stop");
+  }, 30_000);
+
   it.skipIf(!bashAvailable)("preserves an existing pre-DDL capture when fresh database provenance differs", () => {
     const fixture = createFixture();
     const recordPath = path.join(fixture.repo, ".git", "bodycast-production-pre-ddl-release");
@@ -546,8 +597,7 @@ describe("maintenance-first deploy fail-closed checks", () => {
     writeFileSync(path.join(fixture.root, "image-rollback"), `${PREVIOUS_IMAGE_ID}\n`);
     writeFileSync(reportPath, JSON.stringify({
       ...originalReport,
-      objects: originalReport.objects.map((object: { name: string; [key: string]: unknown }) =>
-        object.name === "DailyModelState" ? { ...object, signature: "changed schema" } : object),
+      identity: { ...originalReport.identity, database: "unexpected-database-identity" },
     }) + "\n");
 
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh maintenance", {
@@ -556,12 +606,12 @@ describe("maintenance-first deploy fail-closed checks", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("differs from fresh live app or database provenance");
-    expect(result.stderr).toContain("preDdlSchemaInventoryDigest");
-    expect(result.stderr).toContain("preDdlDatabaseCompatibilityDigest");
+    expect(result.stderr).toContain("differs in non-refreshable fields");
+    expect(result.stderr).toContain("preDdlDatabaseIdentityDigest");
     expect(readFileSync(recordPath, "utf8")).toBe(originalCapture);
     expect(readFileSync(path.join(fixture.root, "image-rollback"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
     expect(appState(fixture)).toMatchObject({ status: "healthy", present: "true" });
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(readFileSync(path.join(fixture.root, "docker.log"), "utf8")).not.toContain("compose-stop-app");
   }, 30_000);
 

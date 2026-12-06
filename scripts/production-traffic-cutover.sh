@@ -247,16 +247,70 @@ capture_pre_ddl_previous_release() {
       -e "s/^previousContainerId=[a-f0-9]{64}$/previousContainerId=$previous_container_id/" \
       "$record_path")"
     [[ "$normalized_existing_capture" == "$capture_text" ]] || {
-      local -a differing_fields=()
-      local field stored_value live_value
+      local -a differing_fields=() unsafe_fields=() capture_args
+      local field stored_value live_value refresh_run_id refresh_attempt new_image_pin archive_path
       while IFS='=' read -r field stored_value; do
         [[ "$field" == "targetSha" || "$field" == "previousContainerId" ]] && continue
         live_value="$(printf '%s\n' "$capture_text" | sed -n "s/^${field}=//p")"
         [[ "$stored_value" == "$live_value" ]] || differing_fields+=("$field")
       done < "$record_path"
-      printf 'The existing pre-DDL recovery capture differs from fresh live app or database provenance (fields: %s); it was preserved for review.\n' \
-        "${differing_fields[*]:-unclassified}" >&2
-      return 1
+      for field in "${differing_fields[@]}"; do
+        case "$field" in
+          provenanceKind|previousSha|previousImageId|previousRuntimeConfigDigest|preDdlMigrationHistoryDigest|preDdlSchemaInventoryDigest|preDdlDatabaseCompatibilityDigest) ;;
+          schemaVersion) [[ "$existing_schema" == "2" ]] || unsafe_fields+=("$field") ;;
+          *) unsafe_fields+=("$field") ;;
+        esac
+      done
+      if [[ ${#unsafe_fields[@]} -gt 0 ]]; then
+        printf 'The existing pre-DDL recovery capture differs in non-refreshable fields (fields: %s); it was preserved.\n' \
+          "${unsafe_fields[*]}" >&2
+        return 1
+      fi
+      refresh_run_id="${BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ID:-}"
+      refresh_attempt="${BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ATTEMPT:-}"
+      [[ "$refresh_run_id" =~ ^[1-9][0-9]*$ && "$refresh_attempt" =~ ^[1-9][0-9]*$ ]] || {
+        echo "Refreshing stale pre-DDL capture requires the current protected workflow attempt identity." >&2
+        return 1
+      }
+      new_image_pin="bodycast-app:rollback-preflight-$refresh_run_id-$refresh_attempt"
+      archive_path="$git_dir/bodycast-production-pre-ddl-release.archive-$target_sha-$refresh_run_id-$refresh_attempt"
+      if docker image inspect --format '{{.Id}}' "$new_image_pin" >/dev/null 2>&1 \
+        || [[ -e "$archive_path" || -L "$archive_path" ]]; then
+        echo "The attempt-bound recovery image pin or preserved capture archive already exists." >&2
+        return 1
+      fi
+      capture_args=(capture "$target_sha" "$new_image_pin")
+      [[ -z "$preflight_result_path" ]] || capture_args+=(--pre-maintenance-result "$preflight_result_path")
+      if ! capture_text="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" "${capture_args[@]}")"; then
+        echo "Fresh prior-app provenance could not be verified against the read-only pre-maintenance snapshot." >&2
+        return 1
+      fi
+      previous_image_id="$(printf '%s\n' "$capture_text" | sed -n 's/^previousImageId=//p')"
+      [[ "$previous_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+        echo "Fresh prior-app image identity is invalid; the existing capture was preserved." >&2
+        return 1
+      }
+      if ! docker image tag "$previous_image_id" "$new_image_pin"; then
+        echo "Could not create the attempt-bound prior-app image pin; the existing capture was preserved." >&2
+        return 1
+      fi
+      if ! pinned_id="$(docker image inspect --format '{{.Id}}' "$new_image_pin")"; then
+        echo "Could not verify the attempt-bound prior-app image pin; the existing capture was preserved." >&2
+        return 1
+      fi
+      [[ "$pinned_id" == "$previous_image_id" ]] || {
+        echo "Fresh prior-app image pin does not match the captured immutable image." >&2
+        return 1
+      }
+      if ! ln -- "$record_path" "$archive_path"; then
+        echo "Could not preserve the previous recovery capture; the canonical capture was left unchanged." >&2
+        return 1
+      fi
+      if ! sync -f "$archive_path"; then
+        echo "Could not durably sync the previous recovery capture archive; migration remains blocked." >&2
+        return 1
+      fi
+      echo "Refreshed stale pre-DDL capture from the healthy current app and exact read-only database snapshot; prior capture retained in the Git metadata archive."
     }
   fi
   provenance_kind="$(printf '%s\n' "$capture_text" | sed -n 's/^provenanceKind=//p')"
@@ -280,22 +334,28 @@ capture_pre_ddl_previous_release() {
       echo "A previous-app image pin already exists without its recovery capture." >&2
       return 1
     fi
-    docker image tag "$previous_image_id" bodycast-app:rollback
-    pinned_id="$(docker image inspect --format '{{.Id}}' bodycast-app:rollback)"
+    docker image tag "$previous_image_id" bodycast-app:rollback || {
+      echo "Could not pin the immutable prior-app image." >&2; return 1;
+    }
+    pinned_id="$(docker image inspect --format '{{.Id}}' bodycast-app:rollback)" || {
+      echo "Could not verify the immutable prior-app image pin." >&2; return 1;
+    }
     [[ "$pinned_id" == "$previous_image_id" ]] || { echo "Prior-app image pin does not match the captured immutable image." >&2; return 1; }
   fi
-  record_tmp="$(mktemp "$git_dir/bodycast-production-pre-ddl-release.new.XXXXXX")"
+  record_tmp="$(mktemp "$git_dir/bodycast-production-pre-ddl-release.new.XXXXXX")" || {
+    echo "Could not create a temporary recovery capture file." >&2; return 1;
+  }
   trap 'rm -f -- "$record_tmp"' RETURN
-  chmod 600 "$record_tmp"
-  printf '%s\n' "$capture_text" > "$record_tmp"
-  sync -f "$record_tmp"
+  chmod 600 "$record_tmp" || { echo "Could not secure the temporary recovery capture file." >&2; return 1; }
+  printf '%s\n' "$capture_text" > "$record_tmp" || { echo "Could not write the recovery capture." >&2; return 1; }
+  sync -f "$record_tmp" || { echo "Could not durably sync the recovery capture." >&2; return 1; }
   if [[ "$existing_capture" == "true" ]]; then
-    mv -f -- "$record_tmp" "$record_path"
+    mv -f -- "$record_tmp" "$record_path" || { echo "Could not atomically update the recovery capture." >&2; return 1; }
   else
-    ln -- "$record_tmp" "$record_path"
+    ln -- "$record_tmp" "$record_path" || { echo "Could not publish the recovery capture." >&2; return 1; }
   fi
-  rm -f -- "$record_tmp"
-  sync -f "$git_dir"
+  rm -f -- "$record_tmp" || { echo "Could not remove the temporary recovery capture link." >&2; return 1; }
+  sync -f "$git_dir" || { echo "Could not durably sync the recovery capture directory." >&2; return 1; }
   trap - RETURN
   echo "Captured versioned prior-app provenance and read-only pre-DDL database compatibility digests for manual cutback."
 }

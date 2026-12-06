@@ -477,6 +477,7 @@ assert_field "$CLEAN_REPORT" status_exit_code 0
 assert_field "$CLEAN_REPORT" tracked_unstaged_path_count 0
 assert_field "$CLEAN_REPORT" tracked_staged_path_count 0
 assert_field "$CLEAN_REPORT" untracked_path_count 0
+assert_field "$CLEAN_REPORT" release_marker_diagnostic_status unavailable
 assert_field "$CLEAN_REPORT" docker_daemon_available yes
 assert_field "$CLEAN_REPORT" docker_default_bridge_network_status available
 assert_field "$CLEAN_REPORT" docker0_interface_status present

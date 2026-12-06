@@ -1,0 +1,132 @@
+import { execFileSync } from "node:child_process";
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parsePreviousAppProvenance, validatePreviousAppProvenance } from "./production-previous-app-provenance.mjs";
+import { matchesPreDdlCaptureMarkerWitness, parseSchemaDeployMarker } from "./production-schema-deploy-handoff.mjs";
+
+const SHA = /^[a-f0-9]{40}$/;
+const DIGEST = /^[a-f0-9]{64}$/;
+const SAFE_MANIFESTS = new Set(["training-session-context-v1"]);
+const SAFE_STATES = new Set(["schema-applied", "app-ready"]);
+
+function safeReadRegularFile(filePath, maxBytes = 4096) {
+  const stat = lstatSync(filePath);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > maxBytes) return null;
+  return readFileSync(filePath, "utf8");
+}
+
+function compareProvenance(backup, current) {
+  return ["manifestId", "workflowRunId", "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState"]
+    .every((key) => backup[key] === current[key]);
+}
+
+export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirectory }) {
+  const unavailable = {
+    release_marker_diagnostic_status: "unavailable",
+    release_marker_version: "unavailable",
+    release_marker_manifest: "unavailable",
+    release_marker_state: "unavailable",
+    release_marker_schema_origin_sha: "unavailable",
+    release_marker_deploy_sha: "unavailable",
+    pre_ddl_capture_status: "unavailable",
+    pre_ddl_capture_target_sha: "unavailable",
+    release_marker_backup_count: "unavailable",
+    release_marker_backup_capture_sha_matches: "unavailable",
+    release_marker_backup_provenance_matches: "unavailable",
+    release_marker_backup_source_digest_matches: "unavailable",
+    release_marker_backup_lineage_matches: "unavailable",
+    release_marker_backup_full_witness_matches: "unavailable",
+  };
+  try {
+    if (typeof gitDirectory !== "string" || !path.isAbsolute(gitDirectory)
+      || typeof markerDirectory !== "string" || !path.isAbsolute(markerDirectory)) return unavailable;
+    const markerDirectoryStat = lstatSync(markerDirectory);
+    if (!markerDirectoryStat.isDirectory() || markerDirectoryStat.isSymbolicLink()) return unavailable;
+    const markerPath = path.join(markerDirectory, "marker");
+    const currentText = safeReadRegularFile(markerPath);
+    const currentParsed = parseSchemaDeployMarker(currentText);
+    const current = currentParsed.marker;
+    const capturePath = path.join(gitDirectory, "bodycast-production-pre-ddl-release");
+    let capture;
+    try {
+      const captureText = safeReadRegularFile(capturePath);
+      capture = parsePreviousAppProvenance(captureText);
+      validatePreviousAppProvenance(capture);
+    } catch {
+      capture = null;
+    }
+    const backupPrefix = `${markerPath}.blue-green-backup.`;
+    const backupNames = readdirSync(markerDirectory).filter((name) => name.startsWith(path.basename(backupPrefix)));
+    if (backupNames.length > 256) return unavailable;
+
+    let captureShaMatches = 0;
+    let provenanceMatches = 0;
+    let sourceDigestMatches = 0;
+    let lineageMatches = 0;
+    let fullWitnessMatches = 0;
+    if (capture) {
+      for (const name of backupNames) {
+        const backupText = safeReadRegularFile(path.join(markerDirectory, name));
+        if (backupText === null) continue;
+        let backup;
+        try {
+          backup = parseSchemaDeployMarker(backupText).marker;
+        } catch {
+          continue;
+        }
+        const backupSha = backup.schemaVersion === 3 ? backup.deploySha : backup.releaseSha;
+        if (backupSha === capture.targetSha) captureShaMatches += 1;
+        if (compareProvenance(backup, current)) provenanceMatches += 1;
+        if (current.schemaVersion === 3 && current.sourceMarkerDigest === parseSchemaDeployMarker(backupText).digest) {
+          sourceDigestMatches += 1;
+        }
+        const backupOrigin = backup.schemaVersion === 3 ? backup.migrationOriginSha : backup.releaseSha;
+        const currentOrigin = current.schemaVersion === 3 ? current.migrationOriginSha : current.releaseSha;
+        if ((current.schemaVersion === 3 && backup.schemaVersion === 2 && backup.releaseSha === currentOrigin)
+          || (current.schemaVersion === 3 && backup.schemaVersion === 3 && backupOrigin === currentOrigin)
+          || (current.schemaVersion === 2 && backup.schemaVersion === 2 && backup.releaseSha === currentOrigin)) {
+          lineageMatches += 1;
+        }
+        if (matchesPreDdlCaptureMarkerWitness(backupText, currentText, capture.targetSha)) fullWitnessMatches += 1;
+      }
+    }
+
+    const currentReleaseSha = current.schemaVersion === 3 ? current.deploySha : current.releaseSha;
+    const schemaOriginSha = current.schemaVersion === 3 ? current.migrationOriginSha : current.releaseSha;
+    const values = {
+      release_marker_diagnostic_status: "available",
+      release_marker_version: String(current.schemaVersion),
+      release_marker_manifest: SAFE_MANIFESTS.has(current.manifestId) ? current.manifestId : "unrecognized",
+      release_marker_state: SAFE_STATES.has(current.state) ? current.state : "unrecognized",
+      release_marker_schema_origin_sha: SHA.test(schemaOriginSha) ? schemaOriginSha : "invalid",
+      release_marker_deploy_sha: SHA.test(currentReleaseSha) ? currentReleaseSha : "invalid",
+      pre_ddl_capture_status: capture ? "valid" : "missing_or_invalid",
+      pre_ddl_capture_target_sha: capture && SHA.test(capture.targetSha) ? capture.targetSha : "unavailable",
+      release_marker_backup_count: String(backupNames.length),
+      release_marker_backup_capture_sha_matches: capture ? String(captureShaMatches) : "unavailable",
+      release_marker_backup_provenance_matches: capture ? String(provenanceMatches) : "unavailable",
+      release_marker_backup_source_digest_matches: capture && current.schemaVersion === 3 ? String(sourceDigestMatches) : "not_applicable",
+      release_marker_backup_lineage_matches: capture ? String(lineageMatches) : "unavailable",
+      release_marker_backup_full_witness_matches: capture ? String(fullWitnessMatches) : "unavailable",
+    };
+    return values;
+  } catch {
+    return unavailable;
+  }
+}
+
+function main() {
+  try {
+    const gitDirectory = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { encoding: "utf8" }).trim();
+    const markerDirectory = path.join(gitDirectory, "bodycast-production-release-marker");
+    for (const [key, value] of Object.entries(summarizeProductionReleaseMarkers({ gitDirectory, markerDirectory }))) {
+      if (!/^[a-z][a-z0-9_]*$/.test(key) || !/^[A-Za-z0-9._-]+$/.test(value)) throw new Error("Diagnostic output is malformed.");
+      process.stdout.write(`${key}=${value}\n`);
+    }
+  } catch {
+    process.stdout.write("release_marker_diagnostic_status=unavailable\n");
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main();

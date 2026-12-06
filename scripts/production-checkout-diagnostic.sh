@@ -816,6 +816,13 @@ if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
   else
     CADDY_ROUTES_PATH=""
   fi
+  if release_marker_summary="$(node scripts/production-release-marker-diagnostic.mjs 2>/dev/null)"; then
+    while IFS= read -r line; do
+      if [[ "$line" =~ ^[a-z][a-z0-9_]*=[A-Za-z0-9._-]+$ ]]; then printf '%s\n' "$line"; fi
+    done <<< "$release_marker_summary"
+  else
+    emit release_marker_diagnostic_status unavailable
+  fi
 fi
 
 DEPLOY_EXISTS=0

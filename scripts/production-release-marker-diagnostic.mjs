@@ -3,7 +3,11 @@ import { lstatSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parsePreviousAppProvenance, validatePreviousAppProvenance } from "./production-previous-app-provenance.mjs";
-import { matchesPreDdlCaptureMarkerWitness, parseSchemaDeployMarker } from "./production-schema-deploy-handoff.mjs";
+import {
+  matchesPreDdlCaptureMarkerWitness,
+  parseSchemaDeployMarker,
+  validateSchemaDeployHandoffMarker,
+} from "./production-schema-deploy-handoff.mjs";
 
 const SHA = /^[a-f0-9]{40}$/;
 const SAFE_MANIFESTS = new Set(["training-session-context-v1"]);
@@ -42,6 +46,7 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
     release_marker_capture_backup_provenance_matches: "unavailable",
     release_marker_capture_backup_source_digest_matches: "unavailable",
     release_marker_capture_backup_lineage_matches: "unavailable",
+    release_marker_capture_source_chain_matches: "unavailable",
   };
   try {
     if (typeof gitDirectory !== "string" || !path.isAbsolute(gitDirectory)
@@ -75,6 +80,7 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
     let captureProvenanceMatches = 0;
     let captureSourceDigestMatches = 0;
     let captureLineageMatches = 0;
+    const parsedBackups = [];
     if (capture) {
       for (const name of backupNames) {
         const backupText = safeReadRegularFile(path.join(markerDirectory, name));
@@ -85,6 +91,7 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
         } catch {
           continue;
         }
+        parsedBackups.push({ text: backupText, digest: parseSchemaDeployMarker(backupText).digest, marker: backup });
         const backupSha = backup.schemaVersion === 3 ? backup.deploySha : backup.releaseSha;
         const captureShaMatch = backupSha === capture.targetSha;
         const manifestMatch = backup.manifestId === "training-session-context-v1"
@@ -115,6 +122,53 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
       }
     }
 
+    let captureSourceChainMatches = 0;
+    if (capture && current.schemaVersion === 3 && /^[a-f0-9]{64}$/.test(current.compatibilityDigest)) {
+      let currentMarkerAdmitted = false;
+      try {
+        validateSchemaDeployHandoffMarker(currentText);
+        currentMarkerAdmitted = true;
+      } catch {
+        currentMarkerAdmitted = false;
+      }
+      for (const captureBackup of parsedBackups) {
+        if (captureBackup.marker.schemaVersion === 3) {
+          try {
+            validateSchemaDeployHandoffMarker(captureBackup.text);
+          } catch {
+            continue;
+          }
+        }
+        const captureBackupSha = captureBackup.marker.schemaVersion === 3
+          ? captureBackup.marker.deploySha : captureBackup.marker.releaseSha;
+        if (captureBackupSha !== capture.targetSha) continue;
+        for (const sourceBackup of parsedBackups) {
+          if (sourceBackup.digest === captureBackup.digest || current.sourceMarkerDigest !== sourceBackup.digest) continue;
+          const sourceMarker = sourceBackup.marker;
+          let sourceMarkerAdmitted = false;
+          try {
+            validateSchemaDeployHandoffMarker(sourceBackup.text);
+            sourceMarkerAdmitted = true;
+          } catch {
+            sourceMarkerAdmitted = false;
+          }
+          const currentOrigin = current.migrationOriginSha;
+          const sourceMatchesCurrent = currentMarkerAdmitted && sourceMarkerAdmitted
+            && sourceMarker.schemaVersion === 3
+            && compareProvenance(sourceMarker, current)
+            && sourceMarker.manifestId === current.manifestId
+            && ["schema-applied", "app-ready"].includes(sourceMarker.state)
+            && ["schema-applied", "app-ready"].includes(current.state)
+            && sourceMarker.migrationOriginSha === currentOrigin
+            && /^[a-f0-9]{64}$/.test(sourceMarker.compatibilityDigest);
+          if (sourceMatchesCurrent
+            && matchesPreDdlCaptureMarkerWitness(captureBackup.text, sourceBackup.text, capture.targetSha)) {
+            captureSourceChainMatches += 1;
+          }
+        }
+      }
+    }
+
     const currentReleaseSha = current.schemaVersion === 3 ? current.deploySha : current.releaseSha;
     const schemaOriginSha = current.schemaVersion === 3 ? current.migrationOriginSha : current.releaseSha;
     const values = {
@@ -140,6 +194,7 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
       release_marker_capture_backup_provenance_matches: capture ? String(captureProvenanceMatches) : "unavailable",
       release_marker_capture_backup_source_digest_matches: capture && current.schemaVersion === 3 ? String(captureSourceDigestMatches) : "not_applicable",
       release_marker_capture_backup_lineage_matches: capture ? String(captureLineageMatches) : "unavailable",
+      release_marker_capture_source_chain_matches: capture ? String(captureSourceChainMatches) : "unavailable",
     };
     return values;
   } catch {

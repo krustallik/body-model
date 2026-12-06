@@ -39,6 +39,24 @@ function v2Marker() {
   ].join("\n");
 }
 
+function v3Marker({ deploy, sourceDigest, state = "app-ready" }) {
+  return [
+    "schemaVersion=3",
+    "manifestId=training-session-context-v1",
+    `migrationOriginSha=${originSha}`,
+    `deploySha=${deploy}`,
+    `state=${state}`,
+    "workflowRunId=40123456792",
+    "workflowRunAttempt=1",
+    `authorizationId=${authorizationId}`,
+    `lineageDigest=${"d".repeat(64)}`,
+    "spawnState=started",
+    `sourceMarkerDigest=${sourceDigest}`,
+    `compatibilityDigest=${"c".repeat(64)}`,
+    "",
+  ].join("\n");
+}
+
 async function fixture() {
   const root = await mkdtemp(path.join(os.tmpdir(), "bodycast-release-marker-diagnostic-"));
   directories.push(root);
@@ -109,9 +127,40 @@ describe("sanitized production release marker diagnostic", () => {
       release_marker_capture_backup_provenance_matches: "1",
       release_marker_capture_backup_source_digest_matches: "1",
       release_marker_capture_backup_lineage_matches: "1",
+      release_marker_capture_source_chain_matches: "0",
     });
     expect(JSON.stringify(summary)).not.toContain(authorizationId);
     expect(JSON.stringify(summary)).not.toContain("previousContainerId");
+  });
+
+  it("recognizes a verified two-hop V3 source chain rooted at the pre-DDL capture", async () => {
+    const input = await fixture();
+    const markerPath = path.join(input.markerDirectoryPath, "marker");
+    const captureBackupPath = path.join(input.markerDirectoryPath, "marker.blue-green-backup.capture");
+    const sourceBackupPath = path.join(input.markerDirectoryPath, "marker.blue-green-backup.source");
+    const captureBackup = v3Marker({ deploy: originSha, sourceDigest: "a".repeat(64), state: "schema-applied" });
+    const captureBackupDigest = parseSchemaDeployMarker(captureBackup).digest;
+    const sourceBackup = v3Marker({ deploy: "9".repeat(40), sourceDigest: captureBackupDigest });
+    const sourceBackupDigest = parseSchemaDeployMarker(sourceBackup).digest;
+    const currentMarker = v3Marker({ deploy: deploySha, sourceDigest: sourceBackupDigest });
+
+    await writeFile(captureBackupPath, captureBackup);
+    await writeFile(sourceBackupPath, sourceBackup);
+    await writeFile(markerPath, currentMarker);
+
+    const summary = summarizeProductionReleaseMarkers(input);
+    expect(summary.release_marker_capture_source_chain_matches).toBe("1");
+    expect(summary.release_marker_backup_full_witness_matches).toBe("0");
+
+    const malformedSourceBackup = sourceBackup.replace(`deploySha=${"9".repeat(40)}`, "deploySha=invalid");
+    const malformedSourceDigest = parseSchemaDeployMarker(malformedSourceBackup).digest;
+    await writeFile(sourceBackupPath, malformedSourceBackup);
+    await writeFile(markerPath, currentMarker.replace(sourceBackupDigest, malformedSourceDigest));
+    expect(summarizeProductionReleaseMarkers(input).release_marker_capture_source_chain_matches).toBe("0");
+
+    await writeFile(sourceBackupPath, sourceBackup);
+    await writeFile(markerPath, currentMarker.replace(sourceBackupDigest, "e".repeat(64)));
+    expect(summarizeProductionReleaseMarkers(input).release_marker_capture_source_chain_matches).toBe("0");
   });
 
   it("reports a source digest mismatch as zero full witness matches", async () => {

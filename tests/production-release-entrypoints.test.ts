@@ -144,6 +144,8 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("export GIT_OPTIONAL_LOCKS=0");
     expect(workflow).toContain("BODYCAST_DB_PREFLIGHT_MANIFEST=training-session-context-v1");
     expect(workflow).toContain("bash scripts/production-db-target.sh --pre-maintenance-snapshot bodycast-db-prod");
+    const cutover = readFileSync(resolve("scripts/production-traffic-cutover.sh"), "utf8");
+    expect(cutover).toMatch(/if \[\[ "\$manifest_id" == "training-session-context-v1" \]\] \\\s*&& bodycast_verify_exact_maintenance_route[\s\S]*?restore-captured-app-network/);
     const databaseDiagnostic = workflow.slice(workflow.indexOf("      - name: Inspect production database schema read-only"), workflow.indexOf("      - name: Remove temporary SSH credentials"));
     const writerDrainGateIndex = databaseDiagnostic.indexOf("bash scripts/production-writer-drain.sh --assert");
     const databaseScanIndex = databaseDiagnostic.indexOf("bash scripts/production-db-target.sh --pre-maintenance-snapshot bodycast-db-prod");

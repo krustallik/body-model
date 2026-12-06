@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -25,15 +25,22 @@ function fixture() {
   const bin = path.join(root, "bin");
   const routes = path.join(root, "routes");
   const gitDir = path.join(root, ".git");
+  const networkStatePath = path.join(root, "network-state");
+  const compatibilityReportPath = path.join(root, "database-report.json");
+  const dockerTracePath = path.join(root, "docker-trace.jsonl");
   mkdirSync(bin);
   mkdirSync(routes);
   mkdirSync(gitDir);
   const dockerPath = path.resolve("scripts/production-writer-drain.sh");
   const fakeDocker = `#!/usr/bin/env node
+import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
 const joined = args.join(" ");
 const target = args.at(-1);
 const emit = (value) => process.stdout.write(value);
+const networkState = process.env.BODYCAST_FAKE_NETWORK_STATE_FILE && existsSync(process.env.BODYCAST_FAKE_NETWORK_STATE_FILE)
+  ? readFileSync(process.env.BODYCAST_FAKE_NETWORK_STATE_FILE, "utf8").trim() : "";
+if (process.env.BODYCAST_FAKE_DOCKER_TRACE) appendFileSync(process.env.BODYCAST_FAKE_DOCKER_TRACE, JSON.stringify({ args, target }) + "\\n");
 if (args[0] === "info") process.exit(0);
 if (args[0] === "ps") { emit(process.env.BODYCAST_FAKE_APP_PRESENT === "0" ? "" : "bodycast-app-prod\\n"); process.exit(0); }
 if (args[0] === "compose") {
@@ -43,9 +50,17 @@ if (args[0] === "compose") {
 if (args[0] === "inspect") {
   const format = args[2] ?? "";
   const isDb = target === "bodycast-db-prod";
+  if (isDb && format.includes("{{.Id}}|{{.Name}}|{{with index .NetworkSettings.Networks")) {
+    emit("${dbId}|/bodycast-db-prod|172.20.0.2\\n");
+    process.exit(0);
+  }
   if (!isDb && format.includes("|")) {
-    emit(["${appId}", process.env.BODYCAST_FAKE_APP_IMAGE ?? "${appImage}", process.env.BODYCAST_FAKE_APP_SHA ?? "${releaseSha}",
-      process.env.BODYCAST_FAKE_APP_STATUS ?? "running", process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy", "unless-stopped"].join("|"));
+    const connected = networkState === "connected";
+    const values = ["${appId}", process.env.BODYCAST_FAKE_APP_IMAGE ?? "${appImage}", process.env.BODYCAST_FAKE_APP_SHA ?? "${releaseSha}",
+      process.env.BODYCAST_FAKE_APP_STATUS ?? "running"];
+    if (format.includes("{{if .State.Health}}")) values.push(connected ? "healthy" : process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy");
+    if (format.includes("HostConfig.RestartPolicy.Name")) values.push("unless-stopped");
+    emit(values.join("|"));
     process.exit(0);
   }
   const values = [
@@ -54,8 +69,9 @@ if (args[0] === "inspect") {
     ["{{.State.Status}}", isDb ? "running" : process.env.BODYCAST_FAKE_APP_STATUS ?? "running"],
     ["{{.HostConfig.RestartPolicy.Name}}", "unless-stopped"],
     ["org.bodycast.release-sha", process.env.BODYCAST_FAKE_APP_SHA ?? "${releaseSha}"],
-    ["{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", isDb ? process.env.BODYCAST_FAKE_DB_HEALTH ?? "healthy" : process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy"],
-    ["{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}", isDb ? process.env.BODYCAST_FAKE_DB_NETWORKS ?? "bodycast-backend-prod\\n" : (process.env.BODYCAST_FAKE_APP_DISCONNECTED === "1" ? "bodycast-shared-proxy\\n" : process.env.BODYCAST_FAKE_APP_NETWORKS ?? "bodycast-shared-proxy\\n")],
+    ["{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", isDb ? process.env.BODYCAST_FAKE_DB_HEALTH ?? "healthy" : (networkState === "connected" ? "healthy" : process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy")],
+    ["{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}", isDb ? process.env.BODYCAST_FAKE_DB_NETWORKS ?? "bodycast-backend-prod\\n" : (networkState === "connected" ? "bodycast-backend-prod\\nbodycast-shared-proxy\\n" : networkState === "disconnected" || process.env.BODYCAST_FAKE_APP_DISCONNECTED === "1" ? "bodycast-shared-proxy\\n" : process.env.BODYCAST_FAKE_APP_NETWORKS ?? "bodycast-shared-proxy\\n")],
+    ["{{with index .NetworkSettings.Networks \\\"bodycast-backend-prod\\\"}}{{.IPAddress}}{{end}}", process.env.BODYCAST_FAKE_APP_IP ?? "172.20.0.5"],
   ];
   const match = values.find(([needle]) => format.includes(needle));
   if (!match) process.exit(2);
@@ -64,21 +80,35 @@ if (args[0] === "inspect") {
 }
 if (args[0] === "port") process.exit(0);
 if (args[0] === "network" && args[1] === "inspect") {
-  emit(process.env.BODYCAST_FAKE_BACKEND_CONTAINERS ?? "bodycast-db-prod\\n");
+  const connected = networkState === "connected";
+  emit(process.env.BODYCAST_FAKE_BACKEND_CONTAINERS ?? (connected ? "bodycast-app-prod\\nbodycast-db-prod\\n" : "bodycast-db-prod\\n"));
   process.exit(0);
 }
 if (args[0] === "exec" && args.includes("gymbeam-caddy")) process.exit(0);
 if (args[0] === "exec" && args.includes("bodycast-db-prod") && joined.includes("psql")) {
-  if (joined.includes("xact_start IS NOT NULL")) {
-    emit(String(process.env.BODYCAST_FAKE_PG_ACTIVE_TRANSACTIONS ?? "0") + "\\n");
-  } else {
-    emit(String(process.env.BODYCAST_FAKE_PG_BACKENDS ?? "0") + "\\n");
+  let sql = "";
+  for await (const chunk of process.stdin) sql += chunk;
+  if (sql.includes("pg_terminate_backend")) {
+    if (process.env.BODYCAST_FAKE_DOCKER_TRACE) appendFileSync(process.env.BODYCAST_FAKE_DOCKER_TRACE, JSON.stringify({ terminationSql: sql }) + "\\n");
+    const reusedPeerPid = process.env.BODYCAST_FAKE_REUSED_IP_PEER?.split(":", 1)[0];
+    emit(reusedPeerPid && sql.includes("(" + reusedPeerPid + ",") ? "t\\nt\\n" : process.env.BODYCAST_FAKE_TERMINATION_RESULTS ?? "t\\n");
   }
+  else if (sql.includes("client_addr IS DISTINCT FROM")) emit(process.env.BODYCAST_FAKE_PG_SESSION_INVENTORY ?? "0|\\n");
+  else if (sql.includes("SELECT json_build_object(")) {
+    const report = readFileSync(process.env.BODYCAST_FAKE_DB_REPORT_FILE, "utf8");
+    emit(report);
+  }
+  else if (sql.includes("xact_start IS NOT NULL")) emit(String(process.env.BODYCAST_FAKE_PG_ACTIVE_TRANSACTIONS ?? "0") + "\\n");
+  else emit(String(process.env.BODYCAST_FAKE_PG_BACKENDS ?? "0") + "\\n");
   process.exit(0);
 }
 if (args[0] === "network" && args[1] === "disconnect") {
-  const { appendFileSync } = await import("node:fs");
   if (process.env.BODYCAST_FAKE_NETWORK_DISCONNECT_FILE) appendFileSync(process.env.BODYCAST_FAKE_NETWORK_DISCONNECT_FILE, "disconnect\\n");
+  writeFileSync(process.env.BODYCAST_FAKE_NETWORK_STATE_FILE, "disconnected\\n");
+  process.exit(0);
+}
+if (args[0] === "network" && args[1] === "connect") {
+  writeFileSync(process.env.BODYCAST_FAKE_NETWORK_STATE_FILE, "connected\\n");
   process.exit(0);
 }
 process.exit(2);
@@ -106,7 +136,7 @@ printf '503'
   });
   if (routeResult.status !== 0) throw new Error(`Could not render maintenance fixture: ${routeResult.stderr}`);
   writeFileSync(path.join(routes, "bodycast.caddy"), routeResult.stdout);
-  return { root, bin, routes, gitDir, dockerPath };
+  return { root, bin, routes, gitDir, dockerPath, networkStatePath, compatibilityReportPath, dockerTracePath };
 }
 
 function runDrain(f, overrides = {}) {
@@ -124,6 +154,9 @@ function runDrain(f, overrides = {}) {
     BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID: appImage,
     BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA: releaseSha,
     BODYCAST_EXPECTED_ISOLATED_APP_HEALTH: "healthy",
+    BODYCAST_FAKE_NETWORK_STATE_FILE: toBashPath(f.networkStatePath),
+    BODYCAST_FAKE_DB_REPORT_FILE: toBashPath(f.compatibilityReportPath),
+    BODYCAST_FAKE_DOCKER_TRACE: toBashPath(f.dockerTracePath),
     ...overrides,
   };
   return spawnSync(bashExecutable, [toBashPath(f.dockerPath), overrides.MODE ?? "--report-preserved-app-isolated"], {
@@ -150,6 +183,7 @@ function writePreviousAppCapture(f) {
     State: { Status: "running", Health: { Status: "healthy" } },
   };
   const record = capturePreviousAppProvenance({ container, databaseReport, targetSha: "9".repeat(40) });
+  writeFileSync(f.compatibilityReportPath, `${JSON.stringify(databaseReport)}\n`);
   writeFileSync(path.join(f.gitDir, "bodycast-production-pre-ddl-release"), serializePreviousAppProvenance(record), { mode: 0o600 });
 }
 
@@ -158,7 +192,7 @@ describe("preserved isolated app writer drain", () => {
     const f = fixture();
     const result = runDrain(f);
 
-    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}\n${readFileSync(f.dockerTracePath, "utf8")}`).toBe(0);
     const topology = JSON.parse(result.stdout);
     expect(topology).toMatchObject({
       schemaVersion: 1,
@@ -228,5 +262,94 @@ describe("preserved isolated app writer drain", () => {
     expect(result.stderr).toContain("transactions did not become quiescent");
     expect(result.stderr).not.toContain("Could not inspect PostgreSQL transactions");
     expect(existsSync(disconnectFile)).toBe(false);
+  }, 15_000);
+
+  it.skipIf(!bashAvailable)("terminates only idle DB sessions from the exact captured app after transaction drain", () => {
+    const f = fixture();
+    writePreviousAppCapture(f);
+    const disconnectFile = path.join(f.root, "network-disconnect.log");
+    const result = runDrain(f, {
+      MODE: "--isolate-preserved-app",
+      BODYCAST_FAKE_APP_HEALTH: "healthy",
+      BODYCAST_FAKE_APP_NETWORKS: "bodycast-backend-prod\nbodycast-shared-proxy\n",
+      BODYCAST_FAKE_PG_SESSION_INVENTORY: "0|4321:2026-12-06T04:05:06.123456Z;4322:2026-12-06T04:07:08.654321Z\n",
+      BODYCAST_FAKE_TERMINATION_RESULTS: "t\nt\n",
+      BODYCAST_FAKE_NETWORK_DISCONNECT_FILE: disconnectFile,
+    });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}\n${readFileSync(f.dockerTracePath, "utf8")}`).toBe(0);
+    expect(result.stdout).toContain("The exact captured app remains running");
+    expect(readFileSync(disconnectFile, "utf8")).toBe("disconnect\n");
+  }, 15_000);
+
+  it.skipIf(!bashAvailable)("leaves captured-app and unknown sessions untouched when attribution is not exact", () => {
+    const f = fixture();
+    writePreviousAppCapture(f);
+    const disconnectFile = path.join(f.root, "network-disconnect.log");
+    const result = runDrain(f, {
+      MODE: "--isolate-preserved-app",
+      BODYCAST_FAKE_APP_HEALTH: "healthy",
+      BODYCAST_FAKE_APP_NETWORKS: "bodycast-backend-prod\nbodycast-shared-proxy\n",
+      BODYCAST_FAKE_PG_SESSION_INVENTORY: "1|\n",
+      BODYCAST_FAKE_TERMINATION_RESULTS: "t\n",
+      BODYCAST_FAKE_NETWORK_DISCONNECT_FILE: disconnectFile,
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("active or unrecognized client sessions; none were terminated");
+    expect(existsSync(disconnectFile)).toBe(false);
+  }, 15_000);
+
+  it.skipIf(!bashAvailable)("never terminates a peer that reuses the captured app IP after network disconnect", () => {
+    const f = fixture();
+    writePreviousAppCapture(f);
+    const result = runDrain(f, {
+      MODE: "--isolate-preserved-app",
+      BODYCAST_FAKE_APP_HEALTH: "healthy",
+      BODYCAST_FAKE_APP_NETWORKS: "bodycast-backend-prod\nbodycast-shared-proxy\n",
+      BODYCAST_FAKE_PG_SESSION_INVENTORY: "0|4321:2026-12-06T04:05:06.123456Z\n",
+      BODYCAST_FAKE_PG_BACKENDS: "1",
+      BODYCAST_FAKE_REUSED_IP_PEER: "9876:2026-12-06T04:08:09.000001Z",
+      BODYCAST_FAKE_NETWORK_DISCONNECT_FILE: path.join(f.root, "network-disconnect.log"),
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("still has client sessions");
+    const termination = readFileSync(f.dockerTracePath, "utf8").split(/\r?\n/)
+      .filter(Boolean).map((line) => JSON.parse(line)).find((entry) => entry.terminationSql)?.terminationSql;
+    expect(termination).toContain("(4321, '2026-12-06T04:05:06.123456Z'::timestamptz)");
+    expect(termination).not.toContain("9876");
+  }, 15_000);
+
+  it.skipIf(!bashAvailable)("reconnects the captured app only while the public route is maintenance and schema digests match", () => {
+    const f = fixture();
+    writePreviousAppCapture(f);
+    const result = runDrain(f, {
+      MODE: "--restore-captured-app-network",
+      BODYCAST_DEPLOY_SHA: "9".repeat(40),
+      BODYCAST_FAKE_APP_DISCONNECTED: "1",
+    });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}\n${readFileSync(f.dockerTracePath, "utf8")}`).toBe(0);
+    expect(result.stdout).toContain("reattached and healthy behind confirmed maintenance");
+    expect(existsSync(f.networkStatePath)).toBe(true);
+  }, 15_000);
+
+  it.skipIf(!bashAvailable)("keeps the captured app isolated when the database schema differs from its capture", () => {
+    const f = fixture();
+    writePreviousAppCapture(f);
+    const report = JSON.parse(readFileSync(f.compatibilityReportPath, "utf8"));
+    report.objects[0].signature = "changed-schema-v2";
+    writeFileSync(f.compatibilityReportPath, `${JSON.stringify(report)}\n`);
+
+    const result = runDrain(f, {
+      MODE: "--restore-captured-app-network",
+      BODYCAST_DEPLOY_SHA: "9".repeat(40),
+      BODYCAST_FAKE_APP_DISCONNECTED: "1",
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Database identity, migration history, or schema differs");
+    expect(existsSync(f.networkStatePath)).toBe(false);
   }, 15_000);
 });

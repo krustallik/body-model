@@ -18,8 +18,8 @@ CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}"
 
 [[ "$MODE" == "--report" || "$MODE" == "--assert" || "$MODE" == "--pre-maintenance-report" \
   || "$MODE" == "--report-preserved-app-isolated" || "$MODE" == "--assert-preserved-app-isolated" \
-  || "$MODE" == "--isolate-preserved-app" ]] || {
-  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-writer-drain.sh --report|--assert|--pre-maintenance-report|--report-preserved-app-isolated|--assert-preserved-app-isolated|--isolate-preserved-app" >&2
+  || "$MODE" == "--isolate-preserved-app" || "$MODE" == "--restore-captured-app-network" ]] || {
+  echo "Usage: APP_HOST=... CADDY_ROUTES_PATH=... bash scripts/production-writer-drain.sh --report|--assert|--pre-maintenance-report|--report-preserved-app-isolated|--assert-preserved-app-isolated|--isolate-preserved-app|--restore-captured-app-network" >&2
   exit 2
 }
 
@@ -162,6 +162,109 @@ NODE
   return 0
 }
 
+capture_idle_captured_app_sessions() {
+  local app_address="${BODYCAST_ISOLATED_APP_CLIENT_ADDRESS:-}"
+  local psql_url query inventory unexpected_count session_rows
+  [[ "$app_address" =~ ^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$ ]] || {
+    echo "The captured app PostgreSQL client address is unavailable; migration remains blocked." >&2
+    return 1
+  }
+  psql_url="$(docker compose -f "$ROOT_DIR/docker-compose.prod.yml" --profile tools config --format json 2>/dev/null \
+    | node "$ROOT_DIR/scripts/production-db-target-url.mjs" --compose-json 2>/dev/null)" || {
+    echo "The fixed production PostgreSQL target could not be resolved for captured-app session cleanup." >&2
+    return 1
+  }
+  [[ "$psql_url" == postgresql://* || "$psql_url" == postgres://* ]] || {
+    echo "The fixed production PostgreSQL target is malformed for captured-app session cleanup." >&2
+    return 1
+  }
+
+  query="BEGIN READ ONLY; SET LOCAL statement_timeout = '5000ms'; SELECT count(*) FILTER (WHERE client_addr IS DISTINCT FROM inet '$app_address' OR state IS DISTINCT FROM 'idle' OR xact_start IS NOT NULL)::text || '|' || COALESCE(string_agg(pid::text || ':' || to_char(backend_start AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), ';' ORDER BY pid) FILTER (WHERE client_addr = inet '$app_address' AND state = 'idle' AND xact_start IS NULL), '') FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid(); COMMIT;"
+  inventory="$(printf '%s\n' "$query" | BODYCAST_PSQL_DATABASE_URL="$psql_url" docker exec -i \
+    --env BODYCAST_PSQL_DATABASE_URL --env 'PGAPPNAME=bodycast-production-preflight' \
+    --env 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000' \
+    "$DB_CONTAINER" sh -c 'exec psql "$BODYCAST_PSQL_DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 --file=-' 2>/dev/null)" || {
+    echo "Read-only captured-app PostgreSQL session capture failed." >&2
+    return 1
+  }
+  inventory="$(printf '%s' "$inventory" | tr -d '[:space:]')"
+  [[ "$inventory" =~ ^([0-9]+)\|(.*)$ ]] || {
+    echo "Captured-app PostgreSQL session identity capture is malformed." >&2
+    return 1
+  }
+  unexpected_count="${BASH_REMATCH[1]}"
+  session_rows="${BASH_REMATCH[2]}"
+  [[ "$unexpected_count" == 0 ]] || {
+    echo "PostgreSQL has active or unrecognized client sessions; none were terminated." >&2
+    return 1
+  }
+  BODYCAST_ISOLATED_APP_SESSION_IDENTITIES="$session_rows"
+  export BODYCAST_ISOLATED_APP_SESSION_IDENTITIES
+}
+
+terminate_captured_app_sessions() {
+  local app_address="${BODYCAST_ISOLATED_APP_CLIENT_ADDRESS:-}"
+  local session_rows="${BODYCAST_ISOLATED_APP_SESSION_IDENTITIES:-}"
+  local psql_url query output terminated_count remaining
+  local -a session_identities=()
+  local session_identity session_pid session_start values=""
+  [[ "$app_address" =~ ^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$ ]] || {
+    echo "The captured app PostgreSQL address is malformed; migration remains blocked." >&2
+    return 1
+  }
+  if [[ -n "$session_rows" ]]; then
+    IFS=';' read -r -a session_identities <<< "$session_rows"
+    for session_identity in "${session_identities[@]}"; do
+      IFS=':' read -r session_pid session_start <<< "$session_identity"
+      [[ "$session_pid" =~ ^[1-9][0-9]{0,9}$ && "$session_start" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$ ]] || {
+        echo "Captured PostgreSQL backend identity is malformed; no session was terminated." >&2
+        return 1
+      }
+      values+="${values:+,}($session_pid, '$session_start'::timestamptz)"
+    done
+  fi
+
+  psql_url="$(docker compose -f "$ROOT_DIR/docker-compose.prod.yml" --profile tools config --format json 2>/dev/null \
+    | node "$ROOT_DIR/scripts/production-db-target-url.mjs" --compose-json 2>/dev/null)" || {
+    echo "The fixed production PostgreSQL target could not be resolved for captured-app cleanup." >&2
+    return 1
+  }
+  [[ "$psql_url" == postgresql://* || "$psql_url" == postgres://* ]] || {
+    echo "The fixed production PostgreSQL target is malformed for captured-app cleanup." >&2
+    return 1
+  }
+  if ((${#session_identities[@]} > 0)); then
+    query="SET statement_timeout = '5000ms'; WITH captured(pid, backend_start) AS (VALUES $values) SELECT pg_terminate_backend(activity.pid) FROM pg_stat_activity AS activity JOIN captured USING (pid, backend_start) WHERE activity.datname = current_database() AND activity.backend_type = 'client backend' AND activity.pid <> pg_backend_pid() AND activity.client_addr = inet '$app_address' AND activity.state = 'idle' AND activity.xact_start IS NULL;"
+    output="$(printf '%s\n' "$query" | BODYCAST_PSQL_DATABASE_URL="$psql_url" docker exec -i \
+      --env BODYCAST_PSQL_DATABASE_URL --env 'PGAPPNAME=bodycast-production-preflight' \
+      --env 'PGOPTIONS=-c statement_timeout=5000 -c lock_timeout=1000' \
+      "$DB_CONTAINER" sh -c 'exec psql "$BODYCAST_PSQL_DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 --file=-' 2>/dev/null)" || {
+      echo "Could not close the exact captured idle sessions from the prior app." >&2
+      return 1
+    }
+    terminated_count="$(printf '%s\n' "$output" | awk 'NF { if ($0 != "t") exit 2; count++ } END { if (count > 0) print count; else print 0 }')" || {
+      echo "PostgreSQL did not confirm captured-app idle-session termination." >&2
+      return 1
+    }
+    [[ "$terminated_count" == "${#session_identities[@]}" ]] || {
+      echo "PostgreSQL did not confirm termination of every captured backend identity." >&2
+      return 1
+    }
+  fi
+  query="BEGIN READ ONLY; SET LOCAL statement_timeout = '5000ms'; SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND backend_type = 'client backend' AND pid <> pg_backend_pid(); COMMIT;"
+  remaining="$(printf '%s\n' "$query" | BODYCAST_PSQL_DATABASE_URL="$psql_url" docker exec -i \
+    --env BODYCAST_PSQL_DATABASE_URL --env 'PGAPPNAME=bodycast-production-preflight' \
+    --env 'PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000' \
+    "$DB_CONTAINER" sh -c 'exec psql "$BODYCAST_PSQL_DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 --file=-' 2>/dev/null)" || {
+    echo "Could not verify PostgreSQL sessions after captured-app cleanup." >&2
+    return 1
+  }
+  [[ "$(printf '%s' "$remaining" | tr -d '[:space:]')" == 0 ]] || {
+    echo "PostgreSQL still has client sessions after captured backend identities were closed." >&2
+    return 1
+  }
+}
+
 wait_for_quiet_postgres_transactions() {
   local wait_seconds psql_url query activity_output active_count quiet_polls=0 attempt
   wait_seconds="${BODYCAST_ISOLATED_APP_DRAIN_TIMEOUT_SECONDS:-60}"
@@ -230,8 +333,84 @@ load_captured_app_identity() {
   export BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA BODYCAST_EXPECTED_ISOLATED_APP_HEALTH
 }
 
+restore_captured_app_network() {
+  local app_identity app_networks maintenance_marker git_dir capture report_path report_text
+  local app_id app_image app_sha app_state app_restart attempt
+  load_captured_app_identity || return 1
+  source "$ROOT_DIR/scripts/production-route-path.sh"
+  source "$ROOT_DIR/scripts/production-route-primitives.sh"
+  bodycast_canonicalize_routes_path || return 1
+  bodycast_verify_exact_maintenance_route || { echo "The captured app cannot be reattached outside the exact maintenance route." >&2; return 1; }
+  maintenance_marker="$(bodycast_maintenance_marker_from_route)" || return 1
+  bodycast_probe_public_maintenance "$maintenance_marker" || {
+    echo "The captured app cannot be reattached until external maintenance is confirmed." >&2; return 1;
+  }
+
+  app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+  IFS='|' read -r app_id app_image app_sha app_state app_restart <<< "$app_identity"
+  [[ "$app_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID" \
+    && "$app_image" == "$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID" \
+    && "$app_sha" == "$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA" \
+    && "$app_state" == running && "$app_restart" == unless-stopped ]] || {
+    echo "The captured prior app is not the same immutable running container; network restoration is blocked." >&2
+    return 1
+  }
+
+  git_dir="$(git -C "$ROOT_DIR" rev-parse --absolute-git-dir)" || return 1
+  capture="$git_dir/bodycast-production-pre-ddl-release"
+  report_path="$(mktemp /tmp/bodycast-captured-app-compatibility.XXXXXX)" || return 1
+  chmod 600 "$report_path" || { rm -f -- "$report_path"; return 1; }
+  if ! BODYCAST_DB_PREFLIGHT_MANIFEST=training-session-context-v1 \
+    bash "$ROOT_DIR/scripts/production-db-target.sh" --previous-app-compatibility-snapshot "$DB_CONTAINER" > "$report_path"; then
+    rm -f -- "$report_path"
+    echo "Could not take a fresh read-only database compatibility snapshot before restoring the captured app network." >&2
+    return 1
+  fi
+  if ! BODYCAST_CAPTURE_PATH="$capture" BODYCAST_DATABASE_REPORT_PATH="$report_path" \
+    BODYCAST_RESTORE_TARGET_SHA="${BODYCAST_DEPLOY_SHA:-}" node --input-type=module <<'NODE'
+import { readFileSync } from "node:fs";
+import { parsePreviousAppProvenance, previousAppDatabaseCompatibilityDigests } from "./scripts/production-previous-app-provenance.mjs";
+const record = parsePreviousAppProvenance(readFileSync(process.env.BODYCAST_CAPTURE_PATH ?? "", "utf8"));
+const report = JSON.parse(readFileSync(process.env.BODYCAST_DATABASE_REPORT_PATH ?? "", "utf8"));
+const digests = previousAppDatabaseCompatibilityDigests(report);
+if (record.targetSha !== process.env.BODYCAST_RESTORE_TARGET_SHA
+  || digests.databaseIdentityDigest !== record.preDdlDatabaseIdentityDigest
+  || digests.migrationHistoryDigest !== record.preDdlMigrationHistoryDigest
+  || digests.schemaDigest !== record.preDdlSchemaInventoryDigest
+  || digests.compatibilityDigest !== record.preDdlDatabaseCompatibilityDigest) {
+  throw new Error("Current production database differs from the exact captured pre-DDL recovery state.");
+}
+NODE
+  then
+    rm -f -- "$report_path"
+    echo "Database identity, migration history, or schema differs from the preserved capture; the old app network remains isolated." >&2
+    return 1
+  fi
+  rm -f -- "$report_path" || return 1
+
+  app_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$APP_CONTAINER" \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  if [[ ",$app_networks," != *",$DB_NETWORK,"* ]]; then
+    docker network connect "$DB_NETWORK" "$app_id" || {
+      echo "Could not restore the captured app's database network while maintenance remained active." >&2
+      return 1
+    }
+  fi
+  for ((attempt = 1; attempt <= 60; attempt++)); do
+    app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+    [[ "$app_identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] && {
+      echo "The exact captured prior app is reattached and healthy behind confirmed maintenance; schema and migration digests match its recovery capture."
+      return 0
+    }
+    sleep 1
+  done
+  echo "The exact captured app did not return to healthy state after its database network was restored; public traffic remains in maintenance." >&2
+  return 1
+}
+
 isolate_captured_app() {
-  local app_identity app_networks maintenance_marker
+  local app_identity app_networks maintenance_marker app_address app_id app_image app_sha app_state app_health app_restart
+  local db_id current_app_identity current_app_address current_app_networks current_db_id
   load_captured_app_identity || return 1
   source "$ROOT_DIR/scripts/production-route-path.sh"
   source "$ROOT_DIR/scripts/production-route-primitives.sh"
@@ -245,18 +424,41 @@ isolate_captured_app() {
   [[ "$app_identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] || {
     echo "The app changed from its captured healthy identity before PostgreSQL isolation." >&2; return 1;
   }
+  IFS='|' read -r app_id app_image app_sha app_state app_health app_restart <<< "$app_identity"
+  db_id="$(docker inspect --format '{{.Id}}' "$DB_CONTAINER")" || return 1
+  [[ "$db_id" =~ ^[a-f0-9]{64}$ ]] || { echo "The exact PostgreSQL container identity is unavailable before isolation." >&2; return 1; }
   app_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$APP_CONTAINER" \
     | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
   [[ ",$app_networks," == *",$DB_NETWORK,"* ]] || { echo "The captured app was not attached to the reviewed PostgreSQL network before isolation." >&2; return 1; }
+  app_address="$(docker inspect --format "{{with index .NetworkSettings.Networks \"$DB_NETWORK\"}}{{.IPAddress}}{{end}}" "$APP_CONTAINER")" || return 1
+  [[ "$app_address" =~ ^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}$ ]] || {
+    echo "The captured app PostgreSQL address is malformed." >&2; return 1;
+  }
   wait_for_quiet_postgres_transactions || return 1
-  docker network disconnect "$DB_NETWORK" "$APP_CONTAINER" || {
+  BODYCAST_ISOLATED_APP_CLIENT_ADDRESS="$app_address" capture_idle_captured_app_sessions || return 1
+  current_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+  current_app_address="$(docker inspect --format "{{with index .NetworkSettings.Networks \"$DB_NETWORK\"}}{{.IPAddress}}{{end}}" "$APP_CONTAINER")" || return 1
+  current_app_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$APP_CONTAINER" \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  current_db_id="$(docker inspect --format '{{.Id}}' "$DB_CONTAINER")" || return 1
+  [[ "$current_app_identity" == "$app_identity" && "$current_app_address" == "$app_address" \
+    && ",$current_app_networks," == *",$DB_NETWORK,"* && "$current_db_id" == "$db_id" ]] || {
+    echo "The exact captured app or PostgreSQL container changed during backend capture; nothing was disconnected." >&2
+    return 1
+  }
+  docker network disconnect "$DB_NETWORK" "$app_id" || {
     echo "Could not disconnect the captured prior app from PostgreSQL; migration remains blocked." >&2; return 1;
   }
+  BODYCAST_ISOLATED_APP_CLIENT_ADDRESS="$app_address" terminate_captured_app_sessions || return 1
   assert_preserved_app_isolated || { echo "The old app remains running, but PostgreSQL isolation was not proven; migration remains blocked." >&2; return 1; }
 }
 
 if [[ "$MODE" == "--report-preserved-app-isolated" || "$MODE" == "--assert-preserved-app-isolated" \
-  || "$MODE" == "--isolate-preserved-app" ]]; then
+  || "$MODE" == "--isolate-preserved-app" || "$MODE" == "--restore-captured-app-network" ]]; then
+  if [[ "$MODE" == "--restore-captured-app-network" ]]; then
+    restore_captured_app_network || exit 1
+    exit 0
+  fi
   if [[ "$MODE" == "--isolate-preserved-app" ]]; then
     load_captured_app_identity || exit 1
     isolate_captured_app || exit 1

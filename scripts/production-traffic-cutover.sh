@@ -1741,6 +1741,11 @@ assert_pre_maintenance_migration_state() (
   target_sha="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}"
   manifest_id="${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}"
   [[ "$target_sha" =~ ^[a-f0-9]{40}$ ]] || { echo "Pre-maintenance checks require the exact release SHA." >&2; exit 1; }
+  if [[ "$manifest_id" == "training-session-context-v1" ]] \
+    && bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
+    BODYCAST_DEPLOY_SHA="$target_sha" APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
+      bash "$ROOT_DIR/scripts/production-writer-drain.sh" --restore-captured-app-network || exit 1
+  fi
   node --input-type=module - "$ROOT_DIR/scripts/production-migration-manifests.mjs" "$manifest_id" <<'NODE'
 import { pathToFileURL } from "node:url";
 const [modulePath, id] = process.argv.slice(2);

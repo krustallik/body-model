@@ -91,6 +91,11 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [preferenceSaved, setPreferenceSaved] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
+  const [referenceProfile, setReferenceProfile] = useState<{
+    heightCm: number | null;
+    sex: string | null;
+    dateOfBirth: string | null;
+  } | null>(null);
 
   async function signOut() {
     setSigningOut(true);
@@ -124,6 +129,11 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
         if (active) {
           setProfileReady(body.profile !== null);
           setValues(body.profile ? formFromProfile(body.profile) : emptyForm);
+          setReferenceProfile(body.profile ? {
+            heightCm: body.profile.heightCm,
+            sex: body.profile.sex,
+            dateOfBirth: body.profile.dateOfBirth,
+          } : null);
           setHealthSyncPreferences(body.profile?.healthSyncPreferences ?? { ...HEALTH_SYNC_PREFERENCE_DEFAULTS });
         }
       })
@@ -191,6 +201,11 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
       }
       const body = await response.json() as { profile: ProfileDto };
       setValues(formFromProfile(body.profile));
+      setReferenceProfile({
+        heightCm: body.profile.heightCm,
+        sex: body.profile.sex,
+        dateOfBirth: body.profile.dateOfBirth,
+      });
       setSaved(true);
       if (onboarding) router.replace("/dashboard");
     } catch (saveError) {
@@ -371,7 +386,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
           </div>
         </section>
       )}
-      {!onboarding && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
+      {!onboarding && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} profile={referenceProfile} />}
       {!onboarding && <ProfileApiKeys />}
     </main>
   );

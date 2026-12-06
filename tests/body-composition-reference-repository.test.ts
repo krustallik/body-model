@@ -28,6 +28,7 @@ function record(data: Record<string, unknown>, id = 4) {
     source: data.source ?? "INBODY",
     deviceModel: data.deviceModel ?? "InBody 770",
     protocolNotes: data.protocolNotes ?? "standardized morning",
+    reportData: data.reportData === Prisma.DbNull ? null : data.reportData ?? null,
     weightKg: numeric("weightKg"),
     bodyFatPercent: numeric("bodyFatPercent"),
     weightUncertaintyKg: numeric("weightUncertaintyKg"),

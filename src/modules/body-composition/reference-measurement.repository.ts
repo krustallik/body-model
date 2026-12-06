@@ -7,7 +7,9 @@ import type {
 import {
   BODY_COMPOSITION_UNCERTAINTY_BASES,
   BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+  LEGACY_BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION,
   BODY_COMPOSITION_REFERENCE_SOURCE,
+  InBodyReportDataSchema,
 } from "./reference-measurement.schema";
 
 const measurementSelect = {
@@ -23,6 +25,7 @@ const measurementSelect = {
   bodyFatUncertaintyPercentagePoints: true,
   uncertaintyBasis: true,
   schemaVersion: true,
+  reportData: true,
 } satisfies Prisma.BodyCompositionReferenceMeasurementSelect;
 
 type MeasurementRecord = Prisma.BodyCompositionReferenceMeasurementGetPayload<{
@@ -41,8 +44,14 @@ function dateOnly(value: Date): string {
 }
 
 function toDto(record: MeasurementRecord): BodyCompositionReferenceMeasurementDto {
+  const reportData = record.reportData === null
+    ? null
+    : InBodyReportDataSchema.parse(record.reportData);
   if (record.source !== BODY_COMPOSITION_REFERENCE_SOURCE
-      || record.schemaVersion !== BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION
+      || ![LEGACY_BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION, BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION]
+        .includes(record.schemaVersion as 1 | 2)
+      || (record.schemaVersion === LEGACY_BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION && reportData !== null)
+      || (record.schemaVersion === BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION && reportData === null)
       || !BODY_COMPOSITION_UNCERTAINTY_BASES.includes(
         record.uncertaintyBasis as (typeof BODY_COMPOSITION_UNCERTAINTY_BASES)[number],
       )) {
@@ -60,7 +69,8 @@ function toDto(record: MeasurementRecord): BodyCompositionReferenceMeasurementDt
     weightUncertaintyKg: record.weightUncertaintyKg?.toNumber() ?? null,
     bodyFatUncertaintyPercentagePoints: record.bodyFatUncertaintyPercentagePoints?.toNumber() ?? null,
     uncertaintyBasis: record.uncertaintyBasis as BodyCompositionReferenceMeasurementDto["uncertaintyBasis"],
-    schemaVersion: BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+    schemaVersion: record.schemaVersion as 1 | 2,
+    reportData,
   };
 }
 
@@ -80,7 +90,19 @@ function samePayload(
     && record.bodyFatPercent === input.bodyFatPercent
     && record.weightUncertaintyKg === input.weightUncertaintyKg
     && record.bodyFatUncertaintyPercentagePoints === input.bodyFatUncertaintyPercentagePoints
-    && record.uncertaintyBasis === input.uncertaintyBasis;
+    && record.uncertaintyBasis === input.uncertaintyBasis
+    && stableJson(record.reportData) === stableJson(input.reportData ?? null);
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value !== null && typeof value === "object") {
+    return `{${Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "undefined";
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -135,7 +157,11 @@ export class BodyCompositionReferenceMeasurementRepository {
           weightUncertaintyKg: input.weightUncertaintyKg,
           bodyFatUncertaintyPercentagePoints: input.bodyFatUncertaintyPercentagePoints,
           uncertaintyBasis: input.uncertaintyBasis,
-          schemaVersion: BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+          schemaVersion: input.reportData ? BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION
+            : LEGACY_BODY_COMPOSITION_REFERENCE_SCHEMA_VERSION,
+          reportData: input.reportData
+            ? input.reportData as Prisma.InputJsonValue
+            : Prisma.DbNull,
         },
         select: measurementSelect,
       });

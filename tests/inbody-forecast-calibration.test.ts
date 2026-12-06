@@ -21,6 +21,9 @@ vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({
 }));
 
 import { forecastModelEpisode } from "@/modules/model-forecast/model-forecast.service";
+import { applyInBodyForecastBaseline } from "@/modules/model-forecast/inbody-forecast-baseline";
+import { toNoisyBodyCompositionReference } from "@/modules/body-composition/reference-measurement.adapter";
+import { reconstructBodyWeightKg } from "@/model/body-composition/state";
 import { persistedEpisodeFixture, sourceDay } from "./model-episode-fixtures";
 import { UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION } from "@/model/unified-experimental-physiology-v1/contracts";
 
@@ -44,7 +47,12 @@ const fixedRequest = {
   config: { pathCount: 16 },
 };
 
-function clientWithInBody(reference: { id: number; measuredOn: string; bodyFatPercent: number }) {
+function clientWithInBody(reference: {
+  id: number;
+  measuredOn: string;
+  bodyFatPercent: number;
+  reportData?: { bodyComposition?: { totalBodyWaterL?: number }; water?: { extracellularWaterL?: number; segmentalEcwToTbw: Record<string, number> } };
+}) {
   return {
     profile: {
       findUnique: vi.fn().mockResolvedValue({
@@ -78,7 +86,8 @@ function clientWithInBody(reference: { id: number; measuredOn: string; bodyFatPe
         weightUncertaintyKg: null,
         bodyFatUncertaintyPercentagePoints: null,
         uncertaintyBasis: "unquantified",
-        schemaVersion: 1,
+        schemaVersion: reference.reportData ? 2 : 1,
+        reportData: reference.reportData ?? null,
       }]),
     },
     physiologyV7Lifecycle: {
@@ -119,6 +128,44 @@ describe("dated InBody forecast calibration", () => {
     repositories.getById.mockResolvedValue(episode);
     repositories.loadSources.mockResolvedValue(sources([sourceDay("2026-08-22"), sourceDay("2026-08-23")]));
     repositories.loadCurrentEnsemble.mockResolvedValue(null);
+  });
+
+  it("replaces the as-of ECF estimate with reported ECW without double-counting mass", () => {
+    const reportData = {
+      bodyComposition: { totalBodyWaterL: 40, fatMassKg: 16.1 },
+      water: { extracellularWaterL: 15, segmentalEcwToTbw: {} },
+    };
+    const reference = toNoisyBodyCompositionReference({
+      id: 501,
+      measuredOn: "2026-08-23",
+      enteredAt: "2026-08-24T10:00:00.000Z",
+      source: "INBODY",
+      deviceModel: "InBody 580",
+      protocolNotes: null,
+      weightKg: 80,
+      bodyFatPercent: 20,
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      schemaVersion: 2,
+      reportData,
+    });
+    const result = applyInBodyForecastBaseline({
+      state: {
+        ...episode.initialState,
+        baselineExtracellularFluidLiters: 18,
+        extracellularFluidDeviationLiters: 1,
+      },
+      parameters: episode.simulatorParameters,
+      reference,
+      baselineDate: "2026-08-23",
+      profile: { sex: "male", dateOfBirth: "1990-01-01", heightCm: 180 },
+    });
+
+    expect(result.state.baselineExtracellularFluidLiters).toBe(15);
+    expect(result.state.extracellularFluidDeviationLiters).toBe(0);
+    expect(result.state.fatMassKg).toBe(16.1);
+    expect(reconstructBodyWeightKg(result.state)).toBeCloseTo(80, 10);
   });
 
   it("changes future numerical fat-mass and TDEE forecasts without rewriting saved daily state", async () => {

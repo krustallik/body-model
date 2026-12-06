@@ -40,10 +40,49 @@ const payload = {
   deviceModel: "InBody 580",
   protocolNotes: "integration fixture",
   weightKg: 80.125,
-  bodyFatPercent: 21.5,
+  bodyFatPercent: 20,
   weightUncertaintyKg: null,
   bodyFatUncertaintyPercentagePoints: null,
   uncertaintyBasis: "unquantified" as const,
+  reportData: {
+    reportTime: "09:00",
+    demographics: { heightCm: 180, ageYears: 30, sex: "male" as const },
+    bodyComposition: {
+      totalBodyWaterL: 40,
+      fatMassKg: 16.025,
+      fatFreeMassKg: 64.1,
+      bodyCellMassKg: 39,
+      bmi: 24.7,
+      proteinKg: 14,
+      mineralsKg: 10,
+      softLeanMassKg: 50,
+      skeletalMuscleMassKg: 25,
+      boneMineralContentKg: 7,
+      visceralFatAreaCm2: 80,
+    },
+    water: {
+      intracellularWaterL: 25,
+      extracellularWaterL: 15,
+      ecwToTbw: 0.375,
+      segmentalEcwToTbw: { rightArm: 0.375, leftArm: 0.374, trunk: 0.375, rightLeg: 0.376, leftLeg: 0.375 },
+    },
+    segmentalLean: {
+      massKg: { rightArm: 2, leftArm: 2, trunk: 25, rightLeg: 8, leftLeg: 8 },
+      referencePercent: { rightArm: 100, leftArm: 100, trunk: 100, rightLeg: 100, leftLeg: 100 },
+    },
+    segmentalFat: {
+      massKg: { rightArm: 0.5, leftArm: 0.5, trunk: 8, rightLeg: 1, leftLeg: 1 },
+      referencePercent: { rightArm: 100, leftArm: 100, trunk: 120, rightLeg: 100, leftLeg: 100 },
+    },
+    phaseAngleDegrees: { wholeBody: 6.7, segments: { rightArm: 6.7, leftArm: 6.8, trunk: 7, rightLeg: 6.5, leftLeg: 6.6 } },
+    metrics: { bmrKcalPerDay: 1_600, smiKgPerM2: 8.2, waistHipRatio: 0.85, obesityDegreePercent: 100,
+      inBodyScore: 80, targetWeightKg: 75, weightControlKg: -5, fatControlKg: -5, muscleControlKg: 0,
+      bodyBalanceAssessment: "balanced" },
+    impedanceReadings: [
+      { frequencyKHz: 5 as const, segment: "rightArm" as const, impedanceOhms: 250 },
+      { frequencyKHz: 50 as const, segment: "trunk" as const, impedanceOhms: 33.25 },
+    ],
+  },
 };
 
 suite("BodyCompositionReferenceMeasurement PostgreSQL integration", () => {
@@ -72,6 +111,12 @@ suite("BodyCompositionReferenceMeasurement PostgreSQL integration", () => {
     const [profileId, otherProfileId] = profileIds;
     const created = await repository.create(profileId!, payload);
     expect(created.created).toBe(true);
+    await expect(repository.list(profileId!)).resolves.toMatchObject([{
+      weightKg: 80.125,
+      bodyFatPercent: 20,
+      schemaVersion: 2,
+      reportData: payload.reportData,
+    }]);
 
     await expect(repository.create(profileId!, payload)).resolves.toMatchObject({
       created: false,
@@ -119,6 +164,8 @@ suite("BodyCompositionReferenceMeasurement PostgreSQL integration", () => {
       schemaVersion: 1,
       references: [{ measurementId: created.measurement.id, source: "INBODY", measuredOn: "2030-01-03",
         enteredAt: created.measurement.enteredAt, deviceModel: "InBody 580",
+        schemaVersion: 2,
+        reportData: payload.reportData,
         uncertainty: {
           basis: "unquantified",
           weightStandardDeviationKg: null,

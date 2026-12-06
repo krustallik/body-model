@@ -28,8 +28,11 @@ export function applyInBodyForecastBaseline(input: {
   profile: { sex: "male" | "female"; dateOfBirth: string; heightCm: number };
 }): { state: PhysiologicalSimulatorState; parameters: PhysiologicalSimulatorParameters } {
   const fatMassKg = input.reference.derived.fatMassKg;
+  const reportedEcwLiters = input.reference.reportData?.water?.extracellularWaterL;
+  const extracellularFluidLiters = reportedEcwLiters
+    ?? input.state.baselineExtracellularFluidLiters + input.state.extracellularFluidDeviationLiters;
   const extracellularFluidKg = calculateExtracellularFluidMassKg(
-    input.state.baselineExtracellularFluidLiters + input.state.extracellularFluidDeviationLiters,
+    extracellularFluidLiters,
   );
   const leanTissueKg = input.reference.weightKg - fatMassKg
     - calculateGlycogenAssociatedMassKg(input.state.glycogenKg)
@@ -53,6 +56,10 @@ export function applyInBodyForecastBaseline(input: {
     ...input.state,
     fatMassKg,
     leanTissueKg,
+    ...(reportedEcwLiters === undefined ? {} : {
+      baselineExtracellularFluidLiters: reportedEcwLiters,
+      extracellularFluidDeviationLiters: 0,
+    }),
     weightFilterState: weightFilterUpdate,
   };
   const ageYears = calculateAge(input.profile.dateOfBirth, input.baselineDate ?? input.reference.measuredOn);

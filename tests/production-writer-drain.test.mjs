@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { canonicalSha256 } from "../scripts/production-migration-authorization.mjs";
 import {
   PRODUCTION_WRITER_TOPOLOGY_CONTRACT,
+  PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT,
   PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT,
   assertFreshWriterDrain,
   evaluateProductionPreMaintenanceReadiness,
@@ -44,6 +45,22 @@ function report(overrides = {}) {
 }
 
 describe("production writer drain and topology gate", () => {
+  it("accepts only the captured prior app while detached from PostgreSQL under verified maintenance", () => {
+    const isolated = topology({
+      contract: PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT,
+      app: { name: "bodycast-app-prod", containerId: "b".repeat(64), imageId: `sha256:${"c".repeat(64)}`,
+        state: "running-isolated", restartPolicy: "unless-stopped", releaseSha: "d".repeat(40),
+        health: "unhealthy", preMaintenanceHealth: "healthy", databaseNetworkAttached: false },
+      postgresActivity: { otherClientBackendCount: 0 },
+      routeFile: { verified: true, servingResponse: false, maintenanceResponse: true, containsReverseProxy: false, sha256: "e".repeat(64) },
+    });
+    expect(evaluateProductionWriterTopology(isolated).ready).toBe(true);
+    expect(evaluateProductionWriterDrain(report({ topology: isolated })).ready).toBe(true);
+    expect(evaluateProductionWriterTopology({ ...isolated, app: { ...isolated.app, databaseNetworkAttached: true } }).ready).toBe(false);
+    expect(evaluateProductionWriterTopology({ ...isolated, postgresActivity: { otherClientBackendCount: 1 } }).ready).toBe(false);
+    expect(evaluateProductionWriterTopology({ ...isolated, app: { ...isolated.app, state: "exited" } }).ready).toBe(false);
+  });
+
   it("allows only the explicitly identified preflight connection after the old app container is removed", () => {
     const evaluated = evaluateProductionWriterDrain(report());
     expect(evaluated.ready).toBe(true);

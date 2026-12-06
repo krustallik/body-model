@@ -41,6 +41,11 @@ bodycast_acquire_production_release_lock
 source "${ROOT_DIR}/scripts/production-route-primitives.sh"
 
 blue_green_serving="${BODYCAST_BLUE_GREEN_SERVING:-0}"
+schema_change_blue_green="${BODYCAST_SCHEMA_CHANGE_BLUE_GREEN:-0}"
+schema_change_maintenance_marker=""
+[[ "$schema_change_blue_green" == "0" || "$schema_change_blue_green" == "1" ]] || {
+  echo "BODYCAST_SCHEMA_CHANGE_BLUE_GREEN must be 0 or 1." >&2; exit 1;
+}
 previous_upstream="bodycast-app-prod"
 candidate_upstream="bodycast-app-prod"
 previous_container="bodycast-app-prod"
@@ -69,11 +74,26 @@ if [[ "$blue_green_serving" == "1" ]]; then
 fi
 
 if [[ "$blue_green_serving" == "1" ]]; then
-  loaded_previous_upstream="$(bodycast_current_serving_upstream)" || exit 1
-  [[ "$loaded_previous_upstream" == "$previous_upstream" ]] || {
-    echo "The authorized previous upstream differs from the exact loaded Caddy route." >&2
-    exit 1
-  }
+  if [[ "$schema_change_blue_green" == "1" ]]; then
+    [[ "$MODE" == "migration-free-serving" && "${BODYCAST_MIGRATION_FREE_SERVE:-0}" == "1" ]] || {
+      echo "Schema-change blue-green requires the exact migration-free candidate handoff." >&2; exit 1;
+    }
+    previous_upstream="bodycast-app-prod"
+    candidate_upstream="bodycast-app-candidate"
+    previous_container="bodycast-app-prod"
+    candidate_container="bodycast-app-candidate"
+    candidate_image="bodycast-app-candidate:latest"
+    APP_CONTAINER="$candidate_container"
+    bodycast_verify_exact_maintenance_route || exit 1
+    schema_change_maintenance_marker="$(bodycast_maintenance_marker_from_route)" || exit 1
+    bodycast_probe_public_maintenance "$schema_change_maintenance_marker" || exit 1
+  else
+    loaded_previous_upstream="$(bodycast_current_serving_upstream)" || exit 1
+    [[ "$loaded_previous_upstream" == "$previous_upstream" ]] || {
+      echo "The authorized previous upstream differs from the exact loaded Caddy route." >&2
+      exit 1
+    }
+  fi
 fi
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
@@ -152,7 +172,17 @@ publish_maintenance_route() {
     echo "Maintenance route replacement failed." >&2
     return 1
   fi
-  if ! docker exec gymbeam-caddy caddy reload \
+  if [[ "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]]; then
+    # Caddy reload gracefully drains requests from the retired route. Bound the
+    # wait so a long-lived connection leaves the release safely in maintenance
+    # with the old app still connected; never detach PostgreSQL on timeout.
+    if ! timeout -k 5s 90s docker exec gymbeam-caddy caddy reload \
+      --address unix//run/caddy-admin/admin.sock \
+      --config /etc/caddy/Caddyfile; then
+      echo "Caddy did not complete its bounded graceful maintenance drain; the prior app remains attached and migrations are blocked." >&2
+      return 1
+    fi
+  elif ! docker exec gymbeam-caddy caddy reload \
     --address unix//run/caddy-admin/admin.sock \
     --config /etc/caddy/Caddyfile; then
     reload_failed=true
@@ -583,6 +613,73 @@ finish_blue_green_route_transition() {
   blue_green_route_state_verified=false
   blue_green_worker_handoff_committed=false
 }
+load_schema_change_previous_app_identity() {
+  local git_dir capture verified fields
+  git_dir="$(git rev-parse --absolute-git-dir)" || return 1
+  capture="$git_dir/bodycast-production-pre-ddl-release"
+  [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact captured prior-app provenance is unavailable." >&2; return 1; }
+  verified="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture")" || {
+    echo "The exact captured prior-app provenance could not be verified." >&2; return 1;
+  }
+  fields="$(BODYCAST_VERIFIED_CAPTURE="$verified" BODYCAST_EXPECTED_TARGET_SHA="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}" node --input-type=module -e '
+    const record = JSON.parse(process.env.BODYCAST_VERIFIED_CAPTURE ?? "null");
+    if (!record || record.targetSha !== process.env.BODYCAST_EXPECTED_TARGET_SHA || record.previousHealth !== "healthy"
+      || !/^[a-f0-9]{64}$/.test(record.previousContainerId ?? "")
+      || !/^sha256:[a-f0-9]{64}$/.test(record.previousImageId ?? "")
+      || !/^[a-f0-9]{40}$/.test(record.previousSha ?? "")) throw new Error("Captured prior-app identity is incomplete or bound to another release.");
+    process.stdout.write([record.previousContainerId, record.previousImageId, record.previousSha, record.previousHealth].join("\n"));
+  ')" || return 1
+  mapfile -t fields <<< "$fields"
+  [[ "${#fields[@]}" -eq 4 ]] || { echo "The verified prior-app identity fields are incomplete." >&2; return 1; }
+  BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID="${fields[0]}"
+  BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID="${fields[1]}"
+  BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA="${fields[2]}"
+  BODYCAST_EXPECTED_ISOLATED_APP_HEALTH="${fields[3]}"
+  export BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID
+  export BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA BODYCAST_EXPECTED_ISOLATED_APP_HEALTH
+}
+
+assert_schema_change_previous_app_isolated() {
+  local identity networks app_id image_id release_sha state health restart
+  load_schema_change_previous_app_identity || return 1
+  identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$previous_container")" || return 1
+  IFS='|' read -r app_id image_id release_sha state health restart <<< "$identity"
+  [[ "$app_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID" \
+    && "$image_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID" \
+    && "$release_sha" == "$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA" \
+    && "$state" == "running" && "$restart" == "unless-stopped" \
+    && "$health" =~ ^(healthy|unhealthy|starting)$ ]] || {
+    echo "The exact old app is not the captured still-running pre-DDL container." >&2; return 1;
+  }
+  networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$previous_container" \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  [[ ",$networks," != *",bodycast-backend-prod,"* ]] || {
+    echo "The old app is still attached to PostgreSQL after DDL; it cannot be retained as a rollback target." >&2; return 1;
+  }
+  if [[ "${BODYCAST_SCHEMA_REQUIRE_MAINTENANCE_ROUTE:-1}" == "1" ]]; then
+    bodycast_verify_exact_maintenance_route || return 1
+    bodycast_probe_public_maintenance "$schema_change_maintenance_marker"
+  fi
+}
+
+stop_schema_change_previous_app_after_commit() {
+  local identity current_networks state restart
+  BODYCAST_SCHEMA_REQUIRE_MAINTENANCE_ROUTE=0 assert_schema_change_previous_app_isolated || return 1
+  bodycast_verify_exact_serving_route "$candidate_upstream" || return 1
+  bodycast_probe_public_candidate_observational || return 1
+  identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}' "$previous_container")" || return 1
+  [[ "$identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA" ]] || return 1
+  current_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$previous_container" \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  [[ ",$current_networks," != *",bodycast-backend-prod,"* ]] || return 1
+  docker update --restart=no "$previous_container" >/dev/null || return 1
+  docker stop --time 10 "$previous_container" >/dev/null || return 1
+  state="$(docker inspect --format '{{.State.Status}}' "$previous_container")" || return 1
+  restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$previous_container")" || return 1
+  [[ "$state" == "exited" && "$restart" == "no" ]] || return 1
+  docker rm "$previous_container" >/dev/null || return 1
+  [[ -z "$(docker ps --all --filter "name=^/${previous_container}$" --format '{{.Names}}')" ]]
+}
 restore_blue_green_prior_route() {
   local previous_route_stage="$1" route_parent
   blue_green_route_state_verified=false
@@ -606,14 +703,24 @@ restore_blue_green_prior_route() {
     mark_blue_green_route_unknown
     return 1
   fi
-  if ! bodycast_verify_exact_serving_route "$previous_upstream" \
+  if [[ "$schema_change_blue_green" == "1" ]]; then
+    if ! bodycast_verify_exact_maintenance_route \
+      || ! bodycast_probe_public_maintenance "$schema_change_maintenance_marker"; then
+      mark_blue_green_route_unknown
+      return 1
+    fi
+  elif ! bodycast_verify_exact_serving_route "$previous_upstream" \
     || ! bodycast_probe_public_current_app; then
     mark_blue_green_route_unknown
     return 1
   fi
   SERVING_COMMIT_OCCURRED=false
   blue_green_route_state_verified=true
-  echo "Prior app route was restored and confirmed healthy after the candidate probe failed." >&2
+  if [[ "$schema_change_blue_green" == "1" ]]; then
+    echo "Verified maintenance route was restored after the schema-change candidate probe failed." >&2
+  else
+    echo "Prior app route was restored and confirmed healthy after the candidate probe failed." >&2
+  fi
 }
 
 publish_blue_green_candidate_route() {
@@ -625,7 +732,13 @@ publish_blue_green_candidate_route() {
     echo "Prevalidated candidate route stage is unavailable or unsafe." >&2
     return 1
   }
-  if ! bodycast_verify_exact_serving_route "$previous_upstream" \
+  if [[ "$schema_change_blue_green" == "1" ]]; then
+    bodycast_verify_exact_maintenance_route \
+      && bodycast_probe_public_maintenance "$schema_change_maintenance_marker" || {
+      echo "The exact public maintenance route was not confirmed immediately before schema-change candidate publication." >&2
+      return 1
+    }
+  elif ! bodycast_verify_exact_serving_route "$previous_upstream" \
     || ! bodycast_probe_public_current_app; then
     echo "Prior app route/health was not confirmed immediately before blue-green publication." >&2
     return 1
@@ -833,7 +946,9 @@ bodycast_stop_worker_owner() {
 bodycast_restore_blue_green_worker_owner() {
   local previous_upstream="$1" previous_owner_kind="$2" previous_container="$3"
   local previous_image_id="$4" previous_sha="$5" previous_image_ref="$6"
-  if [[ "$previous_owner_kind" == "app" ]]; then
+  if [[ "$previous_owner_kind" == "isolated" ]]; then
+    BODYCAST_SCHEMA_REQUIRE_MAINTENANCE_ROUTE=0 assert_schema_change_previous_app_isolated
+  elif [[ "$previous_owner_kind" == "app" ]]; then
     if ! bodycast_compose_previous_slot_role "$previous_upstream" owner "$previous_sha"; then
       echo "The previous app worker owner could not be recreated." >&2
       return 1
@@ -883,7 +998,7 @@ bodycast_handoff_blue_green_worker_owner() {
       echo "The previous fixed worker owner could not be confirmed stopped; candidate worker start is blocked." >&2
       return 75
     fi
-  else
+  elif [[ "$previous_owner_kind" != "isolated" ]]; then
     echo "The previous worker owner kind is unknown; worker handoff is blocked." >&2
     blue_green_worker_handoff_active=false
     return 1
@@ -892,6 +1007,11 @@ bodycast_handoff_blue_green_worker_owner() {
   if bodycast_start_worker_owner "$candidate_image_ref" "$candidate_image_id" "$candidate_sha" \
     && bodycast_verify_exact_serving_route "$candidate_upstream" \
     && bodycast_probe_public_current_app; then
+    if [[ "$previous_owner_kind" == "isolated" ]]; then
+      if ! stop_schema_change_previous_app_after_commit; then
+        echo "The new app and worker are serving; the exact prior app remains isolated because post-cutover cleanup could not be confirmed." >&2
+      fi
+    fi
     blue_green_worker_handoff_committed=true
     blue_green_worker_handoff_active=false
     return 0
@@ -900,6 +1020,14 @@ bodycast_handoff_blue_green_worker_owner() {
   if ! bodycast_stop_worker_owner; then
     echo "Candidate worker stop is UNKNOWN; the prior worker owner and route were not restored." >&2
     return 75
+  fi
+  if [[ "$previous_owner_kind" == "isolated" ]]; then
+    if ! restore_blue_green_prior_route "$previous_route_stage"; then
+      echo "Schema-change candidate failed; the prior maintenance route could not be restored." >&2
+      return 75
+    fi
+    blue_green_worker_handoff_active=false
+    return 1
   fi
   if ! bodycast_restore_blue_green_worker_owner "$previous_upstream" "$previous_owner_kind" \
     "$previous_container" "$previous_image_id" "$previous_sha" "$previous_image_ref"; then
@@ -1066,26 +1194,43 @@ serve_training_release() {
     candidate_image="bodycast-app:latest"
   fi
   if [[ "$blue_green_serving" == "1" ]]; then
-    [[ "${BODYCAST_EXPECTED_PREVIOUS_APP_SHA:-}" =~ ^[a-f0-9]{40}$ \
-      && "${BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID:-}" =~ ^sha256:[a-f0-9]{64}$ \
-      && "${BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID:-}" =~ ^[a-f0-9]{64}$ ]] || {
-      echo "Blue-green serving requires the exact captured prior app SHA/image/container identity." >&2; return 1;
-    }
-    previous_app_sha="$BODYCAST_EXPECTED_PREVIOUS_APP_SHA"
-    previous_app_image_id="$BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID"
+    if [[ "$schema_change_blue_green" == "1" ]]; then
+      assert_schema_change_previous_app_isolated || return 1
+      previous_app_sha="$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA"
+      previous_app_image_id="$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID"
+      BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID="$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID"
+      BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID="$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID"
+      BODYCAST_EXPECTED_PREVIOUS_APP_SHA="$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA"
+      export BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID BODYCAST_EXPECTED_PREVIOUS_APP_SHA
+    else
+      [[ "${BODYCAST_EXPECTED_PREVIOUS_APP_SHA:-}" =~ ^[a-f0-9]{40}$ \
+        && "${BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID:-}" =~ ^sha256:[a-f0-9]{64}$ \
+        && "${BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID:-}" =~ ^[a-f0-9]{64}$ ]] || {
+        echo "Blue-green serving requires the exact captured prior app SHA/image/container identity." >&2; return 1;
+      }
+      previous_app_sha="$BODYCAST_EXPECTED_PREVIOUS_APP_SHA"
+      previous_app_image_id="$BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID"
+    fi
     bodycast_blue_green_slot_values "$previous_upstream" || return 1
     previous_image_ref="$BODYCAST_SLOT_IMAGE"
     BODYCAST_PREVIOUS_SLOT_IMAGE="$previous_image_ref"
-    expected_previous_identity="${BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_SHA}|running|healthy"
-    previous_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$previous_container")"
-    [[ "$previous_app_identity" == "$expected_previous_identity" ]] || {
-      echo "The prior app identity/health changed before the blue-green route transition." >&2; return 1;
-    }
-    bodycast_verify_exact_serving_route "$previous_upstream"
-    bodycast_probe_public_current_app
-    bodycast_assert_blue_green_worker_topology "$previous_upstream" "$previous_app_sha" \
-      "$previous_app_image_id" "$previous_container" "$candidate_container" || return 1
-    previous_worker_owner_kind="$BODYCAST_PREVIOUS_WORKER_OWNER_KIND"
+    if [[ "$schema_change_blue_green" == "1" ]]; then
+      [[ "$(docker image inspect --format '{{.Id}}' "$previous_image_ref")" == "$previous_app_image_id" ]] || {
+        echo "The old app slot image is not pinned to its captured immutable image." >&2; return 1;
+      }
+      previous_worker_owner_kind="isolated"
+    else
+      expected_previous_identity="${BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_SHA}|running|healthy"
+      previous_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$previous_container")"
+      [[ "$previous_app_identity" == "$expected_previous_identity" ]] || {
+        echo "The prior app identity/health changed before the blue-green route transition." >&2; return 1;
+      }
+      bodycast_verify_exact_serving_route "$previous_upstream"
+      bodycast_probe_public_current_app
+      bodycast_assert_blue_green_worker_topology "$previous_upstream" "$previous_app_sha" \
+        "$previous_app_image_id" "$previous_container" "$candidate_container" || return 1
+      previous_worker_owner_kind="$BODYCAST_PREVIOUS_WORKER_OWNER_KIND"
+    fi
   fi
   if [[ "$migration_free_serving" == "true" ]]; then
     app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$candidate_container")"
@@ -1131,7 +1276,11 @@ serve_training_release() {
   if [[ "$blue_green_serving" == "1" ]]; then
     bodycast_stage_serving_route_config "$candidate_upstream"
     staged_route="$BODYCAST_ROUTE_STAGE_PATH"
-    bodycast_stage_serving_route_config "$previous_upstream"
+    if [[ "$schema_change_blue_green" == "1" ]]; then
+      bodycast_stage_maintenance_route_config "$schema_change_maintenance_marker"
+    else
+      bodycast_stage_serving_route_config "$previous_upstream"
+    fi
     previous_route_stage="$BODYCAST_ROUTE_STAGE_PATH"
   else
     bodycast_stage_serving_route_config
@@ -1424,6 +1573,10 @@ serve_training_release() {
     # Keep the Auth schema handoff as durable lineage. The next migration-free
     # app release must validate and advance this marker before replacing the app.
     echo "Auth schema handoff retained at app-ready for the next compatible app-only release."
+  elif [[ "$schema_change_blue_green" == "1" ]]; then
+    # Keep the Training schema handoff as durable lineage. It is the proof that
+    # this app is the first compatible release after the reviewed DDL boundary.
+    echo "Training schema handoff retained at app-ready after blue-green route and worker verification."
   else
     local marker_backup marker_directory marker_tmp
     marker_directory="$(dirname "$BODYCAST_MARKER_FILE_PATH")"
@@ -1622,13 +1775,26 @@ enter_maintenance() {
     fi
     capture_pre_ddl_previous_release
   fi
-  stop_old_app
+  if [[ "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]]; then
+    [[ "${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}" == "training-session-context-v1" ]] || {
+      echo "Preserving the prior app is supported only for the exact Training schema migration manifest." >&2
+      return 1
+    }
+    bash "$ROOT_DIR/scripts/production-writer-drain.sh" --isolate-preserved-app
+  else
+    stop_old_app
+  fi
 }
 
 if [[ "$MODE" == "maintenance" ]]; then
   enter_maintenance
-  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
-  echo "Traffic is in maintenance mode; the old app container is removed and PostgreSQL writers are drained."
+  if [[ "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]]; then
+    bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated
+    echo "Traffic is in maintenance mode; the exact prior app remains running but isolated, and PostgreSQL writers are drained."
+  else
+    bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
+    echo "Traffic is in maintenance mode; the old app container is removed and PostgreSQL writers are drained."
+  fi
   exit 0
 fi
 

@@ -473,9 +473,12 @@ jobs:
           git checkout --detach "$RELEASE_SHA"
           [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" \
             && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || exit 1
+          PRESERVE_PRIOR_APP=0
+          [[ "$MANIFEST_ID" != "training-session-context-v1" ]] || PRESERVE_PRIOR_APP=1
           BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID="$MANIFEST_ID" \
             APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
             BODYCAST_DEPLOY_SHA="$RELEASE_SHA" BODYCAST_CAPTURE_PRE_DDL_RELEASE=1 \
+            BODYCAST_PRESERVE_PRIOR_APP="$PRESERVE_PRIOR_APP" \
             exec bash scripts/production-traffic-cutover.sh maintenance
           REMOTE
           )"
@@ -512,7 +515,9 @@ jobs:
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           CADDY_ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
-          REMOTE_COMMAND="bash -c 'set -Eeuo pipefail; deploy_path=\$(printf %s $DEPLOY_PATH_B64 | base64 --decode); app_host=\$(printf %s $APP_HOST_B64 | base64 --decode); routes_path=\$(printf %s $CADDY_ROUTES_PATH_B64 | base64 --decode); BODYCAST_DB_PREFLIGHT_MANIFEST=\"$MANIFEST_ID\" APP_HOST=\"\$app_host\" CADDY_ROUTES_PATH=\"\$routes_path\" exec bash \"\$deploy_path/scripts/production-db-target.sh\" --preflight bodycast-db-prod'"
+          PRESERVED_APP_ISOLATION=0
+          [[ "$MANIFEST_ID" != "training-session-context-v1" ]] || PRESERVED_APP_ISOLATION=1
+          REMOTE_COMMAND="bash -c 'set -Eeuo pipefail; deploy_path=\$(printf %s $DEPLOY_PATH_B64 | base64 --decode); app_host=\$(printf %s $APP_HOST_B64 | base64 --decode); routes_path=\$(printf %s $CADDY_ROUTES_PATH_B64 | base64 --decode); BODYCAST_PRESERVED_APP_ISOLATION=\"$PRESERVED_APP_ISOLATION\" BODYCAST_DB_PREFLIGHT_MANIFEST=\"$MANIFEST_ID\" APP_HOST=\"\$app_host\" CADDY_ROUTES_PATH=\"\$routes_path\" exec bash \"\$deploy_path/scripts/production-db-target.sh\" --preflight bodycast-db-prod'"
           node scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID" | "${SSH[@]}" "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND" \
             > "$RUNNER_TEMP/preflight-report.json"
           SOURCE_MARKER_ARGS=()

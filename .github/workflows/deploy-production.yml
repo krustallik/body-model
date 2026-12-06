@@ -249,7 +249,6 @@ jobs:
           NODE
 
       - name: Download exact-SHA CI image
-        if: needs.authorize.outputs.deploy_mode != 'schema-ready-serving'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: bodycast-app-${{ needs.authorize.outputs.candidate_sha }}-${{ needs.authorize.outputs.ci_run_attempt }}
@@ -258,7 +257,6 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Verify CI image artifact
-        if: needs.authorize.outputs.deploy_mode != 'schema-ready-serving'
         env:
           DEPLOY_SHA: ${{ needs.authorize.outputs.candidate_sha }}
         run: |
@@ -336,17 +334,15 @@ jobs:
           RELEASE_WORKFLOW_RUN_ID="${6:-}"
           RELEASE_WORKFLOW_RUN_ATTEMPT="${7:-}"
           [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2
-          if [[ "$DEPLOY_MODE" != "schema-ready-serving" ]]; then
-            BODYCAST_CI_IMAGE_TAR="/run/bodycast-ci-image-${RELEASE_WORKFLOW_RUN_ID}-${RELEASE_WORKFLOW_RUN_ATTEMPT}.tar"
-            export BODYCAST_CI_IMAGE_TAR
-            trap 'rm -f -- "$BODYCAST_CI_IMAGE_TAR"' EXIT
-            [[ -f "$BODYCAST_CI_IMAGE_TAR" && ! -L "$BODYCAST_CI_IMAGE_TAR" ]] || {
-              echo "Exact-SHA CI image archive is unavailable on the release host." >&2; exit 1;
-            }
-            chmod 600 "$BODYCAST_CI_IMAGE_TAR"
-          fi
+          BODYCAST_CI_IMAGE_TAR="/run/bodycast-ci-image-${RELEASE_WORKFLOW_RUN_ID}-${RELEASE_WORKFLOW_RUN_ATTEMPT}.tar"
+          export BODYCAST_CI_IMAGE_TAR
+          trap 'rm -f -- "$BODYCAST_CI_IMAGE_TAR"' EXIT
+          [[ -f "$BODYCAST_CI_IMAGE_TAR" && ! -L "$BODYCAST_CI_IMAGE_TAR" ]] || {
+            echo "Exact-SHA CI image archive is unavailable on the release host." >&2; exit 1;
+          }
+          chmod 600 "$BODYCAST_CI_IMAGE_TAR"
           OIDC_TOKEN_FILE=""
-          if [[ "$DEPLOY_MODE" == "migration-free-serving" ]]; then
+          if [[ "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
             [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]{0,19}$ \
               && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,19}$ ]] || {
               echo "Migration-free serving requires numeric GitHub workflow run identity before creating temporary files." >&2; exit 2;
@@ -426,8 +422,12 @@ jobs:
               getent ahostsv4 "$APP_HOST" | awk '$1 == "169.58.239.149" { found = 1 } END { exit !found }' || {
                 echo "APP_HOST does not resolve to the authorized BodyCast VPS." >&2; exit 1;
               }
-              BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" BODYCAST_DEPLOY_SHA="$DEPLOY_SHA" \
-                bash scripts/production-traffic-cutover.sh serve
+              BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 BODYCAST_MIGRATION_FREE_CANDIDATE=1 \
+                BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=1 BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE="$OIDC_TOKEN_FILE" \
+                BODYCAST_RELEASE_WORKFLOW_RUN_ID="$RELEASE_WORKFLOW_RUN_ID" \
+                BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="$RELEASE_WORKFLOW_RUN_ATTEMPT" \
+                BODYCAST_NON_SERVING_DEPLOY=1 APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
+                DEPLOY_SHA="$DEPLOY_SHA" bash scripts/deploy.sh
               exit 0
               ;;
             fresh-empty-install)
@@ -485,10 +485,7 @@ jobs:
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$BODYCAST_CI_IMAGE_TAR" \
               "$SSH_USER@$SSH_HOST:$REMOTE_IMAGE_TAR"
           }
-          if [[ "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
-            timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-              -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
-          elif [[ "$DEPLOY_MODE" == "migration-free-serving" ]]; then
+          if [[ "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
             OIDC_TOKEN="$(node --input-type=module <<'NODE'
           const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
           const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;

@@ -63,6 +63,36 @@ run_readonly_db_report() (
     "$DB_CONTAINER" sh -c 'exec psql "$BODYCAST_PSQL_DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 --set="BODYCAST_WRITER_TOPOLOGY_JSON=$BODYCAST_WRITER_TOPOLOGY_JSON" --file=-'
 )
 
+writer_topology_report() {
+  if [[ "${BODYCAST_PRESERVED_APP_ISOLATION:-0}" != "1" ]]; then
+    APP_HOST="${APP_HOST:-}" CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}" \
+      bash "$ROOT_DIR/scripts/production-writer-drain.sh" --report
+    return
+  fi
+  local git_dir capture verified fields
+  git_dir="$(git -C "$ROOT_DIR" rev-parse --absolute-git-dir)" || return 1
+  capture="$git_dir/bodycast-production-pre-ddl-release"
+  [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact captured prior-app provenance is unavailable." >&2; return 1; }
+  verified="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture")" || {
+    echo "The exact captured prior-app provenance could not be verified." >&2; return 1;
+  }
+  fields="$(BODYCAST_VERIFIED_CAPTURE="$verified" node --input-type=module -e '
+    const record = JSON.parse(process.env.BODYCAST_VERIFIED_CAPTURE ?? "null");
+    if (!record || record.previousHealth !== "healthy" || !/^[a-f0-9]{64}$/.test(record.previousContainerId ?? "")
+      || !/^sha256:[a-f0-9]{64}$/.test(record.previousImageId ?? "")
+      || !/^[a-f0-9]{40}$/.test(record.previousSha ?? "")) throw new Error("Captured prior-app identity is incomplete.");
+    process.stdout.write([record.previousContainerId, record.previousImageId, record.previousSha, record.previousHealth].join("\n"));
+  ')" || return 1
+  mapfile -t fields <<< "$fields"
+  [[ "${#fields[@]}" -eq 4 ]] || { echo "The verified prior-app identity fields are incomplete." >&2; return 1; }
+  BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID="${fields[0]}" \
+  BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID="${fields[1]}" \
+  BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA="${fields[2]}" \
+  BODYCAST_EXPECTED_ISOLATED_APP_HEALTH="${fields[3]}" \
+  APP_HOST="${APP_HOST:-}" CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}" \
+    bash "$ROOT_DIR/scripts/production-writer-drain.sh" --report-preserved-app-isolated
+}
+
 case "${1:-}" in
   --psql-url)
     effective_psql_url
@@ -78,8 +108,7 @@ case "${1:-}" in
     [[ "$DATA_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]] || { echo "Production logical data fingerprint is malformed." >&2; exit 1; }
     assert_fixed_database_container_unchanged
     TARGET_URL="$(effective_psql_url)"
-    TOPOLOGY_REPORT="$(APP_HOST="${APP_HOST:-}" CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}" \
-      bash "$ROOT_DIR/scripts/production-writer-drain.sh" --report)"
+    TOPOLOGY_REPORT="$(writer_topology_report)"
     RAW_REPORT="$(run_readonly_db_report "$TARGET_URL" "$TOPOLOGY_REPORT" "${BODYCAST_DB_PREFLIGHT_MANIFEST:-}")"
     unset TARGET_URL
     verify_report_endpoint "$RAW_REPORT"

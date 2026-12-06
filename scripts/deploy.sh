@@ -32,6 +32,8 @@ readonly DEPLOY_SHA="${DEPLOY_SHA:?DEPLOY_SHA is required}"
 readonly BODYCAST_NON_SERVING_DEPLOY="${BODYCAST_NON_SERVING_DEPLOY:-0}"
 readonly BODYCAST_RECOVERED_V4_SERVE="${BODYCAST_RECOVERED_V4_SERVE:-0}"
 readonly BODYCAST_MIGRATION_FREE_CANDIDATE="${BODYCAST_MIGRATION_FREE_CANDIDATE:-0}"
+readonly BODYCAST_SCHEMA_CHANGE_BLUE_GREEN="${BODYCAST_SCHEMA_CHANGE_BLUE_GREEN:-0}"
+export BODYCAST_SCHEMA_CHANGE_BLUE_GREEN
 readonly BODYCAST_RELEASE_WORKFLOW_RUN_ID="${BODYCAST_RELEASE_WORKFLOW_RUN_ID:-}"
 readonly BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="${BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT:-}"
 
@@ -49,6 +51,15 @@ if [[ "$BODYCAST_RECOVERED_V4_SERVE" != "0" && "$BODYCAST_RECOVERED_V4_SERVE" !=
 fi
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "0" && "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" ]]; then
   echo "BODYCAST_MIGRATION_FREE_CANDIDATE must be 0 or 1." >&2
+  exit 1
+fi
+if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" != "0" && "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" != "1" ]]; then
+  echo "BODYCAST_SCHEMA_CHANGE_BLUE_GREEN must be 0 or 1." >&2
+  exit 1
+fi
+if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" \
+  && ( "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" || "$BODYCAST_NON_SERVING_DEPLOY" != "1" ) ]]; then
+  echo "Schema-change blue-green requires the exact migration-free candidate runner and non-serving candidate preparation." >&2
   exit 1
 fi
 ci_migrator_image_verified=false
@@ -74,7 +85,7 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \
   exit 1
 fi
 blue_green_serving=false
-if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
+if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" || "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then
   blue_green_serving=true
 fi
 previous_upstream="bodycast-app-prod"
@@ -83,8 +94,24 @@ candidate_service="$APP_SERVICE"
 candidate_container="$APP_CONTAINER"
 candidate_image="$CURRENT_IMAGE"
 if [[ "$blue_green_serving" == "true" ]]; then
-  bodycast_reconcile_unknown_route
-  previous_upstream="$(bodycast_current_serving_upstream)"
+  if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then
+    bodycast_verify_exact_maintenance_route
+    maintenance_marker="$(bodycast_maintenance_marker_from_route)"
+    bodycast_probe_public_maintenance "$maintenance_marker"
+    previous_upstream="bodycast-app-prod"
+    marker_status=1
+    if read_release_marker; then marker_status=0; else marker_status=$?; fi
+    [[ "$marker_status" -eq 0 && "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
+      && "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" \
+      && "$BODYCAST_MARKER_STATE" == "schema-applied" \
+      && "$BODYCAST_MARKER_DEPLOY_SHA" == "$DEPLOY_SHA" ]] || {
+      echo "Schema-change blue-green requires the exact Training schema-applied marker under maintenance." >&2
+      exit 1
+    }
+  else
+    bodycast_reconcile_unknown_route
+    previous_upstream="$(bodycast_current_serving_upstream)"
+  fi
   case "$previous_upstream" in
     bodycast-app-prod)
       APP_SERVICE="app"
@@ -741,9 +768,14 @@ if [[ "$BODYCAST_NON_SERVING_DEPLOY" == "0" ]]; then
 fi
 
 if [[ "$blue_green_serving" == "true" ]]; then
-  # Keep the old app on its route while the app-only candidate is prepared.
-  bodycast_verify_exact_serving_route "$previous_upstream"
-  bodycast_probe_public_current_app
+  if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then
+    # After DDL, keep the exact captured old container alive but detached from
+    # PostgreSQL while the compatible candidate is prepared behind maintenance.
+    bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated
+  else
+    bodycast_verify_exact_serving_route "$previous_upstream"
+    bodycast_probe_public_current_app
+  fi
 else
   # Maintenance is externally proven before prior-release capture or any app stop.
   publish_and_confirm_maintenance
@@ -767,7 +799,9 @@ if [[ "$active_recovered_v4_release" == "true" ]]; then
 fi
 capture_previous_release
 if [[ "$blue_green_serving" == "true" ]]; then
-  assert_previous_app_still_serving
+  if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" != "1" ]]; then
+    assert_previous_app_still_serving
+  fi
 fi
 
 # Pin the exact running image before applying the already-built candidate tag.

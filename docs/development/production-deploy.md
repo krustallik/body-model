@@ -91,12 +91,17 @@ Owner-confirmed serving modes:
   remains available as the rollback target. Any required data recovery is a
   separately authorized operation.
 - `serve_schema_ready_release=true` with `non_serving_deploy=false` and
-  confirmation `serve-schema-ready` serves the exact current-main app already
-  staged behind maintenance with its app-ready schema marker. The migration is
-  a separate, previously authorized operation; this serving dispatch does not
-  rerun it or wait for Profile 1 Training/Unified currentness. It verifies the
-  app-ready marker, exact database identity, current-main SHA, application
-  readiness, and route publication before clearing the marker.
+  confirmation `serve-schema-ready` serves the exact current-main app for the
+  previously authorized schema change. For the Training session-context
+  manifest, this one dispatch loads the exact-SHA CI image, stages its
+  worker-disabled candidate behind confirmed maintenance, verifies the
+  migration-free attestation, database identity, schema, app readiness and
+  public Auth boundary, then commits the route and worker handoff. The captured
+  prior app stays running but detached from PostgreSQL until the candidate
+  route and worker are confirmed. If any post-DDL candidate gate fails, traffic
+  remains in maintenance and the prior app stays isolated for the reviewed
+  database cutback path; it is never reattached to a potentially incompatible
+  schema automatically. Other manifests retain their existing serve flow.
 - `serve_recovered_v4=true` with `non_serving_deploy=false` and confirmation
   `serve-after-current-v4-recovery` is reserved for an already completed,
   separately authorized no-app V4 recovery. It does not run Prisma migrations;
@@ -106,7 +111,13 @@ Owner-confirmed serving modes:
 
 - `.github/workflows/production-migration-preflight.yml` is manually dispatched with `release_sha`,
   `manifest_id`, and `confirm_production_preflight=maintenance-backup-restore`. It enters
-  maintenance, stops the old app,
+  maintenance and drains application writers. For the exact Training
+  session-context manifest it preserves the captured healthy app container but
+  disconnects its PostgreSQL network only after the Caddy maintenance reload
+  completes its bounded graceful request drain and three consecutive
+  read-only PostgreSQL transaction polls are idle. A drain timeout keeps the
+  old app connected and blocks migration. Other manifests stop the old app as
+  before. It then
   inspects production read-only, encrypts a database backup, and rehearses its restore and the
   reviewed migration set on disposable PostgreSQL. A manifest selects a reviewed schema contract;
   dynamic manifests derive the pending migration names and digest from the exact release tree and

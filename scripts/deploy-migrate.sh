@@ -9,6 +9,8 @@ readonly COMPOSE_FILE="docker-compose.prod.yml"
 readonly DB_CONTAINER="bodycast-db-prod"
 readonly CANONICAL_URL="https://github.com/krustallik/body-model.git"
 readonly MANIFEST_ID="$BODYCAST_MIGRATION_MANIFEST_ID"
+PRESERVED_APP_ISOLATION=0
+if [[ "$MANIFEST_ID" == "training-session-context-v1" ]]; then PRESERVED_APP_ISOLATION=1; fi
 readonly RELEASE_SHA="$RELEASE_SHA"
 readonly CONTEXT_DIR="$BODYCAST_MIGRATION_CONTEXT_DIR"
 readonly APP_HOST="${APP_HOST:?APP_HOST is required for the maintenance topology gate}"
@@ -83,7 +85,7 @@ db_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status
 compose --profile tools build migrate
 
 # Refresh the read-only report immediately before the final freshness-bound writer drain.
-BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
+BODYCAST_PRESERVED_APP_ISOLATION="$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
   bash "$ROOT_DIR/scripts/production-db-target.sh" --preflight "$DB_CONTAINER" \
   > "$CONTEXT_DIR/live-report.json"
 
@@ -103,8 +105,12 @@ fi
 # This host-only topology assertion and final DB report remain fail-closed.
 # The DB report fingerprints all logical rows first, then samples PostgreSQL
 # writers and Docker/Caddy topology for immediate final-guard consumption.
-bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
-BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
+if [[ "$PRESERVED_APP_ISOLATION" == "1" ]]; then
+  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated
+else
+  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
+fi
+BODYCAST_PRESERVED_APP_ISOLATION="$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
   bash "$ROOT_DIR/scripts/production-db-target.sh" --preflight "$DB_CONTAINER" \
   > "$CONTEXT_DIR/live-report-final.json"
 [[ ! -e "$GUARD_RECEIPT" && ! -L "$GUARD_RECEIPT" ]] || fail "a final guard receipt already exists in the private context."
@@ -162,7 +168,7 @@ read_bodycast_release_marker || fail "the guarded Prisma handoff did not leave a
   && "$BODYCAST_MARKER_SPAWN_STATE" == "started" ]] || fail "Prisma returned without an acknowledged durable spawn marker; maintenance remains active."
 
 # The postflight is read-only and must match the rehearsed encrypted-backup restore.
-BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
+BODYCAST_PRESERVED_APP_ISOLATION="$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
   bash "$ROOT_DIR/scripts/production-db-target.sh" --preflight "$DB_CONTAINER" \
   > "$CONTEXT_DIR/live-report-postflight.json"
 AUTH_SOURCE_GUARD_ARGS=()

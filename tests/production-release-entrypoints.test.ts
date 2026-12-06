@@ -302,7 +302,7 @@ describe("active production release entrypoints", () => {
     expect(cutover).toContain("finish_blue_green_route_transition");
   });
 
-  it("serves a staged schema-ready release through the existing locked cutover", () => {
+  it("serves a schema-ready release from the exact CI candidate through the locked blue-green cutover", () => {
     const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8");
     const gate = readFileSync(resolve("scripts/ci/production-deploy-gate.ts"), "utf8");
     expect(workflow).toContain("serve_schema_ready_release:");
@@ -310,8 +310,11 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain('schemaReadyServing: process.env.SERVE_SCHEMA_READY === "true"');
     expect(workflow).toContain("deploy_mode=${result.mode}");
     expect(workflow).toContain("deploy_mode: ${{ steps.gate.outputs.deploy_mode }}");
-    expect(workflow).toContain('BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 APP_HOST="$APP_HOST"');
-    expect(workflow).toContain('bash scripts/production-traffic-cutover.sh serve');
+    expect(workflow).toContain('BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=1');
+    expect(workflow).toContain('BODYCAST_MIGRATION_FREE_CANDIDATE=1');
+    expect(workflow).toContain('bash scripts/deploy.sh');
+    expect(workflow).toContain('name: Download exact-SHA CI image');
+    expect(workflow).toContain('bodycast-production-migration-free-serving');
     expect(workflow.indexOf('source scripts/production-release-lock.sh'))
       .toBeLessThan(workflow.indexOf('git fetch --no-tags origin "$DEPLOY_SHA"'));
     expect(gate).toContain('"schema-ready-serving"');
@@ -522,7 +525,7 @@ describe("active production release entrypoints", () => {
     const captureOrder = [
       'node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" "${capture_args[@]}"',
       'docker image tag "$previous_image_id" bodycast-app:rollback',
-      "stop_old_app",
+      'if [[ "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]]',
     ].map((fragment, index) => index === 2 ? capture.lastIndexOf(fragment) : capture.indexOf(fragment));
     expect(captureOrder.every((index) => index >= 0)).toBe(true);
     expect(captureOrder).toEqual([...captureOrder].sort((left, right) => left - right));
@@ -539,12 +542,14 @@ describe("active production release entrypoints", () => {
     const recoveryCapture = capture.indexOf('capture_pre_ddl_previous_release "$preflight_result_path"', enterMaintenance);
     const exactShaRecheck = capture.indexOf('bodycast_assert_current_main_sha "${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}" || return 1', recoveryCapture);
     const routeMutation = capture.indexOf("publish_maintenance_route || return 1", enterMaintenance);
-    const appStop = capture.indexOf("  stop_old_app\n}", enterMaintenance);
-    expect([enterMaintenance, preMaintenanceGate, recoveryCapture, exactShaRecheck, routeMutation, appStop].every((index) => index >= 0)).toBe(true);
+    const appIsolation = capture.indexOf('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --isolate-preserved-app', routeMutation);
+    const appStop = capture.indexOf("stop_old_app", routeMutation);
+    expect([enterMaintenance, preMaintenanceGate, recoveryCapture, exactShaRecheck, routeMutation, appIsolation, appStop].every((index) => index >= 0)).toBe(true);
     expect(preMaintenanceGate).toBeLessThan(recoveryCapture);
     expect(recoveryCapture).toBeLessThan(exactShaRecheck);
     expect(exactShaRecheck).toBeLessThan(routeMutation);
-    expect(routeMutation).toBeLessThan(appStop);
+    expect(routeMutation).toBeLessThan(appIsolation);
+    expect(capture.slice(routeMutation, appIsolation)).toContain("BODYCAST_PRESERVE_PRIOR_APP");
     expect(capture).toContain("--pre-maintenance-snapshot bodycast-db-prod");
     expect(capture).toContain("--pre-maintenance \\");
     expect(capture).toContain("bodycast_assert_current_main_sha \"$target_sha\"");

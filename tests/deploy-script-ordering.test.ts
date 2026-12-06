@@ -11,6 +11,7 @@ const preflightSh = readFileSync(resolve("scripts/deploy-preflight-schema.sh"), 
 const migrateSh = readFileSync(resolve("scripts/deploy-migrate.sh"), "utf8");
 const migrateGuard = readFileSync(resolve("scripts/run-prisma-migrate-with-lock-timeout.mjs"), "utf8");
 const cutoverSh = readFileSync(resolve("scripts/production-traffic-cutover.sh"), "utf8");
+const writerDrainSh = readFileSync(resolve("scripts/production-writer-drain.sh"), "utf8");
 const trafficCheck = readFileSync(resolve("scripts/unified-v4-traffic-check.ts"), "utf8");
 const routePrimitivesSh = readFileSync(resolve("scripts/production-route-primitives.sh"), "utf8");
 const routePathSh = readFileSync(resolve("scripts/production-route-path.sh"), "utf8");
@@ -76,7 +77,8 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(imageBuildStep).toContain('docker build --target production');
     expect(imageBuildStep).not.toContain('docker save');
     expect(ciWorkflow).toContain('run: docker save "bodycast-app:$RELEASE_SHA"');
-    expect(deployWorkflow).toContain("if: needs.authorize.outputs.deploy_mode != 'schema-ready-serving'");
+    expect(deployWorkflow).not.toContain("if: needs.authorize.outputs.deploy_mode != 'schema-ready-serving'");
+    expect(deployWorkflow).toContain("BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=1");
     expect(deployWorkflow).toContain('scp -P "$SSH_PORT"');
     expect(deployWorkflow).toContain('trap cleanup_remote_ci_image EXIT');
     expect(deployWorkflow).toContain('"rm -f -- \'$REMOTE_IMAGE_TAR\'"');
@@ -323,6 +325,44 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(mainFenceAt).toBeGreaterThan(-1);
     expect(routeStageCheckAt).toBeGreaterThan(mainFenceAt);
     expect(commitAt).toBeGreaterThan(routeStageCheckAt);
+  });
+
+  it("keeps the captured app alive and isolated until schema-change candidate cutover is verified", () => {
+    expect(deployWorkflow).toContain("BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=1");
+    expect(deploySh).toContain('&& ( "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" || "$BODYCAST_NON_SERVING_DEPLOY" != "1" )');
+    expect(deploySh).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated');
+
+    const isolateStart = writerDrainSh.indexOf("isolate_captured_app() {");
+    const isolateEnd = writerDrainSh.indexOf("if [[ \"$MODE\" == \"--report-preserved-app-isolated\"", isolateStart);
+    const isolateBlock = writerDrainSh.slice(isolateStart, isolateEnd);
+    expect(isolateBlock).toContain("bodycast_verify_exact_maintenance_route");
+    expect(isolateBlock).toContain("bodycast_probe_public_maintenance");
+    expect(isolateBlock).toContain('docker network disconnect "$DB_NETWORK" "$APP_CONTAINER"');
+    expect(isolateBlock.indexOf("bodycast_probe_public_maintenance")).toBeLessThan(isolateBlock.indexOf('docker network disconnect "$DB_NETWORK"'));
+
+    const stopStart = cutoverSh.indexOf("stop_schema_change_previous_app_after_commit() {");
+    const stopEnd = cutoverSh.indexOf("restore_blue_green_prior_route() {", stopStart);
+    const stopBlock = cutoverSh.slice(stopStart, stopEnd);
+    expect(stopBlock).toContain('bodycast_verify_exact_serving_route "$candidate_upstream"');
+    expect(stopBlock).toContain("bodycast_probe_public_candidate_observational");
+    expect(stopBlock).toContain('docker stop --time 10 "$previous_container"');
+    expect(stopBlock.indexOf("bodycast_probe_public_candidate_observational")).toBeLessThan(stopBlock.indexOf('docker stop --time 10 "$previous_container"'));
+
+    const handoffStart = cutoverSh.indexOf("bodycast_handoff_blue_green_worker_owner() {");
+    const handoffEnd = cutoverSh.indexOf("bodycast_abort_blue_green_worker_handoff() {", handoffStart);
+    const handoffBlock = cutoverSh.slice(handoffStart, handoffEnd);
+    expect(handoffBlock).toContain('if [[ "$previous_owner_kind" == "isolated" ]]; then');
+    expect(handoffBlock).toContain("restore_blue_green_prior_route");
+    expect(handoffBlock).toContain("stop_schema_change_previous_app_after_commit");
+
+    const maintenanceStart = cutoverSh.indexOf("publish_maintenance_route() {");
+    const maintenanceEnd = cutoverSh.indexOf("capture_pre_ddl_previous_release() {", maintenanceStart);
+    const maintenanceBlock = cutoverSh.slice(maintenanceStart, maintenanceEnd);
+    expect(maintenanceBlock).toContain('if [[ "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]]');
+    expect(maintenanceBlock).toContain("timeout -k 5s 90s docker exec gymbeam-caddy caddy reload");
+    expect(maintenanceBlock).toContain("the prior app remains attached and migrations are blocked");
+    expect(maintenanceBlock.indexOf("Caddy did not complete its bounded graceful maintenance drain"))
+      .toBeLessThan(maintenanceBlock.indexOf("bodycast_probe_public_maintenance"));
   });
 
   it("leaves pre-commit failures fail-closed without assuming the prior runtime can be reproduced", () => {

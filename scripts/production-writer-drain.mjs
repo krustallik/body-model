@@ -1,5 +1,6 @@
 export const PRODUCTION_WRITER_TOPOLOGY_CONTRACT = "bodycast-compose-internal-db-single-writer-v1";
 export const PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT = "bodycast-compose-internal-db-pre-maintenance-v1";
+export const PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT = "bodycast-compose-internal-db-isolated-old-app-v1";
 export const EXPECTED_PRODUCTION_DB_NETWORK = "bodycast-backend-prod";
 export const EXPECTED_PRODUCTION_DB_CONTAINER = "bodycast-db-prod";
 export const EXPECTED_PRODUCTION_APP_CONTAINER = "bodycast-app-prod";
@@ -26,8 +27,24 @@ export function evaluateProductionWriterTopology(input) {
   const network = input?.backendNetwork;
   const route = input?.routeFile;
 
-  checks.push(check("app-absent", app?.name === EXPECTED_PRODUCTION_APP_CONTAINER && app?.state === "absent", blockers,
-    "The old BodyCast app container still exists or its absence is unknown."));
+  const isolatedOldApp = input?.contract === PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT;
+  if (isolatedOldApp) {
+    checks.push(check("isolated-app-maintenance-route", input?.routeFile?.servingResponse === false
+      && input?.routeFile?.maintenanceResponse === true && input?.routeFile?.containsReverseProxy === false,
+    blockers, "The exact maintenance route is not active while the old app is isolated."));
+    checks.push(check("old-app-isolated", app?.name === EXPECTED_PRODUCTION_APP_CONTAINER
+      && app?.state === "running-isolated" && /^[a-f0-9]{64}$/.test(String(app?.containerId ?? ""))
+      && /^sha256:[a-f0-9]{64}$/.test(String(app?.imageId ?? ""))
+      && /^[a-f0-9]{40}$/.test(String(app?.releaseSha ?? ""))
+      && app?.restartPolicy === "unless-stopped" && ["healthy", "unhealthy", "starting"].includes(app?.health)
+      && app?.preMaintenanceHealth === "healthy" && app?.databaseNetworkAttached === false,
+    blockers, "The exact captured prior app is not running with PostgreSQL access isolated."));
+    checks.push(check("isolated-app-zero-db-sessions", input?.postgresActivity?.otherClientBackendCount === 0, blockers,
+      "PostgreSQL still has other client sessions after the prior app was isolated."));
+  } else {
+    checks.push(check("app-absent", app?.name === EXPECTED_PRODUCTION_APP_CONTAINER && app?.state === "absent", blockers,
+      "The old BodyCast app container still exists or its absence is unknown."));
+  }
   checks.push(check("postgres-healthy", database?.name === EXPECTED_PRODUCTION_DB_CONTAINER && database?.state === "running" && database?.health === "healthy", blockers,
     "The reviewed local PostgreSQL container is not the healthy target."));
   checks.push(check("postgres-unpublished", database?.publishedPostgresPort === false, blockers,
@@ -46,12 +63,15 @@ export function evaluateProductionWriterTopology(input) {
 
   return {
     schemaVersion: 1,
-    contract: PRODUCTION_WRITER_TOPOLOGY_CONTRACT,
+    contract: isolatedOldApp ? PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT : PRODUCTION_WRITER_TOPOLOGY_CONTRACT,
     ready: blockers.length === 0,
     blockers,
     checks,
     observedAt: typeof input?.observedAt === "string" ? input.observedAt : new Date().toISOString(),
-    app: app ? { name: app.name ?? null, state: app.state ?? null, restartPolicy: app.restartPolicy ?? null } : null,
+    app: app ? { name: app.name ?? null, state: app.state ?? null, restartPolicy: app.restartPolicy ?? null,
+      ...(isolatedOldApp ? { containerId: app.containerId ?? null, imageId: app.imageId ?? null,
+        releaseSha: app.releaseSha ?? null, health: app.health ?? null, preMaintenanceHealth: app.preMaintenanceHealth ?? null,
+        databaseNetworkAttached: app.databaseNetworkAttached === true } : {}) } : null,
     database: database ? {
       name: database.name ?? null,
       state: database.state ?? null,
@@ -66,6 +86,7 @@ export function evaluateProductionWriterTopology(input) {
     caddy: caddy ? { name: caddy.name ?? null, state: caddy.state ?? null, configValidated: caddy.configValidated === true } : null,
     routeFile: route ? {
       verified: route.verified === true,
+      servingResponse: route.servingResponse === true,
       maintenanceResponse: route.maintenanceResponse === true,
       containsReverseProxy: route.containsReverseProxy === true,
       sha256: route.sha256 ?? null,
@@ -94,8 +115,10 @@ export function evaluateProductionWriterDrain(report) {
 
   const topology = drain?.topology;
   const verifiedTopology = evaluateProductionWriterTopology(topology ?? {});
+  const expectedTopologyContract = topology?.contract === PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT
+    ? PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT : PRODUCTION_WRITER_TOPOLOGY_CONTRACT;
   checks.push(check("topology-schema", topology?.schemaVersion === 1, blockers, "Production topology evidence schema is missing or unsupported."));
-  checks.push(check("topology-contract", topology?.contract === PRODUCTION_WRITER_TOPOLOGY_CONTRACT, blockers,
+  checks.push(check("topology-contract", topology?.contract === expectedTopologyContract, blockers,
     "Production topology evidence does not match the fixed reviewed contract."));
   checks.push(check("topology-reported-ready", topology?.ready === true && Array.isArray(topology?.blockers) && topology.blockers.length === 0, blockers,
     "Production topology evidence reports blocked or unknown predicates."));

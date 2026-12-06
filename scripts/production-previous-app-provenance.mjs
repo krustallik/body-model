@@ -568,7 +568,8 @@ async function main() {
     if (args.length !== 0) throw new Error("Usage: --verify-record (canonical provenance record on stdin)");
     const record = parsePreviousAppProvenance(await readBoundedStdin());
     process.stdout.write(`${JSON.stringify({ recordDigest: canonicalSha256(record), targetSha: record.targetSha,
-      previousImageId: record.previousImageId, previousImagePin: previousAppImagePin(record), schemaVersion: record.schemaVersion })}\n`);
+      previousSha: record.previousSha, previousImageId: record.previousImageId, previousContainerId: record.previousContainerId,
+      previousHealth: record.previousHealth, previousImagePin: previousAppImagePin(record), schemaVersion: record.schemaVersion })}\n`);
     return;
   }
   if (mode === "--verify-live-container") {

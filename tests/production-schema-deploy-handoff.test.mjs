@@ -965,6 +965,22 @@ describe("schema deploy compatibility handoff", () => {
       runtimeCandidate.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id)).toThrow(/src differs from the migration origin/);
   }, 30_000);
 
+  it("admits the root AGENTS.md documentation change without admitting runtime changes", async () => {
+    const originSha = TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA;
+    const documentationCandidate = await createTrainingSessionContextHandoffRepository({
+      file: "AGENTS.md",
+      contents: "# Training deployment instructions\n\nDocument the verified schema handoff.\n",
+    });
+    const compatibility = readGitCompatibility(documentationCandidate.repository, documentationCandidate.candidateSha,
+      originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(compatibility.changedPaths).toEqual(["AGENTS.md"]);
+    expect(evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: originSha }),
+      deploySha: documentationCandidate.candidateSha,
+      ...compatibility,
+    }).action).toBe("write");
+  }, 30_000);
+
   it("admits only the exact Prisma index-name alignment after schema migration preflight", async () => {
     const schema = await readFile(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
     const aligned = await createTrainingSessionContextHandoffRepository({

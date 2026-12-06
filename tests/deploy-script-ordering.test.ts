@@ -264,7 +264,9 @@ describe("production maintenance-first deploy safety contracts", () => {
     const handoffCheckAt = deploySh.indexOf('node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check');
     const candidateStartAt = deploySh.indexOf('compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"');
 
-    expect(schemaReadyMarkerGate).toContain('( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" || "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" )');
+    expect(schemaReadyMarkerGate).toContain('( ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" )');
+    expect(schemaReadyMarkerGate).toContain('( "$BODYCAST_MARKER_SCHEMA_VERSION" == "3"');
+    expect(schemaReadyMarkerGate).toContain('"$BODYCAST_MARKER_STATE" == "app-ready"');
     expect(schemaReadyMarkerGate).toContain('"$BODYCAST_MARKER_STATE" == "schema-applied"');
     expect(trainingMarkerCase).toContain('if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then');
     expect(trainingMarkerCase).toContain('( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" )');

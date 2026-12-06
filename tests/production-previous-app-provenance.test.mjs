@@ -84,6 +84,27 @@ describe("versioned previous-app provenance", () => {
     })).toThrow(/supported Training release/);
   });
 
+  it("binds a V3 app-ready capture to migration origin, independently of prior and current app SHAs", () => {
+    const migrationOriginSha = "b".repeat(40);
+    const priorDeploySha = "c".repeat(40);
+    const currentCandidateSha = "a".repeat(40);
+    const record = capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: migrationOriginSha });
+    const marker = {
+      schemaVersion: 3,
+      manifestId: "training-session-context-v1",
+      releaseSha: priorDeploySha,
+      migrationOriginSha,
+      state: "app-ready",
+    };
+
+    expect(verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateSha: currentCandidateSha, marker }))
+      .toEqual({ verified: true, schemaReleaseSha: migrationOriginSha, candidateSha: currentCandidateSha });
+    expect(() => verifyPreviousAppProvenanceForSchemaHandoff(
+      capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: priorDeploySha }),
+      { candidateSha: currentCandidateSha, marker },
+    )).toThrow(/identity or compatibility fields are malformed/);
+  });
+
   it("accepts only an explicit read-only compatibility snapshot that cannot satisfy writer drain", () => {
     const snapshot = {
       ...databaseReport,

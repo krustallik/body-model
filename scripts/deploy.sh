@@ -108,10 +108,11 @@ if [[ "$blue_green_serving" == "true" ]]; then
     # current-main candidate is separately bound to that origin by the
     # content-pinned schema handoff and read-only schema preflight below.
     [[ "$marker_status" -eq 0 \
-      && ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" || "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" ) \
       && "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" \
-      && "$BODYCAST_MARKER_STATE" == "schema-applied" ]] || {
-      echo "Schema-change blue-green requires a valid Training schema-applied marker under maintenance." >&2
+      && ( ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" ) \
+        || ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
+          && ( "$BODYCAST_MARKER_STATE" == "schema-applied" || "$BODYCAST_MARKER_STATE" == "app-ready" ) ) ) ]] || {
+      echo "Schema-change blue-green requires a valid Training schema-applied or app-ready marker under maintenance." >&2
       exit 1
     }
   else

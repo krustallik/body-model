@@ -290,11 +290,13 @@ export function verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateS
   if (!marker || ![2, 3].includes(Number(marker.schemaVersion))
     || marker.manifestId !== "training-session-context-v1"
     || !["schema-applied", "app-ready"].includes(marker.state)
-    || !RELEASE_SHA.test(String(marker.releaseSha ?? ""))) {
+    || !RELEASE_SHA.test(String(marker.releaseSha ?? ""))
+    || (Number(marker.schemaVersion) === 3 && !RELEASE_SHA.test(String(marker.migrationOriginSha ?? "")))) {
     throw new Error("Schema handoff marker does not identify a supported Training release.");
   }
-  validatePreviousAppProvenance(record, marker.releaseSha);
-  return Object.freeze({ verified: true, schemaReleaseSha: marker.releaseSha, candidateSha });
+  const schemaReleaseSha = Number(marker.schemaVersion) === 3 ? marker.migrationOriginSha : marker.releaseSha;
+  validatePreviousAppProvenance(record, schemaReleaseSha);
+  return Object.freeze({ verified: true, schemaReleaseSha, candidateSha });
 }
 
 export function previousAppProvenanceBinding(record) {

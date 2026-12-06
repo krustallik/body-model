@@ -431,7 +431,7 @@ capture_migration_free_marker_for_rollback() {
   migration_free_marker_original_sha="$BODYCAST_MARKER_RELEASE_SHA"
   migration_free_marker_original_state="$BODYCAST_MARKER_STATE"
   if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" && "$migration_free_marker_mode" == "training" ]]; then
-    local git_dir capture capture_record_sha backup backup_count=0 backup_matches
+    local git_dir capture capture_record_sha backup backup_count=0
     git_dir="$(git rev-parse --absolute-git-dir)" || return 1
     capture="$git_dir/bodycast-production-pre-ddl-release"
     [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact pre-DDL capture is unavailable for marker binding." >&2; return 1; }
@@ -441,43 +441,35 @@ capture_migration_free_marker_for_rollback() {
     if [[ "$capture_record_sha" == "$migration_free_marker_original_sha" ]]; then
       schema_capture_target_sha="$capture_record_sha"
     else
-      local source_backup chain_matches
+      local chain_matches
       for backup in "$BODYCAST_MARKER_FILE_PATH".blue-green-backup.*; do
         [[ -f "$backup" && ! -L "$backup" ]] || continue
-        backup_matches="$(BODYCAST_SCHEMA_MARKER_BACKUP_PATH="$backup" BODYCAST_SCHEMA_CURRENT_MARKER_PATH="$BODYCAST_MARKER_FILE_PATH" \
+        chain_matches="$(BODYCAST_SCHEMA_CAPTURE_BACKUP_PATH="$backup" \
+          BODYCAST_SCHEMA_MARKER_DIRECTORY="$(dirname "$BODYCAST_MARKER_FILE_PATH")" \
+          BODYCAST_SCHEMA_CURRENT_MARKER_PATH="$BODYCAST_MARKER_FILE_PATH" \
           BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="$capture_record_sha" node --input-type=module -e '
-          import { readFileSync } from "node:fs";
-          import { matchesPreDdlCaptureMarkerWitness } from "./scripts/production-schema-deploy-handoff.mjs";
-          const matches = matchesPreDdlCaptureMarkerWitness(
-            readFileSync(process.env.BODYCAST_SCHEMA_MARKER_BACKUP_PATH, "utf8"),
-            readFileSync(process.env.BODYCAST_SCHEMA_CURRENT_MARKER_PATH, "utf8"),
-            process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA,
+          import { lstatSync, readFileSync, readdirSync } from "node:fs";
+          import { join, basename } from "node:path";
+          import { matchesPreDdlCaptureMarkerWitnessChain } from "./scripts/production-schema-deploy-handoff.mjs";
+          const currentPath = process.env.BODYCAST_SCHEMA_CURRENT_MARKER_PATH;
+          const directory = process.env.BODYCAST_SCHEMA_MARKER_DIRECTORY;
+          const capturePath = process.env.BODYCAST_SCHEMA_CAPTURE_BACKUP_PATH;
+          const names = readdirSync(directory).filter((name) => name.startsWith(`${basename(currentPath)}.blue-green-backup.`));
+          if (names.length > 256) process.exit(2);
+          const backups = names.map((name) => {
+            const path = join(directory, name);
+            const stat = lstatSync(path);
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.size === 0 || stat.size > 4096) throw new Error("Unsafe marker backup");
+            return readFileSync(path, "utf8");
+          });
+          const matches = matchesPreDdlCaptureMarkerWitnessChain(
+            readFileSync(capturePath, "utf8"), backups,
+            readFileSync(currentPath, "utf8"), process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA,
           );
           process.stdout.write(matches ? "yes" : "no");
         ' 2>/dev/null)" || continue
-        [[ "$backup_matches" == "yes" ]] || continue
+        [[ "$chain_matches" == "yes" ]] || continue
         backup_count=$((backup_count + 1))
-      done
-      for backup in "$BODYCAST_MARKER_FILE_PATH".blue-green-backup.*; do
-        [[ -f "$backup" && ! -L "$backup" ]] || continue
-        for source_backup in "$BODYCAST_MARKER_FILE_PATH".blue-green-backup.*; do
-          [[ -f "$source_backup" && ! -L "$source_backup" && "$source_backup" != "$backup" ]] || continue
-          chain_matches="$(BODYCAST_SCHEMA_CAPTURE_BACKUP_PATH="$backup" BODYCAST_SCHEMA_SOURCE_BACKUP_PATH="$source_backup" \
-            BODYCAST_SCHEMA_CURRENT_MARKER_PATH="$BODYCAST_MARKER_FILE_PATH" BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="$capture_record_sha" \
-            node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            import { matchesPreDdlCaptureMarkerWitnessChain } from "./scripts/production-schema-deploy-handoff.mjs";
-            const matches = matchesPreDdlCaptureMarkerWitnessChain(
-              readFileSync(process.env.BODYCAST_SCHEMA_CAPTURE_BACKUP_PATH, "utf8"),
-              readFileSync(process.env.BODYCAST_SCHEMA_SOURCE_BACKUP_PATH, "utf8"),
-              readFileSync(process.env.BODYCAST_SCHEMA_CURRENT_MARKER_PATH, "utf8"),
-              process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA,
-            );
-            process.stdout.write(matches ? "yes" : "no");
-          ' 2>/dev/null)" || continue
-          [[ "$chain_matches" == "yes" ]] || continue
-          backup_count=$((backup_count + 1))
-        done
       done
       [[ "$backup_count" -eq 1 ]] || {
         echo "The exact pre-DDL capture SHA is not bound to exactly one verified prior release marker chain." >&2

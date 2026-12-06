@@ -127,7 +127,7 @@ describe("sanitized production release marker diagnostic", () => {
       release_marker_capture_backup_provenance_matches: "1",
       release_marker_capture_backup_source_digest_matches: "1",
       release_marker_capture_backup_lineage_matches: "1",
-      release_marker_capture_source_chain_matches: "0",
+      release_marker_capture_source_chain_matches: "1",
     });
     expect(JSON.stringify(summary)).not.toContain(authorizationId);
     expect(JSON.stringify(summary)).not.toContain("previousContainerId");

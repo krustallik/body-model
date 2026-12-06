@@ -183,28 +183,69 @@ export function matchesPreDdlCaptureMarkerWitness(backupText, currentText, captu
   return backupMarker.schemaVersion === 2 && backupMarker.releaseSha === currentMarker.releaseSha;
 }
 
-export function matchesPreDdlCaptureMarkerWitnessChain(captureBackupText, sourceBackupText, currentMarkerText, captureTargetSha) {
+export function matchesPreDdlCaptureMarkerWitnessChain(captureBackupText, sourceBackupTexts, currentMarkerText, captureTargetSha) {
   if (!SHA.test(String(captureTargetSha ?? ""))) return false;
   let captureBackup;
-  let sourceBackup;
   let current;
+  const backupTexts = Array.isArray(sourceBackupTexts) ? sourceBackupTexts : [sourceBackupTexts];
+  if (backupTexts.length > 256) return false;
   try {
     captureBackup = parseSchemaDeployMarker(captureBackupText);
-    sourceBackup = parseSchemaDeployMarker(sourceBackupText);
     current = parseSchemaDeployMarker(currentMarkerText);
     if (captureBackup.marker.schemaVersion === 3) validateSchemaDeployHandoffMarker(captureBackupText);
-    validateSchemaDeployHandoffMarker(sourceBackupText);
     validateSchemaDeployHandoffMarker(currentMarkerText);
   } catch {
     return false;
   }
-  if (captureBackup.digest === sourceBackup.digest
-    || sourceBackup.marker.schemaVersion !== 3 || current.marker.schemaVersion !== 3
-    || !matchesPreDdlCaptureMarkerWitness(captureBackupText, sourceBackupText, captureTargetSha)
-    || current.marker.sourceMarkerDigest !== sourceBackup.digest
-    || !provenanceMatches(sourceBackup.marker, current.marker)
-    || sourceBackup.marker.migrationOriginSha !== current.marker.migrationOriginSha) return false;
-  return true;
+  if (current.marker.schemaVersion !== 3
+    || !["schema-applied", "app-ready"].includes(current.marker.state)
+    || captureBackup.digest === current.digest) return false;
+
+  const targetBackupSha = captureBackup.marker.schemaVersion === 3
+    ? captureBackup.marker.deploySha : captureBackup.marker.releaseSha;
+  const captureOriginSha = captureBackup.marker.schemaVersion === 3
+    ? captureBackup.marker.migrationOriginSha : captureBackup.marker.releaseSha;
+  if (targetBackupSha !== captureTargetSha
+    || captureBackup.marker.manifestId !== current.marker.manifestId
+    || !["schema-applied", "app-ready"].includes(captureBackup.marker.state)
+    || captureOriginSha !== current.marker.migrationOriginSha
+    || !provenanceMatches(captureBackup.marker, current.marker)) return false;
+
+  const backupsByDigest = new Map();
+  for (const backupText of backupTexts) {
+    try {
+      const backup = parseSchemaDeployMarker(backupText);
+      if (backup.marker.schemaVersion === 3) validateSchemaDeployHandoffMarker(backupText);
+      const matches = backupsByDigest.get(backup.digest) ?? [];
+      matches.push({ ...backup, text: backupText });
+      backupsByDigest.set(backup.digest, matches);
+    } catch {
+      // Unrelated or malformed backup files cannot be used as provenance links.
+    }
+  }
+
+  let child = { ...current, text: currentMarkerText };
+  const visited = new Set([current.digest]);
+  for (let depth = 0; depth < 256; depth += 1) {
+    const predecessorDigest = child.marker.sourceMarkerDigest;
+    if (!DIGEST.test(String(predecessorDigest ?? "")) || visited.has(predecessorDigest)) return false;
+    visited.add(predecessorDigest);
+
+    if (predecessorDigest === captureBackup.digest) {
+      return matchesPreDdlCaptureMarkerWitness(captureBackupText, child.text, captureTargetSha);
+    }
+
+    const predecessors = backupsByDigest.get(predecessorDigest) ?? [];
+    if (predecessors.length !== 1) return false;
+    const predecessor = predecessors[0];
+    if (predecessor.marker.schemaVersion !== 3
+      || predecessor.marker.manifestId !== current.marker.manifestId
+      || predecessor.marker.migrationOriginSha !== current.marker.migrationOriginSha
+      || !["schema-applied", "app-ready"].includes(predecessor.marker.state)
+      || !provenanceMatches(predecessor.marker, current.marker)) return false;
+    child = predecessor;
+  }
+  return false;
 }
 
 function provenanceMatches(marker, pinned) {

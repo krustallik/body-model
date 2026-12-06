@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -13,7 +13,6 @@ import {
   readGitCompatibility, renderSchemaDeployTransition,
   validateAuthMarkerForTrainingMigrationHandoff,
   validateTrainingCaptureMarkerWitness,
-  validateSchemaDeployHandoffMarker,
 } from "../scripts/production-schema-deploy-handoff.mjs";
 import {
   DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST,
@@ -385,6 +384,41 @@ describe("schema deploy compatibility handoff", () => {
       TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
     )).toBe(false);
     expect(matchesPreDdlCaptureMarkerWitnessChain(capture, source, current, "f".repeat(40))).toBe(false);
+  });
+
+  it("accepts a longer exact marker chain left by repeated failed candidate attempts", () => {
+    const capture = trainingSessionContextMarkerText({
+      releaseSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      state: "schema-applied",
+    });
+    const first = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: DEPLOY_SHA,
+      sourceMarkerDigest: parseSchemaDeployMarker(capture).digest,
+      state: "schema-applied",
+    });
+    const second = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: "a".repeat(40),
+      sourceMarkerDigest: parseSchemaDeployMarker(first).digest,
+      state: "app-ready",
+    });
+    const current = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: currentTestSha(),
+      sourceMarkerDigest: parseSchemaDeployMarker(second).digest,
+    });
+    const backups = [capture, first, second];
+
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture, backups, current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(true);
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture, [capture, second], current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(false);
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture, [...backups, second], current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(false);
   });
 
   it("validates an admitted V3 capture root before accepting a two-hop marker chain", () => {

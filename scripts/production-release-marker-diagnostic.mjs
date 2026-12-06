@@ -5,8 +5,8 @@ import { pathToFileURL } from "node:url";
 import { parsePreviousAppProvenance, validatePreviousAppProvenance } from "./production-previous-app-provenance.mjs";
 import {
   matchesPreDdlCaptureMarkerWitness,
+  matchesPreDdlCaptureMarkerWitnessChain,
   parseSchemaDeployMarker,
-  validateSchemaDeployHandoffMarker,
 } from "./production-schema-deploy-handoff.mjs";
 
 const SHA = /^[a-f0-9]{40}$/;
@@ -124,48 +124,14 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
 
     let captureSourceChainMatches = 0;
     if (capture && current.schemaVersion === 3 && /^[a-f0-9]{64}$/.test(current.compatibilityDigest)) {
-      let currentMarkerAdmitted = false;
-      try {
-        validateSchemaDeployHandoffMarker(currentText);
-        currentMarkerAdmitted = true;
-      } catch {
-        currentMarkerAdmitted = false;
-      }
+      const backupTexts = parsedBackups.map((backup) => backup.text);
       for (const captureBackup of parsedBackups) {
-        if (captureBackup.marker.schemaVersion === 3) {
-          try {
-            validateSchemaDeployHandoffMarker(captureBackup.text);
-          } catch {
-            continue;
-          }
-        }
         const captureBackupSha = captureBackup.marker.schemaVersion === 3
           ? captureBackup.marker.deploySha : captureBackup.marker.releaseSha;
-        if (captureBackupSha !== capture.targetSha) continue;
-        for (const sourceBackup of parsedBackups) {
-          if (sourceBackup.digest === captureBackup.digest || current.sourceMarkerDigest !== sourceBackup.digest) continue;
-          const sourceMarker = sourceBackup.marker;
-          let sourceMarkerAdmitted = false;
-          try {
-            validateSchemaDeployHandoffMarker(sourceBackup.text);
-            sourceMarkerAdmitted = true;
-          } catch {
-            sourceMarkerAdmitted = false;
-          }
-          const currentOrigin = current.migrationOriginSha;
-          const sourceMatchesCurrent = currentMarkerAdmitted && sourceMarkerAdmitted
-            && sourceMarker.schemaVersion === 3
-            && compareProvenance(sourceMarker, current)
-            && sourceMarker.manifestId === current.manifestId
-            && ["schema-applied", "app-ready"].includes(sourceMarker.state)
-            && ["schema-applied", "app-ready"].includes(current.state)
-            && sourceMarker.migrationOriginSha === currentOrigin
-            && /^[a-f0-9]{64}$/.test(sourceMarker.compatibilityDigest);
-          if (sourceMatchesCurrent
-            && matchesPreDdlCaptureMarkerWitness(captureBackup.text, sourceBackup.text, capture.targetSha)) {
-            captureSourceChainMatches += 1;
-          }
-        }
+        if (captureBackupSha === capture.targetSha
+          && matchesPreDdlCaptureMarkerWitnessChain(
+            captureBackup.text, backupTexts, currentText, capture.targetSha,
+          )) captureSourceChainMatches += 1;
       }
     }
 

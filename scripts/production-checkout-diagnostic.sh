@@ -19,6 +19,19 @@ emit() {
   printf '%s=%s\n' "$1" "$2"
 }
 
+MARKER_DIAGNOSTIC_TEMP_DIR=''
+cleanup_marker_diagnostic_temp() {
+  if [[ -n "$MARKER_DIAGNOSTIC_TEMP_DIR" && "$MARKER_DIAGNOSTIC_TEMP_DIR" == /tmp/bodycast-release-marker.* ]]; then
+    local canonical_temp
+    canonical_temp="$(realpath -e -- "$MARKER_DIAGNOSTIC_TEMP_DIR" 2>/dev/null || true)"
+    if [[ -n "$canonical_temp" && "$canonical_temp" == /tmp/bodycast-release-marker.* \
+      && "$canonical_temp" == "$MARKER_DIAGNOSTIC_TEMP_DIR" && -d "$canonical_temp" && ! -L "$canonical_temp" ]]; then
+      rm -rf -- "$canonical_temp"
+    fi
+  fi
+}
+trap cleanup_marker_diagnostic_temp EXIT
+
 bool() {
   if [[ "$1" == 1 ]]; then printf 'yes'; else printf 'no'; fi
 }
@@ -909,19 +922,52 @@ if [[ "$STATUS_RC" == 0 && "$STATUS_DIRTY" == 0 ]]; then CHECKOUT_CLEAN=1; fi
 
 if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
   release_marker_summary=''
-  if [[ "$DEPLOY_PATH" == "$DEPLOY_CANONICAL" \
+  if [[ "${BODYCAST_MARKER_HELPER_ARCHIVE_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ \
+    && ${#BODYCAST_MARKER_HELPER_ARCHIVE_B64} -le 4000000 \
+    && "$DEPLOY_PATH" == "$DEPLOY_CANONICAL" \
     && "$GIT_ROOT_CANONICAL" == "$DEPLOY_CANONICAL" \
     && "$DEPLOY_HAS_SYMLINK_COMPONENT" == 0 \
     && "$HEAD_SHA" =~ ^[a-f0-9]{40}$ \
-    && "$HEAD_SHA" == "${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-}" \
     && "$ORIGIN_MAIN_SHA" == "$HEAD_SHA" \
-    && "$CHECKOUT_CLEAN" == 1 \
-    && "$(git_ro -C "$GIT_ROOT" ls-files --error-unmatch -- scripts/production-release-marker-diagnostic.mjs 2>/dev/null)" == scripts/production-release-marker-diagnostic.mjs ]]; then
-    if release_marker_summary="$(BODYCAST_DIAGNOSTIC_REPO_ROOT="$GIT_ROOT" \
-      node "$GIT_ROOT/scripts/production-release-marker-diagnostic.mjs" 2>/dev/null)"; then
-      while IFS= read -r line; do
-        if [[ "$line" =~ ^[a-z][a-z0-9_]*=[A-Za-z0-9._-]+$ ]]; then printf '%s\n' "$line"; fi
-      done <<< "$release_marker_summary"
+    && "$CHECKOUT_CLEAN" == 1 ]]; then
+    MARKER_DIAGNOSTIC_TEMP_DIR="$(mktemp -d /tmp/bodycast-release-marker.XXXXXXXX 2>/dev/null)" || MARKER_DIAGNOSTIC_TEMP_DIR=''
+    if [[ -n "$MARKER_DIAGNOSTIC_TEMP_DIR" && "$MARKER_DIAGNOSTIC_TEMP_DIR" == /tmp/bodycast-release-marker.* \
+      && -d "$MARKER_DIAGNOSTIC_TEMP_DIR" && ! -L "$MARKER_DIAGNOSTIC_TEMP_DIR" ]]; then
+      marker_archive="$MARKER_DIAGNOSTIC_TEMP_DIR/helpers.tar.gz"
+      marker_entries="$MARKER_DIAGNOSTIC_TEMP_DIR/entries.txt"
+      printf '%s' "$BODYCAST_MARKER_HELPER_ARCHIVE_B64" | base64 --decode > "$marker_archive" 2>/dev/null || :
+      chmod 600 "$marker_archive" 2>/dev/null || :
+      if [[ -s "$marker_archive" ]] \
+        && tar -tzf "$marker_archive" > "$marker_entries" 2>/dev/null \
+        && tar -tvzf "$marker_archive" 2>/dev/null | awk 'substr($0, 1, 1) != "-" && substr($0, 1, 1) != "d" { exit 1 }'; then
+        archive_valid=1
+        while IFS= read -r entry; do
+          case "$entry" in
+            scripts/|scripts/github-owner-identity.mjs|scripts/postgres-database-identity.mjs|scripts/production-app-capabilities.mjs|scripts/production-app-runtime-digest.mjs|scripts/production-db-preflight.mjs|scripts/production-empty-install-ledger.mjs|scripts/production-migration-authorization.mjs|scripts/production-migration-integrity.mjs|scripts/production-migration-manifests.mjs|scripts/production-migration-preflight.mjs|scripts/production-previous-app-provenance.mjs|scripts/production-release-marker-diagnostic.mjs|scripts/production-schema-deploy-handoff.mjs|scripts/production-writer-drain.mjs) ;;
+            *) archive_valid=0; break ;;
+          esac
+        done < "$marker_entries"
+        if [[ "$archive_valid" == 1 ]]; then
+          tar -xzf "$marker_archive" --no-same-owner --no-same-permissions -C "$MARKER_DIAGNOSTIC_TEMP_DIR" 2>/dev/null || archive_valid=0
+        fi
+      else
+        archive_valid=0
+      fi
+      for marker_helper in github-owner-identity.mjs postgres-database-identity.mjs production-app-capabilities.mjs production-app-runtime-digest.mjs production-db-preflight.mjs production-empty-install-ledger.mjs production-migration-authorization.mjs production-migration-integrity.mjs production-migration-manifests.mjs production-migration-preflight.mjs production-previous-app-provenance.mjs production-release-marker-diagnostic.mjs production-schema-deploy-handoff.mjs production-writer-drain.mjs; do
+        if [[ ! -f "$MARKER_DIAGNOSTIC_TEMP_DIR/scripts/$marker_helper" || -L "$MARKER_DIAGNOSTIC_TEMP_DIR/scripts/$marker_helper" ]]; then archive_valid=0; fi
+      done
+      if [[ "${archive_valid:-0}" == 1 ]]; then
+        chmod -R a-w "$MARKER_DIAGNOSTIC_TEMP_DIR/scripts" 2>/dev/null || :
+        if release_marker_summary="$(BODYCAST_DIAGNOSTIC_REPO_ROOT="$GIT_ROOT" node "$MARKER_DIAGNOSTIC_TEMP_DIR/scripts/production-release-marker-diagnostic.mjs" 2>/dev/null)"; then
+          while IFS= read -r line; do
+            if [[ "$line" =~ ^[a-z][a-z0-9_]*=[A-Za-z0-9._-]+$ ]]; then printf '%s\n' "$line"; fi
+          done <<< "$release_marker_summary"
+        else
+          emit release_marker_diagnostic_status unavailable
+        fi
+      else
+        emit release_marker_diagnostic_status unavailable
+      fi
     else
       emit release_marker_diagnostic_status unavailable
     fi

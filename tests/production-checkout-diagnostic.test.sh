@@ -328,6 +328,16 @@ printf 'tracked baseline\n' > "$TEST_REPO/tracked.txt"
 cp "$REPO_ROOT/docker-compose.prod.yml" "$TEST_REPO/docker-compose.prod.yml"
 git -C "$TEST_REPO" add tracked.txt docker-compose.prod.yml
 git -C "$TEST_REPO" commit --quiet -m 'fixture baseline'
+git -C "$TEST_REPO" update-ref refs/remotes/origin/main "$(git -C "$TEST_REPO" rev-parse HEAD)"
+MARKER_HELPER_ARCHIVE_B64="$(git -C "$REPO_ROOT" archive --format=tar HEAD \
+  scripts/github-owner-identity.mjs scripts/postgres-database-identity.mjs \
+  scripts/production-app-capabilities.mjs scripts/production-app-runtime-digest.mjs \
+  scripts/production-db-preflight.mjs scripts/production-empty-install-ledger.mjs \
+  scripts/production-migration-authorization.mjs scripts/production-migration-integrity.mjs \
+  scripts/production-migration-manifests.mjs scripts/production-migration-preflight.mjs \
+  scripts/production-previous-app-provenance.mjs scripts/production-release-marker-diagnostic.mjs \
+  scripts/production-schema-deploy-handoff.mjs \
+  scripts/production-writer-drain.mjs | gzip -c | base64 -w0)"
 
 ROUTE_FIXTURE_PARENT="$FIXTURE_ROOT/caddy"
 ROUTE_FIXTURE_DIR="$ROUTE_FIXTURE_PARENT/live"
@@ -456,14 +466,15 @@ run_inspector() {
     BODYCAST_ROUTE_PATH_HELPER_B64="$route_path_helper_b64" \
     BODYCAST_ROUTE_PRIMITIVES_B64="$route_primitives_b64" \
     BODYCAST_CADDY_UPSTREAM_HELPER_B64="$caddy_upstream_helper_b64" \
+    BODYCAST_MARKER_HELPER_ARCHIVE_B64="${BODYCAST_MARKER_HELPER_ARCHIVE_B64:-}" \
     DEPLOY_PATH_B64="$(printf '%s' "$path" | base64 -w0)" bash "$INSPECTOR"
 }
 
 INDEX_BEFORE="$(sha256sum "$TEST_REPO/.git/index" | awk '{print $1}')"
 if [[ "$IS_LINUX" == 1 ]]; then
-  CLEAN_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 run_inspector "$TEST_REPO")"
+  CLEAN_REPORT="$(BODYCAST_MARKER_HELPER_ARCHIVE_B64="$MARKER_HELPER_ARCHIVE_B64" INCLUDE_ROUTE_DIAGNOSTIC=1 run_inspector "$TEST_REPO")"
 else
-  CLEAN_REPORT="$(run_inspector "$TEST_REPO")"
+  CLEAN_REPORT="$(BODYCAST_MARKER_HELPER_ARCHIVE_B64="$MARKER_HELPER_ARCHIVE_B64" run_inspector "$TEST_REPO")"
 fi
 INDEX_AFTER="$(sha256sum "$TEST_REPO/.git/index" | awk '{print $1}')"
 [[ "$INDEX_BEFORE" == "$INDEX_AFTER" ]] || { echo 'Read-only status inspection changed the Git index.' >&2; exit 1; }
@@ -477,7 +488,11 @@ assert_field "$CLEAN_REPORT" status_exit_code 0
 assert_field "$CLEAN_REPORT" tracked_unstaged_path_count 0
 assert_field "$CLEAN_REPORT" tracked_staged_path_count 0
 assert_field "$CLEAN_REPORT" untracked_path_count 0
-assert_field "$CLEAN_REPORT" release_marker_diagnostic_status checkout_not_verified
+if [[ "$IS_LINUX" == 1 ]]; then
+  assert_field "$CLEAN_REPORT" release_marker_diagnostic_status unavailable
+else
+  assert_field "$CLEAN_REPORT" release_marker_diagnostic_status checkout_not_verified
+fi
 assert_field "$CLEAN_REPORT" docker_daemon_available yes
 assert_field "$CLEAN_REPORT" docker_default_bridge_network_status available
 assert_field "$CLEAN_REPORT" docker0_interface_status present

@@ -267,7 +267,7 @@ jobs:
           {
             printf 'DEPLOY_PATH_B64=%s\n' "$DEPLOY_PATH_B64"
             printf 'BODYCAST_CHECKOUT_DIAGNOSTIC_SCOPE=%s\n' "$DIAGNOSTIC_SCOPE"
-            if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy || "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+            if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
               printf 'BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA=%s\n' "$RELEASE_SHA"
             fi
             if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
@@ -278,9 +278,30 @@ jobs:
               printf 'BODYCAST_APP_LOG_PARSER_B64=%s\n' "$APP_LOG_PARSER_B64"
             fi
             if [[ "$DIAGNOSTIC_SCOPE" == checkout ]]; then
+              MARKER_HELPER_FILES=(
+                scripts/github-owner-identity.mjs
+                scripts/postgres-database-identity.mjs
+                scripts/production-app-capabilities.mjs
+                scripts/production-app-runtime-digest.mjs
+                scripts/production-db-preflight.mjs
+                scripts/production-empty-install-ledger.mjs
+                scripts/production-migration-authorization.mjs
+                scripts/production-migration-integrity.mjs
+                scripts/production-migration-manifests.mjs
+                scripts/production-migration-preflight.mjs
+                scripts/production-previous-app-provenance.mjs
+                scripts/production-release-marker-diagnostic.mjs
+                scripts/production-schema-deploy-handoff.mjs
+                scripts/production-writer-drain.mjs
+              )
+              MARKER_HELPER_ARCHIVE_B64="$(git archive --format=tar "$RELEASE_SHA" "${MARKER_HELPER_FILES[@]}" | gzip -c | base64 -w0)"
+              [[ "$MARKER_HELPER_ARCHIVE_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ && ${#MARKER_HELPER_ARCHIVE_B64} -le 4000000 ]] || {
+                echo "::error::Trusted release-marker helper archive is malformed or oversized."; exit 1;
+              }
               printf 'APP_HOST_B64=%s\n' "$APP_HOST_B64"
               printf 'CADDY_ROUTES_PATH_B64=%s\n' "$CADDY_ROUTES_PATH_B64"
               printf 'COMPOSE_FILE_SHA256=%s\n' "$COMPOSE_FILE_SHA256"
+              printf 'BODYCAST_MARKER_HELPER_ARCHIVE_B64=%s\n' "$MARKER_HELPER_ARCHIVE_B64"
               printf 'EXPECTED_OWNER_EMAIL_B64=%s\n' "$EXPECTED_OWNER_EMAIL_B64"
               printf 'BODYCAST_ROUTE_PATH_HELPER_B64=%s\n' "$ROUTE_PATH_HELPER_B64"
               printf 'BODYCAST_ROUTE_PRIMITIVES_B64=%s\n' "$ROUTE_PRIMITIVES_B64"

@@ -251,7 +251,7 @@ if [[ "$container" == bodycast-db-prod && "${2:-}" == --format \
 fi
 if [[ "$container" == gymbeam-caddy && "${2:-}" == --format && "${3:-}" == "{{.State.Status}}" ]]; then
   [[ "${DOCKER_CADDY_STATE:-running}" == running ]] || { printf '%s\n' "${DOCKER_CADDY_STATE}"; exit 0; }
-  printf '%s\\n' running
+  printf '%s\n' running
   exit 0
 fi
 case "$container" in
@@ -314,7 +314,7 @@ set -Eeuo pipefail
 [[ "$*" == "link show dev docker0" ]] || exit 89
 [[ "${IP_DOCKER0_STATUS:-present}" == present ]]
 IP
-chmod +x "$FIXTURE_BIN/docker" "$FIXTURE_BIN/curl" "$FIXTURE_BIN/ip"
+chmod +x "$FIXTURE_BIN/docker" "$FIXTURE_BIN/timeout" "$FIXTURE_BIN/curl" "$FIXTURE_BIN/ip"
 : > "$FIXTURE_ROOT/curl-events"
 : > "$FIXTURE_ROOT/docker-events"
 

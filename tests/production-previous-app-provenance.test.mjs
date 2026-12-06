@@ -27,6 +27,7 @@ import {
   validatePreviousAppProvenanceBinding,
   verifyLegacyPreviousAppRestoredCompatibility,
   verifyPreviousAppCaptureMatchesPreflight,
+  verifyPreviousAppProvenanceForSchemaHandoff,
   verifyPreviousAppCaptureMatchesPreMaintenanceSnapshot,
   verifyPreviousAppCaptureMatchesLiveContainer,
   validateVerifiedCutbackReceipt,
@@ -66,6 +67,23 @@ function container(labels = {}) {
 }
 
 describe("versioned previous-app provenance", () => {
+  it("binds a schema-change app candidate to the schema release recorded by the Training marker", () => {
+    const schemaReleaseSha = "b".repeat(40);
+    const record = capturePreviousAppProvenance({ container: container(), databaseReport, targetSha: schemaReleaseSha });
+    const marker = { schemaVersion: 2, manifestId: "training-session-context-v1", releaseSha: schemaReleaseSha, state: "schema-applied" };
+
+    expect(verifyPreviousAppProvenanceForSchemaHandoff(record, { candidateSha: targetSha, marker }))
+      .toEqual({ verified: true, schemaReleaseSha, candidateSha: targetSha });
+    expect(() => verifyPreviousAppProvenanceForSchemaHandoff(record, {
+      candidateSha: targetSha,
+      marker: { ...marker, releaseSha: "3".repeat(40) },
+    })).toThrow(/identity or compatibility fields are malformed/);
+    expect(() => verifyPreviousAppProvenanceForSchemaHandoff(record, {
+      candidateSha: targetSha,
+      marker: { ...marker, manifestId: "unrelated" },
+    })).toThrow(/supported Training release/);
+  });
+
   it("accepts only an explicit read-only compatibility snapshot that cannot satisfy writer drain", () => {
     const snapshot = {
       ...databaseReport,

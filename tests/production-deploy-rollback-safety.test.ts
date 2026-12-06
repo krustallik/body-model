@@ -513,6 +513,8 @@ describe("maintenance-first deploy fail-closed checks", () => {
     const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh maintenance", {
       BODYCAST_DEPLOY_SHA: fixture.candidateSha,
       BODYCAST_CAPTURE_PRE_DDL_RELEASE: "1",
+      BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ID: "123456",
+      BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ATTEMPT: "2",
     });
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
@@ -526,8 +528,51 @@ describe("maintenance-first deploy fail-closed checks", () => {
       preDdlSchemaInventoryDigest: originalRecord.preDdlSchemaInventoryDigest,
       preDdlDatabaseCompatibilityDigest: originalRecord.preDdlDatabaseCompatibilityDigest,
     });
+    expect(refreshed.previousImagePin).toBe("bodycast-app:rollback-preflight-123456-2");
     expect(readFileSync(path.join(fixture.root, pinFile), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "image-rollback-preflight-123456-2"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.repo, ".git", `bodycast-production-pre-ddl-release.archive-${fixture.candidateSha}-123456-2`), "utf8"))
+      .toContain(`targetSha=${PREVIOUS_SHA}`);
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("previous-app-compatibility-snapshot");
+    expect(appState(fixture)).toMatchObject({ status: "exited", present: "false" });
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("refreshes a prior-app capture when only its target release SHA is stale", () => {
+    const fixture = createFixture();
+    const recordPath = path.join(fixture.repo, ".git", "bodycast-production-pre-ddl-release");
+    const archivePath = path.join(fixture.repo, ".git", `bodycast-production-pre-ddl-release.archive-${fixture.candidateSha}-123456-2`);
+    const report = JSON.parse(readFileSync(path.join(fixture.root, "previous-db-report.json"), "utf8"));
+    const [container] = JSON.parse(readFileSync(path.join(fixture.root, "app-inspect.json"), "utf8"));
+    const oldImagePin = "bodycast-app:rollback-preflight-40123456790-1";
+    const oldCapture = serializePreviousAppProvenance(capturePreviousAppProvenance({
+      container,
+      databaseReport: report,
+      targetSha: PREVIOUS_SHA,
+      imagePin: oldImagePin,
+    }));
+    writeFileSync(recordPath, oldCapture, { mode: 0o600 });
+    writeFileSync(path.join(fixture.root, "image-rollback-preflight-40123456790-1"), `${PREVIOUS_IMAGE_ID}\n`);
+
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh maintenance", {
+      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
+      BODYCAST_CAPTURE_PRE_DDL_RELEASE: "1",
+      BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ID: "123456",
+      BODYCAST_PRE_DDL_CAPTURE_CURRENT_RUN_ATTEMPT: "2",
+      ASSERT_CAPTURE_BEFORE_STOP: "1",
+    });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const refreshed = parsePreviousAppProvenance(readFileSync(recordPath, "utf8"));
+    expect(refreshed).toMatchObject({
+      targetSha: fixture.candidateSha,
+      previousImageId: PREVIOUS_IMAGE_ID,
+      previousContainerId: container.Id,
+      previousImagePin: "bodycast-app:rollback-preflight-123456-2",
+      preDdlDatabaseIdentityDigest: capturePreviousAppProvenance({ container, databaseReport: report, targetSha: PREVIOUS_SHA }).preDdlDatabaseIdentityDigest,
+    });
+    expect(readFileSync(archivePath, "utf8")).toBe(oldCapture);
+    expect(readFileSync(path.join(fixture.root, "image-rollback-preflight-123456-2"), "utf8").trim()).toBe(PREVIOUS_IMAGE_ID);
+    expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("capture-and-pin-verified-before-stop");
     expect(appState(fixture)).toMatchObject({ status: "exited", present: "false" });
   }, 30_000);
 

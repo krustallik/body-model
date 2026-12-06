@@ -243,7 +243,6 @@ capture_pre_ddl_previous_release() {
   if [[ "$existing_capture" == "true" ]]; then
     previous_container_id="$(printf '%s\n' "$capture_text" | sed -n 's/^previousContainerId=//p')"
     normalized_existing_capture="$(sed -E \
-      -e "s/^targetSha=[a-f0-9]{40}$/targetSha=$target_sha/" \
       -e "s/^previousContainerId=[a-f0-9]{64}$/previousContainerId=$previous_container_id/" \
       "$record_path")"
     [[ "$normalized_existing_capture" == "$capture_text" ]] || {
@@ -686,12 +685,27 @@ load_schema_change_previous_app_identity() {
   git_dir="$(git rev-parse --absolute-git-dir)" || return 1
   capture="$git_dir/bodycast-production-pre-ddl-release"
   [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact captured prior-app provenance is unavailable." >&2; return 1; }
+  read_bodycast_release_marker || return 1
   verified="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture")" || {
     echo "The exact captured prior-app provenance could not be verified." >&2; return 1;
   }
-  fields="$(BODYCAST_VERIFIED_CAPTURE="$verified" BODYCAST_EXPECTED_TARGET_SHA="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}" node --input-type=module -e '
+  fields="$(BODYCAST_VERIFIED_CAPTURE="$verified" BODYCAST_EXPECTED_CANDIDATE_SHA="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}" \
+    BODYCAST_SCHEMA_MARKER_VERSION="$BODYCAST_MARKER_SCHEMA_VERSION" \
+    BODYCAST_SCHEMA_MARKER_MANIFEST="$BODYCAST_MARKER_MANIFEST_ID" \
+    BODYCAST_SCHEMA_MARKER_RELEASE_SHA="$BODYCAST_MARKER_RELEASE_SHA" \
+    BODYCAST_SCHEMA_MARKER_STATE="$BODYCAST_MARKER_STATE" node --input-type=module -e '
+    import { verifyPreviousAppProvenanceForSchemaHandoff } from "./scripts/production-previous-app-provenance.mjs";
     const record = JSON.parse(process.env.BODYCAST_VERIFIED_CAPTURE ?? "null");
-    if (!record || record.targetSha !== process.env.BODYCAST_EXPECTED_TARGET_SHA || record.previousHealth !== "healthy"
+    verifyPreviousAppProvenanceForSchemaHandoff(record, {
+      candidateSha: process.env.BODYCAST_EXPECTED_CANDIDATE_SHA,
+      marker: {
+        schemaVersion: Number(process.env.BODYCAST_SCHEMA_MARKER_VERSION),
+        manifestId: process.env.BODYCAST_SCHEMA_MARKER_MANIFEST,
+        releaseSha: process.env.BODYCAST_SCHEMA_MARKER_RELEASE_SHA,
+        state: process.env.BODYCAST_SCHEMA_MARKER_STATE,
+      },
+    });
+    if (!record || record.previousHealth !== "healthy"
       || !/^[a-f0-9]{64}$/.test(record.previousContainerId ?? "")
       || !/^sha256:[a-f0-9]{64}$/.test(record.previousImageId ?? "")
       || !/^[a-f0-9]{40}$/.test(record.previousSha ?? "")) throw new Error("Captured prior-app identity is incomplete or bound to another release.");

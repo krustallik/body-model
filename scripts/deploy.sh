@@ -357,6 +357,66 @@ stop_blue_green_candidate_fail_closed() {
   [[ -z "$remaining_candidate" ]] || { echo "Candidate container remains after removal." >&2; return 1; }
 }
 
+remove_stale_schema_change_candidate() {
+  [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]] || return 0
+  local maintenance_marker existing_candidate identity candidate_id candidate_image_id candidate_sha candidate_state candidate_health candidate_restart
+  local candidate_env candidate_ports remaining_candidate
+  bodycast_verify_exact_maintenance_route || return 1
+  maintenance_marker="$(bodycast_maintenance_marker_from_route)" || return 1
+  bodycast_probe_public_maintenance "$maintenance_marker" || return 1
+  if ! existing_candidate="$(docker ps --all --filter "name=^/${candidate_container}$" --format '{{.Names}}')"; then
+    echo "Stale schema candidate cleanup blocked: candidate inventory is UNKNOWN." >&2
+    return 1
+  fi
+  [[ -n "$existing_candidate" ]] || return 0
+  [[ "$existing_candidate" == "$candidate_container" ]] || {
+    echo "Stale schema candidate cleanup blocked: candidate identity is ambiguous." >&2
+    return 1
+  }
+  if ! identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$candidate_container")"; then
+    echo "Stale schema candidate cleanup blocked: candidate identity is UNKNOWN." >&2
+    return 1
+  fi
+  IFS='|' read -r candidate_id candidate_image_id candidate_sha candidate_state candidate_health candidate_restart <<< "$identity"
+  [[ "$candidate_id" =~ ^[a-f0-9]{64}$ && "$candidate_image_id" =~ ^sha256:[a-f0-9]{64}$ \
+    && "$candidate_sha" =~ ^[a-f0-9]{40}$ && "$candidate_sha" != "$DEPLOY_SHA" \
+    && "$candidate_state" == "running" && "$candidate_health" =~ ^(healthy|unhealthy|starting)$ \
+    && "$candidate_restart" == "unless-stopped" ]] || {
+    echo "Stale schema candidate cleanup blocked: candidate is not a superseded immutable running app." >&2
+    return 1
+  }
+  git cat-file -e "$candidate_sha^{commit}" 2>/dev/null \
+    && git merge-base --is-ancestor "$candidate_sha" "$DEPLOY_SHA" || {
+      echo "Stale schema candidate cleanup blocked: its release is not a verified ancestor of this exact candidate." >&2
+      return 1
+    }
+  candidate_env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$candidate_container")" || return 1
+  grep -Fxq 'BODYCAST_DISABLE_BACKGROUND_WORKERS=1' <<< "$candidate_env" || {
+    echo "Stale schema candidate cleanup blocked: background workers were not disabled." >&2
+    return 1
+  }
+  if ! candidate_ports="$(docker port "$candidate_id")"; then
+    echo "Stale schema candidate cleanup blocked: published-port state is UNKNOWN." >&2
+    return 1
+  fi
+  [[ -z "$candidate_ports" ]] || {
+    echo "Stale schema candidate cleanup blocked: the superseded candidate has published ports." >&2
+    return 1
+  }
+  docker update --restart=no "$candidate_id" >/dev/null || return 1
+  docker stop --time 10 "$candidate_id" >/dev/null || return 1
+  candidate_state="$(docker inspect --format '{{.State.Status}}' "$candidate_id")" || return 1
+  candidate_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$candidate_id")" || return 1
+  [[ "$candidate_state" == "exited" && "$candidate_restart" == "no" ]] || {
+    echo "Superseded schema candidate did not stop with automatic restart disabled." >&2
+    return 1
+  }
+  docker rm "$candidate_id" >/dev/null || return 1
+  remaining_candidate="$(docker ps --all --filter "name=^/${candidate_container}$" --format '{{.Names}}')" || return 1
+  [[ -z "$remaining_candidate" ]] || { echo "Superseded schema candidate remains after removal." >&2; return 1; }
+  echo "Removed only the superseded, worker-disabled exact ancestor candidate under confirmed maintenance."
+}
+
 capture_migration_free_marker_for_rollback() {
   [[ "$blue_green_serving" == "true" \
     && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ) ]] || return 0
@@ -780,6 +840,7 @@ if [[ "$blue_green_serving" == "true" ]]; then
   if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then
     # After DDL, keep the exact captured old container alive but detached from
     # PostgreSQL while the compatible candidate is prepared behind maintenance.
+    remove_stale_schema_change_candidate
     bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated
   else
     bodycast_verify_exact_serving_route "$previous_upstream"

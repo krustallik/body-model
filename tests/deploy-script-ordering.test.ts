@@ -31,6 +31,85 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(cutoverSh).toContain('bodycast-app-candidate:bodycast-app-prod)');
   });
 
+  it("removes only a superseded worker-disabled schema candidate behind confirmed maintenance before writer drain", () => {
+    const cleanupStart = deploySh.indexOf("remove_stale_schema_change_candidate() {");
+    const cleanupEnd = deploySh.indexOf("\ncapture_migration_free_marker_for_rollback()", cleanupStart);
+    const cleanup = deploySh.slice(cleanupStart, cleanupEnd);
+    const callSite = deploySh.indexOf("    remove_stale_schema_change_candidate\n", cleanupEnd);
+    const writerDrain = deploySh.indexOf("--assert-preserved-app-isolated", callSite);
+
+    expect(cleanupStart).toBeGreaterThan(-1);
+    expect(cleanupEnd).toBeGreaterThan(cleanupStart);
+    expect(cleanup).toContain('[[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]] || return 0');
+    expect(cleanup).toContain("bodycast_verify_exact_maintenance_route");
+    expect(cleanup).toContain("bodycast_probe_public_maintenance");
+    expect(cleanup).toContain('"$candidate_sha" != "$DEPLOY_SHA"');
+    expect(cleanup).toContain('git merge-base --is-ancestor "$candidate_sha" "$DEPLOY_SHA"');
+    expect(cleanup).toContain("BODYCAST_DISABLE_BACKGROUND_WORKERS=1");
+    expect(cleanup).toContain('if ! candidate_ports="$(docker port "$candidate_id")"; then');
+    expect(cleanup).toContain('docker update --restart=no "$candidate_id"');
+    expect(cleanup).toContain('docker stop --time 10 "$candidate_id" >/dev/null || return 1');
+    expect(cleanup).toContain('docker rm "$candidate_id"');
+    expect(callSite).toBeGreaterThan(cleanupEnd);
+    expect(writerDrain).toBeGreaterThan(callSite);
+  });
+
+  it.skipIf(!bashExecutable)("removes a stale candidate by captured container ID only after all recovery checks pass", () => {
+    const cleanupStart = deploySh.indexOf("remove_stale_schema_change_candidate() {");
+    const cleanupEnd = deploySh.indexOf("\ncapture_migration_free_marker_for_rollback()", cleanupStart);
+    const cleanup = deploySh.slice(cleanupStart, cleanupEnd);
+    const harness = [
+      'BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=1',
+      'DEPLOY_SHA=' + "a".repeat(40),
+      'candidate_container=bodycast-app-candidate',
+      'candidate_service=app-candidate',
+      'candidate_exists=true',
+      'MOCK_STATE=running',
+      'MOCK_RESTART=unless-stopped',
+      'events=""',
+      'bodycast_verify_exact_maintenance_route() { events="$events maintenance-route"; }',
+      'bodycast_maintenance_marker_from_route() { printf marker; }',
+      'bodycast_probe_public_maintenance() { [[ "$1" == marker ]] && events="$events maintenance-probe"; }',
+      String.raw`docker() {
+  if [[ "$1" == "ps" ]]; then
+    [[ "$candidate_exists" == true ]] && printf '%s\n' bodycast-app-candidate
+    return 0
+  fi
+  if [[ "$1" == "inspect" ]]; then
+    local format="$3" target="$4"
+    if [[ "$format" == *".Id"* ]]; then
+      printf '%s|%s|%s|%s|%s|%s\n' "$(printf 'd%.0s' {1..64})" "sha256:$(printf 'e%.0s' {1..64})" "$(printf 'b%.0s' {1..40})" "$MOCK_STATE" healthy "$MOCK_RESTART"
+    elif [[ "$format" == *".Config.Env"* ]]; then printf '%s\n' BODYCAST_DISABLE_BACKGROUND_WORKERS=1
+    elif [[ "$format" == *".State.Status"* ]]; then printf '%s' "$MOCK_STATE"
+    elif [[ "$format" == *"RestartPolicy.Name"* ]]; then printf '%s' "$MOCK_RESTART"
+    else return 1; fi
+    events="$events inspect:$target"
+    return 0
+  fi
+  if [[ "$1" == "port" ]]; then [[ "$PORTS_UNKNOWN" != 1 ]]; return; fi
+  if [[ "$1" == "update" ]]; then [[ "$2" == "--restart=no" && "$3" == "$(printf 'd%.0s' {1..64})" ]] || return 1; MOCK_RESTART=no; events="$events update:id"; return 0; fi
+  if [[ "$1" == "stop" ]]; then [[ "$2" == "--time" && "$3" == 10 && "$4" == "$(printf 'd%.0s' {1..64})" ]] || return 1; MOCK_STATE=exited; events="$events stop:id"; return 0; fi
+  if [[ "$1" == "rm" ]]; then [[ "$2" == "$(printf 'd%.0s' {1..64})" ]] || return 1; candidate_exists=false; events="$events rm:id"; return 0; fi
+  return 1
+}`,
+      'git() { [[ "$1" == "cat-file" || "$1" == "merge-base" ]]; }',
+      cleanup,
+      'remove_stale_schema_change_candidate || exit $?',
+      'printf "%s\\n" "$events"',
+    ].join("\n");
+    const result = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness], { encoding: "utf8" });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.stdout).toContain("maintenance-route maintenance-probe");
+    expect(result.stdout, result.stderr).toContain("update:id stop:id rm:id");
+    expect(result.stdout).toContain("Removed only the superseded");
+
+    const unknownPorts = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", `PORTS_UNKNOWN=1\n${harness}`], { encoding: "utf8" });
+    expect(unknownPorts.status).not.toBe(0);
+    expect(unknownPorts.stdout).not.toContain("stop:id");
+    expect(unknownPorts.stderr).toContain("published-port state is UNKNOWN");
+  });
+
   it.skipIf(!bashExecutable)("starts Blue-Green candidate apps with workers disabled", () => {
     const candidateStart = deploySh.indexOf('if [[ "$blue_green_serving" == "true" ]]; then\n  BODYCAST_DISABLE_BACKGROUND_WORKERS=1');
     const candidateStartEnd = deploySh.indexOf("\ncandidate_container_id=", candidateStart);

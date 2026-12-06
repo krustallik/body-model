@@ -429,7 +429,7 @@ NODE
   for ((attempt = 1; attempt <= 60; attempt++)); do
     app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
     [[ "$app_identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] && {
-      echo "The exact captured prior app is reattached and healthy behind confirmed maintenance; schema and migration digests match its recovery capture."
+      echo "The exact captured prior app is reattached and healthy behind confirmed maintenance; schema and migration digests match its recovery capture." >&2
       return 0
     }
     sleep 1

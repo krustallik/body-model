@@ -344,7 +344,8 @@ describe("preserved isolated app writer drain", () => {
     });
 
     expect(result.status, `${result.stdout}\n${result.stderr}\n${readFileSync(f.dockerTracePath, "utf8")}`).toBe(0);
-    expect(result.stdout).toContain("reattached and healthy behind confirmed maintenance");
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("reattached and healthy behind confirmed maintenance");
     expect(existsSync(f.networkStatePath)).toBe(true);
   }, 15_000);
 

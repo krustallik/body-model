@@ -126,6 +126,33 @@ case "${1:-}" in
   --pre-maintenance-snapshot)
     DB_CONTAINER="${2:-}"
     [[ "$DB_CONTAINER" == "bodycast-db-prod" ]] || { echo "Refusing pre-maintenance snapshot against an unreviewed PostgreSQL container." >&2; exit 1; }
+    if [[ "${BODYCAST_PRESERVED_APP_ISOLATION:-0}" == "1" ]]; then
+      target_sha="${BODYCAST_DEPLOY_SHA:-}"
+      provenance_root="${BODYCAST_PRODUCTION_REPO_ROOT:-}"
+      [[ "$target_sha" =~ ^[a-f0-9]{40}$ && -d "$provenance_root" && ! -L "$provenance_root" \
+        && "$(git -C "$provenance_root" rev-parse --show-toplevel 2>/dev/null || true)" == "$provenance_root" \
+        && "$(git -C "$provenance_root" rev-parse refs/remotes/origin/main 2>/dev/null || true)" == "$target_sha" ]] || {
+        echo "Exact current-main production checkout is required before prior-app recovery." >&2
+        exit 1
+      }
+      git -C "$provenance_root" merge-base --is-ancestor HEAD "$target_sha" || {
+        echo "The production checkout is not an ancestor of the exact current-main release." >&2
+        exit 1
+      }
+      capture_path="$(git -C "$provenance_root" rev-parse --absolute-git-dir)/bodycast-production-pre-ddl-release"
+      source "$ROOT_DIR/scripts/production-route-path.sh"
+      source "$ROOT_DIR/scripts/production-route-primitives.sh"
+      if bodycast_canonicalize_routes_path \
+        && bodycast_verify_exact_maintenance_route >/dev/null 2>&1 \
+        && [[ -f "$capture_path" && ! -L "$capture_path" ]]; then
+        APP_HOST="${APP_HOST:-}" CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}" \
+          BODYCAST_DEPLOY_SHA="$target_sha" BODYCAST_PRODUCTION_REPO_ROOT="$provenance_root" \
+          bash "$ROOT_DIR/scripts/production-writer-drain.sh" --restore-captured-app-network || {
+            echo "Guarded prior-app recovery failed; no migration or backup was started." >&2
+            exit 1
+          }
+      fi
+    fi
     inspect_fixed_database_target
     if ! TOPOLOGY_BEFORE="$(APP_HOST="${APP_HOST:-}" CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}" \
       bash "$ROOT_DIR/scripts/production-writer-drain.sh" --pre-maintenance-report)"; then

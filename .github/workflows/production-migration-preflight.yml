@@ -208,6 +208,7 @@ jobs:
       - name: Verify production container, PostgreSQL clients, and storage headroom
         id: target
         env:
+          GH_TOKEN: ${{ github.token }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT }}
@@ -265,6 +266,18 @@ jobs:
             scripts/production-db-target-url.mjs \
             scripts/production-db-data-fingerprint.sh \
             scripts/production-db-endpoint-binding.mjs \
+            scripts/production-previous-app-provenance.mjs \
+            scripts/production-migration-authorization.mjs \
+            scripts/postgres-database-identity.mjs \
+            scripts/production-app-runtime-digest.mjs \
+            scripts/production-db-preflight.mjs \
+            scripts/production-empty-install-ledger.mjs \
+            scripts/production-migration-integrity.mjs \
+            scripts/production-migration-manifests.mjs \
+            scripts/production-migration-preflight.mjs \
+            scripts/production-writer-drain.mjs \
+            scripts/github-owner-identity.mjs \
+            scripts/production-release-lock.sh \
             scripts/production-writer-drain.sh \
             scripts/production-route-path.sh \
             scripts/production-route-primitives.sh \
@@ -331,6 +344,12 @@ jobs:
             echo "- Runner temporary filesystem free bytes: $RUNNER_FREE_BYTES"
             echo "- Runner Docker filesystem free bytes: $RUNNER_DOCKER_FREE_BYTES"
           } >> "$GITHUB_STEP_SUMMARY"
+          PRESERVED_APP_ISOLATION=0
+          [[ "$MANIFEST_ID" != "training-session-context-v1" ]] || PRESERVED_APP_ISOLATION=1
+          [[ "$(gh api repos/krustallik/body-model/commits/main --jq .sha)" == "$RELEASE_SHA" \
+            && "$GITHUB_SHA" == "$RELEASE_SHA" ]] || {
+            echo "::error::Canonical main changed before the exact-SHA prior-app recovery/snapshot step."; exit 1;
+          }
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           CADDY_ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
@@ -350,18 +369,54 @@ jobs:
           deploy_path="$(printf '%s' "$2" | base64 --decode)"
           app_host="$(printf '%s' "$3" | base64 --decode)"
           routes_path="$(printf '%s' "$4" | base64 --decode)"
-          [[ "$deploy_path" == /* && -f "$deploy_path/docker-compose.prod.yml" ]] || {
+          release_sha="$5"
+          preserved_app_isolation="$6"
+          [[ "$deploy_path" == /* && ! -L "$deploy_path" && -f "$deploy_path/docker-compose.prod.yml" \
+            && "$(git -C "$deploy_path" rev-parse --show-toplevel 2>/dev/null || true)" == "$deploy_path" ]] || {
             echo "The configured production Compose path is unavailable." >&2; exit 1;
           }
+          [[ "$release_sha" =~ ^[a-f0-9]{40}$ && ( "$preserved_app_isolation" == "0" || "$preserved_app_isolation" == "1" ) ]] || {
+            echo "The release SHA or preserved-app recovery mode is malformed." >&2; exit 1;
+          }
+          if [[ "$preserved_app_isolation" == "1" ]]; then
+            cd -- "$deploy_path"
+            source "$stage/scripts/production-release-lock.sh"
+            bodycast_acquire_production_release_lock
+            [[ -z "$(git -C "$deploy_path" status --porcelain=v1 --untracked-files=all)" ]] || {
+              echo "Production checkout is dirty; guarded prior-app recovery is blocked." >&2; exit 1;
+            }
+            ORIGIN_URL="$(git -C "$deploy_path" remote get-url origin)"
+            case "$ORIGIN_URL" in
+              git@github.com:krustallik/body-model.git|https://github.com/krustallik/body-model.git) ;;
+              *) echo "Production checkout origin is not the canonical BodyCast repository." >&2; exit 1 ;;
+            esac
+            if [[ "$ORIGIN_URL" == "git@github.com:krustallik/body-model.git" ]]; then
+              GITHUB_DEPLOY_KEY="/root/.ssh/bodycast_github_deploy"
+              [[ -f "$GITHUB_DEPLOY_KEY" && ! -L "$GITHUB_DEPLOY_KEY" \
+                && "$(stat -c '%u' "$GITHUB_DEPLOY_KEY")" == "0" \
+                && ( "$(stat -c '%a' "$GITHUB_DEPLOY_KEY")" == "600" || "$(stat -c '%a' "$GITHUB_DEPLOY_KEY")" == "400" ) ]] || {
+                echo "The read-only GitHub deploy key is unavailable or has unsafe permissions." >&2; exit 1;
+              }
+              export GIT_SSH_COMMAND="ssh -i $GITHUB_DEPLOY_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"
+            fi
+            git -C "$deploy_path" fetch --no-tags origin "$release_sha"
+            git -C "$deploy_path" fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            [[ "$(git -C "$deploy_path" rev-parse refs/remotes/origin/main)" == "$release_sha" \
+              && "$(git -C "$deploy_path" rev-parse FETCH_HEAD)" == "$release_sha" ]] || {
+              echo "The requested release is no longer exact current origin/main." >&2; exit 1;
+            }
+          fi
           BODYCAST_PRODUCTION_COMPOSE_FILE="$deploy_path/docker-compose.prod.yml" \
             BODYCAST_PREFLIGHT_SQL_FILE="$stage/pre-maintenance.sql" \
+            BODYCAST_DEPLOY_SHA="$release_sha" BODYCAST_PRODUCTION_REPO_ROOT="$deploy_path" \
+            BODYCAST_PRESERVED_APP_ISOLATION="$preserved_app_isolation" \
             APP_HOST="$app_host" CADDY_ROUTES_PATH="$routes_path" \
             bash "$stage/scripts/production-db-target.sh" --pre-maintenance-snapshot bodycast-db-prod \
             < "$stage/pre-maintenance.sql"
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
-          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$TOOL_ARCHIVE_SHA' '$DEPLOY_PATH_B64' '$APP_HOST_B64' '$CADDY_ROUTES_PATH_B64'"
+          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$TOOL_ARCHIVE_SHA' '$DEPLOY_PATH_B64' '$APP_HOST_B64' '$CADDY_ROUTES_PATH_B64' '$RELEASE_SHA' '$PRESERVED_APP_ISOLATION'"
           "${SSH[@]}" "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND" \
             < "$TOOL_ARCHIVE" > "$RUNNER_TEMP/pre-maintenance-report.json"
           SOURCE_MARKER_ARGS=()

@@ -309,8 +309,8 @@ wait_for_quiet_postgres_transactions() {
 }
 
 load_captured_app_identity() {
-  local git_dir capture verified fields
-  git_dir="$(git -C "$ROOT_DIR" rev-parse --absolute-git-dir)" || return 1
+  local git_dir capture verified fields provenance_root="${BODYCAST_PRODUCTION_REPO_ROOT:-$ROOT_DIR}"
+  git_dir="$(git -C "$provenance_root" rev-parse --absolute-git-dir)" || return 1
   capture="$git_dir/bodycast-production-pre-ddl-release"
   [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact captured prior-app provenance is unavailable." >&2; return 1; }
   verified="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture")" || {
@@ -335,7 +335,7 @@ load_captured_app_identity() {
 
 restore_captured_app_network() {
   local app_identity app_networks maintenance_marker git_dir capture report_path report_text
-  local app_id app_image app_sha app_state app_restart attempt
+  local app_id app_image app_sha app_state app_restart attempt backend_containers expected_backend_containers
   load_captured_app_identity || return 1
   source "$ROOT_DIR/scripts/production-route-path.sh"
   source "$ROOT_DIR/scripts/production-route-primitives.sh"
@@ -356,7 +356,7 @@ restore_captured_app_network() {
     return 1
   }
 
-  git_dir="$(git -C "$ROOT_DIR" rev-parse --absolute-git-dir)" || return 1
+  git_dir="$(git -C "${BODYCAST_PRODUCTION_REPO_ROOT:-$ROOT_DIR}" rev-parse --absolute-git-dir)" || return 1
   capture="$git_dir/bodycast-production-pre-ddl-release"
   report_path="$(mktemp /tmp/bodycast-captured-app-compatibility.XXXXXX)" || return 1
   chmod 600 "$report_path" || { rm -f -- "$report_path"; return 1; }
@@ -404,6 +404,17 @@ NODE
 
   app_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$APP_CONTAINER" \
     | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  backend_containers="$(docker network inspect --format '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' "$DB_NETWORK" \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  if [[ ",$app_networks," == *",$DB_NETWORK,"* ]]; then
+    expected_backend_containers="$APP_CONTAINER,$DB_CONTAINER"
+  else
+    expected_backend_containers="$DB_CONTAINER"
+  fi
+  [[ "$backend_containers" == "$expected_backend_containers" ]] || {
+    echo "Cannot restore the captured app while PostgreSQL network members are not exactly the expected set (observed: ${backend_containers:-none})." >&2
+    return 1
+  }
   if [[ ",$app_networks," != *",$DB_NETWORK,"* ]]; then
     docker network connect "$DB_NETWORK" "$app_id" || {
       echo "Could not restore the captured app's database network while maintenance remained active." >&2

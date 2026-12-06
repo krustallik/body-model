@@ -172,6 +172,8 @@ function writePreviousAppCapture(f) {
   const emptyTree = execFileSync("git", ["--git-dir", f.gitDir, "mktree"], { encoding: "utf8", input: "", env: gitEnv }).trim();
   const capturedTargetSha = execFileSync("git", ["--git-dir", f.gitDir, "commit-tree", emptyTree, "-m", "captured preflight SHA"], { encoding: "utf8", env: gitEnv }).trim();
   const requestedTargetSha = execFileSync("git", ["--git-dir", f.gitDir, "commit-tree", emptyTree, "-p", capturedTargetSha, "-m", "retry release SHA"], { encoding: "utf8", env: gitEnv }).trim();
+  execFileSync("git", ["--git-dir", f.gitDir, "symbolic-ref", "HEAD", "refs/heads/captured"], { env: gitEnv });
+  execFileSync("git", ["--git-dir", f.gitDir, "update-ref", "refs/heads/captured", capturedTargetSha], { env: gitEnv });
   execFileSync("git", ["--git-dir", f.gitDir, "update-ref", "refs/heads/main", requestedTargetSha], { env: gitEnv });
   const databaseReport = {
     identity: { database: "bodycast", databaseOid: 16384, clusterSystemIdentifier: "7419276301947620311",

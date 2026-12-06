@@ -1129,6 +1129,9 @@ describe("V5 closed migration manifest and full pending set", () => {
       /BODYCAST_DB_PREFLIGHT_MANIFEST="\$manifest_id" bash "\$ROOT_DIR\/scripts\/production-db-target\.sh" \\\s+--pre-maintenance-snapshot bodycast-db-prod/,
     );
     expect(target).toContain("BODYCAST_TOPOLOGY_BEFORE");
+    expect(target).toContain('BODYCAST_PRESERVED_APP_ISOLATION:-0');
+    expect(target).toContain('git -C "$provenance_root" merge-base --is-ancestor HEAD "$target_sha"');
+    expect(target).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --restore-captured-app-network');
     expect(target).toContain("production-db-target-url.mjs");
     expect(target).toContain('psql "$BODYCAST_PSQL_DATABASE_URL"');
     expect(target).toContain('readonly DB_NETWORK="bodycast-backend-prod"');
@@ -1145,9 +1148,17 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflightFingerprint).toBeLessThan(preflightTopology);
     expect(preflightTopology).toBeLessThan(target.indexOf(reportBinding, preflightTargetStart));
     expect(target.indexOf('DATA_FINGERPRINT="', preMaintenanceTargetStart)).toBeLessThan(target.indexOf('RAW_REPORT="', preMaintenanceTargetStart));
+    const guardedRecovery = target.indexOf('--restore-captured-app-network', preMaintenanceTargetStart);
+    const preMaintenanceTopology = target.indexOf('--pre-maintenance-report', preMaintenanceTargetStart);
+    expect(guardedRecovery).toBeGreaterThan(preMaintenanceTargetStart);
+    expect(guardedRecovery).toBeLessThan(preMaintenanceTopology);
     expect(target.indexOf('DATA_FINGERPRINT="', preMaintenanceTargetStart)).toBeLessThan(target.indexOf(reportBinding, preMaintenanceTargetStart));
     expect(target.indexOf(reportBinding, compatibilityTargetStart)).toBeLessThan(target.indexOf('printf \'%s\\n\' "$RAW_REPORT"', compatibilityTargetStart));
     expect(preflight).toContain('production-db-target.sh\\" --preflight bodycast-db-prod');
+    expect(preflight).toContain('PRESERVED_APP_ISOLATION=0');
+    expect(preflight).toContain('BODYCAST_PRODUCTION_REPO_ROOT="$deploy_path"');
+    expect(preflight).toContain('git -C "$deploy_path" fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main');
+    expect(preflight).toContain('Canonical main changed before the exact-SHA prior-app recovery/snapshot step.');
     expect(preflight).toContain("Pre-maintenance tooling archive digest mismatch.");
     expect(preflight).toContain('marker_dir="$git_dir/bodycast-production-release-marker"');
     expect(preflight).toContain('marker_path="$marker_dir/marker"');
@@ -1176,9 +1187,23 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(runnerCapacityMeasurement).toBeGreaterThan(archiveCreation);
     for (const helper of ["production-db-target.sh", "production-db-target-url.mjs", "production-db-data-fingerprint.sh",
       "production-db-endpoint-binding.mjs", "production-writer-drain.sh", "production-route-path.sh", "production-route-primitives.sh",
-      "production-caddy-upstream.mjs"]) {
+      "production-caddy-upstream.mjs", "production-previous-app-provenance.mjs", "production-migration-authorization.mjs",
+      "postgres-database-identity.mjs", "production-app-runtime-digest.mjs", "production-db-preflight.mjs",
+      "production-empty-install-ledger.mjs", "production-migration-integrity.mjs", "production-migration-manifests.mjs",
+      "production-migration-preflight.mjs", "production-writer-drain.mjs", "github-owner-identity.mjs", "production-release-lock.sh"]) {
       expect(preflight).toContain(`scripts/${helper}`);
     }
+    const stagedRecoveryLock = preflight.indexOf('source "$stage/scripts/production-release-lock.sh"');
+    const stagedRecoveryLockAcquire = preflight.indexOf("bodycast_acquire_production_release_lock", stagedRecoveryLock);
+    const stagedRecoveryCleanCheck = preflight.indexOf('git -C "$deploy_path" status --porcelain=v1 --untracked-files=all', stagedRecoveryLockAcquire);
+    const stagedRecoveryFetch = preflight.indexOf('git -C "$deploy_path" fetch --no-tags origin "$release_sha"');
+    const stagedRecoverySnapshot = preflight.indexOf('bash "$stage/scripts/production-db-target.sh" --pre-maintenance-snapshot bodycast-db-prod');
+    expect(stagedRecoveryLock).toBeGreaterThan(-1);
+    expect(stagedRecoveryFetch).toBeGreaterThan(stagedRecoveryLock);
+    expect(stagedRecoveryLock).toBeLessThan(stagedRecoverySnapshot);
+    expect(stagedRecoveryLockAcquire).toBeLessThan(stagedRecoveryFetch);
+    expect(stagedRecoveryLockAcquire).toBeLessThan(stagedRecoveryCleanCheck);
+    expect(stagedRecoveryLockAcquire).toBeLessThan(stagedRecoverySnapshot);
     expect(preflight).not.toContain("psql --username=bodycast --dbname=bodycast");
     expect(deploy).not.toContain('psql --username=bodycast --dbname=bodycast');
     const authFingerprint = deploy.indexOf('AUTH_SOURCE_DATA_FINGERPRINT="$(bash "$ROOT_DIR/scripts/production-db-data-fingerprint.sh"');

@@ -426,7 +426,8 @@ describe("production maintenance-first deploy safety contracts", () => {
   it("keeps the captured app alive and isolated until schema-change candidate cutover is verified", () => {
     expect(deployWorkflow).toContain("BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=1");
     expect(deploySh).toContain('BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="$schema_capture_target_sha"');
-    expect(deploySh).toContain("The exact pre-DDL capture SHA is not bound to one verified prior release marker.");
+    expect(deploySh).toContain("The exact pre-DDL capture SHA is not bound to exactly one verified prior release marker chain.");
+    expect(deploySh).toContain("matchesPreDdlCaptureMarkerWitnessChain");
     expect(cutoverSh).toContain('captureTargetSha: process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA');
     expect(deploySh).toContain('&& ( "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" || "$BODYCAST_NON_SERVING_DEPLOY" != "1" )');
     expect(deploySh).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated');

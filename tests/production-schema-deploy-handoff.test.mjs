@@ -9,6 +9,7 @@ import {
   V4_REPUBLICATION_HANDOFF_PROVENANCE, V4_REPUBLICATION_MIGRATION_ORIGIN_SHA,
   applySchemaDeployHandoff, evaluateSchemaDeployHandoff, parseSchemaDeployMarker,
   matchesPreDdlCaptureMarkerWitness,
+  matchesPreDdlCaptureMarkerWitnessChain,
   readGitCompatibility, renderSchemaDeployTransition,
   validateAuthMarkerForTrainingMigrationHandoff,
   validateTrainingCaptureMarkerWitness,
@@ -181,6 +182,24 @@ function trainingSessionContextMarkerText(overrides = {}) {
   ].join("\n");
 }
 
+function trainingSessionContextV3MarkerText({ migrationOriginSha, deploySha, sourceMarkerDigest, state = "app-ready" }) {
+  return [
+    "schemaVersion=3",
+    `manifestId=${TRAINING_SESSION_CONTEXT_MANIFEST.id}`,
+    `migrationOriginSha=${migrationOriginSha}`,
+    `deploySha=${deploySha}`,
+    `state=${state}`,
+    "workflowRunId=40123456792",
+    "workflowRunAttempt=1",
+    "authorizationId=training-context-authorization",
+    `lineageDigest=${"d".repeat(64)}`,
+    "spawnState=started",
+    `sourceMarkerDigest=${sourceMarkerDigest}`,
+    `compatibilityDigest=${"c".repeat(64)}`,
+    "",
+  ].join("\n");
+}
+
 function authMultiuserMarkerText(overrides = {}) {
   const marker = {
     manifestId: AUTH_MULTIUSER_MANIFEST.id,
@@ -334,6 +353,66 @@ describe("schema deploy compatibility handoff", () => {
       TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA)).toBe(false);
     expect(matchesPreDdlCaptureMarkerWitness(backup.replace(TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA, "e".repeat(40)),
       current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA)).toBe(false);
+  });
+
+  it("accepts one digest-bound V2-to-V3-to-V3 pre-DDL marker chain and rejects broken links", () => {
+    const capture = trainingSessionContextMarkerText({
+      releaseSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      state: "schema-applied",
+    });
+    const captureDigest = parseSchemaDeployMarker(capture).digest;
+    const source = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: DEPLOY_SHA,
+      sourceMarkerDigest: captureDigest,
+      state: "schema-applied",
+    });
+    const sourceDigest = parseSchemaDeployMarker(source).digest;
+    const current = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: currentTestSha(),
+      sourceMarkerDigest: sourceDigest,
+    });
+
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture, source, current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(true);
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture, source, current.replace(sourceDigest, "e".repeat(64)), TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(false);
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture, source.replace("deploySha=" + DEPLOY_SHA, "deploySha=invalid"), current,
+      TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(false);
+    expect(matchesPreDdlCaptureMarkerWitnessChain(capture, source, current, "f".repeat(40))).toBe(false);
+  });
+
+  it("validates an admitted V3 capture root before accepting a two-hop marker chain", () => {
+    const capture = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      sourceMarkerDigest: "a".repeat(64),
+      state: "schema-applied",
+    });
+    const source = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: DEPLOY_SHA,
+      sourceMarkerDigest: parseSchemaDeployMarker(capture).digest,
+      state: "schema-applied",
+    });
+    const current = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: currentTestSha(),
+      sourceMarkerDigest: parseSchemaDeployMarker(source).digest,
+    });
+
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture, source, current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(true);
+    expect(matchesPreDdlCaptureMarkerWitnessChain(
+      capture.replace(`compatibilityDigest=${"c".repeat(64)}`, "compatibilityDigest=invalid"),
+      source, current, TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+    )).toBe(false);
   });
 
   it("preserves the terminal marker newline through Base64 transport", () => {

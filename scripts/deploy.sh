@@ -441,6 +441,7 @@ capture_migration_free_marker_for_rollback() {
     if [[ "$capture_record_sha" == "$migration_free_marker_original_sha" ]]; then
       schema_capture_target_sha="$capture_record_sha"
     else
+      local source_backup chain_matches
       for backup in "$BODYCAST_MARKER_FILE_PATH".blue-green-backup.*; do
         [[ -f "$backup" && ! -L "$backup" ]] || continue
         backup_matches="$(BODYCAST_SCHEMA_MARKER_BACKUP_PATH="$backup" BODYCAST_SCHEMA_CURRENT_MARKER_PATH="$BODYCAST_MARKER_FILE_PATH" \
@@ -457,8 +458,29 @@ capture_migration_free_marker_for_rollback() {
         [[ "$backup_matches" == "yes" ]] || continue
         backup_count=$((backup_count + 1))
       done
+      for backup in "$BODYCAST_MARKER_FILE_PATH".blue-green-backup.*; do
+        [[ -f "$backup" && ! -L "$backup" ]] || continue
+        for source_backup in "$BODYCAST_MARKER_FILE_PATH".blue-green-backup.*; do
+          [[ -f "$source_backup" && ! -L "$source_backup" && "$source_backup" != "$backup" ]] || continue
+          chain_matches="$(BODYCAST_SCHEMA_CAPTURE_BACKUP_PATH="$backup" BODYCAST_SCHEMA_SOURCE_BACKUP_PATH="$source_backup" \
+            BODYCAST_SCHEMA_CURRENT_MARKER_PATH="$BODYCAST_MARKER_FILE_PATH" BODYCAST_SCHEMA_CAPTURE_TARGET_SHA="$capture_record_sha" \
+            node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { matchesPreDdlCaptureMarkerWitnessChain } from "./scripts/production-schema-deploy-handoff.mjs";
+            const matches = matchesPreDdlCaptureMarkerWitnessChain(
+              readFileSync(process.env.BODYCAST_SCHEMA_CAPTURE_BACKUP_PATH, "utf8"),
+              readFileSync(process.env.BODYCAST_SCHEMA_SOURCE_BACKUP_PATH, "utf8"),
+              readFileSync(process.env.BODYCAST_SCHEMA_CURRENT_MARKER_PATH, "utf8"),
+              process.env.BODYCAST_SCHEMA_CAPTURE_TARGET_SHA,
+            );
+            process.stdout.write(matches ? "yes" : "no");
+          ' 2>/dev/null)" || continue
+          [[ "$chain_matches" == "yes" ]] || continue
+          backup_count=$((backup_count + 1))
+        done
+      done
       [[ "$backup_count" -eq 1 ]] || {
-        echo "The exact pre-DDL capture SHA is not bound to one verified prior release marker." >&2
+        echo "The exact pre-DDL capture SHA is not bound to exactly one verified prior release marker chain." >&2
         return 1
       }
       schema_capture_target_sha="$capture_record_sha"

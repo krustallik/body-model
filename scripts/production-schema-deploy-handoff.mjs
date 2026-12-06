@@ -183,6 +183,30 @@ export function matchesPreDdlCaptureMarkerWitness(backupText, currentText, captu
   return backupMarker.schemaVersion === 2 && backupMarker.releaseSha === currentMarker.releaseSha;
 }
 
+export function matchesPreDdlCaptureMarkerWitnessChain(captureBackupText, sourceBackupText, currentMarkerText, captureTargetSha) {
+  if (!SHA.test(String(captureTargetSha ?? ""))) return false;
+  let captureBackup;
+  let sourceBackup;
+  let current;
+  try {
+    captureBackup = parseSchemaDeployMarker(captureBackupText);
+    sourceBackup = parseSchemaDeployMarker(sourceBackupText);
+    current = parseSchemaDeployMarker(currentMarkerText);
+    if (captureBackup.marker.schemaVersion === 3) validateSchemaDeployHandoffMarker(captureBackupText);
+    validateSchemaDeployHandoffMarker(sourceBackupText);
+    validateSchemaDeployHandoffMarker(currentMarkerText);
+  } catch {
+    return false;
+  }
+  if (captureBackup.digest === sourceBackup.digest
+    || sourceBackup.marker.schemaVersion !== 3 || current.marker.schemaVersion !== 3
+    || !matchesPreDdlCaptureMarkerWitness(captureBackupText, sourceBackupText, captureTargetSha)
+    || current.marker.sourceMarkerDigest !== sourceBackup.digest
+    || !provenanceMatches(sourceBackup.marker, current.marker)
+    || sourceBackup.marker.migrationOriginSha !== current.marker.migrationOriginSha) return false;
+  return true;
+}
+
 function provenanceMatches(marker, pinned) {
   return marker.manifestId === pinned.manifestId
     && marker.workflowRunId === pinned.workflowRunId

@@ -1175,7 +1175,8 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(archiveCreation).toBeGreaterThanOrEqual(0);
     expect(runnerCapacityMeasurement).toBeGreaterThan(archiveCreation);
     for (const helper of ["production-db-target.sh", "production-db-target-url.mjs", "production-db-data-fingerprint.sh",
-      "production-db-endpoint-binding.mjs", "production-writer-drain.sh", "production-route-path.sh", "production-route-primitives.sh"]) {
+      "production-db-endpoint-binding.mjs", "production-writer-drain.sh", "production-route-path.sh", "production-route-primitives.sh",
+      "production-caddy-upstream.mjs"]) {
       expect(preflight).toContain(`scripts/${helper}`);
     }
     expect(preflight).not.toContain("psql --username=bodycast --dbname=bodycast");

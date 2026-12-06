@@ -268,6 +268,7 @@ jobs:
             scripts/production-writer-drain.sh \
             scripts/production-route-path.sh \
             scripts/production-route-primitives.sh \
+            scripts/production-caddy-upstream.mjs \
             -C "$RUNNER_TEMP" pre-maintenance.sql
           TOOL_ARCHIVE_SHA="$(sha256sum "$TOOL_ARCHIVE" | awk '{print $1}')"
           RUNNER_FREE_BYTES="$(df -B1 --output=avail "$RUNNER_TEMP" | tail -n1 | tr -d '[:space:]')"

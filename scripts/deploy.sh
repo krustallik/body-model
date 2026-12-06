@@ -21,6 +21,9 @@ bodycast_canonicalize_routes_path || exit 1
 readonly CADDY_ROUTES_PATH
 export APP_HOST CADDY_ROUTES_PATH
 source "$ROOT_DIR/scripts/production-release-marker.sh"
+read_release_marker() {
+  if read_bodycast_release_marker; then return 0; else return $?; fi
+}
 source "$ROOT_DIR/scripts/deploy-main-freshness.sh"
 source "$ROOT_DIR/scripts/production-release-lock.sh"
 source "$ROOT_DIR/scripts/production-v4-recovered-release.sh"
@@ -504,10 +507,6 @@ release_failure() {
   exit "$exit_code"
 }
 trap release_failure ERR
-
-read_release_marker() {
-  if read_bodycast_release_marker; then return 0; else return $?; fi
-}
 
 assert_existing_db_healthy() {
   local db_status

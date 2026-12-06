@@ -326,6 +326,12 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deployWorkflow).toContain("BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=1");
     expect(deploySh).toContain('&& ( "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" || "$BODYCAST_NON_SERVING_DEPLOY" != "1" )');
     expect(deploySh).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated');
+    const markerHelperAt = deploySh.indexOf('source "$ROOT_DIR/scripts/production-release-marker.sh"');
+    const markerWrapperAt = deploySh.indexOf("read_release_marker() {");
+    const markerReadAt = deploySh.indexOf("if read_release_marker; then marker_status=0; else marker_status=$?; fi");
+    expect(markerHelperAt).toBeGreaterThan(-1);
+    expect(markerWrapperAt).toBeGreaterThan(markerHelperAt);
+    expect(markerReadAt).toBeGreaterThan(markerWrapperAt);
 
     const isolateStart = writerDrainSh.indexOf("isolate_captured_app() {");
     const isolateEnd = writerDrainSh.indexOf("if [[ \"$MODE\" == \"--report-preserved-app-isolated\"", isolateStart);

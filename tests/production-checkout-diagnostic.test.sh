@@ -382,7 +382,7 @@ assert_field() {
   local report="$1" field="$2" expected="$3" actual
   actual="$(awk -F= -v wanted="$field" '$1 == wanted { sub(/^[^=]*=/, ""); print; exit }' <<<"$report")"
   if [[ "$actual" != "$expected" ]]; then
-    printf 'Expected %s=%s, got %s\n' "$field" "$expected" "${actual:-<missing>}" >&2
+    printf 'Test line %s: expected %s=%s, got %s\n' "${BASH_LINENO[0]}" "$field" "$expected" "${actual:-<missing>}" >&2
     exit 1
   fi
 }
@@ -491,15 +491,15 @@ if [[ "$IS_LINUX" == 1 ]]; then
   assert_field "$CLEAN_REPORT" route_stage_prod_count 0
   assert_field "$CLEAN_REPORT" route_stage_candidate_count 0
   assert_field "$CLEAN_REPORT" route_stage_unclassified_count 0
-  CADDY_FAILED_REPORT="$(DOCKER_CADDY_CONFIG_VALIDATE_FAIL=1 run_inspector "$TEST_REPO")"
+  CADDY_FAILED_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 DOCKER_CADDY_CONFIG_VALIDATE_FAIL=1 run_inspector "$TEST_REPO")"
   assert_field "$CADDY_FAILED_REPORT" route_live_file_upstream bodycast-app-prod
   assert_field "$CADDY_FAILED_REPORT" route_loaded_upstream unavailable
   assert_field "$CADDY_FAILED_REPORT" route_caddy_config_validation failed
-  CADDY_STOPPED_REPORT="$(DOCKER_CADDY_STATE=exited run_inspector "$TEST_REPO")"
+  CADDY_STOPPED_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 DOCKER_CADDY_STATE=exited run_inspector "$TEST_REPO")"
   assert_field "$CADDY_STOPPED_REPORT" route_caddy_config_validation unavailable
-  CADDY_INSPECT_UNAVAILABLE_REPORT="$(DOCKER_INSPECT_FAIL=gymbeam-caddy run_inspector "$TEST_REPO")"
+  CADDY_INSPECT_UNAVAILABLE_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 DOCKER_INSPECT_FAIL=gymbeam-caddy run_inspector "$TEST_REPO")"
   assert_field "$CADDY_INSPECT_UNAVAILABLE_REPORT" route_caddy_config_validation unavailable
-  CADDY_TIMEOUT_REPORT="$(CADDY_TIMEOUT_TEST=1 run_inspector "$TEST_REPO")"
+  CADDY_TIMEOUT_REPORT="$(INCLUDE_ROUTE_DIAGNOSTIC=1 CADDY_TIMEOUT_TEST=1 run_inspector "$TEST_REPO")"
   assert_field "$CADDY_TIMEOUT_REPORT" route_caddy_config_validation timeout
 else
   assert_field "$CLEAN_REPORT" route_diagnostic_status unavailable

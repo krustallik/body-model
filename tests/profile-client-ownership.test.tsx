@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 const localeState = vi.hoisted(() => ({ current: "en" as "en" | "uk" }));
@@ -56,11 +56,14 @@ describe("ProfileClient goal ownership", () => {
 
     render(<ProfileClient />);
     expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
-    expect(screen.getByLabelText(/Height|Зріст/)).toBeTruthy();
-    expect(screen.queryByText(oldWeightLabel)).toBeNull();
-    expect(screen.queryByText(oldDateLabel)).toBeNull();
-    expect(screen.queryByLabelText(oldWeightLabel)).toBeNull();
-    expect(screen.queryByLabelText(oldDateLabel)).toBeNull();
+    const profileSection = screen.getByRole("heading", { name: locale === "en" ? "Profile" : "Профіль" }).closest("section");
+    expect(profileSection).not.toBeNull();
+    const profile = within(profileSection!);
+    expect(profile.getByLabelText(/Height|Зріст/)).toBeTruthy();
+    expect(profile.queryByText(oldWeightLabel)).toBeNull();
+    expect(profile.queryByText(oldDateLabel)).toBeNull();
+    expect(profile.queryByLabelText(oldWeightLabel)).toBeNull();
+    expect(profile.queryByLabelText(oldDateLabel)).toBeNull();
   });
 
   it("submits other profile inputs without legacy goal values", async () => {

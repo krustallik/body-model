@@ -123,6 +123,20 @@ describe("BodyCompositionReferenceMeasurementRepository", () => {
     }));
   });
 
+  it("reads a legacy Prisma row when the optional reportData field is omitted", async () => {
+    const legacyRow = record(input as unknown as Record<string, unknown>);
+    delete (legacyRow as { reportData?: unknown }).reportData;
+    const repository = new BodyCompositionReferenceMeasurementRepository({
+      bodyCompositionReferenceMeasurement: { findMany: vi.fn().mockResolvedValue([legacyRow]) },
+    } as unknown as PrismaClient);
+
+    await expect(repository.list(42)).resolves.toMatchObject([{
+      schemaVersion: 1,
+      reportData: null,
+      weightKg: input.weightKg,
+    }]);
+  });
+
   it("treats identical natural-key retries as idempotent and conflicts on changed payloads", async () => {
     const existing = record(input as unknown as Record<string, unknown>);
     const client = {

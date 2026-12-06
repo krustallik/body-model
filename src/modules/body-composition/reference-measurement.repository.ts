@@ -44,7 +44,7 @@ function dateOnly(value: Date): string {
 }
 
 function toDto(record: MeasurementRecord): BodyCompositionReferenceMeasurementDto {
-  const reportData = record.reportData === null
+  const reportData = record.reportData == null
     ? null
     : InBodyReportDataSchema.parse(record.reportData);
   if (record.source !== BODY_COMPOSITION_REFERENCE_SOURCE

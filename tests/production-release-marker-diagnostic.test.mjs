@@ -95,6 +95,7 @@ describe("sanitized production release marker diagnostic", () => {
       release_marker_state: "app-ready",
       release_marker_schema_origin_sha: originSha,
       release_marker_deploy_sha: deploySha,
+      release_marker_compatibility_digest_valid: "yes",
       pre_ddl_capture_status: "valid",
       pre_ddl_capture_target_sha: originSha,
       release_marker_backup_count: "1",
@@ -103,6 +104,11 @@ describe("sanitized production release marker diagnostic", () => {
       release_marker_backup_source_digest_matches: "1",
       release_marker_backup_lineage_matches: "1",
       release_marker_backup_full_witness_matches: "1",
+      release_marker_capture_backup_manifest_matches: "1",
+      release_marker_capture_backup_state_matches: "1",
+      release_marker_capture_backup_provenance_matches: "1",
+      release_marker_capture_backup_source_digest_matches: "1",
+      release_marker_capture_backup_lineage_matches: "1",
     });
     expect(JSON.stringify(summary)).not.toContain(authorizationId);
     expect(JSON.stringify(summary)).not.toContain("previousContainerId");
@@ -115,6 +121,7 @@ describe("sanitized production release marker diagnostic", () => {
     await writeFile(markerPath, marker.replace(/sourceMarkerDigest=[a-f0-9]{64}/, `sourceMarkerDigest=${"e".repeat(64)}`));
     const summary = summarizeProductionReleaseMarkers(input);
     expect(summary.release_marker_backup_source_digest_matches).toBe("0");
+    expect(summary.release_marker_capture_backup_source_digest_matches).toBe("0");
     expect(summary.release_marker_backup_full_witness_matches).toBe("0");
   });
 

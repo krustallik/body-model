@@ -6,7 +6,6 @@ import { parsePreviousAppProvenance, validatePreviousAppProvenance } from "./pro
 import { matchesPreDdlCaptureMarkerWitness, parseSchemaDeployMarker } from "./production-schema-deploy-handoff.mjs";
 
 const SHA = /^[a-f0-9]{40}$/;
-const DIGEST = /^[a-f0-9]{64}$/;
 const SAFE_MANIFESTS = new Set(["training-session-context-v1"]);
 const SAFE_STATES = new Set(["schema-applied", "app-ready"]);
 
@@ -29,6 +28,7 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
     release_marker_state: "unavailable",
     release_marker_schema_origin_sha: "unavailable",
     release_marker_deploy_sha: "unavailable",
+    release_marker_compatibility_digest_valid: "unavailable",
     pre_ddl_capture_status: "unavailable",
     pre_ddl_capture_target_sha: "unavailable",
     release_marker_backup_count: "unavailable",
@@ -37,6 +37,11 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
     release_marker_backup_source_digest_matches: "unavailable",
     release_marker_backup_lineage_matches: "unavailable",
     release_marker_backup_full_witness_matches: "unavailable",
+    release_marker_capture_backup_manifest_matches: "unavailable",
+    release_marker_capture_backup_state_matches: "unavailable",
+    release_marker_capture_backup_provenance_matches: "unavailable",
+    release_marker_capture_backup_source_digest_matches: "unavailable",
+    release_marker_capture_backup_lineage_matches: "unavailable",
   };
   try {
     if (typeof gitDirectory !== "string" || !path.isAbsolute(gitDirectory)
@@ -65,6 +70,11 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
     let sourceDigestMatches = 0;
     let lineageMatches = 0;
     let fullWitnessMatches = 0;
+    let captureManifestMatches = 0;
+    let captureStateMatches = 0;
+    let captureProvenanceMatches = 0;
+    let captureSourceDigestMatches = 0;
+    let captureLineageMatches = 0;
     if (capture) {
       for (const name of backupNames) {
         const backupText = safeReadRegularFile(path.join(markerDirectory, name));
@@ -76,18 +86,31 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
           continue;
         }
         const backupSha = backup.schemaVersion === 3 ? backup.deploySha : backup.releaseSha;
-        if (backupSha === capture.targetSha) captureShaMatches += 1;
-        if (compareProvenance(backup, current)) provenanceMatches += 1;
-        if (current.schemaVersion === 3 && current.sourceMarkerDigest === parseSchemaDeployMarker(backupText).digest) {
-          sourceDigestMatches += 1;
-        }
+        const captureShaMatch = backupSha === capture.targetSha;
+        const manifestMatch = backup.manifestId === "training-session-context-v1"
+          && current.manifestId === "training-session-context-v1";
+        const stateMatch = ["schema-applied", "app-ready"].includes(backup.state)
+          && ["schema-applied", "app-ready"].includes(current.state);
+        const provenanceMatch = compareProvenance(backup, current);
+        const sourceDigestMatch = current.schemaVersion === 3 && current.sourceMarkerDigest === parseSchemaDeployMarker(backupText).digest;
         const backupOrigin = backup.schemaVersion === 3 ? backup.migrationOriginSha : backup.releaseSha;
         const currentOrigin = current.schemaVersion === 3 ? current.migrationOriginSha : current.releaseSha;
-        if ((current.schemaVersion === 3 && backup.schemaVersion === 2 && backup.releaseSha === currentOrigin)
+        const lineageMatch = (current.schemaVersion === 3 && backup.schemaVersion === 2 && backup.releaseSha === currentOrigin)
           || (current.schemaVersion === 3 && backup.schemaVersion === 3 && backupOrigin === currentOrigin)
-          || (current.schemaVersion === 2 && backup.schemaVersion === 2 && backup.releaseSha === currentOrigin)) {
-          lineageMatches += 1;
+          || (current.schemaVersion === 2 && backup.schemaVersion === 2 && backup.releaseSha === currentOrigin);
+        if (captureShaMatch) {
+          captureShaMatches += 1;
+          if (manifestMatch) captureManifestMatches += 1;
+          if (stateMatch) captureStateMatches += 1;
+          if (provenanceMatch) captureProvenanceMatches += 1;
+          if (sourceDigestMatch) captureSourceDigestMatches += 1;
+          if (lineageMatch) captureLineageMatches += 1;
         }
+        if (provenanceMatch) provenanceMatches += 1;
+        if (sourceDigestMatch) {
+          sourceDigestMatches += 1;
+        }
+        if (lineageMatch) lineageMatches += 1;
         if (matchesPreDdlCaptureMarkerWitness(backupText, currentText, capture.targetSha)) fullWitnessMatches += 1;
       }
     }
@@ -101,6 +124,9 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
       release_marker_state: SAFE_STATES.has(current.state) ? current.state : "unrecognized",
       release_marker_schema_origin_sha: SHA.test(schemaOriginSha) ? schemaOriginSha : "invalid",
       release_marker_deploy_sha: SHA.test(currentReleaseSha) ? currentReleaseSha : "invalid",
+      release_marker_compatibility_digest_valid: current.schemaVersion === 3
+        ? (/^[a-f0-9]{64}$/.test(current.compatibilityDigest) ? "yes" : "no")
+        : "not_applicable",
       pre_ddl_capture_status: capture ? "valid" : "missing_or_invalid",
       pre_ddl_capture_target_sha: capture && SHA.test(capture.targetSha) ? capture.targetSha : "unavailable",
       release_marker_backup_count: String(backupNames.length),
@@ -109,6 +135,11 @@ export function summarizeProductionReleaseMarkers({ gitDirectory, markerDirector
       release_marker_backup_source_digest_matches: capture && current.schemaVersion === 3 ? String(sourceDigestMatches) : "not_applicable",
       release_marker_backup_lineage_matches: capture ? String(lineageMatches) : "unavailable",
       release_marker_backup_full_witness_matches: capture ? String(fullWitnessMatches) : "unavailable",
+      release_marker_capture_backup_manifest_matches: capture ? String(captureManifestMatches) : "unavailable",
+      release_marker_capture_backup_state_matches: capture ? String(captureStateMatches) : "unavailable",
+      release_marker_capture_backup_provenance_matches: capture ? String(captureProvenanceMatches) : "unavailable",
+      release_marker_capture_backup_source_digest_matches: capture && current.schemaVersion === 3 ? String(captureSourceDigestMatches) : "not_applicable",
+      release_marker_capture_backup_lineage_matches: capture ? String(captureLineageMatches) : "unavailable",
     };
     return values;
   } catch {

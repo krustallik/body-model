@@ -208,12 +208,14 @@ describe("production maintenance-first deploy safety contracts", () => {
     const confirmAt = deploySh.indexOf("publish_and_confirm_maintenance\n");
     const stopAt = deploySh.indexOf("stop_exact_app_container \"$previous_app_sha\"", confirmAt);
     const captureAt = deploySh.indexOf("capture_previous_release\n", confirmAt);
-    const migrateBuildAt = deploySh.indexOf("compose --profile tools build migrate", captureAt);
+    const migratorCheckAt = deploySh.indexOf('CI_MIGRATOR_RELEASE_SHA="$(docker image inspect');
     const appBuildAt = deploySh.indexOf('docker image tag "$CI_IMAGE" "$candidate_image"', captureAt);
     expect(confirmAt).toBeGreaterThan(-1);
     expect(captureAt).toBeGreaterThan(confirmAt);
-    expect(migrateBuildAt).toBeGreaterThan(captureAt);
-    expect(appBuildAt).toBeGreaterThan(migrateBuildAt);
+    expect(migratorCheckAt).toBeGreaterThan(-1);
+    expect(migratorCheckAt).toBeLessThan(confirmAt);
+    expect(appBuildAt).toBeGreaterThan(migratorCheckAt);
+    expect(deploySh).not.toContain("compose --profile tools build migrate");
     expect(stopAt).toBeGreaterThan(appBuildAt);
     const publishDefinitionAt = deploySh.indexOf("publish_and_confirm_maintenance() {");
     const captureDefinitionAt = deploySh.indexOf("capture_previous_release() {");
@@ -238,7 +240,6 @@ describe("production maintenance-first deploy safety contracts", () => {
   it("loads the exact-SHA CI image before any serving-state mutation and never builds the app on the host", () => {
     const imageLoadAt = deploySh.indexOf('docker load --input "$BODYCAST_CI_IMAGE_TAR"');
     const maintenanceAt = deploySh.indexOf("publish_and_confirm_maintenance\n");
-    const toolsBuildAt = deploySh.indexOf("compose --profile tools build migrate");
     expect(imageLoadAt).toBeGreaterThan(-1);
     expect(imageLoadAt).toBeLessThan(maintenanceAt);
     expect(deploySh).toContain('docker image inspect --format \'{{ index .Config.Labels "org.bodycast.release-sha" }}\' "$CI_IMAGE"');
@@ -254,7 +255,8 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(candidateStartAt).toBeGreaterThan(aliasRemovalAt);
     expect(deploySh).not.toContain('compose_app_slot build "$candidate_service"');
     expect(deploySh).toContain('compose_app_slot up --no-build -d --no-deps --force-recreate "$candidate_service"');
-    expect(toolsBuildAt).toBeGreaterThan(-1);
+    expect(deploySh).toContain('export BODYCAST_MIGRATOR_IMAGE="$CI_MIGRATOR_IMAGE"');
+    expect(deploySh).not.toContain("compose --profile tools build migrate");
   });
 
   it("never starts the DB and prevents Compose dependency startup during read-only preflight", () => {

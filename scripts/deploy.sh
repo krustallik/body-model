@@ -178,9 +178,7 @@ readonly CI_MIGRATOR_IMAGE_ID="$(docker image inspect --format '{{.Id}}' "$CI_MI
   exit 1
 }
 ci_migrator_image_verified=true
-if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
-  export BODYCAST_MIGRATOR_IMAGE="$CI_MIGRATOR_IMAGE"
-fi
+export BODYCAST_MIGRATOR_IMAGE="$CI_MIGRATOR_IMAGE"
 ci_image_alias_removed=false
 cleanup_ci_image_sha_alias() {
   if [[ "$ci_migrator_image_verified" == "true" ]] && ! docker image rm "$CI_MIGRATOR_IMAGE" >/dev/null 2>&1; then
@@ -805,11 +803,8 @@ if [[ "$blue_green_serving" == "true" ]]; then
 fi
 
 # Pin the exact running image before applying the already-built candidate tag.
-# The candidate image itself was built and retained by exact-SHA CI.
+# The exact app and migrator images were built and retained by exact-SHA CI.
 assert_current_main_sha
-if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" ]]; then
-  compose --profile tools build migrate
-fi
 if [[ "$active_recovered_v4_release" == "true" ]]; then
   bodycast_assert_completed_v4_recovery_for_release "$DEPLOY_SHA"
 fi

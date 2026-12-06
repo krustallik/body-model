@@ -81,8 +81,13 @@ compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 db_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$DB_CONTAINER")" \
   || fail "existing production PostgreSQL is unavailable; migration will not start it."
 [[ "$db_status" == "healthy" ]] || fail "existing production PostgreSQL is not healthy; migration will not start it."
-
-compose --profile tools build migrate
+readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$RELEASE_SHA"
+CI_MIGRATOR_RELEASE_SHA="$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "$CI_MIGRATOR_IMAGE")" \
+  || fail "the exact-SHA CI migrator image is unavailable."
+readonly CI_MIGRATOR_RELEASE_SHA
+[[ "$CI_MIGRATOR_RELEASE_SHA" == "$RELEASE_SHA" ]] \
+  || fail "the loaded CI migrator image is not labelled for the authorized release SHA."
+export BODYCAST_MIGRATOR_IMAGE="$CI_MIGRATOR_IMAGE"
 
 # Refresh the read-only report immediately before the final freshness-bound writer drain.
 BODYCAST_PRESERVED_APP_ISOLATION="$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \

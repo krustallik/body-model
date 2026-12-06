@@ -25,9 +25,19 @@ fi
   exit 2
 }
 
-if [[ "${BODYCAST_MIGRATION_FREE_CANDIDATE:-0}" == "1" ]]; then
-  [[ "${BODYCAST_MIGRATOR_IMAGE:-}" == "bodycast-migrator:${DEPLOY_SHA:?DEPLOY_SHA is required}" ]] || {
-    echo "BLOCKED: migration-free preflight requires the verified exact-SHA CI migrator image." >&2
+readonly DEPLOY_SHA="${DEPLOY_SHA:?DEPLOY_SHA is required}"
+readonly CI_MIGRATOR_IMAGE="bodycast-migrator:$DEPLOY_SHA"
+if [[ -n "${BODYCAST_MIGRATOR_IMAGE:-}" ]]; then
+  [[ "$BODYCAST_MIGRATOR_IMAGE" == "$CI_MIGRATOR_IMAGE" ]] || {
+    echo "BLOCKED: schema preflight was given a migrator image for a different release SHA." >&2
+    exit 2
+  }
+  CI_MIGRATOR_RELEASE_SHA="$(docker image inspect --format '{{ index .Config.Labels "org.bodycast.release-sha" }}' "$CI_MIGRATOR_IMAGE")" || {
+    echo "BLOCKED: the exact-SHA CI migrator image is unavailable." >&2
+    exit 2
+  }
+  [[ "$CI_MIGRATOR_RELEASE_SHA" == "$DEPLOY_SHA" ]] || {
+    echo "BLOCKED: the CI migrator image label differs from the requested deployment SHA." >&2
     exit 2
   }
 else

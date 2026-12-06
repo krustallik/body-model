@@ -58,4 +58,39 @@ describe("BodyCompositionReferenceMeasurementInputSchema", () => {
       uncertaintyBasis: "unquantified",
     });
   });
+
+  it("keeps direct report compartments distinct and checks rounded mass/water relationships", () => {
+    expect(BodyCompositionReferenceMeasurementInputSchema.parse({
+      ...validInput,
+      weightKg: 80,
+      bodyFatPercent: 20,
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      reportData: {
+        demographics: { heightCm: 180 },
+        bodyComposition: {
+          totalBodyWaterL: 40,
+          fatMassKg: 16,
+          fatFreeMassKg: 64,
+          proteinKg: 14,
+          mineralsKg: 10,
+          bodyCellMassKg: 39,
+          bmi: 24.7,
+        },
+        water: { intracellularWaterL: 25, extracellularWaterL: 15, ecwToTbw: 0.375, segmentalEcwToTbw: {} },
+        metrics: { smiKgPerM2: 8.2 },
+      },
+    })).toMatchObject({ reportData: { bodyComposition: { fatMassKg: 16, fatFreeMassKg: 64, bodyCellMassKg: 39 } } });
+
+    expect(BodyCompositionReferenceMeasurementInputSchema.safeParse({
+      ...validInput,
+      weightKg: 80,
+      bodyFatPercent: 20,
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      reportData: { bodyComposition: { totalBodyWaterL: 40 }, water: { intracellularWaterL: 25, extracellularWaterL: 15, ecwToTbw: 0.4, segmentalEcwToTbw: {} } },
+    }).success).toBe(false);
+  });
 });

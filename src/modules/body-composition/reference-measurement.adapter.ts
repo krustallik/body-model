@@ -12,7 +12,8 @@ import type {
 export function toNoisyBodyCompositionReference(
   measurement: BodyCompositionReferenceMeasurementDto,
 ): NoisyBodyCompositionReference {
-  const fatMassKg = measurement.weightKg * measurement.bodyFatPercent / 100;
+  const fatMassKg = measurement.reportData?.bodyComposition?.fatMassKg
+    ?? measurement.weightKg * measurement.bodyFatPercent / 100;
   return {
     measurementId: measurement.id,
     enteredAt: measurement.enteredAt,
@@ -23,6 +24,7 @@ export function toNoisyBodyCompositionReference(
     protocolNotes: measurement.protocolNotes,
     weightKg: measurement.weightKg,
     bodyFatPercent: measurement.bodyFatPercent,
+    reportData: measurement.reportData ?? null,
     uncertainty: {
       basis: measurement.uncertaintyBasis,
       weightStandardDeviationKg: measurement.weightUncertaintyKg,

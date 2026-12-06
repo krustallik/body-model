@@ -28,6 +28,7 @@ function record(data: Record<string, unknown>, id = 4) {
     source: data.source ?? "INBODY",
     deviceModel: data.deviceModel ?? "InBody 770",
     protocolNotes: data.protocolNotes ?? "standardized morning",
+    reportData: data.reportData === Prisma.DbNull ? null : data.reportData ?? null,
     weightKg: numeric("weightKg"),
     bodyFatPercent: numeric("bodyFatPercent"),
     weightUncertaintyKg: numeric("weightUncertaintyKg"),
@@ -120,6 +121,20 @@ describe("BodyCompositionReferenceMeasurementRepository", () => {
       },
       orderBy: [{ measuredOn: "asc" }, { enteredAt: "asc" }, { id: "asc" }],
     }));
+  });
+
+  it("reads a legacy Prisma row when the optional reportData field is omitted", async () => {
+    const legacyRow = record(input as unknown as Record<string, unknown>);
+    delete (legacyRow as { reportData?: unknown }).reportData;
+    const repository = new BodyCompositionReferenceMeasurementRepository({
+      bodyCompositionReferenceMeasurement: { findMany: vi.fn().mockResolvedValue([legacyRow]) },
+    } as unknown as PrismaClient);
+
+    await expect(repository.list(42)).resolves.toMatchObject([{
+      schemaVersion: 1,
+      reportData: null,
+      weightKg: input.weightKg,
+    }]);
   });
 
   it("treats identical natural-key retries as idempotent and conflicts on changed payloads", async () => {

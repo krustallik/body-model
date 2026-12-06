@@ -16,6 +16,7 @@ function measurement(input: Partial<BodyCompositionReferenceMeasurementDto> = {}
     bodyFatUncertaintyPercentagePoints: 2.5,
     uncertaintyBasis: "published-study",
     schemaVersion: 1,
+    reportData: null,
     ...input,
   };
 }
@@ -35,6 +36,7 @@ describe("bodyCompositionReferencesAsOf", () => {
       protocolNotes: null,
       weightKg: 80,
       bodyFatPercent: 20,
+      reportData: null,
       uncertainty: {
         basis: "published-study",
         weightStandardDeviationKg: 0.3,
@@ -62,6 +64,16 @@ describe("bodyCompositionReferencesAsOf", () => {
       },
       derived: { fatMassKg: 16, fatFreeMassKg: 64 },
     }]);
+  });
+
+  it("uses the report's directly stated fat mass as the model baseline while retaining derived FFM", () => {
+    expect(bodyCompositionReferencesAsOf([measurement({
+      schemaVersion: 2,
+      reportData: { bodyComposition: { fatMassKg: 16.1 } },
+    })], {
+      measuredOnThrough: "2026-12-01",
+      enteredBefore: "2026-12-02T00:00:00.000Z",
+    })[0]?.derived).toEqual({ fatMassKg: 16.1, fatFreeMassKg: 63.9 });
   });
 
   it("excludes future measurements and backdated entries not yet known at the snapshot cutoff", () => {

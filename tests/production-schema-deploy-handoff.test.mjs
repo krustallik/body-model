@@ -1138,7 +1138,7 @@ describe("schema deploy compatibility handoff", () => {
     expect(compatibility.changedPathObjects).toMatchObject({
       "prisma/schema.prisma": {
         migrationOriginBlob: "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
-        deployBlob: "a4eb1752d025a3d8ecb355df0679ea3ff57fc74a",
+        deployBlob: "ffe49638733ea19b3073b2ed00287c563e88523d",
       },
     });
     expect(evaluateSchemaDeployHandoff({

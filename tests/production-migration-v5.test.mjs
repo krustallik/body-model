@@ -1154,6 +1154,11 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(guardedRecovery).toBeLessThan(preMaintenanceTopology);
     expect(target.indexOf('DATA_FINGERPRINT="', preMaintenanceTargetStart)).toBeLessThan(target.indexOf(reportBinding, preMaintenanceTargetStart));
     expect(target.indexOf(reportBinding, compatibilityTargetStart)).toBeLessThan(target.indexOf('printf \'%s\\n\' "$RAW_REPORT"', compatibilityTargetStart));
+    const recoveryInvocation = cutover.match(/BODYCAST_DEPLOY_SHA="\$target_sha"([\s\\\n]*)bash "\$ROOT_DIR\/scripts\/production-writer-drain\.sh" --restore-captured-app-network/);
+    expect(recoveryInvocation, "captured-app recovery must reuse the validated exported host and route environment").not.toBeNull();
+    expect(recoveryInvocation?.[1]).toContain("\\");
+    expect(recoveryInvocation?.[0]).not.toContain('APP_HOST="$APP_HOST"');
+    expect(recoveryInvocation?.[0]).not.toContain('CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH"');
     expect(preflight).toContain('production-db-target.sh\\" --preflight bodycast-db-prod');
     expect(preflight).toContain('PRESERVED_APP_ISOLATION=0');
     expect(preflight).toContain('BODYCAST_PRODUCTION_REPO_ROOT="$deploy_path"');

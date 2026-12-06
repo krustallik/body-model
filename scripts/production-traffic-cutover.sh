@@ -1744,7 +1744,9 @@ assert_pre_maintenance_migration_state() (
   bodycast_assert_current_main_sha "$target_sha"
   if [[ "$manifest_id" == "training-session-context-v1" ]] \
     && bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
-    BODYCAST_DEPLOY_SHA="$target_sha" APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
+    # APP_HOST and CADDY_ROUTES_PATH are already validated, readonly, and
+    # exported by this entrypoint. Reassigning either here fails under Bash.
+    BODYCAST_DEPLOY_SHA="$target_sha" \
       bash "$ROOT_DIR/scripts/production-writer-drain.sh" --restore-captured-app-network || exit 1
   fi
   node --input-type=module - "$ROOT_DIR/scripts/production-migration-manifests.mjs" "$manifest_id" <<'NODE'

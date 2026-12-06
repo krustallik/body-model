@@ -337,7 +337,7 @@ describe("production maintenance-first deploy safety contracts", () => {
     const isolateBlock = writerDrainSh.slice(isolateStart, isolateEnd);
     expect(isolateBlock).toContain("bodycast_verify_exact_maintenance_route");
     expect(isolateBlock).toContain("bodycast_probe_public_maintenance");
-    expect(isolateBlock).toContain('docker network disconnect "$DB_NETWORK" "$APP_CONTAINER"');
+    expect(isolateBlock).toContain('docker network disconnect "$DB_NETWORK" "$app_id"');
     expect(isolateBlock.indexOf("bodycast_probe_public_maintenance")).toBeLessThan(isolateBlock.indexOf('docker network disconnect "$DB_NETWORK"'));
 
     const stopStart = cutoverSh.indexOf("stop_schema_change_previous_app_after_commit() {");
@@ -378,6 +378,18 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(failureBody).not.toContain("compose up");
     expect(failureBody).not.toContain("publish_captured_previous_route");
     expect(failureBody).not.toContain("clear_bodycast_release_marker");
+  });
+
+  it("validates exact current main before reconnecting a captured prior app", () => {
+    const maintenanceCheckStart = cutoverSh.indexOf("assert_pre_maintenance_migration_state() (");
+    const maintenanceCheckEnd = cutoverSh.indexOf("\n}\n", maintenanceCheckStart);
+    const maintenanceCheck = cutoverSh.slice(maintenanceCheckStart, maintenanceCheckEnd);
+    const exactMainAt = maintenanceCheck.indexOf('bodycast_assert_current_main_sha "$target_sha"');
+    const restoreAt = maintenanceCheck.indexOf('--restore-captured-app-network');
+
+    expect(exactMainAt).toBeGreaterThan(-1);
+    expect(restoreAt).toBeGreaterThan(-1);
+    expect(exactMainAt).toBeLessThan(restoreAt);
   });
 
   it("reports post-commit public verification failure without rolling back the committed route", () => {

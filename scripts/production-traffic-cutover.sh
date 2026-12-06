@@ -1741,6 +1741,7 @@ assert_pre_maintenance_migration_state() (
   target_sha="${BODYCAST_DEPLOY_SHA:-${DEPLOY_SHA:-}}"
   manifest_id="${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}"
   [[ "$target_sha" =~ ^[a-f0-9]{40}$ ]] || { echo "Pre-maintenance checks require the exact release SHA." >&2; exit 1; }
+  bodycast_assert_current_main_sha "$target_sha"
   if [[ "$manifest_id" == "training-session-context-v1" ]] \
     && bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
     BODYCAST_DEPLOY_SHA="$target_sha" APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
@@ -1752,7 +1753,6 @@ const [modulePath, id] = process.argv.slice(2);
 const { getProductionMigrationManifest } = await import(pathToFileURL(modulePath));
 if (getProductionMigrationManifest(id).ciOnly === true) throw new Error("CI-only manifest cannot enter production maintenance.");
 NODE
-  bodycast_assert_current_main_sha "$target_sha"
   if read_bodycast_release_marker; then
     [[ "$manifest_id" == "training-session-context-v1" \
       && "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \

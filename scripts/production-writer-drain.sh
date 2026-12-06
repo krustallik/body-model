@@ -367,14 +367,28 @@ restore_captured_app_network() {
     return 1
   fi
   if ! BODYCAST_CAPTURE_PATH="$capture" BODYCAST_DATABASE_REPORT_PATH="$report_path" \
+    BODYCAST_RESTORE_ROOT_DIR="$ROOT_DIR" \
     BODYCAST_RESTORE_TARGET_SHA="${BODYCAST_DEPLOY_SHA:-}" node --input-type=module <<'NODE'
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { parsePreviousAppProvenance, previousAppDatabaseCompatibilityDigests } from "./scripts/production-previous-app-provenance.mjs";
 const record = parsePreviousAppProvenance(readFileSync(process.env.BODYCAST_CAPTURE_PATH ?? "", "utf8"));
 const report = JSON.parse(readFileSync(process.env.BODYCAST_DATABASE_REPORT_PATH ?? "", "utf8"));
 const digests = previousAppDatabaseCompatibilityDigests(report);
-if (record.targetSha !== process.env.BODYCAST_RESTORE_TARGET_SHA
-  || digests.databaseIdentityDigest !== record.preDdlDatabaseIdentityDigest
+const targetSha = process.env.BODYCAST_RESTORE_TARGET_SHA ?? "";
+let captureShaIsAncestor = record.targetSha === targetSha;
+if (!captureShaIsAncestor) {
+  try {
+    execFileSync("git", ["-C", process.env.BODYCAST_RESTORE_ROOT_DIR ?? "", "merge-base", "--is-ancestor", record.targetSha, targetSha], { stdio: "ignore" });
+    captureShaIsAncestor = true;
+  } catch {
+    captureShaIsAncestor = false;
+  }
+}
+if (!captureShaIsAncestor) {
+  throw new Error("Captured recovery release SHA is not an ancestor of the requested release SHA.");
+}
+if (digests.databaseIdentityDigest !== record.preDdlDatabaseIdentityDigest
   || digests.migrationHistoryDigest !== record.preDdlMigrationHistoryDigest
   || digests.schemaDigest !== record.preDdlSchemaInventoryDigest
   || digests.compatibilityDigest !== record.preDdlDatabaseCompatibilityDigest) {

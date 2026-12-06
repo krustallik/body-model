@@ -166,6 +166,13 @@ function runDrain(f, overrides = {}) {
 
 function writePreviousAppCapture(f) {
   execFileSync("git", ["init", "--bare", f.gitDir], { stdio: "ignore" });
+  const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "BodyCast Fixture", GIT_AUTHOR_EMAIL: "fixture@example.test",
+    GIT_COMMITTER_NAME: "BodyCast Fixture", GIT_COMMITTER_EMAIL: "fixture@example.test",
+    GIT_AUTHOR_DATE: "2026-12-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-12-01T00:00:00Z" };
+  const emptyTree = execFileSync("git", ["--git-dir", f.gitDir, "mktree"], { encoding: "utf8", input: "", env: gitEnv }).trim();
+  const capturedTargetSha = execFileSync("git", ["--git-dir", f.gitDir, "commit-tree", emptyTree, "-m", "captured preflight SHA"], { encoding: "utf8", env: gitEnv }).trim();
+  const requestedTargetSha = execFileSync("git", ["--git-dir", f.gitDir, "commit-tree", emptyTree, "-p", capturedTargetSha, "-m", "retry release SHA"], { encoding: "utf8", env: gitEnv }).trim();
+  execFileSync("git", ["--git-dir", f.gitDir, "update-ref", "refs/heads/main", requestedTargetSha], { env: gitEnv });
   const databaseReport = {
     identity: { database: "bodycast", databaseOid: 16384, clusterSystemIdentifier: "7419276301947620311",
       role: "bodycast", serverVersion: "17.5", serverAddress: "172.20.0.2", serverPort: 5432 },
@@ -182,9 +189,10 @@ function writePreviousAppCapture(f) {
     Mounts: [], NetworkSettings: { Networks: { "bodycast-backend-prod": {}, "bodycast-shared-proxy": {} } },
     State: { Status: "running", Health: { Status: "healthy" } },
   };
-  const record = capturePreviousAppProvenance({ container, databaseReport, targetSha: "9".repeat(40) });
+  const record = capturePreviousAppProvenance({ container, databaseReport, targetSha: capturedTargetSha });
   writeFileSync(f.compatibilityReportPath, `${JSON.stringify(databaseReport)}\n`);
   writeFileSync(path.join(f.gitDir, "bodycast-production-pre-ddl-release"), serializePreviousAppProvenance(record), { mode: 0o600 });
+  return requestedTargetSha;
 }
 
 describe("preserved isolated app writer drain", () => {
@@ -323,10 +331,10 @@ describe("preserved isolated app writer drain", () => {
 
   it.skipIf(!bashAvailable)("reconnects the captured app only while the public route is maintenance and schema digests match", () => {
     const f = fixture();
-    writePreviousAppCapture(f);
+    const targetSha = writePreviousAppCapture(f);
     const result = runDrain(f, {
       MODE: "--restore-captured-app-network",
-      BODYCAST_DEPLOY_SHA: "9".repeat(40),
+      BODYCAST_DEPLOY_SHA: targetSha,
       BODYCAST_FAKE_APP_DISCONNECTED: "1",
     });
 
@@ -337,19 +345,34 @@ describe("preserved isolated app writer drain", () => {
 
   it.skipIf(!bashAvailable)("keeps the captured app isolated when the database schema differs from its capture", () => {
     const f = fixture();
-    writePreviousAppCapture(f);
+    const targetSha = writePreviousAppCapture(f);
     const report = JSON.parse(readFileSync(f.compatibilityReportPath, "utf8"));
     report.objects[0].signature = "changed-schema-v2";
     writeFileSync(f.compatibilityReportPath, `${JSON.stringify(report)}\n`);
 
     const result = runDrain(f, {
       MODE: "--restore-captured-app-network",
-      BODYCAST_DEPLOY_SHA: "9".repeat(40),
+      BODYCAST_DEPLOY_SHA: targetSha,
       BODYCAST_FAKE_APP_DISCONNECTED: "1",
     });
 
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("Database identity, migration history, or schema differs");
+    expect(existsSync(f.networkStatePath)).toBe(false);
+  }, 15_000);
+
+  it.skipIf(!bashAvailable)("does not restore the app for an unrelated requested release SHA", () => {
+    const f = fixture();
+    writePreviousAppCapture(f);
+
+    const result = runDrain(f, {
+      MODE: "--restore-captured-app-network",
+      BODYCAST_DEPLOY_SHA: "f".repeat(40),
+      BODYCAST_FAKE_APP_DISCONNECTED: "1",
+    });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Captured recovery release SHA is not an ancestor");
     expect(existsSync(f.networkStatePath)).toBe(false);
   }, 15_000);
 });

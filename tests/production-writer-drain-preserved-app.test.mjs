@@ -24,13 +24,13 @@ function fixture() {
   roots.push(root);
   const bin = path.join(root, "bin");
   const routes = path.join(root, "routes");
-  const gitDir = path.join(root, ".git");
+  const productionRepo = path.join(root, "production-checkout");
   const networkStatePath = path.join(root, "network-state");
   const compatibilityReportPath = path.join(root, "database-report.json");
   const dockerTracePath = path.join(root, "docker-trace.jsonl");
   mkdirSync(bin);
   mkdirSync(routes);
-  mkdirSync(gitDir);
+  mkdirSync(productionRepo);
   const dockerPath = path.resolve("scripts/production-writer-drain.sh");
   const fakeDocker = `#!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
@@ -136,7 +136,7 @@ printf '503'
   });
   if (routeResult.status !== 0) throw new Error(`Could not render maintenance fixture: ${routeResult.stderr}`);
   writeFileSync(path.join(routes, "bodycast.caddy"), routeResult.stdout);
-  return { root, bin, routes, gitDir, dockerPath, networkStatePath, compatibilityReportPath, dockerTracePath };
+  return { root, bin, routes, productionRepo, dockerPath, networkStatePath, compatibilityReportPath, dockerTracePath };
 }
 
 function runDrain(f, overrides = {}) {
@@ -144,7 +144,6 @@ function runDrain(f, overrides = {}) {
     ...process.env,
     FIXTURE_BIN: toBashPath(f.bin),
     "BASH_FUNC_curl%%": '() { "$FIXTURE_BIN/curl" "$@"; }',
-    GIT_DIR: toBashPath(f.gitDir),
     PATH: `${toBashPath(f.bin)}:${process.env.PATH}`,
     APP_HOST: appHost,
     CADDY_ROUTES_PATH: toBashPath(f.routes),
@@ -157,6 +156,9 @@ function runDrain(f, overrides = {}) {
     BODYCAST_FAKE_NETWORK_STATE_FILE: toBashPath(f.networkStatePath),
     BODYCAST_FAKE_DB_REPORT_FILE: toBashPath(f.compatibilityReportPath),
     BODYCAST_FAKE_DOCKER_TRACE: toBashPath(f.dockerTracePath),
+    // The deployed workflow runs archived tooling outside the checked-out repo.
+    // Recovery ancestry must use this canonical checkout, not the staged tools dir.
+    BODYCAST_PRODUCTION_REPO_ROOT: toBashPath(f.productionRepo),
     ...overrides,
   };
   return spawnSync(bashExecutable, [toBashPath(f.dockerPath), overrides.MODE ?? "--report-preserved-app-isolated"], {
@@ -165,16 +167,17 @@ function runDrain(f, overrides = {}) {
 }
 
 function writePreviousAppCapture(f) {
-  execFileSync("git", ["init", "--bare", f.gitDir], { stdio: "ignore" });
+  execFileSync("git", ["init", f.productionRepo], { stdio: "ignore" });
   const gitEnv = { ...process.env, GIT_AUTHOR_NAME: "BodyCast Fixture", GIT_AUTHOR_EMAIL: "fixture@example.test",
     GIT_COMMITTER_NAME: "BodyCast Fixture", GIT_COMMITTER_EMAIL: "fixture@example.test",
     GIT_AUTHOR_DATE: "2026-12-01T00:00:00Z", GIT_COMMITTER_DATE: "2026-12-01T00:00:00Z" };
-  const emptyTree = execFileSync("git", ["--git-dir", f.gitDir, "mktree"], { encoding: "utf8", input: "", env: gitEnv }).trim();
-  const capturedTargetSha = execFileSync("git", ["--git-dir", f.gitDir, "commit-tree", emptyTree, "-m", "captured preflight SHA"], { encoding: "utf8", env: gitEnv }).trim();
-  const requestedTargetSha = execFileSync("git", ["--git-dir", f.gitDir, "commit-tree", emptyTree, "-p", capturedTargetSha, "-m", "retry release SHA"], { encoding: "utf8", env: gitEnv }).trim();
-  execFileSync("git", ["--git-dir", f.gitDir, "symbolic-ref", "HEAD", "refs/heads/captured"], { env: gitEnv });
-  execFileSync("git", ["--git-dir", f.gitDir, "update-ref", "refs/heads/captured", capturedTargetSha], { env: gitEnv });
-  execFileSync("git", ["--git-dir", f.gitDir, "update-ref", "refs/heads/main", requestedTargetSha], { env: gitEnv });
+  const git = (...args) => execFileSync("git", ["-C", f.productionRepo, ...args], { encoding: "utf8", env: gitEnv }).trim();
+  const emptyTree = git("mktree");
+  const capturedTargetSha = git("commit-tree", emptyTree, "-m", "captured preflight SHA");
+  const requestedTargetSha = git("commit-tree", emptyTree, "-p", capturedTargetSha, "-m", "retry release SHA");
+  git("symbolic-ref", "HEAD", "refs/heads/captured");
+  git("update-ref", "refs/heads/captured", capturedTargetSha);
+  git("update-ref", "refs/heads/main", requestedTargetSha);
   const databaseReport = {
     identity: { database: "bodycast", databaseOid: 16384, clusterSystemIdentifier: "7419276301947620311",
       role: "bodycast", serverVersion: "17.5", serverAddress: "172.20.0.2", serverPort: 5432 },
@@ -193,7 +196,7 @@ function writePreviousAppCapture(f) {
   };
   const record = capturePreviousAppProvenance({ container, databaseReport, targetSha: capturedTargetSha });
   writeFileSync(f.compatibilityReportPath, `${JSON.stringify(databaseReport)}\n`);
-  writeFileSync(path.join(f.gitDir, "bodycast-production-pre-ddl-release"), serializePreviousAppProvenance(record), { mode: 0o600 });
+  writeFileSync(path.join(f.productionRepo, ".git", "bodycast-production-pre-ddl-release"), serializePreviousAppProvenance(record), { mode: 0o600 });
   return requestedTargetSha;
 }
 

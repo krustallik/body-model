@@ -367,7 +367,7 @@ restore_captured_app_network() {
     return 1
   fi
   if ! BODYCAST_CAPTURE_PATH="$capture" BODYCAST_DATABASE_REPORT_PATH="$report_path" \
-    BODYCAST_RESTORE_ROOT_DIR="$ROOT_DIR" \
+    BODYCAST_RESTORE_ROOT_DIR="${BODYCAST_PRODUCTION_REPO_ROOT:-$ROOT_DIR}" \
     BODYCAST_RESTORE_TARGET_SHA="${BODYCAST_DEPLOY_SHA:-}" node --input-type=module <<'NODE'
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -379,7 +379,12 @@ const targetSha = process.env.BODYCAST_RESTORE_TARGET_SHA ?? "";
 let captureShaIsAncestor = record.targetSha === targetSha;
 if (!captureShaIsAncestor) {
   try {
-    execFileSync("git", ["-C", process.env.BODYCAST_RESTORE_ROOT_DIR ?? "", "merge-base", "--is-ancestor", record.targetSha, targetSha], { stdio: "ignore" });
+    const gitEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => ![
+      "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    ].includes(key)));
+    execFileSync("git", ["-C", process.env.BODYCAST_RESTORE_ROOT_DIR ?? "", "merge-base", "--is-ancestor", record.targetSha, targetSha], {
+      stdio: "ignore", env: gitEnv,
+    });
     captureShaIsAncestor = true;
   } catch {
     captureShaIsAncestor = false;

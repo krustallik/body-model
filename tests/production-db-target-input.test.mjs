@@ -41,4 +41,10 @@ describe("production DB read-only report input", () => {
     expect(workflow).toContain('-C "$RUNNER_TEMP" pre-maintenance.sql');
   });
 
+  it("identifies which read-only topology fence failed without loosening it", () => {
+    expect(targetScript).toContain("Pre-maintenance topology check failed before the read-only database snapshot");
+    expect(targetScript).toContain("Pre-maintenance topology check failed after the read-only database snapshot");
+    expect(targetScript).toContain("Production app, database, Caddy, or route topology changed during the read-only pre-maintenance snapshot.");
+  });
+
 });

@@ -284,6 +284,7 @@ describe("serving-route commit boundary", () => {
     expect(failureStart).toBeGreaterThan(captureStart);
     const markerHelpers = deploy.slice(captureStart, failureStart);
     const harness = [
+      'BODYCAST_SCHEMA_CHANGE_BLUE_GREEN=0',
       'source "scripts/production-release-marker.sh"',
       markerHelpers,
       'BODYCAST_MARKER_FILE_PATH="$BODYCAST_RELEASE_MARKER_PATH"',

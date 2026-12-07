@@ -88,6 +88,7 @@ async function createSourceFixture(db = source) {
       rolled_back_at timestamp, applied_steps_count integer NOT NULL DEFAULT 0
     );
     CREATE TABLE public."DailyHealthData" (id serial PRIMARY KEY, date varchar(10) NOT NULL);
+    CREATE TABLE public."BodyCompositionReferenceMeasurement" (id serial PRIMARY KEY);
     CREATE TABLE public."Workout" (
       id integer PRIMARY KEY,
       "dailyHealthDataId" integer NOT NULL REFERENCES public."DailyHealthData"(id) ON DELETE RESTRICT,
@@ -468,7 +469,7 @@ async function withShortGrantedRelationLock(tableName, lockMode, work) {
   const alterTargets = new Set([
     "ExerciseCatalog", "ProgramExercise", "StrengthSessionExercise", "StrengthSet",
     "HealthMetricSample", "StrengthDiarySession", "DailyModelState", "PhysiologyV7Lifecycle",
-    "Workout", "Profile", "ModelEpisode", "BodycastUnrelatedLockProbe",
+    "BodyCompositionReferenceMeasurement", "DailyHealthData", "Workout", "Profile", "ModelEpisode", "BodycastUnrelatedLockProbe",
   ]);
   if (!alterTargets.has(tableName)) throw new Error("Refusing to test an unreviewed relation lock target.");
   if (!["ACCESS SHARE", "ROW EXCLUSIVE"].includes(lockMode)) throw new Error("Refusing to test an unreviewed PostgreSQL lock mode.");
@@ -1316,6 +1317,18 @@ async function main() {
       }
       unrelatedOnlineExpansionLockIgnored = true;
     });
+    let onlineInBodyTargetLockRejected = false;
+    await withShortGrantedRelationLock("BodyCompositionReferenceMeasurement", "ACCESS SHARE", () => {
+      const report = readOnlineInBodyLockReport();
+      const decision = evaluateProductionPreflight(report, migrationDirectories, "training-session-context-v1", {
+        onlineExpansion: true,
+      });
+      if (!report.conflictingLocks.some((lock) => lock.relation === "BodyCompositionReferenceMeasurement")
+        || !decision.blockers.some((blocker) => blocker.includes("lock(s) conflict with the exact migration DDL operations"))) {
+        throw new Error("Online InBody expansion did not block a lock on BodyCompositionReferenceMeasurement.");
+      }
+      onlineInBodyTargetLockRejected = true;
+    });
     const compatibleLockIgnored = [];
     for (const tableName of ["Workout", "Profile", "ModelEpisode"]) {
       await withShortGrantedRelationLock(tableName, "ACCESS SHARE", () => {
@@ -1889,6 +1902,7 @@ async function main() {
       dockerContextHostConflictRejected: true,
       shortGrantedDdlLockTargetsRejected: shortGrantedLocksRejected,
       unrelatedOnlineExpansionLockIgnored,
+      onlineInBodyTargetLockRejected,
       preparedTransactionRelationLockRejected: preparedLockRejected,
       preparedTransactionCleanupRestoredReadiness: preparedLockCleanupRestoredReadiness,
       unrelatedPreparedLockIgnored,

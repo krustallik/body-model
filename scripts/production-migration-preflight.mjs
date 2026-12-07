@@ -171,6 +171,11 @@ export function safeBlockerCategories(blockers) {
 const MIGRATION_HISTORY_DIAGNOSTIC_PATTERNS = Object.freeze([
   ["invalid-migration-history-row", /^(Production migration history contains an invalid row\.)$/],
   ["release-checksum-inventory-unavailable", /^(Exact current-release migration file checksums are unavailable or incomplete\.)$/],
+  ["release-migration-tree-duplicate-directories", /^(Release tree contains duplicate migration directory names\.)$/],
+  ["release-migration-tree-malformed-directory", /^(Release tree contains a malformed Prisma migration directory name\.)$/],
+  ["release-migration-tree-empty", /^(Release tree contains no Prisma migrations\.)$/],
+  ["release-migration-tree-manifest-mismatch", /^(Reviewed predecessor and pending sets do not cover the complete release migration tree exactly\.)$/],
+  ["inbody-migration-requires-online-mode", /^(The exact InBody reportData migration requires online expansion mode; maintenance mode is prohibited for this pending set\.)$/],
   ["unexpected-migration", /^Database contains migration rows absent from this release tree: (.+)\.$/],
   ["incomplete-migration", /^Incomplete\/failed migration rows exist: (.+)\.$/],
   ["rolled-back-migration", /^Rolled-back migration rows require manual review: (.+)\.$/],
@@ -199,7 +204,8 @@ export function safeMigrationHistoryDiagnostics(blockers, allowedMigrationNames)
     for (const [code, pattern] of MIGRATION_HISTORY_DIAGNOSTIC_PATTERNS) {
       const match = pattern.exec(blocker);
       if (!match) continue;
-      if (code === "invalid-migration-history-row" || code === "release-checksum-inventory-unavailable") {
+      if (code === "invalid-migration-history-row" || code === "release-checksum-inventory-unavailable"
+        || code.startsWith("release-migration-tree-") || code === "inbody-migration-requires-online-mode") {
         diagnostics.push({ blockerIndex, code, migrationCount: 0, migrations: [] });
         break;
       }

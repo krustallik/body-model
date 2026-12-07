@@ -57,6 +57,8 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
       `Applied migration ${reviewed} checksum differs from its exact release file.`,
       "Exact current-release migration file checksums are unavailable or incomplete.",
       "Production migration history contains an invalid row.",
+      "Release tree contains a malformed Prisma migration directory name.",
+      "The exact InBody reportData migration requires online expansion mode; maintenance mode is prohibited for this pending set.",
       `Database contains migration rows absent from this release tree: ${unexpected}.`,
       "Production migration history row private@example.com has an unknown or malformed execution state.",
       "Database endpoint is postgres://private-user:private-password@private-host/private-db.",
@@ -66,8 +68,10 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
       { blockerIndex: 0, code: "release-checksum-mismatch", migrationCount: 1, migrations: [reviewed] },
       { blockerIndex: 1, code: "release-checksum-inventory-unavailable", migrationCount: 0, migrations: [] },
       { blockerIndex: 2, code: "invalid-migration-history-row", migrationCount: 0, migrations: [] },
-      { blockerIndex: 3, code: "unexpected-migration", migrationCount: 1, migrations: [] },
-      { blockerIndex: 4, code: "malformed-migration-row", migrationCount: 1, migrations: [] },
+      { blockerIndex: 3, code: "release-migration-tree-malformed-directory", migrationCount: 0, migrations: [] },
+      { blockerIndex: 4, code: "inbody-migration-requires-online-mode", migrationCount: 0, migrations: [] },
+      { blockerIndex: 5, code: "unexpected-migration", migrationCount: 1, migrations: [] },
+      { blockerIndex: 6, code: "malformed-migration-row", migrationCount: 1, migrations: [] },
     ]);
     expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
     expect(JSON.stringify(diagnostics)).not.toContain("private-password");

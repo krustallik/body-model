@@ -518,6 +518,13 @@ jobs:
             "malformed-migration-row", "stage02-checksum-mismatch", "stage02-not-successful", "release-checksum-mismatch",
             "partial-manifest-history", "required-prior-checksum-mismatch", "required-prior-not-successful",
             "invalid-migration-history-row", "release-checksum-inventory-unavailable",
+            "release-migration-tree-duplicate-directories", "release-migration-tree-malformed-directory",
+            "release-migration-tree-empty", "release-migration-tree-manifest-mismatch", "inbody-migration-requires-online-mode",
+          ]);
+          const noRowDetailCodes = new Set([
+            "invalid-migration-history-row", "release-checksum-inventory-unavailable",
+            "release-migration-tree-duplicate-directories", "release-migration-tree-malformed-directory",
+            "release-migration-tree-empty", "release-migration-tree-manifest-mismatch", "inbody-migration-requires-online-mode",
           ]);
           if (!Array.isArray(result.blockers) || result.blockers.some((item) => typeof item !== "string")) {
             throw new Error("Pre-maintenance blocker payload is malformed.");
@@ -535,10 +542,9 @@ jobs:
             || result.safeMigrationHistoryDiagnostics.some((item) => !item || !allowedCodes.has(item.code)
               || !Number.isSafeInteger(item.blockerIndex) || item.blockerIndex < 0 || item.blockerIndex >= result.blockers.length
               || !Number.isSafeInteger(item.migrationCount)
-              || item.migrationCount < (new Set(["invalid-migration-history-row", "release-checksum-inventory-unavailable"]).has(item.code) ? 0 : 1)
+              || (noRowDetailCodes.has(item.code) ? item.migrationCount !== 0 : item.migrationCount < 1)
               || !Array.isArray(item.migrations)
-              || (new Set(["invalid-migration-history-row", "release-checksum-inventory-unavailable"]).has(item.code)
-                && (item.migrationCount !== 0 || item.migrations.length !== 0))
+              || (noRowDetailCodes.has(item.code) && item.migrations.length !== 0)
               || item.migrations.some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name)))) {
             throw new Error("Pre-maintenance migration history diagnostics are malformed.");
           }
@@ -550,6 +556,26 @@ jobs:
             }
             if (item.code === "release-checksum-inventory-unavailable") {
               process.stdout.write("- release-checksum-inventory-unavailable: exact current-release checksum inventory unavailable\n");
+              continue;
+            }
+            if (item.code === "release-migration-tree-duplicate-directories") {
+              process.stdout.write("- release-migration-tree-duplicate-directories: duplicate migration directories exist in the exact release tree\n");
+              continue;
+            }
+            if (item.code === "release-migration-tree-malformed-directory") {
+              process.stdout.write("- release-migration-tree-malformed-directory: a malformed migration directory exists in the exact release tree\n");
+              continue;
+            }
+            if (item.code === "release-migration-tree-empty") {
+              process.stdout.write("- release-migration-tree-empty: no migration directories were found in the exact release tree\n");
+              continue;
+            }
+            if (item.code === "release-migration-tree-manifest-mismatch") {
+              process.stdout.write("- release-migration-tree-manifest-mismatch: release tree does not match the reviewed manifest\n");
+              continue;
+            }
+            if (item.code === "inbody-migration-requires-online-mode") {
+              process.stdout.write("- inbody-migration-requires-online-mode: InBody expansion requires its approved online execution mode\n");
               continue;
             }
             const names = item.migrations.length ? ` (${item.migrations.join(", ")})` : " (name withheld: not in reviewed release tree)";

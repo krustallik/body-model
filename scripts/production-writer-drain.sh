@@ -7,7 +7,8 @@ ROOT_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 readonly CONTRACT="bodycast-compose-internal-db-single-writer-v1"
 readonly PRE_MAINTENANCE_CONTRACT="bodycast-compose-internal-db-pre-maintenance-v1"
 export PRE_MAINTENANCE_CONTRACT
-readonly APP_CONTAINER="bodycast-app-prod"
+APP_CONTAINER="bodycast-app-prod"
+readonly APP_SLOT_CANDIDATE="bodycast-app-candidate"
 readonly DB_CONTAINER="bodycast-db-prod"
 readonly CADDY_CONTAINER="gymbeam-caddy"
 readonly DB_NETWORK="bodycast-backend-prod"
@@ -138,7 +139,7 @@ assert_preserved_app_isolated() {
     return 1
   fi
 
-  BODYCAST_ISOLATED_APP_TOPOLOGY_JSON="$(APP_ID="$app_id" APP_IMAGE_ID="$app_image_id" APP_HEALTH="$app_health" APP_RELEASE_SHA="$app_release_sha" \
+  BODYCAST_ISOLATED_APP_TOPOLOGY_JSON="$(APP_ID="$app_id" APP_IMAGE_ID="$app_image_id" APP_HEALTH="$app_health" APP_RELEASE_SHA="$app_release_sha" APP_NAME="$APP_CONTAINER" \
     APP_PRE_MAINTENANCE_HEALTH="$expected_pre_maintenance_health" \
     APP_NETWORKS="$app_networks" DB_ID="$db_id" DB_NETWORKS="$db_networks" BACKEND_CONTAINERS="$backend_containers" \
     CADDY_STATE="$caddy_state" ROUTE_SHA="$route_sha" ACTIVITY_COUNT="$activity_count" OBSERVED_AT="$observed_at" node --input-type=module <<'NODE'
@@ -148,7 +149,7 @@ const topology = {
   ready: true,
   blockers: [],
   observedAt: process.env.OBSERVED_AT,
-  app: { name: "bodycast-app-prod", containerId: process.env.APP_ID, imageId: process.env.APP_IMAGE_ID,
+  app: { name: process.env.APP_NAME, containerId: process.env.APP_ID, imageId: process.env.APP_IMAGE_ID,
     state: "running-isolated", health: process.env.APP_HEALTH, restartPolicy: "unless-stopped",
     releaseSha: process.env.APP_RELEASE_SHA, preMaintenanceHealth: process.env.APP_PRE_MAINTENANCE_HEALTH,
     databaseNetworkAttached: false, networks: process.env.APP_NETWORKS ? process.env.APP_NETWORKS.split(",") : [] },
@@ -334,6 +335,13 @@ load_captured_app_identity() {
   BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID="${fields[1]}"
   BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA="${fields[2]}"
   BODYCAST_EXPECTED_ISOLATED_APP_HEALTH="${fields[3]}"
+  local captured_name
+  captured_name="$(docker inspect --format '{{.Name}}' "${fields[0]}" 2>/dev/null | sed 's#^/##')" || return 1
+  [[ "$captured_name" == "bodycast-app-prod" || "$captured_name" == "$APP_SLOT_CANDIDATE" ]] || {
+    echo "The captured app ID does not resolve to an approved BodyCast slot." >&2
+    return 1
+  }
+  APP_CONTAINER="$captured_name"
   export BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID
   export BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA BODYCAST_EXPECTED_ISOLATED_APP_HEALTH
 }
@@ -520,6 +528,20 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     || blockers+=("CADDY_ROUTES_PATH is missing, non-canonical, or unsafe.")
   docker info >/dev/null 2>&1 || blockers+=("Docker daemon identity/state is unavailable.")
 
+  if [[ "$CADDY_ROUTES_PATH" == /* && -d "$CADDY_ROUTES_PATH" && ! -L "$CADDY_ROUTES_PATH" ]]; then
+    source "$ROOT_DIR/scripts/production-route-path.sh"
+    source "$ROOT_DIR/scripts/production-route-primitives.sh"
+    if bodycast_canonicalize_routes_path; then
+      if route_upstream="$(bodycast_current_serving_upstream 2>/dev/null)"; then
+        APP_CONTAINER="$route_upstream"
+      elif ! bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
+        blockers+=("The exact loaded serving app slot or maintenance route cannot be verified.")
+      fi
+    else
+      blockers+=("The BodyCast route directory is ambiguous.")
+    fi
+  fi
+
   app_id=""; app_image_id=""; app_health=""; app_release_sha=""; app_restart=""
   if ! app_names="$(docker ps --all --filter "name=^/${APP_CONTAINER}$" --format '{{.Names}}' 2>/dev/null)"; then
     app_state="unknown"
@@ -573,7 +595,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     readonly CADDY_ROUTES_PATH
     route_file="${CADDY_ROUTES_PATH%/}/bodycast.caddy"
     route_sha="$(sha256sum "$route_file" 2>/dev/null | awk '{print $1}')"
-    if bodycast_verify_exact_serving_route >/dev/null 2>&1; then
+    if bodycast_verify_exact_serving_route "$APP_CONTAINER" >/dev/null 2>&1; then
       serving_response=true; maintenance_response=false; contains_reverse_proxy=true
     elif bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
       maintenance_marker="$(bodycast_maintenance_marker_from_route 2>/dev/null || true)"
@@ -602,7 +624,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     exit 1
   fi
 
-  APP_ID="$app_id" APP_IMAGE_ID="$app_image_id" APP_STATE="$app_state" APP_HEALTH="$app_health" \
+  APP_ID="$app_id" APP_IMAGE_ID="$app_image_id" APP_STATE="$app_state" APP_HEALTH="$app_health" APP_NAME="$APP_CONTAINER" \
     APP_RELEASE_SHA="$app_release_sha" APP_RESTART="$app_restart" DB_ID="$db_id" DB_STATE="$db_state" \
     DB_HEALTH="$db_health" DB_NETWORKS="$db_networks" BACKEND_CONTAINERS="$backend_containers" \
     CADDY_STATE="$caddy_state" CADDY_VALIDATED="$caddy_validated" ROUTE_SHA="$route_sha" \
@@ -611,7 +633,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     node --input-type=module <<'NODE'
 const appState = process.env.APP_STATE;
 const app = appState === "running"
-  ? { name: "bodycast-app-prod", containerId: process.env.APP_ID, imageId: process.env.APP_IMAGE_ID,
+  ? { name: process.env.APP_NAME, containerId: process.env.APP_ID, imageId: process.env.APP_IMAGE_ID,
     state: appState, health: process.env.APP_HEALTH, restartPolicy: process.env.APP_RESTART, releaseSha: process.env.APP_RELEASE_SHA }
   : { name: "bodycast-app-prod", containerId: null, imageId: null, state: "absent", health: null, restartPolicy: null, releaseSha: null };
 const topology = {

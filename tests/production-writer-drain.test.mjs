@@ -166,6 +166,11 @@ describe("production writer drain and topology gate", () => {
     expect(evaluateProductionPreMaintenanceTopology(preMaintenance.writerDrain.topology).ready).toBe(true);
     expect(evaluateProductionPreMaintenanceReadiness(preMaintenance, { now }).ready).toBe(true);
 
+    const candidateAppSlot = structuredClone(preMaintenance);
+    candidateAppSlot.writerDrain.topology.app.name = "bodycast-app-candidate";
+    candidateAppSlot.writerDrain.topology.backendNetwork.containers = ["bodycast-app-candidate", "bodycast-db-prod"];
+    expect(evaluateProductionPreMaintenanceReadiness(candidateAppSlot, { now }).ready).toBe(true);
+
     const unknownClient = structuredClone(preMaintenance);
     unknownClient.writerDrain.topology.backendNetwork.containers.push("unknown-worker");
     expect(evaluateProductionPreMaintenanceReadiness(unknownClient, { now }).ready).toBe(false);
@@ -177,6 +182,11 @@ describe("production writer drain and topology gate", () => {
     absentAppWithBackend.writerDrain.topology.routeFile = { verified: true, servingResponse: false,
       maintenanceResponse: true, containsReverseProxy: false, sha256: "e".repeat(64) };
     expect(evaluateProductionPreMaintenanceReadiness(absentAppWithBackend, { now }).ready).toBe(false);
+
+    const unknownAbsentAppSlot = structuredClone(absentAppWithBackend);
+    unknownAbsentAppSlot.writerDrain.topology.app.name = "bodycast-app-unreviewed";
+    unknownAbsentAppSlot.writerDrain.topology.backendNetwork.containers = ["bodycast-db-prod"];
+    expect(evaluateProductionPreMaintenanceReadiness(unknownAbsentAppSlot, { now }).ready).toBe(false);
 
     const stale = structuredClone(preMaintenance);
     stale.writerDrain.observedAt = new Date(now - 31_000).toISOString();

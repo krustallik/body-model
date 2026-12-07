@@ -231,17 +231,28 @@ jobs:
           import { assertPostgresClientCompatibility } from "./scripts/postgres-client-versions.mjs";
           assertPostgresClientCompatibility(process.argv[2], process.argv[3]);
           NODE
-          HOST_CAPACITY="$("${SSH[@]}" "$SSH_USER@$SSH_HOST" "bash -s -- '$CONTAINER_ID' '$DB_DATA_PATH' '$RELEASE_SHA'" <<'REMOTE'
+          APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
+          CADDY_ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
+          HOST_CAPACITY="$("${SSH[@]}" "$SSH_USER@$SSH_HOST" "bash -s -- '$CONTAINER_ID' '$DB_DATA_PATH' '$RELEASE_SHA' '$APP_HOST_B64' '$CADDY_ROUTES_PATH_B64' '$DEPLOY_PATH'" <<'REMOTE'
           set -Eeuo pipefail
           CONTAINER_ID="$1"
           DB_DATA_PATH="$2"
           RELEASE_SHA="$3"
+          APP_HOST="$(printf '%s' "$4" | base64 --decode)"
+          CADDY_ROUTES_PATH="$(printf '%s' "$5" | base64 --decode)"
+          DEPLOY_PATH="$6"
           [[ "$(docker inspect --format '{{.Id}}' bodycast-db-prod)" == "$CONTAINER_ID" ]] || { echo "Production PostgreSQL container changed during the pre-maintenance probe." >&2; exit 1; }
           [[ "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "Exact current release SHA is malformed." >&2; exit 1; }
+          [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* \
+            && "$DEPLOY_PATH" == /* && -d "$DEPLOY_PATH" && ! -L "$DEPLOY_PATH" ]] || { echo "Production route identity inputs are malformed." >&2; exit 1; }
+          source "$DEPLOY_PATH/scripts/production-route-path.sh"
+          source "$DEPLOY_PATH/scripts/production-route-primitives.sh"
+          bodycast_canonicalize_routes_path
+          APP_CONTAINER="$(bodycast_current_serving_upstream)"
           DB_BYTES="$(docker exec "$CONTAINER_ID" sh -ec 'psql --no-psqlrc --quiet --tuples-only --no-align --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --command="SELECT pg_database_size(current_database())"')"
           DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}')"
-          APP_IMAGE_ID="$(docker inspect --format '{{.Image}}' bodycast-app-prod)"
-          SOURCE_APP_SHA="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' bodycast-app-prod)"
+          APP_IMAGE_ID="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER")"
+          SOURCE_APP_SHA="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")"
           [[ "$SOURCE_APP_SHA" =~ ^[a-f0-9]{40}$ ]] || SOURCE_APP_SHA="unavailable"
           APP_IMAGE_BYTES="$(docker image inspect --format '{{.Size}}' "$APP_IMAGE_ID")"
           DB_FREE_BYTES="$(df -B1 --output=avail "$DB_DATA_PATH" | tail -n1 | tr -d '[:space:]')"

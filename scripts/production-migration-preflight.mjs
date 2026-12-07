@@ -238,6 +238,19 @@ export function safeSchemaMigrationDiagnostics(blockers, allowedSchemaObjectName
   return diagnostics;
 }
 
+/** Expose pending names from the exact reviewed release tree, never DB-only names. */
+export function safePendingMigrationDiagnostics(pendingMigrationNames, allowedMigrationNames) {
+  const allowed = new Set(Array.isArray(allowedMigrationNames)
+    ? allowedMigrationNames.filter((name) => typeof name === "string" && /^\d{14}_[A-Za-z0-9_]+$/.test(name))
+    : []);
+  const pending = Array.isArray(pendingMigrationNames) ? pendingMigrationNames : [];
+  return {
+    migrationCount: pending.length,
+    migrations: pending.filter((name) => typeof name === "string"
+      && /^\d{14}_[A-Za-z0-9_]+$/.test(name) && allowed.has(name)),
+  };
+}
+
 /** Return only positions of unmatched migration-category blockers, never their text. */
 export function safeUnclassifiedMigrationHistoryBlockerIndexes(blockers, ...diagnosticGroups) {
   const rows = Array.isArray(blockers) ? blockers : [];
@@ -1102,6 +1115,10 @@ async function main() {
       result.safeSchemaMigrationDiagnostics = safeSchemaMigrationDiagnostics(
         result.blockers,
         getProductionSchemaInventoryObjectNames(manifestId),
+      );
+      result.safePendingMigrationDiagnostics = safePendingMigrationDiagnostics(
+        result.pending ?? [],
+        migrationDirectories,
       );
     } else {
       const integrity = [];

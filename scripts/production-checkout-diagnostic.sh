@@ -856,7 +856,8 @@ BASH
 
 read_only_m1_production_container_log_summary() {
   local container="${1:-bodycast-app-prod}" parser_source output summary status_line docker_status head_status parser_status
-  [[ "$container" == bodycast-app-prod || "$container" == bodycast-app-worker-prod ]] || {
+  [[ "$container" == bodycast-app-prod || "$container" == bodycast-app-worker-prod \
+    || "$container" == bodycast-app-candidate ]] || {
     printf 'unavailable'
     return 0
   }
@@ -1919,4 +1920,5 @@ fi
 if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
   emit m1_production_app_log_summary_b64 "$(read_only_m1_production_container_log_summary bodycast-app-prod)"
   emit m1_production_worker_log_summary_b64 "$(read_only_m1_production_container_log_summary bodycast-app-worker-prod)"
+  emit m1_production_candidate_log_summary_b64 "$(read_only_m1_production_container_log_summary bodycast-app-candidate)"
 fi

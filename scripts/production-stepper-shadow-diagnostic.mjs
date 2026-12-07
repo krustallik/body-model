@@ -247,12 +247,15 @@ export function sanitizeCheckoutDiagnosticOutput(rawOutput) {
   const payloadPrefix = "energy_diagnostic_workout_56_shadow_payload_b64=";
   const appLogPrefix = "m1_production_app_log_summary_b64=";
   const workerLogPrefix = "m1_production_worker_log_summary_b64=";
+  const candidateLogPrefix = "m1_production_candidate_log_summary_b64=";
   const lines = rawOutput.split(/\r?\n/);
   const payloadLines = lines.filter((line) => line.startsWith(payloadPrefix));
   const appLogPayloadLines = lines.filter((line) => line.startsWith(appLogPrefix));
   const workerLogPayloadLines = lines.filter((line) => line.startsWith(workerLogPrefix));
+  const candidateLogPayloadLines = lines.filter((line) => line.startsWith(candidateLogPrefix));
   const safeOutput = lines.filter((line) => !line.startsWith(payloadPrefix)
-    && !line.startsWith(appLogPrefix) && !line.startsWith(workerLogPrefix) && line.length > 0);
+    && !line.startsWith(appLogPrefix) && !line.startsWith(workerLogPrefix)
+    && !line.startsWith(candidateLogPrefix) && line.length > 0);
   const summary = ["energy_diagnostic_workout_56_shadow_diagnostic_status=unavailable"];
 
   if (payloadLines.length === 1) {
@@ -318,6 +321,7 @@ export function sanitizeCheckoutDiagnosticOutput(rawOutput) {
   const logSummary = [
     ...summarizeLogPayload(appLogPayloadLines, appLogPrefix, "m1_production_app_log"),
     ...summarizeLogPayload(workerLogPayloadLines, workerLogPrefix, "m1_production_worker_log"),
+    ...summarizeLogPayload(candidateLogPayloadLines, candidateLogPrefix, "m1_production_candidate_log"),
   ];
   return [...safeOutput, ...summary, ...logSummary].join("\n");
 }

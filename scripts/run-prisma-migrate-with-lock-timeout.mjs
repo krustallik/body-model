@@ -68,7 +68,15 @@ export function assertPrismaTargetMatchesSignedIdentity(receipt, targetState, no
   const writerDrain = targetState?.writerDrain;
   const observedAt = Date.parse(writerDrain?.observedAt);
   const ageMs = now - observedAt;
+  const executionMode = receipt?.executionMode ?? "maintenance";
+  const onlineExpansion = executionMode === "online-expansion";
+  const onlineReceiptBound = !onlineExpansion || (receipt?.manifestId === "training-session-context-v1"
+    && JSON.stringify(receipt?.pending) === JSON.stringify(["20261206120000_store_inbody_report_data"])
+    && Number.isFinite(Date.parse(receipt?.finalOnlineTopologyObservedAt ?? ""))
+    && Number.isFinite(Date.parse(receipt?.finalOnlineDatabaseObservedAt ?? "")));
   const checks = [
+    { id: "signed-execution-mode", passed: executionMode === "maintenance" || onlineExpansion },
+    { id: "exact-online-expansion-receipt", passed: onlineReceiptBound },
     { id: "signed-database-identity-digest", passed: /^[a-f0-9]{64}$/.test(String(receipt?.productionIdentityDigest ?? "")) },
     { id: "canonical-postgres-identity", passed: isCanonicalPostgresDatabaseIdentity(identity) },
     { id: "exact-database-identity-match", passed: isCanonicalPostgresDatabaseIdentity(identity)
@@ -79,9 +87,10 @@ export function assertPrismaTargetMatchesSignedIdentity(receipt, targetState, no
     { id: "fixed-observer-application", passed: writerDrain?.observerApplicationName === "bodycast-prisma-ddl-guard" },
     { id: "zero-other-client-transaction-policy", passed: writerDrain?.identityPolicy === "no-other-client-transactions" },
     { id: "complete-transaction-inventory", passed: Array.isArray(writerDrain?.activeClientTransactions) },
-    { id: "zero-other-client-transactions", passed: Array.isArray(writerDrain?.activeClientTransactions)
-      && writerDrain.activeClientTransactions.length === 0 },
-    { id: "fresh-writer-drain-observation", passed: Number.isFinite(ageMs) && ageMs >= -60_000 && ageMs <= 30_000 },
+    ...(onlineExpansion ? [] : [{ id: "zero-other-client-transactions", passed: Array.isArray(writerDrain?.activeClientTransactions)
+      && writerDrain.activeClientTransactions.length === 0 }]),
+    { id: onlineExpansion ? "fresh-database-observation" : "fresh-writer-drain-observation",
+      passed: Number.isFinite(ageMs) && ageMs >= -60_000 && ageMs <= 30_000 },
   ];
   if (checks.some((entry) => !entry.passed)) reject("final Prisma DATABASE_URL target differs from the verified production identity or writer-drain predicates failed; checks=" + JSON.stringify(checks));
   return true;
@@ -91,6 +100,50 @@ export function assertBackupFreshAtDdlStart(receipt, now = Date.now()) {
   const ddlStartedAt = new Date(now).toISOString();
   if (!isBackupFresh(receipt?.backupSnapshotAt, ddlStartedAt)) reject("production backup snapshot is not fresh at DDL start (maximum 60 minutes).");
   return ddlStartedAt;
+}
+
+export function assertOnlineInBodyServingTopology(receipt, preflightResult, liveReport, now = Date.now()) {
+  const topology = liveReport?.writerDrain?.topology;
+  const prior = preflightResult?.writerDrain?.topology;
+  const dbObservedAt = Date.parse(liveReport?.writerDrain?.observedAt ?? "");
+  const topologyObservedAt = Date.parse(topology?.observedAt ?? "");
+  const fresh = [dbObservedAt, topologyObservedAt].every((value) => Number.isFinite(value)
+    && now - value >= -60_000 && now - value <= 30_000);
+  const pending = JSON.stringify(receipt?.pending) === JSON.stringify(["20261206120000_store_inbody_report_data"]);
+  const matchesPrior = prior?.app?.containerId === topology?.app?.containerId
+    && prior?.app?.imageId === topology?.app?.imageId
+    && prior?.app?.releaseSha === topology?.app?.releaseSha
+    && prior?.app?.role === topology?.app?.role
+    && prior?.database?.containerId === topology?.database?.containerId
+    && prior?.database?.name === topology?.database?.name
+    && prior?.routeFile?.sha256 === topology?.routeFile?.sha256
+    && prior?.caddy?.name === topology?.caddy?.name;
+  const serving = topology?.schemaVersion === 1
+    && topology?.contract === "bodycast-compose-internal-db-pre-maintenance-v1"
+    && topology?.ready === true && Array.isArray(topology?.blockers) && topology.blockers.length === 0
+    && topology?.app?.state === "running" && topology?.app?.health === "healthy"
+    && topology?.routeFile?.verified === true && topology?.routeFile?.servingResponse === true
+    && topology?.routeFile?.maintenanceResponse === false && topology?.routeFile?.containsReverseProxy === true
+    && topology?.caddy?.state === "running" && topology?.caddy?.configValidated === true;
+  const priorWasServing = prior?.schemaVersion === 1
+    && prior?.contract === "bodycast-compose-internal-db-pre-maintenance-v1"
+    && prior?.ready === true && Array.isArray(prior?.blockers) && prior.blockers.length === 0
+    && prior?.app?.state === "running" && prior?.app?.health === "healthy"
+    && prior?.routeFile?.verified === true && prior?.routeFile?.servingResponse === true
+    && prior?.routeFile?.maintenanceResponse === false && prior?.caddy?.state === "running"
+    && prior?.caddy?.configValidated === true;
+  const inventoriesClear = Array.isArray(liveReport?.conflictingLocks) && liveReport.conflictingLocks.length === 0
+    && Array.isArray(liveReport?.preparedTransactions) && liveReport.preparedTransactions.length === 0;
+  const digestsMatchReceipt = canonicalSha256(liveReport?.writerDrain) === receipt?.finalWriterDrainDigest
+    && canonicalSha256(topology) === receipt?.finalWriterTopologyDigest
+    && canonicalSha256(liveReport?.identity) === receipt?.productionIdentityDigest
+    && liveReport?.writerDrain?.observedAt === receipt?.finalOnlineDatabaseObservedAt
+    && topology?.observedAt === receipt?.finalOnlineTopologyObservedAt;
+  if (receipt?.executionMode !== "online-expansion" || receipt?.manifestId !== "training-session-context-v1" || !pending
+    || !fresh || !matchesPrior || !priorWasServing || !serving || !inventoriesClear || !digestsMatchReceipt) {
+    reject("online InBody DDL requires the signed exact migration receipt and fresh healthy serving topology without a maintenance route.");
+  }
+  return true;
 }
 
 export async function assertPrismaMigrationAuthorized(environment = process.env, now = Date.now()) {
@@ -119,11 +172,22 @@ export async function assertPrismaMigrationAuthorized(environment = process.env,
     releaseSha: environment.BODYCAST_RELEASE_SHA,
     now,
   });
+  const requestedMode = environment.BODYCAST_MIGRATION_EXECUTION_MODE ?? "maintenance";
+  if (requestedMode !== (verified.receipt.executionMode ?? "maintenance")) {
+    reject("requested migration mode differs from the exact signed final-guard receipt.");
+  }
   assertBackupFreshAtDdlStart(verified.receipt, now);
   const preflightResultPath = path.join(path.dirname(receiptPath), "preflight-result.json");
   const preflightResult = await readFile(preflightResultPath, "utf8").then((value) => JSON.parse(value));
   if (canonicalSha256(preflightResult) !== verified.receipt.preflightResultDigest) {
     reject("signed preflight result changed before the final DDL marker transition.");
+  }
+  const executionMode = verified.receipt.executionMode ?? "maintenance";
+  let liveReport = null;
+  if (executionMode === "online-expansion") {
+    const liveReportPath = path.join(path.dirname(receiptPath), "live-report-final.json");
+    liveReport = await readFile(liveReportPath, "utf8").then((value) => JSON.parse(value));
+    assertOnlineInBodyServingTopology(verified.receipt, preflightResult, liveReport, now);
   }
   const sourceReleaseMarker = preflightResult?.sourceReleaseMarker ?? null;
   if (sourceReleaseMarker !== null) {
@@ -160,6 +224,8 @@ export async function assertPrismaMigrationAuthorized(environment = process.env,
     currentMainSha: environment.BODYCAST_CANONICAL_MAIN_SHA,
     releaseSha: environment.BODYCAST_RELEASE_SHA,
     preflightResult,
+    executionMode,
+    ...(liveReport ? { liveReport } : {}),
   };
 }
 
@@ -187,6 +253,15 @@ export async function startPrismaMigrationAtDdlBoundary({
     now: now(),
   });
   if (finalGuard.verified !== true) reject("signed final live guard could not be verified.");
+  const executionMode = authorized.executionMode ?? authorized.receipt.executionMode ?? "maintenance";
+  if (executionMode !== (authorized.receipt.executionMode ?? "maintenance")
+    || (environment.BODYCAST_MIGRATION_EXECUTION_MODE !== undefined
+      && environment.BODYCAST_MIGRATION_EXECUTION_MODE !== executionMode)) {
+    reject("runtime migration mode differs from the exact signed final-guard receipt.");
+  }
+  if (executionMode === "online-expansion") {
+    assertOnlineInBodyServingTopology(authorized.receipt, authorized.preflightResult, authorized.liveReport, now());
+  }
   assertBackupFreshAtDdlStart(finalGuard.receipt, now());
   const databaseUrl = withPrismaLockTimeout(authorized.databaseUrl, 5000);
   const actualIdentity = await identityProbe(databaseUrl);

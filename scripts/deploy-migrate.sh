@@ -9,8 +9,22 @@ readonly COMPOSE_FILE="docker-compose.prod.yml"
 readonly DB_CONTAINER="bodycast-db-prod"
 readonly CANONICAL_URL="https://github.com/krustallik/body-model.git"
 readonly MANIFEST_ID="$BODYCAST_MIGRATION_MANIFEST_ID"
+readonly REQUESTED_MODE="${BODYCAST_MIGRATION_EXECUTION_MODE:-maintenance}"
+case "$REQUESTED_MODE" in
+  maintenance)
+    readonly SIGNED_EXECUTION_MODE="maintenance"
+    export BODYCAST_ONLINE_INBODY_EXPANSION=0
+    ;;
+  online-inbody-expansion)
+    [[ "$MANIFEST_ID" == "training-session-context-v1" ]] \
+      || { echo "Production migration blocked: online-inbody-expansion is restricted to training-session-context-v1." >&2; exit 1; }
+    readonly SIGNED_EXECUTION_MODE="online-expansion"
+    export BODYCAST_ONLINE_INBODY_EXPANSION=1
+    ;;
+  *) echo "Production migration blocked: unsupported migration execution mode." >&2; exit 1 ;;
+esac
 PRESERVED_APP_ISOLATION=0
-if [[ "$MANIFEST_ID" == "training-session-context-v1" ]]; then PRESERVED_APP_ISOLATION=1; fi
+if [[ "$MANIFEST_ID" == "training-session-context-v1" && "$REQUESTED_MODE" == "maintenance" ]]; then PRESERVED_APP_ISOLATION=1; fi
 readonly RELEASE_SHA="$RELEASE_SHA"
 readonly CONTEXT_DIR="$BODYCAST_MIGRATION_CONTEXT_DIR"
 readonly APP_HOST="${APP_HOST:?APP_HOST is required for the maintenance topology gate}"
@@ -90,7 +104,7 @@ readonly CI_MIGRATOR_RELEASE_SHA
   || fail "the loaded CI migrator image is not labelled for the authorized release SHA."
 export BODYCAST_MIGRATOR_IMAGE="$CI_MIGRATOR_IMAGE"
 
-# Refresh the read-only report immediately before the final freshness-bound writer drain.
+# Refresh read-only database and topology evidence immediately before final authorization.
 BODYCAST_PRESERVED_APP_ISOLATION="$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
   bash "$ROOT_DIR/scripts/production-db-target.sh" --preflight "$DB_CONTAINER" \
   > "$CONTEXT_DIR/live-report.json"
@@ -108,13 +122,14 @@ if [[ "$MANIFEST_ID" == "auth-multiuser-v1" ]]; then
     || fail "Pre-DDL Auth source-input fingerprint is malformed."
   AUTH_SOURCE_GUARD_ARGS=(--env "BODYCAST_AUTH_SOURCE_DATA_FINGERPRINT=$AUTH_SOURCE_DATA_FINGERPRINT")
 fi
-# This host-only topology assertion and final DB report remain fail-closed.
-# The DB report fingerprints all logical rows first, then samples PostgreSQL
-# writers and Docker/Caddy topology for immediate final-guard consumption.
-if [[ "$PRESERVED_APP_ISOLATION" == "1" ]]; then
-  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated
-else
-  bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
+# The online mode keeps the current app serving and relies on the signed,
+# freshness-bound final topology report; maintenance retains its writer drain.
+if [[ "$REQUESTED_MODE" == "maintenance" ]]; then
+  if [[ "$PRESERVED_APP_ISOLATION" == "1" ]]; then
+    bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert-preserved-app-isolated
+  else
+    bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert
+  fi
 fi
 BODYCAST_PRESERVED_APP_ISOLATION="$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="$MANIFEST_ID" \
   bash "$ROOT_DIR/scripts/production-db-target.sh" --preflight "$DB_CONTAINER" \
@@ -124,6 +139,7 @@ compose --profile tools run --rm --no-deps \
   --user "$(id -u):$(id -g)" \
   --volume "$CONTEXT_DIR:/run/bodycast:ro" \
   "${AUTH_SOURCE_GUARD_ARGS[@]}" \
+  --env "BODYCAST_MIGRATION_EXECUTION_MODE=$SIGNED_EXECUTION_MODE" \
   --entrypoint node migrate /app/scripts/production-migration-final-guard.mjs \
   --before-ddl \
   --envelope /run/bodycast/authorization-envelope.json \
@@ -150,7 +166,7 @@ GIT_TERMINAL_PROMPT=0 git -c "remote.bodycast-canonical.url=$CANONICAL_URL" \
 CANONICAL_MAIN_SHA="$(git rev-parse --verify 'refs/remotes/bodycast-canonical/main^{commit}')"
 [[ "$CANONICAL_MAIN_SHA" == "$RELEASE_SHA" ]] || fail "canonical main moved after the final DB identity/writer-drain guard."
 
-# The wrapper makes the last PostgreSQL identity/writer-drain observation, then
+# The wrapper makes the last PostgreSQL identity/transaction observation, then
 # durably publishes ddl-starting before it attempts to create Prisma. The
 # validated live app-ready predecessor may be atomically replaced by the wrapper.
 bodycast_prepare_release_marker_directory
@@ -163,6 +179,7 @@ compose --profile tools run --rm --no-deps \
   --env "BODYCAST_AUTHORIZATION_WORKFLOW_ID=$BODYCAST_AUTHORIZATION_WORKFLOW_ID" \
   --env "BODYCAST_AUTHORIZATION_RUN_ID=$BODYCAST_AUTHORIZATION_RUN_ID" \
   --env "BODYCAST_AUTHORIZATION_RUN_ATTEMPT=$BODYCAST_AUTHORIZATION_RUN_ATTEMPT" \
+  --env "BODYCAST_MIGRATION_EXECUTION_MODE=$SIGNED_EXECUTION_MODE" \
   --env BODYCAST_RELEASE_MARKER_DIRECTORY=/run/bodycast-release-marker \
   --env BODYCAST_FINAL_GUARD_RECEIPT=/run/bodycast/final-guard-receipt.json \
   --env BODYCAST_AUTHORIZATION_ENVELOPE=/run/bodycast/authorization-envelope.json \
@@ -202,4 +219,8 @@ if [[ "$MANIFEST_ID" == "auth-multiuser-v1" ]]; then
   echo "Post-DDL Auth source-input projection matches the isolated migration rehearsal."
 fi
 write_bodycast_release_marker "$RELEASE_SHA" schema-applied
-echo "Reviewed migrations completed and read-only postflight passed; production remains in maintenance until exact-SHA non-serving deploy and V3/V4 gates pass."
+if [[ "$REQUESTED_MODE" == "online-inbody-expansion" ]]; then
+  echo "Reviewed additive InBody migration completed and read-only postflight passed; the prior app remained serving."
+else
+  echo "Reviewed migrations completed and read-only postflight passed; production remains in maintenance until exact-SHA non-serving deploy and V3/V4 gates pass."
+fi

@@ -1973,6 +1973,84 @@ describe("V5 closed migration manifest and full pending set", () => {
       expectedDatabase: "bodycast_restore", expectedRole: "bodycast", migrationChecksums: checksums,
     }).blockers.join(" ")).toContain("checksum differs");
   });
+
+  it("checks the post-prior-migration InBody baseline when only reportData remains pending", () => {
+    const previousMigrations = [
+      "20261128120000_scope_v7_source_invalidation_by_profile",
+      "20261129120000_backfill_v7_profile_invalidation",
+      "20261202120000_manual_model_recalculation_generation",
+      "20261202130000_health_sync_preferences",
+      "20261203120000_manual_retrospective_training_date",
+      "20261203140000_body_composition_reference_measurement",
+      "20261204100000_allow_unquantified_body_composition_reference",
+      "20261205120000_add_knee_friendly_training_exercises",
+    ];
+    const pendingMigration = "20261206120000_store_inbody_report_data";
+    const migrationDirectories = [...previousMigrations, pendingMigration];
+    const checksums = Object.fromEntries(migrationDirectories.map((name, index) => [name, String(index + 1).repeat(64)]));
+    const report = validTrainingSessionContextPreflightReport();
+    report.migrations = previousMigrations.map((name) => migrationRow({ name, sha256: checksums[name] }));
+
+    for (const name of TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects.filter((name) => name !== "BodyCompositionReferenceMeasurement.reportData")) {
+      const object = report.objects.find((candidate) => candidate.name === name);
+      object.present = true;
+      object.kind = name.includes(".") ? "column" : "constraint";
+      object.signature = TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name]
+        ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes[name];
+    }
+    for (const [name, signature] of Object.entries(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals)) {
+      const object = report.objects.find((candidate) => candidate.name === name);
+      if (object && name !== "BodyCompositionReferenceMeasurement.reportData") object.signature = signature;
+    }
+    report.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement.reportData").present = false;
+    report.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement.reportData").signature = null;
+    report.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement_schema_version_check").signature =
+      'c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("schemaVersion" = 1)';
+
+    const result = evaluateProductionPreflight(report, migrationDirectories, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
+      migrationChecksums: checksums,
+    });
+    expect(result.readyForOwnerAuthorization, result.blockers.join(" | ")).toBe(true);
+    expect(result.pending).toEqual([pendingMigration]);
+    expect(result.blockers.join(" | ")).not.toMatch(/Migration output objects already exist|Prior migration output objects should be absent|pre-migration schema signatures differ|pre-migration schema objects already contain/);
+
+    const partial = structuredClone(report);
+    partial.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement.reportData").present = true;
+    expect(evaluateProductionPreflight(partial, migrationDirectories, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
+      migrationChecksums: checksums,
+    }).blockers.join(" ")).toContain("Migration output objects already exist");
+
+    const missingPriorOutput = structuredClone(report);
+    missingPriorOutput.objects.find((object) => object.name === "Profile.healthSyncPreferences").present = false;
+    expect(evaluateProductionPreflight(missingPriorOutput, migrationDirectories, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
+      migrationChecksums: checksums,
+    }).blockers.join(" ")).toContain("Required pre-migration schema objects are missing");
+
+    const extraPendingName = "20261206130000_additional_pending_change";
+    const extraPending = evaluateProductionPreflight(report, [...migrationDirectories, extraPendingName],
+      TRAINING_SESSION_CONTEXT_MANIFEST.id, {
+        migrationChecksums: { ...checksums, [extraPendingName]: "8".repeat(64) },
+      });
+    expect(extraPending.pending).toEqual([pendingMigration, extraPendingName]);
+    expect(extraPending.partialSchemaObjects).toContain("Profile.healthSyncPreferences");
+    expect(extraPending.readyForOwnerAuthorization).toBe(false);
+
+    const drift = structuredClone(report);
+    drift.objects.find((object) => object.name === "function:physiology_v7_workout_source_trigger()").signature += " OR TRUE";
+    expect(evaluateProductionPreflight(drift, migrationDirectories, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
+      migrationChecksums: checksums,
+    }).blockers.join(" ")).toContain("pre-migration schema signatures differ");
+
+    const laterAppliedName = "20261207120000_future_migration";
+    const outOfOrder = structuredClone(report);
+    outOfOrder.migrations.push(migrationRow({ name: laterAppliedName, sha256: "9".repeat(64) }));
+    const outOfOrderResult = evaluateProductionPreflight(outOfOrder, [...migrationDirectories, laterAppliedName],
+      TRAINING_SESSION_CONTEXT_MANIFEST.id, {
+        migrationChecksums: { ...checksums, [laterAppliedName]: "9".repeat(64) },
+      });
+    expect(outOfOrderResult.partialSchemaObjects).toContain("Profile.healthSyncPreferences");
+    expect(outOfOrderResult.readyForOwnerAuthorization).toBe(false);
+  });
   it.each([
     ["an unstarted history row", { startedAt: null, finishedAt: null, rolledBackAt: null }],
     ["a malformed history row", { startedAt: "not-a-timestamp", finishedAt: null, rolledBackAt: null }],

@@ -149,7 +149,7 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain("embedded image release label");
     expect(workflow).toContain("BODYCAST_APP_LOG_PARSER_B64=%s\\n");
     expect(workflow).toContain("Bounded production app-log parser payload is malformed.");
-    expect(inspector).toContain("--since='2026-11-25T00:00:00Z' --until='2026-12-01T00:00:00Z'");
+    expect(inspector).toContain("docker logs --since=4h --tail=10002 bodycast-app-prod");
     expect(inspector).toContain("--tail=10002 bodycast-app-prod");
     expect(inspector).toContain("head -c 4194305");
     expect(readFileSync(resolve("scripts/parse-production-app-logs.mjs"), "utf8")).toContain("export const MAX_LINES = 10_001;");

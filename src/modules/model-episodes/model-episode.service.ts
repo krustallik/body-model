@@ -30,7 +30,11 @@ import { physiologyV7ShadowService } from "./physiology-v7-shadow.service";
 import { rebuildFatWeightShadowV1 } from "./fat-weight-shadow-v1.service";
 import { rebuildExperimentalFatWeightUncertaintyV1 } from "./experimental-fat-weight-uncertainty-shadow.service";
 import { rebuildRelativeMuscleEpisodeTrajectories } from "./relative-muscle-shadow-core.service";
-import { PhysiologyV7PersistenceRepository, readUnifiedSourceFenceV1, assertUnifiedSourceFenceV1, type ActiveEnergyConvergenceOwnerToken } from "./physiology-v7-persistence.repository";
+import {
+  PhysiologyV7ConcurrentSourceChangeError,
+  PhysiologyV7PersistenceRepository,
+  type ActiveEnergyConvergenceOwnerToken,
+} from "./physiology-v7-persistence.repository";
 import {
   assertTrainingRefreshWorkerLeaseInTransaction,
 } from "@/modules/training/training-refresh-worker-context";
@@ -358,18 +362,16 @@ async function recalculateModelEpisodeProduction(
       throw new ModelEpisodeNotFoundError();
     }
     const lifecycle = new PhysiologyV7PersistenceRepository(transaction);
-    // Owned replay uses the existing source-generation/timestamp CAS instead
-    // of a long SERIALIZABLE snapshot of the heartbeat-mutated queue row.
-    // Capture before every consumed episode/source read; raw writers change
-    // this fence atomically with their source mutation. A final check under
-    // the profile + exact job-row locks rolls back all private candidates if
-    // anything changed. Unowned episode switching remains SERIALIZABLE.
-    const sourceFence = input.convergenceOwner
-      ? await readUnifiedSourceFenceV1(transaction, episode.profileId)
-      : null;
+    // Owned replay uses the source generation CAS instead of a long
+    // SERIALIZABLE snapshot of heartbeat-mutated queue rows. Unified shadow
+    // publication also updates lifecycle.updatedAt, but it is derived output
+    // and does not make these production candidates stale. Raw source writers
+    // increment invalidationGeneration atomically with their source mutation.
+    // The final generation check and active-episode check under the profile
+    // lock protect publication. Unowned episode switching remains SERIALIZABLE.
     if (input.convergenceOwner) {
-      if (sourceFence === null || input.episodeId === undefined) {
-        throw new Error("Owned production replay requires an existing episode and source fence");
+      if (input.episodeId === undefined) {
+        throw new Error("Owned production replay requires an existing episode");
       }
       episode = await repository.getById(input.episodeId);
       if (!episode) throw new ModelEpisodeNotFoundError();
@@ -617,7 +619,8 @@ async function recalculateModelEpisodeProduction(
     await lifecycle.lockProfile(episode.profileId);
     await assertTrainingRefreshWorkerLeaseInTransaction(transaction, episode.profileId);
     if (input.convergenceOwner) {
-      await assertUnifiedSourceFenceV1(transaction, episode.profileId, sourceFence);
+      const activeEpisode = await repository.getActive();
+      if (activeEpisode?.id !== episode.id) throw new PhysiologyV7ConcurrentSourceChangeError();
     }
     if (activeEpisodeSwitched) await lifecycle.invalidateUnifiedPublication(episode.profileId);
     await lifecycle.publishProduction({

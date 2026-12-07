@@ -1279,7 +1279,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       schemaVersion: 1, contract: PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT, ready: true, blockers: [],
       observedAt: new Date(now).toISOString(),
       app: { name: "bodycast-app-prod", containerId: "a".repeat(64), imageId: `sha256:${"b".repeat(64)}`,
-        state: "running", health: "healthy", restartPolicy: "unless-stopped", releaseSha: "c".repeat(40) },
+        state: "running", health: "healthy", restartPolicy: "unless-stopped", releaseSha: "c".repeat(40), role: "owner" },
       database: { name: "bodycast-db-prod", containerId: "d".repeat(64), state: "running", health: "healthy",
         publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
       backendNetwork: { name: "bodycast-backend-prod", containers: ["bodycast-app-prod", "bodycast-db-prod"] },

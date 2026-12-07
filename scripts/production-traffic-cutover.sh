@@ -1055,7 +1055,7 @@ bodycast_start_worker_owner() {
 }
 
 bodycast_stop_worker_owner() {
-  local worker_names worker_state worker_restart current_worker_id worker_target expected_worker_id="${1:-}"
+  local worker_names worker_state worker_restart current_worker_id inspected_worker_id worker_target expected_worker_id="${1:-}"
   if ! worker_names="$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}')"; then
     echo "The fixed worker listing failed; stopping it cannot be confirmed." >&2
     return 1
@@ -1068,11 +1068,12 @@ bodycast_stop_worker_owner() {
   fi
   current_worker_id="$(docker inspect --format '{{.Id}}' bodycast-app-worker-prod)" || return 1
   [[ "$current_worker_id" =~ ^[a-f0-9]{64}$ ]] || return 1
+  inspected_worker_id="$current_worker_id"
   if [[ -n "$expected_worker_id" && "$current_worker_id" != "$expected_worker_id" ]]; then
     echo "The fixed worker ID changed after it was inspected; no worker mutation was made." >&2
     return 1
   fi
-  worker_target="${expected_worker_id:-$current_worker_id}"
+  worker_target="${expected_worker_id:-bodycast-app-worker-prod}"
   docker update --restart=no "$worker_target" >/dev/null || return 1
   worker_state="$(docker inspect --format '{{.State.Status}}' "$worker_target")" || return 1
   if [[ "$worker_state" == running ]]; then
@@ -1083,7 +1084,8 @@ bodycast_stop_worker_owner() {
   current_worker_id="$(docker inspect --format '{{.Id}}' "$worker_target")" || return 1
   worker_state="$(docker inspect --format '{{.State.Status}}' "$worker_target")" || return 1
   worker_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$worker_target")" || return 1
-  [[ "$current_worker_id" == "$worker_target" && "$worker_state" == "exited" && "$worker_restart" == "no" ]]
+  [[ "$current_worker_id" == "$inspected_worker_id" \
+    && "$worker_state" == "exited" && "$worker_restart" == "no" ]]
 }
 
 bodycast_drain_training_migration_worker() {

@@ -89,15 +89,25 @@ describe("canonical PostgreSQL endpoint identity", () => {
     expect(before.compatibilityDigest).toBe(canonicalSha256({ identity: oldIdentity, migrations, objects }));
   });
 
-  it("uses the selected manifest for the post-maintenance database report", async () => {
+  it("uses exact-release read-only tooling for the selected manifest report", async () => {
     const workflow = (await readFile(new URL("../.github/workflows/production-migration-preflight.yml", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
     const preflightStart = workflow.indexOf("      - name: Read-only production identity, full migration set, schema signatures, and locks");
     const backupStart = workflow.indexOf("      - name: Capture pg_dump start on production host and create encrypted backup", preflightStart);
     const preflightStep = workflow.slice(preflightStart, backupStart);
     expect(preflightStart).toBeGreaterThanOrEqual(0);
     expect(backupStart).toBeGreaterThan(preflightStart);
-    expect(preflightStep).toContain('node scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID"');
-    expect(preflightStep).toContain(String.raw`BODYCAST_DB_PREFLIGHT_MANIFEST=\"$MANIFEST_ID\" BODYCAST_ONLINE_INBODY_EXPANSION=\"$ONLINE_FLAG\" APP_HOST=`);
+    expect(preflightStep).toContain('[[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]]');
+    expect(preflightStep).toContain('tar -czf "$TOOL_ARCHIVE"');
+    expect(preflightStep).toContain("scripts/production-db-target.sh");
+    expect(preflightStep).toContain("scripts/production-writer-drain.sh");
+    expect(preflightStep).toContain('BODYCAST_PREFLIGHT_SQL_FILE="$stage/read-only-production-preflight.sql"');
+    expect(preflightStep).toContain(String.raw`BODYCAST_DB_PREFLIGHT_MANIFEST="$manifest_id"`);
+    expect(preflightStep).toContain(String.raw`BODYCAST_ONLINE_INBODY_EXPANSION="$online_flag"`);
+    expect(preflightStep).toContain('bash "$stage/scripts/production-db-target.sh" --preflight bodycast-db-prod');
+    expect(preflightStep).toContain('"$(realpath -e -- "$deploy_path" 2>/dev/null || true)" == "$deploy_path"');
+    expect(preflightStep).toContain('"$(git -C "$deploy_path" rev-parse --show-toplevel 2>/dev/null || true)" == "$deploy_path"');
+    expect(preflightStep).not.toContain('exec bash "$deploy_path/scripts/production-db-target.sh"');
+    expect(preflightStep).toContain('Read-only production tooling archive digest mismatch.');
   });
 
   it("keeps the standard encrypted backup tied to the captured container ID", async () => {

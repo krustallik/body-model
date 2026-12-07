@@ -1216,6 +1216,8 @@ describe("V5 closed migration manifest and full pending set", () => {
     );
     expect(target).toContain("BODYCAST_TOPOLOGY_BEFORE");
     expect(target).toContain('BODYCAST_PRESERVED_APP_ISOLATION:-0');
+    expect(target).toContain('provenance_root="${BODYCAST_PRODUCTION_REPO_ROOT:-$ROOT_DIR}"');
+    expect(target).toContain('git -C "$provenance_root" rev-parse --absolute-git-dir');
     expect(target).toContain('git -C "$provenance_root" merge-base --is-ancestor HEAD "$target_sha"');
     expect(target).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --restore-captured-app-network');
     expect(target).toContain("production-db-target-url.mjs");
@@ -1245,10 +1247,12 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(recoveryInvocation?.[1]).toContain("\\");
     expect(recoveryInvocation?.[0]).not.toContain('APP_HOST="$APP_HOST"');
     expect(recoveryInvocation?.[0]).not.toContain('CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH"');
-    expect(preflight).toContain('production-db-target.sh\\" --preflight bodycast-db-prod');
+    expect(preflight).toContain('bash "$stage/scripts/production-db-target.sh" --preflight bodycast-db-prod');
+    expect(preflight).not.toContain('exec bash "$deploy_path/scripts/production-db-target.sh"');
+    expect(preflight).toContain('BODYCAST_ONLINE_INBODY_EXPANSION="$online_flag"');
     expect(preflight).toContain('PRESERVED_APP_ISOLATION=0');
     const readonlySnapshotStart = preflight.indexOf('PRESERVED_APP_ISOLATION=0');
-    const readonlySnapshotEnd = preflight.indexOf('REMOTE_COMMAND=', readonlySnapshotStart);
+    const readonlySnapshotEnd = preflight.indexOf('REMOTE_SCRIPT=', readonlySnapshotStart);
     expect(preflight.slice(readonlySnapshotStart, readonlySnapshotEnd)).not.toContain('PRESERVED_APP_ISOLATION=1');
     expect(preflight).toContain('BODYCAST_PRODUCTION_REPO_ROOT="$deploy_path"');
     expect(preflight).toContain('git -C "$deploy_path" fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main');

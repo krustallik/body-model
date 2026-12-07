@@ -77,8 +77,8 @@ writer_topology_report() {
       bash "$ROOT_DIR/scripts/production-writer-drain.sh" --report
     return
   fi
-  local git_dir capture verified fields
-  git_dir="$(git -C "$ROOT_DIR" rev-parse --absolute-git-dir)" || return 1
+  local git_dir capture verified fields provenance_root="${BODYCAST_PRODUCTION_REPO_ROOT:-$ROOT_DIR}"
+  git_dir="$(git -C "$provenance_root" rev-parse --absolute-git-dir)" || return 1
   capture="$git_dir/bodycast-production-pre-ddl-release"
   [[ -f "$capture" && ! -L "$capture" ]] || { echo "The exact captured prior-app provenance is unavailable." >&2; return 1; }
   verified="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture")" || {

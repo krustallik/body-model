@@ -771,9 +771,10 @@ jobs:
             > "$RUNNER_TEMP/preflight-result.json"; then
             {
               echo "### Sanitized migration preflight blockers"
-              echo "The full production report remains on the ephemeral runner. Only blocker messages are included here."
+              echo "The full production report remains on the ephemeral runner. Blocker messages and allowlisted lock metadata are included here; SQL, client identity, and raw records are excluded."
               node --input-type=module - "$RUNNER_TEMP/preflight-result.json" <<'NODE'
           import { readFileSync } from "node:fs";
+          import { sanitizeConflictingLockDiagnostics } from "./scripts/production-migration-preflight.mjs";
           const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
           if (!Array.isArray(result.blockers) || result.blockers.some((blocker) => typeof blocker !== "string")) {
             throw new Error("Failed preflight result does not contain a valid blocker list.");
@@ -785,6 +786,12 @@ jobs:
           process.stdout.write(`Blocker count: ${result.blockers.length}\n`);
           for (const blocker of result.blockers.slice(0, 100)) process.stdout.write(`- ${escapeMarkdown(blocker)}\n`);
           if (result.blockers.length > 100) process.stdout.write(`- ${result.blockers.length - 100} additional blockers omitted.\n`);
+          const locks = sanitizeConflictingLockDiagnostics(result.conflictingLocks);
+          if (locks?.totalCount) {
+            process.stdout.write(`\nSanitized DDL-conflicting locks (${locks.totalCount}; first ${locks.shown.length} shown):\n`);
+            for (const lock of locks.shown) process.stdout.write(`- ${escapeMarkdown(JSON.stringify(lock))}\n`);
+            if (locks.omittedCount) process.stdout.write(`- ${locks.omittedCount} additional lock(s) omitted.\n`);
+          }
           NODE
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1

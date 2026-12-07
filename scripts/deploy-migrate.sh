@@ -44,6 +44,18 @@ for name in authorization-envelope.json preflight-result.json preflight-evidence
   [[ -f "$CONTEXT_DIR/$name" && ! -L "$CONTEXT_DIR/$name" ]] || fail "required signed context file is missing or a symlink: $name"
 done
 
+node --input-type=module - "$CONTEXT_DIR/preflight-result.json" "$SIGNED_EXECUTION_MODE" <<'NODE' \
+  || fail "the exact InBody reportData migration requires online expansion mode."
+import { readFileSync } from "node:fs";
+const [reportPath, executionMode] = process.argv.slice(2);
+const report = JSON.parse(readFileSync(reportPath, "utf8"));
+const exactInBodyPending = report?.manifestId === "training-session-context-v1"
+  && JSON.stringify([...(report?.pending ?? [])].sort()) === JSON.stringify(["20261206120000_store_inbody_report_data"]);
+if (exactInBodyPending && executionMode !== "online-expansion") {
+  throw new Error("The exact InBody reportData migration cannot execute in maintenance mode.");
+}
+NODE
+
 bodycast_acquire_production_release_lock
 
 [[ "$(git rev-parse --show-toplevel)" == "$ROOT_DIR" ]] || fail "repository root does not match the deployment checkout."

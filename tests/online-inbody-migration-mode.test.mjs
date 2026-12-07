@@ -96,11 +96,15 @@ describe("online InBody DDL handoff", () => {
 
   it("selects online reporting without changing the existing maintenance drain branch", async () => {
     const script = await readFile(new URL("../scripts/deploy-migrate.sh", import.meta.url), "utf8");
+    const prismaGuard = await readFile(new URL("../scripts/run-prisma-migrate-with-lock-timeout.mjs", import.meta.url), "utf8");
     expect(script).toContain('online-inbody-expansion)');
     expect(script).toContain('export BODYCAST_ONLINE_INBODY_EXPANSION=1');
     expect(script).toContain('if [[ "$REQUESTED_MODE" == "maintenance" ]]; then');
     expect(script).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert');
     expect(script).toContain('--env "BODYCAST_MIGRATION_EXECUTION_MODE=$SIGNED_EXECUTION_MODE"');
     expect(script).toContain('Production migration blocked: online-inbody-expansion is restricted to training-session-context-v1.');
+    expect(script.indexOf("exactInBodyPending")).toBeGreaterThan(-1);
+    expect(script.indexOf("exactInBodyPending")).toBeLessThan(script.indexOf("bodycast_acquire_production_release_lock"));
+    expect(prismaGuard).toContain("the exact InBody reportData migration cannot execute in maintenance mode.");
   });
 });

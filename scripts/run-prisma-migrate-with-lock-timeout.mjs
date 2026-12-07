@@ -183,6 +183,11 @@ export async function assertPrismaMigrationAuthorized(environment = process.env,
     reject("signed preflight result changed before the final DDL marker transition.");
   }
   const executionMode = verified.receipt.executionMode ?? "maintenance";
+  if (verified.receipt.manifestId === "training-session-context-v1"
+    && JSON.stringify([...(verified.receipt.pending ?? [])].sort()) === JSON.stringify(["20261206120000_store_inbody_report_data"])
+    && executionMode !== "online-expansion") {
+    reject("the exact InBody reportData migration cannot execute in maintenance mode.");
+  }
   let liveReport = null;
   if (executionMode === "online-expansion") {
     const liveReportPath = path.join(path.dirname(receiptPath), "live-report-final.json");

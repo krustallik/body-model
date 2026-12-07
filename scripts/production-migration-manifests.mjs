@@ -2109,7 +2109,7 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
     ...V7_DAILY_SOURCE_OBJECTS,
   ]),
   ddlLockTargets: Object.freeze([
-    "DailyHealthData", "HealthSyncSnapshot", "ProgramExercise", "StrengthDiarySession", "StrengthSessionExercise", "StrengthSet", "Workout",
+    "BodyCompositionReferenceMeasurement", "DailyHealthData", "HealthSyncSnapshot", "ProgramExercise", "StrengthDiarySession", "StrengthSessionExercise", "StrengthSet", "Workout",
   ].map((tableName) => Object.freeze({ tableName, requiredLockMode: "AccessExclusiveLock" }))),
 });
 

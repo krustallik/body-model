@@ -6,7 +6,6 @@ import { createClaimsFromPreflight, createAuthorizationEnvelope, canonicalSha256
 import { verifyPreflightArtifactMetadata } from "./production-migration-release.mjs";
 import { assertPinnedOwnerId } from "./github-owner-identity.mjs";
 import { assertPreMaintenanceStorageHeadroom } from "./production-migration-preflight.mjs";
-import { validatePreviousAppProvenanceBinding } from "./production-previous-app-provenance.mjs";
 import { PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT } from "./production-writer-drain.mjs";
 
 const INBODY_ONLINE_PRIOR_MIGRATIONS = Object.freeze([
@@ -34,7 +33,8 @@ export async function createSignedAuthorization({ evidence, report, restore, run
     throw new Error("Production migration authorization must explicitly bind Profile 1 ownership-backfill consent to the Auth manifest.");
   }
   if (evidence?.evidenceKind === "database-only-no-app-v1" || evidence?.ddlAuthorization === false
-    || evidence?.previousAppProvenance === null) {
+    || (executionMode !== "online-expansion" && evidence?.previousAppProvenance === null)
+    || (executionMode === "online-expansion" && evidence?.previousAppProvenance !== null)) {
     throw new Error("Preparation-only no-app evidence cannot authorize production DDL.");
   }
   if (evidence?.verified !== true || evidence?.repository !== repository) throw new Error("Preflight evidence is not verified for the canonical repository.");
@@ -66,6 +66,11 @@ export async function createSignedAuthorization({ evidence, report, restore, run
     || JSON.stringify(evidence.pendingMigrationNames) !== JSON.stringify(report.pending)) {
     throw new Error("Exact pending migration set differs from the completed preflight evidence.");
   }
+  if (report.manifestId === "training-session-context-v1"
+    && JSON.stringify([...(report.pending ?? [])].sort()) === JSON.stringify(["20261206120000_store_inbody_report_data"])
+    && executionMode !== "online-expansion") {
+    throw new Error("The exact InBody reportData migration cannot be signed for maintenance mode.");
+  }
   assertPreMaintenanceStorageHeadroom(report?.preMaintenanceStorageHeadroom);
   if (canonicalSha256(restore) !== evidence.restoreResultDigest || restore?.verified !== true) throw new Error("Restore result digest or verified status is invalid.");
   if (canonicalSha256(report.identity) !== evidence.productionIdentityDigest) throw new Error("Production identity digest differs from the verified preflight report.");
@@ -85,14 +90,11 @@ export async function createSignedAuthorization({ evidence, report, restore, run
       throw new Error("Online InBody signing requires serving topology, no conflicting DDL locks, and no prepared transactions; it does not authorize writer drain.");
     }
     const topology = report.writerDrain?.topology;
-    const provenance = report.previousAppProvenance;
-    try { validatePreviousAppProvenanceBinding(provenance); }
-    catch { throw new Error("Online InBody signing requires immutable previous-app provenance."); }
     if (topology?.schemaVersion !== 1 || topology.contract !== PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT
       || topology.ready !== true || topology.app?.state !== "running" || topology.app.health !== "healthy"
-      || topology.app.containerId !== provenance.previousContainerId || topology.app.imageId !== provenance.previousImageId
-      || topology.app.health !== provenance.previousHealth
-      || (provenance.previousSha !== "unavailable" && topology.app.releaseSha !== provenance.previousSha)
+      || !/^[a-f0-9]{64}$/.test(String(topology.app.containerId ?? ""))
+      || !/^sha256:[a-f0-9]{64}$/.test(String(topology.app.imageId ?? ""))
+      || !(topology.app.releaseSha === "unavailable" || /^[a-f0-9]{40}$/.test(String(topology.app.releaseSha ?? "")))
       || topology.routeFile?.servingResponse !== true || topology.routeFile?.maintenanceResponse !== false
       || topology.routeFile?.containsReverseProxy !== true) {
       throw new Error("Online InBody signing requires the captured prior app to remain healthy on the serving route.");

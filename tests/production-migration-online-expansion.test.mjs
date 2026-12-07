@@ -68,7 +68,7 @@ function preflight(report = onlineReport()) {
   return {
     schemaVersion: 1, manifestId: INBODY_ONLINE_EXPANSION_MANIFEST, readyForOwnerAuthorization: true,
     readyForOnlineExpansion: true, writerDrainReady: false, preMaintenanceTopologyReady: true,
-    preMaintenanceAppState: "running", previousAppProvenance: provenance,
+    preMaintenanceAppState: "running", previousAppProvenance: null,
     pending: [INBODY_ONLINE_EXPANSION_MIGRATION], migrations,
     identity: report.identity, writerDrain: report.writerDrain,
     writerDrainDigest: canonicalSha256(report.writerDrain), preMaintenanceStorageHeadroom: headroom,
@@ -91,6 +91,7 @@ describe("signed online InBody migration mode", () => {
     });
     expect(evidence.executionMode).toBe(INBODY_ONLINE_EXPANSION_MODE);
     expect(evidence.logicalDataFingerprint).toBeNull();
+    expect(evidence.previousAppProvenance).toBeNull();
     expect(evidence.writerDrainDigest).toBe(canonicalSha256(report.writerDrain));
     expect(() => createPreflightEvidence({
       rawReport: report, preflightResult: { ...result, pending: ["20261206120000_unrelated_migration"] },

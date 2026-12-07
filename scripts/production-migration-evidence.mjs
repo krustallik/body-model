@@ -68,11 +68,13 @@ function assertExactOnlineExpansion({ rawReport, preflightResult, now }) {
     || topology.caddy?.state !== "running" || topology.caddy.configValidated !== true) {
     throw new Error("Online InBody expansion requires the exact healthy prior app and serving Caddy route.");
   }
-  const provenance = preflightResult.previousAppProvenance;
-  if (topology.app.containerId !== provenance.previousContainerId || topology.app.imageId !== provenance.previousImageId
-    || topology.app.health !== provenance.previousHealth
-    || (provenance.previousSha !== "unavailable" && topology.app.releaseSha !== provenance.previousSha)) {
-    throw new Error("Online serving topology does not match the captured immutable previous-app provenance.");
+  if (!/^[a-f0-9]{64}$/.test(String(topology.app.containerId ?? ""))
+    || !/^sha256:[a-f0-9]{64}$/.test(String(topology.app.imageId ?? ""))
+    || !(topology.app.releaseSha === "unavailable" || /^[a-f0-9]{40}$/.test(String(topology.app.releaseSha ?? "")))) {
+    throw new Error("Online serving topology lacks immutable prior-app identity fields.");
+  }
+  if (preflightResult.previousAppProvenance !== null && preflightResult.previousAppProvenance !== undefined) {
+    throw new Error("Online InBody evidence must use its signed serving-topology witness, not maintenance-only app provenance.");
   }
   if (rawReport.identity?.database !== "bodycast"
     || canonicalSha256(rawReport.identity) !== canonicalSha256(preflightResult.identity)) {
@@ -91,12 +93,12 @@ export function createPreflightEvidence({ rawReport, preflightResult, restoreRes
   if (preflightResult.manifestId !== context.manifestId || preflightResult.identity?.database !== "bodycast") {
     throw new Error("Preflight report does not match the released manifest or expected production database.");
   }
-  const previousAppProvenance = preflightResult.previousAppProvenance;
-  try { validatePreviousAppProvenanceBinding(previousAppProvenance); }
-  catch { throw new Error("Versioned previous-app identity is missing or malformed in the signed preflight result."); }
   if (executionMode === "online-expansion") {
     assertExactOnlineExpansion({ rawReport, preflightResult, now });
   } else {
+    const previousAppProvenance = preflightResult.previousAppProvenance;
+    try { validatePreviousAppProvenanceBinding(previousAppProvenance); }
+    catch { throw new Error("Versioned previous-app identity is missing or malformed in the signed preflight result."); }
     const writerDrain = evaluateProductionWriterDrain(rawReport);
     if (!writerDrain.ready || preflightResult.writerDrainReady !== true
       || canonicalSha256(rawReport.writerDrain) !== preflightResult.writerDrainDigest) {
@@ -124,7 +126,7 @@ export function createPreflightEvidence({ rawReport, preflightResult, restoreRes
     pendingMigrationNames: [...preflightResult.pending].sort(),
     pendingSetDigest: canonicalSha256([...preflightResult.pending].sort()),
     preflightResultDigest: canonicalSha256(preflightResult),
-    previousAppProvenance,
+    previousAppProvenance: executionMode === "online-expansion" ? null : preflightResult.previousAppProvenance,
     backupFileDigest: createHash("sha256").update(backupBytes).digest("hex"),
     backupSnapshotAt: new Date(backupSnapshot).toISOString(),
     restoreResultDigest: canonicalSha256(restoreResult),

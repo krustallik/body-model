@@ -11,6 +11,14 @@ on:
         description: Reviewed schema contract; pending migrations are discovered from the exact release tree
         required: true
         type: string
+      execution_mode:
+        description: Online mode is restricted to the exact InBody reportData additive migration
+        required: true
+        default: online-inbody-expansion
+        type: choice
+        options:
+          - maintenance
+          - online-inbody-expansion
       confirmation:
         description: Type the exact MIGRATE_PRODUCTION SHA and pending-set digest shown by the preflight
         required: true
@@ -52,6 +60,7 @@ jobs:
       ci_run_id: ${{ steps.select.outputs.ci_run_id }}
       ci_run_attempt: ${{ steps.select.outputs.ci_run_attempt }}
       profile_one_backfill_authorized: ${{ steps.select.outputs.profile_one_backfill_authorized }}
+      execution_mode: ${{ steps.select.outputs.execution_mode }}
     steps:
       - name: Checkout exact current main tooling
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -65,6 +74,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_SHA: ${{ inputs.release_sha }}
           MANIFEST_ID: ${{ inputs.manifest_id }}
+          EXECUTION_MODE: ${{ inputs.execution_mode }}
           CONFIRMATION: ${{ inputs.confirmation }}
           PROFILE_ONE_BACKFILL_AUTHORIZATION: ${{ inputs.confirm_profile_one_ownership_backfill }}
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
@@ -90,6 +100,9 @@ jobs:
           import { getProductionMigrationManifest } from "./scripts/production-migration-manifests.mjs";
           const manifest = getProductionMigrationManifest(process.argv[2]);
           if (manifest.ciOnly === true) throw new Error("CI-only schema contracts cannot be used for production.");
+          if (process.env.EXECUTION_MODE === "online-inbody-expansion"
+            && manifest.id !== "training-session-context-v1") throw new Error("Online migration mode is restricted to the InBody expansion.");
+          if (!new Set(["maintenance", "online-inbody-expansion"]).has(process.env.EXECUTION_MODE)) throw new Error("Unsupported migration execution mode.");
           NODE
           if [[ "$MANIFEST_ID" == "auth-multiuser-v1" ]]; then
             [[ "$PROFILE_ONE_BACKFILL_AUTHORIZATION" == "true" ]] || {
@@ -136,13 +149,13 @@ jobs:
           gh api --jq '.workflow_runs[] | @json' \
             "repos/krustallik/body-model/actions/workflows/$PREFLIGHT_WORKFLOW_ID/runs?branch=main&event=workflow_dispatch&head_sha=$MAIN_TIP&per_page=100" \
             > "$RUNNER_TEMP/preflight-runs.ndjson"
-          PRE_RUN_ID="$(node scripts/production-migration-select-preflight.mjs --select-run "$RUNNER_TEMP/preflight-runs.ndjson" "$PREFLIGHT_WORKFLOW_ID" "$MAIN_TIP" "$MANIFEST_ID" | jq -r '.id')" || {
+          PRE_RUN_ID="$(node scripts/production-migration-select-preflight.mjs --select-run "$RUNNER_TEMP/preflight-runs.ndjson" "$PREFLIGHT_WORKFLOW_ID" "$MAIN_TIP" "$MANIFEST_ID" "$EXECUTION_MODE" | jq -r '.id')" || {
             echo "::error::No successful admitted preflight exists for this exact main SHA and manifest."
             exit 1
           }
           gh api --paginate --jq '.artifacts[] | @json' "repos/krustallik/body-model/actions/runs/$PRE_RUN_ID/artifacts?per_page=100" \
             > "$RUNNER_TEMP/preflight-artifacts.ndjson"
-          node scripts/production-migration-select-preflight.mjs --select "$RUNNER_TEMP/preflight-runs.ndjson" "$RUNNER_TEMP/preflight-artifacts.ndjson" "$PREFLIGHT_WORKFLOW_ID" "$MAIN_TIP" "$MANIFEST_ID" \
+          node scripts/production-migration-select-preflight.mjs --select "$RUNNER_TEMP/preflight-runs.ndjson" "$RUNNER_TEMP/preflight-artifacts.ndjson" "$PREFLIGHT_WORKFLOW_ID" "$MAIN_TIP" "$MANIFEST_ID" "$EXECUTION_MODE" \
             > "$RUNNER_TEMP/selected-preflight.json"
           PRE_RUN_ID="$(jq -r '.run.id' "$RUNNER_TEMP/selected-preflight.json")"
           PRE_ATTEMPT="$(jq -r '.run.runAttempt' "$RUNNER_TEMP/selected-preflight.json")"
@@ -155,6 +168,7 @@ jobs:
           PRE_URL="$(jq -r '.run.htmlUrl' "$RUNNER_TEMP/selected-preflight.json")"
           echo "release_sha=$MAIN_TIP" >> "$GITHUB_OUTPUT"
           echo "manifest_id=$MANIFEST_ID" >> "$GITHUB_OUTPUT"
+          echo "execution_mode=$EXECUTION_MODE" >> "$GITHUB_OUTPUT"
           echo "preflight_run_id=$PRE_RUN_ID" >> "$GITHUB_OUTPUT"
           echo "preflight_run_attempt=$PRE_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "preflight_artifact_id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
@@ -208,6 +222,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode }}
           EXPECTED_PREFLIGHT_RUN_ID: ${{ needs.authorize.outputs.preflight_run_id }}
           EXPECTED_PREFLIGHT_ATTEMPT: ${{ needs.authorize.outputs.preflight_run_attempt }}
           EXPECTED_BACKUP_ARTIFACT_ID: ${{ needs.authorize.outputs.preflight_artifact_id }}
@@ -226,7 +241,7 @@ jobs:
             | jq -c . > "$RUNNER_TEMP/preflight-runs.ndjson"
           gh api "repos/krustallik/body-model/actions/runs/$EXPECTED_PREFLIGHT_RUN_ID/artifacts" \
             > "$RUNNER_TEMP/preflight-artifacts.ndjson"
-          node scripts/production-migration-select-preflight.mjs --select "$RUNNER_TEMP/preflight-runs.ndjson" "$RUNNER_TEMP/preflight-artifacts.ndjson" "$PREFLIGHT_WORKFLOW_ID" "$RELEASE_SHA" "$MANIFEST_ID" \
+          node scripts/production-migration-select-preflight.mjs --select "$RUNNER_TEMP/preflight-runs.ndjson" "$RUNNER_TEMP/preflight-artifacts.ndjson" "$PREFLIGHT_WORKFLOW_ID" "$RELEASE_SHA" "$MANIFEST_ID" "$EXECUTION_MODE" \
             > "$RUNNER_TEMP/selected-preflight.json"
           node --input-type=module - "$RUNNER_TEMP/selected-preflight.json" <<'NODE'
           import { readFileSync } from "node:fs";
@@ -250,6 +265,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode }}
           AUTHORIZATION_WORKFLOW_ID: ${{ needs.authorize.outputs.workflow_id }}
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
           BODYCAST_PROFILE_ONE_BACKFILL_AUTHORIZED: ${{ needs.authorize.outputs.profile_one_backfill_authorized }}
@@ -257,6 +273,7 @@ jobs:
           PRODUCTION_MIGRATION_ED25519_PRIVATE_KEY: ${{ secrets.PRODUCTION_MIGRATION_ED25519_PRIVATE_KEY }}
           EVIDENCE_BUNDLE: ${{ steps.evidence.outputs.bundle }}
           BODYCAST_MIGRATION_CONFIRMATION: ${{ inputs.confirmation }}
+          BODYCAST_MIGRATION_EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode == 'online-inbody-expansion' && 'online-expansion' || 'maintenance' }}
         run: |
           set -Eeuo pipefail
           MAIN_TIP="$(gh api repos/krustallik/body-model/commits/main --jq .sha)"
@@ -507,6 +524,7 @@ jobs:
           CADDY_ROUTES_PATH: ${{ secrets.CADDY_ROUTES_PATH }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode }}
           AUTHORIZATION_WORKFLOW_ID: ${{ needs.authorize.outputs.workflow_id }}
         run: |
           set -Eeuo pipefail
@@ -526,6 +544,7 @@ jobs:
           AUTHORIZATION_RUN_ATTEMPT="$7"
           APP_HOST="$(printf '%s' "$8" | base64 --decode)"
           CADDY_ROUTES_PATH="$(printf '%s' "$9" | base64 --decode)"
+          EXECUTION_MODE="${10}"
           [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid release SHA." >&2; exit 1; }
           [[ "$AUTHORIZATION_WORKFLOW_ID" =~ ^[1-9][0-9]*$ && "$AUTHORIZATION_RUN_ID" =~ ^[1-9][0-9]*$ && "$AUTHORIZATION_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || {
             echo "Invalid authorization workflow identity." >&2; exit 1;
@@ -548,7 +567,11 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" && -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || {
             echo "Could not obtain a clean exact release checkout."; exit 1;
           }
+          [[ "$EXECUTION_MODE" == "maintenance" || ( "$EXECUTION_MODE" == "online-inbody-expansion" && "$MANIFEST_ID" == "training-session-context-v1" ) ]] || {
+            echo "Unsupported migration execution mode for this manifest." >&2; exit 1;
+          }
           export RELEASE_SHA BODYCAST_MIGRATION_MANIFEST_ID="$MANIFEST_ID" BODYCAST_MIGRATION_CONTEXT_DIR="$CONTEXT_DIR"
+          export BODYCAST_MIGRATION_EXECUTION_MODE="$EXECUTION_MODE"
           export BODYCAST_AUTHORIZATION_WORKFLOW_ID="$AUTHORIZATION_WORKFLOW_ID"
           export BODYCAST_AUTHORIZATION_RUN_ID="$AUTHORIZATION_RUN_ID"
           export BODYCAST_AUTHORIZATION_RUN_ATTEMPT="$AUTHORIZATION_RUN_ATTEMPT"
@@ -558,7 +581,7 @@ jobs:
           REMOTE
           )"
           REMOTE_SCRIPT_B64="$(printf '%s' "$REMOTE_SCRIPT" | base64 -w0)"
-          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$RELEASE_SHA' '$MANIFEST_ID' '$DEPLOY_PATH_B64' '$REMOTE_CONTEXT' '$AUTHORIZATION_WORKFLOW_ID' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$APP_HOST_B64' '$CADDY_ROUTES_PATH_B64'"
+          REMOTE_COMMAND="bash -c \"\$(printf '%s' '$REMOTE_SCRIPT_B64' | base64 --decode)\" -- '$RELEASE_SHA' '$MANIFEST_ID' '$DEPLOY_PATH_B64' '$REMOTE_CONTEXT' '$AUTHORIZATION_WORKFLOW_ID' '$GITHUB_RUN_ID' '$GITHUB_RUN_ATTEMPT' '$APP_HOST_B64' '$CADDY_ROUTES_PATH_B64' '$EXECUTION_MODE'"
           timeout 60m "${SSH[@]}" "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
       - name: Remove temporary runner credentials
         if: always()

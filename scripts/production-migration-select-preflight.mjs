@@ -26,12 +26,13 @@ export function normalizeWorkflowRuns(records) {
   }));
 }
 
-export function selectAndVerifyArtifact({ runs, artifacts, workflowId, releaseSha, manifestId }) {
+export function selectAndVerifyArtifact({ runs, artifacts, workflowId, releaseSha, manifestId, executionMode = "maintenance" }) {
   const normalized = normalizeWorkflowRuns(runs);
   const selected = selectLatestApplicablePreflight(normalized, {
     repository: "krustallik/body-model",
     releaseSha,
     manifestId,
+    executionMode,
     workflowId: String(workflowId),
   });
   const suffix = releaseSha + "-" + manifestId + "-" + selected.id + "-" + selected.runAttempt;
@@ -54,17 +55,17 @@ export function selectAndVerifyArtifact({ runs, artifacts, workflowId, releaseSh
 
 async function main() {
   const [mode, ...args] = process.argv.slice(2);
-  if (mode === "--select-run" && args.length === 4) {
-    const [runsFile, workflowId, releaseSha, manifestId] = args;
+  if (mode === "--select-run" && (args.length === 4 || args.length === 5)) {
+    const [runsFile, workflowId, releaseSha, manifestId, executionMode = "maintenance"] = args;
     const runs = normalizeWorkflowRuns(parseNdjson(await readFile(runsFile, "utf8")));
-    const selected = selectLatestApplicablePreflight(runs, { repository: "krustallik/body-model", workflowId: String(workflowId), releaseSha, manifestId });
+    const selected = selectLatestApplicablePreflight(runs, { repository: "krustallik/body-model", workflowId: String(workflowId), releaseSha, manifestId, executionMode });
     process.stdout.write(JSON.stringify(selected, null, 2) + "\n");
     return;
   }
-  if (mode !== "--select" || args.length !== 5) {
+  if (mode !== "--select" || (args.length !== 5 && args.length !== 6)) {
     throw new Error("Usage: production-migration-select-run <runs.ndjson> <workflow-id> <release-sha> <manifest-id> | --select <runs.ndjson> <artifacts.ndjson> <workflow-id> <release-sha> <manifest-id>");
   }
-  const [runsFile, artifactsFile, workflowId, releaseSha, manifestId] = args;
+  const [runsFile, artifactsFile, workflowId, releaseSha, manifestId, executionMode = "maintenance"] = args;
   const [runText, artifactText] = await Promise.all([
     readFile(runsFile, "utf8"), readFile(path.resolve(artifactsFile), "utf8"),
   ]);
@@ -72,7 +73,7 @@ async function main() {
   try { artifactData = JSON.parse(artifactText); }
   catch { artifactData = { artifacts: parseNdjson(artifactText) }; }
   const runs = parseNdjson(runText);
-  const result = selectAndVerifyArtifact({ runs, artifacts: artifactData.artifacts ?? [], workflowId, releaseSha, manifestId });
+  const result = selectAndVerifyArtifact({ runs, artifacts: artifactData.artifacts ?? [], workflowId, releaseSha, manifestId, executionMode });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
 }
 

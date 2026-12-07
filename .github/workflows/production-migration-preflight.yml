@@ -1,5 +1,5 @@
 name: Production migration preflight and encrypted backup
-run-name: Preflight ${{ inputs.release_sha }} ${{ inputs.manifest_id }}
+run-name: Preflight ${{ inputs.release_sha }} ${{ inputs.manifest_id }}${{ inputs.execution_mode == 'online-inbody-expansion' && ' online-inbody-expansion' || '' }}
 
 on:
   workflow_dispatch:
@@ -12,8 +12,16 @@ on:
         description: Reviewed schema contract; pending migrations are discovered from the exact release tree
         required: true
         type: string
+      execution_mode:
+        description: Online mode is restricted to the exact InBody reportData additive migration
+        required: true
+        default: online-inbody-expansion
+        type: choice
+        options:
+          - maintenance
+          - online-inbody-expansion
       confirm_production_preflight:
-        description: Type maintenance-backup-restore to authorize maintenance, encrypted backup, and disposable rehearsal
+        description: Type maintenance-backup-restore or online-inbody-expansion to authorize the selected path
         required: true
         type: string
 
@@ -34,6 +42,7 @@ jobs:
     outputs:
       release_sha: ${{ steps.gate.outputs.release_sha }}
       manifest_id: ${{ steps.gate.outputs.manifest_id }}
+      execution_mode: ${{ steps.gate.outputs.execution_mode }}
     steps:
       - name: Checkout current main tooling
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -47,6 +56,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DISPATCH_SHA: ${{ inputs.release_sha }}
           MANIFEST_ID: ${{ inputs.manifest_id }}
+          EXECUTION_MODE: ${{ inputs.execution_mode }}
           CONFIRMATION: ${{ inputs.confirm_production_preflight }}
           DISPATCH_ACTOR_ID: ${{ github.actor_id }}
         run: |
@@ -56,7 +66,11 @@ jobs:
             echo "::error::Dispatch this workflow from canonical main only."; exit 1;
           }
           [[ "$DISPATCH_ACTOR_ID" == "126446430" ]] || { echo "::error::Only the BodyCast owner may authorize production preflight."; exit 1; }
-          [[ "$CONFIRMATION" == "maintenance-backup-restore" ]] || { echo "::error::Exact preflight confirmation is required."; exit 1; }
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then
+            [[ "$MANIFEST_ID" == "training-session-context-v1" && "$CONFIRMATION" == "online-inbody-expansion" ]] || { echo "::error::Online mode is restricted to the exact InBody manifest and explicit confirmation."; exit 1; }
+          elif [[ "$EXECUTION_MODE" == "maintenance" ]]; then
+            [[ "$CONFIRMATION" == "maintenance-backup-restore" ]] || { echo "::error::Exact maintenance confirmation is required."; exit 1; }
+          else echo "::error::Unsupported preflight mode."; exit 1; fi
           [[ "$DISPATCH_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::release_sha must be a full lowercase SHA."; exit 1; }
           gh api "repos/krustallik/body-model/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/current-preflight-run.json"
           node --input-type=module - "$RUNNER_TEMP/current-preflight-run.json" "$MANIFEST_ID" <<'NODE'
@@ -74,6 +88,7 @@ jobs:
           });
           const manifest = getProductionMigrationManifest(process.argv[3]);
           if (manifest.ciOnly === true) throw new Error("CI-only schema contracts cannot be used for production.");
+          if (process.env.EXECUTION_MODE === "online-inbody-expansion" && manifest.id !== "training-session-context-v1") throw new Error("Online migration mode is restricted to the InBody reportData expansion.");
           NODE
           git fetch --no-tags origin main
           MAIN_TIP="$(git rev-parse --verify FETCH_HEAD)"
@@ -97,6 +112,7 @@ jobs:
           )"
           echo "release_sha=$MAIN_TIP" >> "$GITHUB_OUTPUT"
           echo "manifest_id=$MANIFEST_ID" >> "$GITHUB_OUTPUT"
+          echo "execution_mode=$EXECUTION_MODE" >> "$GITHUB_OUTPUT"
           {
             echo "## Production migration preflight authorization"
             echo ""
@@ -217,6 +233,7 @@ jobs:
           CADDY_ROUTES_PATH: ${{ secrets.CADDY_ROUTES_PATH }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode }}
           RUNNER_TEMP: ${{ runner.temp }}
         run: |
           set -Eeuo pipefail
@@ -356,7 +373,6 @@ jobs:
             echo "- Runner Docker filesystem free bytes: $RUNNER_DOCKER_FREE_BYTES"
           } >> "$GITHUB_STEP_SUMMARY"
           PRESERVED_APP_ISOLATION=0
-          [[ "$MANIFEST_ID" != "training-session-context-v1" ]] || PRESERVED_APP_ISOLATION=1
           [[ "$(gh api repos/krustallik/body-model/commits/main --jq .sha)" == "$RELEASE_SHA" \
             && "$GITHUB_SHA" == "$RELEASE_SHA" ]] || {
             echo "::error::Canonical main changed before the exact-SHA prior-app recovery/snapshot step."; exit 1;
@@ -481,7 +497,9 @@ jobs:
               SOURCE_MARKER_ARGS=(--source-release-marker-json "$SOURCE_MARKER_JSON")
             fi
           fi
-          if node scripts/production-migration-preflight.mjs --pre-maintenance --manifest "$MANIFEST_ID" \
+          PREFLIGHT_MODE=--pre-maintenance
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then PREFLIGHT_MODE=--online-inbody-expansion; fi
+          if node scripts/production-migration-preflight.mjs "$PREFLIGHT_MODE" --manifest "$MANIFEST_ID" \
             --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" \
             --report "$RUNNER_TEMP/pre-maintenance-report.json" "${SOURCE_MARKER_ARGS[@]}" \
             > "$RUNNER_TEMP/pre-maintenance-result.json"; then
@@ -559,6 +577,7 @@ jobs:
           echo "Read-only database identity, schema, migration set, and lock checks passed before maintenance." \
             >> "$GITHUB_STEP_SUMMARY"
       - name: Enter maintenance and drain the old app before backup
+        if: needs.authorize.outputs.execution_mode == 'maintenance'
         id: maintenance
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
@@ -643,6 +662,7 @@ jobs:
           CADDY_ROUTES_PATH: ${{ secrets.CADDY_ROUTES_PATH }}
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode }}
           STORAGE_DATABASE_BYTES: ${{ steps.target.outputs.database_bytes }}
           STORAGE_DATABASE_FREE_BYTES: ${{ steps.target.outputs.database_free_bytes }}
           STORAGE_DOCKER_FREE_BYTES: ${{ steps.target.outputs.docker_free_bytes }}
@@ -662,8 +682,10 @@ jobs:
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           CADDY_ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
           PRESERVED_APP_ISOLATION=0
-          [[ "$MANIFEST_ID" != "training-session-context-v1" ]] || PRESERVED_APP_ISOLATION=1
-          REMOTE_COMMAND="bash -c 'set -Eeuo pipefail; deploy_path=\$(printf %s $DEPLOY_PATH_B64 | base64 --decode); app_host=\$(printf %s $APP_HOST_B64 | base64 --decode); routes_path=\$(printf %s $CADDY_ROUTES_PATH_B64 | base64 --decode); BODYCAST_PRESERVED_APP_ISOLATION=\"$PRESERVED_APP_ISOLATION\" BODYCAST_DB_PREFLIGHT_MANIFEST=\"$MANIFEST_ID\" APP_HOST=\"\$app_host\" CADDY_ROUTES_PATH=\"\$routes_path\" exec bash \"\$deploy_path/scripts/production-db-target.sh\" --preflight bodycast-db-prod'"
+          if [[ "$MANIFEST_ID" == "training-session-context-v1" && "$EXECUTION_MODE" == "maintenance" ]]; then PRESERVED_APP_ISOLATION=1; fi
+          ONLINE_FLAG=0
+          [[ "$EXECUTION_MODE" != "online-inbody-expansion" ]] || ONLINE_FLAG=1
+          REMOTE_COMMAND="bash -c 'set -Eeuo pipefail; deploy_path=\$(printf %s $DEPLOY_PATH_B64 | base64 --decode); app_host=\$(printf %s $APP_HOST_B64 | base64 --decode); routes_path=\$(printf %s $CADDY_ROUTES_PATH_B64 | base64 --decode); BODYCAST_PRESERVED_APP_ISOLATION=\"$PRESERVED_APP_ISOLATION\" BODYCAST_DB_PREFLIGHT_MANIFEST=\"$MANIFEST_ID\" BODYCAST_ONLINE_INBODY_EXPANSION=\"$ONLINE_FLAG\" APP_HOST=\"\$app_host\" CADDY_ROUTES_PATH=\"\$routes_path\" exec bash \"\$deploy_path/scripts/production-db-target.sh\" --preflight bodycast-db-prod'"
           node scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID" | "${SSH[@]}" "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND" \
             > "$RUNNER_TEMP/preflight-report.json"
           SOURCE_MARKER_ARGS=()
@@ -673,7 +695,9 @@ jobs:
               SOURCE_MARKER_ARGS=(--source-release-marker-json "$SOURCE_MARKER_JSON")
             fi
           fi
-          if ! node scripts/production-migration-preflight.mjs --preflight --manifest "$MANIFEST_ID" --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" --report "$RUNNER_TEMP/preflight-report.json" "${SOURCE_MARKER_ARGS[@]}" \
+          REPORT_PREFLIGHT_MODE=--preflight
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then REPORT_PREFLIGHT_MODE=--online-inbody-expansion; fi
+          if ! node scripts/production-migration-preflight.mjs "$REPORT_PREFLIGHT_MODE" --manifest "$MANIFEST_ID" --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" --report "$RUNNER_TEMP/preflight-report.json" "${SOURCE_MARKER_ARGS[@]}" \
             > "$RUNNER_TEMP/preflight-result.json"; then
             {
               echo "### Sanitized migration preflight blockers"
@@ -697,6 +721,9 @@ jobs:
           fi
           node scripts/production-migration-preflight.mjs --execution-integrity --manifest "$MANIFEST_ID" --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" \
             > "$RUNNER_TEMP/execution-integrity.json"
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then
+            printf '{"verified":true,"previousAppProvenance":null}\n' > "$RUNNER_TEMP/previous-app-provenance-verification.json"
+          else
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           REMOTE_CAPTURE_SCRIPT="$(cat <<'REMOTE'
           set -Eeuo pipefail
@@ -715,6 +742,7 @@ jobs:
             -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_CAPTURE_COMMAND" \
             | node scripts/production-previous-app-provenance.mjs --verify-preflight "$RUNNER_TEMP/preflight-result.json" "$RELEASE_SHA" \
             > "$RUNNER_TEMP/previous-app-provenance-verification.json"
+          fi
           node --input-type=module - "$RUNNER_TEMP/preflight-result.json" "$RUNNER_TEMP/previous-app-provenance-verification.json" <<'NODE'
           import { readFileSync, writeFileSync } from "node:fs";
           import { assertPreMaintenanceStorageHeadroom } from "./scripts/production-migration-preflight.mjs";
@@ -723,11 +751,19 @@ jobs:
           const result = JSON.parse(readFileSync(resultPath, "utf8"));
           const verification = JSON.parse(readFileSync(verificationPath, "utf8"));
           const binding = verification.previousAppProvenance;
-          if (verification.verified !== true || !binding || result.previousAppProvenance) {
-            throw new Error("Previous-app provenance was not verified or is already present in the preflight result.");
+          if (process.env.EXECUTION_MODE === "online-inbody-expansion") {
+            const topology = result.writerDrain?.topology;
+            if (result.readyForOnlineExpansion !== true || topology?.app?.state !== "running"
+              || topology?.app?.health !== "healthy" || topology?.routeFile?.servingResponse !== true
+              || topology?.routeFile?.maintenanceResponse !== false) throw new Error("Online migration preflight lacks a healthy serving prior app.");
+            if (binding !== null && binding !== undefined) throw new Error("Online preflight cannot carry maintenance-only provenance.");
+          } else {
+            if (verification.verified !== true || !binding || result.previousAppProvenance) {
+              throw new Error("Previous-app provenance was not verified or is already present in the preflight result.");
+            }
+            validatePreviousAppProvenanceBinding(binding);
+            result.previousAppProvenance = binding;
           }
-          validatePreviousAppProvenanceBinding(binding);
-          result.previousAppProvenance = binding;
           const storageValues = [process.env.STORAGE_DATABASE_BYTES, process.env.STORAGE_DATABASE_FREE_BYTES,
             process.env.STORAGE_DOCKER_FREE_BYTES, process.env.STORAGE_PRIOR_APP_IMAGE_BYTES, process.env.STORAGE_RUNNER_FREE_BYTES,
             process.env.STORAGE_RUNNER_DOCKER_FREE_BYTES,
@@ -866,6 +902,7 @@ jobs:
         env:
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          BODYCAST_MIGRATION_EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode == 'online-inbody-expansion' && 'online-expansion' || 'maintenance' }}
         run: |
           set -Eeuo pipefail
           install -d -m 700 "$RUNNER_TEMP/bodycast-evidence-artifact"

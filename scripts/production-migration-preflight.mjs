@@ -789,10 +789,18 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   if (!hasConcretePostgresEndpoint(report?.identity)) blockers.push("Production database endpoint identity is incomplete.");
 
   const preMaintenance = options.preMaintenance === true;
+  const onlineExpansion = options.onlineExpansion === true;
+  const exactInBodyExpansion = isExactInBodyReportDataExpansion(manifestId, sorted(pending), applied);
+  if (exactInBodyExpansion && !onlineExpansion) {
+    blockers.push("The exact InBody reportData migration requires online expansion mode; maintenance mode is prohibited for this pending set.");
+  }
+  if (onlineExpansion && !exactInBodyExpansion) {
+    blockers.push("Online schema expansion is restricted to the exact pending InBody reportData migration and reviewed prior history.");
+  }
   const conflictingLocks = report?.conflictingLocks;
   if (!Array.isArray(conflictingLocks)) {
     blockers.push("DDL-conflicting lock inventory is unknown or malformed.");
-  } else if (!preMaintenance && conflictingLocks.length) {
+  } else if ((!preMaintenance || onlineExpansion) && conflictingLocks.length) {
     blockers.push(`${conflictingLocks.length} lock(s) conflict with the exact migration DDL operations.`);
   }
   const preparedTransactions = report?.preparedTransactions;
@@ -813,17 +821,30 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   if (!preparedTransactionsValid) {
     blockers.push("Prepared transaction state is unknown or prepared-transaction diagnostics are malformed.");
   }
-  const writerDrain = preMaintenance
+  const writerDrain = preMaintenance || onlineExpansion
     ? evaluateProductionPreMaintenanceReadiness(report, { now: options.now ?? Date.now(), maxAgeMs: options.maxPreMaintenanceAgeMs ?? 30_000 })
     : evaluateProductionWriterDrain(report);
   blockers.push(...writerDrain.blockers);
+  const onlineTopology = report?.writerDrain?.topology;
+  if (onlineExpansion) {
+    if (writerDrain.appState !== "running"
+      || onlineTopology?.routeFile?.servingResponse !== true
+      || onlineTopology?.routeFile?.maintenanceResponse !== false
+      || onlineTopology?.routeFile?.containsReverseProxy !== true) {
+      blockers.push("Online InBody expansion requires the exact healthy prior app to remain on the verified serving route.");
+    }
+    if (!Array.isArray(preparedTransactions) || preparedTransactions.length !== 0) {
+      blockers.push("Online InBody expansion is blocked while any prepared transaction exists or its inventory is unknown.");
+    }
+  }
   if (!/^[a-f0-9]{64}$/.test(String(report?.logicalDataFingerprint ?? ""))) {
     blockers.push("The production logical data fingerprint is missing or malformed.");
   }
 
   return {
-    readyForOwnerAuthorization: !preMaintenance && blockers.length === 0,
+    readyForOwnerAuthorization: (!preMaintenance || onlineExpansion) && blockers.length === 0,
     ...(preMaintenance ? { readyForPreMaintenance: blockers.length === 0 } : {}),
+    ...(onlineExpansion ? { readyForOnlineExpansion: blockers.length === 0 } : {}),
     blockers,
     manifestId: manifest.id,
     expectedPending,
@@ -846,8 +867,8 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
     conflictingLocks,
     preparedTransactions: Array.isArray(preparedTransactions) ? preparedTransactions : [],
     writerDrain: report?.writerDrain ?? null,
-    writerDrainReady: preMaintenance ? false : writerDrain.ready,
-    ...(preMaintenance ? { preMaintenanceTopologyReady: writerDrain.ready, preMaintenanceAppState: writerDrain.appState ?? null } : {}),
+    writerDrainReady: preMaintenance || onlineExpansion ? false : writerDrain.ready,
+    ...(preMaintenance || onlineExpansion ? { preMaintenanceTopologyReady: writerDrain.ready, preMaintenanceAppState: writerDrain.appState ?? null } : {}),
     writerDrainDigest: report?.writerDrain ? canonicalSha256(report.writerDrain) : null,
     diagnostics: { longTransactions: Array.isArray(report?.longTransactions) ? report.longTransactions : [] },
   };
@@ -924,12 +945,15 @@ const TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS = Object.freeze([
   "20261205120000_add_knee_friendly_training_exercises",
 ]);
 
+export function isExactInBodyReportDataExpansion(manifestId, pending, applied) {
+  return manifestId === TRAINING_SESSION_CONTEXT_MANIFEST.id
+    && sameArray(pending, ["20261206120000_store_inbody_report_data"])
+    && TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS.every((name) => applied.has(name))
+    && ![...applied].some((name) => name > "20261206120000_store_inbody_report_data");
+}
+
 function schemaManifestForAppliedTrainingRelease(manifest, manifestId, pending, applied) {
-  const reportDataMigration = "20261206120000_store_inbody_report_data";
-  if (manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST.id
-    || !sameArray(pending, [reportDataMigration])
-    || TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS.some((name) => !applied.has(name))
-    || [...applied].some((name) => name > reportDataMigration)) return manifest;
+  if (!isExactInBodyReportDataExpansion(manifestId, pending, applied)) return manifest;
 
   const reportDataColumn = "BodyCompositionReferenceMeasurement.reportData";
   const schemaVersionCheck = "BodyCompositionReferenceMeasurement_schema_version_check";
@@ -1103,13 +1127,14 @@ async function main() {
     const report = await readJsonInput(reportPath);
     const sourceReleaseMarkerJson = value("--source-release-marker-json");
     if (sourceReleaseMarkerJson
-      && (!new Set(["--pre-maintenance", "--preflight"]).has(mode) || manifestId !== "training-session-context-v1")) {
+      && (!new Set(["--pre-maintenance", "--preflight", "--online-inbody-expansion"]).has(mode) || manifestId !== "training-session-context-v1")) {
       throw new Error("A source release-marker witness is restricted to Training migration preflight.");
     }
     let result;
     let preMaintenanceNow;
-    if (mode === "--preflight" || mode === "--pre-maintenance") {
+    if (mode === "--preflight" || mode === "--pre-maintenance" || mode === "--online-inbody-expansion") {
       const preMaintenance = mode === "--pre-maintenance";
+      const onlineExpansion = mode === "--online-inbody-expansion";
       preMaintenanceNow = preMaintenance ? Date.now() : undefined;
       const manifest = getProductionMigrationManifest(manifestId);
       const integrity = [];
@@ -1122,12 +1147,12 @@ async function main() {
           name: item.name, expectedSha256: item.sha256, actualSha256: item.sha256, matches: true, bytes: item.bytes,
         })));
         result = evaluateProductionPreflight(report, migrationDirectories, manifestId, {
-          preMaintenance, now: preMaintenanceNow, migrationChecksums,
+          preMaintenance, onlineExpansion, now: preMaintenanceNow, migrationChecksums,
         });
       } else {
         const recoveryChecksums = await recoveredMigrationChecksums(report, repositoryPath, value("--release-sha"));
         result = evaluateProductionPreflight(report, migrationDirectories, manifestId, {
-          preMaintenance, now: preMaintenanceNow, migrationChecksums: recoveryChecksums,
+          preMaintenance, onlineExpansion, now: preMaintenanceNow, migrationChecksums: recoveryChecksums,
         });
         const reviewedMigrations = [...new Map([
           ...STAGE_02_MANIFEST.migrations,
@@ -1163,8 +1188,9 @@ async function main() {
         }
         result.sourceReleaseMarker = sourceReleaseMarker;
       }
-      result.readyForOwnerAuthorization = !preMaintenance && result.blockers.length === 0;
+      result.readyForOwnerAuthorization = (!preMaintenance || onlineExpansion) && result.blockers.length === 0;
       if (preMaintenance) result.readyForPreMaintenance = result.blockers.length === 0;
+      if (onlineExpansion) result.readyForOnlineExpansion = result.blockers.length === 0;
       result.safeMigrationHistoryDiagnostics = safeMigrationHistoryDiagnostics(result.blockers, migrationDirectories);
       result.safeSchemaMigrationDiagnostics = safeSchemaMigrationDiagnostics(
         result.blockers,
@@ -1199,6 +1225,7 @@ async function main() {
     }
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     const passed = mode === "--preflight" ? result.readyForOwnerAuthorization
+      : mode === "--online-inbody-expansion" ? result.readyForOnlineExpansion
       : mode === "--pre-maintenance" ? result.readyForPreMaintenance : result.ready;
     if (!passed) {
       const blockers = Array.isArray(result.blockers) ? result.blockers.filter((blocker) => typeof blocker === "string") : [];

@@ -9,18 +9,19 @@ export function canonicalDigest(value) {
   return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
 }
 
-function exactRunLabel(releaseSha, manifestId) {
-  return `Preflight ${releaseSha} ${manifestId}`;
+function exactRunLabel(releaseSha, manifestId, executionMode = "maintenance") {
+  const suffix = executionMode === "online-inbody-expansion" ? " online-inbody-expansion" : "";
+  return `Preflight ${releaseSha} ${manifestId}${suffix}`;
 }
 
-function matchesRun(run, { repository, releaseSha, manifestId, workflowId = PREFLIGHT_WORKFLOW_IDENTITY }) {
+function matchesRun(run, { repository, releaseSha, manifestId, executionMode = "maintenance", workflowId = PREFLIGHT_WORKFLOW_IDENTITY }) {
   return run?.repository === repository
     && run?.workflowPath === PREFLIGHT_WORKFLOW_PATH
     && String(run?.workflowId) === String(workflowId)
     && run?.event === "workflow_dispatch"
     && run?.headBranch === "main"
     && run?.headSha === releaseSha
-    && run?.displayTitle === exactRunLabel(releaseSha, manifestId);
+    && run?.displayTitle === exactRunLabel(releaseSha, manifestId, executionMode);
 }
 
 export function selectLatestApplicablePreflight(runs, selection) {

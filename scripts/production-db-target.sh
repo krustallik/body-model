@@ -64,6 +64,14 @@ run_readonly_db_report() (
 )
 
 writer_topology_report() {
+  if [[ "${BODYCAST_ONLINE_INBODY_EXPANSION:-0}" == "1" ]]; then
+    [[ "${BODYCAST_DB_PREFLIGHT_MANIFEST:-}" == "training-session-context-v1" ]] || {
+      echo "Online topology evidence is restricted to the exact InBody expansion manifest." >&2; return 1;
+    }
+    APP_HOST="${APP_HOST:-}" CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}" \
+      bash "$ROOT_DIR/scripts/production-writer-drain.sh" --pre-maintenance-report
+    return
+  fi
   if [[ "${BODYCAST_PRESERVED_APP_ISOLATION:-0}" != "1" ]]; then
     APP_HOST="${APP_HOST:-}" CADDY_ROUTES_PATH="${CADDY_ROUTES_PATH:-}" \
       bash "$ROOT_DIR/scripts/production-writer-drain.sh" --report

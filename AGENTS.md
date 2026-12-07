@@ -54,7 +54,7 @@ For BodyMap iPhone QA, use the test-only `/qa/body-map-iphone` route guarded by 
 - Unavailable / unknown energy is not confirmed zero. Preserve provenance and uncertainty.
 - InBody is a dated, device-specific reference. For InBody 580, unknown measurement uncertainty is not zero; do not infer it from display precision/correlation or copy calibration coefficients from another device model. Preserve report provenance and as-of semantics; never overwrite daily health observations or previously stored model snapshots.
 - Do not invent physiological mathematics or rewrite raw source observations.
-- InBody references are immutable, profile-owned dated reports under `src/modules/body-composition/`, separate from daily health observations. The strict input and report-field contract is `reference-measurement.schema.ts` plus `src/model/body-composition/inbody-report-data.ts`; persistence is `reference-measurement.repository.ts`, and the profile UI is `profile-body-composition-reference.tsx`. Keep device/date/source provenance, direct report values, and arithmetic derivatives distinct. The forecast consumes report weight and direct fat mass when provided (otherwise derives fat mass from report body-fat percentage), and reported ECW replaces the pre-existing ECF estimate at/after `measuredOn`; it closes residual lean mass against the existing as-of glycogen, then continues the existing dynamic-RMR and simulator equations. TBW/ICW, FFM, SMM, segmental values, BMR, BMI/SMI, score, and impedance remain dated report values unless an existing model state has a compatible direct variable and validated consumer; do not infer new compartments or equate BMR to RMR. This forecast-only path never rewrites daily observations, saved DailyModelState, V7 snapshots, or prior outputs. Do not apply a universal device correction, treat reference ranges as measurement error, infer uncertainty for derived compartments, or change parameters the report does not measure.
+- InBody references are immutable, profile-owned dated reports under `src/modules/body-composition/`, separate from daily health observations. The strict input and report-field contract is `reference-measurement.schema.ts` plus `src/model/body-composition/inbody-report-data.ts`; persistence is `reference-measurement.repository.ts`, and the profile UI is `profile-body-composition-reference.tsx`. Keep device/date/source provenance, direct report values, and arithmetic derivatives distinct. The forecast consumes report weight and direct fat mass when provided (otherwise derives fat mass from report body-fat percentage), and reported ECW replaces the pre-existing ECF estimate at/after `measuredOn`; it closes residual lean mass against the existing as-of glycogen, then continues the existing dynamic-RMR and simulator equations. Forecast-only TBW/ICW outputs use reported compartments as a dated anchor; future ICW changes only through the existing glycogen-associated-water transition, ECW through the existing ECF transition, and TBW/ECW-to-TBW are projected from those compartments. FFM, SMM, segmental values, BMR, BMI/SMI, score, and impedance remain dated report values without a compatible independent model state; do not infer new compartments or equate BMR to RMR. This path never rewrites daily observations, saved DailyModelState, V7 snapshots, or prior outputs. Do not apply a universal device correction, treat reference ranges as measurement error, infer uncertainty for derived compartments, or change parameters the report does not measure.
 - Preserve Garmin mechanical priority, manual MS100 priority, reconciliation, distance conservation, occupational deduplication, strength-estimate freshness, partial coverage, Unified uncertainty, and forecast donor filtering unless the task explicitly changes them.
 - Default active model remains isolated from staged selection versions. Do not activate staged selection-v1 by default.
 - Keep staged versus active visibility and exact activation rollback semantics intact.
@@ -110,6 +110,17 @@ no healthy prior app, do not claim continuous Blue-Green availability; preserve
 maintenance and use only the separately authorized schema/recovery serving mode
 that proves the exact schema marker and candidate readiness before route cutover.
 Explain that maintenance window explicitly in release evidence.
+
+For the InBody `reportData` schema expansion only, the migration runbook permits
+the explicitly owner-authorized `online-inbody-expansion` path when its exact
+pending set and healthy serving topology pass all signed preflight checks. It
+must keep the old app and public route serving, use the short DDL lock timeout,
+and abort on changed topology or lock contention. Afterward, use the separate
+ordinary exact-SHA `blue-green-serving` app release. Never substitute
+maintenance/non-serving mode for this online expansion or call the schema step
+itself a Blue-Green deployment. The exact pending migration fails its initial
+read-only preflight if maintenance mode is selected; that snapshot does not
+reattach app networking or change the route.
 
 ## Tooling notes
 

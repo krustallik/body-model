@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, isExactInBodyReportDataExpansion, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -508,7 +508,7 @@ describe("production schema signature normalization", () => {
       getExpectedSchemaObjectNames(TRAINING_SESSION_CONTEXT_MANIFEST.id),
       TRAINING_SESSION_CONTEXT_MANIFEST.id,
     );
-    for (const tableName of ["DailyHealthData", "HealthSyncSnapshot", "Workout"]) {
+    for (const tableName of ["BodyCompositionReferenceMeasurement", "DailyHealthData", "HealthSyncSnapshot", "Workout"]) {
       expect(TRAINING_SESSION_CONTEXT_MANIFEST.ddlLockTargets)
         .toContainEqual({ tableName, requiredLockMode: "AccessExclusiveLock" });
       expect(renderedPreflight)
@@ -1247,6 +1247,9 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(recoveryInvocation?.[0]).not.toContain('CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH"');
     expect(preflight).toContain('production-db-target.sh\\" --preflight bodycast-db-prod');
     expect(preflight).toContain('PRESERVED_APP_ISOLATION=0');
+    const readonlySnapshotStart = preflight.indexOf('PRESERVED_APP_ISOLATION=0');
+    const readonlySnapshotEnd = preflight.indexOf('REMOTE_COMMAND=', readonlySnapshotStart);
+    expect(preflight.slice(readonlySnapshotStart, readonlySnapshotEnd)).not.toContain('PRESERVED_APP_ISOLATION=1');
     expect(preflight).toContain('BODYCAST_PRODUCTION_REPO_ROOT="$deploy_path"');
     expect(preflight).toContain('git -C "$deploy_path" fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main');
     expect(preflight).toContain('Canonical main changed before the exact-SHA prior-app recovery/snapshot step.');
@@ -1261,7 +1264,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflight).toContain(`trap 'rm -rf -- "$stage"' EXIT`);
     const productionCheckoutOriginGate = preflight.indexOf('ORIGIN_URL="$(git remote get-url origin)"');
     const productionCheckoutFetch = preflight.indexOf('git fetch --no-tags origin "$RELEASE_SHA"');
-    const productionPreMaintenanceGate = preflight.indexOf('node scripts/production-migration-preflight.mjs --pre-maintenance');
+    const productionPreMaintenanceGate = preflight.indexOf('PREFLIGHT_MODE=--pre-maintenance');
     const productionMaintenanceCutover = preflight.indexOf('exec bash scripts/production-traffic-cutover.sh maintenance');
     expect(productionCheckoutOriginGate).toBeGreaterThan(-1);
     expect(preflight.indexOf('GITHUB_DEPLOY_KEY="/root/.ssh/bodycast_github_deploy"', productionCheckoutOriginGate)).toBeGreaterThan(productionCheckoutOriginGate);
@@ -1399,6 +1402,85 @@ describe("V5 closed migration manifest and full pending set", () => {
     const stale = { ...report, writerDrain: { ...report.writerDrain, observedAt: new Date(now - 31_000).toISOString() } };
     expect(evaluateProductionPreflight(stale, dirs, ACTIVE_ENERGY_UNIFIED_MANIFEST.id,
       { preMaintenance: true, now }).blockers.join(" ")).toContain("stale or from the future");
+  });
+
+  it("admits online execution only for the exact InBody expansion on the unchanged serving topology", async () => {
+    const pending = "20261206120000_store_inbody_report_data";
+    const prior = [
+      "20261128120000_scope_v7_source_invalidation_by_profile",
+      "20261129120000_backfill_v7_profile_invalidation",
+      "20261202120000_manual_model_recalculation_generation",
+      "20261202130000_health_sync_preferences",
+      "20261203120000_manual_retrospective_training_date",
+      "20261203140000_body_composition_reference_measurement",
+      "20261204100000_allow_unquantified_body_composition_reference",
+      "20261205120000_add_knee_friendly_training_exercises",
+    ];
+    const migrationRoot = new URL("../prisma/migrations/", import.meta.url);
+    const dirs = (await readdir(migrationRoot, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory() && /^\d{14}_[A-Za-z0-9_]+$/.test(entry.name) && entry.name < pending)
+      .map((entry) => entry.name).sort();
+    dirs.push(pending);
+    expect(prior.every((name) => dirs.includes(name))).toBe(true);
+    const report = validTrainingSessionContextPreflightReport();
+    const checksums = {};
+    for (const name of dirs) {
+      const migration = await readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url));
+      checksums[name] = sha256(migration);
+    }
+    report.migrations = dirs.filter((name) => name !== pending)
+      .map((name) => migrationRow({ name, sha256: checksums[name] }));
+    const trainingManifest = TRAINING_SESSION_CONTEXT_MANIFEST;
+    const absentAfterTraining = new Set(trainingManifest.postflightAbsentObjects);
+    report.objects = getProductionSchemaInventoryObjectNames(trainingManifest.id).map((name) => {
+      const reportDataColumn = name === "BodyCompositionReferenceMeasurement.reportData";
+      const schemaVersionCheck = name === "BodyCompositionReferenceMeasurement_schema_version_check";
+      const present = !reportDataColumn && !absentAfterTraining.has(name);
+      const signature = !present ? null
+        : schemaVersionCheck ? 'c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("schemaVersion" = 1)'
+          : trainingManifest.postflightSignatureEquals[name]
+            ?? trainingManifest.postflightSignatureIncludes[name]
+            ?? trainingManifest.requiredObjectSignatureEquals[name]
+            ?? trainingManifest.requiredObjectSignatureIncludes[name]
+            ?? "reviewed-signature";
+      const kind = !present ? "missing" : name.startsWith("function:") ? "function"
+        : name.startsWith("trigger:") ? "trigger" : name.includes(".") ? "column"
+          : name.endsWith("_idx") ? "index" : "reviewed";
+      return { name, present, kind, signature };
+    });
+    report.tables = Object.fromEntries(trainingManifest.requiredTablesBefore.map((name) => [name,
+      { exists: true, estimatedRows: 1, totalBytes: 128 }]));
+    report.writerDrain.observedAt = new Date(now).toISOString();
+    report.writerDrain.topology = {
+      schemaVersion: 1, contract: PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT, ready: true, blockers: [],
+      observedAt: new Date(now).toISOString(),
+      app: { name: "bodycast-app-prod", containerId: "a".repeat(64), imageId: `sha256:${"b".repeat(64)}`,
+        state: "running", health: "healthy", restartPolicy: "unless-stopped", releaseSha: "c".repeat(40), role: "owner" },
+      database: { name: "bodycast-db-prod", containerId: "d".repeat(64), state: "running", health: "healthy",
+        publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
+      backendNetwork: { name: "bodycast-backend-prod", containers: ["bodycast-app-prod", "bodycast-db-prod"] },
+      caddy: { name: "gymbeam-caddy", state: "running", configValidated: true },
+      routeFile: { verified: true, servingResponse: true, maintenanceResponse: false,
+        containsReverseProxy: true, sha256: "e".repeat(64) },
+    };
+    const result = evaluateProductionPreflight(report, dirs, TRAINING_SESSION_CONTEXT_MANIFEST.id,
+      { onlineExpansion: true, now, migrationChecksums: checksums });
+    expect(result.pending).toEqual([pending]);
+    expect(result.readyForOnlineExpansion, result.blockers.join(" | ")).toBe(true);
+    expect(result.readyForOwnerAuthorization).toBe(true);
+    expect(result.writerDrainReady).toBe(false);
+
+    const maintenance = structuredClone(report);
+    maintenance.writerDrain.topology.routeFile = { ...maintenance.writerDrain.topology.routeFile,
+      servingResponse: false, maintenanceResponse: true, containsReverseProxy: false };
+    expect(evaluateProductionPreflight(maintenance, dirs, TRAINING_SESSION_CONTEXT_MANIFEST.id,
+      { onlineExpansion: true, now, migrationChecksums: checksums }).blockers.join(" ")).toContain("remain on the verified serving route");
+
+    const conflicting = structuredClone(report);
+    conflicting.conflictingLocks.push({ relation: "BodyCompositionReferenceMeasurement", mode: "AccessShareLock",
+      requiredLockMode: "AccessExclusiveLock", granted: true });
+    expect(evaluateProductionPreflight(conflicting, dirs, TRAINING_SESSION_CONTEXT_MANIFEST.id,
+      { onlineExpansion: true, now, migrationChecksums: checksums }).blockers.join(" ")).toContain("lock(s) conflict");
   });
 
   it("accepts only the exact PostgreSQL 17 restored Training checks in the Auth baseline", () => {
@@ -1974,6 +2056,29 @@ describe("V5 closed migration manifest and full pending set", () => {
     }).blockers.join(" ")).toContain("checksum differs");
   });
 
+  it("permits online InBody expansion only for the exact reviewed pending set and prior history", () => {
+    const previousMigrations = [
+      "20261128120000_scope_v7_source_invalidation_by_profile",
+      "20261129120000_backfill_v7_profile_invalidation",
+      "20261202120000_manual_model_recalculation_generation",
+      "20261202130000_health_sync_preferences",
+      "20261203120000_manual_retrospective_training_date",
+      "20261203140000_body_composition_reference_measurement",
+      "20261204100000_allow_unquantified_body_composition_reference",
+      "20261205120000_add_knee_friendly_training_exercises",
+    ];
+    const applied = new Set(previousMigrations);
+    const pending = ["20261206120000_store_inbody_report_data"];
+    expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending, applied)).toBe(true);
+    expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id,
+      [...pending, "20261206130000_other_change"], applied)).toBe(false);
+    expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending,
+      new Set(previousMigrations.slice(0, -1)))).toBe(false);
+    expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending,
+      new Set([...previousMigrations, "20261207120000_future_migration"]))).toBe(false);
+    expect(isExactInBodyReportDataExpansion(AUTH_MULTIUSER_MANIFEST.id, pending, applied)).toBe(false);
+  });
+
   it("checks the post-prior-migration InBody baseline when only reportData remains pending", () => {
     const previousMigrations = [
       "20261128120000_scope_v7_source_invalidation_by_profile",
@@ -2008,9 +2113,10 @@ describe("V5 closed migration manifest and full pending set", () => {
       'c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("schemaVersion" = 1)';
 
     const result = evaluateProductionPreflight(report, migrationDirectories, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
-      migrationChecksums: checksums,
+      preMaintenance: true, now, migrationChecksums: checksums,
     });
-    expect(result.readyForOwnerAuthorization, result.blockers.join(" | ")).toBe(true);
+    expect(result.readyForPreMaintenance).toBe(false);
+    expect(result.blockers.join(" | ")).toContain("requires online expansion mode; maintenance mode is prohibited");
     expect(result.pending).toEqual([pendingMigration]);
     expect(result.blockers.join(" | ")).not.toMatch(/Migration output objects already exist|Prior migration output objects should be absent|pre-migration schema signatures differ|pre-migration schema objects already contain/);
 
@@ -2752,7 +2858,9 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(migrate).toContain("MIGRATE_PRODUCTION:[0-9a-f]{40}:[0-9a-f]{64}");
     expect(migrate).toContain("BODYCAST_MIGRATION_CONFIRMATION: ${{ inputs.confirmation }}");
     expect(migrate).not.toContain("FORWARD_RESUME_FAILED_RUN_ID");
-    expect(migrate).not.toContain("MIGRATION_EXECUTION_MODE");
+    expect(migrate).toContain("BODYCAST_MIGRATION_EXECUTION_MODE");
+    expect(migrate).toContain("needs.authorize.outputs.execution_mode == 'online-inbody-expansion' && 'online-expansion' || 'maintenance'");
+    expect(preflight).toContain("needs.authorize.outputs.execution_mode == 'online-inbody-expansion' && 'online-expansion' || 'maintenance'");
     expect(migrate).toContain("signed-migration-context/authorization-envelope.json");
     for (const forbidden of ["execution-signer", "execution-key-certificate", "executionPrivateKeyPem", "--delegate", "--attest", "migration-run.json", "current-migration-run.json"]) {
       expect(migrate).not.toContain(forbidden);

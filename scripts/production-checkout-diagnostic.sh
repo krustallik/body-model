@@ -246,6 +246,21 @@ WITH other_client_backends AS (
     "attemptCount" AS attempt_count,
     "requestedGeneration" AS requested_generation,
     "completedGeneration" AS completed_generation,
+    CASE "lastErrorType"
+      WHEN 'PhysiologyV7ConcurrentSourceChangeError' THEN 'PhysiologyV7ConcurrentSourceChangeError'
+      WHEN 'NoActiveModelEpisodeError' THEN 'NoActiveModelEpisodeError'
+      WHEN 'PrismaClientKnownRequestError' THEN 'PrismaClientKnownRequestError'
+      WHEN 'PrismaClientInitializationError' THEN 'PrismaClientInitializationError'
+      WHEN 'StalledWorkerProgress' THEN 'StalledWorkerProgress'
+      WHEN 'TrainingRefreshWorkerLeaseLostError' THEN 'TrainingRefreshWorkerLeaseLostError'
+      WHEN 'TypeError' THEN 'TypeError'
+      WHEN 'RangeError' THEN 'RangeError'
+      WHEN 'Error' THEN 'Error'
+      ELSE CASE WHEN "lastErrorType" IS NULL THEN 'none' ELSE 'other' END
+    END AS last_error_type,
+    CASE WHEN "lastErrorAt" IS NULL THEN NULL::bigint
+      ELSE GREATEST(0, floor(EXTRACT(EPOCH FROM (clock_timestamp() - "lastErrorAt")))::bigint)
+    END AS last_error_age_seconds,
     'none'::text AS progress_stage,
     NULL::bigint AS progress_age_seconds
   FROM "HealthSyncRefreshJob"
@@ -262,6 +277,21 @@ WITH other_client_backends AS (
     "attemptCount" AS attempt_count,
     "requestedGeneration" AS requested_generation,
     "completedGeneration" AS completed_generation,
+    CASE "lastErrorType"
+      WHEN 'PhysiologyV7ConcurrentSourceChangeError' THEN 'PhysiologyV7ConcurrentSourceChangeError'
+      WHEN 'NoActiveModelEpisodeError' THEN 'NoActiveModelEpisodeError'
+      WHEN 'PrismaClientKnownRequestError' THEN 'PrismaClientKnownRequestError'
+      WHEN 'PrismaClientInitializationError' THEN 'PrismaClientInitializationError'
+      WHEN 'StalledWorkerProgress' THEN 'StalledWorkerProgress'
+      WHEN 'TrainingRefreshWorkerLeaseLostError' THEN 'TrainingRefreshWorkerLeaseLostError'
+      WHEN 'TypeError' THEN 'TypeError'
+      WHEN 'RangeError' THEN 'RangeError'
+      WHEN 'Error' THEN 'Error'
+      ELSE CASE WHEN "lastErrorType" IS NULL THEN 'none' ELSE 'other' END
+    END AS last_error_type,
+    CASE WHEN "lastErrorAt" IS NULL THEN NULL::bigint
+      ELSE GREATEST(0, floor(EXTRACT(EPOCH FROM (clock_timestamp() - "lastErrorAt")))::bigint)
+    END AS last_error_age_seconds,
     CASE "lastProgressStage"
       WHEN 'claimed' THEN 'claimed'
       WHEN 'invalidate-replay-suffix' THEN 'invalidate-replay-suffix'
@@ -310,6 +340,8 @@ WITH other_client_backends AS (
       || ',' || queue_name || '_backoff=' || backoff_count::text
       || ',' || queue_name || '_not_due=' || not_due_count::text
       || ',' || queue_name || '_last_error=' || last_error_count::text
+      || ',' || queue_name || '_last_error_type=' || last_error_type
+      || ',' || queue_name || '_last_error_age_seconds=' || COALESCE(last_error_age_seconds::text, 'none')
       || ',' || queue_name || '_fence_error=' || fence_error_count::text
       || ',' || queue_name || '_max_cumulative_attempts=' || max_cumulative_attempts::text
       || ',' || queue_name || '_requested_generation=' || requested_generation::text
@@ -328,6 +360,8 @@ WITH other_client_backends AS (
       count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.in_backoff) AS backoff_count,
       count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.not_due) AS not_due_count,
       count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_error) AS last_error_count,
+      COALESCE(max(refresh_rows.last_error_type) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_error), 'none') AS last_error_type,
+      max(refresh_rows.last_error_age_seconds) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_error) AS last_error_age_seconds,
       count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_source_fence_error) AS fence_error_count,
       COALESCE(max(refresh_rows.attempt_count) FILTER (WHERE refresh_rows.pending), 0) AS max_cumulative_attempts,
       COALESCE(max(refresh_rows.requested_generation) FILTER (WHERE refresh_rows.pending), 0) AS requested_generation,
@@ -811,7 +845,7 @@ BASH
     printf '__diagnostic_query_error__|invalid-activity-result-shape\n'
     return 1
   }
-  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,health_requested_generation=[0-9]+,health_completed_generation=[0-9]+,health_progress_stage=none,health_progress_age_seconds=none,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,training_requested_generation=[0-9]+,training_completed_generation=[0-9]+,training_progress_stage=[a-z0-9_-]+,training_progress_age_seconds=(none|[0-9]+),convergence_fence_present=[01],convergence_fence_live_owner=[01]$ ]] || {
+  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),health_last_error_age_seconds=(none|[0-9]+),health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,health_requested_generation=[0-9]+,health_completed_generation=[0-9]+,health_progress_stage=none,health_progress_age_seconds=none,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),training_last_error_age_seconds=(none|[0-9]+),training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,training_requested_generation=[0-9]+,training_completed_generation=[0-9]+,training_progress_stage=[a-z0-9_-]+,training_progress_age_seconds=(none|[0-9]+),convergence_fence_present=[01],convergence_fence_live_owner=[01]$ ]] || {
     printf '__diagnostic_query_error__|invalid-queue-result-shape\n'
     return 1
   }

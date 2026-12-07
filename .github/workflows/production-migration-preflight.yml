@@ -487,7 +487,7 @@ jobs:
             > "$RUNNER_TEMP/pre-maintenance-result.json"; then
             :
           else
-            node --input-type=module - "$RUNNER_TEMP/pre-maintenance-result.json" <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+            node --input-type=module - "$RUNNER_TEMP/pre-maintenance-result.json" <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
           import { readFileSync } from "node:fs";
           const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
           const allowedCodes = new Set([

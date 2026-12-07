@@ -36,7 +36,7 @@ function inspectPreviousApp(containerId = null, containerName = "bodycast-app-pr
     throw new Error("Previous-app Docker slot is not an approved BodyCast app container.");
   }
   const identifier = containerId ?? containerName;
-  const containerJson = execFileSync("docker", ["inspect", identifier], {
+  const containerJson = execFileSync("bash", ["--noprofile", "--norc", "-c", "exec docker inspect \"$1\"", "bodycast-inspect", identifier], {
     encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 4 * 1024 * 1024,
   });
   const containers = JSON.parse(containerJson);

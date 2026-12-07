@@ -50,6 +50,10 @@ if (args[0] === "compose") {
 if (args[0] === "inspect") {
   const format = args[2] ?? "";
   const isDb = target === "bodycast-db-prod";
+  if (!isDb && target === (process.env.BODYCAST_FAKE_APP_ID ?? "${appId}") && format === "{{.Name}}") {
+    emit(process.env.BODYCAST_FAKE_APP_NAME ?? "/bodycast-app-prod");
+    process.exit(0);
+  }
   if (isDb && format.includes("{{.Id}}|{{.Name}}|{{with index .NetworkSettings.Networks")) {
     emit("${dbId}|/bodycast-db-prod|172.20.0.2\\n");
     process.exit(0);
@@ -247,6 +251,15 @@ describe("preserved isolated app writer drain", () => {
       expect(`${result.stdout}${result.stderr}`).not.toContain("TEST_PASSWORD");
     }
   }, 20_000);
+
+  it.skipIf(!bashAvailable)("rejects slot lookup when the immutable captured app ID does not match", () => {
+    const f = fixture();
+    const result = runDrain(f, { BODYCAST_FAKE_APP_ID: "e".repeat(64) });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).not.toContain('"ready":true');
+    expect(existsSync(f.networkStatePath)).toBe(false);
+  });
 
   it.skipIf(!bashAvailable)("requires captured healthy pre-maintenance identity and exact maintenance routing", () => {
     const missingIdentity = fixture();

@@ -87,6 +87,25 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
     expect(JSON.stringify(diagnostics)).not.toContain("private-password");
   });
 
+  it("reports pre-migration schema gaps and signature mismatches with reviewed object names", () => {
+    const table = "BodyCompositionReferenceMeasurement";
+    const index = "StrengthDiarySession_profileId_trainingLocalDate_idx";
+    const exactIndex = "BodyCompositionReferenceMeasurement_profileId_measuredOn_deviceModelKey_key";
+    const blockers = [
+      `Required pre-migration schema objects are missing: ${table}.`,
+      `Required pre-migration schema signatures differ from the reviewed baseline: ${index}.`,
+      `Required exact pre-migration schema signatures differ from the reviewed baseline: ${exactIndex}, private@example.com.`,
+    ];
+    const diagnostics = safeSchemaMigrationDiagnostics(blockers, [table, index, exactIndex]);
+
+    expect(diagnostics).toEqual([
+      { blockerIndex: 0, code: "pre-migration-schema-object-missing", objectCount: 1, objects: [table] },
+      { blockerIndex: 1, code: "pre-migration-schema-signature-mismatch", objectCount: 1, objects: [index] },
+      { blockerIndex: 2, code: "pre-migration-exact-schema-signature-mismatch", objectCount: 2, objects: [exactIndex] },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
+  });
+
   it("identifies each unmatched migration-category blocker without exposing blocker text", () => {
     const blockers = [
       "Applied migration 20261201090000_training_session_context checksum differs from its exact release file.",
@@ -1248,6 +1267,8 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflight).toContain("result.safeSchemaMigrationDiagnostics");
     expect(preflight).toContain("getProductionSchemaInventoryObjectNames(process.argv[3])");
     expect(preflight).toContain("### Safe schema/migration-object details");
+    expect(preflight).toContain("pre-migration-schema-signature-mismatch");
+    expect(preflight).toContain("pre-migration-exact-schema-signature-mismatch");
     expect(preflight).toContain("safeUnclassifiedMigrationHistoryBlockerIndexes(");
     expect(preflight).toContain("migration-history-details-unclassified: blocker #");
     expect(preflight).toContain("raw text withheld");

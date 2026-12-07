@@ -169,6 +169,8 @@ export function safeBlockerCategories(blockers) {
 }
 
 const MIGRATION_HISTORY_DIAGNOSTIC_PATTERNS = Object.freeze([
+  ["invalid-migration-history-row", /^(Production migration history contains an invalid row\.)$/],
+  ["release-checksum-inventory-unavailable", /^(Exact current-release migration file checksums are unavailable or incomplete\.)$/],
   ["unexpected-migration", /^Database contains migration rows absent from this release tree: (.+)\.$/],
   ["incomplete-migration", /^Incomplete\/failed migration rows exist: (.+)\.$/],
   ["rolled-back-migration", /^Rolled-back migration rows require manual review: (.+)\.$/],
@@ -197,6 +199,10 @@ export function safeMigrationHistoryDiagnostics(blockers, allowedMigrationNames)
     for (const [code, pattern] of MIGRATION_HISTORY_DIAGNOSTIC_PATTERNS) {
       const match = pattern.exec(blocker);
       if (!match) continue;
+      if (code === "invalid-migration-history-row" || code === "release-checksum-inventory-unavailable") {
+        diagnostics.push({ blockerIndex, code, migrationCount: 0, migrations: [] });
+        break;
+      }
       const candidates = match[1].split(",").map((name) => name.trim()).filter(Boolean);
       const migrations = code === "unexpected-migration" ? [] : candidates.filter((name) =>
         /^\d{14}_[A-Za-z0-9_]+$/.test(name) && allowed.has(name));

@@ -517,6 +517,7 @@ jobs:
             "unexpected-migration", "incomplete-migration", "rolled-back-migration", "duplicate-migration-history",
             "malformed-migration-row", "stage02-checksum-mismatch", "stage02-not-successful", "release-checksum-mismatch",
             "partial-manifest-history", "required-prior-checksum-mismatch", "required-prior-not-successful",
+            "invalid-migration-history-row", "release-checksum-inventory-unavailable",
           ]);
           if (!Array.isArray(result.blockers) || result.blockers.some((item) => typeof item !== "string")) {
             throw new Error("Pre-maintenance blocker payload is malformed.");
@@ -533,13 +534,24 @@ jobs:
           if (!Array.isArray(result.safeMigrationHistoryDiagnostics)
             || result.safeMigrationHistoryDiagnostics.some((item) => !item || !allowedCodes.has(item.code)
               || !Number.isSafeInteger(item.blockerIndex) || item.blockerIndex < 0 || item.blockerIndex >= result.blockers.length
-              || !Number.isSafeInteger(item.migrationCount) || item.migrationCount < 1
+              || !Number.isSafeInteger(item.migrationCount)
+              || item.migrationCount < (new Set(["invalid-migration-history-row", "release-checksum-inventory-unavailable"]).has(item.code) ? 0 : 1)
               || !Array.isArray(item.migrations)
+              || (new Set(["invalid-migration-history-row", "release-checksum-inventory-unavailable"]).has(item.code)
+                && (item.migrationCount !== 0 || item.migrations.length !== 0))
               || item.migrations.some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name)))) {
             throw new Error("Pre-maintenance migration history diagnostics are malformed.");
           }
           process.stdout.write("### Safe migration-history details\n");
           for (const item of result.safeMigrationHistoryDiagnostics) {
+            if (item.code === "invalid-migration-history-row") {
+              process.stdout.write("- invalid-migration-history-row: an invalid migration row exists; raw row details withheld\n");
+              continue;
+            }
+            if (item.code === "release-checksum-inventory-unavailable") {
+              process.stdout.write("- release-checksum-inventory-unavailable: exact current-release checksum inventory unavailable\n");
+              continue;
+            }
             const names = item.migrations.length ? ` (${item.migrations.join(", ")})` : " (name withheld: not in reviewed release tree)";
             process.stdout.write(`- ${item.code}: ${item.migrationCount} migration row(s)${names}\n`);
           }

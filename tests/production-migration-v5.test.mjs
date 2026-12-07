@@ -55,6 +55,8 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
     const unexpected = "20261202100000_unknown_legacy_step";
     const diagnostics = safeMigrationHistoryDiagnostics([
       `Applied migration ${reviewed} checksum differs from its exact release file.`,
+      "Exact current-release migration file checksums are unavailable or incomplete.",
+      "Production migration history contains an invalid row.",
       `Database contains migration rows absent from this release tree: ${unexpected}.`,
       "Production migration history row private@example.com has an unknown or malformed execution state.",
       "Database endpoint is postgres://private-user:private-password@private-host/private-db.",
@@ -62,8 +64,10 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
 
     expect(diagnostics).toEqual([
       { blockerIndex: 0, code: "release-checksum-mismatch", migrationCount: 1, migrations: [reviewed] },
-      { blockerIndex: 1, code: "unexpected-migration", migrationCount: 1, migrations: [] },
-      { blockerIndex: 2, code: "malformed-migration-row", migrationCount: 1, migrations: [] },
+      { blockerIndex: 1, code: "release-checksum-inventory-unavailable", migrationCount: 0, migrations: [] },
+      { blockerIndex: 2, code: "invalid-migration-history-row", migrationCount: 0, migrations: [] },
+      { blockerIndex: 3, code: "unexpected-migration", migrationCount: 1, migrations: [] },
+      { blockerIndex: 4, code: "malformed-migration-row", migrationCount: 1, migrations: [] },
     ]);
     expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
     expect(JSON.stringify(diagnostics)).not.toContain("private-password");

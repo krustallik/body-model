@@ -21,7 +21,11 @@ vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({
 }));
 
 import { forecastModelEpisode } from "@/modules/model-forecast/model-forecast.service";
-import { applyInBodyForecastBaseline } from "@/modules/model-forecast/inbody-forecast-baseline";
+import {
+  applyInBodyForecastBaseline,
+  createInBodyWaterProjectionAnchor,
+  projectInBodyWaterCompartments,
+} from "@/modules/model-forecast/inbody-forecast-baseline";
 import { toNoisyBodyCompositionReference } from "@/modules/body-composition/reference-measurement.adapter";
 import { reconstructBodyWeightKg } from "@/model/body-composition/state";
 import { persistedEpisodeFixture, sourceDay } from "./model-episode-fixtures";
@@ -51,7 +55,15 @@ function clientWithInBody(reference: {
   id: number;
   measuredOn: string;
   bodyFatPercent: number;
-  reportData?: { bodyComposition?: { totalBodyWaterL?: number }; water?: { extracellularWaterL?: number; segmentalEcwToTbw: Record<string, number> } };
+  reportData?: {
+    bodyComposition?: { totalBodyWaterL?: number };
+    water?: {
+      intracellularWaterL?: number;
+      extracellularWaterL?: number;
+      ecwToTbw?: number;
+      segmentalEcwToTbw: Record<string, number>;
+    };
+  };
 }) {
   return {
     profile: {
@@ -166,6 +178,78 @@ describe("dated InBody forecast calibration", () => {
     expect(result.state.extracellularFluidDeviationLiters).toBe(0);
     expect(result.state.fatMassKg).toBe(16.1);
     expect(reconstructBodyWeightKg(result.state)).toBeCloseTo(80, 10);
+  });
+
+  it("projects dated TBW and ICW through the existing glycogen-water and ECF transitions", () => {
+    const reference = toNoisyBodyCompositionReference({
+      id: 510,
+      measuredOn: "2026-08-23",
+      enteredAt: "2026-08-24T10:00:00.000Z",
+      source: "INBODY",
+      deviceModel: "InBody 580",
+      protocolNotes: null,
+      weightKg: 80,
+      bodyFatPercent: 20,
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      schemaVersion: 2,
+      reportData: {
+        bodyComposition: { totalBodyWaterL: 40 },
+        water: { intracellularWaterL: 25, extracellularWaterL: 15, ecwToTbw: 0.375, segmentalEcwToTbw: {} },
+      },
+    });
+    const anchor = createInBodyWaterProjectionAnchor({ reference, baselineGlycogenKg: 0.5 });
+    expect(anchor).toEqual({
+      totalBodyWaterL: 40,
+      intracellularWaterL: 25,
+      extracellularWaterL: 15,
+      baselineModelGlycogenKg: 0.5,
+    });
+    const projected = projectInBodyWaterCompartments({
+      anchor: anchor!,
+      state: {
+        ...episode.initialState,
+        glycogenKg: 0.6,
+        baselineExtracellularFluidLiters: 15,
+        extracellularFluidDeviationLiters: 0.2,
+      },
+    });
+    expect(projected.intracellularWaterL).toBeCloseTo(25 + 0.27, 10);
+    expect(projected.extracellularWaterL).toBeCloseTo(15.2, 10);
+    expect(projected.totalBodyWaterL).toBeCloseTo(40.47, 10);
+    expect(projected.ecwToTbw).toBeCloseTo(15.2 / 40.47, 10);
+  });
+
+  it("exposes InBody water inputs in future forecast dates without changing unrelated energy projections", async () => {
+    const forecast = async (totalBodyWaterL: number, intracellularWaterL: number, ratio: number) => {
+      const client = clientWithInBody({
+        id: 511,
+        measuredOn: "2026-08-23",
+        bodyFatPercent: 21.5,
+        reportData: {
+          bodyComposition: { totalBodyWaterL },
+          water: { intracellularWaterL, extracellularWaterL: 15, ecwToTbw: ratio, segmentalEcwToTbw: {} },
+        },
+      });
+      return forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, client as never);
+    };
+    const first = await forecast(40, 25, 0.375);
+    const second = await forecast(42, 27, 0.357);
+    expect(first.status).toBe("ok");
+    expect(second.status).toBe("ok");
+    if (first.status !== "ok" || second.status !== "ok") return;
+    expect(first.dates[0]?.inBodyWater).toBeDefined();
+    expect(second.dates[0]?.inBodyWater).toBeDefined();
+    expect(second.dates[0]!.inBodyWater!.totalBodyWaterL!.median
+      - first.dates[0]!.inBodyWater!.totalBodyWaterL!.median).toBeCloseTo(2, 8);
+    expect(second.dates[0]!.inBodyWater!.intracellularWaterL!.median
+      - first.dates[0]!.inBodyWater!.intracellularWaterL!.median).toBeCloseTo(2, 8);
+    expect(second.dates[0]!.inBodyWater!.extracellularWaterL.median)
+      .toBeCloseTo(first.dates[0]!.inBodyWater!.extracellularWaterL.median, 8);
+    expect(second.dates[0]!.physiologicalBodyWeightKg.median)
+      .toBeCloseTo(first.dates[0]!.physiologicalBodyWeightKg.median, 8);
+    expect(second.dates[0]!.tdeeKcalPerDay.median).toBeCloseTo(first.dates[0]!.tdeeKcalPerDay.median, 8);
   });
 
   it("changes future numerical fat-mass and TDEE forecasts without rewriting saved daily state", async () => {

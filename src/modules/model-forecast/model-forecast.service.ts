@@ -38,7 +38,11 @@ import { minimumGoalDate } from "@/modules/model-target-solver/goal-date";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
 import { BodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
-import { applyInBodyForecastBaseline } from "./inbody-forecast-baseline";
+import {
+  applyInBodyForecastBaseline,
+  createInBodyWaterProjectionAnchor,
+  type InBodyWaterProjectionAnchor,
+} from "./inbody-forecast-baseline";
 import {
   dataQualityChip,
   nutritionSourceChip,
@@ -479,6 +483,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   const inBodyReference = bodyCompositionReferences.at(-1) ?? null;
   let inBodyForecastState: PhysiologicalSimulatorState | null = null;
   let inBodyForecastParameters = episode.simulatorParameters;
+  let inBodyWaterAnchor: InBodyWaterProjectionAnchor | null = null;
   if (inBodyReference) {
     if (inBodyReference.measuredOn < episode.startDate) return blockedV2({
       episode,
@@ -543,6 +548,10 @@ export async function forecastModelEpisodeWithInternalArtifacts(
             dateOfBirth: profile.dateOfBirth.toISOString().slice(0, 10),
             heightCm: decimalNumber(profile.heightCm),
           },
+        });
+        inBodyWaterAnchor = createInBodyWaterProjectionAnchor({
+          reference: inBodyReference,
+          baselineGlycogenKg: baselineState.glycogenKg,
         });
       } catch (error) {
         if (!(error instanceof RangeError)) throw error;
@@ -723,6 +732,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     parameters: inBodyForecastParameters,
     personalization,
     ecfPolicy: episode.ecfPolicy,
+    inBodyWaterAnchor,
     scenario,
     reliableDonorDays: reliableDonors,
     engineeringFallbackDay,

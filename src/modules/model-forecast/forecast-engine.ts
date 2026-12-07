@@ -23,6 +23,7 @@ import {
   type RunForecastInput,
   type ScheduledBehavior,
 } from "./forecast.types";
+import { projectInBodyWaterCompartments } from "./inbody-forecast-baseline";
 
 type PathDay = {
   physiologicalBodyWeightKg: number;
@@ -37,6 +38,7 @@ type PathDay = {
   tdeeKcalPerDay: number;
   energyIntakeKcal: number;
   netActivityKcalPerDay: number;
+  inBodyWater?: ReturnType<typeof projectInBodyWaterCompartments>;
 };
 
 const METRICS = [
@@ -323,7 +325,24 @@ function summarizeDates(paths: readonly PathDay[][], startDate: string, config: 
       metric,
       empiricalPredictiveSummary(paths.map((path) => path[dayIndex][metric]), config),
     ])) as unknown as Omit<ForecastDateSummary, "date">;
-    return { date: addCalendarDays(startDate, dayIndex), ...summaries };
+    const waterSamples = paths.map((path) => path[dayIndex].inBodyWater);
+    const water = waterSamples.every((sample) => sample !== undefined)
+      ? {
+        totalBodyWaterL: waterSamples[0]!.totalBodyWaterL === null ? null : empiricalPredictiveSummary(
+          waterSamples.map((sample) => sample!.totalBodyWaterL!), config,
+        ),
+        intracellularWaterL: waterSamples[0]!.intracellularWaterL === null ? null : empiricalPredictiveSummary(
+          waterSamples.map((sample) => sample!.intracellularWaterL!), config,
+        ),
+        extracellularWaterL: empiricalPredictiveSummary(
+          waterSamples.map((sample) => sample!.extracellularWaterL), config,
+        ),
+        ecwToTbw: waterSamples[0]!.ecwToTbw === null ? null : empiricalPredictiveSummary(
+          waterSamples.map((sample) => sample!.ecwToTbw!), config,
+        ),
+      }
+      : undefined;
+    return { date: addCalendarDays(startDate, dayIndex), ...summaries, ...(water ? { inBodyWater: water } : {}) };
   });
 }
 
@@ -402,6 +421,9 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
           tdeeKcalPerDay: result.calculations.expenditure.personalizedTdeeKcalPerDay!,
           energyIntakeKcal: behavior.nutrition.caloriesKcal,
           netActivityKcalPerDay: result.calculations.expenditure.calibratedActivityKcalPerDay!,
+          ...(input.inBodyWaterAnchor ? {
+            inBodyWater: projectInBodyWaterCompartments({ anchor: input.inBodyWaterAnchor, state: result.endState }),
+          } : {}),
         });
         state = result.endState;
       }

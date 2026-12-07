@@ -4,6 +4,7 @@ import type {
   PhysiologicalSimulatorParameters,
   PhysiologicalSimulatorState,
 } from "@/model/physiological-simulator";
+import type { InBodyWaterProjectionAnchor } from "./inbody-forecast-baseline";
 import type { OccupationalCategory } from "@/model/occupational-activity";
 import type {
   ForecastWorkoutActivity,
@@ -168,6 +169,13 @@ export type ForecastDateSummary = {
   tdeeKcalPerDay: PredictiveSummary;
   energyIntakeKcal: PredictiveSummary;
   netActivityKcalPerDay: PredictiveSummary;
+  /** Present only when an as-of InBody water reference can anchor compartments. */
+  inBodyWater?: {
+    totalBodyWaterL: PredictiveSummary | null;
+    intracellularWaterL: PredictiveSummary | null;
+    extracellularWaterL: PredictiveSummary;
+    ecwToTbw: PredictiveSummary | null;
+  };
 };
 
 export type ForecastResult = {
@@ -267,6 +275,8 @@ export type RunForecastInput = {
   parameters: PhysiologicalSimulatorParameters;
   personalization: ExpenditurePersonalization;
   ecfPolicy: EcfSimulationPolicy;
+  /** Dated report anchor for forecast-only water compartment projections. */
+  inBodyWaterAnchor?: InBodyWaterProjectionAnchor | null;
   scenario: ForecastScenario;
   reliableDonorDays: readonly ForecastBehaviorDay[];
   engineeringFallbackDay?: ForecastBehaviorDay | null;

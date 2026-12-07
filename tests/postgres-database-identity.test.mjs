@@ -97,24 +97,28 @@ describe("canonical PostgreSQL endpoint identity", () => {
     expect(preflightStart).toBeGreaterThanOrEqual(0);
     expect(backupStart).toBeGreaterThan(preflightStart);
     expect(preflightStep).toContain('node scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID"');
-    expect(preflightStep).toContain(String.raw`BODYCAST_DB_PREFLIGHT_MANIFEST=\"$MANIFEST_ID\" APP_HOST=`);
+    expect(preflightStep).toContain(String.raw`BODYCAST_DB_PREFLIGHT_MANIFEST=\"$MANIFEST_ID\" BODYCAST_ONLINE_INBODY_EXPANSION=\"$ONLINE_FLAG\" APP_HOST=`);
   });
 
   it("keeps the standard encrypted backup tied to the captured container ID", async () => {
     const workflow = (await readFile(new URL("../.github/workflows/production-migration-preflight.yml", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
     const targetStart = workflow.indexOf("      - name: Verify production container, PostgreSQL clients, and storage headroom");
     const preMaintenanceDbProbe = workflow.indexOf("--pre-maintenance-snapshot bodycast-db-prod", targetStart);
-    const preMaintenanceEvaluator = workflow.indexOf("production-migration-preflight.mjs --pre-maintenance --manifest", targetStart);
+    const preMaintenanceEvaluatorMode = workflow.indexOf("PREFLIGHT_MODE=--pre-maintenance", targetStart);
+    const preMaintenanceEvaluator = workflow.indexOf('node scripts/production-migration-preflight.mjs "$PREFLIGHT_MODE" --manifest', targetStart);
     const maintenanceStart = workflow.indexOf("      - name: Enter maintenance and drain the old app before backup");
-    const postMaintenancePreflight = workflow.indexOf("production-migration-preflight.mjs --preflight --manifest");
+    const postMaintenancePreflightMode = workflow.indexOf("REPORT_PREFLIGHT_MODE=--preflight");
+    const postMaintenancePreflight = workflow.indexOf('node scripts/production-migration-preflight.mjs "$REPORT_PREFLIGHT_MODE" --manifest');
     const backupStart = workflow.indexOf("      - name: Capture pg_dump start on production host and create encrypted backup");
     const restoreStart = workflow.indexOf("      - name: Restore snapshot, compare source state, and rehearse exact migrations");
     expect(targetStart).toBeGreaterThanOrEqual(0);
     expect(preMaintenanceDbProbe).toBeGreaterThan(targetStart);
-    expect(preMaintenanceEvaluator).toBeGreaterThan(preMaintenanceDbProbe);
+    expect(preMaintenanceEvaluatorMode).toBeGreaterThan(preMaintenanceDbProbe);
+    expect(preMaintenanceEvaluator).toBeGreaterThan(preMaintenanceEvaluatorMode);
     expect(preMaintenanceEvaluator).toBeLessThan(maintenanceStart);
     expect(maintenanceStart).toBeGreaterThan(targetStart);
-    expect(postMaintenancePreflight).toBeGreaterThan(maintenanceStart);
+    expect(postMaintenancePreflightMode).toBeGreaterThan(maintenanceStart);
+    expect(postMaintenancePreflight).toBeGreaterThan(postMaintenancePreflightMode);
     expect(postMaintenancePreflight).toBeLessThan(backupStart);
     expect(backupStart).toBeGreaterThan(maintenanceStart);
     expect(backupStart).toBeGreaterThan(targetStart);
@@ -132,7 +136,8 @@ describe("canonical PostgreSQL endpoint identity", () => {
     expect(targetStep).toContain("RUNNER_DOCKER_ROOT=\"$(docker info --format '{{.DockerRootDir}}')\"");
     expect(targetStep).toContain("RUNNER_DOCKER_FREE_BYTES");
     expect(targetStep).toContain("RUNNER_TEMP_DEVICE");
-    expect(targetStep).toContain("--pre-maintenance --manifest \"$MANIFEST_ID\"");
+    expect(targetStep).toContain('PREFLIGHT_MODE=--pre-maintenance');
+    expect(targetStep).toContain('node scripts/production-migration-preflight.mjs "$PREFLIGHT_MODE" --manifest "$MANIFEST_ID"');
     expect(targetStep).toContain("--release-sha \"$RELEASE_SHA\"");
     expect(workflow).toContain("STORAGE_RUNNER_DOCKER_FREE_BYTES: ${{ steps.target.outputs.runner_docker_free_bytes }}");
     expect(targetStep).not.toContain("docker exec bodycast-db-prod pg_dump --version");

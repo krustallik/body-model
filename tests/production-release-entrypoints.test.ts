@@ -280,11 +280,14 @@ describe("active production release entrypoints", () => {
     expect(manifestLookupAt === -1 || manifestLookupAt > exactCheckoutAt).toBe(true);
     expect(migrateRunnerAt).toBeGreaterThan(exactCheckoutAt);
     expect(preflight).toContain("pending migrations are discovered from the exact release tree");
-    expect(preflight).not.toContain("type: choice");
-    expect(migration).not.toContain("type: choice");
+    expect(preflight).toContain("execution_mode:");
+    expect(preflight).toContain("default: online-inbody-expansion");
+    expect(preflight).toContain("type: choice");
+    expect(migration).toContain("execution_mode:");
+    expect(migration).toContain("default: online-inbody-expansion");
+    expect(migration).toContain("type: choice");
     expect(preflight).not.toMatch(/RESUME_SOURCE_RUN_ID|RESUME_MIGRATION_FAILURE_RUN_ID|FORWARD_RESUME/);
     expect(runner).toContain('"$MANIFEST_ID" == "training-session-context-v1"');
-    expect(migration).not.toContain("execution_mode");
     expect(cutover).toContain("getProductionMigrationManifest(id).ciOnly");
     expect(cutover).not.toContain('"active-energy-unified-v2" ||');
     expect(dockerfile).toContain("COPY scripts/production-writer-drain.mjs ./scripts/");
@@ -579,7 +582,8 @@ describe("active production release entrypoints", () => {
     expect(captureOrder.every((index) => index >= 0)).toBe(true);
     expect(captureOrder).toEqual([...captureOrder].sort((left, right) => left - right));
     const preflightOrder = [
-      'node scripts/production-migration-preflight.mjs --preflight',
+      'PREFLIGHT_MODE=--pre-maintenance',
+      'node scripts/production-migration-preflight.mjs "$PREFLIGHT_MODE"',
       "--verify-preflight",
       'name: Capture pg_dump start on production host and create encrypted backup',
     ].map((fragment) => workflow.indexOf(fragment));

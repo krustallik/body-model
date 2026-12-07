@@ -257,7 +257,50 @@ jobs:
         run: node scripts/production-empty-install-ledger.mjs --test
 
       - name: PostgreSQL integration tests
-        run: npm run test:integration -- ${{ matrix.testArgs }}
+        run: npm run test:integration -- --exclude=tests/integration/inbody-report-data-migration.integration.test.ts ${{ matrix.testArgs }}
+
+  inbody_report_migration_integration:
+    name: InBody reportData migration integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: docker.io/library/postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+        env:
+          POSTGRES_DB: bodycast_inbody_migration_test
+          POSTGRES_USER: bodycast_inbody_test
+          POSTGRES_PASSWORD: integration_test_password
+        ports:
+          - 55444:5432
+        options: >-
+          --health-cmd "pg_isready -U bodycast_inbody_test -d bodycast_inbody_migration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://bodycast_inbody_test:integration_test_password@127.0.0.1:55444/bodycast_inbody_migration_test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: 24
+          cache: npm
+          package-manager-cache: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client
+        run: npm run prisma:generate
+
+      - name: Run isolated InBody migration compatibility test
+        run: npm run test:integration -- tests/integration/inbody-report-data-migration.integration.test.ts
 
   auth_postgres_integration:
     name: Auth PostgreSQL integration
@@ -552,6 +595,7 @@ jobs:
       - unit
       - unit_coverage_merge
       - postgres_integration
+      - inbody_report_migration_integration
       - auth_postgres_integration
       - health_sync_preferences_integration
       - next-build
@@ -564,13 +608,14 @@ jobs:
           UNIT_RESULT: ${{ needs.unit.result }}
           UNIT_COVERAGE_RESULT: ${{ needs.unit_coverage_merge.result }}
           POSTGRES_RESULT: ${{ needs.postgres_integration.result }}
+          INBODY_MIGRATION_RESULT: ${{ needs.inbody_report_migration_integration.result }}
           AUTH_POSTGRES_RESULT: ${{ needs.auth_postgres_integration.result }}
           PREFERENCES_POSTGRES_RESULT: ${{ needs.health_sync_preferences_integration.result }}
           BUILD_RESULT: ${{ needs.next-build.result }}
           CONTAINER_RESULT: ${{ needs.container.result }}
         run: |
           set -Eeuo pipefail
-          for result in "$QUALITY_RESULT" "$UNIT_RESULT" "$UNIT_COVERAGE_RESULT" "$POSTGRES_RESULT" "$AUTH_POSTGRES_RESULT" "$PREFERENCES_POSTGRES_RESULT" "$BUILD_RESULT" "$CONTAINER_RESULT"; do
+          for result in "$QUALITY_RESULT" "$UNIT_RESULT" "$UNIT_COVERAGE_RESULT" "$POSTGRES_RESULT" "$INBODY_MIGRATION_RESULT" "$AUTH_POSTGRES_RESULT" "$PREFERENCES_POSTGRES_RESULT" "$BUILD_RESULT" "$CONTAINER_RESULT"; do
             if [[ "$result" != "success" ]]; then
               echo "::error::A required CI gate did not succeed (result: $result)."
               exit 1

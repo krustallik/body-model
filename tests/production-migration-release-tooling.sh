@@ -190,6 +190,7 @@ mkdir -p "$FIXTURE_CONTEXT"
 for context_file in authorization-envelope.json preflight-result.json preflight-evidence.json restore-result.json artifact-metadata.json; do
   : > "$FIXTURE_CONTEXT/$context_file"
 done
+printf '{"manifestId":"active-energy-unified-v2","pending":[]}\n' > "$FIXTURE_CONTEXT/preflight-result.json"
 for migration_name in \
   20261002100000_active_energy_canonical_resolution \
   20261002150000_add_production_publication_generation \

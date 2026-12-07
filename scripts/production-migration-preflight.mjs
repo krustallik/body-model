@@ -148,10 +148,10 @@ function isValidPreparedTransactionTimestamp(value) {
 const SAFE_BLOCKER_CATEGORIES = Object.freeze([
   ["data-fingerprint", /fingerprint|public-table rows|sequence state/i],
   ["schema-inventory", /schema|object signature|baseline table/i],
-  ["migration-history", /migration|_prisma_migrations/i],
   ["database-identity", /database|postgresql|endpoint|role identity/i],
   ["writer-drain", /writer|client backend/i],
   ["database-locks", /lock|prepared transaction/i],
+  ["migration-history", /migration|_prisma_migrations/i],
   ["release-integrity", /manifest|release tree|execution-integrity|git blob/i],
 ]);
 

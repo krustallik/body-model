@@ -125,6 +125,12 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
     }]);
   });
 
+  it("classifies DDL lock blockers before their incidental migration wording", () => {
+    const blocker = "1 lock(s) conflict with the exact migration DDL operations.";
+    expect(safeBlockerCategories([blocker])).toEqual(["database-locks"]);
+    expect(safeUnclassifiedMigrationHistoryBlockerIndexes([blocker])).toEqual([]);
+  });
+
   it("reports pending migration names only from the reviewed release tree", () => {
     expect(safePendingMigrationDiagnostics([
       "20261206120000_store_inbody_report_data",
@@ -3635,7 +3641,7 @@ describe("freshness boundaries, restore identity, and Prisma lock timeout", () =
       expect(run.status).toBe(1);
       expect(JSON.parse(run.stdout).readyForOwnerAuthorization).toBe(false);
       expect(run.stderr).toContain("blocker-count=");
-      expect(run.stderr).toContain("categories=database-identity,database-locks,migration-history");
+      expect(run.stderr).toContain("categories=database-identity,database-locks");
       expect(run.stderr).not.toContain("Connected database/role identity");
       expect(run.stderr).not.toContain(injectedMigrationName);
       expect(run.stderr).not.toContain("::add-mask::");

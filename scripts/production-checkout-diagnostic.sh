@@ -331,6 +331,24 @@ WITH other_client_backends AS (
     EXISTS (SELECT 1 FROM "UnifiedPublicationBlock"
       WHERE "profileId" = 1 AND "source" = 'active_energy' AND "sourceKey" = 'convergence'
         AND "ownerToken" IS NOT NULL AND "ownerLeaseUntil" > now()) AS live_owner
+), recent_training_source_change_summary AS (
+  SELECT COALESCE(string_agg(operation_kind || '=' || change_count::text, ',' ORDER BY operation_kind), 'none') AS summary
+  FROM (
+    SELECT CASE WHEN kind_rank <= 7 THEN source_kind ELSE 'other' END AS operation_kind,
+      sum(change_count) AS change_count
+    FROM (
+      SELECT source_kind, change_count,
+        row_number() OVER (ORDER BY change_count DESC, source_kind) AS kind_rank
+      FROM (
+        SELECT CASE WHEN "operationKind" ~ '^[a-z0-9_-]{1,64}$' THEN "operationKind" ELSE 'other' END AS source_kind,
+          count(*) AS change_count
+        FROM "TrainingSourceChange"
+        WHERE "profileId" = 1 AND "createdAt" >= clock_timestamp() - INTERVAL '30 minutes'
+        GROUP BY 1
+      ) AS source_kinds
+    ) AS ranked_source_kinds
+    GROUP BY 1
+  ) AS bounded_source_kinds
 ), refresh_queue_summary AS (
   SELECT string_agg(
     queue_name || '_pending=' || pending_count::text
@@ -350,7 +368,8 @@ WITH other_client_backends AS (
       || ',' || queue_name || '_progress_age_seconds=' || COALESCE(progress_age_seconds::text, 'none'),
     ',' ORDER BY queue_name)
       || ',convergence_fence_present=' || CASE WHEN (SELECT present FROM convergence_fence_summary) THEN '1' ELSE '0' END
-      || ',convergence_fence_live_owner=' || CASE WHEN (SELECT live_owner FROM convergence_fence_summary) THEN '1' ELSE '0' END AS summary
+      || ',convergence_fence_live_owner=' || CASE WHEN (SELECT live_owner FROM convergence_fence_summary) THEN '1' ELSE '0' END
+      || ',recent_training_source_changes_top7_plus_other=' || (SELECT summary FROM recent_training_source_change_summary) AS summary
   FROM (
     SELECT queue_names.queue_name,
       count(*) FILTER (WHERE refresh_rows.pending) AS pending_count,
@@ -845,7 +864,7 @@ BASH
     printf '__diagnostic_query_error__|invalid-activity-result-shape\n'
     return 1
   }
-  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),health_last_error_age_seconds=(none|[0-9]+),health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,health_requested_generation=[0-9]+,health_completed_generation=[0-9]+,health_progress_stage=none,health_progress_age_seconds=none,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),training_last_error_age_seconds=(none|[0-9]+),training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,training_requested_generation=[0-9]+,training_completed_generation=[0-9]+,training_progress_stage=[a-z0-9_-]+,training_progress_age_seconds=(none|[0-9]+),convergence_fence_present=[01],convergence_fence_live_owner=[01]$ ]] || {
+  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),health_last_error_age_seconds=(none|[0-9]+),health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,health_requested_generation=[0-9]+,health_completed_generation=[0-9]+,health_progress_stage=none,health_progress_age_seconds=none,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),training_last_error_age_seconds=(none|[0-9]+),training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,training_requested_generation=[0-9]+,training_completed_generation=[0-9]+,training_progress_stage=[a-z0-9_-]+,training_progress_age_seconds=(none|[0-9]+),convergence_fence_present=[01],convergence_fence_live_owner=[01],recent_training_source_changes_top7_plus_other=(none|[a-z0-9_=-]+(,[a-z0-9_=-]+)*)$ ]] || {
     printf '__diagnostic_query_error__|invalid-queue-result-shape\n'
     return 1
   }

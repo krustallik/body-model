@@ -515,6 +515,8 @@ jobs:
           }
           const allowedSchemaCodes = new Set([
             "migration-output-present", "prior-migration-output-present", "pre-migration-schema-already-changed",
+            "pre-migration-schema-object-missing", "pre-migration-schema-signature-mismatch",
+            "pre-migration-exact-schema-signature-mismatch",
           ]);
           if (!Array.isArray(result.safeSchemaMigrationDiagnostics)
             || result.safeSchemaMigrationDiagnostics.some((item) => !item || !allowedSchemaCodes.has(item.code)

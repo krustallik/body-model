@@ -211,6 +211,9 @@ const SCHEMA_MIGRATION_DIAGNOSTIC_PATTERNS = Object.freeze([
   ["migration-output-present", /^Migration output objects already exist while the exact migration set is pending: (.+)\.$/],
   ["prior-migration-output-present", /^Prior migration output objects should be absent before this migration set: (.+)\.$/],
   ["pre-migration-schema-already-changed", /^Required pre-migration schema objects already contain target migration changes: (.+)\.$/],
+  ["pre-migration-schema-object-missing", /^Required pre-migration schema objects are missing: (.+)\.$/],
+  ["pre-migration-schema-signature-mismatch", /^Required pre-migration schema signatures differ from the reviewed baseline: (.+)\.$/],
+  ["pre-migration-exact-schema-signature-mismatch", /^Required exact pre-migration schema signatures differ from the reviewed baseline: (.+)\.$/],
 ]);
 
 /** Expose reviewed schema-object names only; never log arbitrary DB text. */

@@ -488,10 +488,13 @@ jobs:
             :
           else
             node --input-type=module - "$RUNNER_TEMP/pre-maintenance-result.json" "$MANIFEST_ID" <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
-          import { readFileSync } from "node:fs";
+          import { readFileSync, readdirSync } from "node:fs";
           import { getProductionSchemaInventoryObjectNames, safeUnclassifiedMigrationHistoryBlockerIndexes } from "./scripts/production-migration-preflight.mjs";
           const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
           const schemaObjects = new Set(getProductionSchemaInventoryObjectNames(process.argv[3]));
+          const releaseMigrations = new Set(readdirSync("./prisma/migrations", { withFileTypes: true })
+            .filter((entry) => entry.isDirectory() && /^\d{14}_[A-Za-z0-9_]+$/.test(entry.name))
+            .map((entry) => entry.name));
           const allowedCodes = new Set([
             "unexpected-migration", "incomplete-migration", "rolled-back-migration", "duplicate-migration-history",
             "malformed-migration-row", "stage02-checksum-mismatch", "stage02-not-successful", "release-checksum-mismatch",
@@ -500,6 +503,15 @@ jobs:
           if (!Array.isArray(result.blockers) || result.blockers.some((item) => typeof item !== "string")) {
             throw new Error("Pre-maintenance blocker payload is malformed.");
           }
+          const pending = result.safePendingMigrationDiagnostics;
+          if (!pending || !Number.isSafeInteger(pending.migrationCount) || pending.migrationCount < 0
+            || !Array.isArray(pending.migrations)
+            || pending.migrations.some((name) => typeof name !== "string" || !releaseMigrations.has(name))) {
+            throw new Error("Pre-maintenance pending-migration diagnostics are malformed.");
+          }
+          const pendingNames = pending.migrations.length ? ` (${pending.migrations.join(", ")})`
+            : pending.migrationCount ? " (names withheld: outside reviewed release tree)" : "";
+          process.stdout.write(`### Safe pending migrations\n- ${pending.migrationCount} pending migration(s)${pendingNames}\n`);
           if (!Array.isArray(result.safeMigrationHistoryDiagnostics)
             || result.safeMigrationHistoryDiagnostics.some((item) => !item || !allowedCodes.has(item.code)
               || !Number.isSafeInteger(item.blockerIndex) || item.blockerIndex < 0 || item.blockerIndex >= result.blockers.length

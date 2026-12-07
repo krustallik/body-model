@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -104,6 +104,14 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
       { blockerIndex: 2, code: "pre-migration-exact-schema-signature-mismatch", objectCount: 2, objects: [exactIndex] },
     ]);
     expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
+  });
+
+  it("reports pending migration names only from the reviewed release tree", () => {
+    expect(safePendingMigrationDiagnostics([
+      "20261206120000_store_inbody_report_data",
+      "20261207000000_unexpected_private_entry",
+    ], ["20261206120000_store_inbody_report_data"]))
+      .toEqual({ migrationCount: 2, migrations: ["20261206120000_store_inbody_report_data"] });
   });
 
   it("identifies each unmatched migration-category blocker without exposing blocker text", () => {
@@ -1265,6 +1273,10 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflight).toContain("### Safe migration-history details");
     expect(preflight).toContain("<<'NODE' | tee -a \"$GITHUB_STEP_SUMMARY\"");
     expect(preflight).toContain("result.safeSchemaMigrationDiagnostics");
+    expect(preflight).toContain("result.safePendingMigrationDiagnostics");
+    expect(preflight).toContain("### Safe pending migrations");
+    expect(preflight).toContain("Pre-maintenance pending-migration diagnostics are malformed.");
+    expect(preflight).toMatch(/pre-maintenance-result\.json[\s\S]*?import \{ readFileSync, readdirSync \} from "node:fs";/);
     expect(preflight).toContain("getProductionSchemaInventoryObjectNames(process.argv[3])");
     expect(preflight).toContain("### Safe schema/migration-object details");
     expect(preflight).toContain("pre-migration-schema-signature-mismatch");

@@ -260,6 +260,8 @@ if [[ "${2:-}" == --format \
   case "$container" in
     bodycast-db-prod) printf '%s\n' '/bodycast-db-prod|running|healthy|unless-stopped|' ;;
     bodycast-app-prod) printf '%s\n' '/bodycast-app-prod|running|healthy|unless-stopped|1111111111111111111111111111111111111111' ;;
+    bodycast-app-worker-prod) printf '%s\n' '/bodycast-app-worker-prod|running|healthy|unless-stopped|1111111111111111111111111111111111111111' ;;
+    bodycast-app-candidate) printf '%s\n' '/bodycast-app-candidate|running|healthy|unless-stopped|2222222222222222222222222222222222222222' ;;
     bodycast-sidecar)
       if [[ "${DOCKER_BACKEND_CLIENT_MALFORMED:-0}" == 1 ]]; then
         printf '%s\n' '/bodycast-sidecar|secret-raw-state|none|no|<no value>'
@@ -638,6 +640,9 @@ assert_field "$M1_SCOPE_REPORT" energy_diagnostic_inventory_status available
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_refresh_queue_summary 'health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_last_error_type=PhysiologyV7ConcurrentSourceChangeError,health_last_error_age_seconds=38,health_fence_error=1,health_max_cumulative_attempts=74,health_requested_generation=119,health_completed_generation=115,health_progress_stage=none,health_progress_age_seconds=none,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_last_error_type=none,training_last_error_age_seconds=none,training_fence_error=0,training_max_cumulative_attempts=2,training_requested_generation=27,training_completed_generation=25,training_progress_stage=active-energy-production-convergence,training_progress_age_seconds=642,convergence_fence_present=1,convergence_fence_live_owner=0'
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_found yes
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_health healthy
+assert_field "$M1_SCOPE_REPORT" database_network_client_inventory bodycast-db-prod:running:healthy:unless-stopped:unknown
+M1_NETWORK_CLIENT_REPORT="$(DOCKER_BACKEND_NETWORK_OUTPUT=$'bodycast-db-prod\nbodycast-app-prod\nbodycast-app-worker-prod\nbodycast-app-candidate' DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_NETWORK_CLIENT_REPORT" database_network_client_inventory 'bodycast-db-prod:running:healthy:unless-stopped:unknown,bodycast-app-prod:running:healthy:unless-stopped:1111111111111111111111111111111111111111,bodycast-app-worker-prod:running:healthy:unless-stopped:1111111111111111111111111111111111111111,bodycast-app-candidate:running:healthy:unless-stopped:2222222222222222222222222222222222222222'
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_found yes
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_state running
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_health healthy

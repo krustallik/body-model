@@ -909,6 +909,47 @@ bodycast_assert_blue_green_container() {
   [[ "$role" == "$expected_role" ]] || return 1
 }
 
+select_training_migration_app_slot() {
+  [[ "$MODE" == maintenance && "${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}" == "training-session-context-v1" \
+    && "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]] || return 0
+  local upstream capture_path verified_capture captured_id captured_name
+  if upstream="$(bodycast_current_serving_upstream 2>/dev/null)"; then
+    APP_CONTAINER="$upstream"
+    return 0
+  fi
+  bodycast_verify_exact_maintenance_route >/dev/null 2>&1 || {
+    echo "Training migration requires the exact loaded serving slot or verified maintenance route." >&2
+    return 1
+  }
+  capture_path="$(git rev-parse --absolute-git-dir)/bodycast-production-pre-ddl-release"
+  [[ -f "$capture_path" && ! -L "$capture_path" ]] || {
+    echo "Maintenance recovery requires a valid captured prior-app identity." >&2
+    return 1
+  }
+  verified_capture="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture_path")" || {
+    echo "Maintenance recovery requires a valid captured prior-app identity." >&2
+    return 1
+  }
+  captured_id="$(printf '%s' "$verified_capture" | node --input-type=module -e '
+    let input = "";
+    for await (const chunk of process.stdin) input += chunk;
+    const record = JSON.parse(input);
+    if (!record || record.previousHealth !== "healthy" || !/^[a-f0-9]{64}$/.test(record.previousContainerId ?? ""))
+      throw new Error("Captured prior-app container ID is invalid.");
+    process.stdout.write(record.previousContainerId);
+  ' )" || return 1
+  [[ "$captured_id" =~ ^[a-f0-9]{64}$ ]] || { echo "Captured prior-app container ID is malformed." >&2; return 1; }
+  captured_name="$(docker inspect --format '{{.Name}}' "$captured_id" 2>/dev/null | sed 's#^/##')" || {
+    echo "Captured prior-app container is unavailable during maintenance recovery." >&2; return 1;
+  }
+  [[ "$captured_name" == "bodycast-app-prod" || "$captured_name" == "bodycast-app-candidate" ]] || {
+    echo "Captured prior-app ID does not resolve to an approved slot." >&2; return 1;
+  }
+  APP_CONTAINER="$captured_name"
+}
+
+select_training_migration_app_slot || exit 1
+
 bodycast_wait_blue_green_container() {
   local container="$1" release_sha="$2" image_id="$3" role="$4" default_role="${5:-}" current_state attempt
   if [[ "$container" == "$APP_CONTAINER" ]]; then
@@ -1014,18 +1055,124 @@ bodycast_start_worker_owner() {
 }
 
 bodycast_stop_worker_owner() {
-  local worker_names worker_state worker_restart
+  local worker_names worker_state worker_restart current_worker_id inspected_worker_id worker_target expected_worker_id="${1:-}"
   if ! worker_names="$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}')"; then
     echo "The fixed worker listing failed; stopping it cannot be confirmed." >&2
     return 1
   fi
   [[ -z "$worker_names" || "$worker_names" == "bodycast-app-worker-prod" ]] || return 1
-  [[ -n "$worker_names" ]] || return 0
-  docker update --restart=no bodycast-app-worker-prod >/dev/null || return 1
-  docker stop --time 10 bodycast-app-worker-prod >/dev/null || return 1
-  worker_state="$(docker inspect --format '{{.State.Status}}' bodycast-app-worker-prod)" || return 1
-  worker_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || return 1
-  [[ "$worker_state" == "exited" && "$worker_restart" == "no" ]]
+  if [[ -z "$worker_names" ]]; then
+    [[ -z "$expected_worker_id" ]] && return 0
+    echo "The inspected fixed worker disappeared or was renamed; no mutation was made." >&2
+    return 1
+  fi
+  current_worker_id="$(docker inspect --format '{{.Id}}' bodycast-app-worker-prod)" || return 1
+  [[ "$current_worker_id" =~ ^[a-f0-9]{64}$ ]] || return 1
+  inspected_worker_id="$current_worker_id"
+  if [[ -n "$expected_worker_id" && "$current_worker_id" != "$expected_worker_id" ]]; then
+    echo "The fixed worker ID changed after it was inspected; no worker mutation was made." >&2
+    return 1
+  fi
+  worker_target="${expected_worker_id:-bodycast-app-worker-prod}"
+  docker update --restart=no "$worker_target" >/dev/null || return 1
+  worker_state="$(docker inspect --format '{{.State.Status}}' "$worker_target")" || return 1
+  if [[ "$worker_state" == running ]]; then
+    docker stop --time 10 "$worker_target" >/dev/null || return 1
+  elif [[ "$worker_state" != exited ]]; then
+    return 1
+  fi
+  current_worker_id="$(docker inspect --format '{{.Id}}' "$worker_target")" || return 1
+  worker_state="$(docker inspect --format '{{.State.Status}}' "$worker_target")" || return 1
+  worker_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$worker_target")" || return 1
+  [[ "$current_worker_id" == "$inspected_worker_id" \
+    && "$worker_state" == "exited" && "$worker_restart" == "no" ]]
+}
+
+bodycast_drain_training_migration_worker() {
+  local app_fields app_id app_image app_sha app_state app_health app_restart app_role
+  local worker_names worker_fields worker_id worker_image worker_sha worker_state worker_health worker_restart worker_role worker_networks
+  local maintenance_marker capture_path verified_capture captured_fields captured_app_id captured_app_image captured_app_sha
+  bodycast_verify_exact_maintenance_route || {
+    echo "The exact loaded maintenance route must be verified before stopping the prior worker." >&2; return 1;
+  }
+  maintenance_marker="$(bodycast_maintenance_marker_from_route)" \
+    && bodycast_probe_public_maintenance "$maintenance_marker" || {
+    echo "Public maintenance must be confirmed before stopping the prior worker." >&2; return 1;
+  }
+  capture_path="$(git rev-parse --absolute-git-dir)/bodycast-production-pre-ddl-release" || return 1
+  [[ -f "$capture_path" && ! -L "$capture_path" ]] || {
+    echo "The durable captured prior-app identity is unavailable; worker drain is blocked." >&2; return 1;
+  }
+  verified_capture="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture_path")" || {
+    echo "The durable captured prior-app identity could not be verified; worker drain is blocked." >&2; return 1;
+  }
+  captured_fields="$(printf '%s' "$verified_capture" | node --input-type=module -e '
+    let input = "";
+    for await (const chunk of process.stdin) input += chunk;
+    const record = JSON.parse(input);
+    if (!record || record.previousHealth !== "healthy" || !/^[a-f0-9]{64}$/.test(record.previousContainerId ?? "")
+      || !/^sha256:[a-f0-9]{64}$/.test(record.previousImageId ?? "") || !/^[a-f0-9]{40}$/.test(record.previousSha ?? ""))
+      throw new Error("Captured prior-app identity is incomplete.");
+    process.stdout.write([record.previousContainerId, record.previousImageId, record.previousSha].join("|"));
+  ' )" || return 1
+  IFS='|' read -r captured_app_id captured_app_image captured_app_sha <<< "$captured_fields"
+  [[ "$captured_app_id" =~ ^[a-f0-9]{64}$ && "$captured_app_image" =~ ^sha256:[a-f0-9]{64}$ \
+    && "$captured_app_sha" =~ ^[a-f0-9]{40}$ ]] || return 1
+  app_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+  IFS='|' read -r app_id app_image app_sha app_state app_health app_restart <<< "$app_fields"
+  app_role="$(bodycast_container_role "$APP_CONTAINER" owner)" || return 1
+  [[ "$app_id" == "$captured_app_id" && "$app_image" == "$captured_app_image" && "$app_sha" == "$captured_app_sha" \
+    && "$app_state" == running && "$app_health" == healthy && "$app_restart" == unless-stopped ]] || {
+    echo "The captured prior app changed before its migration worker was drained." >&2; return 1;
+  }
+  worker_names="$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}')" || return 1
+  [[ -z "$worker_names" || "$worker_names" == "bodycast-app-worker-prod" ]] || {
+    echo "The fixed background worker identity is ambiguous." >&2; return 1;
+  }
+  if [[ -z "$worker_names" ]]; then
+    [[ "$app_role" == owner || "$app_role" == web ]] || { echo "The captured app's worker role is unknown." >&2; return 1; }
+    return 0
+  fi
+  worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || return 1
+  IFS='|' read -r worker_id worker_image worker_sha worker_state worker_health worker_restart <<< "$worker_fields"
+  worker_role="$(bodycast_container_role bodycast-app-worker-prod)" || return 1
+  [[ "$worker_id" =~ ^[a-f0-9]{64}$ && "$worker_image" == "$app_image" && "$worker_sha" == "$app_sha" \
+    && "$worker_role" == owner ]] || { echo "The fixed worker does not match the captured prior app's exact image/SHA owner." >&2; return 1; }
+  if [[ "$app_role" == web ]]; then
+    [[ ( "$worker_state" == running && "$worker_health" == healthy \
+      && ( "$worker_restart" == unless-stopped || "$worker_restart" == no ) ) \
+      || ( "$worker_state" == exited && ( "$worker_restart" == no || "$worker_restart" == unless-stopped ) ) ]] || {
+      echo "The prior web app's worker is neither healthy nor in a recoverable stopped state." >&2; return 1;
+    }
+    bodycast_stop_worker_owner "$worker_id" || { echo "The exact prior worker owner could not be safely stopped." >&2; return 1; }
+  else
+    [[ "$worker_state" == exited && ( "$worker_restart" == no || "$worker_restart" == unless-stopped ) ]] || {
+      echo "The app and sidecar both claim worker ownership; migration drain is blocked." >&2; return 1;
+    }
+    bodycast_stop_worker_owner "$worker_id" || { echo "The exact inactive prior sidecar could not be made restart-safe." >&2; return 1; }
+  fi
+  worker_fields="$(docker inspect --format '{{.Id}}|{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}' "$worker_id")" || return 1
+  IFS='|' read -r worker_id worker_state worker_restart <<< "$worker_fields"
+  [[ "$worker_id" =~ ^[a-f0-9]{64}$ && "$worker_state" == exited && "$worker_restart" == no ]] || {
+    echo "The exact worker must be stopped with restart disabled before database network isolation." >&2; return 1;
+  }
+  worker_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$worker_id" \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  if [[ ",$worker_networks," == *",bodycast-backend-prod,"* ]]; then
+    docker network disconnect bodycast-backend-prod "$worker_id" || {
+      echo "The stopped prior worker could not be detached from PostgreSQL; migration is blocked." >&2; return 1;
+    }
+  fi
+  worker_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$worker_id" \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  [[ ",$worker_networks," != *",bodycast-backend-prod,"* ]] || {
+    echo "The prior worker remains connected to PostgreSQL after stop; migration is blocked." >&2; return 1;
+  }
+  worker_fields="$(docker inspect --format '{{.Id}}|{{.State.Status}}|{{.HostConfig.RestartPolicy.Name}}' "$worker_id")" || return 1
+  IFS='|' read -r worker_id worker_state worker_restart <<< "$worker_fields"
+  [[ "$worker_id" =~ ^[a-f0-9]{64}$ && "$worker_state" == exited && "$worker_restart" == no ]] || {
+    echo "The exact prior worker changed after database network isolation; migration is blocked." >&2; return 1;
+  }
 }
 
 bodycast_restore_blue_green_worker_owner() {
@@ -1872,6 +2019,7 @@ enter_maintenance() {
       echo "Preserving the prior app is supported only for the exact Training schema migration manifest." >&2
       return 1
     }
+    bodycast_drain_training_migration_worker || return 1
     bash "$ROOT_DIR/scripts/production-writer-drain.sh" --isolate-preserved-app
   else
     stop_old_app

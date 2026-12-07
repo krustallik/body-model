@@ -31,6 +31,97 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(cutoverSh).toContain('bodycast-app-candidate:bodycast-app-prod)');
   });
 
+  it("confirms public maintenance before draining the matching worker and isolating the prior app", () => {
+    const maintenanceStart = cutoverSh.indexOf("enter_maintenance() {");
+    const maintenanceEnd = cutoverSh.indexOf('\nif [[ "$MODE" == "maintenance" ]]', maintenanceStart);
+    const maintenance = cutoverSh.slice(maintenanceStart, maintenanceEnd);
+    const routeCheck = maintenance.indexOf("bodycast_verify_exact_maintenance_route");
+    const workerDrain = maintenance.indexOf("bodycast_drain_training_migration_worker || return 1");
+    const appIsolation = maintenance.indexOf("--isolate-preserved-app");
+    const workerFunctionStart = cutoverSh.indexOf("bodycast_drain_training_migration_worker() {");
+    const workerFunctionEnd = cutoverSh.indexOf("\nbodycast_restore_blue_green_worker_owner()", workerFunctionStart);
+    const workerDrainFunction = cutoverSh.slice(workerFunctionStart, workerFunctionEnd);
+
+    expect(maintenanceStart).toBeGreaterThan(-1);
+    expect(maintenanceEnd).toBeGreaterThan(maintenanceStart);
+    expect(routeCheck).toBeGreaterThan(-1);
+    expect(workerDrain).toBeGreaterThan(routeCheck);
+    expect(appIsolation).toBeGreaterThan(workerDrain);
+    expect(workerDrainFunction).toContain("bodycast_verify_exact_maintenance_route");
+    expect(workerDrainFunction).toContain("bodycast_probe_public_maintenance");
+    expect(workerDrainFunction.indexOf("bodycast_stop_worker_owner")).toBeGreaterThan(
+      workerDrainFunction.indexOf("bodycast_probe_public_maintenance"),
+    );
+    expect(workerDrainFunction).toContain('"$app_id" == "$captured_app_id"');
+    expect(workerDrainFunction).toContain('bodycast_stop_worker_owner "$worker_id"');
+    expect(workerDrainFunction.indexOf('docker network disconnect bodycast-backend-prod "$worker_id"')).toBeGreaterThan(
+      workerDrainFunction.indexOf('bodycast_stop_worker_owner "$worker_id"'),
+    );
+    expect(workerDrainFunction.indexOf('"$worker_state" == exited && "$worker_restart" == no')).toBeGreaterThan(-1);
+    expect(workerDrainFunction.indexOf('"$worker_state" == exited && "$worker_restart" == no')).toBeLessThan(
+      workerDrainFunction.indexOf('docker network disconnect bodycast-backend-prod "$worker_id"'),
+    );
+    expect(cutoverSh).toContain('docker update --restart=no "$worker_target"');
+    expect(cutoverSh).toContain('docker stop --time 10 "$worker_target"');
+    expect(writerDrainSh).toContain('"${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}" == "training-session-context-v1"');
+    expect(writerDrainSh).toContain("load_captured_app_identity || blockers+=(\"The exact captured prior app cannot be resolved during maintenance recovery.\")");
+  });
+
+  it.skipIf(!bashExecutable)("stops only the inspected worker ID and resumes an already stopped worker", () => {
+    const stopStart = cutoverSh.indexOf("bodycast_stop_worker_owner() {");
+    const stopEnd = cutoverSh.indexOf("\nbodycast_drain_training_migration_worker()", stopStart);
+    const stopFunction = cutoverSh.slice(stopStart, stopEnd);
+    const workerId = "a".repeat(64);
+    const harness = (state: string, restart: string, expectedId = workerId, listed = true) => [
+      `state=${state}`,
+      `restart=${restart}`,
+      `worker_id=${workerId}`,
+      `listed=${listed}`,
+      'events=""',
+      String.raw`docker() {
+  if [[ "$1" == "ps" ]]; then [[ "$listed" != true ]] || printf '%s\n' bodycast-app-worker-prod; return 0; fi
+  if [[ "$1" == "inspect" ]]; then
+    case "$3" in
+      *".Id"*) printf '%s' "$worker_id" ;;
+      *".State.Status"*) printf '%s' "$state" ;;
+      *"RestartPolicy.Name"*) printf '%s' "$restart" ;;
+      *) return 1 ;;
+    esac
+    return 0
+  fi
+  if [[ "$1" == "update" ]]; then
+    [[ "$2" == "--restart=no" && "$3" == "$worker_id" ]] || return 1
+    restart=no; events="$events update-id"; return 0
+  fi
+  if [[ "$1" == "stop" ]]; then
+    [[ "$4" == "$worker_id" ]] || return 1
+    state=exited; events="$events stop-id"; return 0
+  fi
+  return 1
+}`,
+      stopFunction,
+      `bodycast_stop_worker_owner "${expectedId}" || exit $?`,
+      'printf "%s|%s|%s\\n" "$state" "$restart" "$events"',
+    ].join("\n");
+    const running = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness("running", "unless-stopped")], { encoding: "utf8" });
+    expect(running.status, `${running.stdout}\n${running.stderr}`).toBe(0);
+    expect(running.stdout.trim()).toBe("exited|no| update-id stop-id");
+
+    const resumed = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness("exited", "no")], { encoding: "utf8" });
+    expect(resumed.status, `${resumed.stdout}\n${resumed.stderr}`).toBe(0);
+    expect(resumed.stdout.trim()).toBe("exited|no| update-id");
+
+    const replaced = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness("running", "unless-stopped", "b".repeat(64))], { encoding: "utf8" });
+    expect(replaced.status).not.toBe(0);
+    expect(replaced.stdout).not.toContain("update-id");
+    expect(replaced.stdout).not.toContain("stop-id");
+
+    const missing = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness("exited", "no", workerId, false)], { encoding: "utf8" });
+    expect(missing.status).not.toBe(0);
+    expect(missing.stdout).not.toContain("update-id");
+    expect(missing.stdout).not.toContain("stop-id");
+  });
+
   it("removes only a superseded worker-disabled schema candidate behind confirmed maintenance before writer drain", () => {
     const cleanupStart = deploySh.indexOf("remove_stale_schema_change_candidate() {");
     const cleanupEnd = deploySh.indexOf("\ncapture_migration_free_marker_for_rollback()", cleanupStart);

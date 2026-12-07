@@ -294,7 +294,7 @@ describe("versioned previous-app provenance", () => {
         topology: {
           schemaVersion: 1, contract: PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT, ready: true, blockers: [], observedAt,
           app: { name: "bodycast-app-prod", containerId: captured.previousContainerId, imageId: captured.previousImageId,
-            state: "running", health: "healthy", restartPolicy: "unless-stopped", releaseSha: "1".repeat(40) },
+            state: "running", health: "healthy", restartPolicy: "unless-stopped", releaseSha: "1".repeat(40), role: "owner" },
           database: { name: "bodycast-db-prod", containerId: "2".repeat(64), state: "running", health: "healthy",
             publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
           backendNetwork: { name: "bodycast-backend-prod", containers: ["bodycast-app-prod", "bodycast-db-prod"] },

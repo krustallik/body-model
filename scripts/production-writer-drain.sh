@@ -30,6 +30,20 @@ backend_containers=""; caddy_state=""; caddy_validated=false; route_verified=fal
 route_sha=""
 observed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
+container_role() {
+  local container="$1" default_role="${2:-}" env disabled_count disabled
+  env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$container")" || return 1
+  disabled_count="$(printf '%s\n' "$env" | awk -F= '$1 == "BODYCAST_DISABLE_BACKGROUND_WORKERS" { count++ } END { print count + 0 }')"
+  [[ "$disabled_count" -le 1 ]] || return 1
+  disabled="$(printf '%s\n' "$env" | sed -n 's/^BODYCAST_DISABLE_BACKGROUND_WORKERS=//p')"
+  case "$disabled" in
+    1) printf 'web\n' ;;
+    0) printf 'owner\n' ;;
+    "") [[ "$default_role" == owner || "$default_role" == web ]] && printf '%s\n' "$default_role" || return 1 ;;
+    *) return 1 ;;
+  esac
+}
+
 assert_preserved_app_isolated() {
   local expected_app_id="${BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID:-}"
   local expected_image_id="${BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID:-}"
@@ -534,7 +548,12 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     if bodycast_canonicalize_routes_path; then
       if route_upstream="$(bodycast_current_serving_upstream 2>/dev/null)"; then
         APP_CONTAINER="$route_upstream"
-      elif ! bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
+      elif bodycast_verify_exact_maintenance_route >/dev/null 2>&1; then
+        if [[ "${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}" == "training-session-context-v1" \
+          && "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]]; then
+          load_captured_app_identity || blockers+=("The exact captured prior app cannot be resolved during maintenance recovery.")
+        fi
+      else
         blockers+=("The exact loaded serving app slot or maintenance route cannot be verified.")
       fi
     else
@@ -542,7 +561,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     fi
   fi
 
-  app_id=""; app_image_id=""; app_health=""; app_release_sha=""; app_restart=""
+  app_id=""; app_image_id=""; app_health=""; app_release_sha=""; app_restart=""; app_role=""
   if ! app_names="$(docker ps --all --filter "name=^/${APP_CONTAINER}$" --format '{{.Names}}' 2>/dev/null)"; then
     app_state="unknown"
     blockers+=("The old BodyCast app container inventory is unavailable.")
@@ -554,12 +573,30 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     app_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER" 2>/dev/null || true)"
+    app_role="$(container_role "$APP_CONTAINER" owner 2>/dev/null || true)"
     [[ "$app_id" =~ ^[a-f0-9]{64}$ && "$app_image_id" =~ ^sha256:[a-f0-9]{64}$ \
       && "$app_state" == running && "$app_health" == healthy && "$app_restart" == unless-stopped \
-      && ( "$app_release_sha" =~ ^[a-f0-9]{40}$ || "$app_release_sha" == unknown ) ]] \
+      && ( "$app_release_sha" =~ ^[a-f0-9]{40}$ || "$app_release_sha" == unknown ) \
+      && ( "$app_role" == owner || "$app_role" == web ) ]] \
       || blockers+=("The prior app is not a healthy immutable running container with the reviewed restart policy.")
   else
     app_state="absent"
+  fi
+
+  worker_id=""; worker_image_id=""; worker_release_sha=""; worker_state="absent"; worker_health=""; worker_restart=""; worker_role=""; worker_networks=""
+  if ! worker_names="$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}' 2>/dev/null)"; then
+    blockers+=("The fixed worker container inventory is unavailable.")
+  elif [[ -n "$worker_names" ]]; then
+    [[ "$worker_names" == "bodycast-app-worker-prod" ]] || blockers+=("The fixed worker container identity is ambiguous.")
+    worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod 2>/dev/null || true)"
+    IFS='|' read -r worker_id worker_image_id worker_release_sha worker_state worker_health worker_restart <<< "$worker_fields"
+    worker_role="$(container_role bodycast-app-worker-prod 2>/dev/null || true)"
+    worker_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' bodycast-app-worker-prod 2>/dev/null | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
+    [[ "$app_state" == running && "$worker_id" =~ ^[a-f0-9]{64}$ && "$worker_image_id" == "$app_image_id" \
+      && "$worker_release_sha" == "$app_release_sha" && "$worker_role" == owner \
+      && (( "$worker_state" == running && "$worker_health" == healthy && "$worker_restart" == unless-stopped ) \
+        || ( "$worker_state" == exited && "$worker_restart" == no )) ]] \
+      || blockers+=("The fixed worker is not the exact prior-app owner or a safely stopped matching worker.")
   fi
 
   db_id="$(docker inspect --format '{{.Id}}' "$DB_CONTAINER" 2>/dev/null || true)"
@@ -572,12 +609,15 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     || blockers+=("The reviewed private PostgreSQL container is not healthy or its identity/topology is unknown.")
 
   backend_containers="$(docker network inspect --format '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' "$DB_NETWORK" 2>/dev/null | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
-  if [[ "$app_state" == running ]]; then
-    [[ "$backend_containers" == "$APP_CONTAINER,$DB_CONTAINER" ]] \
-      || blockers+=("The PostgreSQL network contains an unknown or unapproved client container.")
-  else
-    [[ "$backend_containers" == "$DB_CONTAINER" ]] \
-      || blockers+=("The PostgreSQL network contains an unknown or unapproved client container.")
+  expected_backend_containers="$DB_CONTAINER"
+  [[ "$app_state" != running ]] || expected_backend_containers="$expected_backend_containers,$APP_CONTAINER"
+  [[ ",$worker_networks," != *",$DB_NETWORK,"* ]] || expected_backend_containers="$expected_backend_containers,bodycast-app-worker-prod"
+  expected_backend_containers="$(printf '%s\n' "$expected_backend_containers" | tr ',' '\n' | sort | paste -sd, -)"
+  [[ "$backend_containers" == "$expected_backend_containers" ]] \
+    || blockers+=("The PostgreSQL network contains an unknown or unapproved client container.")
+  if [[ "$app_state" == running && "$app_role" == web && "$worker_state" != running \
+    && -n "${route_upstream:-}" ]]; then
+    blockers+=("The serving web app has no healthy background worker owner.")
   fi
 
   caddy_state="$(docker inspect --format '{{.State.Status}}' "$CADDY_CONTAINER" 2>/dev/null || true)"
@@ -625,7 +665,11 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
   fi
 
   APP_ID="$app_id" APP_IMAGE_ID="$app_image_id" APP_STATE="$app_state" APP_HEALTH="$app_health" APP_NAME="$APP_CONTAINER" \
-    APP_RELEASE_SHA="$app_release_sha" APP_RESTART="$app_restart" DB_ID="$db_id" DB_STATE="$db_state" \
+    APP_RELEASE_SHA="$app_release_sha" APP_RESTART="$app_restart" APP_ROLE="$app_role" \
+    WORKER_ID="$worker_id" WORKER_IMAGE_ID="$worker_image_id" WORKER_RELEASE_SHA="$worker_release_sha" \
+    WORKER_STATE="$worker_state" WORKER_HEALTH="$worker_health" WORKER_RESTART="$worker_restart" \
+    WORKER_ROLE="$worker_role" WORKER_NETWORK_ATTACHED="$([[ ",$worker_networks," == *",$DB_NETWORK,"* ]] && echo true || echo false)" \
+    DB_ID="$db_id" DB_STATE="$db_state" \
     DB_HEALTH="$db_health" DB_NETWORKS="$db_networks" BACKEND_CONTAINERS="$backend_containers" \
     CADDY_STATE="$caddy_state" CADDY_VALIDATED="$caddy_validated" ROUTE_SHA="$route_sha" \
     ROUTE_SERVING="$serving_response" ROUTE_MAINTENANCE="$maintenance_response" \
@@ -634,11 +678,18 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
 const appState = process.env.APP_STATE;
 const app = appState === "running"
   ? { name: process.env.APP_NAME, containerId: process.env.APP_ID, imageId: process.env.APP_IMAGE_ID,
-    state: appState, health: process.env.APP_HEALTH, restartPolicy: process.env.APP_RESTART, releaseSha: process.env.APP_RELEASE_SHA }
+    state: appState, health: process.env.APP_HEALTH, restartPolicy: process.env.APP_RESTART,
+    releaseSha: process.env.APP_RELEASE_SHA, role: process.env.APP_ROLE }
   : { name: "bodycast-app-prod", containerId: null, imageId: null, state: "absent", health: null, restartPolicy: null, releaseSha: null };
+const worker = process.env.WORKER_STATE === "absent" ? null : {
+  name: "bodycast-app-worker-prod", containerId: process.env.WORKER_ID, imageId: process.env.WORKER_IMAGE_ID,
+  releaseSha: process.env.WORKER_RELEASE_SHA, state: process.env.WORKER_STATE, health: process.env.WORKER_HEALTH,
+  restartPolicy: process.env.WORKER_RESTART, role: process.env.WORKER_ROLE,
+  databaseNetworkAttached: process.env.WORKER_NETWORK_ATTACHED === "true",
+};
 const topology = {
   schemaVersion: 1, contract: process.env.PRE_MAINTENANCE_CONTRACT, ready: true, blockers: [], observedAt: process.env.OBSERVED_AT,
-  app,
+  app, worker,
   database: { name: "bodycast-db-prod", containerId: process.env.DB_ID, state: process.env.DB_STATE,
     health: process.env.DB_HEALTH, publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
   backendNetwork: { name: "bodycast-backend-prod", containers: process.env.BACKEND_CONTAINERS.split(",") },

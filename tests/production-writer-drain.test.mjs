@@ -155,7 +155,7 @@ describe("production writer drain and topology gate", () => {
         blockers: [],
         observedAt: new Date(now).toISOString(),
         app: { name: "bodycast-app-prod", containerId: "a".repeat(64), imageId: `sha256:${"b".repeat(64)}`,
-          state: "running", health: "healthy", restartPolicy: "unless-stopped", releaseSha: "c".repeat(40) },
+          state: "running", health: "healthy", restartPolicy: "unless-stopped", releaseSha: "c".repeat(40), role: "owner" },
         database: { name: "bodycast-db-prod", containerId: "d".repeat(64), state: "running", health: "healthy",
           publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
         backendNetwork: { name: "bodycast-backend-prod", containers: ["bodycast-app-prod", "bodycast-db-prod"] },
@@ -168,8 +168,104 @@ describe("production writer drain and topology gate", () => {
 
     const candidateAppSlot = structuredClone(preMaintenance);
     candidateAppSlot.writerDrain.topology.app.name = "bodycast-app-candidate";
+    candidateAppSlot.writerDrain.topology.app.role = "web";
     candidateAppSlot.writerDrain.topology.backendNetwork.containers = ["bodycast-app-candidate", "bodycast-db-prod"];
-    expect(evaluateProductionPreMaintenanceReadiness(candidateAppSlot, { now }).ready).toBe(true);
+    expect(evaluateProductionPreMaintenanceReadiness(candidateAppSlot, { now }).ready).toBe(false);
+
+    const candidateWithWorker = structuredClone(candidateAppSlot);
+    candidateWithWorker.writerDrain.topology.worker = {
+      name: "bodycast-app-worker-prod",
+      containerId: "f".repeat(64),
+      imageId: candidateAppSlot.writerDrain.topology.app.imageId,
+      releaseSha: candidateAppSlot.writerDrain.topology.app.releaseSha,
+      role: "owner",
+      state: "running",
+      health: "healthy",
+      restartPolicy: "unless-stopped",
+      databaseNetworkAttached: true,
+    };
+    candidateWithWorker.writerDrain.topology.backendNetwork.containers = [
+      "bodycast-app-candidate", "bodycast-app-worker-prod", "bodycast-db-prod",
+    ];
+    expect(evaluateProductionPreMaintenanceReadiness(candidateWithWorker, { now }).ready).toBe(true);
+
+    const mismatchedWorker = structuredClone(candidateWithWorker);
+    mismatchedWorker.writerDrain.topology.worker.releaseSha = "9".repeat(40);
+    expect(evaluateProductionPreMaintenanceReadiness(mismatchedWorker, { now }).ready).toBe(false);
+
+    const wrongImageWorker = structuredClone(candidateWithWorker);
+    wrongImageWorker.writerDrain.topology.worker.imageId = `sha256:${"9".repeat(64)}`;
+    expect(evaluateProductionPreMaintenanceReadiness(wrongImageWorker, { now }).ready).toBe(false);
+
+    const nonOwnerWorker = structuredClone(candidateWithWorker);
+    nonOwnerWorker.writerDrain.topology.worker.role = "web";
+    expect(evaluateProductionPreMaintenanceReadiness(nonOwnerWorker, { now }).ready).toBe(false);
+
+    const unhealthyWorker = structuredClone(candidateWithWorker);
+    unhealthyWorker.writerDrain.topology.worker.health = "unhealthy";
+    expect(evaluateProductionPreMaintenanceReadiness(unhealthyWorker, { now }).ready).toBe(false);
+
+    const workerWithoutIdentity = structuredClone(candidateWithWorker);
+    workerWithoutIdentity.writerDrain.topology.worker.containerId = null;
+    expect(evaluateProductionPreMaintenanceReadiness(workerWithoutIdentity, { now }).ready).toBe(false);
+
+    const unknownPlusWorker = structuredClone(candidateWithWorker);
+    unknownPlusWorker.writerDrain.topology.backendNetwork.containers.push("unreviewed-client");
+    expect(evaluateProductionPreMaintenanceReadiness(unknownPlusWorker, { now }).ready).toBe(false);
+
+    const stoppedDetachedWorker = structuredClone(candidateAppSlot);
+    stoppedDetachedWorker.writerDrain.topology.worker = {
+      name: "bodycast-app-worker-prod",
+      containerId: "f".repeat(64),
+      imageId: candidateAppSlot.writerDrain.topology.app.imageId,
+      releaseSha: candidateAppSlot.writerDrain.topology.app.releaseSha,
+      role: "owner",
+      state: "exited",
+      health: "none",
+      restartPolicy: "no",
+      databaseNetworkAttached: false,
+    };
+    stoppedDetachedWorker.writerDrain.topology.routeFile = {
+      verified: true, servingResponse: false, maintenanceResponse: true, containsReverseProxy: false, sha256: "e".repeat(64),
+    };
+    expect(evaluateProductionPreMaintenanceReadiness(stoppedDetachedWorker, { now }).ready).toBe(true);
+
+    const stoppedWithRestartPending = structuredClone(stoppedDetachedWorker);
+    stoppedWithRestartPending.writerDrain.topology.worker.restartPolicy = "unless-stopped";
+    expect(evaluateProductionPreMaintenanceReadiness(stoppedWithRestartPending, { now }).ready).toBe(true);
+
+    const ownerWithStoppedWorker = structuredClone(stoppedWithRestartPending);
+    ownerWithStoppedWorker.writerDrain.topology.app.name = "bodycast-app-prod";
+    ownerWithStoppedWorker.writerDrain.topology.app.role = "owner";
+    ownerWithStoppedWorker.writerDrain.topology.backendNetwork.containers = [
+      "bodycast-app-prod", "bodycast-app-worker-prod", "bodycast-db-prod",
+    ];
+    ownerWithStoppedWorker.writerDrain.topology.worker.databaseNetworkAttached = true;
+    expect(evaluateProductionPreMaintenanceReadiness(ownerWithStoppedWorker, { now }).ready).toBe(true);
+
+    const runningWithRestartDisabled = structuredClone(candidateWithWorker);
+    runningWithRestartDisabled.writerDrain.topology.routeFile = stoppedDetachedWorker.writerDrain.topology.routeFile;
+    runningWithRestartDisabled.writerDrain.topology.worker.restartPolicy = "no";
+    expect(evaluateProductionPreMaintenanceReadiness(runningWithRestartDisabled, { now }).ready).toBe(true);
+    runningWithRestartDisabled.writerDrain.topology.routeFile = candidateWithWorker.writerDrain.topology.routeFile;
+    expect(evaluateProductionPreMaintenanceReadiness(runningWithRestartDisabled, { now }).ready).toBe(false);
+
+    const stoppedAttachedWorker = structuredClone(stoppedDetachedWorker);
+    stoppedAttachedWorker.writerDrain.topology.worker.databaseNetworkAttached = true;
+    stoppedAttachedWorker.writerDrain.topology.backendNetwork.containers.push("bodycast-app-worker-prod");
+    expect(evaluateProductionPreMaintenanceReadiness(stoppedAttachedWorker, { now }).ready).toBe(true);
+
+    const stoppedAttachedWorkerMissingFromInventory = structuredClone(stoppedAttachedWorker);
+    stoppedAttachedWorkerMissingFromInventory.writerDrain.topology.backendNetwork.containers = [
+      "bodycast-app-candidate", "bodycast-db-prod",
+    ];
+    expect(evaluateProductionPreMaintenanceReadiness(stoppedAttachedWorkerMissingFromInventory, { now }).ready).toBe(false);
+
+    const stoppedDetachedWorkerWhileServing = structuredClone(stoppedDetachedWorker);
+    stoppedDetachedWorkerWhileServing.writerDrain.topology.routeFile = {
+      verified: true, servingResponse: true, maintenanceResponse: false, containsReverseProxy: true, sha256: "e".repeat(64),
+    };
+    expect(evaluateProductionPreMaintenanceReadiness(stoppedDetachedWorkerWhileServing, { now }).ready).toBe(false);
 
     const unknownClient = structuredClone(preMaintenance);
     unknownClient.writerDrain.topology.backendNetwork.containers.push("unknown-worker");

@@ -134,6 +134,7 @@ worker_container_state() {
   worker_sha="$(cat "$WORKER_SHA_FILE" 2>/dev/null || true)"
   candidate_sha="\${CANDIDATE_SHA:-}"
   if [[ -n "\${FIXTURE_WORKER_STATE_OVERRIDE:-}" && -n "$candidate_sha" && "$worker_sha" == "$candidate_sha" ]]; then
+    printf '%s\n' "$FIXTURE_WORKER_STATE_OVERRIDE" > "$WORKER_STATUS_FILE"
     printf '%s\n' "$FIXTURE_WORKER_STATE_OVERRIDE"
   elif [[ "$(cat "$WORKER_STATUS_FILE" 2>/dev/null || true)" == "exited" ]]; then
     printf '%s\n' exited
@@ -680,6 +681,7 @@ if [[ "$1" == "inspect" ]]; then
           printf '%s|%s|%s|%s|%s\n' "$(cat "$WORKER_CONTAINER_ID_FILE")" "$(worker_image_id)" "$(cat "$WORKER_SHA_FILE")" "$(worker_container_state)" "$(worker_health_status)"
         fi
         ;;
+      *"{{.Id}}"*) cat "$WORKER_CONTAINER_ID_FILE" ;;
       *"{{.State.Status}}|{{if .State.Health}}"*) printf '%s|%s\n' "$(worker_container_state)" "$(worker_health_status)" ;;
       *"HostConfig.RestartPolicy.Name"*) cat "$WORKER_RESTART_FILE" ;;
       *"{{.State.Status}}"*) worker_container_state ;;

@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, isExactInBodyReportDataExpansion, onlineInBodyExpansionHistoryDiagnostics, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, isExactInBodyReportDataExpansion, onlineInBodyExpansionHistoryDiagnostics, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeBlockerCategories, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -104,6 +104,17 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
       { blockerIndex: 2, code: "pre-migration-exact-schema-signature-mismatch", objectCount: 2, objects: [exactIndex] },
     ]);
     expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
+  });
+
+  it("classifies schema inventory blockers before their incidental migration wording", () => {
+    const blocker = "Schema inventory names do not exactly match the closed production migration manifests.";
+    expect(safeBlockerCategories([blocker])).toEqual(["schema-inventory"]);
+    expect(safeSchemaMigrationDiagnostics([blocker], ["BodyCompositionReferenceMeasurement"])).toEqual([{
+      blockerIndex: 0,
+      code: "schema-inventory-name-set-mismatch",
+      objectCount: 0,
+      objects: [],
+    }]);
   });
 
   it("reports pending migration names only from the reviewed release tree", () => {
@@ -1226,6 +1237,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflight).toContain('PREFLIGHT_SQL_MODE+=(--online-inbody-expansion)');
     expect(preflight).toContain('if (result.onlineInBodyExpansionHistory)');
     expect(preflight).toContain('Online InBody history witness:');
+    expect(preflight).toContain('the reviewed schema inventory name set differs');
     expect(normalizedDeploy.match(/BODYCAST_PRESERVED_APP_ISOLATION="\$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="\$MANIFEST_ID" \\\n  bash "\$ROOT_DIR\/scripts\/production-db-target\.sh" --preflight "\$DB_CONTAINER"/g)).toHaveLength(3);
     expect(normalizedDeploy).not.toContain('< <(compose --profile tools run --rm --no-deps --entrypoint node migrate /app/scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID")');
     expect(target).toContain("docker compose -f \"$COMPOSE_FILE\" --profile tools config --format json");

@@ -544,6 +544,7 @@ jobs:
             process.stdout.write(`- ${item.code}: ${item.migrationCount} migration row(s)${names}\n`);
           }
           const allowedSchemaCodes = new Set([
+            "schema-inventory-name-set-mismatch",
             "migration-output-present", "prior-migration-output-present", "pre-migration-schema-already-changed",
             "pre-migration-schema-object-missing", "pre-migration-schema-signature-mismatch",
             "pre-migration-exact-schema-signature-mismatch",
@@ -551,7 +552,8 @@ jobs:
           if (!Array.isArray(result.safeSchemaMigrationDiagnostics)
             || result.safeSchemaMigrationDiagnostics.some((item) => !item || !allowedSchemaCodes.has(item.code)
               || !Number.isSafeInteger(item.blockerIndex) || item.blockerIndex < 0 || item.blockerIndex >= result.blockers.length
-              || !Number.isSafeInteger(item.objectCount) || item.objectCount < 1
+              || !Number.isSafeInteger(item.objectCount)
+              || (item.code === "schema-inventory-name-set-mismatch" ? item.objectCount !== 0 : item.objectCount < 1)
               || !Array.isArray(item.objects)
               || item.objects.some((name) => typeof name !== "string" || !schemaObjects.has(name)))) {
             throw new Error("Pre-maintenance schema diagnostics are malformed.");
@@ -559,6 +561,10 @@ jobs:
           if (result.safeSchemaMigrationDiagnostics.length) {
             process.stdout.write("### Safe schema/migration-object details\n");
             for (const item of result.safeSchemaMigrationDiagnostics) {
+              if (item.code === "schema-inventory-name-set-mismatch") {
+                process.stdout.write(`- ${item.code}: the reviewed schema inventory name set differs\n`);
+                continue;
+              }
               const names = item.objects.length ? ` (${item.objects.join(", ")})` : " (names withheld: outside reviewed schema inventory)";
               process.stdout.write(`- ${item.code}: ${item.objectCount} object(s)${names}\n`);
             }

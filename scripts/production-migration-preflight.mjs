@@ -147,8 +147,8 @@ function isValidPreparedTransactionTimestamp(value) {
 
 const SAFE_BLOCKER_CATEGORIES = Object.freeze([
   ["data-fingerprint", /fingerprint|public-table rows|sequence state/i],
-  ["migration-history", /migration|_prisma_migrations/i],
   ["schema-inventory", /schema|object signature|baseline table/i],
+  ["migration-history", /migration|_prisma_migrations/i],
   ["database-identity", /database|postgresql|endpoint|role identity/i],
   ["writer-drain", /writer|client backend/i],
   ["database-locks", /lock|prepared transaction/i],
@@ -208,6 +208,7 @@ export function safeMigrationHistoryDiagnostics(blockers, allowedMigrationNames)
 }
 
 const SCHEMA_MIGRATION_DIAGNOSTIC_PATTERNS = Object.freeze([
+  ["schema-inventory-name-set-mismatch", /^(Schema inventory names do not exactly match the closed production migration manifests\.)$/],
   ["migration-output-present", /^Migration output objects already exist while the exact migration set is pending: (.+)\.$/],
   ["prior-migration-output-present", /^Prior migration output objects should be absent before this migration set: (.+)\.$/],
   ["pre-migration-schema-already-changed", /^Required pre-migration schema objects already contain target migration changes: (.+)\.$/],
@@ -225,6 +226,10 @@ export function safeSchemaMigrationDiagnostics(blockers, allowedSchemaObjectName
     for (const [code, pattern] of SCHEMA_MIGRATION_DIAGNOSTIC_PATTERNS) {
       const match = pattern.exec(blocker);
       if (!match) continue;
+      if (code === "schema-inventory-name-set-mismatch") {
+        diagnostics.push({ blockerIndex, code, objectCount: 0, objects: [] });
+        break;
+      }
       const candidates = match[1].split(",").map((name) => name.trim()).filter(Boolean);
       diagnostics.push({
         blockerIndex,

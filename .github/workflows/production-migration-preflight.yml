@@ -577,6 +577,11 @@ jobs:
               || !Array.isArray(history.reviewedMigrationNames)
               || !Array.isArray(history.missingPriorMigrations)
               || !Array.isArray(history.appliedMigrationsAfterTarget)
+              || !history.migrationHistoryShape || !Number.isSafeInteger(history.migrationHistoryShape.rowCount)
+              || !Number.isSafeInteger(history.migrationHistoryShape.invalidNameRowCount)
+              || !Number.isSafeInteger(history.migrationHistoryShape.unreviewedNameRowCount)
+              || history.migrationHistoryShape.rowCount < 0 || history.migrationHistoryShape.invalidNameRowCount < 0
+              || history.migrationHistoryShape.unreviewedNameRowCount < 0
               || history.reviewedMigrationNames.some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name))
               || [...history.missingPriorMigrations, ...history.appliedMigrationsAfterTarget]
                 .some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name)

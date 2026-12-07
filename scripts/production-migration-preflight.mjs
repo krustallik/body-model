@@ -795,7 +795,7 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   const onlineExpansion = options.onlineExpansion === true;
   const exactInBodyExpansion = isExactInBodyReportDataExpansion(manifestId, sorted(pending), applied);
   const onlineInBodyExpansionHistory = onlineExpansion
-    ? onlineInBodyExpansionHistoryDiagnostics(sorted(pending), applied, migrationDirectories)
+    ? onlineInBodyExpansionHistoryDiagnostics(sorted(pending), applied, migrationDirectories, rows)
     : null;
   if (exactInBodyExpansion && !onlineExpansion) {
     blockers.push("The exact InBody reportData migration requires online expansion mode; maintenance mode is prohibited for this pending set.");
@@ -959,18 +959,26 @@ export function isExactInBodyReportDataExpansion(manifestId, pending, applied) {
     && ![...applied].some((name) => name > "20261206120000_store_inbody_report_data");
 }
 
-export function onlineInBodyExpansionHistoryDiagnostics(pending, applied, reviewedMigrationNames) {
+export function onlineInBodyExpansionHistoryDiagnostics(pending, applied, reviewedMigrationNames, migrationRows = []) {
   const pendingNames = Array.isArray(pending) ? sorted(pending) : [];
   const appliedNames = applied instanceof Set ? [...applied] : [];
   const reviewedNames = Array.isArray(reviewedMigrationNames)
     ? sorted(reviewedMigrationNames.filter((name) => typeof name === "string" && /^\d{14}_[A-Za-z0-9_]+$/.test(name)))
     : [];
   const reviewed = new Set(reviewedNames);
+  const rows = Array.isArray(migrationRows) ? migrationRows : [];
+  const invalidNameRows = rows.filter((row) => !row || typeof row.name !== "string" || row.name.length === 0);
+  const unreviewedNameRows = rows.filter((row) => typeof row?.name === "string" && row.name.length > 0 && !reviewed.has(row.name));
   return {
     pendingMatchesExpected: sameArray(pendingNames, ["20261206120000_store_inbody_report_data"]),
     reviewedMigrationNames: reviewedNames,
     missingPriorMigrations: TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS.filter((name) => !appliedNames.includes(name)),
     appliedMigrationsAfterTarget: sorted(appliedNames.filter((name) => name > "20261206120000_store_inbody_report_data" && reviewed.has(name))),
+    migrationHistoryShape: {
+      rowCount: rows.length,
+      invalidNameRowCount: invalidNameRows.length,
+      unreviewedNameRowCount: unreviewedNameRows.length,
+    },
   };
 }
 

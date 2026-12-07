@@ -2096,12 +2096,19 @@ describe("V5 closed migration manifest and full pending set", () => {
     const applied = new Set(previousMigrations);
     const pending = ["20261206120000_store_inbody_report_data"];
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending, applied)).toBe(true);
-    expect(onlineInBodyExpansionHistoryDiagnostics(pending, applied, [...previousMigrations, ...pending])).toEqual({
+    expect(onlineInBodyExpansionHistoryDiagnostics(pending, applied, [...previousMigrations, ...pending], [
+      { name: previousMigrations[0] },
+    ])).toEqual({
       pendingMatchesExpected: true,
       reviewedMigrationNames: [...previousMigrations, ...pending].sort(),
       missingPriorMigrations: [],
       appliedMigrationsAfterTarget: [],
+      migrationHistoryShape: { rowCount: 1, invalidNameRowCount: 0, unreviewedNameRowCount: 0 },
     });
+    expect(onlineInBodyExpansionHistoryDiagnostics(pending, applied, [...previousMigrations, ...pending], [
+      { name: "" },
+      { name: "20990101000000_unreviewed_database_migration" },
+    ]).migrationHistoryShape).toEqual({ rowCount: 2, invalidNameRowCount: 1, unreviewedNameRowCount: 1 });
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id,
       [...pending, "20261206130000_other_change"], applied)).toBe(false);
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending,

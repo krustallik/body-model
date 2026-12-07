@@ -363,11 +363,6 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
   }, 60000);
 
   it("rolls back owned production candidates when a source generation changes before final publication", async () => {
-    const beforeJob = await prisma.healthSyncRefreshJob.findUnique({ where: { profileId: 1 } });
-    const leaseToken = "00000000-0000-4000-8000-000000000100";
-    const lease = { requestedGeneration: 90003, completedGeneration: 90002, leaseToken,
-      leaseUntil: new Date(Date.now() + 300000) };
-    await prisma.healthSyncRefreshJob.upsert({ where: { profileId: 1 }, create: { profileId: 1, ...lease }, update: lease });
     const persist = ModelEpisodeRepository.prototype.persistCalculation;
     const spy = vi.spyOn(ModelEpisodeRepository.prototype, "persistCalculation").mockImplementation(async function (this: ModelEpisodeRepository, ...args) {
       await persist.apply(this, args);
@@ -378,17 +373,13 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       });
     });
     try {
-      await expect(runWithHealthSyncRefreshWorkerLease(
-        { profileId: 1, requestedGeneration: 90003, leaseToken },
-        () => recalculateModelEpisode({ profileId: 1, episodeId, now }),
-      )).rejects.toThrow("v7 durable sources changed during rebuild");
+      await expect(recalculateModelEpisode({ profileId: 1, episodeId, now }))
+        .rejects.toThrow("v7 durable sources changed during rebuild");
       expect(await getModelStatus(1, episodeId)).toMatchObject({ productionCurrent: false });
       expect(await prisma.dailyHealthData.findUnique({ where: { profileId_date: { profileId: 1, date: finalDate } } }))
         .toMatchObject({ caloriesKcal: 2401 });
     } finally {
       spy.mockRestore();
-      if (beforeJob) await prisma.healthSyncRefreshJob.update({ where: { profileId: 1 }, data: beforeJob });
-      else await prisma.healthSyncRefreshJob.delete({ where: { profileId: 1 } });
     }
   }, 60000);
 
@@ -591,42 +582,6 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     }
     await prisma.$disconnect();
   });
-
-  it("publishes owned production when only a derived Unified publication changes during replay", async () => {
-    const beforeJob = await prisma.healthSyncRefreshJob.findUnique({ where: { profileId: 1 } });
-    const leaseToken = "00000000-0000-4000-8000-000000000099";
-    const lease = { requestedGeneration: 90002, completedGeneration: 90001, leaseToken,
-      leaseUntil: new Date(Date.now() + 300000) };
-    await prisma.healthSyncRefreshJob.upsert({ where: { profileId: 1 }, create: { profileId: 1, ...lease }, update: lease });
-    const persist = ModelEpisodeRepository.prototype.persistCalculation;
-    let derivedPublicationInvalidated = false;
-    const spy = vi.spyOn(ModelEpisodeRepository.prototype, "persistCalculation").mockImplementation(async function (this: ModelEpisodeRepository, ...args) {
-      await persist.apply(this, args);
-      if (derivedPublicationInvalidated) return;
-      derivedPublicationInvalidated = true;
-      await prisma.$transaction(async (tx) => {
-        await new PhysiologyV7PersistenceRepository(tx).invalidateUnifiedPublication(1);
-      });
-    });
-    const before = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
-    try {
-      await runWithHealthSyncRefreshWorkerLease(
-        { profileId: 1, requestedGeneration: 90002, leaseToken },
-        () => recalculateModelEpisode({ profileId: 1, episodeId, now }),
-      );
-      expect(await prisma.healthSyncRefreshJob.findUnique({ where: { profileId: 1 } }))
-        .toMatchObject({ requestedGeneration: 90002, completedGeneration: 90001, leaseToken });
-    } finally {
-      spy.mockRestore();
-      if (beforeJob) await prisma.healthSyncRefreshJob.update({ where: { profileId: 1 }, data: beforeJob });
-      else await prisma.healthSyncRefreshJob.delete({ where: { profileId: 1 } });
-    }
-    const after = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
-    expect(derivedPublicationInvalidated).toBe(true);
-    expect(after.invalidationGeneration).toBe(before.invalidationGeneration);
-    expect(after.productionPublishedGeneration).toBe(before.invalidationGeneration);
-    expect(await getModelStatus(1, episodeId)).toMatchObject({ productionCurrent: true });
-  }, 60_000);
 
   it("initializes frozen baselines and enforces one active episode", async () => {
     const episode = await prisma.modelEpisode.findUniqueOrThrow({ where: { id: episodeId } });

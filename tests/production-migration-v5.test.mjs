@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, isExactInBodyReportDataExpansion, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, isExactInBodyReportDataExpansion, onlineInBodyExpansionHistoryDiagnostics, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -1224,6 +1224,8 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflight).toContain("sanitizeConflictingLockDiagnostics(result.conflictingLocks)");
     expect(preflight).toContain("SQL, client identity, and raw records are excluded.");
     expect(preflight).toContain('PREFLIGHT_SQL_MODE+=(--online-inbody-expansion)');
+    expect(preflight).toContain('if (result.onlineInBodyExpansionHistory)');
+    expect(preflight).toContain('Online InBody history witness:');
     expect(normalizedDeploy.match(/BODYCAST_PRESERVED_APP_ISOLATION="\$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="\$MANIFEST_ID" \\\n  bash "\$ROOT_DIR\/scripts\/production-db-target\.sh" --preflight "\$DB_CONTAINER"/g)).toHaveLength(3);
     expect(normalizedDeploy).not.toContain('< <(compose --profile tools run --rm --no-deps --entrypoint node migrate /app/scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID")');
     expect(target).toContain("docker compose -f \"$COMPOSE_FILE\" --profile tools config --format json");
@@ -2094,12 +2096,27 @@ describe("V5 closed migration manifest and full pending set", () => {
     const applied = new Set(previousMigrations);
     const pending = ["20261206120000_store_inbody_report_data"];
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending, applied)).toBe(true);
+    expect(onlineInBodyExpansionHistoryDiagnostics(pending, applied, [...previousMigrations, ...pending])).toEqual({
+      pendingMatchesExpected: true,
+      reviewedMigrationNames: [...previousMigrations, ...pending].sort(),
+      missingPriorMigrations: [],
+      appliedMigrationsAfterTarget: [],
+    });
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id,
       [...pending, "20261206130000_other_change"], applied)).toBe(false);
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending,
       new Set(previousMigrations.slice(0, -1)))).toBe(false);
+    expect(onlineInBodyExpansionHistoryDiagnostics(pending, new Set(previousMigrations.slice(0, -1)), [...previousMigrations, ...pending]).missingPriorMigrations)
+      .toEqual(["20261205120000_add_knee_friendly_training_exercises"]);
+    const reviewedFutureMigration = "20261207120000_future_migration";
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending,
-      new Set([...previousMigrations, "20261207120000_future_migration"]))).toBe(false);
+      new Set([...previousMigrations, reviewedFutureMigration]))).toBe(false);
+    expect(onlineInBodyExpansionHistoryDiagnostics(pending,
+      new Set([...previousMigrations, reviewedFutureMigration]), [...previousMigrations, ...pending, reviewedFutureMigration]).appliedMigrationsAfterTarget)
+      .toEqual([reviewedFutureMigration]);
+    expect(onlineInBodyExpansionHistoryDiagnostics(pending,
+      new Set([...previousMigrations, "20990101000000_unreviewed_database_migration"]), [...previousMigrations, ...pending]).appliedMigrationsAfterTarget)
+      .toEqual([]);
     expect(isExactInBodyReportDataExpansion(AUTH_MULTIUSER_MANIFEST.id, pending, applied)).toBe(false);
   });
 

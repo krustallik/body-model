@@ -571,6 +571,20 @@ jobs:
           for (const blockerIndex of unmatched) {
             process.stdout.write(`- migration-history-details-unclassified: blocker #${blockerIndex + 1}; raw text withheld\n`);
           }
+          if (result.onlineInBodyExpansionHistory) {
+            const history = result.onlineInBodyExpansionHistory;
+            if (typeof history.pendingMatchesExpected !== "boolean"
+              || !Array.isArray(history.reviewedMigrationNames)
+              || !Array.isArray(history.missingPriorMigrations)
+              || !Array.isArray(history.appliedMigrationsAfterTarget)
+              || history.reviewedMigrationNames.some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name))
+              || [...history.missingPriorMigrations, ...history.appliedMigrationsAfterTarget]
+                .some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name)
+                  || !history.reviewedMigrationNames.includes(name))) {
+              throw new Error("Online InBody history witness is malformed.");
+            }
+            process.stdout.write(`\nOnline InBody history witness: ${JSON.stringify(history)}\n`);
+          }
           NODE
             exit 1
           fi

@@ -45,27 +45,28 @@ SOURCE_MARKER_DIGEST=""
 if [[ "$marker_status" -eq 0 ]]; then
   if [[ "$MANIFEST_ID" == "training-session-context-v1" \
     && "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
-    && "$BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1" \
+    && ( "$BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1" \
+      || "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" ) \
     && "$BODYCAST_MARKER_STATE" == "app-ready" ]]; then
     node --input-type=module - "$CONTEXT_DIR/preflight-result.json" "$BODYCAST_MARKER_FILE_PATH" "$ROOT_DIR" <<'NODE' \
-      || fail "the Auth predecessor marker is not the exact signed Training preflight source."
+      || fail "the app-ready predecessor marker is not the exact signed Training preflight source."
 import { readFileSync } from "node:fs";
-import { validateAuthMarkerForTrainingMigrationHandoff } from "./scripts/production-schema-deploy-handoff.mjs";
+import { validateTrainingMigrationSourceMarkerForHandoff } from "./scripts/production-schema-deploy-handoff.mjs";
 const [preflightPath, markerPath, repositoryPath] = process.argv.slice(2);
 const preflight = JSON.parse(readFileSync(preflightPath, "utf8"));
 const witness = preflight.sourceReleaseMarker;
 if (!witness || preflight.manifestId !== "training-session-context-v1") throw new Error("Training preflight marker witness is missing.");
-const current = validateAuthMarkerForTrainingMigrationHandoff(readFileSync(markerPath, "utf8"), {
+const current = validateTrainingMigrationSourceMarkerForHandoff(readFileSync(markerPath, "utf8"), {
   liveAppSha: witness.liveAppSha, repositoryPath,
 });
 const currentWitness = { ...current, liveAppSha: witness.liveAppSha };
-if (JSON.stringify(currentWitness) !== JSON.stringify(witness)) throw new Error("Current Auth marker differs from the signed preflight witness.");
+if (JSON.stringify(currentWitness) !== JSON.stringify(witness)) throw new Error("Current app-ready marker differs from the signed preflight witness.");
 NODE
     SOURCE_MARKER_DIGEST="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sourceReleaseMarker.digest' "$CONTEXT_DIR/preflight-result.json")"
     [[ "$SOURCE_MARKER_DIGEST" == "$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')" ]] \
-      || fail "the Auth predecessor marker digest differs from the signed preflight source."
+      || fail "the app-ready predecessor marker digest differs from the signed preflight source."
   else
-    fail "an existing production marker is not the verified Auth app-ready predecessor for this Training migration."
+    fail "an existing production marker is not the verified live app-ready predecessor for this Training migration."
   fi
 elif [[ "$marker_status" -ne 1 ]]; then
   fail "production release marker state is unknown; migration is blocked."
@@ -151,7 +152,7 @@ CANONICAL_MAIN_SHA="$(git rev-parse --verify 'refs/remotes/bodycast-canonical/ma
 
 # The wrapper makes the last PostgreSQL identity/writer-drain observation, then
 # durably publishes ddl-starting before it attempts to create Prisma. The
-# validated Auth predecessor may be atomically replaced by the wrapper.
+# validated live app-ready predecessor may be atomically replaced by the wrapper.
 bodycast_prepare_release_marker_directory
 compose --profile tools run --rm --no-deps \
   --user "$(id -u):$(id -g)" \

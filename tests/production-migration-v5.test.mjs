@@ -50,7 +50,7 @@ const dirs = [
 const fullDirs = [...dirs, ...V4_REPUBLICATION_MANIFEST.migrations.map((migration) => migration.name)];
 
 describe("Auth migration data projection and pre-maintenance headroom", () => {
-  it("binds the exact retained Auth marker digest only to the Training session-context manifest", () => {
+  it("binds the exact retained live app-ready marker digest only to the Training session-context manifest", () => {
     const witness = {
       schemaVersion: 3, manifestId: "auth-multiuser-v1", migrationOriginSha: "f".repeat(40),
       deploySha: "c616eba0f874c8c481cb889fade149b68f9ba590", state: "app-ready", workflowRunId: "41545707543",
@@ -60,10 +60,12 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
     };
     expect(sourceReleaseMarkerDigest({}, "training-session-context-v1")).toBeNull();
     expect(sourceReleaseMarkerDigest({ sourceReleaseMarker: witness }, "training-session-context-v1")).toBe(witness.digest);
+    expect(sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, manifestId: "training-session-context-v1" } }, "training-session-context-v1"))
+      .toBe(witness.digest);
     expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, migrationOriginSha: "invalid" } }, "training-session-context-v1"))
-      .toThrow(/exact retained Auth/);
+      .toThrow(/exact retained live app-ready/);
     expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: witness }, ACTIVE_ENERGY_UNIFIED_MANIFEST.id)).toThrow(/not valid for this manifest/);
-    expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, extra: true } }, "training-session-context-v1")).toThrow(/exact retained Auth/);
+    expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, extra: true } }, "training-session-context-v1")).toThrow(/exact retained live app-ready/);
   });
 
   it("requires correctly measured database, Docker, and runner capacity before maintenance", () => {
@@ -2192,10 +2194,10 @@ describe("V5 closed migration manifest and full pending set", () => {
 
       await writeFile(markerPath, staleText);
       await expect(assertPrismaMigrationAuthorized(environment, fixture.checkedAt))
-        .rejects.toThrow("the live Auth predecessor marker differs from signed preflight evidence");
+        .rejects.toThrow("the live app-ready predecessor marker differs from signed preflight evidence");
       await rm(markerPath);
       await expect(assertPrismaMigrationAuthorized(environment, fixture.checkedAt))
-        .rejects.toThrow("the live Auth predecessor marker is missing before the Training DDL boundary");
+        .rejects.toThrow("the live app-ready predecessor marker is missing before the Training DDL boundary");
     } finally { await rm(directory, { recursive: true, force: true }); }
   });
 
@@ -2250,7 +2252,7 @@ describe("V5 closed migration manifest and full pending set", () => {
         environment: { ...process.env, BODYCAST_RELEASE_MARKER_DIRECTORY: "/run/bodycast-release-marker" },
         identityProbe: async () => validPrismaTargetState(identity, now),
         now: () => now,
-      })).rejects.toThrow("Auth predecessor marker lineage changed before Training DDL handoff");
+      })).rejects.toThrow("Training predecessor marker lineage changed before Training DDL handoff");
       expect(spawn).not.toHaveBeenCalled();
       expect(await readFile(markerPath, "utf8")).toBe(staleText);
     } finally { await rm(directory, { recursive: true, force: true }); }

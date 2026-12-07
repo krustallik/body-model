@@ -998,20 +998,21 @@ async function main() {
       if (sourceReleaseMarkerJson) {
         let sourceReleaseMarker;
         try { sourceReleaseMarker = JSON.parse(sourceReleaseMarkerJson); }
-        catch { throw new Error("Source Auth release-marker witness is malformed."); }
+        catch { throw new Error("Source release-marker witness is malformed."); }
         const fields = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
           "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest",
           "compatibilityDigest", "digest", "liveAppSha"];
         if (!sourceReleaseMarker || typeof sourceReleaseMarker !== "object" || Array.isArray(sourceReleaseMarker)
           || JSON.stringify(Object.keys(sourceReleaseMarker).sort()) !== JSON.stringify(fields.sort())
-          || sourceReleaseMarker.schemaVersion !== 3 || sourceReleaseMarker.manifestId !== "auth-multiuser-v1"
+          || sourceReleaseMarker.schemaVersion !== 3
+          || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(sourceReleaseMarker.manifestId)
           || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.migrationOriginSha ?? ""))
           || sourceReleaseMarker.state !== "app-ready" || sourceReleaseMarker.deploySha !== sourceReleaseMarker.liveAppSha
           || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))
           || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.digest ?? ""))
           || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.compatibilityDigest ?? ""))
           || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.sourceMarkerDigest ?? ""))) {
-          throw new Error("Source Auth release-marker witness is not bound to a valid exact live app-ready marker.");
+          throw new Error("Source release-marker witness is not bound to a valid exact live app-ready marker.");
         }
         result.sourceReleaseMarker = sourceReleaseMarker;
       }

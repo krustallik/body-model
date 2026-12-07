@@ -104,21 +104,21 @@ export async function readProductionReleaseMarker(markerPath) {
   return { marker: parseProductionReleaseMarker(bytes), digest: createHash("sha256").update(bytes).digest("hex"), bytes };
 }
 
-function parseAuthPredecessorMarker(text) {
+function parseTrainingPredecessorMarker(text) {
   const source = String(text ?? "");
   if (Buffer.byteLength(source, "utf8") > 4096 || !source.endsWith("\n") || source.includes("\r")) {
-    throw new Error("Auth predecessor marker encoding is not canonical");
+    throw new Error("Training predecessor marker encoding is not canonical");
   }
   const lines = source.slice(0, -1).split("\n");
   const keys = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
     "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest", "compatibilityDigest"];
   if (lines.length !== keys.length || lines[0] !== "schemaVersion=3") {
-    throw new Error("Auth predecessor marker schema is unsupported");
+    throw new Error("Training predecessor marker schema is unsupported");
   }
   const values = {};
   for (let index = 1; index < keys.length; index += 1) {
     const prefix = `${keys[index]}=`;
-    if (!lines[index].startsWith(prefix)) throw new Error("Auth predecessor marker fields are not canonical");
+    if (!lines[index].startsWith(prefix)) throw new Error("Training predecessor marker fields are not canonical");
     values[keys[index]] = lines[index].slice(prefix.length);
   }
   const marker = {
@@ -135,34 +135,42 @@ function parseAuthPredecessorMarker(text) {
     sourceMarkerDigest: values.sourceMarkerDigest,
     compatibilityDigest: values.compatibilityDigest,
   };
-  if (marker.manifestId !== "auth-multiuser-v1" || !SHA.test(marker.migrationOriginSha)
+  if (!new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(marker.manifestId)
+    || !SHA.test(marker.migrationOriginSha)
     || !SHA.test(marker.deploySha) || marker.state !== "app-ready" || !RUN_ID.test(marker.workflowRunId)
     || !Number.isSafeInteger(marker.workflowRunAttempt) || marker.workflowRunAttempt < 1
     || !/^[A-Za-z0-9-]{16,80}$/.test(marker.authorizationId) || !DIGEST.test(marker.lineageDigest)
     || marker.spawnState !== "started" || !DIGEST.test(marker.sourceMarkerDigest) || !DIGEST.test(marker.compatibilityDigest)) {
-    throw new Error("Auth predecessor marker values are invalid");
+    throw new Error("Training predecessor marker values are invalid");
   }
   return Object.freeze(marker);
 }
 
-export async function readAuthPredecessorMarker(markerPath) {
+export async function readTrainingPredecessorMarker(markerPath) {
   const details = await lstat(markerPath).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
   if (!details) return null;
-  if (!details.isFile() || details.isSymbolicLink()) throw new Error("Auth predecessor marker path is not a regular file");
+  if (!details.isFile() || details.isSymbolicLink()) throw new Error("Training predecessor marker path is not a regular file");
   const bytes = await readFile(markerPath, "utf8");
-  return { marker: parseAuthPredecessorMarker(bytes), digest: createHash("sha256").update(bytes).digest("hex"), bytes };
+  return { marker: parseTrainingPredecessorMarker(bytes), digest: createHash("sha256").update(bytes).digest("hex"), bytes };
 }
 
-function assertAuthPredecessorMarker(existing, expectedPriorDigest, expected, releaseSha) {
+export async function readAuthPredecessorMarker(markerPath) {
+  const result = await readTrainingPredecessorMarker(markerPath);
+  if (result && result.marker.manifestId !== "auth-multiuser-v1") throw new Error("Auth predecessor marker values are invalid");
+  return result;
+}
+
+function assertTrainingPredecessorMarker(existing, expectedPriorDigest, expected, releaseSha) {
   const marker = existing?.marker;
   const markerKeys = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
     "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest", "compatibilityDigest"];
   if (!existing || existing.digest !== expectedPriorDigest || marker?.schemaVersion !== 3
-    || marker.manifestId !== "auth-multiuser-v1" || !SHA.test(String(marker.migrationOriginSha ?? ""))
+    || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(marker.manifestId)
+    || marker.manifestId !== expected.manifestId || !SHA.test(String(marker.migrationOriginSha ?? ""))
     || marker.state !== "app-ready" || marker.deploySha !== expected.liveAppSha || expected.liveAppSha !== expected.deploySha
     || !/^[a-f0-9]{40}$/.test(String(releaseSha ?? ""))
     || markerKeys.some((key) => marker[key] !== expected[key])) {
-    throw new Error("Auth predecessor marker lineage changed before Training DDL handoff");
+    throw new Error("Training predecessor marker lineage changed before Training DDL handoff");
   }
 }
 
@@ -178,20 +186,20 @@ export async function writeDdlStartingMarker({ markerDirectory, releaseSha, mani
     throw error;
   });
   try {
-    if (expectedPriorMode !== null && expectedPriorMode !== "auth-to-training-session-context") {
+    if (expectedPriorMode !== null && expectedPriorMode !== "app-ready-to-training-session-context") {
       throw new Error("unsupported production marker predecessor transition");
     }
-    if (expectedPriorMode === "auth-to-training-session-context"
+    if (expectedPriorMode === "app-ready-to-training-session-context"
       && (manifestId !== "training-session-context-v1" || expectedPriorDigest === null || !expectedPriorMarker)) {
-      throw new Error("Auth predecessor transition is restricted to the reviewed Training session-context manifest");
+      throw new Error("App-ready predecessor transition is restricted to the reviewed Training session-context manifest");
     }
-    const existing = expectedPriorMode === "auth-to-training-session-context"
-      ? await readAuthPredecessorMarker(markerPath)
+    const existing = expectedPriorMode === "app-ready-to-training-session-context"
+      ? await readTrainingPredecessorMarker(markerPath)
       : await readProductionReleaseMarker(markerPath);
     if (expectedPriorDigest === null) {
       if (existing) throw new Error("release marker appeared before DDL handoff");
-    } else if (expectedPriorMode === "auth-to-training-session-context") {
-      assertAuthPredecessorMarker(existing, expectedPriorDigest, expectedPriorMarker, releaseSha);
+    } else if (expectedPriorMode === "app-ready-to-training-session-context") {
+      assertTrainingPredecessorMarker(existing, expectedPriorDigest, expectedPriorMarker, releaseSha);
     } else if (expectedPriorDigest !== null) throw new Error("unsupported production marker predecessor transition");
     const marker = { manifestId, releaseSha, state: "ddl-starting", workflowRunId, workflowRunAttempt, authorizationId, lineageDigest, spawnState: "not-started" };
     const bytes = serializeMarker(marker);
@@ -201,8 +209,8 @@ export async function writeDdlStartingMarker({ markerDirectory, releaseSha, mani
     try {
       if (expectedPriorDigest === null) await link(temporary, markerPath);
       else {
-        const latest = await readAuthPredecessorMarker(markerPath);
-        assertAuthPredecessorMarker(latest, expectedPriorDigest, expectedPriorMarker, releaseSha);
+        const latest = await readTrainingPredecessorMarker(markerPath);
+        assertTrainingPredecessorMarker(latest, expectedPriorDigest, expectedPriorMarker, releaseSha);
         if (!latest || latest.digest !== expectedPriorDigest) throw new Error("release marker changed during DDL handoff");
         await rename(temporary, markerPath);
       }

@@ -66,14 +66,15 @@ export function sourceReleaseMarkerDigest(preflightResult, manifestId) {
     "compatibilityDigest", "digest", "liveAppSha"].sort();
   if (!witness || typeof witness !== "object" || Array.isArray(witness)
     || JSON.stringify(Object.keys(witness).sort()) !== JSON.stringify(fields)
-    || witness.schemaVersion !== 3 || witness.manifestId !== "auth-multiuser-v1"
+    || witness.schemaVersion !== 3
+    || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(witness.manifestId)
     || !/^[a-f0-9]{40}$/.test(String(witness.migrationOriginSha ?? ""))
     || witness.state !== "app-ready" || witness.deploySha !== witness.liveAppSha
     || !/^[a-f0-9]{40}$/.test(String(witness.deploySha ?? ""))
     || !/^[a-f0-9]{64}$/.test(String(witness.digest ?? ""))
     || !/^[a-f0-9]{64}$/.test(String(witness.compatibilityDigest ?? ""))
     || !/^[a-f0-9]{64}$/.test(String(witness.sourceMarkerDigest ?? ""))) {
-    throw new Error("Migration blocked: Training preflight lacks the exact retained Auth app-ready marker witness.");
+    throw new Error("Migration blocked: Training preflight lacks the exact retained live app-ready marker witness.");
   }
   return witness.digest;
 }

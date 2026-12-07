@@ -1922,23 +1922,24 @@ NODE
   if read_bodycast_release_marker; then
     [[ "$manifest_id" == "training-session-context-v1" \
       && "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
-      && "$BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1" \
+      && ( "$BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1" \
+        || "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" ) \
       && "$BODYCAST_MARKER_STATE" == "app-ready" ]] || {
-      echo "Only the exact retained Auth app-ready marker can precede the Training session-context manifest." >&2
+      echo "Only the exact retained live app-ready marker can precede the Training session-context manifest." >&2
       exit 1
     }
     app_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")" \
       || { echo "The running predecessor app release SHA is unavailable." >&2; exit 1; }
     git merge-base --is-ancestor "$app_sha" "$target_sha" \
-      || { echo "The retained Auth app-ready release is not an ancestor of the exact Training release." >&2; exit 1; }
+      || { echo "The retained app-ready release is not an ancestor of the exact Training release." >&2; exit 1; }
     source_marker_json="$(node --input-type=module - "$BODYCAST_MARKER_FILE_PATH" "$app_sha" "$ROOT_DIR" <<'NODE'
 import { readFileSync } from "node:fs";
-import { validateAuthMarkerForTrainingMigrationHandoff } from "./scripts/production-schema-deploy-handoff.mjs";
+import { validateTrainingMigrationSourceMarkerForHandoff } from "./scripts/production-schema-deploy-handoff.mjs";
 const [markerPath, liveAppSha, repositoryPath] = process.argv.slice(2);
-const marker = validateAuthMarkerForTrainingMigrationHandoff(readFileSync(markerPath, "utf8"), { liveAppSha, repositoryPath });
+const marker = validateTrainingMigrationSourceMarkerForHandoff(readFileSync(markerPath, "utf8"), { liveAppSha, repositoryPath });
 process.stdout.write(JSON.stringify({ ...marker, liveAppSha }));
 NODE
-    )" || { echo "The retained Auth marker is not an exact compatible app-ready predecessor." >&2; exit 1; }
+    )" || { echo "The retained app-ready marker is not an exact compatible predecessor." >&2; exit 1; }
     source_marker_args=(--source-release-marker-json "$source_marker_json")
   else
     marker_status=$?

@@ -345,14 +345,16 @@ describe("production schema signature normalization", () => {
   });
 
   it("canonicalizes only exact PostgreSQL 17.11 pg_dump/pg_restore constraint renderings", async () => {
-    const [convergenceMigration, stepperMigration] = await Promise.all([
+    const [convergenceMigration, stepperMigration, inBodyMigration] = await Promise.all([
       readFile(new URL("../prisma/migrations/20261017140000_active_energy_convergence_fence/migration.sql", import.meta.url), "utf8"),
       readFile(new URL("../prisma/migrations/20261017130000_stepper_operation_recovery/migration.sql", import.meta.url), "utf8"),
+      readFile(new URL("../prisma/migrations/20261204100000_allow_unquantified_body_composition_reference/migration.sql", import.meta.url), "utf8"),
     ]);
     expect(convergenceMigration).toContain('CHECK ("source" IN (\'health\', \'day\', \'training\', \'stepper\', \'active_energy\'))');
     expect(stepperMigration).toContain('CHECK ("payloadVersion" = 1)');
     expect(stepperMigration).toContain('CHECK ("state" IN (\'PENDING\', \'COMMITTED\', \'TOMBSTONED\'))');
     expect(stepperMigration).toContain('("state" = \'PENDING\' AND "workoutId" IS NULL)');
+    expect(inBodyMigration).toContain('CHECK ("uncertaintyBasis" IN (\'device-reported\', \'published-study\', \'operator-estimate\', \'unquantified\'))');
 
     const actualPg17 = {
       UnifiedPublicationBlock_source_check: `c|validated=true|table="UnifiedPublicationBlock"|definition=CHECK (source::text = ANY (ARRAY['health'::character varying::text, 'day'::character varying::text, 'training'::character varying::text, 'stepper'::character varying::text, 'active_energy'::character varying::text]))`,
@@ -363,6 +365,7 @@ describe("production schema signature normalization", () => {
       TrainingSetCreateOperation_result_check: `c|validated=true|table="TrainingSetCreateOperation"|definition=CHECK ((state::text = ANY (ARRAY['PENDING'::character varying::text, 'REJECTED'::character varying::text])) AND "canonicalSetId" IS NULL OR (state::text = ANY (ARRAY['COMMITTED'::character varying::text, 'TOMBSTONED'::character varying::text])) AND "canonicalSetId" IS NOT NULL)`,
       StrengthDiarySession_session_intent_check: `c|validated=true|table="StrengthDiarySession"|definition=CHECK ("sessionIntent" IS NULL OR ("sessionIntent"::text = ANY (ARRAY['regular'::character varying::text, 'easy-deload'::character varying::text, 'strength'::character varying::text, 'test'::character varying::text, 'return-from-break'::character varying::text])))`,
       StrengthDiarySession_session_load_assessment_check: `c|validated=true|table="StrengthDiarySession"|definition=CHECK ("sessionLoadAssessment" IS NULL OR ("sessionLoadAssessment"::text = ANY (ARRAY['LIGHTER'::character varying::text, 'NOT_LIGHTER'::character varying::text])))`,
+      BodyCompositionReferenceMeasurement_uncertainty_basis_check: `c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("uncertaintyBasis"::text = ANY (ARRAY['device-reported'::character varying::text, 'published-study'::character varying::text, 'operator-estimate'::character varying::text, 'unquantified'::character varying::text]))`,
     };
 
     for (const [name, signature] of Object.entries(actualPg17)) {
@@ -385,6 +388,7 @@ describe("production schema signature normalization", () => {
       ["TrainingSetCreateOperation_result_check", (signature) => signature.replace("'REJECTED'", "'COMMITTED'")],
       ["StrengthDiarySession_session_intent_check", (signature) => signature.replace("'strength'", "'unknown'")],
       ["StrengthDiarySession_session_load_assessment_check", (signature) => signature.replace("'LIGHTER'", "'HEAVIER'")],
+      ["BodyCompositionReferenceMeasurement_uncertainty_basis_check", (signature) => signature.replace("'unquantified'", "'unknown'")],
     ]) {
       const expected = TRAINING_MUTATION_LEDGER_MANIFEST.postflightSignatureEquals[name]
         ?? TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name];

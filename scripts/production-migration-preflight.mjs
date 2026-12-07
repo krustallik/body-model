@@ -349,6 +349,9 @@ const TRAINING_PG17_RESTORED_CONSTRAINT_SIGNATURES = Object.freeze({
   StrengthDiarySession_session_load_assessment_check: Object.freeze([
     `c|validated=true|table="StrengthDiarySession"|definition=CHECK ("sessionLoadAssessment" IS NULL OR ("sessionLoadAssessment"::text = ANY (ARRAY['LIGHTER'::character varying::text, 'NOT_LIGHTER'::character varying::text])))`,
   ]),
+  BodyCompositionReferenceMeasurement_uncertainty_basis_check: Object.freeze([
+    `c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("uncertaintyBasis"::text = ANY (ARRAY['device-reported'::character varying::text, 'published-study'::character varying::text, 'operator-estimate'::character varying::text, 'unquantified'::character varying::text]))`,
+  ]),
 });
 
 function canonicalInventorySignature(object) {

@@ -1212,6 +1212,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(productionPreMaintenanceGate).toBeLessThan(productionMaintenanceCutover);
     expect(preflight).toContain("result.safeMigrationHistoryDiagnostics");
     expect(preflight).toContain("### Safe migration-history details");
+    expect(preflight).toContain("<<'NODE' | tee -a \"$GITHUB_STEP_SUMMARY\"");
     expect(preflight).toContain("name withheld: not in reviewed release tree");
     expect(preflight).toContain("Pre-maintenance migration history diagnostics are malformed.");
     expect(preflight).toContain('export GIT_SSH_COMMAND="ssh -i $GITHUB_DEPLOY_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"');

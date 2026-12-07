@@ -192,19 +192,57 @@ export function safeMigrationHistoryDiagnostics(blockers, allowedMigrationNames)
     ? allowedMigrationNames.filter((name) => typeof name === "string" && /^\d{14}_[A-Za-z0-9_]+$/.test(name))
     : []);
   const diagnostics = [];
-  for (const blocker of Array.isArray(blockers) ? blockers : []) {
+  for (const [blockerIndex, blocker] of (Array.isArray(blockers) ? blockers : []).entries()) {
     if (typeof blocker !== "string") continue;
     for (const [code, pattern] of MIGRATION_HISTORY_DIAGNOSTIC_PATTERNS) {
       const match = pattern.exec(blocker);
       if (!match) continue;
       const candidates = match[1].split(",").map((name) => name.trim()).filter(Boolean);
-      const migrations = candidates.filter((name) => /^\d{14}_[A-Za-z0-9_]+$/.test(name)
-        && (allowed.has(name) || code === "unexpected-migration"));
-      diagnostics.push({ code, migrationCount: candidates.length, migrations });
+      const migrations = code === "unexpected-migration" ? [] : candidates.filter((name) =>
+        /^\d{14}_[A-Za-z0-9_]+$/.test(name) && allowed.has(name));
+      diagnostics.push({ blockerIndex, code, migrationCount: candidates.length, migrations });
       break;
     }
   }
   return diagnostics;
+}
+
+const SCHEMA_MIGRATION_DIAGNOSTIC_PATTERNS = Object.freeze([
+  ["migration-output-present", /^Migration output objects already exist while the exact migration set is pending: (.+)\.$/],
+  ["prior-migration-output-present", /^Prior migration output objects should be absent before this migration set: (.+)\.$/],
+  ["pre-migration-schema-already-changed", /^Required pre-migration schema objects already contain target migration changes: (.+)\.$/],
+]);
+
+/** Expose reviewed schema-object names only; never log arbitrary DB text. */
+export function safeSchemaMigrationDiagnostics(blockers, allowedSchemaObjectNames) {
+  const allowed = new Set(Array.isArray(allowedSchemaObjectNames) ? allowedSchemaObjectNames : []);
+  const diagnostics = [];
+  for (const [blockerIndex, blocker] of (Array.isArray(blockers) ? blockers : []).entries()) {
+    if (typeof blocker !== "string") continue;
+    for (const [code, pattern] of SCHEMA_MIGRATION_DIAGNOSTIC_PATTERNS) {
+      const match = pattern.exec(blocker);
+      if (!match) continue;
+      const candidates = match[1].split(",").map((name) => name.trim()).filter(Boolean);
+      diagnostics.push({
+        blockerIndex,
+        code,
+        objectCount: candidates.length,
+        objects: candidates.filter((name) => allowed.has(name)),
+      });
+      break;
+    }
+  }
+  return diagnostics;
+}
+
+/** Return only positions of unmatched migration-category blockers, never their text. */
+export function safeUnclassifiedMigrationHistoryBlockerIndexes(blockers, ...diagnosticGroups) {
+  const rows = Array.isArray(blockers) ? blockers : [];
+  const explained = new Set(diagnosticGroups.flatMap((group) => Array.isArray(group)
+    ? group.map((item) => item?.blockerIndex).filter((index) => Number.isSafeInteger(index))
+    : []));
+  return rows.flatMap((blocker, index) => safeBlockerCategories([blocker]).includes("migration-history")
+    && !explained.has(index) ? [index] : []);
 }
 
 function safePreMaintenanceCheckIds(report, now) {
@@ -1058,6 +1096,10 @@ async function main() {
       result.readyForOwnerAuthorization = !preMaintenance && result.blockers.length === 0;
       if (preMaintenance) result.readyForPreMaintenance = result.blockers.length === 0;
       result.safeMigrationHistoryDiagnostics = safeMigrationHistoryDiagnostics(result.blockers, migrationDirectories);
+      result.safeSchemaMigrationDiagnostics = safeSchemaMigrationDiagnostics(
+        result.blockers,
+        getProductionSchemaInventoryObjectNames(manifestId),
+      );
     } else {
       const integrity = [];
       const manifest = getProductionMigrationManifest(manifestId);

@@ -1025,14 +1025,14 @@ function schemaManifestForAppliedTrainingRelease(manifest, manifestId, pending, 
   };
 }
 
-export function verifyRestoredBackup(sourceReport, restoredReport) {
+export function verifyRestoredBackup(sourceReport, restoredReport, { requireFingerprintEquality = true } = {}) {
   const blockers = [];
   const sourceFingerprint = sourceReport?.logicalDataFingerprint;
   const restoredFingerprint = restoredReport?.logicalDataFingerprint;
   if (!/^[a-f0-9]{64}$/.test(String(sourceFingerprint ?? ""))
     || !/^[a-f0-9]{64}$/.test(String(restoredFingerprint ?? ""))) {
     blockers.push("Source or restored full logical data fingerprint is missing or invalid.");
-  } else if (sourceFingerprint !== restoredFingerprint) {
+  } else if (requireFingerprintEquality && sourceFingerprint !== restoredFingerprint) {
     blockers.push("Restored public-table rows or sequence state differ from the source snapshot.");
   }
   const sourceHistory = canonicalHistory(sourceReport?.migrations);
@@ -1051,7 +1051,15 @@ export function verifyRestoredBackup(sourceReport, restoredReport) {
     const count = restoredReport?.readability?.[tableName]?.rowCount;
     if (!Number.isSafeInteger(count) || count < 0) blockers.push(`Restored baseline table ${tableName} could not be read.`);
   }
-  return { verified: blockers.length === 0, blockers, migrationCount: restoredHistory?.length ?? null, migrationHistoryDifferences };
+  return {
+    verified: blockers.length === 0,
+    blockers,
+    migrationCount: restoredHistory?.length ?? null,
+    migrationHistoryDifferences,
+    fingerprintEqualityRequired: requireFingerprintEquality,
+    fingerprintEqual: /^[a-f0-9]{64}$/.test(String(sourceFingerprint ?? ""))
+      && sourceFingerprint === restoredFingerprint,
+  };
 }
 
 export function verifyPostflightMatchesRestore(report, restoreResult, migrationDirectories, manifestId = ACTIVE_ENERGY_UNIFIED_MANIFEST.id, options = {}) {

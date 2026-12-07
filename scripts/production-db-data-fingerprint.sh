@@ -9,7 +9,7 @@ mode="${1:-}"
 fingerprint_mode="full"
 auth_components_out="${BODYCAST_AUTH_SOURCE_COMPONENTS_OUT:-}"
 if [[ "$mode" == "--test-url" ]]; then
-  [[ ( "$#" -eq 1 || ( "$#" -eq 2 && ( "$2" == "--v4-replay-inputs" || "$2" == "--v4-replay-stable-state" || "$2" == "--auth-multiuser-source-inputs" || "$2" == "--training-session-context-source-inputs" ) ) ) && -n "${BODYCAST_TEST_DATABASE_URL:-}" ]] || {
+  [[ ( "$#" -eq 1 || ( "$#" -eq 2 && ( "$2" == "--v4-replay-inputs" || "$2" == "--v4-replay-stable-state" || "$2" == "--auth-multiuser-source-inputs" || "$2" == "--training-session-context-source-inputs" || "$2" == "--inbody-schema-expansion-data" ) ) ) && -n "${BODYCAST_TEST_DATABASE_URL:-}" ]] || {
     echo "An isolated test PostgreSQL URL is required." >&2; exit 2;
   }
   node --input-type=module - "$BODYCAST_TEST_DATABASE_URL" "${2:-}" <<'NODE'
@@ -49,6 +49,14 @@ if (!["bodycast_restore", "bodycast"].includes(decodeURIComponent(url.pathname.s
   throw new Error("Training session-context fingerprints accept only the exact isolated BodyCast rehearsal databases.");
 }
 NODE
+  elif [[ "${2:-}" == "--inbody-schema-expansion-data" ]]; then
+    fingerprint_mode="${2#--}"
+    node --input-type=module - "$BODYCAST_TEST_DATABASE_URL" <<'NODE'
+const url = new URL(process.argv[2]);
+if (decodeURIComponent(url.pathname.slice(1)) !== "bodycast_restore") {
+  throw new Error("InBody migration data-integrity fingerprints are restricted to the isolated bodycast_restore database.");
+}
+NODE
   fi
   psql_args=("$BODYCAST_TEST_DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1)
   run_psql() { psql "${psql_args[@]}" "$@"; }
@@ -65,7 +73,7 @@ elif [[ "$mode" == "--production-container" ]]; then
       _ "$@"
   }
 else
-  echo "Usage: production-db-data-fingerprint.sh --test-url [--v4-replay-inputs|--v4-replay-stable-state|--auth-multiuser-source-inputs|--training-session-context-source-inputs]|--production-container bodycast-db-prod [--v4-replay-inputs|--v4-replay-stable-state|--auth-multiuser-source-inputs]" >&2
+  echo "Usage: production-db-data-fingerprint.sh --test-url [--v4-replay-inputs|--v4-replay-stable-state|--auth-multiuser-source-inputs|--training-session-context-source-inputs|--inbody-schema-expansion-data]|--production-container bodycast-db-prod [--v4-replay-inputs|--v4-replay-stable-state|--auth-multiuser-source-inputs]" >&2
   exit 2
 fi
 
@@ -181,6 +189,10 @@ fingerprint_digest="$(
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthDiarySession.trainingLocalDate,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
     printf 'excluded-operational-columns:Profile.healthSyncPreferences,TrainingRefreshJob.manualRecalculationGeneration\n'
+  elif [[ "$fingerprint_mode" == "inbody-schema-expansion-data" ]]; then
+    printf 'bodycast-inbody-schema-expansion-data-v1\n'
+    printf 'excluded-schema-bookkeeping-table:_prisma_migrations\n'
+    printf 'excluded-additive-nullable-column:BodyCompositionReferenceMeasurement.reportData\n'
   else
     printf 'bodycast-logical-data-fingerprint-v1\n'
   fi
@@ -194,6 +206,7 @@ fingerprint_digest="$(
       || "$table" == "UnifiedPublicationBlock" || "$table" == "_prisma_migrations" ) ) \
       || ( "$fingerprint_mode" == "training-session-context-source-inputs" && ( "$table" == "_prisma_migrations" \
       || "$table" == "PhysiologyV7Lifecycle" || "$table" == "BodyCompositionReferenceMeasurement" ) ) \
+      || ( "$fingerprint_mode" == "inbody-schema-expansion-data" && "$table" == "_prisma_migrations" ) \
       || ( "$fingerprint_mode" == "auth-multiuser-source-inputs" && ( "$table" == "User" || "$table" == "Session" \
       || "$table" == "Account" || "$table" == "Verification" || "$table" == "ProfileApiKey" \
       || "$table" == "AuthRateLimitBucket" || "$table" == "PhysiologyV7Lifecycle" \
@@ -227,6 +240,9 @@ fingerprint_digest="$(
         TrainingRefreshJob) projection="(to_jsonb(row_value) - 'manualRecalculationGeneration')" ;;
         *) projection="to_jsonb(row_value)" ;;
       esac
+      run_psql --command "COPY (SELECT ${projection}::text FROM public.\"${table}\" AS row_value ORDER BY ${projection}::text) TO STDOUT;"
+    elif [[ "$fingerprint_mode" == "inbody-schema-expansion-data" && "$table" == "BodyCompositionReferenceMeasurement" ]]; then
+      projection="(to_jsonb(row_value) - 'reportData')"
       run_psql --command "COPY (SELECT ${projection}::text FROM public.\"${table}\" AS row_value ORDER BY ${projection}::text) TO STDOUT;"
     elif [[ "$fingerprint_mode" == "v4-replay-stable-state" \
       && ( "$table" == "PhysiologyV7Lifecycle" || "$table" == "UnifiedExperimentalPhysiologyStateV2" ) ]]; then

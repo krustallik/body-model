@@ -1231,6 +1231,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     const preflight = await readFile(new URL("../.github/workflows/production-migration-preflight.yml", import.meta.url), "utf8");
     const servingWorkflow = await readFile(new URL("../.github/workflows/deploy-production.yml", import.meta.url), "utf8");
     const writerDrain = await readFile(new URL("../scripts/production-writer-drain.sh", import.meta.url), "utf8");
+    const fingerprint = await readFile(new URL("../scripts/production-db-data-fingerprint.sh", import.meta.url), "utf8");
     const normalizedDeploy = deploy.replaceAll("\r\n", "\n");
     expect(preflight).toContain("sanitizeConflictingLockDiagnostics(result.conflictingLocks)");
     expect(preflight).toContain("SQL, client identity, and raw records are excluded.");
@@ -1238,6 +1239,13 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflight).toContain('if (result.onlineInBodyExpansionHistory)');
     expect(preflight).toContain('Online InBody history witness:');
     expect(preflight).toContain('the reviewed schema inventory name set differs');
+    expect(preflight).toContain('ONLINE_RESTORE_ARGS+=(--online-expansion --manifest "$MANIFEST_ID")');
+    expect(preflight).toContain('INBODY_DATA_FINGERPRINT_BEFORE="$(bash scripts/production-db-data-fingerprint.sh --test-url --inbody-schema-expansion-data)"');
+    expect(preflight).toContain('INBODY_DATA_FINGERPRINT_AFTER="$(bash scripts/production-db-data-fingerprint.sh --test-url --inbody-schema-expansion-data)"');
+    expect(preflight).toContain('INBODY_DATA_FINGERPRINT_AFTER" == "$INBODY_DATA_FINGERPRINT_BEFORE');
+    expect(fingerprint).toContain('"--inbody-schema-expansion-data"');
+    expect(fingerprint).toContain('bodycast-inbody-schema-expansion-data-v1');
+    expect(fingerprint).toContain("(to_jsonb(row_value) - 'reportData')");
     expect(normalizedDeploy.match(/BODYCAST_PRESERVED_APP_ISOLATION="\$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="\$MANIFEST_ID" \\\n  bash "\$ROOT_DIR\/scripts\/production-db-target\.sh" --preflight "\$DB_CONTAINER"/g)).toHaveLength(3);
     expect(normalizedDeploy).not.toContain('< <(compose --profile tools run --rm --no-deps --entrypoint node migrate /app/scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID")');
     expect(target).toContain("docker compose -f \"$COMPOSE_FILE\" --profile tools config --format json");
@@ -3414,6 +3422,13 @@ describe("freshness boundaries, restore identity, and Prisma lock timeout", () =
     expect(JSON.stringify(historyMismatch.migrationHistoryDifferences)).not.toContain("2026-10-01T02:00:00.000+02:00");
     expect(verifyRestoredBackup(source, { ...restored, logicalDataFingerprint: "0".repeat(64) }).blockers)
       .toContain("Restored public-table rows or sequence state differ from the source snapshot.");
+    const onlineRestore = verifyBaseRestore(source, { ...restored, logicalDataFingerprint: "0".repeat(64) }, readability, {
+      requireFingerprintEquality: false,
+    });
+    expect(onlineRestore.verified).toBe(true);
+    expect(onlineRestore.fingerprintEqualityRequired).toBe(false);
+    expect(onlineRestore.fingerprintEqual).toBe(false);
+    expect(verifyBaseRestore(source, changedHistory, readability, { requireFingerprintEquality: false }).verified).toBe(false);
     restored.objects[0].signature = "changed";
     expect(verifyRestoredBackup(source, restored).verified).toBe(false);
 

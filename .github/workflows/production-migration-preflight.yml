@@ -935,12 +935,18 @@ jobs:
           BODYCAST_TEST_DATABASE_URL: postgresql://bodycast_restore:isolated_restore_test_password@127.0.0.1:5432/bodycast_restore
           POSTGRES_IMAGE: docker.io/library/postgres@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
           MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
+          EXECUTION_MODE: ${{ needs.authorize.outputs.execution_mode }}
         run: |
           set -Eeuo pipefail
           node scripts/restore-encrypted-postgres-backup.mjs
           node scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID" | psql "$DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 > "$RUNNER_TEMP/restored-base-report.json"
           RESTORED_DATA_FINGERPRINT="$(bash scripts/production-db-data-fingerprint.sh --test-url)"
           [[ "$RESTORED_DATA_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Isolated restore logical data fingerprint is malformed."; exit 1; }
+          INBODY_DATA_FINGERPRINT_BEFORE=""
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then
+            INBODY_DATA_FINGERPRINT_BEFORE="$(bash scripts/production-db-data-fingerprint.sh --test-url --inbody-schema-expansion-data)"
+            [[ "$INBODY_DATA_FINGERPRINT_BEFORE" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Isolated pre-migration InBody data fingerprint is malformed."; exit 1; }
+          fi
           AUTH_SOURCE_FINGERPRINT_BEFORE=""
           AUTH_SOURCE_COMPONENTS_BEFORE="$RUNNER_TEMP/auth-source-components-before.tsv"
           if [[ "$MANIFEST_ID" == "auth-multiuser-v1" ]]; then
@@ -956,7 +962,9 @@ jobs:
           writeFileSync(path, `${JSON.stringify(report)}\n`, { mode: 0o600 });
           NODE
           psql "$DATABASE_URL" --no-psqlrc --quiet --tuples-only --no-align --set=ON_ERROR_STOP=1 --file=scripts/verify-restored-backup.sql > "$RUNNER_TEMP/restored-readability.json"
-          node scripts/production-migration-restore-check.mjs --base \
+          ONLINE_RESTORE_ARGS=()
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then ONLINE_RESTORE_ARGS+=(--online-expansion --manifest "$MANIFEST_ID"); fi
+          node scripts/production-migration-restore-check.mjs --base "${ONLINE_RESTORE_ARGS[@]}" \
             --source "$RUNNER_TEMP/preflight-report.json" --restored "$RUNNER_TEMP/restored-base-report.json" \
             --readability "$RUNNER_TEMP/restored-readability.json" --repository "$GITHUB_WORKSPACE" \
             > "$RUNNER_TEMP/restore-base-result.json"
@@ -964,6 +972,14 @@ jobs:
             > "$RUNNER_TEMP/execution-integrity.json"
           PRISMA_DATABASE_URL="$(node --input-type=module -e 'import { withPrismaLockTimeout } from "./scripts/production-migration-release.mjs"; process.stdout.write(withPrismaLockTimeout(process.env.DATABASE_URL,5000))')"
           DATABASE_URL="$PRISMA_DATABASE_URL" npx prisma migrate deploy --schema prisma/schema.prisma
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then
+            INBODY_DATA_FINGERPRINT_AFTER="$(bash scripts/production-db-data-fingerprint.sh --test-url --inbody-schema-expansion-data)"
+            [[ "$INBODY_DATA_FINGERPRINT_AFTER" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Isolated post-migration InBody data fingerprint is malformed."; exit 1; }
+            [[ "$INBODY_DATA_FINGERPRINT_AFTER" == "$INBODY_DATA_FINGERPRINT_BEFORE" ]] || {
+              echo "::error::InBody reportData migration changed existing restored logical rows or sequence state in rehearsal."; exit 1;
+            }
+            echo "InBody rehearsal preserved existing logical rows and sequence state; only the approved nullable reportData schema expansion and migration bookkeeping changed." >> "$GITHUB_STEP_SUMMARY"
+          fi
           AUTH_SOURCE_FINGERPRINT_AFTER=""
           if [[ "$MANIFEST_ID" == "auth-multiuser-v1" ]]; then
             AUTH_SOURCE_COMPONENTS_AFTER="$RUNNER_TEMP/auth-source-components-after.tsv"

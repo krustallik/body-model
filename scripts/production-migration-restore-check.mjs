@@ -8,16 +8,18 @@ import { canonicalSha256 } from "./production-migration-authorization.mjs";
 import { readCommittedMigrationTree, verifyExecutionFileMatchesBlob } from "./production-migration-integrity.mjs";
 import { isCanonicalPostgresDatabaseIdentity } from "./postgres-database-identity.mjs";
 
-export function verifyBaseRestore(sourceReport, restoredReport, readabilityReport) {
+export function verifyBaseRestore(sourceReport, restoredReport, readabilityReport, { requireFingerprintEquality = true } = {}) {
   const result = verifyRestoredBackup(sourceReport, {
     ...restoredReport,
     readability: readabilityReport?.readability,
-  });
+  }, { requireFingerprintEquality });
   return {
     verified: result.verified,
     blockers: result.blockers,
     migrationCount: result.migrationCount,
     migrationHistoryDifferences: result.migrationHistoryDifferences,
+    fingerprintEqualityRequired: result.fingerprintEqualityRequired,
+    fingerprintEqual: result.fingerprintEqual,
     schemaDigest: Array.isArray(restoredReport?.objects) ? schemaInventoryDigest(restoredReport.objects) : null,
     readability: readabilityReport?.readability ?? null,
     logicalDataFingerprint: restoredReport?.logicalDataFingerprint ?? null,
@@ -210,7 +212,14 @@ async function main() {
     const [source, restored, readability] = await Promise.all([
       readJson(value("--source")), readJson(value("--restored")), readJson(value("--readability")),
     ]);
-    const result = verifyBaseRestore(source, restored, readability);
+    const onlineExpansion = args.includes("--online-expansion");
+    const manifestId = value("--manifest");
+    if (onlineExpansion && manifestId !== "training-session-context-v1") {
+      throw new Error("Online expansion restore verification is restricted to the exact InBody Training manifest.");
+    }
+    const result = verifyBaseRestore(source, restored, readability, {
+      requireFingerprintEquality: !onlineExpansion,
+    });
     const schemaDiff = Array.isArray(source?.objects) && Array.isArray(restored?.objects)
       && schemaInventoryDigest(source.objects) !== schemaInventoryDigest(restored.objects)
       ? schemaInventoryDifferenceSummary(source.objects, restored.objects, {

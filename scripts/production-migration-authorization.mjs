@@ -4,6 +4,9 @@ import { assertPinnedOwnerId } from "./github-owner-identity.mjs";
 
 export const AUTHORIZATION_MAX_AGE_MS = 60 * 60 * 1000;
 export const AUTHORIZATION_MAX_FUTURE_SKEW_MS = 60 * 1000;
+export const INBODY_ONLINE_EXPANSION_MODE = "online-expansion";
+export const INBODY_ONLINE_EXPANSION_MANIFEST = "training-session-context-v1";
+export const INBODY_ONLINE_EXPANSION_MIGRATION = "20261206120000_store_inbody_report_data";
 export const REQUIRED_AUTHORIZATION_CLAIMS = Object.freeze([
   "repository", "workflowId", "workflowPath", "workflowRunId", "workflowRunAttempt", "actorId",
   "releaseSha", "currentMainSha", "manifestId", "pendingMigrationNames", "pendingSetDigest",
@@ -71,6 +74,15 @@ function validateClaimsShape(claims) {
     required,
     [...required, "snapshotDataFingerprint"].sort(),
   ];
+  if (Object.hasOwn(claims, "executionMode")) {
+    if (claims.executionMode !== INBODY_ONLINE_EXPANSION_MODE
+      || claims.manifestId !== INBODY_ONLINE_EXPANSION_MANIFEST
+      || !Array.isArray(claims.pendingMigrationNames)
+      || JSON.stringify(claims.pendingMigrationNames) !== JSON.stringify([INBODY_ONLINE_EXPANSION_MIGRATION])) {
+      reject("online-expansion mode is restricted to the exact InBody reportData migration.");
+    }
+    claimSets.push([...required, "executionMode"].sort());
+  }
   if (claims.manifestId === "auth-multiuser-v1") {
     claimSets.push(
       [...required, "profileOneOwnershipBackfillAuthorized"].sort(),
@@ -124,6 +136,7 @@ function compareLiveClaims(claims, live, { requireTrustedActorId = true } = {}) 
     "backupSnapshotAt", "restoreResultDigest", "productionIdentityDigest", "writerDrainDigest", "writerTopologyDigest",
     "snapshotDataFingerprint",
     "profileOneOwnershipBackfillAuthorized",
+    "executionMode",
   ];
   for (const field of fields) {
     if (!(field in live)) continue;
@@ -233,7 +246,7 @@ export function createClaimsFromPreflight({
   backupArtifactId, backupArtifactDigest, backupSnapshotAt, restoreResultDigest, productionIdentityDigest,
   writerDrainDigest, writerTopologyDigest,
   issuedAt, expiresAt, authorizationId, nonce, snapshotDataFingerprint,
-  profileOneOwnershipBackfillAuthorized = false,
+  profileOneOwnershipBackfillAuthorized = false, executionMode,
 }) {
   const names = [...pendingMigrationNames].sort();
   const claims = {
@@ -244,5 +257,6 @@ export function createClaimsFromPreflight({
   };
   if (profileOneOwnershipBackfillAuthorized) claims.profileOneOwnershipBackfillAuthorized = true;
   if (snapshotDataFingerprint !== undefined) claims.snapshotDataFingerprint = snapshotDataFingerprint;
+  if (executionMode !== undefined) claims.executionMode = executionMode;
   return claims;
 }

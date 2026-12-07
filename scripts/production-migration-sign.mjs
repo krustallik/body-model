@@ -6,12 +6,30 @@ import { createClaimsFromPreflight, createAuthorizationEnvelope, canonicalSha256
 import { verifyPreflightArtifactMetadata } from "./production-migration-release.mjs";
 import { assertPinnedOwnerId } from "./github-owner-identity.mjs";
 import { assertPreMaintenanceStorageHeadroom } from "./production-migration-preflight.mjs";
+import { validatePreviousAppProvenanceBinding } from "./production-previous-app-provenance.mjs";
+import { PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT } from "./production-writer-drain.mjs";
+
+const INBODY_ONLINE_PRIOR_MIGRATIONS = Object.freeze([
+  "20261128120000_scope_v7_source_invalidation_by_profile",
+  "20261129120000_backfill_v7_profile_invalidation",
+  "20261202120000_manual_model_recalculation_generation",
+  "20261202130000_health_sync_preferences",
+  "20261203120000_manual_retrospective_training_date",
+  "20261203140000_body_composition_reference_measurement",
+  "20261204100000_allow_unquantified_body_composition_reference",
+  "20261205120000_add_knee_friendly_training_exercises",
+]);
 
 async function json(file) { return JSON.parse(await readFile(file, "utf8")); }
 
 export async function createSignedAuthorization({ evidence, report, restore, run, artifact, allowlist, keyId, privateKeyPem,
-  confirmation, profileOneOwnershipBackfillAuthorized = false, now = Date.now() }) {
+  confirmation, profileOneOwnershipBackfillAuthorized = false, now = Date.now(),
+  executionMode = "maintenance" }) {
   const repository = "krustallik/body-model";
+  if (!new Set(["maintenance", "online-expansion"]).has(executionMode)
+    || (evidence?.executionMode ?? "maintenance") !== executionMode) {
+    throw new Error("Signed migration execution mode is missing or differs from the attested evidence.");
+  }
   if (profileOneOwnershipBackfillAuthorized !== (evidence?.manifestId === "auth-multiuser-v1")) {
     throw new Error("Production migration authorization must explicitly bind Profile 1 ownership-backfill consent to the Auth manifest.");
   }
@@ -29,7 +47,7 @@ export async function createSignedAuthorization({ evidence, report, restore, run
   if (run.status !== "completed" || run.conclusion !== "success" || run.event !== "workflow_dispatch" || run.headBranch !== "main"
     || run.workflowPath !== ".github/workflows/production-migration-preflight.yml"
     || run.repository !== repository || String(run.headSha) !== String(evidence.releaseSha)
-    || String(run.displayTitle) !== "Preflight " + evidence.releaseSha + " " + evidence.manifestId) {
+    || String(run.displayTitle) !== `Preflight ${evidence.releaseSha} ${evidence.manifestId}${executionMode === "online-expansion" ? " online-inbody-expansion" : ""}`) {
     throw new Error("Selected preflight run is not a successful exact-SHA workflow attempt.");
   }
   assertPinnedOwnerId(run.actorId, "Migration workflow actor ID");
@@ -51,14 +69,45 @@ export async function createSignedAuthorization({ evidence, report, restore, run
   assertPreMaintenanceStorageHeadroom(report?.preMaintenanceStorageHeadroom);
   if (canonicalSha256(restore) !== evidence.restoreResultDigest || restore?.verified !== true) throw new Error("Restore result digest or verified status is invalid.");
   if (canonicalSha256(report.identity) !== evidence.productionIdentityDigest) throw new Error("Production identity digest differs from the verified preflight report.");
-  if (!/^[a-f0-9]{64}$/.test(String(report.logicalDataFingerprint ?? ""))
+  if (executionMode === "online-expansion") {
+    if (report?.readyForOnlineExpansion !== true || report?.readyForOwnerAuthorization !== true
+      || report.manifestId !== "training-session-context-v1"
+      || JSON.stringify([...(report.pending ?? [])].sort()) !== JSON.stringify(["20261206120000_store_inbody_report_data"])
+      || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => (report.migrations ?? []).some((row) => row?.name === name && row?.finishedAt && !row?.rolledBackAt))
+      || (report.migrations ?? []).some((row) => row?.finishedAt && !row?.rolledBackAt
+        && row.name > "20261206120000_store_inbody_report_data")) {
+      throw new Error("Online migration signing is restricted to the exact ready InBody reportData migration and reviewed history.");
+    }
+    if (report.writerDrainReady !== false || report.preMaintenanceTopologyReady !== true
+      || report.preMaintenanceAppState !== "running"
+      || !Array.isArray(report.conflictingLocks) || report.conflictingLocks.length !== 0
+      || !Array.isArray(report.preparedTransactions) || report.preparedTransactions.length !== 0) {
+      throw new Error("Online InBody signing requires serving topology, no conflicting DDL locks, and no prepared transactions; it does not authorize writer drain.");
+    }
+    const topology = report.writerDrain?.topology;
+    const provenance = report.previousAppProvenance;
+    try { validatePreviousAppProvenanceBinding(provenance); }
+    catch { throw new Error("Online InBody signing requires immutable previous-app provenance."); }
+    if (topology?.schemaVersion !== 1 || topology.contract !== PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT
+      || topology.ready !== true || topology.app?.state !== "running" || topology.app.health !== "healthy"
+      || topology.app.containerId !== provenance.previousContainerId || topology.app.imageId !== provenance.previousImageId
+      || topology.app.health !== provenance.previousHealth
+      || (provenance.previousSha !== "unavailable" && topology.app.releaseSha !== provenance.previousSha)
+      || topology.routeFile?.servingResponse !== true || topology.routeFile?.maintenanceResponse !== false
+      || topology.routeFile?.containsReverseProxy !== true) {
+      throw new Error("Online InBody signing requires the captured prior app to remain healthy on the serving route.");
+    }
+    if (evidence.logicalDataFingerprint !== null) {
+      throw new Error("Online expansion evidence must not assert live-to-backup full data fingerprint equality.");
+    }
+  } else if (!/^[a-f0-9]{64}$/.test(String(report.logicalDataFingerprint ?? ""))
     || report.logicalDataFingerprint !== evidence.logicalDataFingerprint
     || restore?.logicalDataFingerprint !== report.logicalDataFingerprint) {
     throw new Error("Full logical data fingerprint does not match the current database and encrypted-backup restore.");
   }
   if (canonicalSha256(report.writerDrain) !== evidence.writerDrainDigest
     || canonicalSha256(report.writerDrain?.topology) !== evidence.writerTopologyDigest) {
-    throw new Error("Writer-drain or topology digest differs from the verified preflight report.");
+    throw new Error("Database observation or serving-topology digest differs from the verified preflight report.");
   }
   if (canonicalSha256([...report.pending].sort()) !== report.pendingSetDigest) throw new Error("Preflight pending-set digest is invalid.");
   if (report.readyForOwnerAuthorization !== true || report.manifestId !== evidence.manifestId) throw new Error("Preflight did not produce an owner-authorization-ready result.");
@@ -90,7 +139,8 @@ export async function createSignedAuthorization({ evidence, report, restore, run
     productionIdentityDigest: evidence.productionIdentityDigest,
     writerDrainDigest: evidence.writerDrainDigest,
     writerTopologyDigest: evidence.writerTopologyDigest,
-    snapshotDataFingerprint: report.logicalDataFingerprint,
+    ...(executionMode === "online-expansion" ? { executionMode } : {}),
+    ...(executionMode === "maintenance" ? { snapshotDataFingerprint: report.logicalDataFingerprint } : {}),
     issuedAt: new Date(issuedMs).toISOString(),
     expiresAt: new Date(expiresMs).toISOString(),
     authorizationId: randomUUID(),
@@ -116,6 +166,7 @@ async function main() {
     privateKeyPem: process.env.PRODUCTION_MIGRATION_ED25519_PRIVATE_KEY,
     profileOneOwnershipBackfillAuthorized: process.env.BODYCAST_PROFILE_ONE_BACKFILL_AUTHORIZED === "true",
     confirmation: process.env.BODYCAST_MIGRATION_CONFIRMATION ?? "",
+    executionMode: process.env.BODYCAST_MIGRATION_EXECUTION_MODE ?? "maintenance",
   });
   await writeFile(path.resolve(outputPath), `${result.serialized}\n`, { flag: "wx", mode: 0o600 });
   process.stdout.write(JSON.stringify({ authorizationId: result.claims.authorizationId, digest: result.digest }) + "\n");

@@ -1,13 +1,26 @@
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ACTIVE_ENERGY_UNIFIED_MANIFEST, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
+import { ACTIVE_ENERGY_UNIFIED_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
 import { canonicalSha256, assertSignedAuthorizationRequired, verifyAuthorizationEnvelope } from "./production-migration-authorization.mjs";
+import { INBODY_ONLINE_EXPANSION_MODE, INBODY_ONLINE_EXPANSION_MANIFEST, INBODY_ONLINE_EXPANSION_MIGRATION } from "./production-migration-authorization.mjs";
 import { assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, verifyPostflightMatchesRestore } from "./production-migration-preflight.mjs";
 import { readPackagedMigrationFiles } from "./production-migration-integrity.mjs";
 import { assertFreshWriterDrain } from "./production-writer-drain.mjs";
 import { matchesPostgresDatabaseIdentityDigest } from "./postgres-database-identity.mjs";
 import { assertPinnedOwnerId } from "./github-owner-identity.mjs";
+import { PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT } from "./production-writer-drain.mjs";
+
+const INBODY_ONLINE_PRIOR_MIGRATIONS = Object.freeze([
+  "20261128120000_scope_v7_source_invalidation_by_profile",
+  "20261129120000_backfill_v7_profile_invalidation",
+  "20261202120000_manual_model_recalculation_generation",
+  "20261202130000_health_sync_preferences",
+  "20261203120000_manual_retrospective_training_date",
+  "20261203140000_body_composition_reference_measurement",
+  "20261204100000_allow_unquantified_body_composition_reference",
+  "20261205120000_add_knee_friendly_training_exercises",
+]);
 
 async function readJson(filePath) { return JSON.parse(await readFile(filePath, "utf8")); }
 
@@ -40,6 +53,64 @@ export function assertLiveDataMatchesBackupFingerprint(preflightResult, evidence
     throw new Error("Migration blocked: complete logical database contents or sequence state differ from the freshly restored encrypted backup.");
   }
   return expected;
+}
+
+function appliedMigrationNames(preflightResult) {
+  return new Set((Array.isArray(preflightResult?.migrations) ? preflightResult.migrations : [])
+    .filter((row) => row?.finishedAt && !row?.rolledBackAt)
+    .map((row) => row.name));
+}
+
+function assertExactOnlineInBodyMode({ executionMode, manifestId, pending, preflightResult, evidence }) {
+  if (executionMode !== INBODY_ONLINE_EXPANSION_MODE
+    || evidence?.executionMode !== INBODY_ONLINE_EXPANSION_MODE
+    || manifestId !== INBODY_ONLINE_EXPANSION_MANIFEST
+    || preflightResult?.readyForOnlineExpansion !== true
+    || manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST.id
+    || !Array.isArray(pending)
+    || JSON.stringify([...pending].sort()) !== JSON.stringify([INBODY_ONLINE_EXPANSION_MIGRATION])
+    || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => appliedMigrationNames(preflightResult).has(name))
+    || [...appliedMigrationNames(preflightResult)].some((name) => name > INBODY_ONLINE_EXPANSION_MIGRATION)) {
+    throw new Error("Online migration authorization is restricted to the exact ready InBody reportData expansion.");
+  }
+  if (preflightResult.writerDrainReady !== false || evidence.logicalDataFingerprint !== null
+    || preflightResult.preMaintenanceTopologyReady !== true || preflightResult.preMaintenanceAppState !== "running") {
+    throw new Error("Online InBody authorization cannot claim a writer drain or full live-to-backup fingerprint equality.");
+  }
+  if (canonicalSha256(preflightResult.writerDrain) !== evidence.writerDrainDigest
+    || canonicalSha256(preflightResult.writerDrain?.topology) !== evidence.writerTopologyDigest) {
+    throw new Error("Online InBody preflight serving-topology evidence differs from its signed evidence.");
+  }
+}
+
+function assertOnlineServingTopologyMatchesPreflight(preflightResult, liveReport, now, maxAgeMs = 30_000) {
+  const prior = preflightResult?.writerDrain?.topology;
+  const live = liveReport?.writerDrain?.topology;
+  const onlineServingTopology = (topology) => topology?.schemaVersion === 1
+    && topology.contract === PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT
+    && topology.ready === true && Array.isArray(topology.blockers) && topology.blockers.length === 0
+    && topology.app?.state === "running" && topology.app.health === "healthy"
+    && topology.routeFile?.verified === true && topology.routeFile.servingResponse === true
+    && topology.routeFile.maintenanceResponse === false && topology.routeFile.containsReverseProxy === true;
+  const same = onlineServingTopology(prior) && onlineServingTopology(live)
+    && prior.app.containerId === live.app.containerId && prior.app.imageId === live.app.imageId
+    && prior.app.releaseSha === live.app.releaseSha && prior.app.role === live.app.role
+    && prior.database?.containerId === live.database?.containerId
+    && prior.database?.name === live.database?.name
+    && prior.routeFile?.sha256 === live.routeFile?.sha256
+    && prior.caddy?.name === live.caddy?.name && live.caddy?.state === "running" && live.caddy?.configValidated === true;
+  const observedAt = Date.parse(liveReport?.writerDrain?.observedAt ?? "");
+  const topologyObservedAt = Date.parse(live?.observedAt ?? "");
+  const fresh = [observedAt, topologyObservedAt].every((timestamp) => Number.isFinite(timestamp)
+    && timestamp >= now - maxAgeMs && timestamp <= now + 60_000);
+  if (!same || !fresh) {
+    throw new Error("Online InBody expansion requires fresh lock/transaction diagnostics and the unchanged prior serving app/topology.");
+  }
+  if (!Array.isArray(liveReport?.conflictingLocks) || liveReport.conflictingLocks.length !== 0
+    || !Array.isArray(liveReport?.preparedTransactions) || liveReport.preparedTransactions.length !== 0) {
+    throw new Error("Online InBody expansion is blocked by unknown/conflicting DDL locks or prepared transactions.");
+  }
+  return { databaseObservedAt: liveReport.writerDrain.observedAt, topologyObservedAt: live.observedAt };
 }
 
 export function assertAuthSourceProjectionMatchesRestore({ manifestId, restoreResult, liveFingerprint }) {
@@ -79,8 +150,12 @@ export function sourceReleaseMarkerDigest(preflightResult, manifestId) {
   return witness.digest;
 }
 
-export function verifyFinalMigrationAuthorization({ envelope, preflightResult, evidence, restoreResult, artifactMetadata, liveReport, liveMainSha, releaseSha, manifestId, allowlist, migrationChecksums, currentWorkflowId, currentWorkflowRunId, currentWorkflowRunAttempt, now = Date.now() }) {
+export function verifyFinalMigrationAuthorization({ envelope, preflightResult, evidence, restoreResult, artifactMetadata, liveReport, liveMainSha, releaseSha, manifestId, allowlist, migrationChecksums, currentWorkflowId, currentWorkflowRunId, currentWorkflowRunAttempt, executionMode = "maintenance", now = Date.now() }) {
   assertSignedAuthorizationRequired({ envelope, confirmation: process.env.CONFIRM_PRODUCTION_MIGRATE });
+  if (!new Set(["maintenance", INBODY_ONLINE_EXPANSION_MODE]).has(executionMode)
+    || (evidence?.executionMode ?? "maintenance") !== executionMode) {
+    throw new Error("Migration execution mode is missing or differs from signed preflight evidence.");
+  }
   const manifest = getProductionMigrationManifest(manifestId);
   assertPreMaintenanceStorageHeadroom(preflightResult?.preMaintenanceStorageHeadroom);
   if (releaseSha !== liveMainSha) throw new Error("Migration blocked: release SHA is not the freshly fetched canonical main tip.");
@@ -91,18 +166,29 @@ export function verifyFinalMigrationAuthorization({ envelope, preflightResult, e
   if (preflightResult?.readyForOwnerAuthorization !== true || preflightResult.manifestId !== manifest.id) {
     throw new Error("Migration blocked: signed preflight result is missing or not ready.");
   }
+  if (executionMode === INBODY_ONLINE_EXPANSION_MODE) {
+    assertExactOnlineInBodyMode({ executionMode, manifestId: manifest.id, pending: preflightResult.pending, preflightResult, evidence });
+  } else if (evidence?.executionMode === INBODY_ONLINE_EXPANSION_MODE) {
+    throw new Error("Migration blocked: online expansion evidence cannot be downgraded to maintenance mode.");
+  }
   const previousReleaseMarkerDigest = sourceReleaseMarkerDigest(preflightResult, manifest.id);
   if (canonicalSha256(preflightResult) !== evidence.preflightResultDigest) throw new Error("Migration blocked: preflight result digest differs from verified evidence.");
   if (canonicalSha256(preflightResult?.writerDrain) !== evidence.writerDrainDigest
     || canonicalSha256(preflightResult?.writerDrain?.topology) !== evidence.writerTopologyDigest
-    || preflightResult?.writerDrainReady !== true) {
-    throw new Error("Migration blocked: signed preflight writer-drain/topology evidence is inconsistent.");
+    || (executionMode === INBODY_ONLINE_EXPANSION_MODE
+      ? preflightResult?.writerDrainReady !== false
+      : preflightResult?.writerDrainReady !== true)) {
+    throw new Error("Migration blocked: signed preflight database/topology evidence is inconsistent.");
   }
   if (canonicalSha256(restoreResult) !== evidence.restoreResultDigest || restoreResult?.verified !== true || restoreResult?.postflightReady !== true) {
     throw new Error("Migration blocked: isolated restore or disposable migration rehearsal is not verified.");
   }
-  assertLiveDataMatchesBackupReadability(restoreResult.readability, liveReport?.readability);
-  const snapshotDataFingerprint = assertLiveDataMatchesBackupFingerprint(preflightResult, evidence, restoreResult, liveReport);
+  const snapshotDataFingerprint = executionMode === INBODY_ONLINE_EXPANSION_MODE
+    ? null
+    : assertLiveDataMatchesBackupFingerprint(preflightResult, evidence, restoreResult, liveReport);
+  if (executionMode === "maintenance") {
+    assertLiveDataMatchesBackupReadability(restoreResult.readability, liveReport?.readability);
+  }
   assertAuthSourceProjectionMatchesRestore({
     manifestId: manifest.id,
     restoreResult,
@@ -112,9 +198,18 @@ export function verifyFinalMigrationAuthorization({ envelope, preflightResult, e
   if (canonicalSha256(preflightResult.identity) !== evidence.productionIdentityDigest) throw new Error("Migration blocked: signed preflight identity digest is inconsistent.");
   if (!matchesPostgresDatabaseIdentityDigest(liveReport?.identity, evidence.productionIdentityDigest)) throw new Error("Migration blocked: production identity changed after preflight.");
   const directories = manifestTreeNames(manifest);
-  const readiness = evaluateProductionPreflight(liveReport, directories, manifest.id, { migrationChecksums });
+  const onlineExpansion = executionMode === INBODY_ONLINE_EXPANSION_MODE;
+  const readiness = evaluateProductionPreflight(liveReport, directories, manifest.id, {
+    migrationChecksums, ...(onlineExpansion ? { onlineExpansion: true, now, maxPreMaintenanceAgeMs: 30_000 } : {}),
+  });
   if (!readiness.readyForOwnerAuthorization) throw new Error("Migration blocked by final live readiness: " + readiness.blockers.join(" "));
-  assertFreshWriterDrain(liveReport, { now, maxAgeMs: 30_000 });
+  let onlineObservation = null;
+  if (onlineExpansion) {
+    if (readiness.readyForOnlineExpansion !== true) throw new Error("Migration blocked: fresh online expansion readiness did not pass.");
+    onlineObservation = assertOnlineServingTopologyMatchesPreflight(preflightResult, liveReport, now, 30_000);
+  } else {
+    assertFreshWriterDrain(liveReport, { now, maxAgeMs: 30_000 });
+  }
   const pending = [...readiness.pending].sort();
   const verified = verifyAuthorizationEnvelope(envelope, {
     allowlist,
@@ -143,7 +238,8 @@ export function verifyFinalMigrationAuthorization({ envelope, preflightResult, e
       productionIdentityDigest: evidence.productionIdentityDigest,
       writerDrainDigest: evidence.writerDrainDigest,
       writerTopologyDigest: evidence.writerTopologyDigest,
-      snapshotDataFingerprint,
+      ...(onlineExpansion ? { executionMode } : {}),
+      ...(onlineExpansion ? {} : { snapshotDataFingerprint }),
       ...(manifest.id === "auth-multiuser-v1" ? { profileOneOwnershipBackfillAuthorized: true } : {}),
     },
   });
@@ -165,6 +261,7 @@ export function verifyFinalMigrationAuthorization({ envelope, preflightResult, e
   const receipt = {
     schemaVersion: 1,
     ready: true,
+    ...(onlineExpansion ? { executionMode } : {}),
     authorizationId: verified.authorizationId,
     manifestId: manifest.id,
     releaseSha,
@@ -187,10 +284,15 @@ export function verifyFinalMigrationAuthorization({ envelope, preflightResult, e
     preflightWriterTopologyDigest: verified.payload.writerTopologyDigest,
     finalWriterDrainDigest: canonicalSha256(liveReport.writerDrain),
     finalWriterTopologyDigest: canonicalSha256(liveReport.writerDrain.topology),
-    finalWriterDrainObservedAt: liveReport.writerDrain.observedAt,
-    finalTopologyObservedAt: liveReport.writerDrain.topology.observedAt,
+    ...(onlineExpansion ? {
+      finalOnlineDatabaseObservedAt: onlineObservation.databaseObservedAt,
+      finalOnlineTopologyObservedAt: onlineObservation.topologyObservedAt,
+    } : {
+      finalWriterDrainObservedAt: liveReport.writerDrain.observedAt,
+      finalTopologyObservedAt: liveReport.writerDrain.topology.observedAt,
+    }),
     postSchemaDigest: restoreResult.postSchemaDigest,
-    snapshotDataFingerprint,
+    ...(onlineExpansion ? {} : { snapshotDataFingerprint }),
     ...(previousReleaseMarkerDigest ? { sourceReleaseMarkerDigest: previousReleaseMarkerDigest } : {}),
     verifiedAt: new Date(now).toISOString(),
   };
@@ -198,13 +300,16 @@ export function verifyFinalMigrationAuthorization({ envelope, preflightResult, e
 }
 
 export function verifyFinalGuardReceipt({ receipt, envelope, allowlist, currentWorkflowId, currentWorkflowRunId, currentWorkflowRunAttempt, currentMainSha, releaseSha, now = Date.now() }) {
+  const onlineExpansion = receipt?.executionMode === INBODY_ONLINE_EXPANSION_MODE;
   const fields = [
     "schemaVersion", "ready", "authorizationId", "manifestId", "releaseSha", "currentMainSha", "workflowId",
     "workflowRunId", "workflowRunAttempt", "actorId", "pending", "pendingSetDigest", "preflightRunId", "preflightRunAttempt",
     "preflightResultDigest", "backupArtifactId", "backupArtifactDigest", "backupSnapshotAt", "restoreResultDigest",
     "productionIdentityDigest", "preflightWriterDrainDigest", "preflightWriterTopologyDigest",
-    "finalWriterDrainDigest", "finalWriterTopologyDigest", "finalWriterDrainObservedAt", "finalTopologyObservedAt",
-    "postSchemaDigest", "snapshotDataFingerprint", "verifiedAt",
+    "finalWriterDrainDigest", "finalWriterTopologyDigest",
+    ...(onlineExpansion ? ["executionMode", "finalOnlineDatabaseObservedAt", "finalOnlineTopologyObservedAt"]
+      : ["finalWriterDrainObservedAt", "finalTopologyObservedAt", "snapshotDataFingerprint"]),
+    "postSchemaDigest", "verifiedAt",
     ...(receipt?.sourceReleaseMarkerDigest !== undefined ? ["sourceReleaseMarkerDigest"] : []),
   ].sort();
   if (!receipt || typeof receipt !== "object" || Array.isArray(receipt)
@@ -218,12 +323,18 @@ export function verifyFinalGuardReceipt({ receipt, envelope, allowlist, currentW
     || !/^[a-f0-9]{64}$/.test(String(receipt.preflightWriterTopologyDigest ?? ""))
     || !/^[a-f0-9]{64}$/.test(String(receipt.finalWriterDrainDigest ?? ""))
     || !/^[a-f0-9]{64}$/.test(String(receipt.finalWriterTopologyDigest ?? ""))
-    || !/^[a-f0-9]{64}$/.test(String(receipt.snapshotDataFingerprint ?? ""))
+    || (!onlineExpansion && !/^[a-f0-9]{64}$/.test(String(receipt.snapshotDataFingerprint ?? "")))
+    || (onlineExpansion && (receipt.manifestId !== INBODY_ONLINE_EXPANSION_MANIFEST
+      || JSON.stringify(receipt.pending) !== JSON.stringify([INBODY_ONLINE_EXPANSION_MIGRATION])))
+    || (!onlineExpansion && receipt.executionMode !== undefined && receipt.executionMode !== "maintenance")
     || (receipt.sourceReleaseMarkerDigest !== undefined
       && !/^[a-f0-9]{64}$/.test(String(receipt.sourceReleaseMarkerDigest)))) {
     throw new Error("Migration blocked: final guard receipt is incomplete or not ready.");
   }
-  for (const [label, value] of [["writer-drain", receipt.finalWriterDrainObservedAt], ["topology", receipt.finalTopologyObservedAt]]) {
+  const timestamps = onlineExpansion
+    ? [["online database", receipt.finalOnlineDatabaseObservedAt], ["online topology", receipt.finalOnlineTopologyObservedAt]]
+    : [["writer-drain", receipt.finalWriterDrainObservedAt], ["topology", receipt.finalTopologyObservedAt]];
+  for (const [label, value] of timestamps) {
     const ageMs = now - Date.parse(value);
     if (!Number.isFinite(ageMs) || ageMs < -60_000 || ageMs > 5 * 60_000) {
       throw new Error(`Migration blocked: final ${label} evidence is stale or from the future.`);
@@ -254,7 +365,7 @@ export function verifyFinalGuardReceipt({ receipt, envelope, allowlist, currentW
       productionIdentityDigest: receipt.productionIdentityDigest,
       writerDrainDigest: receipt.preflightWriterDrainDigest,
       writerTopologyDigest: receipt.preflightWriterTopologyDigest,
-      snapshotDataFingerprint: receipt.snapshotDataFingerprint,
+      ...(onlineExpansion ? { executionMode: receipt.executionMode } : { snapshotDataFingerprint: receipt.snapshotDataFingerprint }),
     },
   });
   const payload = verified.payload;
@@ -279,7 +390,8 @@ export function verifyFinalGuardReceipt({ receipt, envelope, allowlist, currentW
     productionIdentityDigest: payload.productionIdentityDigest,
     preflightWriterDrainDigest: payload.writerDrainDigest,
     preflightWriterTopologyDigest: payload.writerTopologyDigest,
-    snapshotDataFingerprint: payload.snapshotDataFingerprint,
+    ...(onlineExpansion ? { executionMode: payload.executionMode } : {}),
+    ...(onlineExpansion ? {} : { snapshotDataFingerprint: payload.snapshotDataFingerprint }),
   };
   for (const [field, expected] of Object.entries(receiptClaims)) {
     if (JSON.stringify(receipt[field]) !== JSON.stringify(expected)) throw new Error("Migration blocked: final guard receipt differs from signed claim " + field + ".");
@@ -345,6 +457,7 @@ async function main() {
       currentWorkflowId: value("--current-workflow-id"),
       currentWorkflowRunId: value("--current-workflow-run-id"),
       currentWorkflowRunAttempt: Number(value("--current-workflow-run-attempt")),
+      executionMode: process.env.BODYCAST_MIGRATION_EXECUTION_MODE ?? "maintenance",
     });
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return;

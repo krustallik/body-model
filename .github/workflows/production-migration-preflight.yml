@@ -489,7 +489,7 @@ jobs:
           else
             node --input-type=module - "$RUNNER_TEMP/pre-maintenance-result.json" "$MANIFEST_ID" <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
           import { readFileSync } from "node:fs";
-          import { getProductionSchemaInventoryObjectNames, safeBlockerCategories } from "./scripts/production-migration-preflight.mjs";
+          import { getProductionSchemaInventoryObjectNames, safeUnclassifiedMigrationHistoryBlockerIndexes } from "./scripts/production-migration-preflight.mjs";
           const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
           const schemaObjects = new Set(getProductionSchemaInventoryObjectNames(process.argv[3]));
           const allowedCodes = new Set([
@@ -497,8 +497,12 @@ jobs:
             "malformed-migration-row", "stage02-checksum-mismatch", "stage02-not-successful", "release-checksum-mismatch",
             "partial-manifest-history", "required-prior-checksum-mismatch", "required-prior-not-successful",
           ]);
+          if (!Array.isArray(result.blockers) || result.blockers.some((item) => typeof item !== "string")) {
+            throw new Error("Pre-maintenance blocker payload is malformed.");
+          }
           if (!Array.isArray(result.safeMigrationHistoryDiagnostics)
             || result.safeMigrationHistoryDiagnostics.some((item) => !item || !allowedCodes.has(item.code)
+              || !Number.isSafeInteger(item.blockerIndex) || item.blockerIndex < 0 || item.blockerIndex >= result.blockers.length
               || !Number.isSafeInteger(item.migrationCount) || item.migrationCount < 1
               || !Array.isArray(item.migrations)
               || item.migrations.some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name)))) {
@@ -514,6 +518,7 @@ jobs:
           ]);
           if (!Array.isArray(result.safeSchemaMigrationDiagnostics)
             || result.safeSchemaMigrationDiagnostics.some((item) => !item || !allowedSchemaCodes.has(item.code)
+              || !Number.isSafeInteger(item.blockerIndex) || item.blockerIndex < 0 || item.blockerIndex >= result.blockers.length
               || !Number.isSafeInteger(item.objectCount) || item.objectCount < 1
               || !Array.isArray(item.objects)
               || item.objects.some((name) => typeof name !== "string" || !schemaObjects.has(name)))) {
@@ -526,12 +531,13 @@ jobs:
               process.stdout.write(`- ${item.code}: ${item.objectCount} object(s)${names}\n`);
             }
           }
-          const hasMigrationHistoryBlocker = Array.isArray(result.blockers)
-            && result.blockers.some((blocker) => safeBlockerCategories([blocker]).includes("migration-history"));
-          if (hasMigrationHistoryBlocker
-            && result.safeMigrationHistoryDiagnostics.length === 0
-            && result.safeSchemaMigrationDiagnostics.length === 0) {
-            process.stdout.write("- migration-history-details-unclassified: a migration-history blocker did not match a reviewed diagnostic pattern; raw text withheld\n");
+          const unmatched = safeUnclassifiedMigrationHistoryBlockerIndexes(
+            result.blockers,
+            result.safeMigrationHistoryDiagnostics,
+            result.safeSchemaMigrationDiagnostics,
+          );
+          for (const blockerIndex of unmatched) {
+            process.stdout.write(`- migration-history-details-unclassified: blocker #${blockerIndex + 1}; raw text withheld\n`);
           }
           NODE
             exit 1

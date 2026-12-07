@@ -168,6 +168,45 @@ export function safeBlockerCategories(blockers) {
   return [...categories].sort();
 }
 
+const MIGRATION_HISTORY_DIAGNOSTIC_PATTERNS = Object.freeze([
+  ["unexpected-migration", /^Database contains migration rows absent from this release tree: (.+)\.$/],
+  ["incomplete-migration", /^Incomplete\/failed migration rows exist: (.+)\.$/],
+  ["rolled-back-migration", /^Rolled-back migration rows require manual review: (.+)\.$/],
+  ["duplicate-migration-history", /^Duplicate migration history rows require manual review: (.+)\.$/],
+  ["malformed-migration-row", /^Production migration history row ([^ ]+) has an unknown or malformed execution state\.$/],
+  ["stage02-checksum-mismatch", /^Stage 02 migration ([^ ]+) checksum differs from the reviewed Git blob\.$/],
+  ["stage02-not-successful", /^Required Stage 02 migration ([^ ]+) is not recorded as successful with valid recovery history\.$/],
+  ["release-checksum-mismatch", /^Applied migration ([^ ]+) checksum differs from its exact release file\.$/],
+  ["partial-manifest-history", /^Pending manifest migration\(s\) already have incomplete or unknown history rows: (.+)\.$/],
+  ["required-prior-checksum-mismatch", /^Required prior migration ([^ ]+) checksum differs from the reviewed Git blob\.$/],
+  ["required-prior-not-successful", /^Required prior migration ([^ ]+) is not recorded as successful with valid recovery history\.$/],
+]);
+
+/**
+ * Expose stable migration-history codes and strictly formatted Prisma migration
+ * names. Except for unexpected history rows, names must belong to the exact
+ * release tree. Never pass arbitrary production text into workflow logs.
+ */
+export function safeMigrationHistoryDiagnostics(blockers, allowedMigrationNames) {
+  const allowed = new Set(Array.isArray(allowedMigrationNames)
+    ? allowedMigrationNames.filter((name) => typeof name === "string" && /^\d{14}_[A-Za-z0-9_]+$/.test(name))
+    : []);
+  const diagnostics = [];
+  for (const blocker of Array.isArray(blockers) ? blockers : []) {
+    if (typeof blocker !== "string") continue;
+    for (const [code, pattern] of MIGRATION_HISTORY_DIAGNOSTIC_PATTERNS) {
+      const match = pattern.exec(blocker);
+      if (!match) continue;
+      const candidates = match[1].split(",").map((name) => name.trim()).filter(Boolean);
+      const migrations = candidates.filter((name) => /^\d{14}_[A-Za-z0-9_]+$/.test(name)
+        && (allowed.has(name) || code === "unexpected-migration"));
+      diagnostics.push({ code, migrationCount: candidates.length, migrations });
+      break;
+    }
+  }
+  return diagnostics;
+}
+
 function safePreMaintenanceCheckIds(report, now) {
   const failed = new Set();
   if (report?.identity?.database !== "bodycast") failed.add("database-name");
@@ -1018,6 +1057,7 @@ async function main() {
       }
       result.readyForOwnerAuthorization = !preMaintenance && result.blockers.length === 0;
       if (preMaintenance) result.readyForPreMaintenance = result.blockers.length === 0;
+      result.safeMigrationHistoryDiagnostics = safeMigrationHistoryDiagnostics(result.blockers, migrationDirectories);
     } else {
       const integrity = [];
       const manifest = getProductionMigrationManifest(manifestId);

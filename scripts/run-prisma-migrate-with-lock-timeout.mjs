@@ -6,7 +6,7 @@ import { isBackupFresh, withPrismaLockTimeout } from "./production-migration-rel
 import { verifyFinalGuardReceipt } from "./production-migration-final-guard.mjs";
 import { canonicalSha256 } from "./production-migration-authorization.mjs";
 import { isCanonicalPostgresDatabaseIdentity, matchesPostgresDatabaseIdentityDigest, normalizePostgresDatabaseIdentityRow } from "./postgres-database-identity.mjs";
-import { acknowledgePrismaSpawn, readAuthPredecessorMarker, writeDdlStartingMarker } from "./production-release-marker.mjs";
+import { acknowledgePrismaSpawn, readTrainingPredecessorMarker, writeDdlStartingMarker } from "./production-release-marker.mjs";
 
 function reject(message) {
   throw new Error("Refusing Prisma DDL: " + message);
@@ -129,24 +129,25 @@ export async function assertPrismaMigrationAuthorized(environment = process.env,
   if (sourceReleaseMarker !== null) {
     if (verified.receipt.manifestId !== "training-session-context-v1"
       || verified.receipt.sourceReleaseMarkerDigest !== sourceReleaseMarker.digest
-      || sourceReleaseMarker.schemaVersion !== 3 || sourceReleaseMarker.manifestId !== "auth-multiuser-v1"
+      || sourceReleaseMarker.schemaVersion !== 3
+      || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(sourceReleaseMarker.manifestId)
       || sourceReleaseMarker.state !== "app-ready" || sourceReleaseMarker.deploySha !== sourceReleaseMarker.liveAppSha
       || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))
       || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.digest ?? ""))) {
-      reject("signed Training preflight does not bind a valid exact Auth predecessor marker.");
+      reject("signed Training preflight does not bind a valid exact live app-ready predecessor marker.");
     }
-    const currentMarker = await readAuthPredecessorMarker(path.join(environment.BODYCAST_RELEASE_MARKER_DIRECTORY, "marker"));
-    if (!currentMarker) reject("the live Auth predecessor marker is missing before the Training DDL boundary.");
+    const currentMarker = await readTrainingPredecessorMarker(path.join(environment.BODYCAST_RELEASE_MARKER_DIRECTORY, "marker"));
+    if (!currentMarker) reject("the live app-ready predecessor marker is missing before the Training DDL boundary.");
     const parsedCurrentMarker = currentMarker.marker;
     for (const key of ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
       "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest", "compatibilityDigest"]) {
-      if (parsedCurrentMarker[key] !== sourceReleaseMarker[key]) reject("the live Auth predecessor marker differs from signed preflight evidence.");
+      if (parsedCurrentMarker[key] !== sourceReleaseMarker[key]) reject("the live app-ready predecessor marker differs from signed preflight evidence.");
     }
     if (currentMarker.digest !== sourceReleaseMarker.digest) {
-      reject("the live Auth predecessor marker digest differs from signed preflight evidence.");
+      reject("the live app-ready predecessor marker digest differs from signed preflight evidence.");
     }
   } else if (verified.receipt.sourceReleaseMarkerDigest !== undefined) {
-    reject("final guard receipt contains an unbound Auth predecessor digest.");
+    reject("final guard receipt contains an unbound Training predecessor digest.");
   }
   return {
     databaseUrl,
@@ -206,11 +207,11 @@ export async function startPrismaMigrationAtDdlBoundary({
     workflowRunAttempt: Number(receipt.workflowRunAttempt),
   });
   if (authorized.preflightResult?.sourceReleaseMarker) {
-    if (receipt.manifestId !== "training-session-context-v1") reject("Auth predecessor handoff is restricted to Training session-context migration.");
+    if (receipt.manifestId !== "training-session-context-v1") reject("App-ready predecessor handoff is restricted to Training session-context migration.");
     const source = authorized.preflightResult.sourceReleaseMarker;
     if (expectedPriorDigest !== null) reject("multiple prior marker transitions were requested.");
     expectedPriorDigest = source.digest;
-    expectedPriorMode = "auth-to-training-session-context";
+    expectedPriorMode = "app-ready-to-training-session-context";
     expectedPriorMarker = source;
     lineageDigest = canonicalSha256({
       authorizationId: receipt.authorizationId,

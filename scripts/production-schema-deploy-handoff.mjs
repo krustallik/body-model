@@ -779,8 +779,42 @@ export function validateAuthMarkerForTrainingMigrationHandoff(markerText, { live
   });
 }
 
+/**
+ * A later Training schema migration may follow an already-applied Training
+ * schema release. In that case the durable marker is the current Training
+ * app-ready marker, not the original Auth marker. Accept either predecessor
+ * only when it is cryptographically admitted and bound to the exact live app.
+ */
+export function validateTrainingMigrationSourceMarkerForHandoff(markerText, { liveAppSha, repositoryPath }) {
+  const parsed = parseSchemaDeployMarker(markerText);
+  if (parsed.marker.manifestId === AUTH_MULTIUSER_MANIFEST_ID) {
+    return Object.freeze({
+      ...validateAuthMarkerForTrainingMigrationHandoff(markerText, { liveAppSha }),
+      digest: parsed.digest,
+    });
+  }
+  const marker = parsed.marker;
+  if (marker.schemaVersion !== 3 || marker.manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST_ID
+      || marker.state !== "app-ready" || marker.deploySha !== liveAppSha || !admittedV3Marker(marker)) {
+    reject("Training migration predecessor is not the exact live app-ready schema handoff");
+  }
+  if (typeof repositoryPath !== "string" || repositoryPath.length === 0) {
+    reject("Training app-ready predecessor compatibility requires the exact release repository");
+  }
+  const compatibility = readCompatibilityForMarker(repositoryPath, marker, liveAppSha);
+  const expectedCompatibilityDigest = compatibilityDigest({
+    migrationOriginSha: marker.migrationOriginSha,
+    deploySha: liveAppSha,
+    ...compatibility,
+  });
+  if (marker.compatibilityDigest !== expectedCompatibilityDigest) {
+    reject("Training app-ready predecessor compatibility digest does not match the exact live release");
+  }
+  return Object.freeze({ ...marker, digest: parsed.digest });
+}
+
 export function validateTrainingCaptureMarkerWitness({
-  markerText, preflightResult, expectedReleaseSha, liveAppSha,
+  markerText, preflightResult, expectedReleaseSha, liveAppSha, repositoryPath,
 }) {
   if (!preflightResult || typeof preflightResult !== "object" || Array.isArray(preflightResult)
     || preflightResult.manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST_ID
@@ -797,13 +831,13 @@ export function validateTrainingCaptureMarkerWitness({
     "compatibilityDigest", "digest", "liveAppSha"];
   if (!witness || typeof witness !== "object" || Array.isArray(witness)
     || JSON.stringify(Object.keys(witness).sort()) !== JSON.stringify([...fields].sort())) {
-    reject("Training capture lacks the exact retained Auth marker witness");
+    reject("Training capture lacks the exact retained live app-ready marker witness");
   }
-  const marker = validateAuthMarkerForTrainingMigrationHandoff(markerText, { liveAppSha });
+  const marker = validateTrainingMigrationSourceMarkerForHandoff(markerText, { liveAppSha, repositoryPath });
   const currentWitness = { ...marker, liveAppSha };
   if (JSON.stringify(Object.fromEntries(fields.map((field) => [field, currentWitness[field]])))
     !== JSON.stringify(Object.fromEntries(fields.map((field) => [field, witness[field]])))) {
-    reject("The current Auth marker differs from successful Training pre-maintenance evidence");
+    reject("The current app-ready marker differs from successful Training pre-maintenance evidence");
   }
   return marker;
 }

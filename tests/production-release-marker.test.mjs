@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { acknowledgePrismaSpawn, parseProductionReleaseMarker, readAuthPredecessorMarker, readProductionReleaseMarker, writeDdlStartingMarker } from "../scripts/production-release-marker.mjs";
+import { acknowledgePrismaSpawn, parseProductionReleaseMarker, readAuthPredecessorMarker, readProductionReleaseMarker, readTrainingPredecessorMarker, writeDdlStartingMarker } from "../scripts/production-release-marker.mjs";
 import {
   evaluateSchemaDeployHandoff,
   readGitCompatibility,
@@ -49,6 +49,22 @@ describe("durable Prisma DDL marker handoff", () => {
     await writeFile(fixture.markerPath, text.replace(`migrationOriginSha=${"f".repeat(40)}`, "migrationOriginSha=not-a-sha"));
     await expect(readAuthPredecessorMarker(fixture.markerPath)).rejects.toThrow(/values are invalid/);
     await writeFile(fixture.markerPath, text.replace("state=app-ready", "state=ddl-started"));
+    await expect(readAuthPredecessorMarker(fixture.markerPath)).rejects.toThrow(/values are invalid/);
+  });
+
+  it("parses a closed Training app-ready marker while keeping the Auth reader restricted", async () => {
+    const fixture = await markerFixture();
+    const text = [
+      "schemaVersion=3", "manifestId=training-session-context-v1", `migrationOriginSha=${"f".repeat(40)}`,
+      `deploySha=${AUTH_PREVIOUS_DEPLOY_SHA}`, "state=app-ready", "workflowRunId=41545707543", "workflowRunAttempt=1",
+      "authorizationId=training-marker-predecessor", `lineageDigest=${"a".repeat(64)}`, "spawnState=started",
+      `sourceMarkerDigest=${"b".repeat(64)}`, `compatibilityDigest=${"c".repeat(64)}`, "",
+    ].join("\n");
+    await writeFile(fixture.markerPath, text, { flag: "wx", mode: 0o600 });
+
+    expect(await readTrainingPredecessorMarker(fixture.markerPath)).toMatchObject({
+      marker: { schemaVersion: 3, manifestId: "training-session-context-v1", state: "app-ready", deploySha: AUTH_PREVIOUS_DEPLOY_SHA },
+    });
     await expect(readAuthPredecessorMarker(fixture.markerPath)).rejects.toThrow(/values are invalid/);
   });
 
@@ -113,7 +129,7 @@ describe("durable Prisma DDL marker handoff", () => {
       manifestId: "training-session-context-v1",
       expectedPriorDigest: witness.digest,
       expectedPriorMarker: witness,
-      expectedPriorMode: "auth-to-training-session-context",
+      expectedPriorMode: "app-ready-to-training-session-context",
     });
 
     expect(next.marker).toMatchObject({ manifestId: "training-session-context-v1", state: "ddl-starting", spawnState: "not-started" });
@@ -123,8 +139,36 @@ describe("durable Prisma DDL marker handoff", () => {
     await expect(writeDdlStartingMarker({
       markerDirectory: fixture.markerDirectory, ...markerArguments,
       manifestId: "training-session-context-v1", expectedPriorDigest: witness.digest,
-      expectedPriorMarker: witness, expectedPriorMode: "auth-to-training-session-context",
+      expectedPriorMarker: witness, expectedPriorMode: "app-ready-to-training-session-context",
     })).rejects.toThrow();
+  }, 30_000);
+
+  it.skipIf(process.platform === "win32")("atomically chains the exact Training app-ready marker into the next Training DDL start", async () => {
+    const fixture = await markerFixture();
+    const liveAppSha = AUTH_PREVIOUS_DEPLOY_SHA;
+    const text = [
+      "schemaVersion=3", "manifestId=training-session-context-v1", `migrationOriginSha=${"f".repeat(40)}`,
+      `deploySha=${liveAppSha}`, "state=app-ready", "workflowRunId=41545707543", "workflowRunAttempt=1",
+      "authorizationId=training-marker-predecessor", `lineageDigest=${"a".repeat(64)}`, "spawnState=started",
+      `sourceMarkerDigest=${"b".repeat(64)}`, `compatibilityDigest=${"c".repeat(64)}`, "",
+    ].join("\n");
+    await writeFile(fixture.markerPath, text, { flag: "wx", mode: 0o600 });
+    const prior = await readTrainingPredecessorMarker(fixture.markerPath);
+    const witness = { ...prior.marker, digest: prior.digest, liveAppSha };
+
+    const next = await writeDdlStartingMarker({
+      markerDirectory: fixture.markerDirectory,
+      ...markerArguments,
+      manifestId: "training-session-context-v1",
+      expectedPriorDigest: prior.digest,
+      expectedPriorMarker: witness,
+      expectedPriorMode: "app-ready-to-training-session-context",
+    });
+
+    expect(next.marker).toMatchObject({ manifestId: "training-session-context-v1", state: "ddl-starting", spawnState: "not-started" });
+    expect(await readProductionReleaseMarker(fixture.markerPath)).toMatchObject({
+      marker: { manifestId: "training-session-context-v1", state: "ddl-starting" }, digest: next.digest,
+    });
   }, 30_000);
 
   it.skipIf(process.platform === "win32")("preserves the Auth marker when its digest or provenance does not match", async () => {
@@ -154,7 +198,7 @@ describe("durable Prisma DDL marker handoff", () => {
       manifestId: "training-session-context-v1",
       expectedPriorDigest: "0".repeat(64),
       expectedPriorMarker: witness,
-      expectedPriorMode: "auth-to-training-session-context",
+      expectedPriorMode: "app-ready-to-training-session-context",
     })).rejects.toThrow(/lineage changed/);
     expect(await readFile(fixture.markerPath, "utf8")).toBe(before);
   }, 30_000);

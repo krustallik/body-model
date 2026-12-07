@@ -8,10 +8,12 @@ import {
   SCHEMA_DEPLOY_HANDOFF_PROVENANCE, SCHEMA_DEPLOY_MIGRATION_ORIGIN_SHA,
   V4_REPUBLICATION_HANDOFF_PROVENANCE, V4_REPUBLICATION_MIGRATION_ORIGIN_SHA,
   applySchemaDeployHandoff, evaluateSchemaDeployHandoff, parseSchemaDeployMarker,
+  compatibilityDigest,
   matchesPreDdlCaptureMarkerWitness,
   matchesPreDdlCaptureMarkerWitnessChain,
   readGitCompatibility, renderSchemaDeployTransition,
   validateAuthMarkerForTrainingMigrationHandoff,
+  validateTrainingMigrationSourceMarkerForHandoff,
   validateTrainingCaptureMarkerWitness,
 } from "../scripts/production-schema-deploy-handoff.mjs";
 import {
@@ -26,6 +28,7 @@ const V4_MIGRATION_SHA = V4_REPUBLICATION_MIGRATION_ORIGIN_SHA;
 const DYNAMIC_WORKOUT_MIGRATION_ORIGIN_SHA = "263a4a9215db1963d07143f9c17b2f6936775a67";
 const TRAINING_MIGRATION_SHA = "73f0e49aa2fbb4595f7acfc00d16f76bfa2e2da1";
 const TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA = "78f0f9492b66dad875f5a8b5d90dec8f42f54443";
+const TRAINING_APP_READY_SHA = "9a069165305ff32d5ef18d699c21e24e01cc7aa3";
 const AUTH_MULTIUSER_MIGRATION_APP_SHA = "18e67d53856af1f4742bbe9626abbd005b70e8bf";
 const provenance = SCHEMA_DEPLOY_HANDOFF_PROVENANCE;
 const directories = [];
@@ -181,7 +184,7 @@ function trainingSessionContextMarkerText(overrides = {}) {
   ].join("\n");
 }
 
-function trainingSessionContextV3MarkerText({ migrationOriginSha, deploySha, sourceMarkerDigest, state = "app-ready" }) {
+function trainingSessionContextV3MarkerText({ migrationOriginSha, deploySha, sourceMarkerDigest, compatibilityDigest = "c".repeat(64), state = "app-ready" }) {
   return [
     "schemaVersion=3",
     `manifestId=${TRAINING_SESSION_CONTEXT_MANIFEST.id}`,
@@ -194,7 +197,7 @@ function trainingSessionContextV3MarkerText({ migrationOriginSha, deploySha, sou
     `lineageDigest=${"d".repeat(64)}`,
     "spawnState=started",
     `sourceMarkerDigest=${sourceMarkerDigest}`,
-    `compatibilityDigest=${"c".repeat(64)}`,
+    `compatibilityDigest=${compatibilityDigest}`,
     "",
   ].join("\n");
 }
@@ -631,6 +634,73 @@ describe("schema deploy compatibility handoff", () => {
       expectedReleaseSha: TRAINING_MIGRATION_SHA,
       liveAppSha: previousDeploySha,
     })).toThrow(/successful exact-SHA Training pre-maintenance evidence/);
+  });
+
+  it("captures a retained Training app-ready marker as the next migration predecessor", () => {
+    const liveAppSha = TRAINING_APP_READY_SHA;
+    const migrationOriginSha = TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA;
+    const compatibility = readGitCompatibility(process.cwd(), liveAppSha,
+      migrationOriginSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    const expectedCompatibilityDigest = compatibilityDigest({ migrationOriginSha, deploySha: liveAppSha, ...compatibility });
+    const markerText = trainingSessionContextV3MarkerText({
+      migrationOriginSha, deploySha: liveAppSha, sourceMarkerDigest: "b".repeat(64),
+      compatibilityDigest: expectedCompatibilityDigest,
+    });
+    const sourceMarkerWitness = {
+      ...validateTrainingMigrationSourceMarkerForHandoff(markerText, { liveAppSha, repositoryPath: process.cwd() }),
+      liveAppSha,
+    };
+    const preflightResult = {
+      manifestId: TRAINING_SESSION_CONTEXT_MANIFEST.id,
+      preflightMode: "pre-maintenance",
+      releaseSha: currentTestSha(),
+      readyForOwnerAuthorization: false,
+      readyForPreMaintenance: true,
+      blockers: [],
+      sourceReleaseMarker: sourceMarkerWitness,
+    };
+
+    expect(validateTrainingCaptureMarkerWitness({
+      markerText, preflightResult, expectedReleaseSha: currentTestSha(), liveAppSha, repositoryPath: process.cwd(),
+    })).toMatchObject({ manifestId: TRAINING_SESSION_CONTEXT_MANIFEST.id, deploySha: liveAppSha, state: "app-ready" });
+    expect(() => validateTrainingCaptureMarkerWitness({
+      markerText, preflightResult, expectedReleaseSha: currentTestSha(), liveAppSha: TRAINING_MIGRATION_SHA,
+      repositoryPath: process.cwd(),
+    })).toThrow(/exact live app-ready schema handoff/);
+  });
+
+  it("accepts a Training app-ready marker only for the exact live compatible release", () => {
+    const liveAppSha = TRAINING_APP_READY_SHA;
+    const compatibility = readGitCompatibility(process.cwd(), liveAppSha,
+      TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    const markerText = trainingSessionContextV3MarkerText({
+      migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+      deploySha: liveAppSha,
+      sourceMarkerDigest: "b".repeat(64),
+      compatibilityDigest: compatibilityDigest({
+        migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+        deploySha: liveAppSha,
+        ...compatibility,
+      }),
+    });
+
+    expect(validateTrainingMigrationSourceMarkerForHandoff(markerText, {
+      liveAppSha, repositoryPath: process.cwd(),
+    })).toMatchObject({ manifestId: TRAINING_SESSION_CONTEXT_MANIFEST.id, deploySha: liveAppSha, state: "app-ready" });
+    expect(() => validateTrainingMigrationSourceMarkerForHandoff(markerText, {
+      liveAppSha: TRAINING_MIGRATION_SHA, repositoryPath: process.cwd(),
+    })).toThrow(/exact live app-ready schema handoff/);
+    expect(() => validateTrainingMigrationSourceMarkerForHandoff(markerText, {
+      liveAppSha, repositoryPath: "",
+    })).toThrow(/requires the exact release repository/);
+    expect(() => validateTrainingMigrationSourceMarkerForHandoff(markerText.replace(
+      `compatibilityDigest=${compatibilityDigest({
+        migrationOriginSha: TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA,
+        deploySha: liveAppSha,
+        ...compatibility,
+      })}`,
+      `compatibilityDigest=${"e".repeat(64)}`,
+    ), { liveAppSha, repositoryPath: process.cwd() })).toThrow();
   });
   it("hands off the Auth app-ready marker while retaining migration provenance", async () => {
     const deploySha = currentTestSha();

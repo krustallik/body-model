@@ -671,7 +671,7 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(releaseMarkerSh).not.toContain('"auth-multiuser-v1"');
     expect(deploySh).toContain('write_bodycast_release_marker "$DEPLOY_SHA" app-ready');
     expect(migrateSh).toContain("read_bodycast_release_marker");
-    expect(migrateSh).toContain("an existing production marker is not the verified Auth app-ready predecessor");
+    expect(migrateSh).toContain("an existing production marker is not the verified live app-ready predecessor");
     expect(migrateSh).toContain('"$SOURCE_MARKER_DIGEST"');
     expect(releaseMarkerSh).toContain("Both current and legacy production release markers exist; state is ambiguous.");
     expect(migrateGuard).toContain('["prisma", "migrate", "deploy"]');

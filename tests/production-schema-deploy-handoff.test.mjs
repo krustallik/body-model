@@ -1286,6 +1286,19 @@ describe("schema deploy compatibility handoff", () => {
     })).toThrow(/exact reviewed content binding/);
   }, 30_000);
 
+  it("admits the exact checked-in Windows line-ending blob for the exercise image routes", () => {
+    const deploySha = currentTestSha();
+    const compatibility = readGitCompatibility(process.cwd(), deploySha,
+      "cf0c1f34914b8300c0df3d882476f56146078e0a", TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(compatibility.changedPathObjects["src/app/training/exercise-images.ts"].deployBlob)
+      .toBe("42bf751bd755e57426a8ca1fe7225cc1edfee5d9");
+    expect(evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: "cf0c1f34914b8300c0df3d882476f56146078e0a" }),
+      deploySha,
+      ...compatibility,
+    })).toMatchObject({ action: "write", marker: { state: "schema-applied" } });
+  });
+
   it("rejects an altered Training migration checksum at the declared origin", async () => {
     const migration = TRAINING_MUTATION_LEDGER_MANIFEST.migrations[0];
     const migrationPath = `prisma/migrations/${migration.name}/migration.sql`;

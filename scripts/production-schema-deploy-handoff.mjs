@@ -77,7 +77,12 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
   }),
   "src/app/training/exercise-images.ts": Object.freeze({
     migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",
-    deployBlob: "ab1122833e13918e5172d11996a40c7fc4b291f4",
+    // The reviewed candidate is checked in as CRLF here; allow its exact blob
+    // and the equivalent normalized LF blob used by isolated Git fixtures.
+    deployBlob: Object.freeze([
+      "ab1122833e13918e5172d11996a40c7fc4b291f4",
+      "42bf751bd755e57426a8ca1fe7225cc1edfee5d9",
+    ]),
   }),
   "public/training/exercises/barbell-wrist-curl.svg": Object.freeze({
     migrationOriginBlob: "cca7bd5f388f92fe59e074e2b38fb9db3c7b458e",

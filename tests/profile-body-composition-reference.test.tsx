@@ -28,14 +28,14 @@ afterEach(() => {
 describe("ProfileBodyCompositionReference", () => {
   it("loads profile references and labels direct and derived values", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ measurements: [measurement] })));
-    render(<ProfileBodyCompositionReference locale="uk" profile={null} />);
+    render(<ProfileBodyCompositionReference locale="uk" />);
 
     expect(await screen.findByText("Збережені вимірювання")).toBeTruthy();
-    expect(screen.getByText("Вага · зі звіту")).toBeTruthy();
-    expect(screen.getByText("Відсоток жиру · зі звіту")).toBeTruthy();
+    expect(screen.getByText("Вага")).toBeTruthy();
+    expect(screen.getByText("Відсоток жиру")).toBeTruthy();
     expect(screen.queryByText(/невизначеність кількісно не встановлена/)).toBeNull();
     expect(screen.getByText("17,13 kg")).toBeTruthy();
-    expect(screen.getByText("63,27 kg")).toBeTruthy();
+    expect(screen.queryByText("63,27 kg")).toBeNull();
   });
 
   it("saves the report header and legacy core values with an empty report payload", async () => {
@@ -45,7 +45,7 @@ describe("ProfileBodyCompositionReference", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
-    render(<ProfileBodyCompositionReference locale="en" profile={null} />);
+    render(<ProfileBodyCompositionReference locale="en" />);
 
     fireEvent.change(await screen.findByLabelText("Measurement date *"), { target: { value: "2026-12-03" } });
     await user.clear(screen.getByLabelText("Device model *"));
@@ -70,10 +70,10 @@ describe("ProfileBodyCompositionReference", () => {
       reportData: null,
     });
     expect(screen.getByText("16 kg")).toBeTruthy();
-    expect(screen.getByText("64 kg")).toBeTruthy();
+    expect(screen.queryByText("64 kg")).toBeNull();
   });
 
-  it("submits grouped report fields while keeping derived water values out of the input payload", async () => {
+  it("saves only forecast-relevant report fields and hides report-only metrics", async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === "POST") return Response.json({ measurement: {
         ...measurement,
@@ -81,11 +81,9 @@ describe("ProfileBodyCompositionReference", () => {
         weightKg: 80,
         bodyFatPercent: 20,
         reportData: {
-          reportTime: "08:30",
-          demographics: { heightCm: 180, ageYears: 36, sex: "male" },
-          bodyComposition: { totalBodyWaterL: 40, fatMassKg: 16, fatFreeMassKg: 64, bodyCellMassKg: 39, bmi: 24.7, proteinKg: 14, mineralsKg: 10 },
+          bodyComposition: { totalBodyWaterL: 40, fatMassKg: 16, proteinKg: 14, mineralsKg: 10 },
           water: { intracellularWaterL: 25, extracellularWaterL: 15, ecwToTbw: 0.375, segmentalEcwToTbw: {} },
-          metrics: { smiKgPerM2: 8.2 },
+          metrics: { smiKgPerM2: 8.2, bmrKcalPerDay: 1600 },
         },
         schemaVersion: 2,
       } }, { status: 201 });
@@ -93,44 +91,32 @@ describe("ProfileBodyCompositionReference", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
-    render(<ProfileBodyCompositionReference locale="en" profile={{
-      heightCm: 180, sex: "male", dateOfBirth: "1990-01-01",
-    }} />);
+    render(<ProfileBodyCompositionReference locale="en" />);
 
     fireEvent.change(await screen.findByLabelText("Measurement date *"), { target: { value: "2026-12-03" } });
     await user.type(screen.getByLabelText(/Report weight/), "80");
     await user.type(screen.getByLabelText(/Report body-fat percentage/), "20");
-    await user.type(screen.getByLabelText(/Report height/), "180");
-    await user.type(screen.getByLabelText(/Report age/), "36");
-    await user.selectOptions(screen.getByLabelText(/Report sex/), "male");
     await user.type(screen.getByLabelText(/Total body water/), "40");
     await user.type(screen.getByLabelText(/Intracellular water/), "25");
     await user.type(screen.getByLabelText(/Extracellular water/), "15");
-    await user.type(screen.getByLabelText(/^Protein/), "14");
-    await user.type(screen.getByLabelText(/^Total minerals/), "10");
-    await user.type(screen.getByLabelText(/^Fat mass/), "16");
-    await user.type(screen.getByLabelText(/^Fat-free mass/), "64");
-    await user.type(screen.getByLabelText(/^BMI/), "24.7");
-    await user.type(screen.getByLabelText(/Body cell mass/), "39");
-    await user.type(screen.getByLabelText(/Whole-body ECW\/TBW/), "0.375");
-    await user.type(screen.getByLabelText(/^SMI/), "8.2");
-    expect(screen.getByText("Report values and calculations")).toBeTruthy();
-    expect(screen.getByText("BMI · InBody report")).toBeTruthy();
-    expect(screen.getByText("Body cell mass · InBody report")).toBeTruthy();
-    expect(screen.getByText("SMI · InBody report")).toBeTruthy();
+    await user.type(screen.getByLabelText(/Report fat mass/), "16");
+    expect(screen.getByText("Fat-mass reference")).toBeTruthy();
+    for (const hiddenLabel of ["Report height", "Report age", "Report sex", "Protein", "BMI", "SMI", "BMR", "Whole-body phase angle", "5 kHz · Ω"]) {
+      expect(screen.queryByLabelText(new RegExp(hiddenLabel, "i"))).toBeNull();
+    }
+    expect(screen.queryByText("BMR")).toBeNull();
+    expect(screen.queryByText("Protein")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save InBody report" }));
 
     expect(await screen.findByText("InBody report saved.")).toBeTruthy();
     const request = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
     const payload = JSON.parse(String(request?.[1]?.body));
     expect(payload.reportData).toEqual({
-      demographics: { heightCm: 180, ageYears: 36, sex: "male" },
-      bodyComposition: { totalBodyWaterL: 40, fatMassKg: 16, fatFreeMassKg: 64, bodyCellMassKg: 39, bmi: 24.7, proteinKg: 14, mineralsKg: 10 },
-      water: { intracellularWaterL: 25, extracellularWaterL: 15, ecwToTbw: 0.375, segmentalEcwToTbw: {} },
-      metrics: { smiKgPerM2: 8.2 },
+      bodyComposition: { totalBodyWaterL: 40, fatMassKg: 16 },
+      water: { intracellularWaterL: 25, extracellularWaterL: 15, segmentalEcwToTbw: {} },
     });
     expect(payload.reportData.water.totalBodyWaterPercent).toBeUndefined();
-    expect(payload.reportData.water.ecwToTbw).toBe(0.375);
+    expect(payload.reportData.water.ecwToTbw).toBeUndefined();
   });
 
   it("locks the form during initial load and save so a newer draft cannot be discarded", async () => {
@@ -141,7 +127,7 @@ describe("ProfileBodyCompositionReference", () => {
       : new Promise<Response>((resolve) => { resolveList = resolve; }));
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
-    render(<ProfileBodyCompositionReference locale="en" profile={null} />);
+    render(<ProfileBodyCompositionReference locale="en" />);
 
     const dateInput = await screen.findByLabelText("Measurement date *");
     const saveButton = screen.getByRole("button", { name: "Save InBody report" });
@@ -168,7 +154,7 @@ describe("ProfileBodyCompositionReference", () => {
       : Response.json({ measurements: [] }));
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();
-    render(<ProfileBodyCompositionReference locale="uk" profile={null} />);
+    render(<ProfileBodyCompositionReference locale="uk" />);
 
     fireEvent.change(await screen.findByLabelText("Дата вимірювання *"), { target: { value: "2026-12-03" } });
     await user.type(screen.getByLabelText(/Вага зі звіту/), "80");

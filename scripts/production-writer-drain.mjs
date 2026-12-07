@@ -4,6 +4,7 @@ export const PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT = "bodycast-compose-inter
 export const EXPECTED_PRODUCTION_DB_NETWORK = "bodycast-backend-prod";
 export const EXPECTED_PRODUCTION_DB_CONTAINER = "bodycast-db-prod";
 export const EXPECTED_PRODUCTION_APP_CONTAINER = "bodycast-app-prod";
+export const EXPECTED_PRODUCTION_APP_CONTAINERS = Object.freeze(["bodycast-app-prod", "bodycast-app-candidate"]);
 export const EXPECTED_PRODUCTION_CADDY_CONTAINER = "gymbeam-caddy";
 export const EXPECTED_MAINTENANCE_RESPONSE = 'respond "BodyCast is temporarily unavailable while the model is updated." 503';
 
@@ -32,7 +33,7 @@ export function evaluateProductionWriterTopology(input) {
     checks.push(check("isolated-app-maintenance-route", input?.routeFile?.servingResponse === false
       && input?.routeFile?.maintenanceResponse === true && input?.routeFile?.containsReverseProxy === false,
     blockers, "The exact maintenance route is not active while the old app is isolated."));
-    checks.push(check("old-app-isolated", app?.name === EXPECTED_PRODUCTION_APP_CONTAINER
+    checks.push(check("old-app-isolated", EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name)
       && app?.state === "running-isolated" && /^[a-f0-9]{64}$/.test(String(app?.containerId ?? ""))
       && /^sha256:[a-f0-9]{64}$/.test(String(app?.imageId ?? ""))
       && /^[a-f0-9]{40}$/.test(String(app?.releaseSha ?? ""))
@@ -42,7 +43,7 @@ export function evaluateProductionWriterTopology(input) {
     checks.push(check("isolated-app-zero-db-sessions", input?.postgresActivity?.otherClientBackendCount === 0, blockers,
       "PostgreSQL still has other client sessions after the prior app was isolated."));
   } else {
-    checks.push(check("app-absent", app?.name === EXPECTED_PRODUCTION_APP_CONTAINER && app?.state === "absent", blockers,
+    checks.push(check("app-absent", EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name) && app?.state === "absent", blockers,
       "The old BodyCast app container still exists or its absence is unknown."));
   }
   checks.push(check("postgres-healthy", database?.name === EXPECTED_PRODUCTION_DB_CONTAINER && database?.state === "running" && database?.health === "healthy", blockers,
@@ -147,7 +148,7 @@ export function evaluateProductionPreMaintenanceTopology(input) {
   const appPresent = app?.state === "running";
   const appAbsent = app?.state === "absent";
   const expectedContainers = appPresent
-    ? [EXPECTED_PRODUCTION_APP_CONTAINER, EXPECTED_PRODUCTION_DB_CONTAINER]
+    ? [app?.name, EXPECTED_PRODUCTION_DB_CONTAINER]
     : [EXPECTED_PRODUCTION_DB_CONTAINER];
 
   checks.push(check("pre-maintenance-schema", input?.schemaVersion === 1, blockers,
@@ -160,9 +161,11 @@ export function evaluateProductionPreMaintenanceTopology(input) {
     "Pre-maintenance topology evidence reports blocked or unknown predicates."));
 
   checks.push(check("prior-app-state", (appPresent && /^[a-f0-9]{64}$/.test(String(app?.containerId ?? ""))
+    && EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name)
     && /^sha256:[a-f0-9]{64}$/.test(String(app?.imageId ?? "")) && app?.health === "healthy"
     && app?.restartPolicy === "unless-stopped" && (/^[a-f0-9]{40}$/.test(String(app?.releaseSha ?? "")) || app?.releaseSha === "unknown"))
-    || (appAbsent && app?.containerId === null && app?.imageId === null && app?.health === null), blockers,
+    || (appAbsent && EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name)
+      && app?.containerId === null && app?.imageId === null && app?.health === null), blockers,
   "The prior app is neither an immutable healthy running container nor positively absent."));
   checks.push(check("database-state", database?.name === EXPECTED_PRODUCTION_DB_CONTAINER
     && /^[a-f0-9]{64}$/.test(String(database?.containerId ?? "")) && database?.state === "running"
@@ -170,6 +173,7 @@ export function evaluateProductionPreMaintenanceTopology(input) {
     && JSON.stringify([...(database?.networks ?? [])].sort()) === JSON.stringify([EXPECTED_PRODUCTION_DB_NETWORK]), blockers,
   "The reviewed private PostgreSQL container is not healthy or its identity/topology is unknown."));
   checks.push(check("backend-network-membership", network?.name === EXPECTED_PRODUCTION_DB_NETWORK
+    && (!appPresent || EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name))
     && JSON.stringify([...(network?.containers ?? [])].sort()) === JSON.stringify(expectedContainers), blockers,
   "The PostgreSQL network contains an unknown or unapproved client container."));
   checks.push(check("caddy-state", caddy?.name === EXPECTED_PRODUCTION_CADDY_CONTAINER

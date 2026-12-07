@@ -642,6 +642,10 @@ if [[ "$1" == "inspect" ]]; then
     printf '%s\n' "$CADDY_ADMIN_SOURCE"
     exit 0
   fi
+  if [[ "\${2:-}" == "$(cat "$APP_CONTAINER_ID_FILE" 2>/dev/null || true)" && "$#" -eq 2 ]]; then
+    cat "$APP_INSPECT_JSON_FILE"
+    exit 0
+  fi
   if [[ "$2" == "bodycast-app-prod" && "$#" -eq 2 ]]; then
     if [[ "\${FAIL_DOCKER_APP_INSPECT:-0}" == "1" ]]; then
       event "docker-app-inspect-json-failed"
@@ -1316,6 +1320,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   writeFileSync(paths.CANDIDATE_APP_ROLE_FILE, "web\n");
   writeFileSync(paths.CANDIDATE_APP_WORKERS_DISABLED_FILE, "1\n");
   writeFileSync(paths.APP_INSPECT_JSON_FILE, JSON.stringify([{
+    Name: "/bodycast-app-prod",
     Id: PREVIOUS_CONTAINER_ID,
     Image: PREVIOUS_IMAGE_ID,
     Config: { Labels: { "org.bodycast.release-sha": PREVIOUS_SHA }, Env: ["NODE_ENV=production", "DATABASE_URL=fixture"],

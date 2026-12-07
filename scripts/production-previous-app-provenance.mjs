@@ -26,6 +26,25 @@ const CONTAINER_ID = /^[a-f0-9]{64}$/;
 const RELEASE_SHA = /^[a-f0-9]{40}$/;
 const RUN_ID = /^[1-9][0-9]*$/;
 const ROLLBACK_PIN = /^bodycast-app:rollback-preflight-[1-9][0-9]*-[1-9][0-9]*$/;
+const APPROVED_APP_CONTAINERS = new Set(["/bodycast-app-prod", "/bodycast-app-candidate"]);
+
+function inspectPreviousApp(containerId = null, containerName = "bodycast-app-prod") {
+  if (containerId !== null && !CONTAINER_ID.test(String(containerId))) {
+    throw new Error("Previous-app Docker container identity is malformed.");
+  }
+  if (containerId === null && ![...APPROVED_APP_CONTAINERS].includes(`/${containerName}`)) {
+    throw new Error("Previous-app Docker slot is not an approved BodyCast app container.");
+  }
+  const identifier = containerId ?? containerName;
+  const containerJson = execFileSync("bash", ["--noprofile", "--norc", "-c", "exec docker inspect \"$1\"", "bodycast-inspect", identifier], {
+    encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 4 * 1024 * 1024,
+  });
+  const containers = JSON.parse(containerJson);
+  if (!Array.isArray(containers) || containers.length !== 1 || !APPROVED_APP_CONTAINERS.has(containers[0]?.Name)) {
+    throw new Error("Previous-app Docker inspection did not identify exactly one approved BodyCast app slot.");
+  }
+  return containers[0];
+}
 
 export function previousAppDatabaseCompatibilityDigests(report) {
   const identity = report?.identity;
@@ -589,15 +608,19 @@ async function main() {
       throw new Error("Usage: capture <target-sha> [attempt-bound-image-pin] [--pre-maintenance-result <result.json>]");
     }
     const rootDir = process.cwd();
-    const containerJson = execFileSync("bash", ["--noprofile", "--norc", "-c", "exec docker inspect bodycast-app-prod"], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 4 * 1024 * 1024,
-    });
-    const containers = JSON.parse(containerJson);
-    if (!Array.isArray(containers) || containers.length !== 1) throw new Error("Previous-app Docker inspection did not return one container.");
+    let capturedContainerId = null;
+    if (preMaintenanceResultPath) {
+      const preMaintenanceResult = JSON.parse(await readFile(preMaintenanceResultPath, "utf8"));
+      capturedContainerId = preMaintenanceResult?.writerDrain?.topology?.app?.containerId ?? null;
+      if (!CONTAINER_ID.test(String(capturedContainerId ?? ""))) {
+        throw new Error("Pre-maintenance evidence does not identify an exact prior app container.");
+      }
+    }
+    const container = inspectPreviousApp(capturedContainerId);
     const databaseReport = await readCurrentPreviousAppDatabaseReport(rootDir);
     const gitDir = execFileSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: rootDir, encoding: "utf8" }).trim();
-    const cutbackReceipt = await readVerifiedCutbackReceiptFromGitDir(gitDir, { container: containers[0], databaseReport });
-    const record = capturePreviousAppProvenance({ container: containers[0], databaseReport, targetSha, cutbackReceipt, imagePin });
+    const cutbackReceipt = await readVerifiedCutbackReceiptFromGitDir(gitDir, { container, databaseReport });
+    const record = capturePreviousAppProvenance({ container, databaseReport, targetSha, cutbackReceipt, imagePin });
     if (preMaintenanceResultPath) {
       const preMaintenanceResult = JSON.parse(await readFile(preMaintenanceResultPath, "utf8"));
       verifyPreviousAppCaptureMatchesPreMaintenanceSnapshot(record, databaseReport, preMaintenanceResult, targetSha);
@@ -616,12 +639,8 @@ async function main() {
   if (mode === "--verify-live-container") {
     if (args.length !== 0) throw new Error("Usage: --verify-live-container (canonical provenance record on stdin)");
     const record = parsePreviousAppProvenance(await readBoundedStdin());
-    const containerJson = execFileSync("bash", ["--noprofile", "--norc", "-c", "exec docker inspect bodycast-app-prod"], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 4 * 1024 * 1024,
-    });
-    const containers = JSON.parse(containerJson);
-    if (!Array.isArray(containers) || containers.length !== 1) throw new Error("Live previous-app inspection did not return one container.");
-    verifyPreviousAppCaptureMatchesLiveContainer(record, containers[0]);
+    const container = inspectPreviousApp(record.previousContainerId);
+    verifyPreviousAppCaptureMatchesLiveContainer(record, container);
     process.stdout.write("live previous-app identity matches the durable capture\n");
     return;
   }

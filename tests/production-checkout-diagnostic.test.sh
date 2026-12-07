@@ -56,10 +56,13 @@ if [[ "$1" == image ]]; then
     inspect)
       if [[ "${3:-}" == --format \
         && "${4:-}" == '{{range $key, $value := .Config.Labels}}{{if eq $key "org.bodycast.release-sha"}}__BODYCAST_SHA_PRESENT__{{$value}}{{end}}{{end}}__BODYCAST_SHA_END__' \
-        && "${5:-}" == sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb && "$#" == 5 ]]; then
+        && ("${5:-}" == sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+          || "${5:-}" == sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee) && "$#" == 5 ]]; then
         [[ "${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" == 0 ]] || exit 97
         if [[ "${DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT:-1}" == 0 ]]; then
           printf '__BODYCAST_SHA_END__\n'
+        elif [[ "${5:-}" == sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee ]]; then
+          printf '__BODYCAST_SHA_PRESENT__%s__BODYCAST_SHA_END__\n' "${DOCKER_WORKER_IMAGE_RELEASE_SHA-1111111111111111111111111111111111111111}"
         else
           printf '__BODYCAST_SHA_PRESENT__%s__BODYCAST_SHA_END__\n' "${DOCKER_APP_IMAGE_RELEASE_SHA-1111111111111111111111111111111111111111}"
         fi
@@ -79,6 +82,7 @@ if [[ "$1" == ps ]]; then
   requested=""
   case "${4:-}" in
     name=^/bodycast-app-prod$) requested=bodycast-app-prod ;;
+    name=^/bodycast-app-worker-prod$) requested=bodycast-app-worker-prod ;;
     name=^/bodycast-db-prod$) requested=bodycast-db-prod ;;
     name=^/gymbeam-caddy$) requested=gymbeam-caddy ;;
     name=caddy)
@@ -211,6 +215,11 @@ MOCK_FETCH
   grep -Fq "'strength-session:' || session_id::text" "$DOCKER_EXEC_INPUT" || exit 79
   grep -Fq 'current_valid_local_day_events' "$DOCKER_EXEC_INPUT" || exit 78
   grep -Fq 'incident_training_source_change_summary' "$DOCKER_EXEC_INPUT" || exit 77
+  grep -Fq 'FROM "HealthSyncRefreshJob"' "$DOCKER_EXEC_INPUT" || exit 71
+  grep -Fq 'FROM "TrainingRefreshJob"' "$DOCKER_EXEC_INPUT" || exit 70
+  grep -Fq 'WHERE "profileId" = 1' "$DOCKER_EXEC_INPUT" || exit 68
+  grep -Fq 'PhysiologyV7ConcurrentSourceChangeError' "$DOCKER_EXEC_INPUT" || exit 69
+  grep -Fq '"ownerToken" IS NOT NULL AND "ownerLeaseUntil" > now()' "$DOCKER_EXEC_INPUT" || exit 67
   grep -Fq 'FROM "TrainingSourceChange"' "$DOCKER_EXEC_INPUT" || exit 76
   grep -Fq 'TIMESTAMPTZ '\''2026-11-25 00:00:00+00'\''' "$DOCKER_EXEC_INPUT" || exit 75
   grep -Fq 'TIMESTAMPTZ '\''2026-12-01 00:00:00+00'\''' "$DOCKER_EXEC_INPUT" || exit 74
@@ -222,7 +231,7 @@ MOCK_FETCH
   grep -Fq "'sourceFingerprint'" "$DOCKER_EXEC_INPUT" || exit 74
   grep -Fq "'modelRevision'" "$DOCKER_EXEC_INPUT" || exit 73
   grep -Fq "'result'" "$DOCKER_EXEC_INPUT" || exit 72
-  mock_result="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|none}"
+  mock_result="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0|none}"
   if [[ "$mock_result" != __diagnostic_query_error__* ]]; then
     mock_shadow_payload="${mock_result##*|}"
     mock_result="${mock_result%|*}|${DOCKER_ACTIVITY_RESULT:-none}|$mock_shadow_payload"
@@ -264,6 +273,11 @@ if [[ "$container" == bodycast-app-prod && "${2:-}" == --format \
   printf 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|running|healthy__BODYCAST_APP_END__\n'
   exit 0
 fi
+if [[ "$container" == bodycast-app-worker-prod && "${2:-}" == --format \
+  && "${3:-}" == '{{.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' ]]; then
+  printf '%s\n' 'sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|running|healthy|unless-stopped'
+  exit 0
+fi
 if [[ "$container" == bodycast-app-prod && "${2:-}" == --format \
   && "${3:-}" == '{{json .Config.Env}}' ]]; then
   cat "$AUTH_RUNTIME_ENV"
@@ -282,6 +296,9 @@ fi
 case "$container" in
   bodycast-app-prod)
     printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|running|healthy|unless-stopped|1111111111111111111111111111111111111111'
+    ;;
+  bodycast-app-worker-prod)
+    printf '%s\n' 'abababababababababababababababababababababababababababababababab|sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee|running|healthy|unless-stopped|1111111111111111111111111111111111111111'
     ;;
   bodycast-db-prod)
     printf '%s\n' 'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc|sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd|running|healthy|unless-stopped|'
@@ -460,6 +477,7 @@ run_inspector() {
     DOCKER_APP_IMAGE_INSPECT_FAIL="${DOCKER_APP_IMAGE_INSPECT_FAIL:-0}" \
     DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT="${DOCKER_APP_IMAGE_RELEASE_LABEL_PRESENT:-1}" \
     DOCKER_APP_IMAGE_RELEASE_SHA="${DOCKER_APP_IMAGE_RELEASE_SHA-1111111111111111111111111111111111111111}" \
+    DOCKER_WORKER_IMAGE_RELEASE_SHA="${DOCKER_WORKER_IMAGE_RELEASE_SHA-1111111111111111111111111111111111111111}" \
     DOCKER_PS_PRESENT="${DOCKER_PS_PRESENT:-}" \
     DOCKER_PS_FAIL="${DOCKER_PS_FAIL:-0}" \
     DOCKER_CADDY_NAMES="${DOCKER_CADDY_NAMES-gymbeam-caddy}" \
@@ -473,7 +491,7 @@ run_inspector() {
     DOCKER_LOG_OUTPUT="${DOCKER_LOG_OUTPUT:-}" \
     DOCKER_LOG_FILE="${DOCKER_LOG_FILE:-}" \
     DOCKER_COMPOSE_ENV_MISMATCH="${DOCKER_COMPOSE_ENV_MISMATCH:-0}" \
-    DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|none}" \
+    DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0|none}" \
     DOCKER_ACTIVITY_RESULT="${DOCKER_ACTIVITY_RESULT:-none}" \
     DOCKER_EXEC_INPUT="$FIXTURE_ROOT/docker-exec-input" \
     AUTH_COMPOSE_CONFIG="$FIXTURE_ROOT/auth-compose-config.json" \
@@ -598,6 +616,7 @@ M1_LOG_FIXTURE="$(printf '%s\n' \
 M1_SCOPE_REPORT="$(DOCKER_LOG_OUTPUT="$M1_LOG_FIXTURE" DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
 assert_field "$M1_SCOPE_REPORT" diagnostic_status complete
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_inventory_status available
+assert_field "$M1_SCOPE_REPORT" energy_diagnostic_refresh_queue_summary 'health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0'
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_found yes
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_health healthy
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_found yes
@@ -606,6 +625,14 @@ assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_health healthy
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_release_sha 1111111111111111111111111111111111111111
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_image_release_label_status available
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_release_matches_current_main yes
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_found yes
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_image_status available
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_state running
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_health healthy
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_restart_policy unless-stopped
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_release_sha 1111111111111111111111111111111111111111
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_image_release_label_status available
+assert_field "$M1_SCOPE_REPORT" bodycast_app_worker_prod_release_matches_current_main yes
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_matched_workouts 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_matched_workout_alias_events 1
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_target_current_valid_events 1
@@ -696,6 +723,10 @@ assert_field "$M1_IMAGE_INSPECT_FAILURE_REPORT" bodycast_app_prod_image_release_
 M1_APP_INSPECT_FAILURE_REPORT="$(DOCKER_INSPECT_FAIL=bodycast-app-prod DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
 assert_field "$M1_APP_INSPECT_FAILURE_REPORT" bodycast_app_prod_found unknown
 assert_field "$M1_APP_INSPECT_FAILURE_REPORT" bodycast_app_prod_release_sha unknown
+M1_WORKER_INSPECT_FAILURE_REPORT="$(DOCKER_INSPECT_FAIL=bodycast-app-worker-prod DOCKER_PS_PRESENT=bodycast-app-worker-prod DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
+assert_field "$M1_WORKER_INSPECT_FAILURE_REPORT" bodycast_app_worker_prod_found unknown
+assert_field "$M1_WORKER_INSPECT_FAILURE_REPORT" bodycast_app_worker_prod_state unknown
+assert_field "$M1_WORKER_INSPECT_FAILURE_REPORT" bodycast_app_worker_prod_release_sha unknown
 grep -Fq 'ActiveEnergyCanonicalEvent' "$FIXTURE_ROOT/docker-exec-input" || {
   echo 'M1-only diagnostic did not run the read-only Active Energy query.' >&2
   exit 1
@@ -730,6 +761,7 @@ assert_field "$CLEAN_REPORT" gymbeam_caddy_state running
 assert_field "$CLEAN_REPORT" deploy_rollback_pin_state present
 assert_field "$CLEAN_REPORT" deploy_rollback_pin_image_id sha256:1111111111111111111111111111111111111111111111111111111111111111
 assert_field "$CLEAN_REPORT" energy_diagnostic_inventory_status available
+assert_field "$CLEAN_REPORT" energy_diagnostic_refresh_queue_summary 'health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0'
 assert_field "$CLEAN_REPORT" energy_diagnostic_available_events_with_visible_workout_alias 7
 assert_field "$CLEAN_REPORT" energy_diagnostic_events_with_superseded_workout_alias 2
 assert_field "$CLEAN_REPORT" energy_diagnostic_events_with_current_workout_alias 5

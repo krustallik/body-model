@@ -234,6 +234,68 @@ WITH other_client_backends AS (
   SELECT category, count(*) AS backend_count
   FROM other_client_backends
   GROUP BY category
+), refresh_queue_rows AS (
+  SELECT 'health' AS queue_name, "requestedGeneration" > "completedGeneration" AS pending,
+    "requestedGeneration" - "completedGeneration" AS generation_gap,
+    "nextAttemptAt" <= now() AS attempt_due,
+    ("nextAttemptAt" > now() AND "lastErrorAt" IS NOT NULL) AS in_backoff,
+    false AS not_due,
+    COALESCE("leaseUntil" > now(), false) AS lease_active,
+    "lastErrorAt" IS NOT NULL AS has_error,
+    "lastErrorType" = 'PhysiologyV7ConcurrentSourceChangeError' AS has_source_fence_error,
+    "attemptCount" AS attempt_count
+  FROM "HealthSyncRefreshJob"
+  WHERE "profileId" = 1
+  UNION ALL
+  SELECT 'training' AS queue_name, "requestedGeneration" > "completedGeneration" AS pending,
+    "requestedGeneration" - "completedGeneration" AS generation_gap,
+    "dueAt" <= now() AND "nextAttemptAt" <= now() AS attempt_due,
+    ("nextAttemptAt" > now() AND "lastErrorAt" IS NOT NULL) AS in_backoff,
+    ("dueAt" IS NULL OR "dueAt" > now()) AS not_due,
+    COALESCE("leaseUntil" > now(), false) AS lease_active,
+    "lastErrorAt" IS NOT NULL AS has_error,
+    "lastErrorType" = 'PhysiologyV7ConcurrentSourceChangeError' AS has_source_fence_error,
+    "attemptCount" AS attempt_count
+  FROM "TrainingRefreshJob"
+  WHERE "profileId" = 1
+), refresh_queue_names(queue_name) AS (
+  VALUES ('health'::text), ('training'::text)
+), convergence_fence_summary AS (
+  SELECT
+    EXISTS (SELECT 1 FROM "UnifiedPublicationBlock"
+      WHERE "profileId" = 1 AND "source" = 'active_energy' AND "sourceKey" = 'convergence') AS present,
+    EXISTS (SELECT 1 FROM "UnifiedPublicationBlock"
+      WHERE "profileId" = 1 AND "source" = 'active_energy' AND "sourceKey" = 'convergence'
+        AND "ownerToken" IS NOT NULL AND "ownerLeaseUntil" > now()) AS live_owner
+), refresh_queue_summary AS (
+  SELECT string_agg(
+    queue_name || '_pending=' || pending_count::text
+      || ',' || queue_name || '_generation_gap=' || generation_gap::text
+      || ',' || queue_name || '_runnable=' || runnable_count::text
+      || ',' || queue_name || '_live_lease=' || live_lease_count::text
+      || ',' || queue_name || '_backoff=' || backoff_count::text
+      || ',' || queue_name || '_not_due=' || not_due_count::text
+      || ',' || queue_name || '_last_error=' || last_error_count::text
+      || ',' || queue_name || '_fence_error=' || fence_error_count::text
+      || ',' || queue_name || '_max_cumulative_attempts=' || max_cumulative_attempts::text,
+    ',' ORDER BY queue_name)
+      || ',convergence_fence_present=' || CASE WHEN (SELECT present FROM convergence_fence_summary) THEN '1' ELSE '0' END
+      || ',convergence_fence_live_owner=' || CASE WHEN (SELECT live_owner FROM convergence_fence_summary) THEN '1' ELSE '0' END AS summary
+  FROM (
+    SELECT queue_names.queue_name,
+      count(*) FILTER (WHERE refresh_rows.pending) AS pending_count,
+      COALESCE(sum(refresh_rows.generation_gap) FILTER (WHERE refresh_rows.pending), 0) AS generation_gap,
+      count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.attempt_due AND NOT refresh_rows.lease_active) AS runnable_count,
+      count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.lease_active) AS live_lease_count,
+      count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.in_backoff) AS backoff_count,
+      count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.not_due) AS not_due_count,
+      count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_error) AS last_error_count,
+      count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_source_fence_error) AS fence_error_count,
+      COALESCE(max(refresh_rows.attempt_count) FILTER (WHERE refresh_rows.pending), 0) AS max_cumulative_attempts
+    FROM refresh_queue_names AS queue_names
+    LEFT JOIN refresh_queue_rows AS refresh_rows USING (queue_name)
+    GROUP BY queue_names.queue_name
+  ) AS per_queue
 ), incident_training_source_changes AS (
   SELECT "oldModelDates", "newModelDates", "acknowledgedAt"
   FROM "TrainingSourceChange"
@@ -518,6 +580,7 @@ SELECT count(*),
   (SELECT source_changes_touching_target_model_date FROM incident_training_source_change_summary),
   (SELECT target_date_changes_acknowledged_in_window FROM incident_training_source_change_summary),
   (SELECT target_date_changes_unacknowledged_now FROM incident_training_source_change_summary),
+  COALESCE((SELECT summary FROM refresh_queue_summary), 'none'),
   COALESCE((SELECT string_agg(category || '=' || backend_count::text, ',' ORDER BY category)
     FROM activity_counts), 'none'),
   COALESCE((SELECT replace(replace(encode(convert_to(jsonb_build_object(
@@ -675,7 +738,7 @@ if ! query_result="$(PGPASSFILE="$passfile" \
       -e 's/^[A-Z]+:[[:space:]]+[0-9A-Z]{5}:[[:space:]]+missing FROM-clause entry for table "([A-Za-z0-9_]+)".*/table-reference-\1/p' \
       "$error_file" | head -n 1)"
     case "$safe_object" in
-      relation-Workout|relation-ActiveEnergyEventAlias|relation-ActiveEnergyCanonicalEvent|relation-ActiveEnergyResolutionRevision|relation-ActiveEnergyCandidate|relation-ExperimentalStepperActiveEnergyShadow|relation-ExperimentalStrengthEnergyShadow|relation-StrengthSessionAccountingSnapshot|relation-StepperReconciliationCandidate|relation-StepperReconciliationGroup|relation-StrengthDiarySession|relation-eligible_aliases|relation-current_events|relation-target_strength_session_candidates|relation-target_strength_session_localized|relation-target_strength_session_day|relation-target_workout_56|relation-target_workout_56_reconciliation|relation-target_workout_56_reconciliation_pairs|relation-target_workout_56_reconciliation_member_ids|relation-target_workout_56_representative|relation-target_workout_56_events|relation-target_workout_72|relation-target_workout_72_events|relation-target_workout_72_selected_event|relation-target_workout_72_selected_strength_session|relation-target_workout_56_canonical_event|table-reference-w|table-reference-e|table-reference-a|table-reference-c|table-reference-r|table-reference-s|table-reference-session|table-reference-snapshot|table-reference-shadow|table-reference-candidate)
+      relation-Workout|relation-ActiveEnergyEventAlias|relation-ActiveEnergyCanonicalEvent|relation-ActiveEnergyResolutionRevision|relation-ActiveEnergyCandidate|relation-ExperimentalStepperActiveEnergyShadow|relation-ExperimentalStrengthEnergyShadow|relation-StrengthSessionAccountingSnapshot|relation-StepperReconciliationCandidate|relation-StepperReconciliationGroup|relation-StrengthDiarySession|relation-HealthSyncRefreshJob|relation-TrainingRefreshJob|relation-UnifiedPublicationBlock|relation-eligible_aliases|relation-current_events|relation-target_strength_session_candidates|relation-target_strength_session_localized|relation-target_strength_session_day|relation-target_workout_56|relation-target_workout_56_reconciliation|relation-target_workout_56_reconciliation_pairs|relation-target_workout_56_reconciliation_member_ids|relation-target_workout_56_representative|relation-target_workout_56_events|relation-target_workout_72|relation-target_workout_72_events|relation-target_workout_72_selected_event|relation-target_workout_72_selected_strength_session|relation-target_workout_56_canonical_event|table-reference-w|table-reference-e|table-reference-a|table-reference-c|table-reference-r|table-reference-s|table-reference-session|table-reference-snapshot|table-reference-shadow|table-reference-candidate)
         printf '__diagnostic_query_error__|sqlstate-%s|object-%s\n' "$sqlstate" "$safe_object"
         ;;
       *) printf '__diagnostic_query_error__|sqlstate-%s\n' "$sqlstate" ;;
@@ -700,13 +763,19 @@ BASH
   inventory="${inventory%|*}"
   activity_summary="${inventory##*|}"
   inventory="${inventory%|*}"
+  refresh_queue_summary="${inventory##*|}"
+  inventory="${inventory%|*}"
   [[ "$activity_summary" =~ ^(none|[a-z_]+=[0-9]+(,[a-z_]+=[0-9]+)*)$ ]] || {
     printf '__diagnostic_query_error__|invalid-activity-result-shape\n'
     return 1
   }
+  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,convergence_fence_present=[01],convergence_fence_live_owner=[01]$ ]] || {
+    printf '__diagnostic_query_error__|invalid-queue-result-shape\n'
+    return 1
+  }
   [[ "$inventory" =~ ^([0-9]+\|){42}[0-9]+$ ]] || { printf '__diagnostic_query_error__|invalid-result-shape\n'; return 1; }
   [[ "$shadow_payload_b64" == none || "$shadow_payload_b64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || return 1
-  printf '%s\n%s\n%s\n' "$inventory" "$shadow_payload_b64" "$activity_summary"
+  printf '%s\n%s\n%s\n%s\n' "$inventory" "$shadow_payload_b64" "$activity_summary" "$refresh_queue_summary"
 }
 
 read_only_m1_production_app_log_summary() {
@@ -1376,7 +1445,70 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit deploy_rollback_pin_state not_checked
     emit deploy_rollback_pin_image_id not_checked
   fi
+  if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
+    worker_fields=""
+    worker_inspect_status=0
+    worker_fields="$(docker inspect --format '{{.Image}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod 2>/dev/null)" || worker_inspect_status=$?
+    worker_image_id=unknown
+    worker_image_status=unavailable
+    worker_state=unknown
+    worker_health=unknown
+    worker_restart_policy=unknown
+    worker_release_sha=unknown
+    worker_image_release_label_status=unavailable
+    worker_release_matches_main=unknown
+    if [[ "$worker_inspect_status" -eq 0 && "$worker_fields" =~ ^(sha256:[a-f0-9]{64})\|(running|created|restarting|paused|exited|dead|removing)\|(healthy|unhealthy|starting|none)\|(no|always|unless-stopped|on-failure)$ ]]; then
+      worker_image_id="${BASH_REMATCH[1]}"
+      worker_image_status=available
+      worker_state="${BASH_REMATCH[2]}"
+      worker_health="${BASH_REMATCH[3]}"
+      worker_restart_policy="${BASH_REMATCH[4]}"
+      worker_found=yes
+      worker_image_release_status=0
+      worker_image_release_capture="$(docker image inspect --format '{{range $key, $value := .Config.Labels}}{{if eq $key "org.bodycast.release-sha"}}__BODYCAST_SHA_PRESENT__{{$value}}{{end}}{{end}}__BODYCAST_SHA_END__' "$worker_image_id" 2>/dev/null)" || worker_image_release_status=$?
+      if [[ "$worker_image_release_status" -eq 0 && "$worker_image_release_capture" == *__BODYCAST_SHA_END__ ]]; then
+        worker_release_capture_value="${worker_image_release_capture%__BODYCAST_SHA_END__}"
+        if [[ -z "$worker_release_capture_value" ]]; then
+          worker_image_release_label_status=not-present
+        elif [[ "$worker_release_capture_value" == __BODYCAST_SHA_PRESENT__* ]]; then
+          worker_release_sha="${worker_release_capture_value#__BODYCAST_SHA_PRESENT__}"
+          if [[ "$worker_release_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            worker_image_release_label_status=available
+          else
+            worker_release_sha=unknown
+            worker_image_release_label_status=malformed
+          fi
+        else
+          worker_image_release_label_status=malformed
+        fi
+      fi
+      if [[ "$worker_release_sha" =~ ^[0-9a-f]{40}$ && "${BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+        if [[ "$worker_release_sha" == "$BODYCAST_DIAGNOSTIC_EXPECTED_MAIN_SHA" ]]; then
+          worker_release_matches_main=yes
+        else
+          worker_release_matches_main=no
+        fi
+      fi
+    else
+      worker_found=unknown
+      if [[ "$worker_inspect_status" -eq 0 && -z "$worker_fields" ]]; then
+        worker_found=unknown
+      elif worker_names="$(docker ps -a --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}' 2>/dev/null)"; then
+        if [[ -z "$worker_names" ]]; then worker_found=no; fi
+      fi
+    fi
+    emit bodycast_app_worker_prod_found "$worker_found"
+    emit bodycast_app_worker_prod_image_status "$worker_image_status"
+    emit bodycast_app_worker_prod_state "$worker_state"
+    emit bodycast_app_worker_prod_health "$worker_health"
+    emit bodycast_app_worker_prod_restart_policy "$worker_restart_policy"
+    emit bodycast_app_worker_prod_release_sha "$worker_release_sha"
+    emit bodycast_app_worker_prod_image_release_label_status "$worker_image_release_label_status"
+    emit bodycast_app_worker_prod_release_matches_current_main "$worker_release_matches_main"
+  fi
   if [[ "$production_db_ready" == true ]] && energy_inventory="$(read_only_energy_diagnostic_inventory)"; then
+    energy_refresh_queue_summary="${energy_inventory##*$'\n'}"
+    energy_inventory="${energy_inventory%$'\n'*}"
     energy_activity_summary="${energy_inventory##*$'\n'}"
     energy_inventory="${energy_inventory%$'\n'*}"
     energy_shadow_payload_b64="${energy_inventory##*$'\n'}"
@@ -1426,6 +1558,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit energy_diagnostic_incident_source_changes_touching_target_model_date "$energy_incident_source_changes_touching_target_date"
     emit energy_diagnostic_incident_target_date_changes_acknowledged_in_window "$energy_incident_target_date_changes_acknowledged"
     emit energy_diagnostic_incident_target_date_changes_unacknowledged_now "$energy_incident_target_date_changes_unacknowledged"
+    emit energy_diagnostic_refresh_queue_summary "$energy_refresh_queue_summary"
     emit energy_diagnostic_workout_56_shadow_payload_b64 "$energy_shadow_payload_b64"
     emit energy_diagnostic_postgres_other_client_activity "$energy_activity_summary"
   else
@@ -1438,6 +1571,8 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
       energy_inventory_status=query-error-connection-or-client
     elif [[ "${energy_inventory:-}" == '__diagnostic_query_error__|invalid-result-shape' ]]; then
       energy_inventory_status=invalid-result-shape
+  elif [[ "${energy_inventory:-}" == '__diagnostic_query_error__|invalid-queue-result-shape' ]]; then
+    energy_inventory_status=invalid-queue-result-shape
     fi
     emit energy_diagnostic_inventory_status "$energy_inventory_status"
     emit energy_diagnostic_available_events_with_visible_workout_alias unavailable
@@ -1483,6 +1618,7 @@ if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     emit energy_diagnostic_incident_source_changes_touching_target_model_date unavailable
     emit energy_diagnostic_incident_target_date_changes_acknowledged_in_window unavailable
     emit energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
+    emit energy_diagnostic_refresh_queue_summary unavailable
     emit energy_diagnostic_workout_56_shadow_payload_b64 unavailable
     emit energy_diagnostic_postgres_other_client_activity unavailable
   fi
@@ -1497,6 +1633,14 @@ else
   emit bodycast_app_prod_release_sha unavailable
   emit bodycast_app_prod_image_release_label_status unavailable
   emit bodycast_app_prod_release_matches_current_main unavailable
+  emit bodycast_app_worker_prod_found unavailable
+  emit bodycast_app_worker_prod_image_status unavailable
+  emit bodycast_app_worker_prod_state unavailable
+  emit bodycast_app_worker_prod_health unavailable
+  emit bodycast_app_worker_prod_restart_policy unavailable
+  emit bodycast_app_worker_prod_release_sha unavailable
+  emit bodycast_app_worker_prod_image_release_label_status unavailable
+  emit bodycast_app_worker_prod_release_matches_current_main unavailable
   emit gymbeam_caddy_found unknown
   emit caddy_named_container_inventory unknown
   emit database_network_client_inventory unavailable
@@ -1555,6 +1699,7 @@ else
   emit energy_diagnostic_incident_source_changes_touching_target_model_date unavailable
   emit energy_diagnostic_incident_target_date_changes_acknowledged_in_window unavailable
   emit energy_diagnostic_incident_target_date_changes_unacknowledged_now unavailable
+  emit energy_diagnostic_refresh_queue_summary unavailable
   emit energy_diagnostic_workout_56_shadow_payload_b64 unavailable
 fi
 

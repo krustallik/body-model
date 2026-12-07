@@ -93,4 +93,26 @@ describe("BodyCompositionReferenceMeasurementInputSchema", () => {
       reportData: { bodyComposition: { totalBodyWaterL: 40 }, water: { intracellularWaterL: 25, extracellularWaterL: 15, ecwToTbw: 0.4, segmentalEcwToTbw: {} } },
     }).success).toBe(false);
   });
+
+  it("uses the reported ECW/TBW as a cross-check within displayed water and ratio precision", () => {
+    const report = {
+      ...validInput,
+      weightUncertaintyKg: null,
+      bodyFatUncertaintyPercentagePoints: null,
+      uncertaintyBasis: "unquantified",
+      deviceModel: "InBody 580",
+      reportData: {
+        bodyComposition: { totalBodyWaterL: 52.3 },
+        water: { intracellularWaterL: 32.9, extracellularWaterL: 19.4, ecwToTbw: 0.371, segmentalEcwToTbw: {} },
+      },
+    } as const;
+    expect(BodyCompositionReferenceMeasurementInputSchema.safeParse(report).success).toBe(true);
+    expect(BodyCompositionReferenceMeasurementInputSchema.safeParse({
+      ...report,
+      reportData: {
+        ...report.reportData,
+        water: { ...report.reportData.water, ecwToTbw: 0.377, segmentalEcwToTbw: {} },
+      },
+    }).success).toBe(false);
+  });
 });

@@ -5,6 +5,9 @@ const reportValue = (maximum: number) => z.number().finite().min(0).max(maximum)
     "report values may have at most three decimal places");
 
 const segments = ["rightArm", "leftArm", "trunk", "rightLeg", "leftLeg"] as const;
+// InBody 580 reports display TBW/ECW to 0.1 L and ECW/TBW to 0.001.
+const WATER_REPORT_HALF_STEP_L = 0.05;
+const ECW_TO_TBW_REPORT_HALF_STEP = 0.0005;
 const segmentValues = (maximum: number) => z.object({
   rightArm: reportValue(maximum).optional(),
   leftArm: reportValue(maximum).optional(),
@@ -74,6 +77,8 @@ export const InBodyReportDataSchema = z.object({
   const water = report.bodyComposition?.totalBodyWaterL;
   const intracellular = report.water?.intracellularWaterL;
   const extracellular = report.water?.extracellularWaterL;
+  const totalBodyWaterForRatio = water
+    ?? (intracellular === undefined || extracellular === undefined ? undefined : intracellular + extracellular);
   if (water !== undefined && intracellular !== undefined && extracellular !== undefined
       && Math.abs(water - intracellular - extracellular) > 0.2) {
     context.addIssue({
@@ -85,9 +90,28 @@ export const InBodyReportDataSchema = z.object({
   if (water !== undefined && extracellular !== undefined && extracellular > water + 0.1) {
     context.addIssue({ code: "custom", path: ["water", "extracellularWaterL"], message: "ECW cannot exceed TBW" });
   }
-  if (water !== undefined && extracellular !== undefined && report.water?.ecwToTbw !== undefined
-      && Math.abs(extracellular / water - report.water.ecwToTbw) > 0.005) {
-    context.addIssue({ code: "custom", path: ["water", "ecwToTbw"], message: "reported ECW/TBW must agree with the reported water values within rounding" });
+  if (totalBodyWaterForRatio !== undefined && extracellular !== undefined && report.water?.ecwToTbw !== undefined) {
+    if (totalBodyWaterForRatio <= WATER_REPORT_HALF_STEP_L) {
+      context.addIssue({
+        code: "custom",
+        path: ["water", "ecwToTbw"],
+        message: "reported ECW/TBW must agree with the displayed TBW/ECW and ratio rounding",
+      });
+    } else {
+      const minimumRoundedRatio = Math.max(0, extracellular - WATER_REPORT_HALF_STEP_L)
+        / (totalBodyWaterForRatio + WATER_REPORT_HALF_STEP_L);
+      const maximumRoundedRatio = (extracellular + WATER_REPORT_HALF_STEP_L)
+        / (totalBodyWaterForRatio - WATER_REPORT_HALF_STEP_L);
+      const minimumReportedRatio = report.water.ecwToTbw - ECW_TO_TBW_REPORT_HALF_STEP;
+      const maximumReportedRatio = report.water.ecwToTbw + ECW_TO_TBW_REPORT_HALF_STEP;
+      if (maximumRoundedRatio < minimumReportedRatio || minimumRoundedRatio > maximumReportedRatio) {
+        context.addIssue({
+          code: "custom",
+          path: ["water", "ecwToTbw"],
+          message: "reported ECW/TBW must agree with the displayed TBW/ECW and ratio rounding",
+        });
+      }
+    }
   }
   if (intracellular !== undefined && report.bodyComposition?.proteinKg !== undefined
       && report.bodyComposition.bodyCellMassKg !== undefined

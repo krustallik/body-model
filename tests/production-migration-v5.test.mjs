@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -50,6 +50,25 @@ const dirs = [
 const fullDirs = [...dirs, ...V4_REPUBLICATION_MANIFEST.migrations.map((migration) => migration.name)];
 
 describe("Auth migration data projection and pre-maintenance headroom", () => {
+  it("exposes only reviewed migration names and stable codes for safe pre-maintenance history diagnosis", () => {
+    const reviewed = "20261201090000_training_session_context";
+    const unexpected = "20261202100000_unknown_legacy_step";
+    const diagnostics = safeMigrationHistoryDiagnostics([
+      `Applied migration ${reviewed} checksum differs from its exact release file.`,
+      `Database contains migration rows absent from this release tree: ${unexpected}.`,
+      "Production migration history row private@example.com has an unknown or malformed execution state.",
+      "Database endpoint is postgres://private-user:private-password@private-host/private-db.",
+    ], [reviewed]);
+
+    expect(diagnostics).toEqual([
+      { code: "release-checksum-mismatch", migrationCount: 1, migrations: [reviewed] },
+      { code: "unexpected-migration", migrationCount: 1, migrations: [unexpected] },
+      { code: "malformed-migration-row", migrationCount: 1, migrations: [] },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
+    expect(JSON.stringify(diagnostics)).not.toContain("private-password");
+  });
+
   it("binds the exact retained live app-ready marker digest only to the Training session-context manifest", () => {
     const witness = {
       schemaVersion: 3, manifestId: "auth-multiuser-v1", migrationOriginSha: "f".repeat(40),
@@ -1191,6 +1210,10 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(productionCheckoutFetch).toBeLessThan(productionMaintenanceCutover);
     expect(productionPreMaintenanceGate).toBeGreaterThan(-1);
     expect(productionPreMaintenanceGate).toBeLessThan(productionMaintenanceCutover);
+    expect(preflight).toContain("result.safeMigrationHistoryDiagnostics");
+    expect(preflight).toContain("### Safe migration-history details");
+    expect(preflight).toContain("name withheld: not in reviewed release tree");
+    expect(preflight).toContain("Pre-maintenance migration history diagnostics are malformed.");
     expect(preflight).toContain('export GIT_SSH_COMMAND="ssh -i $GITHUB_DEPLOY_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"');
     expect(servingWorkflow).toContain('GITHUB_DEPLOY_KEY="/root/.ssh/bodycast_github_deploy"');
     expect(servingWorkflow).toContain('git ls-remote origin refs/heads/main >/dev/null');

@@ -481,10 +481,35 @@ jobs:
               SOURCE_MARKER_ARGS=(--source-release-marker-json "$SOURCE_MARKER_JSON")
             fi
           fi
-          node scripts/production-migration-preflight.mjs --pre-maintenance --manifest "$MANIFEST_ID" \
+          if node scripts/production-migration-preflight.mjs --pre-maintenance --manifest "$MANIFEST_ID" \
             --release-sha "$RELEASE_SHA" --repository "$GITHUB_WORKSPACE" \
             --report "$RUNNER_TEMP/pre-maintenance-report.json" "${SOURCE_MARKER_ARGS[@]}" \
-            > "$RUNNER_TEMP/pre-maintenance-result.json"
+            > "$RUNNER_TEMP/pre-maintenance-result.json"; then
+            :
+          else
+            node --input-type=module - "$RUNNER_TEMP/pre-maintenance-result.json" <<'NODE' >> "$GITHUB_STEP_SUMMARY"
+          import { readFileSync } from "node:fs";
+          const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
+          const allowedCodes = new Set([
+            "unexpected-migration", "incomplete-migration", "rolled-back-migration", "duplicate-migration-history",
+            "malformed-migration-row", "stage02-checksum-mismatch", "stage02-not-successful", "release-checksum-mismatch",
+            "partial-manifest-history", "required-prior-checksum-mismatch", "required-prior-not-successful",
+          ]);
+          if (!Array.isArray(result.safeMigrationHistoryDiagnostics)
+            || result.safeMigrationHistoryDiagnostics.some((item) => !item || !allowedCodes.has(item.code)
+              || !Number.isSafeInteger(item.migrationCount) || item.migrationCount < 1
+              || !Array.isArray(item.migrations)
+              || item.migrations.some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name)))) {
+            throw new Error("Pre-maintenance migration history diagnostics are malformed.");
+          }
+          process.stdout.write("### Safe migration-history details\n");
+          for (const item of result.safeMigrationHistoryDiagnostics) {
+            const names = item.migrations.length ? ` (${item.migrations.join(", ")})` : " (name withheld: not in reviewed release tree)";
+            process.stdout.write(`- ${item.code}: ${item.migrationCount} migration row(s)${names}\n`);
+          }
+          NODE
+            exit 1
+          fi
           echo "Read-only database identity, schema, migration set, and lock checks passed before maintenance." \
             >> "$GITHUB_STEP_SUMMARY"
       - name: Enter maintenance and drain the old app before backup

@@ -59,6 +59,14 @@ export const PRODUCTION_APP_LOG_EVENT_NAMES = Object.freeze([
   "health_publication_retry_fence_restore_failed",
   "health_sync_retention_pruned",
   "health_sync_retention_prune_failed",
+  "health_sync_refresh_worker_started",
+  "health_sync_refresh_worker_completed",
+  "health_sync_refresh_worker_failed",
+  "health_sync_refresh_worker_retry_persist_failed",
+  "health_sync_refresh_worker_lease_lost",
+  "health_sync_refresh_worker_lease_renewal_failed",
+  "health_sync_refresh_worker_poll_failed",
+  "health_sync_refresh_worker_ready",
 ]);
 export const PRODUCTION_APP_LOG_LEVELS = Object.freeze(["info", "warn", "error"]);
 

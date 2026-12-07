@@ -854,8 +854,12 @@ BASH
   printf '%s\n%s\n%s\n%s\n' "$inventory" "$shadow_payload_b64" "$activity_summary" "$refresh_queue_summary"
 }
 
-read_only_m1_production_app_log_summary() {
-  local parser_source output summary status_line docker_status head_status parser_status
+read_only_m1_production_container_log_summary() {
+  local container="${1:-bodycast-app-prod}" parser_source output summary status_line docker_status head_status parser_status
+  [[ "$container" == bodycast-app-prod || "$container" == bodycast-app-worker-prod ]] || {
+    printf 'unavailable'
+    return 0
+  }
   if [[ ! "${BODYCAST_APP_LOG_PARSER_B64:-}" =~ ^[A-Za-z0-9+/]+={0,2}$ || ${#BODYCAST_APP_LOG_PARSER_B64} -gt 65536 ]] \
     || ! command -v node >/dev/null 2>&1; then
     printf 'unavailable'
@@ -876,7 +880,7 @@ read_only_m1_production_app_log_summary() {
   # byte beyond the parser's 4 MiB cap. That sentinel lets the parser report
   # partial rather than complete when either input limit is reached.
   output="$(
-    docker logs --since=4h --tail=10002 bodycast-app-prod 2>/dev/null \
+    docker logs --since=4h --tail=10002 "$container" 2>/dev/null \
       | head -c 4194305 \
       | BODYCAST_PRODUCTION_LOG_SUMMARY=1 node --input-type=module -e "$parser_source" 2>/dev/null
     pipeline_status=("${PIPESTATUS[@]}")
@@ -1913,5 +1917,6 @@ else
 fi
 
 if [[ "$DIAGNOSTIC_SCOPE" == m1-active-energy ]]; then
-  emit m1_production_app_log_summary_b64 "$(read_only_m1_production_app_log_summary)"
+  emit m1_production_app_log_summary_b64 "$(read_only_m1_production_container_log_summary bodycast-app-prod)"
+  emit m1_production_worker_log_summary_b64 "$(read_only_m1_production_container_log_summary bodycast-app-worker-prod)"
 fi

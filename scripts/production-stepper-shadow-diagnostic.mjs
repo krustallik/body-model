@@ -246,11 +246,13 @@ export function summarizeStepperShadowDiagnostic(row) {
 export function sanitizeCheckoutDiagnosticOutput(rawOutput) {
   const payloadPrefix = "energy_diagnostic_workout_56_shadow_payload_b64=";
   const appLogPrefix = "m1_production_app_log_summary_b64=";
+  const workerLogPrefix = "m1_production_worker_log_summary_b64=";
   const lines = rawOutput.split(/\r?\n/);
   const payloadLines = lines.filter((line) => line.startsWith(payloadPrefix));
   const appLogPayloadLines = lines.filter((line) => line.startsWith(appLogPrefix));
+  const workerLogPayloadLines = lines.filter((line) => line.startsWith(workerLogPrefix));
   const safeOutput = lines.filter((line) => !line.startsWith(payloadPrefix)
-    && !line.startsWith(appLogPrefix) && line.length > 0);
+    && !line.startsWith(appLogPrefix) && !line.startsWith(workerLogPrefix) && line.length > 0);
   const summary = ["energy_diagnostic_workout_56_shadow_diagnostic_status=unavailable"];
 
   if (payloadLines.length === 1) {
@@ -275,50 +277,49 @@ export function sanitizeCheckoutDiagnosticOutput(rawOutput) {
     summary.push("energy_diagnostic_workout_56_shadow_diagnostic_status=duplicate_payload");
   }
 
-  const appLogSummary = [];
-  if (appLogPayloadLines.length === 1) {
-    const encoded = appLogPayloadLines[0].slice(appLogPrefix.length);
-    if (encoded === "unavailable") {
-      appLogSummary[0] = "m1_production_app_log_status=unavailable";
-    } else if (/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) && encoded.length <= 24000) {
-      try {
-        const decoded = Buffer.from(encoded, "base64").toString("utf8");
-        const row = JSON.parse(decoded);
-        const exactKeys = (value, expected) => value && typeof value === "object" && !Array.isArray(value)
-          && Object.keys(value).length === expected.length && expected.every((key) => Object.hasOwn(value, key));
-        const countMapValid = (value, expected) => exactKeys(value, expected)
-          && expected.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0);
-        const scalarCountKeys = ["inputBytes", "linesSeen", "acceptedRecords", "malformedRecords", "rejectedRecords"];
-        const valid = row?.schemaVersion === 1 && ["complete", "partial", "unavailable"].includes(row.status)
-          && scalarCountKeys.every((key) => Number.isSafeInteger(row[key]) && row[key] >= 0)
-          && typeof row.truncated === "boolean"
-          && countMapValid(row.eventCounts, PRODUCTION_APP_LOG_EVENT_NAMES)
-          && countMapValid(row.levelCounts, PRODUCTION_APP_LOG_LEVELS);
-        if (valid) {
-          appLogSummary.splice(0, appLogSummary.length,
-            "m1_production_app_log_status=" + row.status,
-            `m1_production_app_log_input_bytes=${row.inputBytes}`,
-            `m1_production_app_log_lines_seen=${row.linesSeen}`,
-            `m1_production_app_log_accepted_records=${row.acceptedRecords}`,
-            `m1_production_app_log_malformed_records=${row.malformedRecords}`,
-            `m1_production_app_log_rejected_records=${row.rejectedRecords}`,
-            `m1_production_app_log_truncated=${row.truncated ? "yes" : "no"}`,
-            ...PRODUCTION_APP_LOG_EVENT_NAMES.map((event) => `m1_production_app_log_event_${event}=${row.eventCounts[event]}`),
-            ...PRODUCTION_APP_LOG_LEVELS.map((level) => `m1_production_app_log_level_${level}=${row.levelCounts[level]}`));
-        } else {
-          appLogSummary[0] = "m1_production_app_log_status=invalid_payload";
-        }
-      } catch {
-        appLogSummary[0] = "m1_production_app_log_status=invalid_payload";
-      }
-    } else {
-      appLogSummary[0] = "m1_production_app_log_status=invalid_payload";
+  const summarizeLogPayload = (payloadRows, encodedPrefix, outputPrefix) => {
+    const result = [];
+    if (payloadRows.length === 0) return result;
+    if (payloadRows.length !== 1) return [`${outputPrefix}_status=duplicate_payload`];
+    const encoded = payloadRows[0].slice(encodedPrefix.length);
+    if (encoded === "unavailable") return [`${outputPrefix}_status=unavailable`];
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded) || encoded.length > 24000) {
+      return [`${outputPrefix}_status=invalid_payload`];
     }
-  } else if (appLogPayloadLines.length > 1) {
-    appLogSummary[0] = "m1_production_app_log_status=duplicate_payload";
-  }
+    try {
+      const row = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+      const exactKeys = (value, expected) => value && typeof value === "object" && !Array.isArray(value)
+        && Object.keys(value).length === expected.length && expected.every((key) => Object.hasOwn(value, key));
+      const countMapValid = (value, expected) => exactKeys(value, expected)
+        && expected.every((key) => Number.isSafeInteger(value[key]) && value[key] >= 0);
+      const scalarCountKeys = ["inputBytes", "linesSeen", "acceptedRecords", "malformedRecords", "rejectedRecords"];
+      const valid = row?.schemaVersion === 1 && ["complete", "partial", "unavailable"].includes(row.status)
+        && scalarCountKeys.every((key) => Number.isSafeInteger(row[key]) && row[key] >= 0)
+        && typeof row.truncated === "boolean"
+        && countMapValid(row.eventCounts, PRODUCTION_APP_LOG_EVENT_NAMES)
+        && countMapValid(row.levelCounts, PRODUCTION_APP_LOG_LEVELS);
+      if (!valid) return [`${outputPrefix}_status=invalid_payload`];
+      return [
+        `${outputPrefix}_status=${row.status}`,
+        `${outputPrefix}_input_bytes=${row.inputBytes}`,
+        `${outputPrefix}_lines_seen=${row.linesSeen}`,
+        `${outputPrefix}_accepted_records=${row.acceptedRecords}`,
+        `${outputPrefix}_malformed_records=${row.malformedRecords}`,
+        `${outputPrefix}_rejected_records=${row.rejectedRecords}`,
+        `${outputPrefix}_truncated=${row.truncated ? "yes" : "no"}`,
+        ...PRODUCTION_APP_LOG_EVENT_NAMES.map((event) => `${outputPrefix}_event_${event}=${row.eventCounts[event]}`),
+        ...PRODUCTION_APP_LOG_LEVELS.map((level) => `${outputPrefix}_level_${level}=${row.levelCounts[level]}`),
+      ];
+    } catch {
+      return [`${outputPrefix}_status=invalid_payload`];
+    }
+  };
 
-  return [...safeOutput, ...summary, ...appLogSummary].join("\n");
+  const logSummary = [
+    ...summarizeLogPayload(appLogPayloadLines, appLogPrefix, "m1_production_app_log"),
+    ...summarizeLogPayload(workerLogPayloadLines, workerLogPrefix, "m1_production_worker_log"),
+  ];
+  return [...safeOutput, ...summary, ...logSummary].join("\n");
 }
 
 function main() {

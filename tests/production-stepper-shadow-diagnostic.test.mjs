@@ -73,7 +73,13 @@ describe("production Workout 56 shadow diagnostic sanitizer", () => {
         failedStage: "private-stage", errorType: "PrivateError", message: "private-health-value-89.4", stack: "private-stack" }),
     ].join("\n") + "\n";
     const aggregate = summarizeProductionAppLogs(raw);
-    const report = `m1_production_app_log_summary_b64=${Buffer.from(JSON.stringify(aggregate)).toString("base64")}`;
+    const workerAggregate = summarizeProductionAppLogs(JSON.stringify({ timestamp: "2026-12-07T20:00:00.000Z", level: "error",
+      event: "health_sync_refresh_worker_failed", profileId: 1, errorType: "Error", errorFrame: "src/modules/health/private-frame.ts:10:2",
+      message: "private-health-value-89.4" }));
+    const report = [
+      `m1_production_app_log_summary_b64=${Buffer.from(JSON.stringify(aggregate)).toString("base64")}`,
+      `m1_production_worker_log_summary_b64=${Buffer.from(JSON.stringify(workerAggregate)).toString("base64")}`,
+    ].join("\n");
 
     const output = sanitizeCheckoutDiagnosticOutput(report);
 
@@ -81,8 +87,12 @@ describe("production Workout 56 shadow diagnostic sanitizer", () => {
     expect(output).toContain("m1_production_app_log_event_training_refresh_worker_started=1");
     expect(output).toContain("m1_production_app_log_event_training_refresh_worker_failed=1");
     expect(output).toContain("m1_production_app_log_level_error=1");
+    expect(output).toContain("m1_production_worker_log_status=complete");
+    expect(output).toContain("m1_production_worker_log_event_health_sync_refresh_worker_failed=1");
+    expect(output).toContain("m1_production_worker_log_level_error=1");
     expect(output).not.toContain("m1_production_app_log_summary_b64");
-    for (const secret of ["777", "private-stage", "PrivateError", "private-health-value-89.4", "private-stack", "profileId"]) {
+    expect(output).not.toContain("m1_production_worker_log_summary_b64");
+    for (const secret of ["777", "private-stage", "PrivateError", "private-health-value-89.4", "private-stack", "private-frame.ts", "profileId"]) {
       expect(output).not.toContain(secret);
     }
   });

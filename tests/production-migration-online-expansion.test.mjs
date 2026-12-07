@@ -1,4 +1,5 @@
 import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   canonicalSha256,
@@ -79,6 +80,12 @@ function preflight(report = onlineReport()) {
 }
 
 describe("signed online InBody migration mode", () => {
+  it("routes the explicit online mode through the CLI preflight branch", async () => {
+    const source = await readFile(new URL("../scripts/production-migration-preflight.mjs", import.meta.url), "utf8");
+    expect(source).toMatch(/\|\| mode === "--online-inbody-expansion" \|\| mode === "--postflight"\)/);
+    expect(source).toContain("--pre-maintenance|--online-inbody-expansion|--postflight");
+  });
+
   it("creates evidence without asserting live-to-backup fingerprint equality", () => {
     const report = onlineReport();
     const result = preflight(report);

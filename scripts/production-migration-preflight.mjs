@@ -1096,7 +1096,8 @@ async function main() {
     }
     return;
   }
-  if (mode === "--verify-release-tree" || mode === "--preflight" || mode === "--pre-maintenance" || mode === "--postflight") {
+  if (mode === "--verify-release-tree" || mode === "--preflight" || mode === "--pre-maintenance"
+    || mode === "--online-inbody-expansion" || mode === "--postflight") {
     const value = (flag) => { const index = args.indexOf(flag); return index < 0 ? null : args[index + 1]; };
     const manifestId = value("--manifest") ?? ACTIVE_ENERGY_UNIFIED_MANIFEST.id;
     const manifest = getProductionMigrationManifest(manifestId);
@@ -1232,6 +1233,7 @@ async function main() {
       const categories = safeBlockerCategories(blockers);
       const summary = categories.length ? categories.join(",") : "unclassified";
       const label = mode === "--preflight" ? "Production migration preflight"
+        : mode === "--online-inbody-expansion" ? "Production online InBody expansion preflight"
         : mode === "--pre-maintenance" ? "Production pre-maintenance preflight" : "Production migration postflight";
       const checks = mode === "--pre-maintenance" ? `; check-ids=${safePreMaintenanceCheckIds(report, preMaintenanceNow).join(",") || "none"}` : "";
       process.stderr.write(`${label} failed (blocker-count=${blockers.length}; categories=${summary}${checks}).\n`);
@@ -1239,7 +1241,7 @@ async function main() {
     }
     return;
   }
-  throw new Error("Usage: production-migration-preflight.mjs --verify-release-tree|--preflight|--pre-maintenance|--postflight|--execution-integrity|--verify-restore|--verify-authorization ...");
+  throw new Error("Usage: production-migration-preflight.mjs --verify-release-tree|--preflight|--pre-maintenance|--online-inbody-expansion|--postflight|--execution-integrity|--verify-restore|--verify-authorization ...");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

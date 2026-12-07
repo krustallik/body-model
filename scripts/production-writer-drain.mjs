@@ -147,9 +147,13 @@ export function evaluateProductionPreMaintenanceTopology(input) {
   const route = input?.routeFile;
   const appPresent = app?.state === "running";
   const appAbsent = app?.state === "absent";
-  const expectedContainers = appPresent
-    ? [app?.name, EXPECTED_PRODUCTION_DB_CONTAINER]
-    : [EXPECTED_PRODUCTION_DB_CONTAINER];
+  const worker = input?.worker ?? null;
+  const workerPresent = worker !== null;
+  const expectedContainers = [
+    ...(appPresent ? [app?.name] : []),
+    ...(workerPresent && worker.databaseNetworkAttached === true ? [worker.name] : []),
+    EXPECTED_PRODUCTION_DB_CONTAINER,
+  ];
 
   checks.push(check("pre-maintenance-schema", input?.schemaVersion === 1, blockers,
     "Pre-maintenance topology evidence schema is missing or unsupported."));
@@ -160,13 +164,30 @@ export function evaluateProductionPreMaintenanceTopology(input) {
   checks.push(check("pre-maintenance-ready", input?.ready === true && Array.isArray(input?.blockers) && input.blockers.length === 0, blockers,
     "Pre-maintenance topology evidence reports blocked or unknown predicates."));
 
+  const servingRoute = route?.verified === true && route?.servingResponse === true
+    && route?.maintenanceResponse === false && route?.containsReverseProxy === true;
+  const maintenanceRoute = route?.verified === true && route?.maintenanceResponse === true
+    && route?.servingResponse === false && route?.containsReverseProxy === false;
+
   checks.push(check("prior-app-state", (appPresent && /^[a-f0-9]{64}$/.test(String(app?.containerId ?? ""))
     && EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name)
     && /^sha256:[a-f0-9]{64}$/.test(String(app?.imageId ?? "")) && app?.health === "healthy"
-    && app?.restartPolicy === "unless-stopped" && (/^[a-f0-9]{40}$/.test(String(app?.releaseSha ?? "")) || app?.releaseSha === "unknown"))
+    && app?.restartPolicy === "unless-stopped" && ["owner", "web"].includes(app?.role)
+    && (/^[a-f0-9]{40}$/.test(String(app?.releaseSha ?? "")) || app?.releaseSha === "unknown"))
     || (appAbsent && EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name)
       && app?.containerId === null && app?.imageId === null && app?.health === null), blockers,
   "The prior app is neither an immutable healthy running container nor positively absent."));
+  const workerIdentityMatches = workerPresent && worker.name === "bodycast-app-worker-prod"
+    && /^[a-f0-9]{64}$/.test(String(worker.containerId ?? ""))
+    && /^sha256:[a-f0-9]{64}$/.test(String(worker.imageId ?? ""))
+    && worker.imageId === app?.imageId && /^[a-f0-9]{40}$/.test(String(worker.releaseSha ?? ""))
+    && worker.releaseSha === app?.releaseSha && worker.role === "owner"
+    && ((worker.state === "running" && worker.health === "healthy"
+        && (worker.restartPolicy === "unless-stopped" || (maintenanceRoute && worker.restartPolicy === "no")))
+      || (worker.state === "exited"
+        && (worker.restartPolicy === "no" || (maintenanceRoute && worker.restartPolicy === "unless-stopped"))));
+  checks.push(check("pre-maintenance-worker-owner", !workerPresent || (appPresent && workerIdentityMatches), blockers,
+    "The fixed worker is not the exact healthy prior-app owner or safely stopped."));
   checks.push(check("database-state", database?.name === EXPECTED_PRODUCTION_DB_CONTAINER
     && /^[a-f0-9]{64}$/.test(String(database?.containerId ?? "")) && database?.state === "running"
     && database?.health === "healthy" && database?.publishedPostgresPort === false
@@ -179,10 +200,17 @@ export function evaluateProductionPreMaintenanceTopology(input) {
   checks.push(check("caddy-state", caddy?.name === EXPECTED_PRODUCTION_CADDY_CONTAINER
     && caddy?.state === "running" && caddy?.configValidated === true, blockers,
   "The production Caddy configuration is not positively healthy."));
-  const servingRoute = route?.verified === true && route?.servingResponse === true
-    && route?.maintenanceResponse === false && route?.containsReverseProxy === true;
-  const maintenanceRoute = route?.verified === true && route?.maintenanceResponse === true
-    && route?.servingResponse === false && route?.containsReverseProxy === false;
+  const runningWorkerOwner = workerPresent && worker?.state === "running" && worker?.health === "healthy";
+  const workerOwnershipValid = !appPresent
+    ? !workerPresent
+    : app?.role === "owner"
+      ? !runningWorkerOwner
+      : app?.role === "web"
+        ? (servingRoute && workerIdentityMatches && runningWorkerOwner && worker?.restartPolicy === "unless-stopped")
+          || (maintenanceRoute && (!runningWorkerOwner || worker?.restartPolicy === "no"))
+        : false;
+  checks.push(check("pre-maintenance-single-worker-owner", workerOwnershipValid, blockers,
+  "The active app and fixed worker do not have exactly one approved background-worker owner."));
   checks.push(check("route-state", /^[a-f0-9]{64}$/.test(String(route?.sha256 ?? ""))
     && (servingRoute || maintenanceRoute) && (!appAbsent || maintenanceRoute), blockers,
   "The BodyCast route is neither the exact serving route nor the exact maintenance route compatible with app state."));

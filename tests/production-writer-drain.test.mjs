@@ -230,6 +230,26 @@ describe("production writer drain and topology gate", () => {
     };
     expect(evaluateProductionPreMaintenanceReadiness(stoppedDetachedWorker, { now }).ready).toBe(true);
 
+    const stoppedWithRestartPending = structuredClone(stoppedDetachedWorker);
+    stoppedWithRestartPending.writerDrain.topology.worker.restartPolicy = "unless-stopped";
+    expect(evaluateProductionPreMaintenanceReadiness(stoppedWithRestartPending, { now }).ready).toBe(true);
+
+    const ownerWithStoppedWorker = structuredClone(stoppedWithRestartPending);
+    ownerWithStoppedWorker.writerDrain.topology.app.name = "bodycast-app-prod";
+    ownerWithStoppedWorker.writerDrain.topology.app.role = "owner";
+    ownerWithStoppedWorker.writerDrain.topology.backendNetwork.containers = [
+      "bodycast-app-prod", "bodycast-app-worker-prod", "bodycast-db-prod",
+    ];
+    ownerWithStoppedWorker.writerDrain.topology.worker.databaseNetworkAttached = true;
+    expect(evaluateProductionPreMaintenanceReadiness(ownerWithStoppedWorker, { now }).ready).toBe(true);
+
+    const runningWithRestartDisabled = structuredClone(candidateWithWorker);
+    runningWithRestartDisabled.writerDrain.topology.routeFile = stoppedDetachedWorker.writerDrain.topology.routeFile;
+    runningWithRestartDisabled.writerDrain.topology.worker.restartPolicy = "no";
+    expect(evaluateProductionPreMaintenanceReadiness(runningWithRestartDisabled, { now }).ready).toBe(true);
+    runningWithRestartDisabled.writerDrain.topology.routeFile = candidateWithWorker.writerDrain.topology.routeFile;
+    expect(evaluateProductionPreMaintenanceReadiness(runningWithRestartDisabled, { now }).ready).toBe(false);
+
     const stoppedAttachedWorker = structuredClone(stoppedDetachedWorker);
     stoppedAttachedWorker.writerDrain.topology.worker.databaseNetworkAttached = true;
     stoppedAttachedWorker.writerDrain.topology.backendNetwork.containers.push("bodycast-app-worker-prod");

@@ -734,6 +734,7 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   blockers.push(...evaluateProductionMigrationTree(migrationDirectories, manifestId).blockers);
   const expectedPending = dynamicMigrationSet ? sorted(pending) : sorted(manifest.migrations.map(({ name }) => name));
   if (!dynamicMigrationSet && !sameArray(pending, expectedPending)) blockers.push(`Full release-tree pending set differs from manifest ${manifest.id}: ${sorted(pending).join(", ") || "none"}.`);
+  const schemaManifest = schemaManifestForAppliedTrainingRelease(manifest, manifestId, sorted(pending), applied);
 
   const objectRows = Array.isArray(report?.objects) ? report.objects : [];
   const objectNames = objectRows.map((object) => object?.name);
@@ -743,16 +744,16 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   if (objectRows.some((object) => object?.present === true && (typeof object.signature !== "string" || !object.signature))) {
     blockers.push("Current schema inventory is missing a signature for an existing reviewed object.");
   }
-  const partialObjects = (manifest.partialObjects ?? manifest.postflightObjects).filter((name) => objectMap.get(name)?.present === true);
+  const partialObjects = (schemaManifest.partialObjects ?? schemaManifest.postflightObjects).filter((name) => objectMap.get(name)?.present === true);
   if (partialObjects.length) blockers.push(`Migration output objects already exist while the exact migration set is pending: ${partialObjects.join(", ")}.`);
-  const requiredAbsentObjectsBefore = new Set(manifest.requiredAbsentObjectsBefore ?? []);
+  const requiredAbsentObjectsBefore = new Set(schemaManifest.requiredAbsentObjectsBefore ?? []);
   const presentForbiddenObjects = [...requiredAbsentObjectsBefore].filter((name) => objectMap.get(name)?.present === true);
   if (presentForbiddenObjects.length) blockers.push(`Prior migration output objects should be absent before this migration set: ${presentForbiddenObjects.join(", ")}.`);
   const missingStage02Objects = EXPECTED_MIGRATION_OBJECTS.filter((name) => !requiredAbsentObjectsBefore.has(name) && objectMap.get(name)?.present !== true);
   if (missingStage02Objects.length) blockers.push(`Required Stage 02 schema objects are missing: ${missingStage02Objects.join(", ")}.`);
-  const missingObjectsBefore = manifest.requiredObjectsBefore.filter((name) => objectMap.get(name)?.present !== true);
+  const missingObjectsBefore = schemaManifest.requiredObjectsBefore.filter((name) => objectMap.get(name)?.present !== true);
   if (missingObjectsBefore.length) blockers.push(`Required pre-migration schema objects are missing: ${missingObjectsBefore.join(", ")}.`);
-  const wrongObjectsBefore = Object.entries(manifest.requiredObjectSignatureIncludes ?? {}).filter(([name, fragment]) => {
+  const wrongObjectsBefore = Object.entries(schemaManifest.requiredObjectSignatureIncludes ?? {}).filter(([name, fragment]) => {
     const object = objectMap.get(name);
     const signature = canonicalInventorySignature(object);
     return object?.present !== true || typeof object.signature !== "string"
@@ -760,13 +761,13 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
       || !normalizeObjectSignature(signature).includes(normalizeObjectSignature(fragment));
   }).map(([name]) => name);
   if (wrongObjectsBefore.length) blockers.push(`Required pre-migration schema signatures differ from the reviewed baseline: ${wrongObjectsBefore.join(", ")}.`);
-  const wrongExactObjectsBefore = Object.entries(manifest.requiredObjectSignatureEquals ?? {}).filter(([name, expected]) => {
+  const wrongExactObjectsBefore = Object.entries(schemaManifest.requiredObjectSignatureEquals ?? {}).filter(([name, expected]) => {
     const object = objectMap.get(name);
     return object?.present !== true || typeof object.signature !== "string"
       || normalizeObjectSignature(canonicalInventorySignature(object)) !== normalizeObjectSignature(expected);
   }).map(([name]) => name);
   if (wrongExactObjectsBefore.length) blockers.push(`Required exact pre-migration schema signatures differ from the reviewed baseline: ${wrongExactObjectsBefore.join(", ")}.`);
-  const changedObjectsBefore = Object.entries(manifest.requiredObjectSignatureExcludes ?? {}).filter(([name, fragment]) => {
+  const changedObjectsBefore = Object.entries(schemaManifest.requiredObjectSignatureExcludes ?? {}).filter(([name, fragment]) => {
     const object = objectMap.get(name);
     const signature = canonicalInventorySignature(object);
     return object?.present !== true || typeof object.signature !== "string"
@@ -775,7 +776,7 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   }).map(([name]) => name);
   if (changedObjectsBefore.length) blockers.push(`Required pre-migration schema objects already contain target migration changes: ${changedObjectsBefore.join(", ")}.`);
 
-  for (const tableName of manifest.requiredTablesBefore) {
+  for (const tableName of schemaManifest.requiredTablesBefore) {
     if (report?.tables?.[tableName]?.exists !== true) blockers.push(`Required production baseline table ${tableName} is missing.`);
   }
   if (manifest.id === AUTH_MULTIUSER_MANIFEST.id && report?.profileOneExists !== true) {
@@ -910,6 +911,59 @@ export function evaluateProductionPostflight(report, migrationDirectories, manif
     else if (!successfulRow) blockers.push(`Migration ${migration.name} is not recorded as successful with valid recovery history.`);
   }
   return { ready: blockers.length === 0, blockers, manifestId: manifest.id, pending: state.pending, missingObjects: [...missingStage02, ...missing] };
+}
+
+const TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS = Object.freeze([
+  "20261128120000_scope_v7_source_invalidation_by_profile",
+  "20261129120000_backfill_v7_profile_invalidation",
+  "20261202120000_manual_model_recalculation_generation",
+  "20261202130000_health_sync_preferences",
+  "20261203120000_manual_retrospective_training_date",
+  "20261203140000_body_composition_reference_measurement",
+  "20261204100000_allow_unquantified_body_composition_reference",
+  "20261205120000_add_knee_friendly_training_exercises",
+]);
+
+function schemaManifestForAppliedTrainingRelease(manifest, manifestId, pending, applied) {
+  const reportDataMigration = "20261206120000_store_inbody_report_data";
+  if (manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST.id
+    || !sameArray(pending, [reportDataMigration])
+    || TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS.some((name) => !applied.has(name))
+    || [...applied].some((name) => name > reportDataMigration)) return manifest;
+
+  const reportDataColumn = "BodyCompositionReferenceMeasurement.reportData";
+  const schemaVersionCheck = "BodyCompositionReferenceMeasurement_schema_version_check";
+  const alreadyAppliedOutputs = (manifest.partialObjects ?? []).filter((name) => name !== reportDataColumn);
+  const requiredAbsentObjectsBefore = [...new Set([
+    ...(manifest.requiredAbsentObjectsBefore ?? []).filter((name) => !(manifest.partialObjects ?? []).includes(name)),
+    reportDataColumn,
+  ])].sort();
+  const requiredObjectSignatureIncludes = {
+    ...manifest.requiredObjectSignatureIncludes,
+    ...manifest.postflightSignatureIncludes,
+  };
+  const requiredObjectSignatureEquals = {
+    ...manifest.requiredObjectSignatureEquals,
+    ...manifest.postflightSignatureEquals,
+  };
+  delete requiredObjectSignatureIncludes[reportDataColumn];
+  delete requiredObjectSignatureIncludes[schemaVersionCheck];
+  delete requiredObjectSignatureEquals[reportDataColumn];
+  for (const name of requiredAbsentObjectsBefore) {
+    delete requiredObjectSignatureIncludes[name];
+    delete requiredObjectSignatureEquals[name];
+  }
+  requiredObjectSignatureEquals[schemaVersionCheck] =
+    'c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("schemaVersion" = 1)';
+
+  return {
+    ...manifest,
+    requiredObjectsBefore: [...new Set([...manifest.requiredObjectsBefore, ...alreadyAppliedOutputs])].sort(),
+    requiredAbsentObjectsBefore,
+    partialObjects: [reportDataColumn],
+    requiredObjectSignatureIncludes,
+    requiredObjectSignatureEquals,
+  };
 }
 
 export function verifyRestoredBackup(sourceReport, restoredReport) {

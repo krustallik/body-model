@@ -116,8 +116,8 @@ const EXERCISE_IMAGE_BY_STABLE_KEY: Record<string, string> = {
   seated_calf_raise: "/training/exercises/seated-calf-raise.png",
   single_leg_standing_calf_raise: "/training/exercises/single-leg-standing-calf-raise.png",
   pull_up: "/training/exercises/pull-up.png",
-  band_assisted_pull_up: "/training/exercises/band-assisted-pull-up.svg",
-  barbell_wrist_curl: "/training/exercises/barbell-wrist-curl.svg",
+  band_assisted_pull_up: "/training/exercises/band-assisted-pull-up.webp",
+  barbell_wrist_curl: "/training/exercises/barbell-wrist-curl.webp",
   flat_dumbbell_fly: "/training/exercises/flat-dumbbell-fly.jpg",
   one_arm_cable_triceps_extension: "/training/exercises/one-arm-cable-pushdown.jpg",
   bent_over_one_arm_dumbbell_triceps_extension: "/training/exercises/dumbbell-triceps-kickback.jpg",
@@ -127,6 +127,8 @@ const EXERCISE_IMAGE_BY_STABLE_KEY: Record<string, string> = {
 };
 
 const EXERCISE_IMAGE_ALT_BY_STABLE_KEY: Record<string, { uk: string; en: string }> = {
+  band_assisted_pull_up: { uk: "Підтягування з петлею, закріпленою на перекладині та під зігнутими колінами", en: "Band-assisted pull-up with the loop anchored over the bar and supporting bent knees" },
+  barbell_wrist_curl: { uk: "Згинання кистей зі штангою з опорою передпліч на лаву", en: "Barbell wrist curl with forearms supported on a bench" },
   chair_sit_to_stand: { uk: "Вставання зі стійкого стільця", en: "Standing up from a stable chair" },
   standing_hip_abduction_short_loop_band: { uk: "Відведення ноги вбік стоячи з опорою та короткою петлею вище щиколоток", en: "Standing leg abduction holding a chair, short loop above the ankles" },
   side_lying_hip_abduction_short_loop_band: { uk: "Відведення верхньої ноги лежачи на боці з короткою петлею вище колін", en: "Side-lying upper-leg abduction with a short loop above the knees" },

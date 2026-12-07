@@ -6,6 +6,7 @@ export type DeployGateInput = {
   dispatchConfirm?: string | null;
   nonServingDeploy?: boolean;
   recoveredV4Serve?: boolean;
+  onlineInbodyServing?: boolean;
   migrationFreeServing?: boolean;
   schemaReadyServing?: boolean;
   freshEmptyInstall?: boolean;
@@ -15,7 +16,7 @@ export type DeployGateResult = {
   decision: "deploy" | "block" | "skip";
   reason: string;
   candidateSha: string | null;
-  mode?: "blue-green-serving" | "recovered-v4-serving" | "migration-free-serving" | "schema-ready-serving" | "fresh-empty-install";
+  mode?: "blue-green-serving" | "recovered-v4-serving" | "online-inbody-serving" | "migration-free-serving" | "schema-ready-serving" | "fresh-empty-install";
 };
 
 const FULL_SHA = /^[0-9a-f]{40}$/;
@@ -37,10 +38,11 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
 
   if (input.eventName === "workflow_dispatch") {
     const recoveredV4Serve = input.recoveredV4Serve === true;
+    const onlineInbodyServing = input.onlineInbodyServing === true;
     const migrationFreeServing = input.migrationFreeServing === true;
     const schemaReadyServing = input.schemaReadyServing === true;
     const freshEmptyInstall = input.freshEmptyInstall === true;
-    if ([recoveredV4Serve, migrationFreeServing, schemaReadyServing, freshEmptyInstall].filter(Boolean).length > 1) {
+    if ([recoveredV4Serve, onlineInbodyServing, migrationFreeServing, schemaReadyServing, freshEmptyInstall].filter(Boolean).length > 1) {
       return { decision: "block", reason: "Serving release paths are mutually exclusive.", candidateSha: null };
     }
     if (freshEmptyInstall) {
@@ -49,6 +51,13 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
       }
       if (input.nonServingDeploy !== false) {
         return { decision: "block", reason: "Fresh empty-PostgreSQL installation must explicitly select serving mode.", candidateSha: null };
+      }
+    } else if (onlineInbodyServing) {
+      if (input.dispatchConfirm !== "serve-online-inbody-expansion") {
+        return { decision: "block", reason: "Online InBody schema expansion serving requires its distinct owner confirmation.", candidateSha: null };
+      }
+      if (input.nonServingDeploy !== false) {
+        return { decision: "block", reason: "Online InBody schema expansion must use blue-green serving mode.", candidateSha: null };
       }
     } else if (schemaReadyServing) {
       if (input.dispatchConfirm !== "serve-schema-ready") {
@@ -87,6 +96,8 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
       decision: "deploy",
       reason: freshEmptyInstall
           ? "Owner-authorized fresh empty-PostgreSQL installation is bound to exact current main and requires a read-only empty-host/schema preflight before DDL."
+        : onlineInbodyServing
+          ? "Owner-authorized online InBody expansion serving is bound to the exact current main SHA and requires its exact schema-applied marker, schema compatibility, healthy candidate readiness, and atomic serving-route checks."
         : migrationFreeServing
           ? "Owner-authorized migration-free serving is bound to the exact current main SHA and requires DB identity, schema preflight, healthy candidate readiness, and serving-route checks before route commit."
         : recoveredV4Serve
@@ -96,6 +107,7 @@ export function evaluateProductionDeployGate(input: DeployGateInput): DeployGate
         : "Owner-authorized blue-green serving is bound to the exact current main SHA and keeps the prior serving slot until candidate readiness and atomic route cutover.",
       candidateSha: input.candidateSha,
       mode: freshEmptyInstall ? "fresh-empty-install"
+        : onlineInbodyServing ? "online-inbody-serving"
         : migrationFreeServing ? "migration-free-serving"
         : schemaReadyServing ? "schema-ready-serving"
         : recoveredV4Serve ? "recovered-v4-serving" : "blue-green-serving",

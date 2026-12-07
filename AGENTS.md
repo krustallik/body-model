@@ -115,12 +115,24 @@ For the InBody `reportData` schema expansion only, the migration runbook permits
 the explicitly owner-authorized `online-inbody-expansion` path when its exact
 pending set and healthy serving topology pass all signed preflight checks. It
 must keep the old app and public route serving, use the short DDL lock timeout,
-and abort on changed topology or lock contention. Afterward, use the separate
-ordinary exact-SHA `blue-green-serving` app release. Never substitute
+and abort on changed topology or lock contention. Afterward, select the serving
+path matching the resulting marker: use ordinary exact-SHA `blue-green-serving`
+when its marker contract admits that path, or the distinct online-InBody serving
+handoff below for the exact Training V2 `schema-applied` marker. Never substitute
 maintenance/non-serving mode for this online expansion or call the schema step
 itself a Blue-Green deployment. The exact pending migration fails its initial
 read-only preflight if maintenance mode is selected; that snapshot does not
 reattach app networking or change the route.
+
+If the completed online InBody run leaves the exact `training-session-context-v1`
+V2 `schema-applied` marker, its serving handoff may use only the separately
+owner-confirmed `serve_online_inbody_expansion=true` path, resolved as
+`online-inbody-serving` before production credentials are read. It must pass the
+normal exact-main CI, signed migration marker, DB identity, read-only schema,
+candidate health/readiness and atomic Caddy cutover gates while the prior app
+keeps serving. The deploy handoff pins any permitted runtime image refresh by
+exact origin/deploy blobs and fingerprints the rest of `src` and `public`; never
+broaden that exception or switch to maintenance/non-serving mode.
 
 ## Tooling notes
 

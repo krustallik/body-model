@@ -102,6 +102,20 @@ describe("exercise image catalog mapping", () => {
     expect(imagePaths.size).toBe(6);
   });
 
+  it("maps the barbell wrist curl and band-assisted pull-up to localized anatomical photo assets", () => {
+    const expected = [
+      ["barbell_wrist_curl", "Згинання кисті зі штангою", "barbell-wrist-curl.webp"],
+      ["band_assisted_pull_up", "Підтягування з допомогою гумової стрічки", "band-assisted-pull-up.webp"],
+    ] as const;
+    for (const [stableKey, catalogName, file] of expected) {
+      const path = `/training/exercises/${file}`;
+      expect(resolveExerciseImageSrc({ stableKey, catalogName })).toBe(path);
+      expect(existsSync(join(process.cwd(), "public", path.replace(/^\//, "")))).toBe(true);
+      expect(resolveExerciseImageAlt({ stableKey, catalogName, uk: true }).length).toBeGreaterThan(0);
+      expect(resolveExerciseImageAlt({ stableKey, catalogName, uk: false }).length).toBeGreaterThan(0);
+    }
+  });
+
   it("keeps the six new exercise illustrations monochrome and consistently sized", async () => {
     const files = [
       "chair-sit-to-stand.webp",

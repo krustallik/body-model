@@ -259,15 +259,28 @@ async function createTrainingMutationHandoffRepository({ file, contents }) {
   return { repository, candidateSha };
 }
 
-async function createTrainingSessionContextHandoffRepository({ file, contents }) {
+async function createTrainingSessionContextHandoffRepository({ file, contents, changes, baseSha = TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA }) {
   const directory = await mkdtemp(path.join(os.tmpdir(), "bodycast-training-context-handoff-"));
   directories.push(directory);
   const repository = path.join(directory, "repo");
   execFileSync("git", ["clone", "--quiet", "--no-hardlinks", "--shared", process.cwd(), repository]);
-  execFileSync("git", ["-C", repository, "checkout", "--quiet", "--detach", TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA]);
+  execFileSync("git", ["-C", repository, "checkout", "--quiet", "--detach", baseSha]);
   const originSha = execFileSync("git", ["-C", repository, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
-  await writeFile(path.join(repository, file), contents);
-  execFileSync("git", ["-C", repository, "add", file]);
+  const entries = changes ?? { [file]: contents };
+  for (const [changedPath, changedContents] of Object.entries(entries)) {
+    const target = path.join(repository, changedPath);
+    if (changedContents === null) {
+      await rm(target, { force: true });
+    } else {
+      await mkdir(path.dirname(target), { recursive: true });
+      const contentsForWrite = changedPath.endsWith(".ts") || changedPath.endsWith(".svg")
+        ? Buffer.from(Buffer.isBuffer(changedContents) ? changedContents.toString("utf8").replace(/\r\n/g, "\n")
+          : String(changedContents).replace(/\r\n/g, "\n"))
+        : changedContents;
+      await writeFile(target, contentsForWrite);
+    }
+  }
+  execFileSync("git", ["-C", repository, "add", "-A"]);
   execFileSync("git", ["-C", repository, "-c", "user.name=BodyCast tests", "-c", "user.email=test@example.invalid",
     "commit", "--quiet", "-m", "compatible training context handoff fixture"]);
   const candidateSha = execFileSync("git", ["-C", repository, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -1227,6 +1240,49 @@ describe("schema deploy compatibility handoff", () => {
       markerText: trainingSessionContextMarkerText({ releaseSha: altered.originSha }),
       deploySha: altered.candidateSha,
       ...alteredCompatibility,
+    })).toThrow(/exact reviewed content binding/);
+  }, 30_000);
+
+  it("admits only the exact blob-pinned wrist-curl and band-assisted pull-up image refresh", async () => {
+    const baseSha = "cf0c1f34914b8300c0df3d882476f56146078e0a";
+    const changes = {
+      "src/app/training/exercise-images.ts": await readFile(path.join(process.cwd(), "src/app/training/exercise-images.ts")),
+      "public/training/exercises/barbell-wrist-curl.webp": await readFile(path.join(process.cwd(), "public/training/exercises/barbell-wrist-curl.webp")),
+      "public/training/exercises/band-assisted-pull-up.webp": await readFile(path.join(process.cwd(), "public/training/exercises/band-assisted-pull-up.webp")),
+    };
+    const candidate = await createTrainingSessionContextHandoffRepository({ changes, baseSha });
+    const compatibility = readGitCompatibility(candidate.repository, candidate.candidateSha,
+      candidate.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(compatibility.changedPathObjects).toMatchObject({
+      "src/app/training/exercise-images.ts": {
+        migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",
+        deployBlob: "8d48d3c3a284ada20b547a9a6be4365bf1aa20c3",
+      },
+      "public/training/exercises/barbell-wrist-curl.webp": {
+        migrationOriginBlob: null,
+        deployBlob: "98ad648250f195b991bc13a7a55678fb35058da2",
+      },
+      "public/training/exercises/band-assisted-pull-up.webp": {
+        migrationOriginBlob: null,
+        deployBlob: "32603abab18fdd34178614054bdef43e8d7ff519",
+      },
+    });
+    expect(evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: candidate.originSha }),
+      deploySha: candidate.candidateSha,
+      ...compatibility,
+    })).toMatchObject({ action: "write", marker: { state: "schema-applied" } });
+
+    const tampered = await createTrainingSessionContextHandoffRepository({
+      changes: { ...changes, "public/training/exercises/barbell-wrist-curl.webp": Buffer.from("different image") },
+      baseSha,
+    });
+    const tamperedCompatibility = readGitCompatibility(tampered.repository, tampered.candidateSha,
+      tampered.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: tampered.originSha }),
+      deploySha: tampered.candidateSha,
+      ...tamperedCompatibility,
     })).toThrow(/exact reviewed content binding/);
   }, 30_000);
 

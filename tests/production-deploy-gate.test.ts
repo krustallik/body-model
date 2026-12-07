@@ -70,6 +70,18 @@ describe("evaluateProductionDeployGate", () => {
       candidateSha: stale })).toMatchObject({ decision: "skip" });
   });
 
+  it("allows the applied online InBody expansion only through its explicit serving confirmation", () => {
+    expect(manualGate({ dispatchConfirm: "serve-online-inbody-expansion", nonServingDeploy: false, onlineInbodyServing: true }))
+      .toMatchObject({ decision: "deploy", candidateSha: tip, mode: "online-inbody-serving" });
+    expect(manualGate({ onlineInbodyServing: true })).toMatchObject({ decision: "block" });
+    expect(manualGate({ dispatchConfirm: "serve-online-inbody-expansion", onlineInbodyServing: true, nonServingDeploy: true }))
+      .toMatchObject({ decision: "block" });
+    expect(manualGate({ dispatchConfirm: "serve-online-inbody-expansion", onlineInbodyServing: true, migrationFreeServing: true }))
+      .toMatchObject({ decision: "block" });
+    expect(manualGate({ dispatchConfirm: "serve-online-inbody-expansion", onlineInbodyServing: true, candidateSha: stale }))
+      .toMatchObject({ decision: "skip" });
+  });
+
   it("allows serving an already staged schema-ready app only with its exact confirmation", () => {
     expect(manualGate({ dispatchConfirm: "serve-schema-ready", nonServingDeploy: false, schemaReadyServing: true }))
       .toEqual({

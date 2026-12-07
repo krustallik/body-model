@@ -35,6 +35,7 @@ readonly DEPLOY_SHA="${DEPLOY_SHA:?DEPLOY_SHA is required}"
 readonly BODYCAST_NON_SERVING_DEPLOY="${BODYCAST_NON_SERVING_DEPLOY:-0}"
 readonly BODYCAST_RECOVERED_V4_SERVE="${BODYCAST_RECOVERED_V4_SERVE:-0}"
 readonly BODYCAST_MIGRATION_FREE_CANDIDATE="${BODYCAST_MIGRATION_FREE_CANDIDATE:-0}"
+readonly BODYCAST_ONLINE_INBODY_EXPANSION="${BODYCAST_ONLINE_INBODY_EXPANSION:-0}"
 readonly BODYCAST_SCHEMA_CHANGE_BLUE_GREEN="${BODYCAST_SCHEMA_CHANGE_BLUE_GREEN:-0}"
 export BODYCAST_SCHEMA_CHANGE_BLUE_GREEN
 readonly BODYCAST_RELEASE_WORKFLOW_RUN_ID="${BODYCAST_RELEASE_WORKFLOW_RUN_ID:-}"
@@ -54,6 +55,16 @@ if [[ "$BODYCAST_RECOVERED_V4_SERVE" != "0" && "$BODYCAST_RECOVERED_V4_SERVE" !=
 fi
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "0" && "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" ]]; then
   echo "BODYCAST_MIGRATION_FREE_CANDIDATE must be 0 or 1." >&2
+  exit 1
+fi
+if [[ "$BODYCAST_ONLINE_INBODY_EXPANSION" != "0" && "$BODYCAST_ONLINE_INBODY_EXPANSION" != "1" ]]; then
+  echo "BODYCAST_ONLINE_INBODY_EXPANSION must be 0 or 1." >&2
+  exit 1
+fi
+if [[ "$BODYCAST_ONLINE_INBODY_EXPANSION" == "1" \
+  && ( "$BODYCAST_MIGRATION_FREE_CANDIDATE" != "1" || "$BODYCAST_NON_SERVING_DEPLOY" != "1" \
+    || "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" || "$BODYCAST_RECOVERED_V4_SERVE" == "1" ) ]]; then
+  echo "Online InBody expansion serving requires the exact migration-free blue-green runner without maintenance mode." >&2
   exit 1
 fi
 if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" != "0" && "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" != "1" ]]; then
@@ -765,7 +776,13 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" && "$marker_status" -ne 1 ]]; 
       migration_free_marker_mode=auth
       ;;
     training-session-context-v1)
-      if [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then
+      if [[ "$BODYCAST_ONLINE_INBODY_EXPANSION" == "1" ]]; then
+        [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" \
+          && "$BODYCAST_MARKER_STATE" == "schema-applied" ]] || {
+          echo "Online InBody serving requires the reviewed V2 schema-applied Training marker." >&2
+          release_failure 1
+        }
+      elif [[ "$BODYCAST_SCHEMA_CHANGE_BLUE_GREEN" == "1" ]]; then
         [[ ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" ) \
           || ( "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
             && ( "$BODYCAST_MARKER_STATE" == "app-ready" || "$BODYCAST_MARKER_STATE" == "schema-applied" ) ) ]] || {

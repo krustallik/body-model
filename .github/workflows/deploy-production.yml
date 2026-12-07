@@ -27,6 +27,11 @@ on:
         required: true
         default: false
         type: boolean
+      serve_online_inbody_expansion:
+        description: Serve the exact current release after the reviewed online InBody expansion migration while preserving the previous slot until candidate readiness and atomic cutover
+        required: true
+        default: false
+        type: boolean
       serve_schema_ready_release:
         description: Open traffic for the exact current-main app already staged behind maintenance with an app-ready schema marker
         required: true
@@ -82,6 +87,7 @@ jobs:
           NON_SERVING: ${{ inputs.non_serving_deploy }}
           SERVE_RECOVERED_V4: ${{ inputs.serve_recovered_v4 }}
           MIGRATION_FREE_SERVING: ${{ inputs.migration_free_serving }}
+          ONLINE_INBODY_SERVING: ${{ inputs.serve_online_inbody_expansion }}
           SERVE_SCHEMA_READY: ${{ inputs.serve_schema_ready_release }}
           FRESH_EMPTY_INSTALL: ${{ inputs.fresh_empty_install }}
         run: |
@@ -158,6 +164,7 @@ jobs:
             REPO="$REPOSITORY" EVENT_NAME="$EVENT_NAME" MAIN_TIP="$MAIN_TIP" CANDIDATE="$CANDIDATE" \
               CONFIRMATION="$CONFIRMATION" NON_SERVING="$NON_SERVING" \
               SERVE_RECOVERED_V4="$SERVE_RECOVERED_V4" MIGRATION_FREE_SERVING="$MIGRATION_FREE_SERVING" \
+              ONLINE_INBODY_SERVING="$ONLINE_INBODY_SERVING" \
               SERVE_SCHEMA_READY="$SERVE_SCHEMA_READY" FRESH_EMPTY_INSTALL="$FRESH_EMPTY_INSTALL" \
               node --experimental-strip-types --input-type=module <<'NODE'
           import { appendFileSync } from "node:fs";
@@ -166,6 +173,7 @@ jobs:
             mainTipSha: process.env.MAIN_TIP, candidateSha: process.env.CANDIDATE,
             dispatchConfirm: process.env.CONFIRMATION, nonServingDeploy: process.env.NON_SERVING === "true",
             recoveredV4Serve: process.env.SERVE_RECOVERED_V4 === "true",
+            onlineInbodyServing: process.env.ONLINE_INBODY_SERVING === "true",
             migrationFreeServing: process.env.MIGRATION_FREE_SERVING === "true",
             schemaReadyServing: process.env.SERVE_SCHEMA_READY === "true",
             freshEmptyInstall: process.env.FRESH_EMPTY_INSTALL === "true" });
@@ -193,6 +201,8 @@ jobs:
             echo "- mode: separately confirmed exact-SHA serving after a completed no-app V4 recovery; candidate starts behind verified maintenance and traffic commits only under the PostgreSQL currentness fence" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "migration-free-serving" ]]; then
             echo "- mode: owner-confirmed migration-free exact-SHA blue-green app replacement; DB identity, schema preflight, and candidate health/readiness gate route publication while the prior app remains serving; loaded-route and public readiness/auth probes run immediately after publication and restore the prior route on failure" >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$MODE" == "online-inbody-serving" ]]; then
+            echo "- mode: owner-confirmed serving of the exact app after the reviewed online InBody expansion; the signed schema-applied handoff, read-only schema preflight, candidate readiness, and atomic route cutover are required while the prior app remains serving" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "schema-ready-serving" ]]; then
             echo "- mode: owner-confirmed schema-ready recovery cutover; the exact-SHA candidate is staged behind maintenance and the route changes only after migration marker, database identity, schema, readiness, and public Auth checks pass" >> "$GITHUB_STEP_SUMMARY"
           elif [[ "$MODE" == "fresh-empty-install" ]]; then
@@ -288,7 +298,7 @@ jobs:
           [[ "$SSH_HOST_FINGERPRINT" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || { echo "::error::Invalid pinned production SSH fingerprint."; exit 1; }
           [[ "$DEPLOY_PATH" == /* && "$DEPLOY_PATH" != *$'\n'* ]] || { echo "::error::DEPLOY_PATH must be an absolute single-line path."; exit 1; }
           [[ "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* && "$CADDY_ROUTES_PATH" != *$'\n'* ]] || { echo "::error::Production traffic topology inputs are invalid."; exit 1; }
-          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
+          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
             [[ "$SSH_HOST" == "169.58.239.149" ]] || { echo "::error::Serving release is restricted to the verified BodyCast VPS address."; exit 1; }
             [[ "$APP_HOST" == "bodycast.ihorhub.eu" ]] || { echo "::error::Serving release is restricted to bodycast.ihorhub.eu."; exit 1; }
             getent ahostsv4 "$APP_HOST" | awk '$1 == "169.58.239.149" { found = 1 } END { exit !found }' || {
@@ -325,7 +335,7 @@ jobs:
           DEPLOY_PATH_B64="$(printf '%s' "$DEPLOY_PATH" | base64 -w0)"
           APP_HOST_B64="$(printf '%s' "$APP_HOST" | base64 -w0)"
           ROUTES_PATH_B64="$(printf '%s' "$CADDY_ROUTES_PATH" | base64 -w0)"
-          [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]] || { echo "::error::Invalid authorized deploy mode."; exit 1; }
+          [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]] || { echo "::error::Invalid authorized deploy mode."; exit 1; }
           REMOTE_SCRIPT="$(cat <<'REMOTE'
           set -Eeuo pipefail
           DEPLOY_SHA="$1"
@@ -344,7 +354,7 @@ jobs:
           }
           chmod 600 "$BODYCAST_CI_IMAGE_TAR"
           OIDC_TOKEN_FILE=""
-          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
+          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
             [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]{0,19}$ \
               && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,19}$ ]] || {
               echo "Migration-free serving requires numeric GitHub workflow run identity before creating temporary files." >&2; exit 2;
@@ -359,7 +369,7 @@ jobs:
             trap 'rm -f -- "$BODYCAST_CI_IMAGE_TAR" "$OIDC_TOKEN_FILE" "/run/bodycast-migration-free-receipt.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"; rm -rf -- "/run/bodycast-migration-free-verify.${RELEASE_WORKFLOW_RUN_ID}.${RELEASE_WORKFLOW_RUN_ATTEMPT}"' EXIT
           fi
           [[ "$DEPLOY_SHA" =~ ^[0-9a-f]{40}$ && "$DEPLOY_PATH" == /* && "$APP_HOST" =~ ^[A-Za-z0-9.-]+$ && "$CADDY_ROUTES_PATH" == /* \
-            && ( "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ) ]] || exit 2
+            && ( "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ) ]] || exit 2
           cd -- "$DEPLOY_PATH"
           [[ "$(git rev-parse --show-toplevel)" == "$DEPLOY_PATH" ]] || { echo "Unexpected production checkout." >&2; exit 1; }
           [[ -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || { echo "Production checkout is dirty; refusing to overwrite files." >&2; exit 1; }
@@ -380,7 +390,7 @@ jobs:
               echo "The configured read-only GitHub deploy key cannot read the canonical BodyCast repository." >&2; exit 1;
             }
           fi
-          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
+          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
             source scripts/production-release-lock.sh
             bodycast_acquire_production_release_lock
           fi
@@ -409,6 +419,22 @@ jobs:
               }
               BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 BODYCAST_MIGRATION_FREE_CANDIDATE=1 \
                 BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE="$OIDC_TOKEN_FILE" \
+                BODYCAST_RELEASE_WORKFLOW_RUN_ID="$RELEASE_WORKFLOW_RUN_ID" \
+                BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="$RELEASE_WORKFLOW_RUN_ATTEMPT" \
+                BODYCAST_NON_SERVING_DEPLOY=1 APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
+                DEPLOY_SHA="$DEPLOY_SHA" bash scripts/deploy.sh
+              exit 0
+              ;;
+            online-inbody-serving)
+              [[ "$RELEASE_WORKFLOW_RUN_ID" =~ ^[1-9][0-9]*$ && "$RELEASE_WORKFLOW_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || exit 2
+              [[ "$APP_HOST" == "bodycast.ihorhub.eu" ]] || {
+                echo "Online InBody serving is restricted to the exact BodyCast hostname." >&2; exit 1;
+              }
+              getent ahostsv4 "$APP_HOST" | awk '$1 == "169.58.239.149" { found = 1 } END { exit !found }' || {
+                echo "APP_HOST does not resolve to the authorized BodyCast VPS." >&2; exit 1;
+              }
+              BODYCAST_PRODUCTION_RELEASE_LOCK_HELD=1 BODYCAST_MIGRATION_FREE_CANDIDATE=1 \
+                BODYCAST_ONLINE_INBODY_EXPANSION=1 BODYCAST_MIGRATION_FREE_OIDC_TOKEN_FILE="$OIDC_TOKEN_FILE" \
                 BODYCAST_RELEASE_WORKFLOW_RUN_ID="$RELEASE_WORKFLOW_RUN_ID" \
                 BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT="$RELEASE_WORKFLOW_RUN_ATTEMPT" \
                 BODYCAST_NON_SERVING_DEPLOY=1 APP_HOST="$APP_HOST" CADDY_ROUTES_PATH="$CADDY_ROUTES_PATH" \
@@ -486,7 +512,7 @@ jobs:
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$BODYCAST_CI_IMAGE_TAR" \
               "$SSH_USER@$SSH_HOST:$REMOTE_IMAGE_TAR"
           }
-          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
+          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
             OIDC_TOKEN="$(node --input-type=module <<'NODE'
           const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
           const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
@@ -521,7 +547,7 @@ jobs:
             timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
           fi
-          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
+          if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then
             curl --fail --silent --show-error --max-time 20 "https://$APP_HOST/api/health" | grep -Fq '"status":"ok"'
             curl --fail --silent --show-error --output /dev/null --max-time 20 "https://$APP_HOST/settings/profile"
           fi

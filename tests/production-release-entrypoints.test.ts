@@ -64,7 +64,7 @@ describe("active production release entrypoints", () => {
     expect(workflow).toContain('blue-green-serving|migration-free-serving)');
     expect(remoteCase.indexOf("blue-green-serving")).toBe(remoteCase.indexOf("blue-green-serving|migration-free-serving"));
     expect(workflow).toContain('BODYCAST_MIGRATION_FREE_CANDIDATE=1');
-    expect(workflow).toContain('if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then');
+    expect(workflow).toContain('if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "recovered-v4-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" || "$DEPLOY_MODE" == "fresh-empty-install" ]]; then');
     expect(deployModeGate).toBeGreaterThan(-1);
     expect(productionEnvironment).toBeGreaterThan(deployModeGate);
     expect(gate).toContain('mode?: "blue-green-serving"');
@@ -347,6 +347,19 @@ describe("active production release entrypoints", () => {
       .toBeLessThan(workflow.indexOf('git fetch --no-tags origin "$DEPLOY_SHA"'));
     expect(gate).toContain('"schema-ready-serving"');
     expect(gate).toContain('input.dispatchConfirm !== "serve-schema-ready"');
+  });
+
+  it("keeps online InBody expansion serving distinct, owner-confirmed, and blue-green", () => {
+    const workflow = readFileSync(resolve(workflowDir, "deploy-production.yml"), "utf8");
+    const gate = readFileSync(resolve("scripts/ci/production-deploy-gate.ts"), "utf8");
+    const deploy = readFileSync(resolve("scripts/deploy.sh"), "utf8");
+    expect(workflow).toContain("serve_online_inbody_expansion:");
+    expect(workflow).toContain('onlineInbodyServing: process.env.ONLINE_INBODY_SERVING === "true"');
+    expect(workflow).toContain("online-inbody-serving)");
+    expect(workflow).toContain("BODYCAST_ONLINE_INBODY_EXPANSION=1");
+    expect(gate).toContain('input.dispatchConfirm !== "serve-online-inbody-expansion"');
+    expect(deploy).toContain('"$BODYCAST_ONLINE_INBODY_EXPANSION" == "1"');
+    expect(deploy).toContain("Online InBody serving requires the reviewed V2 schema-applied Training marker.");
   });
 
   it("limits app-only serving to DB identity and health while preserving scoped currentness operations", () => {

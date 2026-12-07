@@ -95,6 +95,17 @@ rebuilt on the release host.
 
 Owner-confirmed serving modes:
 
+- `serve_online_inbody_expansion=true` with `non_serving_deploy=false` and
+  confirmation `serve-online-inbody-expansion` is the narrow continuous-serving
+  path for the reviewed additive InBody expansion after its online migration.
+  It accepts only the Training session-context V2 `schema-applied` marker,
+  performs the normal read-only schema preflight and database identity checks,
+  and converts the marker only after the healthy exact-SHA candidate is ready.
+  The prior serving slot stays live through the atomic route cutover. Its
+  compatibility proof blob-pins the explicitly reviewed exercise-image files;
+  every other `src` and `public` tree entry must remain identical to migration
+  origin. This is not a maintenance/non-serving deploy.
+
 - `migration_free_serving=true` with `non_serving_deploy=false` and confirmation
   `serve-migration-free` replaces the existing app without running Prisma
   migrations. In the Blue-Green app-only path it verifies database identity,

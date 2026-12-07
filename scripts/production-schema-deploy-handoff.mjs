@@ -75,6 +75,18 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
     migrationOriginBlob: "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
     deployBlob: "ffe49638733ea19b3073b2ed00287c563e88523d",
   }),
+  "src/app/training/exercise-images.ts": Object.freeze({
+    migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",
+    deployBlob: "8d48d3c3a284ada20b547a9a6be4365bf1aa20c3",
+  }),
+  "public/training/exercises/barbell-wrist-curl.webp": Object.freeze({
+    migrationOriginBlob: null,
+    deployBlob: "98ad648250f195b991bc13a7a55678fb35058da2",
+  }),
+  "public/training/exercises/band-assisted-pull-up.webp": Object.freeze({
+    migrationOriginBlob: null,
+    deployBlob: "32603abab18fdd34178614054bdef43e8d7ff519",
+  }),
 });
 /** Prisma history identity carried by the handoff. */
 const CRITICAL_TREES = ["prisma"];
@@ -878,6 +890,23 @@ function regularFileBlobId(repo, sha, objectPath, optional = false) {
   return match[1];
 }
 
+function criticalTreeCompatibilityId(repo, sha, tree, excludedPaths = []) {
+  let raw;
+  try {
+    raw = execFileSync("git", ["ls-tree", "-r", "-z", "--full-tree", sha, "--", tree], { cwd: repo });
+  } catch {
+    reject(`critical tree lookup failed for ${tree}`);
+  }
+  const excluded = new Set(excludedPaths);
+  const entries = raw.toString("utf8").split("\0").filter(Boolean).filter((entry) => {
+    const tab = entry.indexOf("\t");
+    return tab < 0 || !excluded.has(entry.slice(tab + 1));
+  });
+  // This is a deterministic tree-content witness with only exact, separately
+  // blob-pinned image paths omitted. All remaining files stay byte-for-byte bound.
+  return createHash("sha1").update(`bodycast-critical-tree-v1:${tree}\0${entries.join("\0")}`).digest("hex");
+}
+
 function assertDynamicWorkoutOriginContract(repo, originSha) {
   const manifest = DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST;
   const expectedDirectories = [...manifest.requiredAppliedMigrations, ...manifest.migrations].map(({ name }) => name).sort();
@@ -981,6 +1010,11 @@ export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEM
         return false;
       }
     });
+  const contentBoundPaths = trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS
+    : authMultiuserRelease || migrationOriginSha === V4_REPUBLICATION_MIGRATION_ORIGIN_SHA
+      || dynamicWorkoutRelease ? Object.freeze({}) : CONTENT_BOUND_PATHS;
+  const excludedCriticalPaths = trainingSessionContextRelease
+    ? changedPaths.filter((objectPath) => Object.hasOwn(contentBoundPaths, objectPath)) : [];
   const criticalObjects = {};
   const criticalTrees = dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_TREES
     : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES
@@ -989,20 +1023,22 @@ export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEM
     : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES
     : CRITICAL_FILES;
   for (const objectPath of [...criticalTrees, ...criticalFiles]) {
-    const deployId = objectId(repo, deploySha, objectPath);
-    const originId = objectId(repo, origin, objectPath);
+    const filteredTree = trainingSessionContextRelease && TRAINING_SESSION_CONTEXT_CRITICAL_TREES.includes(objectPath);
+    const deployId = filteredTree
+      ? criticalTreeCompatibilityId(repo, deploySha, objectPath, excludedCriticalPaths)
+      : objectId(repo, deploySha, objectPath);
+    const originId = filteredTree
+      ? criticalTreeCompatibilityId(repo, origin, objectPath, excludedCriticalPaths)
+      : objectId(repo, origin, objectPath);
     if (!authMultiuserRelease && migrationOriginSha !== V4_REPUBLICATION_MIGRATION_ORIGIN_SHA
       && originId !== deployId) reject(`${objectPath} differs from the migration origin`);
     criticalObjects[objectPath] = deployId;
   }
   const changedPathObjects = {};
-  const contentBoundPaths = trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS
-    : authMultiuserRelease || migrationOriginSha === V4_REPUBLICATION_MIGRATION_ORIGIN_SHA
-      || dynamicWorkoutRelease ? Object.freeze({}) : CONTENT_BOUND_PATHS;
   for (const objectPath of changedPaths.filter((changed) => Object.hasOwn(contentBoundPaths, changed))) {
     changedPathObjects[objectPath] = {
       migrationOriginBlob: regularFileBlobId(repo, origin, objectPath, true),
-      deployBlob: regularFileBlobId(repo, deploySha, objectPath),
+      deployBlob: regularFileBlobId(repo, deploySha, objectPath, true),
     };
   }
   return { changedPaths, changedPathObjects, isAncestor, criticalObjects };

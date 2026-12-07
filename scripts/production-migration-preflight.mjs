@@ -207,6 +207,33 @@ export function safeMigrationHistoryDiagnostics(blockers, allowedMigrationNames)
   return diagnostics;
 }
 
+const SCHEMA_MIGRATION_DIAGNOSTIC_PATTERNS = Object.freeze([
+  ["migration-output-present", /^Migration output objects already exist while the exact migration set is pending: (.+)\.$/],
+  ["prior-migration-output-present", /^Prior migration output objects should be absent before this migration set: (.+)\.$/],
+  ["pre-migration-schema-already-changed", /^Required pre-migration schema objects already contain target migration changes: (.+)\.$/],
+]);
+
+/** Expose reviewed schema-object names only; never log arbitrary DB text. */
+export function safeSchemaMigrationDiagnostics(blockers, allowedSchemaObjectNames) {
+  const allowed = new Set(Array.isArray(allowedSchemaObjectNames) ? allowedSchemaObjectNames : []);
+  const diagnostics = [];
+  for (const blocker of Array.isArray(blockers) ? blockers : []) {
+    if (typeof blocker !== "string") continue;
+    for (const [code, pattern] of SCHEMA_MIGRATION_DIAGNOSTIC_PATTERNS) {
+      const match = pattern.exec(blocker);
+      if (!match) continue;
+      const candidates = match[1].split(",").map((name) => name.trim()).filter(Boolean);
+      diagnostics.push({
+        code,
+        objectCount: candidates.length,
+        objects: candidates.filter((name) => allowed.has(name)),
+      });
+      break;
+    }
+  }
+  return diagnostics;
+}
+
 function safePreMaintenanceCheckIds(report, now) {
   const failed = new Set();
   if (report?.identity?.database !== "bodycast") failed.add("database-name");
@@ -1058,6 +1085,10 @@ async function main() {
       result.readyForOwnerAuthorization = !preMaintenance && result.blockers.length === 0;
       if (preMaintenance) result.readyForPreMaintenance = result.blockers.length === 0;
       result.safeMigrationHistoryDiagnostics = safeMigrationHistoryDiagnostics(result.blockers, migrationDirectories);
+      result.safeSchemaMigrationDiagnostics = safeSchemaMigrationDiagnostics(
+        result.blockers,
+        getProductionSchemaInventoryObjectNames(manifestId),
+      );
     } else {
       const integrity = [];
       const manifest = getProductionMigrationManifest(manifestId);

@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
-import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics } from "../scripts/production-migration-preflight.mjs";
+import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
@@ -65,6 +65,22 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
       { code: "unexpected-migration", migrationCount: 1, migrations: [unexpected] },
       { code: "malformed-migration-row", migrationCount: 1, migrations: [] },
     ]);
+    expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
+    expect(JSON.stringify(diagnostics)).not.toContain("private-password");
+  });
+
+  it("reports only reviewed schema objects when migration output already exists", () => {
+    const reviewedObject = "StrengthDiarySession_profileId_trainingLocalDate_idx";
+    const diagnostics = safeSchemaMigrationDiagnostics([
+      `Migration output objects already exist while the exact migration set is pending: ${reviewedObject}, private@example.com.`,
+      "Database endpoint is postgres://private-user:private-password@private-host/private-db.",
+    ], [reviewedObject]);
+
+    expect(diagnostics).toEqual([{
+      code: "migration-output-present",
+      objectCount: 2,
+      objects: [reviewedObject],
+    }]);
     expect(JSON.stringify(diagnostics)).not.toContain("private@example.com");
     expect(JSON.stringify(diagnostics)).not.toContain("private-password");
   });
@@ -1213,6 +1229,10 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(preflight).toContain("result.safeMigrationHistoryDiagnostics");
     expect(preflight).toContain("### Safe migration-history details");
     expect(preflight).toContain("<<'NODE' | tee -a \"$GITHUB_STEP_SUMMARY\"");
+    expect(preflight).toContain("result.safeSchemaMigrationDiagnostics");
+    expect(preflight).toContain("getProductionSchemaInventoryObjectNames(process.argv[3])");
+    expect(preflight).toContain("### Safe schema/migration-object details");
+    expect(preflight).toContain("migration-history-details-unclassified: a migration-history blocker did not match a reviewed diagnostic pattern; raw text withheld");
     expect(preflight).toContain("name withheld: not in reviewed release tree");
     expect(preflight).toContain("Pre-maintenance migration history diagnostics are malformed.");
     expect(preflight).toContain('export GIT_SSH_COMMAND="ssh -i $GITHUB_DEPLOY_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes"');

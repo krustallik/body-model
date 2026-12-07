@@ -487,9 +487,11 @@ jobs:
             > "$RUNNER_TEMP/pre-maintenance-result.json"; then
             :
           else
-            node --input-type=module - "$RUNNER_TEMP/pre-maintenance-result.json" <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
+            node --input-type=module - "$RUNNER_TEMP/pre-maintenance-result.json" "$MANIFEST_ID" <<'NODE' | tee -a "$GITHUB_STEP_SUMMARY"
           import { readFileSync } from "node:fs";
+          import { getProductionSchemaInventoryObjectNames, safeBlockerCategories } from "./scripts/production-migration-preflight.mjs";
           const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
+          const schemaObjects = new Set(getProductionSchemaInventoryObjectNames(process.argv[3]));
           const allowedCodes = new Set([
             "unexpected-migration", "incomplete-migration", "rolled-back-migration", "duplicate-migration-history",
             "malformed-migration-row", "stage02-checksum-mismatch", "stage02-not-successful", "release-checksum-mismatch",
@@ -506,6 +508,30 @@ jobs:
           for (const item of result.safeMigrationHistoryDiagnostics) {
             const names = item.migrations.length ? ` (${item.migrations.join(", ")})` : " (name withheld: not in reviewed release tree)";
             process.stdout.write(`- ${item.code}: ${item.migrationCount} migration row(s)${names}\n`);
+          }
+          const allowedSchemaCodes = new Set([
+            "migration-output-present", "prior-migration-output-present", "pre-migration-schema-already-changed",
+          ]);
+          if (!Array.isArray(result.safeSchemaMigrationDiagnostics)
+            || result.safeSchemaMigrationDiagnostics.some((item) => !item || !allowedSchemaCodes.has(item.code)
+              || !Number.isSafeInteger(item.objectCount) || item.objectCount < 1
+              || !Array.isArray(item.objects)
+              || item.objects.some((name) => typeof name !== "string" || !schemaObjects.has(name)))) {
+            throw new Error("Pre-maintenance schema diagnostics are malformed.");
+          }
+          if (result.safeSchemaMigrationDiagnostics.length) {
+            process.stdout.write("### Safe schema/migration-object details\n");
+            for (const item of result.safeSchemaMigrationDiagnostics) {
+              const names = item.objects.length ? ` (${item.objects.join(", ")})` : " (names withheld: outside reviewed schema inventory)";
+              process.stdout.write(`- ${item.code}: ${item.objectCount} object(s)${names}\n`);
+            }
+          }
+          const hasMigrationHistoryBlocker = Array.isArray(result.blockers)
+            && result.blockers.some((blocker) => safeBlockerCategories([blocker]).includes("migration-history"));
+          if (hasMigrationHistoryBlocker
+            && result.safeMigrationHistoryDiagnostics.length === 0
+            && result.safeSchemaMigrationDiagnostics.length === 0) {
+            process.stdout.write("- migration-history-details-unclassified: a migration-history blocker did not match a reviewed diagnostic pattern; raw text withheld\n");
           }
           NODE
             exit 1

@@ -96,9 +96,9 @@ if [[ "$1" == ps ]]; then
   exit 0
 fi
 if [[ "$1" == logs ]]; then
-  [[ "$#" == 5 && "${2:-}" == --since=2026-11-25T00:00:00Z \
-    && "${3:-}" == --until=2026-12-01T00:00:00Z && "${4:-}" == --tail=10002 \
-    && "${5:-}" == bodycast-app-prod ]] || exit 87
+  [[ "$#" == 4 && "${2:-}" == --since=4h \
+    && "${3:-}" == --tail=10002 \
+    && "${4:-}" == bodycast-app-prod ]] || exit 87
   [[ "${DOCKER_LOGS_FAIL:-0}" == 0 ]] || exit 88
   if [[ -n "${DOCKER_LOG_FILE:-}" ]]; then
     cat "$DOCKER_LOG_FILE"
@@ -220,6 +220,11 @@ MOCK_FETCH
   grep -Fq 'WHERE "profileId" = 1' "$DOCKER_EXEC_INPUT" || exit 68
   grep -Fq 'PhysiologyV7ConcurrentSourceChangeError' "$DOCKER_EXEC_INPUT" || exit 69
   grep -Fq '"ownerToken" IS NOT NULL AND "ownerLeaseUntil" > now()' "$DOCKER_EXEC_INPUT" || exit 67
+  grep -Fq '"requestedGeneration" AS requested_generation' "$DOCKER_EXEC_INPUT" || exit 66
+  grep -Fq '"completedGeneration" AS completed_generation' "$DOCKER_EXEC_INPUT" || exit 65
+  grep -Fq '"lastProgressStage"' "$DOCKER_EXEC_INPUT" || exit 64
+  grep -Fq '"lastProgressAt"' "$DOCKER_EXEC_INPUT" || exit 63
+  grep -Fq "WHEN 'active-energy-production-convergence' THEN 'active-energy-production-convergence'" "$DOCKER_EXEC_INPUT" || exit 62
   grep -Fq 'FROM "TrainingSourceChange"' "$DOCKER_EXEC_INPUT" || exit 76
   grep -Fq 'TIMESTAMPTZ '\''2026-11-25 00:00:00+00'\''' "$DOCKER_EXEC_INPUT" || exit 75
   grep -Fq 'TIMESTAMPTZ '\''2026-12-01 00:00:00+00'\''' "$DOCKER_EXEC_INPUT" || exit 74
@@ -231,7 +236,7 @@ MOCK_FETCH
   grep -Fq "'sourceFingerprint'" "$DOCKER_EXEC_INPUT" || exit 74
   grep -Fq "'modelRevision'" "$DOCKER_EXEC_INPUT" || exit 73
   grep -Fq "'result'" "$DOCKER_EXEC_INPUT" || exit 72
-  mock_result="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0|none}"
+  mock_result="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,health_requested_generation=119,health_completed_generation=115,health_progress_stage=none,health_progress_age_seconds=none,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,training_requested_generation=27,training_completed_generation=25,training_progress_stage=active-energy-production-convergence,training_progress_age_seconds=642,convergence_fence_present=1,convergence_fence_live_owner=0|none}"
   if [[ "$mock_result" != __diagnostic_query_error__* ]]; then
     mock_shadow_payload="${mock_result##*|}"
     mock_result="${mock_result%|*}|${DOCKER_ACTIVITY_RESULT:-none}|$mock_shadow_payload"
@@ -491,7 +496,7 @@ run_inspector() {
     DOCKER_LOG_OUTPUT="${DOCKER_LOG_OUTPUT:-}" \
     DOCKER_LOG_FILE="${DOCKER_LOG_FILE:-}" \
     DOCKER_COMPOSE_ENV_MISMATCH="${DOCKER_COMPOSE_ENV_MISMATCH:-0}" \
-    DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0|none}" \
+    DOCKER_EXEC_RESULT="${DOCKER_EXEC_RESULT:-7|2|5|0|2|1|6|1|6|1|0|1|1|1|1|1|1|1|5|2|1|1|1|1|1|1|1|1|1|1|3|2|1|1|1|1|1|1|1|9|4|2|1|health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,health_requested_generation=119,health_completed_generation=115,health_progress_stage=none,health_progress_age_seconds=none,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,training_requested_generation=27,training_completed_generation=25,training_progress_stage=active-energy-production-convergence,training_progress_age_seconds=642,convergence_fence_present=1,convergence_fence_live_owner=0|none}" \
     DOCKER_ACTIVITY_RESULT="${DOCKER_ACTIVITY_RESULT:-none}" \
     DOCKER_EXEC_INPUT="$FIXTURE_ROOT/docker-exec-input" \
     AUTH_COMPOSE_CONFIG="$FIXTURE_ROOT/auth-compose-config.json" \
@@ -616,7 +621,7 @@ M1_LOG_FIXTURE="$(printf '%s\n' \
 M1_SCOPE_REPORT="$(DOCKER_LOG_OUTPUT="$M1_LOG_FIXTURE" DIAGNOSTIC_SCOPE=m1-active-energy OMIT_CHECKOUT_INPUTS=1 run_inspector "$TEST_REPO")"
 assert_field "$M1_SCOPE_REPORT" diagnostic_status complete
 assert_field "$M1_SCOPE_REPORT" energy_diagnostic_inventory_status available
-assert_field "$M1_SCOPE_REPORT" energy_diagnostic_refresh_queue_summary 'health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0'
+assert_field "$M1_SCOPE_REPORT" energy_diagnostic_refresh_queue_summary 'health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,health_requested_generation=119,health_completed_generation=115,health_progress_stage=none,health_progress_age_seconds=none,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,training_requested_generation=27,training_completed_generation=25,training_progress_stage=active-energy-production-convergence,training_progress_age_seconds=642,convergence_fence_present=1,convergence_fence_live_owner=0'
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_found yes
 assert_field "$M1_SCOPE_REPORT" bodycast_db_prod_health healthy
 assert_field "$M1_SCOPE_REPORT" bodycast_app_prod_found yes
@@ -659,7 +664,7 @@ if (JSON.stringify(summary).includes("private-health-value-89.4")
 process.stdout.write(summary.status);
 ')"
 [[ "$M1_APP_LOG_STATUS" == complete ]] || { echo 'M1 app-log aggregate did not preserve safe worker counts.' >&2; exit 1; }
-grep -Fq 'logs --since=2026-11-25T00:00:00Z --until=2026-12-01T00:00:00Z --tail=10002 bodycast-app-prod' "$FIXTURE_ROOT/docker-events" || {
+grep -Fq 'logs --since=4h --tail=10002 bodycast-app-prod' "$FIXTURE_ROOT/docker-events" || {
   echo 'M1-only diagnostic did not read app logs with the fixed UTC window and truncation sentinel.' >&2
   exit 1
 }
@@ -761,7 +766,7 @@ assert_field "$CLEAN_REPORT" gymbeam_caddy_state running
 assert_field "$CLEAN_REPORT" deploy_rollback_pin_state present
 assert_field "$CLEAN_REPORT" deploy_rollback_pin_image_id sha256:1111111111111111111111111111111111111111111111111111111111111111
 assert_field "$CLEAN_REPORT" energy_diagnostic_inventory_status available
-assert_field "$CLEAN_REPORT" energy_diagnostic_refresh_queue_summary 'health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,convergence_fence_present=1,convergence_fence_live_owner=0'
+assert_field "$CLEAN_REPORT" energy_diagnostic_refresh_queue_summary 'health_pending=1,health_generation_gap=4,health_runnable=0,health_live_lease=1,health_backoff=0,health_not_due=0,health_last_error=1,health_fence_error=1,health_max_cumulative_attempts=74,health_requested_generation=119,health_completed_generation=115,health_progress_stage=none,health_progress_age_seconds=none,training_pending=1,training_generation_gap=2,training_runnable=1,training_live_lease=0,training_backoff=0,training_not_due=0,training_last_error=0,training_fence_error=0,training_max_cumulative_attempts=2,training_requested_generation=27,training_completed_generation=25,training_progress_stage=active-energy-production-convergence,training_progress_age_seconds=642,convergence_fence_present=1,convergence_fence_live_owner=0'
 assert_field "$CLEAN_REPORT" energy_diagnostic_available_events_with_visible_workout_alias 7
 assert_field "$CLEAN_REPORT" energy_diagnostic_events_with_superseded_workout_alias 2
 assert_field "$CLEAN_REPORT" energy_diagnostic_events_with_current_workout_alias 5

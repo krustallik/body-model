@@ -243,7 +243,11 @@ WITH other_client_backends AS (
     COALESCE("leaseUntil" > now(), false) AS lease_active,
     "lastErrorAt" IS NOT NULL AS has_error,
     "lastErrorType" = 'PhysiologyV7ConcurrentSourceChangeError' AS has_source_fence_error,
-    "attemptCount" AS attempt_count
+    "attemptCount" AS attempt_count,
+    "requestedGeneration" AS requested_generation,
+    "completedGeneration" AS completed_generation,
+    'none'::text AS progress_stage,
+    NULL::bigint AS progress_age_seconds
   FROM "HealthSyncRefreshJob"
   WHERE "profileId" = 1
   UNION ALL
@@ -255,7 +259,37 @@ WITH other_client_backends AS (
     COALESCE("leaseUntil" > now(), false) AS lease_active,
     "lastErrorAt" IS NOT NULL AS has_error,
     "lastErrorType" = 'PhysiologyV7ConcurrentSourceChangeError' AS has_source_fence_error,
-    "attemptCount" AS attempt_count
+    "attemptCount" AS attempt_count,
+    "requestedGeneration" AS requested_generation,
+    "completedGeneration" AS completed_generation,
+    CASE "lastProgressStage"
+      WHEN 'claimed' THEN 'claimed'
+      WHEN 'invalidate-replay-suffix' THEN 'invalidate-replay-suffix'
+      WHEN 'active-energy-production-convergence' THEN 'active-energy-production-convergence'
+      WHEN 'active-energy-candidate-refresh' THEN 'active-energy-candidate-refresh'
+      WHEN 'training-glycogen-demand' THEN 'training-glycogen-demand'
+      WHEN 'stepper-glycogen-demand' THEN 'stepper-glycogen-demand'
+      WHEN 'glycogen-state-suffix' THEN 'glycogen-state-suffix'
+      WHEN 'glycogen-state-replay' THEN 'glycogen-state-replay'
+      WHEN 'relative-muscle-suffix' THEN 'relative-muscle-suffix'
+      WHEN 'relative-muscle-suffix-replay' THEN 'relative-muscle-suffix-replay'
+      WHEN 'relative-muscle-suffix-published' THEN 'relative-muscle-suffix-published'
+      WHEN 'ffm-hypertrophy-suffix' THEN 'ffm-hypertrophy-suffix'
+      WHEN 'clear-exact-training-blocks' THEN 'clear-exact-training-blocks'
+      WHEN 'model-recovery' THEN 'model-recovery'
+      WHEN 'unified-publication' THEN 'unified-publication'
+      WHEN 'unified-publication-candidate-computation' THEN 'unified-publication-candidate-computation'
+      WHEN 'acknowledge-generation' THEN 'acknowledge-generation'
+      WHEN 'completed' THEN 'completed'
+      WHEN 'retry-wait' THEN 'retry-wait'
+      WHEN 'recovered-null-due-at' THEN 'recovered-null-due-at'
+      WHEN 'stalled-lease-revoked' THEN 'stalled-lease-revoked'
+      WHEN 'queued' THEN 'queued'
+      ELSE CASE WHEN "lastProgressStage" IS NULL THEN 'none' ELSE 'other' END
+    END AS progress_stage,
+    CASE WHEN "lastProgressAt" IS NULL THEN NULL::bigint
+      ELSE GREATEST(0, floor(EXTRACT(EPOCH FROM (clock_timestamp() - "lastProgressAt")))::bigint)
+    END AS progress_age_seconds
   FROM "TrainingRefreshJob"
   WHERE "profileId" = 1
 ), refresh_queue_names(queue_name) AS (
@@ -277,7 +311,11 @@ WITH other_client_backends AS (
       || ',' || queue_name || '_not_due=' || not_due_count::text
       || ',' || queue_name || '_last_error=' || last_error_count::text
       || ',' || queue_name || '_fence_error=' || fence_error_count::text
-      || ',' || queue_name || '_max_cumulative_attempts=' || max_cumulative_attempts::text,
+      || ',' || queue_name || '_max_cumulative_attempts=' || max_cumulative_attempts::text
+      || ',' || queue_name || '_requested_generation=' || requested_generation::text
+      || ',' || queue_name || '_completed_generation=' || completed_generation::text
+      || ',' || queue_name || '_progress_stage=' || progress_stage
+      || ',' || queue_name || '_progress_age_seconds=' || COALESCE(progress_age_seconds::text, 'none'),
     ',' ORDER BY queue_name)
       || ',convergence_fence_present=' || CASE WHEN (SELECT present FROM convergence_fence_summary) THEN '1' ELSE '0' END
       || ',convergence_fence_live_owner=' || CASE WHEN (SELECT live_owner FROM convergence_fence_summary) THEN '1' ELSE '0' END AS summary
@@ -291,7 +329,11 @@ WITH other_client_backends AS (
       count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.not_due) AS not_due_count,
       count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_error) AS last_error_count,
       count(*) FILTER (WHERE refresh_rows.pending AND refresh_rows.has_source_fence_error) AS fence_error_count,
-      COALESCE(max(refresh_rows.attempt_count) FILTER (WHERE refresh_rows.pending), 0) AS max_cumulative_attempts
+      COALESCE(max(refresh_rows.attempt_count) FILTER (WHERE refresh_rows.pending), 0) AS max_cumulative_attempts,
+      COALESCE(max(refresh_rows.requested_generation) FILTER (WHERE refresh_rows.pending), 0) AS requested_generation,
+      COALESCE(max(refresh_rows.completed_generation) FILTER (WHERE refresh_rows.pending), 0) AS completed_generation,
+      COALESCE(max(refresh_rows.progress_stage) FILTER (WHERE refresh_rows.pending), 'none') AS progress_stage,
+      max(refresh_rows.progress_age_seconds) FILTER (WHERE refresh_rows.pending) AS progress_age_seconds
     FROM refresh_queue_names AS queue_names
     LEFT JOIN refresh_queue_rows AS refresh_rows USING (queue_name)
     GROUP BY queue_names.queue_name
@@ -769,7 +811,7 @@ BASH
     printf '__diagnostic_query_error__|invalid-activity-result-shape\n'
     return 1
   }
-  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,convergence_fence_present=[01],convergence_fence_live_owner=[01]$ ]] || {
+  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,health_requested_generation=[0-9]+,health_completed_generation=[0-9]+,health_progress_stage=none,health_progress_age_seconds=none,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,training_requested_generation=[0-9]+,training_completed_generation=[0-9]+,training_progress_stage=[a-z0-9_-]+,training_progress_age_seconds=(none|[0-9]+),convergence_fence_present=[01],convergence_fence_live_owner=[01]$ ]] || {
     printf '__diagnostic_query_error__|invalid-queue-result-shape\n'
     return 1
   }
@@ -800,8 +842,7 @@ read_only_m1_production_app_log_summary() {
   # byte beyond the parser's 4 MiB cap. That sentinel lets the parser report
   # partial rather than complete when either input limit is reached.
   output="$(
-    docker logs --since='2026-11-25T00:00:00Z' --until='2026-12-01T00:00:00Z' \
-      --tail=10002 bodycast-app-prod 2>/dev/null \
+    docker logs --since=4h --tail=10002 bodycast-app-prod 2>/dev/null \
       | head -c 4194305 \
       | BODYCAST_PRODUCTION_LOG_SUMMARY=1 node --input-type=module -e "$parser_source" 2>/dev/null
     pipeline_status=("${PIPESTATUS[@]}")

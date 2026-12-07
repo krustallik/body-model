@@ -20,7 +20,7 @@ import {
   verifyRestoredBackup,
 } from "../production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, getProductionMigrationManifest, STAGE_02_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../production-migration-manifests.mjs";
-import { renderProductionDbPreflightSql } from "../production-db-preflight.mjs";
+import { getExpectedSchemaObjectNames, renderProductionDbPreflightSql } from "../production-db-preflight.mjs";
 import { PRODUCTION_WRITER_TOPOLOGY_CONTRACT } from "../production-writer-drain.mjs";
 import { assertPostgresClientCompatibility } from "../postgres-client-versions.mjs";
 import { canonicalSha256, createAuthorizationEnvelope } from "../production-migration-authorization.mjs";
@@ -335,6 +335,17 @@ function readSourceReport(db = source) {
     routeFile: { verified: true, maintenanceResponse: true, containsReverseProxy: false, sha256: "a".repeat(64) },
   };
   return parsed;
+}
+
+function readOnlineInBodyLockReport(db = source) {
+  const manifestId = "training-session-context-v1";
+  const sqlText = renderProductionDbPreflightSql(
+    requireSql("scripts/production-db-preflight.sql"),
+    getExpectedSchemaObjectNames(manifestId),
+    manifestId,
+    { onlineInBodyExpansion: true },
+  );
+  return JSON.parse(sql(db, sqlText));
 }
 
 function verifyPinnedPostgresClientVersions() {
@@ -1297,6 +1308,14 @@ async function main() {
       });
       shortGrantedLocksRejected.push(`${tableName}:${pgMode}`);
     }
+    let unrelatedOnlineExpansionLockIgnored = false;
+    await withShortGrantedRelationLock("DailyHealthData", "ACCESS SHARE", () => {
+      const report = readOnlineInBodyLockReport();
+      if (report.conflictingLocks.some((lock) => lock.relation === "DailyHealthData")) {
+        throw new Error("Online InBody expansion included a lock on DailyHealthData, which its migration does not alter.");
+      }
+      unrelatedOnlineExpansionLockIgnored = true;
+    });
     const compatibleLockIgnored = [];
     for (const tableName of ["Workout", "Profile", "ModelEpisode"]) {
       await withShortGrantedRelationLock(tableName, "ACCESS SHARE", () => {
@@ -1869,6 +1888,7 @@ async function main() {
       remoteDockerEndpointRejected: true,
       dockerContextHostConflictRejected: true,
       shortGrantedDdlLockTargetsRejected: shortGrantedLocksRejected,
+      unrelatedOnlineExpansionLockIgnored,
       preparedTransactionRelationLockRejected: preparedLockRejected,
       preparedTransactionCleanupRestoredReadiness: preparedLockCleanupRestoredReadiness,
       unrelatedPreparedLockIgnored,

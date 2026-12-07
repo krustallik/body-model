@@ -47,7 +47,14 @@ run_readonly_db_report() (
     }
     sql="$(cat -- "$BODYCAST_PREFLIGHT_SQL_FILE")"
   elif [[ -n "$manifest_id" ]]; then
-    sql="$(cd "$ROOT_DIR" && node scripts/production-db-preflight.mjs --manifest "$manifest_id")"
+    if [[ "${BODYCAST_ONLINE_INBODY_EXPANSION:-0}" == "1" ]]; then
+      [[ "$manifest_id" == "training-session-context-v1" ]] || {
+        echo "Online InBody lock scope is restricted to the reviewed training-session-context manifest." >&2; return 1;
+      }
+      sql="$(cd "$ROOT_DIR" && node scripts/production-db-preflight.mjs --manifest "$manifest_id" --online-inbody-expansion)"
+    else
+      sql="$(cd "$ROOT_DIR" && node scripts/production-db-preflight.mjs --manifest "$manifest_id")"
+    fi
   else
     sql="$(cd "$ROOT_DIR" && node scripts/production-db-preflight.mjs)"
   fi

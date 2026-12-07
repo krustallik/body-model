@@ -1177,11 +1177,23 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(trainingSql).toContain('{"tableName":"DailyModelState","requiredLockMode":"AccessExclusiveLock"}');
     expect(trainingSql).toContain('AS t("tableName" text, "requiredLockMode" text)');
     expect(trainingSql).toContain(JSON.stringify(ACTIVE_ENERGY_UNIFIED_MANIFEST.requiredTablesBefore));
+    const onlineInBodySql = renderProductionDbPreflightSql(
+      template,
+      getExpectedSchemaObjectNames(TRAINING_SESSION_CONTEXT_MANIFEST.id),
+      TRAINING_SESSION_CONTEXT_MANIFEST.id,
+      { onlineInBodyExpansion: true },
+    );
+    expect(onlineInBodySql).toContain('{"tableName":"BodyCompositionReferenceMeasurement","requiredLockMode":"AccessExclusiveLock"}');
+    expect(onlineInBodySql).not.toContain('"tableName":"DailyHealthData"');
+    expect(onlineInBodySql).not.toContain('"tableName":"HealthSyncSnapshot"');
+    expect(() => renderProductionDbPreflightSql(template, getExpectedSchemaObjectNames(), ACTIVE_ENERGY_UNIFIED_MANIFEST.id, {
+      onlineInBodyExpansion: true,
+    })).toThrow("Online InBody lock scope is restricted to training-session-context-v1.");
   });
 
   it("renders the canonical preflight SQL template before the PostgreSQL backup/restore smoke executes it", async () => {
     const smoke = await readFile(new URL("../scripts/ci/production-safety-postgres-smoke.mjs", import.meta.url), "utf8");
-    expect(smoke).toContain('import { renderProductionDbPreflightSql } from "../production-db-preflight.mjs";');
+    expect(smoke).toContain('import { getExpectedSchemaObjectNames, renderProductionDbPreflightSql } from "../production-db-preflight.mjs";');
     expect(smoke).toContain('sql(db, renderProductionDbPreflightSql(requireSql("scripts/production-db-preflight.sql")))');
     expect(smoke).not.toContain('sql(db, requireSql("scripts/production-db-preflight.sql"))');
   });
@@ -1207,9 +1219,11 @@ describe("V5 closed migration manifest and full pending set", () => {
     const normalizedDeploy = deploy.replaceAll("\r\n", "\n");
     expect(preflight).toContain("sanitizeConflictingLockDiagnostics(result.conflictingLocks)");
     expect(preflight).toContain("SQL, client identity, and raw records are excluded.");
+    expect(preflight).toContain('PREFLIGHT_SQL_MODE+=(--online-inbody-expansion)');
     expect(normalizedDeploy.match(/BODYCAST_PRESERVED_APP_ISOLATION="\$PRESERVED_APP_ISOLATION" BODYCAST_DB_PREFLIGHT_MANIFEST="\$MANIFEST_ID" \\\n  bash "\$ROOT_DIR\/scripts\/production-db-target\.sh" --preflight "\$DB_CONTAINER"/g)).toHaveLength(3);
     expect(normalizedDeploy).not.toContain('< <(compose --profile tools run --rm --no-deps --entrypoint node migrate /app/scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID")');
     expect(target).toContain("docker compose -f \"$COMPOSE_FILE\" --profile tools config --format json");
+    expect(target).toContain('node scripts/production-db-preflight.mjs --manifest "$manifest_id" --online-inbody-expansion');
     expect(target).toContain('COMPOSE_FILE="${BODYCAST_PRODUCTION_COMPOSE_FILE:-$ROOT_DIR/docker-compose.prod.yml}"');
     expect(target).not.toContain("compose -f \"$COMPOSE_FILE\" --profile tools run --rm");
     expect(target).toContain("  --pre-maintenance-snapshot)");

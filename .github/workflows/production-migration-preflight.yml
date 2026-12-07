@@ -688,7 +688,9 @@ jobs:
           [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" ]] || { echo "::error::Read-only production DB tooling is not checked out at the exact release SHA."; exit 1; }
           PREFLIGHT_SQL="$RUNNER_TEMP/read-only-production-preflight.sql"
           TOOL_ARCHIVE="$RUNNER_TEMP/online-preflight-tooling.tar.gz"
-          node scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID" > "$PREFLIGHT_SQL"
+          PREFLIGHT_SQL_MODE=()
+          if [[ "$EXECUTION_MODE" == "online-inbody-expansion" ]]; then PREFLIGHT_SQL_MODE+=(--online-inbody-expansion); fi
+          node scripts/production-db-preflight.mjs --manifest "$MANIFEST_ID" "${PREFLIGHT_SQL_MODE[@]}" > "$PREFLIGHT_SQL"
           tar -czf "$TOOL_ARCHIVE" \
             scripts/production-db-target.sh \
             scripts/production-db-target-url.mjs \

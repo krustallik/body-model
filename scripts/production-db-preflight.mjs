@@ -18,15 +18,28 @@ const DEFAULT_DDL_LOCK_TARGETS = Object.freeze([
   { tableName: "PhysiologyV7Lifecycle", requiredLockMode: "AccessExclusiveLock" },
   { tableName: "DailyModelState", requiredLockMode: "AccessExclusiveLock" },
 ]);
+const INBODY_REPORT_DATA_DDL_LOCK_TARGETS = Object.freeze([
+  { tableName: "BodyCompositionReferenceMeasurement", requiredLockMode: "AccessExclusiveLock" },
+]);
 
 function replaceJsonMarker(template, marker, value) {
   if (template.split(marker).length !== 2) throw new Error(`SQL template must contain exactly one ${marker} marker.`);
   return template.replace(marker, JSON.stringify(value).replaceAll("'", "''"));
 }
 
-export function renderProductionDbPreflightSql(template, names = getExpectedSchemaObjectNames(), manifestId = ACTIVE_ENERGY_UNIFIED_MANIFEST.id) {
+export function renderProductionDbPreflightSql(
+  template,
+  names = getExpectedSchemaObjectNames(),
+  manifestId = ACTIVE_ENERGY_UNIFIED_MANIFEST.id,
+  { onlineInBodyExpansion = false } = {},
+) {
   const manifest = getProductionMigrationManifest(manifestId);
-  const ddlLockTargets = manifest.ddlLockTargets ?? DEFAULT_DDL_LOCK_TARGETS;
+  if (onlineInBodyExpansion && manifestId !== "training-session-context-v1") {
+    throw new Error("Online InBody lock scope is restricted to training-session-context-v1.");
+  }
+  const ddlLockTargets = onlineInBodyExpansion
+    ? INBODY_REPORT_DATA_DDL_LOCK_TARGETS
+    : manifest.ddlLockTargets ?? DEFAULT_DDL_LOCK_TARGETS;
   const withObjectNames = replaceJsonMarker(template, "__EXPECTED_SCHEMA_OBJECTS_JSON__", names);
   const withBaselineTables = replaceJsonMarker(withObjectNames, "__BASELINE_TABLES_JSON__", manifest.requiredTablesBefore);
   return replaceJsonMarker(withBaselineTables, "__DDL_LOCK_TARGETS_JSON__", ddlLockTargets);
@@ -42,13 +55,19 @@ async function main() {
     throw new Error("--manifest requires a reviewed production migration manifest id.");
   }
   const manifest = getProductionMigrationManifest(manifestId);
+  const onlineInBodyExpansion = args.includes("--online-inbody-expansion");
+  if (onlineInBodyExpansion && manifestId !== "training-session-context-v1") {
+    throw new Error("--online-inbody-expansion is restricted to training-session-context-v1.");
+  }
   const ciOnlyManifestOptIn = args.includes("--ci-only-manifest");
   if ((manifest.ciOnly === true) !== ciOnlyManifestOptIn) {
     throw new Error(manifest.ciOnly === true
       ? "CI-only migration manifests require explicit CI-only scope opt-in."
       : "CI-only scope opt-in cannot be used with a production migration manifest.");
   }
-  process.stdout.write(renderProductionDbPreflightSql(template, getExpectedSchemaObjectNames(manifestId), manifestId));
+  process.stdout.write(renderProductionDbPreflightSql(template, getExpectedSchemaObjectNames(manifestId), manifestId, {
+    onlineInBodyExpansion,
+  }));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

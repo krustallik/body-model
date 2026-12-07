@@ -174,9 +174,9 @@ describe("complete exercise-to-Body Map anatomy mapping v3", () => {
   });
 
   it("uses owned exact-variant exercise illustrations and preserves the custom no-image fallback", () => {
-    expect(resolveExerciseImageSrc({ stableKey: "barbell_wrist_curl", catalogName: "Згинання кисті зі штангою" })).toBe("/training/exercises/barbell-wrist-curl.webp");
-    expect(resolveExerciseImageSrc({ stableKey: "band_assisted_pull_up", catalogName: "Підтягування з допомогою гумової стрічки" })).toBe("/training/exercises/band-assisted-pull-up.webp");
-    for (const imagePath of ["/training/exercises/barbell-wrist-curl.webp", "/training/exercises/band-assisted-pull-up.webp"]) {
+    expect(resolveExerciseImageSrc({ stableKey: "barbell_wrist_curl", catalogName: "Згинання кисті зі штангою" })).toBe("/training/exercises/barbell-wrist-curl.svg");
+    expect(resolveExerciseImageSrc({ stableKey: "band_assisted_pull_up", catalogName: "Підтягування з допомогою гумової стрічки" })).toBe("/training/exercises/band-assisted-pull-up.svg");
+    for (const imagePath of ["/training/exercises/barbell-wrist-curl.svg", "/training/exercises/band-assisted-pull-up.svg"]) {
       expect(existsSync(resolve(process.cwd(), "public", imagePath.slice(1))), imagePath).toBe(true);
     }
     expect(resolveExerciseImageSrc({ snapshotExerciseName: "Unknown custom lift" })).toBeNull();

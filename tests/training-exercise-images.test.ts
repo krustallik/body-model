@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import sharp from "sharp";
 import {
@@ -104,8 +104,8 @@ describe("exercise image catalog mapping", () => {
 
   it("maps the barbell wrist curl and band-assisted pull-up to localized anatomical photo assets", () => {
     const expected = [
-      ["barbell_wrist_curl", "Згинання кисті зі штангою", "barbell-wrist-curl.webp"],
-      ["band_assisted_pull_up", "Підтягування з допомогою гумової стрічки", "band-assisted-pull-up.webp"],
+      ["barbell_wrist_curl", "Згинання кисті зі штангою", "barbell-wrist-curl.svg"],
+      ["band_assisted_pull_up", "Підтягування з допомогою гумової стрічки", "band-assisted-pull-up.svg"],
     ] as const;
     for (const [stableKey, catalogName, file] of expected) {
       const path = `/training/exercises/${file}`;
@@ -113,6 +113,17 @@ describe("exercise image catalog mapping", () => {
       expect(existsSync(join(process.cwd(), "public", path.replace(/^\//, "")))).toBe(true);
       expect(resolveExerciseImageAlt({ stableKey, catalogName, uk: true }).length).toBeGreaterThan(0);
       expect(resolveExerciseImageAlt({ stableKey, catalogName, uk: false }).length).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps the existing image routes while embedding the reviewed photographic exercise assets", () => {
+    for (const file of ["barbell-wrist-curl.svg", "band-assisted-pull-up.svg"]) {
+      const svg = readFileSync(join(process.cwd(), "public", "training", "exercises", file), "utf8");
+      const embeddedImage = svg.match(/href="data:image\/jpeg;base64,([A-Za-z0-9+/=]+)"/);
+      expect(embeddedImage, file).not.toBeNull();
+      expect(embeddedImage?.[1].length, file).toBeGreaterThan(20_000);
+      expect(svg).toContain("width=\"768\"");
+      expect(svg).toContain("height=\"768\"");
     }
   });
 

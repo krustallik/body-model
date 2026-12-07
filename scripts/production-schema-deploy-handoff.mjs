@@ -77,15 +77,15 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
   }),
   "src/app/training/exercise-images.ts": Object.freeze({
     migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",
-    deployBlob: "8d48d3c3a284ada20b547a9a6be4365bf1aa20c3",
+    deployBlob: "ab1122833e13918e5172d11996a40c7fc4b291f4",
   }),
-  "public/training/exercises/barbell-wrist-curl.webp": Object.freeze({
-    migrationOriginBlob: null,
-    deployBlob: "98ad648250f195b991bc13a7a55678fb35058da2",
+  "public/training/exercises/barbell-wrist-curl.svg": Object.freeze({
+    migrationOriginBlob: "cca7bd5f388f92fe59e074e2b38fb9db3c7b458e",
+    deployBlob: "d2479608fe5d70cf13c64ee80ffdf1c4a3e26cfe",
   }),
-  "public/training/exercises/band-assisted-pull-up.webp": Object.freeze({
-    migrationOriginBlob: null,
-    deployBlob: "32603abab18fdd34178614054bdef43e8d7ff519",
+  "public/training/exercises/band-assisted-pull-up.svg": Object.freeze({
+    migrationOriginBlob: "39d3e9ca6422ea718c2c9f5b9c597c11087752cb",
+    deployBlob: "2a754dc49a1b93da23f1b2a68a97b4b111d0e171",
   }),
 });
 /** Prisma history identity carried by the handoff. */

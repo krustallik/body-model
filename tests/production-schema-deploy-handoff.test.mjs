@@ -1247,8 +1247,8 @@ describe("schema deploy compatibility handoff", () => {
     const baseSha = "cf0c1f34914b8300c0df3d882476f56146078e0a";
     const changes = {
       "src/app/training/exercise-images.ts": await readFile(path.join(process.cwd(), "src/app/training/exercise-images.ts")),
-      "public/training/exercises/barbell-wrist-curl.webp": await readFile(path.join(process.cwd(), "public/training/exercises/barbell-wrist-curl.webp")),
-      "public/training/exercises/band-assisted-pull-up.webp": await readFile(path.join(process.cwd(), "public/training/exercises/band-assisted-pull-up.webp")),
+      "public/training/exercises/barbell-wrist-curl.svg": await readFile(path.join(process.cwd(), "public/training/exercises/barbell-wrist-curl.svg")),
+      "public/training/exercises/band-assisted-pull-up.svg": await readFile(path.join(process.cwd(), "public/training/exercises/band-assisted-pull-up.svg")),
     };
     const candidate = await createTrainingSessionContextHandoffRepository({ changes, baseSha });
     const compatibility = readGitCompatibility(candidate.repository, candidate.candidateSha,
@@ -1256,15 +1256,15 @@ describe("schema deploy compatibility handoff", () => {
     expect(compatibility.changedPathObjects).toMatchObject({
       "src/app/training/exercise-images.ts": {
         migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",
-        deployBlob: "8d48d3c3a284ada20b547a9a6be4365bf1aa20c3",
+        deployBlob: "ab1122833e13918e5172d11996a40c7fc4b291f4",
       },
-      "public/training/exercises/barbell-wrist-curl.webp": {
-        migrationOriginBlob: null,
-        deployBlob: "98ad648250f195b991bc13a7a55678fb35058da2",
+      "public/training/exercises/barbell-wrist-curl.svg": {
+        migrationOriginBlob: "cca7bd5f388f92fe59e074e2b38fb9db3c7b458e",
+        deployBlob: "d2479608fe5d70cf13c64ee80ffdf1c4a3e26cfe",
       },
-      "public/training/exercises/band-assisted-pull-up.webp": {
-        migrationOriginBlob: null,
-        deployBlob: "32603abab18fdd34178614054bdef43e8d7ff519",
+      "public/training/exercises/band-assisted-pull-up.svg": {
+        migrationOriginBlob: "39d3e9ca6422ea718c2c9f5b9c597c11087752cb",
+        deployBlob: "2a754dc49a1b93da23f1b2a68a97b4b111d0e171",
       },
     });
     expect(evaluateSchemaDeployHandoff({
@@ -1274,7 +1274,7 @@ describe("schema deploy compatibility handoff", () => {
     })).toMatchObject({ action: "write", marker: { state: "schema-applied" } });
 
     const tampered = await createTrainingSessionContextHandoffRepository({
-      changes: { ...changes, "public/training/exercises/barbell-wrist-curl.webp": Buffer.from("different image") },
+      changes: { ...changes, "public/training/exercises/barbell-wrist-curl.svg": "<svg>different image</svg>" },
       baseSha,
     });
     const tamperedCompatibility = readGitCompatibility(tampered.repository, tampered.candidateSha,

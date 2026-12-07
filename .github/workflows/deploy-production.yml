@@ -513,6 +513,7 @@ jobs:
               "$SSH_USER@$SSH_HOST:$REMOTE_IMAGE_TAR"
           }
           if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
+            upload_ci_image
             OIDC_TOKEN="$(node --input-type=module <<'NODE'
           const requestUrl = process.env.ACTIONS_ID_TOKEN_REQUEST_URL;
           const requestToken = process.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
@@ -530,7 +531,6 @@ jobs:
           NODE
             )"
             [[ "$OIDC_TOKEN" =~ ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$ ]] || { echo "::error::GitHub OIDC attestation is malformed."; exit 1; }
-            upload_ci_image
             printf '%s\n' "$OIDC_TOKEN" | timeout 35m ssh -p "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$SSH_USER@$SSH_HOST" "$REMOTE_COMMAND"
             unset OIDC_TOKEN

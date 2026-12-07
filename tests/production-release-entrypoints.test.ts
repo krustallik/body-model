@@ -360,6 +360,14 @@ describe("active production release entrypoints", () => {
     expect(gate).toContain('input.dispatchConfirm !== "serve-online-inbody-expansion"');
     expect(deploy).toContain('"$BODYCAST_ONLINE_INBODY_EXPANSION" == "1"');
     expect(deploy).toContain("Online InBody serving requires the reviewed V2 schema-applied Training marker.");
+
+    const uploadFunctionStart = workflow.indexOf("upload_ci_image() {");
+    const servingBlockStart = workflow.indexOf('if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then', uploadFunctionStart);
+    const servingBlockEnd = workflow.indexOf('elif [[ "$DEPLOY_MODE" == "fresh-empty-install" ]]; then', servingBlockStart);
+    const servingBlock = workflow.slice(servingBlockStart, servingBlockEnd);
+    expect(servingBlock.indexOf("upload_ci_image")).toBeGreaterThanOrEqual(0);
+    expect(servingBlock.indexOf("upload_ci_image"))
+      .toBeLessThan(servingBlock.indexOf('OIDC_TOKEN="$(node --input-type=module'));
   });
 
   it("limits app-only serving to DB identity and health while preserving scoped currentness operations", () => {

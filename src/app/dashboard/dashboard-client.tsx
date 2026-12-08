@@ -20,6 +20,7 @@ import { DEFAULT_TIME_ZONE, instantToLocalDateTime } from "@/model/time-zone";
 import { formatDateTime, formatDurationMinutes, formatMetric } from "@/modules/days/metric-format";
 import { WorkActivityDialog } from "@/app/history/work-activity-dialog";
 import { TrainingFinishPublicationNotice } from "@/app/training/training-finish-publication-notice";
+import { StopGarminWaitAction } from "@/components/training/stop-garmin-wait-action";
 import styles from "./dashboard.module.css";
 
 function localToday(): string {
@@ -126,8 +127,6 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
   const [attentionCount, setAttentionCount] = useState(0);
   const [attentionLoading, setAttentionLoading] = useState(() => !demoMode);
   const [attentionError, setAttentionError] = useState(false);
-  const [attentionActionError, setAttentionActionError] = useState(false);
-  const [attentionActionNotice, setAttentionActionNotice] = useState(false);
   const [resolvingAttentionId, setResolvingAttentionId] = useState<number | null>(null);
   const [workIntervals, setWorkIntervals] = useState<WorkIntervalDto[]>([]);
   const [workLoading, setWorkLoading] = useState(true);
@@ -162,28 +161,6 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
       if (!signal?.aborted && requestSequence === workRequestSequence.current) setWorkLoading(false);
     }
   }, []);
-
-  const resolveWithoutGarmin = useCallback(async (sessionId: number) => {
-    if (resolvingAttentionId !== null) return;
-    setResolvingAttentionId(sessionId);
-    setAttentionActionError(false);
-    setAttentionActionNotice(false);
-    try {
-      const response = await fetch(`/api/v1/training/sessions/${sessionId}/match`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ workoutId: null }),
-      });
-      if (!response.ok) throw new Error("match_update_failed");
-      setAttentionSessions((current) => current.filter((session) => session.id !== sessionId));
-      setAttentionCount((current) => Math.max(0, current - 1));
-      setAttentionActionNotice(true);
-    } catch {
-      setAttentionActionError(true);
-    } finally {
-      setResolvingAttentionId(null);
-    }
-  }, [resolvingAttentionId]);
 
   useEffect(() => {
     let active = true;
@@ -259,11 +236,19 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
       </div>
       <ul className={styles.priorityList}>{attentionSessions.map((session) => <li key={session.id}>
         <div><span>{trainingSessionTitle(session.programName, uk)}</span><b>{matchStatusLabel(session.matchStatus, uk)}</b></div>
-        {session.matchStatus === "PENDING" && <button className={styles.priorityAction} type="button" disabled={resolvingAttentionId !== null} onClick={() => void resolveWithoutGarmin(session.id)}>
-          {resolvingAttentionId === session.id ? (uk ? "Зберігаємо…" : "Saving…") : (uk ? "Не чекати Garmin" : "Stop waiting for Garmin")}
-        </button>}
+        {session.matchStatus === "PENDING" && <StopGarminWaitAction
+          sessionId={session.id}
+          uk={uk}
+          className={styles.priorityAction}
+          disabled={resolvingAttentionId !== null}
+          busy={resolvingAttentionId === session.id}
+          onBusyChange={setResolvingAttentionId}
+          onResolved={() => {
+            setAttentionSessions((current) => current.filter((item) => item.id !== session.id));
+            setAttentionCount((current) => Math.max(0, current - 1));
+          }}
+        />}
       </li>)}</ul>
-      {attentionActionError && <p className={styles.attentionActionError} role="alert">{uk ? "Не вдалося оновити зіставлення. Спробуйте ще раз." : "Could not update the match. Try again."}</p>}
       <Link className={styles.priorityLink} href="/training?attentionPage=1">{uk ? `Переглянути всі (${attentionCount})` : `Review all (${attentionCount})`}</Link>
     </section>
   );
@@ -300,7 +285,6 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
 
       {!demoMode && attentionError && <div className={styles.errorBanner} role="alert">{uk ? "Не вдалося перевірити зіставлення." : "Could not check workout matches."}</div>}
       {!demoMode && activeSessionError && <div className={styles.errorBanner} role="alert">{uk ? "Не вдалося перевірити активну сесію." : "Could not check the active workout."}</div>}
-      {!demoMode && attentionActionNotice && <div className={styles.attentionActionNotice} role="status">{uk ? "Очікування Garmin припинено; записані підходи збережено." : "Garmin wait stopped; recorded sets are preserved."}</div>}
       {showMatchPriority && matchAttentionCard}
       {showActiveSessionPriority && activeSessionCard}
 

@@ -23,6 +23,8 @@ import styles from "@/app/training/training.module.css";
 describe("Training hub UI", () => {
   afterEach(() => {
     cleanup();
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
+    Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
     vi.restoreAllMocks();
     window.history.replaceState(null, "", "/");
   });
@@ -287,6 +289,13 @@ describe("Training hub UI", () => {
   });
 
   it("lets the user stop waiting for Garmin from Training attention", async () => {
+    Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    } });
+    Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
+    } });
     const requests: Array<{ url: string; method: string; body: string | null }> = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);
@@ -317,11 +326,18 @@ describe("Training hub UI", () => {
     const stopButton = await screen.findByRole("button", { name: "Stop waiting for Garmin" });
     await user.click(stopButton);
 
-    expect((await screen.findByRole("status")).textContent).toContain("Recorded sets are preserved.");
+    expect(await screen.findByRole("dialog", { name: "Are you sure?" })).toBeTruthy();
+    expect(requests.some(({ method }) => method === "POST")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Yes, stop waiting" }));
+    expect(await screen.findByRole("dialog", { name: "Done" })).toBeTruthy();
+    expect(screen.getByText("Garmin wait stopped. Recorded sets are preserved.")).toBeTruthy();
+    expect(screen.getByText("Full body A")).toBeTruthy();
     expect(requests.find(({ method }) => method === "POST")).toMatchObject({
       url: "/api/v1/training/sessions/12/match",
       body: JSON.stringify({ workoutId: null }),
     });
-    expect(screen.queryByText("Full body A")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByText("Full body A")).toBeNull());
+    expect(screen.queryByRole("status")).toBeNull();
   });
 });

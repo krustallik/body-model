@@ -809,6 +809,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
         completedAt: `${dates[1]}T10:30:00.000Z`,
       }, profileId);
       await trainingService.finishSession(olderSession.id, profileId);
+      await trainingService.manualMatch(olderSession.id, { workoutId: null }, profileId);
 
       vi.setSystemTime(new Date(`${futureDate}T10:00:00.000Z`));
       const laterSession = await trainingService.startSession(program.id, profileId, "Europe/Bratislava");

@@ -46,9 +46,6 @@
 .priorityAction { justify-self: end; min-height: 2.15rem; padding: 0.35rem 0.7rem; color: var(--info-strong); background: var(--surface-1); border: 1px solid var(--border); border-radius: 0.6rem; font: inherit; font-size: 0.72rem; font-weight: 720; cursor: pointer; white-space: nowrap; }
 .priorityAction:disabled { cursor: progress; opacity: 0.6; }
 .priorityAction:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.attentionActionError, .attentionActionNotice { margin: 0; font-size: 0.78rem; }
-.attentionActionError { color: var(--danger-strong); }
-.attentionActionNotice { color: var(--text-secondary); }
 @media (max-width: 620px) {
   .priorityList li { grid-template-columns: 1fr; justify-items: start; }
   .priorityAction { justify-self: start; }

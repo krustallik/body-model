@@ -246,6 +246,7 @@ WITH other_client_backends AS (
     "attemptCount" AS attempt_count,
     "requestedGeneration" AS requested_generation,
     "completedGeneration" AS completed_generation,
+    0::bigint AS manual_recalculation_generation,
     CASE "lastErrorType"
       WHEN 'PhysiologyV7ConcurrentSourceChangeError' THEN 'PhysiologyV7ConcurrentSourceChangeError'
       WHEN 'NoActiveModelEpisodeError' THEN 'NoActiveModelEpisodeError'
@@ -277,6 +278,7 @@ WITH other_client_backends AS (
     "attemptCount" AS attempt_count,
     "requestedGeneration" AS requested_generation,
     "completedGeneration" AS completed_generation,
+    "manualRecalculationGeneration" AS manual_recalculation_generation,
     CASE "lastErrorType"
       WHEN 'PhysiologyV7ConcurrentSourceChangeError' THEN 'PhysiologyV7ConcurrentSourceChangeError'
       WHEN 'NoActiveModelEpisodeError' THEN 'NoActiveModelEpisodeError'
@@ -364,6 +366,7 @@ WITH other_client_backends AS (
       || ',' || queue_name || '_max_cumulative_attempts=' || max_cumulative_attempts::text
       || ',' || queue_name || '_requested_generation=' || requested_generation::text
       || ',' || queue_name || '_completed_generation=' || completed_generation::text
+      || ',' || queue_name || '_manual_recalculation_generation=' || manual_recalculation_generation::text
       || ',' || queue_name || '_progress_stage=' || progress_stage
       || ',' || queue_name || '_progress_age_seconds=' || COALESCE(progress_age_seconds::text, 'none'),
     ',' ORDER BY queue_name)
@@ -385,6 +388,7 @@ WITH other_client_backends AS (
       COALESCE(max(refresh_rows.attempt_count) FILTER (WHERE refresh_rows.pending), 0) AS max_cumulative_attempts,
       COALESCE(max(refresh_rows.requested_generation) FILTER (WHERE refresh_rows.pending), 0) AS requested_generation,
       COALESCE(max(refresh_rows.completed_generation) FILTER (WHERE refresh_rows.pending), 0) AS completed_generation,
+      COALESCE(max(refresh_rows.manual_recalculation_generation), 0) AS manual_recalculation_generation,
       COALESCE(max(refresh_rows.progress_stage) FILTER (WHERE refresh_rows.pending), 'none') AS progress_stage,
       max(refresh_rows.progress_age_seconds) FILTER (WHERE refresh_rows.pending) AS progress_age_seconds
     FROM refresh_queue_names AS queue_names
@@ -864,7 +868,7 @@ BASH
     printf '__diagnostic_query_error__|invalid-activity-result-shape\n'
     return 1
   }
-  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),health_last_error_age_seconds=(none|[0-9]+),health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,health_requested_generation=[0-9]+,health_completed_generation=[0-9]+,health_progress_stage=none,health_progress_age_seconds=none,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),training_last_error_age_seconds=(none|[0-9]+),training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,training_requested_generation=[0-9]+,training_completed_generation=[0-9]+,training_progress_stage=[a-z0-9_-]+,training_progress_age_seconds=(none|[0-9]+),convergence_fence_present=[01],convergence_fence_live_owner=[01],recent_training_source_changes_top7_plus_other=(none|[a-z0-9_=-]+(,[a-z0-9_=-]+)*)$ ]] || {
+  [[ "$refresh_queue_summary" =~ ^health_pending=[0-9]+,health_generation_gap=[0-9]+,health_runnable=[0-9]+,health_live_lease=[0-9]+,health_backoff=[0-9]+,health_not_due=[0-9]+,health_last_error=[0-9]+,health_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),health_last_error_age_seconds=(none|[0-9]+),health_fence_error=[0-9]+,health_max_cumulative_attempts=[0-9]+,health_requested_generation=[0-9]+,health_completed_generation=[0-9]+,health_manual_recalculation_generation=[0-9]+,health_progress_stage=none,health_progress_age_seconds=none,training_pending=[0-9]+,training_generation_gap=[0-9]+,training_runnable=[0-9]+,training_live_lease=[0-9]+,training_backoff=[0-9]+,training_not_due=[0-9]+,training_last_error=[0-9]+,training_last_error_type=(none|other|[A-Za-z][A-Za-z0-9_$]{0,63}),training_last_error_age_seconds=(none|[0-9]+),training_fence_error=[0-9]+,training_max_cumulative_attempts=[0-9]+,training_requested_generation=[0-9]+,training_completed_generation=[0-9]+,training_manual_recalculation_generation=[0-9]+,training_progress_stage=[a-z0-9_-]+,training_progress_age_seconds=(none|[0-9]+),convergence_fence_present=[01],convergence_fence_live_owner=[01],recent_training_source_changes_top7_plus_other=(none|[a-z0-9_=-]+(,[a-z0-9_=-]+)*)$ ]] || {
     printf '__diagnostic_query_error__|invalid-queue-result-shape\n'
     return 1
   }

@@ -1,15 +1,22 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import {
   CartesianGrid,
   Legend,
   Line,
   LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  buildWeightBodyFatChartRows,
+  type InBodyTrendAnchor,
+  type ModelBodyFatDay,
+} from "@/modules/body-composition/inbody-calibrated-trend";
 import type { HistoryChartDay } from "@/modules/days/history-chart-data";
 import type { DailyMetricDto } from "@/modules/days/day.types";
 import {
@@ -40,6 +47,12 @@ type Series = {
   strokeWidth?: number;
   strokeDasharray?: string;
   dot?: boolean;
+  /** Gaps break the line; used for calibration segments that must not join. */
+  connectNulls?: boolean;
+  /** Draw only the point markers (InBody reports), never a connecting line. */
+  lineless?: boolean;
+  /** Set false to keep a series out of the legend. */
+  legend?: boolean;
 };
 
 const tooltipStyle = {
@@ -165,19 +178,23 @@ function HistoryLineChart({
                 formatter={(value) => <span style={{ color: "var(--text-secondary)" }}>{value}</span>}
               />
             )}
-            {series.map(({ key, label, color, yAxisId, strokeWidth = 2.4, strokeDasharray, dot = true }) => (
+            {series.map(({
+              key, label, color, yAxisId, strokeWidth = 2.4, strokeDasharray, dot = true,
+              connectNulls = true, lineless = false, legend = true,
+            }) => (
               <Line
                 key={key}
                 type="monotone"
                 dataKey={key}
                 name={label}
                 yAxisId={dualAxis ? yAxisId ?? "left" : undefined}
-                stroke={color}
+                stroke={lineless ? "none" : color}
                 strokeWidth={strokeWidth}
                 strokeDasharray={strokeDasharray}
-                connectNulls
-                dot={dot ? { r: 2.5, fill: color, strokeWidth: 0 } : false}
+                connectNulls={connectNulls}
+                dot={dot ? { r: lineless ? 4 : 2.5, fill: color, strokeWidth: 0 } : false}
                 activeDot={{ r: 4 }}
+                legendType={legend ? undefined : "none"}
                 isAnimationActive={false}
               />
             ))}
@@ -201,6 +218,55 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
   const { locale } = useI18n();
   const uk = locale === "uk";
   const today = todayInCalendarTimeZone();
+  const [inbodyAnchors, setInbodyAnchors] = useState<InBodyTrendAnchor[]>([]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/v1/profile/body-composition-reference-measurements", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return [];
+        const body = await response.json() as { measurements?: Array<{ measuredOn: string; bodyFatPercent: number }> };
+        return body.measurements ?? [];
+      })
+      .then((measurements) => {
+        if (!controller.signal.aborted) {
+          setInbodyAnchors(measurements.map(({ measuredOn, bodyFatPercent }) => ({ measuredOn, bodyFatPercent })));
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setInbodyAnchors([]);
+      });
+    return () => controller.abort();
+  }, []);
+
+  const [modelDays, setModelDays] = useState<ModelBodyFatDay[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    const modelToday = todayInCalendarTimeZone();
+    const query = new URLSearchParams({ to: modelToday });
+    if (range !== "all") query.set("from", rangeStartDate(range, modelToday));
+    fetch(`/api/v1/model/history?${query}`, { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) return [];
+        const body = await response.json() as {
+          days?: Array<{ date: string; fatMassKg: number | null; endWeightKg: number | null }>;
+        };
+        // Model fat percentage is the persisted fat-mass to weight ratio; a missing input stays null, not zero.
+        return (body.days ?? []).map((day) => ({
+          date: day.date,
+          modelBodyFatPercent: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0
+            ? (day.fatMassKg / day.endWeightKg) * 100
+            : null,
+        }));
+      })
+      .then((nextModelDays) => {
+        if (!controller.signal.aborted) setModelDays(nextModelDays);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setModelDays([]);
+      });
+    return () => controller.abort();
+  }, [range]);
   const projectedDays: HistoryChartDay[] = days.map((day) => ({
     date: day.date,
     weightKg: day.weightKg,
@@ -231,6 +297,43 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
     });
   }
 
+  const bodyFat = buildWeightBodyFatChartRows({
+    days: chronologicalDays.map((day) => ({
+      date: day.date,
+      weightKg: day.weightKg,
+      scaleBodyFatPercent: day.bodyFatPercent,
+    })),
+    modelDays,
+    anchors: inbodyAnchors,
+    from,
+    to: today,
+  });
+  const bodyFatRows = bodyFat.rows as Array<Record<string, unknown>>;
+  const bodyFatSeries: Series[] = [
+    { key: "weightKg", label: uk ? "Вага" : "Weight", unit: "kg", color: "#4db890", yAxisId: "left" },
+    { key: "scaleBodyFatPercent", label: uk ? "Жир з ваги" : "Scale body fat", unit: "%", color: "#b45f45", yAxisId: "right", dot: false },
+    ...bodyFat.modelSegmentIndexes.map((index, position) => ({
+      key: `modelBodyFat${index}`,
+      label: uk ? "Модель від InBody" : "Model from InBody",
+      unit: "%",
+      color: "#6fb3d9",
+      yAxisId: "right",
+      dot: false,
+      connectNulls: false,
+      legend: position === 0,
+    })),
+    {
+      key: "inbodyBodyFatPercent",
+      label: "InBody",
+      unit: "%",
+      color: "#e7c06a",
+      yAxisId: "right",
+      lineless: true,
+      connectNulls: false,
+    },
+  ];
+  const hasInBody = bodyFat.hasInBody;
+
   return (
     <section className={styles.chartsSection} aria-labelledby="charts-heading" aria-busy={loading}>
       <div className={styles.chartsTitle}>
@@ -245,24 +348,17 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
           tone="body"
           loading={loading}
           title={uk ? "Вага і жир" : "Weight & body fat"}
-          description={uk ? "Маса тіла · кг та жирова маса · %" : "Body weight · kg and body fat · %"}
-          days={chronologicalDays.map((day) => ({
-            date: day.date,
-            weightKg: round2(day.weightKg),
-            bodyFatPercent: round2(day.bodyFatPercent),
-          }))}
+          description={hasInBody
+            ? (uk
+              ? "Маса тіла · кг; жир з ваги · % і модель від точки InBody · %"
+              : "Body weight · kg; scale body fat · % and the model from each InBody point · %")
+            : (uk
+              ? "Маса тіла · кг; жир з ваги · %. Лінія моделі з'явиться після InBody."
+              : "Body weight · kg; scale body fat · %. A model line appears after an InBody.")}
+          days={bodyFatRows}
           dualAxis
           locale={locale}
-          series={[
-            { key: "weightKg", label: uk ? "Вага" : "Weight", unit: "kg", color: "#4db890", yAxisId: "left" },
-            {
-              key: "bodyFatPercent",
-              label: uk ? "Жир" : "Body fat",
-              unit: "%",
-              color: "#b45f45",
-              yAxisId: "right",
-            },
-          ]}
+          series={bodyFatSeries}
         />
         <HistoryLineChart
           tone="heart"

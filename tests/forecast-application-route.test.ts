@@ -54,6 +54,23 @@ describe("forecast application route", () => {
     expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 });
   });
 
+  it("serves a model that is merely behind from its saved state without replaying history", async () => {
+    services.getModelStatus.mockResolvedValue({
+      daysModeled: 28,
+      latestModeledDate: "2026-08-20",
+      timezone: "UTC",
+      recoveryRequired: true,
+    });
+    services.forecastModelEpisode.mockResolvedValue({ status: "ok", dates: [] });
+    const response = await POST(request(validBody));
+    expect(response.status).toBe(200);
+    expect(services.recalculateModelEpisode).not.toHaveBeenCalled();
+    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 });
+    const body = await response.json() as { modelFreshness: { band: string; daysBehind: number | null } };
+    expect(body.modelFreshness.daysBehind).toBeGreaterThan(0);
+    expect(["soft-stale", "stale"]).toContain(body.modelFreshness.band);
+  });
+
   it("does not persist an intermediate model while Training publication is pending", async () => {
     trainingFence.pending.mockReturnValue(true);
     services.forecastModelEpisode.mockResolvedValue({ status: "ok", dates: [] });

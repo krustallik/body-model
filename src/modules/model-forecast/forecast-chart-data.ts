@@ -1,3 +1,4 @@
+import { calibrateSeriesToInBody, type InBodyTrendAnchor } from "@/modules/body-composition/inbody-calibrated-trend";
 import type { ForecastMetric } from "./forecast-ui";
 import type { ForecastDateSummary, ForecastResult, PredictiveSummary } from "./forecast.types";
 
@@ -31,7 +32,7 @@ export function forecastChartLabels(locale: "en" | "uk", metric: ForecastMetric,
     measuredFatMass: uk ? "Жирова маса з вимірювань" : "Observed fat mass",
     modelEstimate: uk ? "Оцінка моделі" : "Model estimate",
     historicalEstimate: metric === "fatMassKg"
-      ? (uk ? "Оцінка моделі · жирова маса" : "Model-estimated fat mass")
+      ? (uk ? "Модель від InBody" : "Model from InBody")
       : metric === "leanTissueKg"
         ? (uk ? "Історична оцінка безжирової тканини" : "Historical lean-tissue estimate")
         : (uk ? "Історична оцінка глікогену й води" : "Historical glycogen-and-water estimate"),
@@ -96,6 +97,8 @@ export function buildForecastChartRows(input: {
   metric: ForecastMetric;
   history: readonly ForecastChartHistoryDay[];
   observedWeights?: readonly ForecastChartObservedDay[];
+  /** Dated InBody body-fat reports; they anchor the historical fat model line. */
+  inbodyFatAnchors?: readonly InBodyTrendAnchor[];
 }): ForecastChartRow[] {
   const rowsByDate = new Map<string, ForecastChartRow>();
   const getRow = (date: string) => {
@@ -107,11 +110,32 @@ export function buildForecastChartRows(input: {
   };
 
   for (const day of input.history) {
-    const row = getRow(day.date);
+    getRow(day.date);
+    if (input.metric === "fatMassKg") continue;
     const value = day[metricHistoryKey[input.metric]];
     if (!finite(value)) continue;
+    const row = getRow(day.date);
     if (input.metric === "physiologicalBodyWeightKg") row.modelEstimateKg = value;
     else row.historicalCompartmentKg = value;
+  }
+
+  if (input.metric === "fatMassKg") {
+    // Same rule as the History chart: the model's fat percentage starts at each
+    // dated InBody report and moves with the model. No model line before the first report.
+    const calibratedFatPercent = calibrateSeriesToInBody({
+      anchors: (input.inbodyFatAnchors ?? []).map((anchor) => ({ measuredOn: anchor.measuredOn, value: anchor.bodyFatPercent })),
+      observations: input.history.map((day) => ({
+        date: day.date,
+        value: finite(day.fatMassKg) && finite(day.modeledWeightKg) && day.modeledWeightKg > 0
+          ? day.fatMassKg / day.modeledWeightKg * 100
+          : null,
+      })),
+    });
+    for (const day of input.history) {
+      const percent = calibratedFatPercent.get(day.date);
+      if (percent === undefined || !finite(day.modeledWeightKg)) continue;
+      getRow(day.date).historicalCompartmentKg = percent / 100 * day.modeledWeightKg;
+    }
   }
 
   for (const day of input.observedWeights ?? []) {

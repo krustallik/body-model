@@ -2,15 +2,13 @@ import { readJson, validationResponse } from "@/modules/days/day.http";
 import { ModelEpisodeNotFoundError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { getModelStatus, recalculateModelEpisode } from "@/modules/model-episodes/model-episode.service";
 import { EpisodeInitializationError } from "@/modules/model-episodes/model-episode.errors";
-import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
-import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
+import { modelFreshness, needsFirstModelInitialization, type ModelFreshness } from "@/modules/model-episodes/model-freshness";
 import { ForecastScenarioEvidenceError, ForecastUnavailableError } from "@/modules/model-forecast/model-forecast.errors";
 import { ForecastModelRequestSchema } from "@/modules/model-forecast/model-forecast.schema";
 import { forecastModelEpisode } from "@/modules/model-forecast/model-forecast.service";
 import { forecastQaNow } from "./qa-now";
 import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { tryAcquireOperation } from "@/lib/operation-gate";
-import { latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { isTrainingRefreshPending, readTrainingRefreshVisibilityFence } from "@/modules/training/training-refresh-queue";
 import { prisma } from "@/lib/db/prisma";
 import { ActiveEnergyConvergenceBusyError } from "@/modules/model-episodes/physiology-v7-persistence.repository";
@@ -18,43 +16,41 @@ import { getSessionPrincipal } from "@/modules/auth/access";
 
 export const dynamic = "force-dynamic";
 
-/** Forecast can replay health rows in memory; diagnostics need persisted DailyModelState. */
-const DEFAULT_RECOVERY_SEED = 20_260_824;
-
+/**
+ * Opening the forecast never replays history. A profile with no saved model
+ * days gets a one-time first initialization; a model that is merely behind
+ * is served from its last saved state, and its freshness is reported to the
+ * client. Daily refresh and recovery are not started from this view path.
+ */
 async function ensurePersistedModelDays(profileId: number, now?: Date): Promise<void> {
   try {
     // The Training worker owns publication while its durable generation is
     // pending. Do not let forecast bootstrap publish an intermediate graph.
     if (isTrainingRefreshPending(await readTrainingRefreshVisibilityFence(prisma, profileId))) return;
-    let status = await getModelStatus(profileId);
-    const latestCompletedDate = status.timezone
-      ? latestCompletedLocalDate(now ?? new Date(), status.timezone)
-      : null;
-    const modelIsBehind = latestCompletedDate !== null
-      && (status.latestModeledDate === null || status.latestModeledDate < latestCompletedDate);
-    if (status.daysModeled === 0 || status.latestModeledDate === null || modelIsBehind) {
-      try {
-        await recalculateModelEpisode({ profileId, ...(now ? { now } : {}) });
-        status = await getModelStatus(profileId);
-      } catch (error) {
-        // Strict production initialization is intentionally allowed to fail
-        // here; the forecast-only bootstrap can still provide a provisional
-        // result without persisting an episode or synthetic observations.
-        if (!(error instanceof EpisodeInitializationError)) throw error;
-        return;
-      }
-    }
-    if (status.recoveryRequired) {
-      try {
-        await recoverModelEpisode({ profileId, seed: DEFAULT_RECOVERY_SEED, ...(now ? { now } : {}) });
-      } catch (error) {
-        // Recovery evidence is a quality improvement, not a reason to dead-end
-        // a forecast that can run from an observed or bootstrap anchor.
-        if (!(error instanceof ModelRecoveryEvidenceError)) throw error;
-      }
+    const status = await getModelStatus(profileId);
+    if (!needsFirstModelInitialization(status)) return;
+    try {
+      await recalculateModelEpisode({ profileId, ...(now ? { now } : {}) });
+    } catch (error) {
+      // Strict production initialization is intentionally allowed to fail
+      // here; the forecast-only bootstrap can still provide a provisional
+      // result without persisting an episode or synthetic observations.
+      if (!(error instanceof EpisodeInitializationError)) throw error;
     }
   } catch (error) {
     if (error instanceof NoActiveModelEpisodeError) return;
+    throw error;
+  }
+}
+
+async function forecastModelFreshnessFor(profileId: number, now?: Date): Promise<ModelFreshness | null> {
+  try {
+    // While Training publication is pending the saved model is intermediate; report no freshness rather than a misleading band.
+    if (isTrainingRefreshPending(await readTrainingRefreshVisibilityFence(prisma, profileId))) return null;
+    const status = await getModelStatus(profileId);
+    return modelFreshness(status, now ?? new Date());
+  } catch (error) {
+    if (error instanceof NoActiveModelEpisodeError) return null;
     throw error;
   }
 }
@@ -71,7 +67,9 @@ export async function POST(request: Request): Promise<Response> {
   const now = forecastQaNow();
   try {
     await ensurePersistedModelDays(principal.profileId, now);
-    return Response.json(await forecastModelEpisode({ ...parsed.data, profileId: principal.profileId, ...(now ? { now } : {}) }));
+    const forecast = await forecastModelEpisode({ ...parsed.data, profileId: principal.profileId, ...(now ? { now } : {}) });
+    const modelFreshnessState = await forecastModelFreshnessFor(principal.profileId, now);
+    return Response.json({ ...forecast, modelFreshness: modelFreshnessState });
   } catch (error) {
     if (error instanceof ActiveEnergyConvergenceBusyError) {
       return Response.json({ error: "model_refresh_pending" }, { status: 503, headers: { "Retry-After": "3" } });

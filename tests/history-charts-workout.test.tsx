@@ -83,7 +83,10 @@ describe("HistoryCharts workout series", () => {
     );
 
     expect(html).toContain("Вага і жир");
-    expect(html).toContain('data-line="bodyFatPercent"');
+    // Before any InBody report the card shows weight and the raw scale body fat only; no model line.
+    expect(html).toContain('data-line="weightKg"');
+    expect(html).toContain('data-line="scaleBodyFatPercent"');
+    expect(html).not.toContain('data-line="modelBodyFat');
     expect(html).toContain("Харчування");
     expect(html).not.toContain(">Калорії</h3>");
     expect(html).not.toContain(">Макронутрієнти</h3>");
@@ -101,8 +104,8 @@ describe("HistoryCharts workout series", () => {
       Object.prototype.hasOwnProperty.call(row, "weightKg")
     )));
     expect(weightRows).toEqual([
-      { date: "2026-09-01", weightKg: 80, bodyFatPercent: 18 },
-      { date: "2026-09-02", weightKg: 79.8, bodyFatPercent: 17.9 },
+      { date: "2026-09-01", weightKg: 80, scaleBodyFatPercent: 18, inbodyBodyFatPercent: null },
+      { date: "2026-09-02", weightKg: 79.8, scaleBodyFatPercent: 17.9, inbodyBodyFatPercent: null },
     ]);
   });
 

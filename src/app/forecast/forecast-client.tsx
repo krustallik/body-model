@@ -8,6 +8,7 @@ import { AppNav } from "@/components/app-nav";
 import { HelpTip } from "@/components/help-tip";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
 import type { ModelStatusDto, UnknownIntervalDto } from "@/modules/model-episodes/model-episode.types";
+import { MODEL_SOFT_STALE_MAX_DAYS, type ModelFreshness } from "@/modules/model-episodes/model-freshness";
 import type { ForecastBlockedResult, ForecastResult } from "@/modules/model-forecast/forecast.types";
 import { forecastChartLabels } from "@/modules/model-forecast/forecast-chart-data";
 import {
@@ -75,7 +76,7 @@ type Context = {
   unknownIntervals: UnknownIntervalDto[];
   provenance?: ContextProvenance;
 };
-type Outcome = ForecastResult | ForecastBlockedResult;
+type Outcome = (ForecastResult | ForecastBlockedResult) & { modelFreshness?: ModelFreshness | null };
 type SubmittedRun = { mode: ScenarioMode; horizon: ForecastHorizon; plan: PlanValues };
 type ForecastAction = "recover" | "recalculate" | "initialize";
 
@@ -405,6 +406,10 @@ export function ForecastClient() {
   }
 
   const result = outcome?.status === "ok" || outcome?.status === "degraded" || outcome?.status === "insufficient-scenario-evidence" ? outcome : null;
+  // Freshness is informational: a behind model is never a blocker, and the note never implies a replay.
+  const freshnessNote = outcome?.modelFreshness && (outcome.modelFreshness.band === "soft-stale" || outcome.modelFreshness.band === "stale")
+    ? outcome.modelFreshness
+    : null;
   const blockedOutcome = outcome?.status === "initial-state-unreliable" || outcome?.status === "initial-state-unavailable" ? outcome : null;
   const blockedCopy = blockedOutcome ? blockedPresentation(blockedOutcome, locale) : null;
   const endpoint = result ? summarizeEndpoint(result, metric) : null;
@@ -533,7 +538,7 @@ export function ForecastClient() {
           </div>
           <ForecastChart result={result} metric={metric} history={context?.history ?? []} observedWeights={context?.observedWeights ?? []} locale={locale} historyWindowDays={chartHistoryRange === "recent" ? 21 : null} />
           <p className={styles.chartNote}>{metric === "fatMassKg"
-            ? (uk ? "Фактична серія жирової маси розрахована з ваги та записаного відсотка жиру; пунктир — історична оцінка моделі. Майбутні смуги показують невизначеність прогнозу." : "Observed fat mass is derived from recorded weight and body-fat percentage; the dashed line is the historical model estimate. Future bands show forecast uncertainty.")
+            ? (uk ? "Фактична серія жирової маси розрахована з ваги та записаного відсотка жиру; пунктир — модель від InBody, з дати кожного звіту; до першого звіту її немає. Майбутні смуги показують невизначеність прогнозу." : "Observed fat mass is derived from recorded weight and body-fat percentage; the dashed line is the model from InBody, starting at each report, and there is none before the first report. Future bands show forecast uncertainty.")
             : result.forecastVersion === "experimental-forecast-v1"
             ? (uk ? "Інженерний діапазон показує детерміновані межі моделі, а не статистичні квантилі. Суцільна лінія — центральна оцінка майбутнього." : "The engineering range shows deterministic model bounds, not statistical quantiles. The solid line is the central future estimate.")
             : (uk ? "Межі 25–75% та 5–95% — емпіричні квантильні інтервали змодельованих траєкторій, не гарантія результату." : "The 25–75% and 5–95% bands are empirical quantile intervals across simulated paths, not a guarantee of the outcome.")}</p>
@@ -585,6 +590,18 @@ export function ForecastClient() {
       {!loading && !outcome && !error && (settingsDirty || submittedRun === null) && <section className={styles.pendingCard}><strong>{uk ? "Налаштування змінено" : "Settings changed"}</strong><span>{uk ? "Прогноз оновиться автоматично через мить." : "The forecast will update automatically in a moment."}</span></section>}
 
       {result && endpoint && <>
+        {freshnessNote && freshnessNote.latestModeledDate && <section className={`${styles.freshnessNote} ${freshnessNote.band === "stale" ? styles.freshnessStale : ""}`} data-freshness={freshnessNote.band}>
+          <strong>{freshnessNote.band === "stale"
+            ? (uk ? "Модель давно не оновлювалась" : "The model has not been refreshed for a while")
+            : (uk ? "Модель відстає від сьогодні" : "The model is a few days behind")}</strong>
+          <span>{freshnessNote.band === "stale"
+            ? (uk
+              ? `Збережено до ${formatDate(freshnessNote.latestModeledDate, undefined, locale)}, понад ${MODEL_SOFT_STALE_MAX_DAYS} днів тому. Прогноз іде від останнього збереженого стану й може бути менш точним.`
+              : `Saved through ${formatDate(freshnessNote.latestModeledDate, undefined, locale)}, over ${MODEL_SOFT_STALE_MAX_DAYS} days ago. The forecast starts from the last saved state and may be less accurate.`)
+            : (uk
+              ? `Збережено до ${formatDate(freshnessNote.latestModeledDate, undefined, locale)}, відставання ${freshnessNote.daysBehind} дн. Прогноз іде від останнього збереженого стану.`
+              : `Saved through ${formatDate(freshnessNote.latestModeledDate, undefined, locale)}, ${freshnessNote.daysBehind} days behind. The forecast starts from the last saved state.`)}</span>
+        </section>}
         {quality && <section className={`${styles.qualityBanner} ${styles[quality.tone]}`}><div><strong>{uk ? "Стан результату · " : "Result status · "}{quality.title}</strong><span>{quality.detail}</span>{(result.experimentalQuality === "limited-history" || result.experimentalQuality === "bootstrap") && <span>{uk ? "Це попередня оцінка: діапазон ширший, але модель не заблокована." : "This is a provisional estimate: the range is wider, but the model is not blocked."}</span>}{result.experimentalProvenance?.improvements.map((item) => <span key={item}>{item}</span>)}<span>{uk ? "Числовий інтервал прогнозу не включає невідому енергію тренувань: дні з неповним покриттям енергії не стають донорами." : "The numerical forecast interval does not include unknown workout energy: days with incomplete energy coverage are not donors."}</span></div><span>{result.scenarioProvenance.donorEvidence.donorDayCount} {uk ? "днів з даними" : "days with data"}</span></section>}
         <section className={styles.summaryGrid}>
           <article><span>{uk ? `Очікувана метрика «${metricLabel.toLowerCase()}» на ${formatDate(result.dates.at(-1)!.date, undefined, locale)}` : `Expected ${metricLabel.toLowerCase()} on ${formatDate(result.dates.at(-1)!.date, undefined, locale)}`}</span><strong>{formatValue(endpoint.median, "kg", locale)}</strong><small>{uk ? "Медіанна оцінка" : "Median estimate"}</small></article>

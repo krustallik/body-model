@@ -225,7 +225,7 @@ describe("ForecastClient interaction", () => {
     expect(requests).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Fat" }));
     expect(screen.getByText("Observed fat mass")).toBeTruthy();
-    expect(screen.getByText("Model-estimated fat mass")).toBeTruthy();
+    expect(screen.getByText("Model from InBody")).toBeTruthy();
     expect(screen.getByText(/Observed fat mass is derived from recorded weight and body-fat percentage/)).toBeTruthy();
     expect(requests).toHaveLength(1);
     expect(requests[0]?.horizonDays).toBe(90);

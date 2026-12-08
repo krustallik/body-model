@@ -12,8 +12,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { useEffect, useState } from "react";
+import type { InBodyTrendAnchor } from "@/modules/body-composition/inbody-calibrated-trend";
 import type { ForecastMetric } from "@/modules/model-forecast/forecast-ui";
 import { addCalendarDays, formatDate } from "@/modules/model-forecast/forecast-ui";
+import { loadInBodyFatAnchors } from "./forecast-chart-measurements";
 import {
   buildForecastChartRows,
   formatForecastChartValue,
@@ -78,9 +81,24 @@ export function ForecastChart({ result, metric, history, observedWeights = [], l
   const visibleObservedWeights = windowStartDate
     ? observedWeights.filter((day) => day.date >= windowStartDate)
     : observedWeights;
-  const rows = buildForecastChartRows({ result, metric, history: visibleHistory, observedWeights: visibleObservedWeights });
-  const bodyWeight = metric === "physiologicalBodyWeightKg";
   const fatMass = metric === "fatMassKg";
+  const [inbodyFatAnchors, setInbodyFatAnchors] = useState<InBodyTrendAnchor[]>([]);
+  useEffect(() => {
+    if (!fatMass) return;
+    const controller = new AbortController();
+    void loadInBodyFatAnchors(controller.signal)
+      .then((anchors) => { if (!controller.signal.aborted) setInbodyFatAnchors(anchors); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [fatMass]);
+  const rows = buildForecastChartRows({
+    result,
+    metric,
+    history: visibleHistory,
+    observedWeights: visibleObservedWeights,
+    inbodyFatAnchors,
+  });
+  const bodyWeight = metric === "physiologicalBodyWeightKg";
   const engineeringRange = result.forecastVersion === "experimental-forecast-v1";
   const labels = forecastChartLabels(locale, metric, engineeringRange);
   const accessibleDescription = bodyWeight

@@ -92,9 +92,31 @@ describe("forecast chart data", () => {
       result: result([day("2026-03-29")]),
     });
 
-    expect(rows[0]).toMatchObject({ measuredFatMassKg: 17.6, historicalCompartmentKg: 17.1 });
-    expect(rows[1]).toMatchObject({ measuredFatMassKg: null, historicalCompartmentKg: 17 });
+    // Without an InBody report there is no model fat line, as in the History chart.
+    expect(rows[0]).toMatchObject({ measuredFatMassKg: 17.6, historicalCompartmentKg: null });
+    expect(rows[1]).toMatchObject({ measuredFatMassKg: null, historicalCompartmentKg: null });
     expect(rows[2]).toMatchObject({ measuredFatMassKg: null, historicalCompartmentKg: null, futureMedianKg: 80 });
+  });
+
+  it("starts the fat model line at each InBody report and moves it with the model's fat percentage", () => {
+    const rows = buildForecastChartRows({
+      metric: "fatMassKg",
+      history: [
+        { date: "2026-03-26", fatMassKg: 17.4, modeledWeightKg: 80 },
+        { date: "2026-03-27", fatMassKg: 17.6, modeledWeightKg: 80 },
+        { date: "2026-03-28", fatMassKg: 17.2, modeledWeightKg: 80 },
+      ],
+      observedWeights: [{ date: "2026-03-27", weightKg: 80, bodyFatPercent: 22 }],
+      inbodyFatAnchors: [{ measuredOn: "2026-03-27", bodyFatPercent: 22 }],
+      result: result([day("2026-03-29")]),
+    });
+
+    // Before the report: no model line. At the report: InBody fat % of the model weight.
+    // After it: InBody % plus the model's change in fat % (21.5 − 22.0), in kg.
+    expect(rows[0]?.historicalCompartmentKg).toBeNull();
+    expect(rows[1]?.historicalCompartmentKg).toBeCloseTo(17.6, 9);
+    expect(rows[2]?.historicalCompartmentKg).toBeCloseTo(17.2, 9);
+    expect(rows[1]).toMatchObject({ measuredFatMassKg: 17.6 });
   });
 
   it("uses engineering bounds without claiming p25–p75 or p05–p95 semantics", () => {
@@ -145,7 +167,7 @@ describe("forecast chart data", () => {
       innerInterval: "Forecast interval 25–75%", outerInterval: "Forecast interval 5–95%",
     });
     expect(forecastChartLabels("uk", "fatMassKg", false)).toMatchObject({
-      measuredFatMass: "Жирова маса з вимірювань", historicalEstimate: "Оцінка моделі · жирова маса",
+      measuredFatMass: "Жирова маса з вимірювань", historicalEstimate: "Модель від InBody",
     });
   });
 });

@@ -2273,6 +2273,21 @@ describe("Session edit exercise pager", () => {
     expect(screen.getAllByRole("button", { name: /Delete diary/i })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: /Edit exercise/i })).toHaveLength(2);
   });
+
+  it("does not offer template-change, session-details, or edit-session toggle controls", async () => {
+    stubFetch(makeSession(SESSION_STATUS.CANCELLED));
+    render(<SessionEditClient sessionId={88} />);
+    await waitFor(() => {
+      expect(screen.getByText("Жим гантелей на похилій лаві вгору (30°)")).toBeTruthy();
+    });
+    expect(screen.queryByRole("button", { name: /Change program/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Session details/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Details$/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Edit session/i })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: /Session menu/i }));
+    expect(screen.queryByRole("button", { name: /Change program/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Session details/i })).toBeNull();
+  });
 });
 
 describe("Session edit: add exercise to the current session snapshot", () => {

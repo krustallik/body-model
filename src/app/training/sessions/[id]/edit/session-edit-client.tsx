@@ -18,7 +18,6 @@ import type {
   StrengthSessionDto,
   StrengthSessionExerciseDto,
   StrengthSetDto,
-  TrainingProgramSummaryDto,
 } from "@/modules/training/training.types";
 import {
   exerciseSearchValue,
@@ -44,7 +43,7 @@ import {
   type StoredSetCreateOperation,
 } from "../../../set-create-operation-store";
 
-type MenuPanel = "closed" | "root" | "program" | "add" | "editExercise" | "reorder";
+type MenuPanel = "closed" | "root" | "add" | "editExercise" | "reorder";
 
 type PendingSetVerification =
   | { kind: "create"; operationId: string; exerciseId: number; payload: Record<string, unknown>; draft: SetDraft; createdAt: number; terminalState?: "new-intent-required"; terminalReason?: "not-committed" | "tombstoned" }
@@ -171,9 +170,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   const requestedReturnHref = searchParams.get("returnTo");
   const [session, setSession] = useState<StrengthSessionDto | null>(null);
   const [catalog, setCatalog] = useState<ExerciseCatalogDto[]>([]);
-  const [programs, setPrograms] = useState<TrainingProgramSummaryDto[]>([]);
   const [focusedExerciseId, setFocusedExerciseId] = useState<number | null>(null);
-  const [programId, setProgramId] = useState<number | "" | null>("");
   const [menu, setMenu] = useState<MenuPanel>("closed");
   const [addCatalogId, setAddCatalogId] = useState<number | "">("");
   // Transient draft: a user can clear and retype the count. Blank is never coerced to 0.
@@ -218,12 +215,11 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       preferId ?? ordered[urlIndex]?.id ?? null,
     );
     setSession(next);
-    setProgramId(next.programId);
     setFocusedExerciseId(nextFocus);
     setEditingSet(null);
     setAdditionalLoadDirtySetId(null);
     setDraft(emptySetDraft());
-  }, [focusedExerciseId, searchParams, setSession, setProgramId, setFocusedExerciseId, setEditingSet, setAdditionalLoadDirtySetId, setDraft]);
+  }, [focusedExerciseId, searchParams, setSession, setFocusedExerciseId, setEditingSet, setAdditionalLoadDirtySetId, setDraft]);
 
   const load = useCallback(async () => {
     let pendingCreate: PendingSetVerification | null = null;
@@ -240,10 +236,9 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     }
     if (pendingCreate) setPendingSetVerification(pendingCreate);
     try {
-      const [sessionRes, catalogRes, programsRes] = await Promise.all([
+      const [sessionRes, catalogRes] = await Promise.all([
         fetch(`/api/v1/training/sessions/${sessionId}`, { cache: "no-store" }),
         fetch("/api/v1/training/exercises", { cache: "no-store" }),
-        fetch("/api/v1/training/programs", { cache: "no-store" }),
       ]);
       if (!sessionRes.ok) {
         setError(await readApiError(sessionRes, uk));
@@ -254,11 +249,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       const catalogBody = catalogRes.ok
         ? await catalogRes.json() as { exercises: ExerciseCatalogDto[] }
         : { exercises: [] };
-      const programsBody = programsRes.ok
-        ? await programsRes.json() as { programs: TrainingProgramSummaryDto[] }
-        : { programs: [] };
       setCatalog(catalogBody.exercises);
-      setPrograms(programsBody.programs);
       applySession(sessionBody.session, pendingCreate?.exerciseId ?? focusedExerciseId);
       if (pendingCreate) {
         setPendingSetVerification(pendingCreate);
@@ -273,7 +264,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     } finally {
       setLoading(false);
     }
-  }, [applySession, draftStorageAvailable, focusedExerciseId, sessionId, uk, setError, setSession, setCatalog, setPrograms, setLoading]);
+  }, [applySession, draftStorageAvailable, focusedExerciseId, sessionId, uk, setError, setSession, setCatalog, setLoading]);
 
   useEffect(() => {
     let cancelled = false;
@@ -394,15 +385,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     } catch {
       return undefined;
     }
-  }
-
-  async function changeProgram() {
-    if (typeof programId !== "number") return;
-    const next = await mutate(`/api/v1/training/sessions/${sessionId}/program`, {
-      method: "POST",
-      body: JSON.stringify({ programId }),
-    });
-    if (next) setMenu("closed");
   }
 
   async function deleteDiary() {
@@ -584,7 +566,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
         }
         if (!committed) continue;
         setSession(fresh);
-        setProgramId(fresh.programId);
         setSetMutationRevision((revision) => revision + 1);
         const verb = action.kind === "delete"
           ? (uk ? "Підхід видалено." : "Set deleted.")
@@ -791,7 +772,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     }
 
     setSession(fresh);
-    setProgramId(fresh.programId);
     const exercise = fresh.exercises.find((candidate) => candidate.id === action.exerciseId);
     let outcome: "satisfied" | "not-committed" | "unknown" = "unknown";
     const saved = exercise?.sets.find((set) => set.id === action.setId);

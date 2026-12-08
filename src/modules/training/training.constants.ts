@@ -62,8 +62,8 @@ export type SessionStatus = (typeof SESSION_STATUS)[keyof typeof SESSION_STATUS]
 
 /**
  * PENDING = waiting for delayed Garmin (default after finish with no candidate).
- * UNMATCHED = explicit final only (manual unmatch / explicit finalize).
- * Finish without a candidate stays PENDING — never auto-UNMATCHED.
+ * UNMATCHED = no Garmin relation is expected (manual choice or 24-hour timeout).
+ * Finish without a candidate stays PENDING until the timeout, allowing delayed sync.
  */
 export const MATCH_STATUS = {
   PENDING: "PENDING",
@@ -159,6 +159,8 @@ export const MATCH_THRESHOLDS = {
    * ENGINEERING ASSUMPTION — NOT SCIENTIFIC PARAMETER
    */
   longPendingMs: 6 * 60 * 60_000,
+  /** Stop expecting a Garmin match after this interval, even if nobody opens the app. */
+  pendingMatchTimeoutMs: 24 * 60 * 60_000,
 } as const;
 
 /** Engineering product bounds (not scientific). */

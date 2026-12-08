@@ -510,7 +510,7 @@ describe("TrainingService programs", () => {
     expect(repository.materializeAccounting).toHaveBeenCalledWith({ sessionId: 50, profileId: 1, mode: "ordinary" });
   });
 
-  it("keeps a completed LIVE session pending until an explicit manual no-sync decision", async () => {
+  it("keeps a newly completed LIVE session pending before its timeout", async () => {
     const pending = sessionDetail({
       status: SESSION_STATUS.COMPLETED,
       entryMode: ENTRY_MODE.LIVE,
@@ -544,6 +544,35 @@ describe("TrainingService programs", () => {
       matchMethod: MATCH_METHOD.MANUAL,
       matchedWorkoutId: null,
       matchedAt: expect.any(Date),
+    }));
+    expect(repository.materializeAccounting).toHaveBeenCalledWith({ sessionId: 50, profileId: 1, mode: "ordinary" });
+  });
+
+  it("finalizes only expired pending Garmin waits and keeps the write race-fenced", async () => {
+    const now = new Date("2026-12-08T12:00:00.000Z");
+    const repository = {
+      listExpiredPendingMatchSessionIds: vi.fn().mockResolvedValue([50]),
+      applyMatchResult: vi.fn().mockResolvedValue(undefined),
+      materializeAccounting: vi.fn().mockResolvedValue(1),
+    };
+    const service = new TrainingService(prisma, repository as never);
+
+    await expect(service.expirePendingMatchWaits(1, now)).resolves.toBe(1);
+    const cutoff = new Date(now.getTime() - 24 * 60 * 60_000);
+    expect(repository.listExpiredPendingMatchSessionIds).toHaveBeenCalledWith(1, cutoff);
+    expect(repository.applyMatchResult).toHaveBeenCalledWith(expect.objectContaining({
+      profileId: 1,
+      sessionId: 50,
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.AUTO,
+      matchedWorkoutId: null,
+      matchedAt: now,
+      expectedCurrentMatch: {
+        matchStatus: MATCH_STATUS.PENDING,
+        matchMethod: null,
+        matchedWorkoutId: null,
+      },
+      pendingMatchExpiryBefore: cutoff,
     }));
     expect(repository.materializeAccounting).toHaveBeenCalledWith({ sessionId: 50, profileId: 1, mode: "ordinary" });
   });
@@ -1656,22 +1685,7 @@ describe("TrainingService matching cases", () => {
     }]);
     db.strengthDiarySession.findFirst
       .mockResolvedValueOnce(completedPending())
-      .mockResolvedValueOnce(sessionDetail({
-        status: SESSION_STATUS.COMPLETED,
-        webEndedAt: new Date("2026-09-17T17:18:00Z"),
-        matchStatus: MATCH_STATUS.MATCHED,
-        matchMethod: MATCH_METHOD.AUTO,
-        matchedWorkoutId: 77,
-        matchedWorkout: {
-          id: 77,
-          type: "Traditional Strength Training",
-          startAt: new Date("2026-09-17T16:04:00Z"),
-          endAt: new Date("2026-09-17T17:17:00Z"),
-          durationMinutes: 73,
-          activeEnergyKcal: 410,
-          externalId: "g-1",
-        },
-      }));
+      .mockResolvedValueOnce(completedPending());
     db.workout.findMany.mockResolvedValue([{
       id: 77,
       type: "Traditional Strength Training",

@@ -2880,6 +2880,45 @@ a.editMenuItem + .editMenuDanger {
   border-bottom-color: color-mix(in srgb, var(--training-text-muted) 40%, transparent);
 }
 
+.matchAttentionOpen {
+  justify-self: start;
+  width: fit-content;
+  color: var(--training-info-strong);
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-underline-offset: 0.18em;
+}
+
+.matchAttentionAction {
+  justify-self: start;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 2.2rem;
+  padding: 0.4rem 0.75rem;
+  color: var(--training-info-strong);
+  background: var(--training-surface-2);
+  border: 1px solid var(--training-border);
+  border-radius: 0.6rem;
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background var(--training-ease),
+    border-color var(--training-ease),
+    transform var(--training-ease),
+    opacity var(--training-ease);
+}
+
+.matchAttentionAction:hover:not(:disabled) {
+  background: var(--training-elevated);
+  border-color: var(--training-info);
+}
+
+.matchAttentionAction:active:not(:disabled) { transform: var(--training-press); }
+.matchAttentionAction:focus-visible { outline: none; box-shadow: var(--training-focus-ring); }
+.matchAttentionAction:disabled { cursor: progress; opacity: 0.55; }
+
 @media (max-width: 720px) {
   .header { flex-direction: column; align-items: stretch; }
   .addExercise { grid-template-columns: 1fr; }

@@ -38,9 +38,21 @@
 .priorityCard > p { margin: 0; color: var(--text-secondary); font-size: 0.84rem; line-height: 1.45; }
 .priorityCount { min-width: 2rem; padding: 0.3rem 0.55rem; color: var(--info-strong); background: var(--info-soft); border-radius: 99px; text-align: center; font-weight: 800; font-variant-numeric: tabular-nums; }
 .priorityList, .workIntervalList { display: grid; gap: 0.4rem; margin: 0; padding: 0; list-style: none; }
-.priorityList li, .workIntervalList li { display: flex; justify-content: space-between; gap: 0.75rem; padding-top: 0.45rem; border-top: 1px solid var(--line); font-size: 0.8rem; }
+.priorityList li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.7rem; font-size: 0.8rem; }
+.priorityList li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.6rem; min-width: 0; }
+.workIntervalList li { display: flex; justify-content: space-between; gap: 0.75rem; padding-top: 0.45rem; border-top: 1px solid var(--line); font-size: 0.8rem; }
 .priorityList b, .workIntervalList b { color: var(--text-secondary); text-align: end; }
 .priorityLink { width: fit-content; color: var(--info-strong); font-size: 0.82rem; font-weight: 750; text-underline-offset: 0.18em; }
+.priorityAction { justify-self: end; min-height: 2.15rem; padding: 0.35rem 0.7rem; color: var(--info-strong); background: var(--surface-1); border: 1px solid var(--border); border-radius: 0.6rem; font: inherit; font-size: 0.72rem; font-weight: 720; cursor: pointer; white-space: nowrap; }
+.priorityAction:disabled { cursor: progress; opacity: 0.6; }
+.priorityAction:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.attentionActionError, .attentionActionNotice { margin: 0; font-size: 0.78rem; }
+.attentionActionError { color: var(--danger-strong); }
+.attentionActionNotice { color: var(--text-secondary); }
+@media (max-width: 620px) {
+  .priorityList li { grid-template-columns: 1fr; justify-items: start; }
+  .priorityAction { justify-self: start; }
+}
 .workActivityButton { width: fit-content; min-height: 2.5rem; padding: .55rem .75rem; color: var(--info-strong); background: var(--surface-1); border: 1px solid var(--border); border-radius: .6rem; font: inherit; font-size: .76rem; font-weight: 740; cursor: pointer; }
 .workActivityButton:hover { border-color: var(--info); }
 .workActivityButton:focus-visible { outline: none; box-shadow: var(--focus-ring); }

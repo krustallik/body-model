@@ -339,4 +339,51 @@ describe("Dashboard activity and priority cards", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     expect([...requestCounts.values()]).toEqual([2, 2, 2, 2]);
   });
+
+  it("lets the user stop waiting for Garmin from the Dashboard", async () => {
+    const requests: Array<{ url: string; method: string; body: string | null }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : null });
+      if (url.includes("/api/v1/dashboard")) return Response.json({
+        today: null,
+        todayTrainingDay: emptyTrainingDayFact(todayInCalendarTimeZone()),
+        recentDays: [],
+        recentTrainingDays: [],
+        hasToday: false,
+        lastSync: { at: null, status: null },
+        restingHeartRate: { latestBpm: null, timestamp: null },
+        sleep: null,
+      });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [{
+        id: 21,
+        status: "COMPLETED",
+        entryMode: "LIVE",
+        programId: 7,
+        programName: "Full body A",
+        webStartedAt: "2026-12-01T10:00:00.000Z",
+        webEndedAt: "2026-12-01T11:00:00.000Z",
+        occurrenceAt: "2026-12-01T10:00:00.000Z",
+        matchStatus: "PENDING",
+        matchMethod: null,
+        matchedWorkoutId: null,
+      }], totalCount: 1 });
+      if (url.includes("/sessions/21/match")) return Response.json({ session: { matchStatus: "UNMATCHED" } });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    const stopButton = await screen.findByRole("button", { name: "Stop waiting for Garmin" });
+    await user.click(stopButton);
+
+    await waitFor(() => expect(screen.queryByText("Full body A")).toBeNull());
+    expect((await screen.findByRole("status")).textContent).toContain("recorded sets are preserved");
+    expect(requests.find(({ method }) => method === "POST")).toMatchObject({
+      url: "/api/v1/training/sessions/21/match",
+      body: JSON.stringify({ workoutId: null }),
+    });
+  });
 });

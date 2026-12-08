@@ -285,4 +285,43 @@ describe("Training hub UI", () => {
     expect(attentionIndex).toBeGreaterThanOrEqual(0);
     expect(recentIndex).toBeGreaterThan(attentionIndex);
   });
+
+  it("lets the user stop waiting for Garmin from Training attention", async () => {
+    const requests: Array<{ url: string; method: string; body: string | null }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : null });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/programs")) return Response.json({ programs: [] });
+      if (url.includes("/sessions/recent")) return Response.json({ sessions: [] });
+      if (url.includes("/match-attention")) return Response.json({ sessions: [{
+        id: 12,
+        status: SESSION_STATUS.COMPLETED,
+        entryMode: "LIVE",
+        programId: 7,
+        programName: "Full body A",
+        webStartedAt: "2026-12-01T10:00:00.000Z",
+        webEndedAt: "2026-12-01T11:00:00.000Z",
+        occurrenceAt: "2026-12-01T10:00:00.000Z",
+        matchStatus: MATCH_STATUS.PENDING,
+        matchMethod: null,
+        matchedWorkoutId: null,
+      }], totalCount: 1 });
+      if (url.includes("/sessions/12/match")) return Response.json({ session: { matchStatus: "UNMATCHED" } });
+      if (url.includes("/stepper-workouts")) return Response.json({ workouts: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    const user = userEvent.setup();
+    render(<TrainingClient />);
+    const stopButton = await screen.findByRole("button", { name: "Stop waiting for Garmin" });
+    await user.click(stopButton);
+
+    expect((await screen.findByRole("status")).textContent).toContain("Recorded sets are preserved.");
+    expect(requests.find(({ method }) => method === "POST")).toMatchObject({
+      url: "/api/v1/training/sessions/12/match",
+      body: JSON.stringify({ workoutId: null }),
+    });
+    expect(screen.queryByText("Full body A")).toBeNull();
+  });
 });

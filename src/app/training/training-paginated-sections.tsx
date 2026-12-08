@@ -212,9 +212,34 @@ export function TrainingAttentionPanel({
   const [totalCount, setTotalCount] = useState(0);
   const [loadedRequestKey, setLoadedRequestKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [resolvingSessionId, setResolvingSessionId] = useState<number | null>(null);
   const sequenceRef = useRef(0);
   const requestKey = `${page}:${refreshVersion}`;
   const loading = loadedRequestKey !== requestKey;
+
+  const stopWaitingForGarmin = useCallback(async (sessionId: number) => {
+    if (resolvingSessionId !== null) return;
+    setResolvingSessionId(sessionId);
+    setActionError(null);
+    setActionNotice(null);
+    try {
+      const response = await fetch(`/api/v1/training/sessions/${sessionId}/match`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ workoutId: null }),
+      });
+      if (!response.ok) throw new Error(uk ? "Не вдалося оновити зіставлення." : "Could not update the match.");
+      setSessions((current) => current.filter((session) => session.id !== sessionId));
+      setTotalCount((current) => Math.max(0, current - 1));
+      setActionNotice(uk ? "Очікування Garmin припинено. Записані підходи збережено." : "Garmin wait stopped. Recorded sets are preserved.");
+    } catch (cause) {
+      setActionError(cause instanceof Error ? cause.message : (uk ? "Не вдалося оновити зіставлення." : "Could not update the match."));
+    } finally {
+      setResolvingSessionId(null);
+    }
+  }, [resolvingSessionId, uk]);
 
   useEffect(() => {
     if (!ready || !pageFromUrlMatches || (value !== null && page === 1 && value !== "1")) return;
@@ -252,7 +277,7 @@ export function TrainingAttentionPanel({
   }, [page, pageFromUrlMatches, ready, requestKey, uk, value]);
 
   const hasItems = sessions.length > 0;
-  if (!hasItems && !loading && !error && page === 1) return null;
+  if (!hasItems && !loading && !error && !actionNotice && !actionError && page === 1) return null;
   if (!hasItems && loading && page === 1) return null;
   if (!hasItems && error && page === 1) return <p className={styles.errorBanner} role="alert">{error}</p>;
   return (
@@ -265,6 +290,8 @@ export function TrainingAttentionPanel({
       </div>
       <div className={styles.panelBody}>
         {error && <p className={styles.errorBanner} role="alert">{error}</p>}
+        {actionError && <p className={styles.errorBanner} role="alert">{actionError}</p>}
+        {actionNotice && <p role="status">{actionNotice}</p>}
         {hasItems ? (
           <>
             <div className={styles.list}>
@@ -281,9 +308,19 @@ export function TrainingAttentionPanel({
                     </div>
                     <span className={matchBadgeClass(session.matchStatus)}>{matchStatusLabel(session.matchStatus, uk)}</span>
                   </div>
-                  <Link className={styles.linkLike} href={`/training/sessions/${session.id}?returnTo=${encodeURIComponent(returnHref)}`}>
+                  <Link className={styles.matchAttentionOpen} href={`/training/sessions/${session.id}?returnTo=${encodeURIComponent(returnHref)}`}>
                     {uk ? "Відкрити" : "Open"}
                   </Link>
+                  {session.matchStatus === "PENDING" && <button
+                    className={styles.matchAttentionAction}
+                    type="button"
+                    disabled={resolvingSessionId !== null}
+                    onClick={() => void stopWaitingForGarmin(session.id)}
+                  >
+                    {resolvingSessionId === session.id
+                      ? (uk ? "Зберігаємо…" : "Saving…")
+                      : (uk ? "Не чекати Garmin" : "Stop waiting for Garmin")}
+                  </button>}
                 </article>
               ))}
             </div>

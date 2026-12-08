@@ -1466,6 +1466,40 @@ export class TrainingRepository {
     return rows.map(({ profileId }) => profileId);
   }
 
+  /** Profiles with completed LIVE diary sessions whose Garmin wait has expired. */
+  async listProfilesWithExpiredPendingMatches(before: Date): Promise<number[]> {
+    const rows = await this.db.strengthDiarySession.findMany({
+      where: {
+        status: SESSION_STATUS.COMPLETED,
+        entryMode: ENTRY_MODE.LIVE,
+        matchStatus: MATCH_STATUS.PENDING,
+        matchedWorkoutId: null,
+        webEndedAt: { lte: before },
+      },
+      distinct: ["profileId"],
+      select: { profileId: true },
+    });
+    return rows.map(({ profileId }) => profileId);
+  }
+
+  async listExpiredPendingMatchSessionIds(profileId: number, before: Date): Promise<number[]> {
+    profileId = requireProfileId(profileId);
+    const rows = await this.db.strengthDiarySession.findMany({
+      where: {
+        profileId,
+        status: SESSION_STATUS.COMPLETED,
+        entryMode: ENTRY_MODE.LIVE,
+        matchStatus: MATCH_STATUS.PENDING,
+        matchedWorkoutId: null,
+        webEndedAt: { lte: before },
+      },
+      orderBy: [{ webEndedAt: "asc" }, { id: "asc" }],
+      take: 100,
+      select: { id: true },
+    });
+    return rows.map(({ id }) => id);
+  }
+
   async getSession(
     sessionId: number,
     profileId: number,
@@ -3605,6 +3639,7 @@ export class TrainingRepository {
       matchMethod: MatchMethod | null;
       matchedWorkoutId: number | null;
     };
+    pendingMatchExpiryBefore?: Date;
     deadlineMode?: TrainingSourceChangeEvidence["deadlineMode"];
   }): Promise<void> {
     const profileId = requireProfileId(input.profileId);
@@ -3616,6 +3651,8 @@ export class TrainingRepository {
           id: true,
           profileId: true,
           status: true,
+          entryMode: true,
+          webEndedAt: true,
           effectiveAccountingAt: true,
           accountingTimeZone: true,
           accountingTimeZoneProvenance: true,
@@ -3632,6 +3669,15 @@ export class TrainingRepository {
         session.matchStatus !== input.expectedCurrentMatch.matchStatus
         || session.matchMethod !== input.expectedCurrentMatch.matchMethod
         || session.matchedWorkoutId !== input.expectedCurrentMatch.matchedWorkoutId
+      )) throw new TrainingConcurrentMutationError();
+      if (input.pendingMatchExpiryBefore && (
+        session.status !== SESSION_STATUS.COMPLETED
+        || session.entryMode !== ENTRY_MODE.LIVE
+        || session.matchStatus !== MATCH_STATUS.PENDING
+        || session.matchMethod !== null
+        || session.matchedWorkoutId !== null
+        || session.webEndedAt === null
+        || session.webEndedAt > input.pendingMatchExpiryBefore
       )) throw new TrainingConcurrentMutationError();
       const [previousWorkout, workout] = await Promise.all([
         session.matchedWorkoutId === null ? Promise.resolve(null) : tx.workout.findUnique({

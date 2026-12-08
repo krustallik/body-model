@@ -47,6 +47,7 @@ function transactionMock(queryResults: unknown[] = []) {
       $queryRaw: queryRaw,
       $executeRaw: executeRaw,
       trainingSourceChange: { create: createSourceChange },
+      modelEpisode: { findFirst: vi.fn(async () => null) },
     } as never,
     queryRaw,
     executeRaw,
@@ -90,22 +91,22 @@ describe("training source change queue evidence", () => {
       newSourceIdentity: { id: "new" },
     });
     const queueSql = tx.queryRaw.mock.calls[0]?.[0];
-    expect(queueSql.sql).toContain("INTERVAL '120 seconds'");
+    // Source writes wait for the profile's daily slot; there is no debounce timer.
+    expect(queueSql.sql).not.toContain("INTERVAL '120 seconds'");
     expect(queueSql.sql).toContain('"dirtyFromDate" = CASE');
     expect(queueSql.sql).toContain('ELSE LEAST(existing."dirtyFromDate", EXCLUDED."dirtyFromDate")');
     expect(queueSql.sql).toContain('"dirtyToDate" = CASE');
     expect(queueSql.sql).toContain('ELSE GREATEST(existing."dirtyToDate", EXCLUDED."dirtyToDate")');
     expect(queueSql.sql).toContain('"dirtyFromDate", "dirtyToDate", "affectedSessionIds"');
-    expect(queueSql.sql.replace(/\s+/g, " "))
-      .toContain("VALUES ( ?, 1, 0, clock_timestamp() + INTERVAL '120 seconds', ?, ?,");
     const queueBoundValues = boundSqlValues(queueSql);
-    expect(queueBoundValues.slice(0, 3)).toEqual([17, "2026-01-01", "2026-03-03"]);
+    expect(queueBoundValues[0]).toBe(17);
+    expect(queueBoundValues).toEqual(expect.arrayContaining(["2026-01-01", "2026-03-03"]));
     expect(queueBoundValues).not.toContain("bad-date");
     expect(queueBoundValues).not.toContain("also-bad");
   });
 
   it.each(["health-fast", "stepper-fast"] as const)(
-    "uses fast deadline mode %s while retaining pending debounce time on conflict",
+    "ignores the legacy deadline mode %s and waits for the daily slot on conflict",
     async (deadlineMode) => {
       const tx = transactionMock([[{ requestedGeneration: 2 }]]);
       await enqueueTrainingSourceChangeInTransaction(tx.client, {
@@ -117,13 +118,12 @@ describe("training source change queue evidence", () => {
         deadlineMode,
       });
       const queueSql = tx.queryRaw.mock.calls[0]?.[0];
-      expect(queueSql.sql).toContain('VALUES (\n      ?, 1, 0, clock_timestamp(),');
-      expect(queueSql.sql).toContain('WHEN existing."requestedGeneration" > existing."completedGeneration" AND existing."dueAt" IS NOT NULL THEN existing."dueAt"');
+      expect(queueSql.sql).toContain('WHEN existing."requestedGeneration" > existing."completedGeneration" AND existing."dueAt" IS NOT NULL');
+      expect(queueSql.sql).toContain('LEAST(existing."dueAt"');
       expect(queueSql.sql).toContain('ON CONFLICT ("profileId") DO UPDATE SET');
       expect(queueSql.sql).toContain('"dueAt" = CASE');
-      expect(queueSql.sql).toContain("ELSE clock_timestamp()");
       expect(queueSql.sql).not.toContain("INTERVAL '120 seconds'");
-      expect(boundSqlValues(queueSql)).toEqual([18, null, null]);
+      expect(boundSqlValues(queueSql)[0]).toBe(18);
       expect(tx.createSourceChange.mock.calls[0]?.[0].data).toMatchObject({
         evidenceComplete: false,
         affectedSessionIds: [],

@@ -4,6 +4,9 @@ import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { missingPhysiologicalTransitionFields } from "@/model/physiological-simulator";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { calculateEpisodeHistory, type EpisodeCalculation } from "./episode-calculation";
+import { inBodyStateAnchorsFromReferences } from "./inbody-state-anchors";
+import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
+import { bodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
 import { prepareBootstrapEpisodeInitialization, prepareEpisodeInitialization } from "./episode-initialization";
 import {
   EpisodeInitializationError,
@@ -399,6 +402,16 @@ async function recalculateModelEpisodeProduction(
       ? await repository.loadSources(sourceStart, latestCompletedDate, episode.timezone)
       : { days: [], snapshots: [], workIntervals: [], workouts: [] };
 
+    // InBody reports entered by now reset the saved state on their dates. Only
+    // the production replay uses them; experimental and selection replays do not.
+    const inBodyAnchors = inBodyStateAnchorsFromReferences(bodyCompositionReferencesAsOf(
+      await bodyCompositionReferenceMeasurementRepository.listForModelAnchors(episode.profileId, transaction),
+      {
+        measuredOnThrough: latestCompletedDate,
+        enteredBefore: (input.now ?? new Date()).toISOString(),
+      },
+    ));
+
     let candidateCalculation: EpisodeCalculation | null = null;
     let deferCandidateSwitchForNonCurrentIncumbent = false;
     let activeEpisodeSwitched = false;
@@ -460,6 +473,7 @@ async function recalculateModelEpisodeProduction(
             modelVersion: prepared.modelVersion,
           },
           days: candidateBuiltDays,
+          inBodyAnchors,
         });
         const [currentDiagnostics, currentStatus] = await Promise.all([
           getModelDiagnostics(input.profileId, transaction),
@@ -564,7 +578,7 @@ async function recalculateModelEpisodeProduction(
     }
     // Scientific initialization semantics are frozen per episode. Legacy v4
     // episodes must be explicitly reinitialized rather than silently relabeled v5.
-    const calculation = candidateCalculation ?? calculateEpisodeHistory({ episode, days: builtDays, resume });
+    const calculation = candidateCalculation ?? calculateEpisodeHistory({ episode, days: builtDays, resume, inBodyAnchors });
     if (deferCandidateSwitchForNonCurrentIncumbent && calculation.dailyStates.length === 0) {
       // A zero-row replay cannot make persisted stale rows current. Preserve
       // them and keep publication non-current rather than deleting the rows

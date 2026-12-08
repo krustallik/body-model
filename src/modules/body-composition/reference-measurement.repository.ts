@@ -113,6 +113,22 @@ function isUniqueViolation(error: unknown): boolean {
 export class BodyCompositionReferenceMeasurementRepository {
   constructor(private readonly client: PrismaClient = prisma) {}
 
+  /**
+   * All dated references for a profile, read through the caller's transaction
+   * when given. Used by the model replay to anchor saved state on InBody dates.
+   */
+  async listForModelAnchors(
+    profileId: number,
+    client: Pick<PrismaClient, "bodyCompositionReferenceMeasurement"> = this.client,
+  ): Promise<BodyCompositionReferenceMeasurementDto[]> {
+    const records = await client.bodyCompositionReferenceMeasurement.findMany({
+      where: { profileId },
+      orderBy: [{ measuredOn: "asc" }, { enteredAt: "asc" }, { id: "asc" }],
+      select: measurementSelect,
+    });
+    return records.map(toDto);
+  }
+
   async list(
     profileId: number,
     cutoff?: { measuredOnThrough: string; enteredBefore: string },

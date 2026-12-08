@@ -261,6 +261,13 @@ export type ModelDaySourceQuality = {
   workWalkingDistanceKm: number | null;
   outsideWorkWalkingDistanceKm: number | null;
   sourceObservationFields: string[];
+  /** Present when this day's saved state was reset to a dated InBody report. */
+  inBodyAnchor?: {
+    measurementId: number;
+    measuredOn: string;
+    deviceModel: string;
+    extracellularWaterAnchored: boolean;
+  };
   workWalkingReconstruction?: Array<{
     intervalId: number;
     distanceKm: number | null;

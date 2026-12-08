@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { simulateDays, type CompleteSimulationDay, type PhysiologicalDailyInput } from "@/model/physiological-simulator";
-import { calculateEpisodeHistory } from "@/modules/model-episodes/episode-calculation";
+import {
+  applyInBodyStateAnchor,
+  calculateEpisodeHistory,
+  type InBodyStateAnchor,
+} from "@/modules/model-episodes/episode-calculation";
+import { reconstructBodyWeightKg } from "@/model/body-composition/state";
 import { buildSimulationDays } from "@/modules/model-episodes/simulation-input-builder";
 import type { BuiltSimulationDay, PersistedEpisode } from "@/modules/model-episodes/model-episode.types";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
@@ -369,5 +374,69 @@ describe("two-pass episode calculation", () => {
     expect(observed.dailyStates[2].nutrition.source).toBe("observed");
     expect(observed.dailyStates.at(-1)?.endWeightKg)
       .not.toBe(estimated.dailyStates.at(-1)?.endWeightKg);
+  });
+});
+
+describe("InBody state anchors", () => {
+  const anchorDate = (episode: { startDate: string }, index: number) => addCalendarDays(episode.startDate, index);
+
+  it("resets fat, lean and reported ECW while keeping modeled glycogen and matching the reported weight", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const end = { ...episode.initialState, glycogenKg: 0.45, extracellularFluidDeviationLiters: 0.3 };
+    const anchor: InBodyStateAnchor = {
+      measurementId: 1, measuredOn: "2026-01-15", deviceModel: "InBody 580",
+      weightKg: 80, fatMassKg: 16, extracellularWaterL: 17.2,
+    };
+    const anchored = applyInBodyStateAnchor(end, anchor);
+    expect(anchored.fatMassKg).toBe(16);
+    expect(anchored.glycogenKg).toBe(0.45);
+    expect(anchored.extracellularFluidDeviationLiters + anchored.baselineExtracellularFluidLiters).toBeCloseTo(17.2, 9);
+    expect(reconstructBodyWeightKg(anchored)).toBeCloseTo(80, 9);
+  });
+
+  it("keeps the modeled extracellular fluid when the report has no ECW", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const end = { ...episode.initialState, extracellularFluidDeviationLiters: 0.25 };
+    const anchored = applyInBodyStateAnchor(end, {
+      measurementId: 2, measuredOn: "2026-01-15", deviceModel: "InBody 580",
+      weightKg: 80, fatMassKg: 16, extracellularWaterL: null,
+    });
+    expect(anchored.extracellularFluidDeviationLiters).toBe(0.25);
+    expect(reconstructBodyWeightKg(anchored)).toBeCloseTo(80, 9);
+  });
+
+  it("refuses an anchor that cannot yield a positive lean state", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    expect(() => applyInBodyStateAnchor(episode.initialState, {
+      measurementId: 3, measuredOn: "2026-01-15", deviceModel: "InBody 580",
+      weightKg: 20, fatMassKg: 25, extracellularWaterL: null,
+    })).toThrow(/cannot anchor/);
+  });
+
+  it("is a no-op when no anchors are supplied", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    expect(calculateEpisodeHistory({ episode, days, inBodyAnchors: [] }))
+      .toEqual(calculateEpisodeHistory({ episode, days }));
+  });
+
+  it("writes the anchored state on its date and continues from it", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    const date = anchorDate(episode, 15);
+    const anchor: InBodyStateAnchor = {
+      measurementId: 7, measuredOn: date, deviceModel: "InBody 580",
+      weightKg: 79.5, fatMassKg: 14, extracellularWaterL: 16.8,
+    };
+    const result = calculateEpisodeHistory({ episode, days, inBodyAnchors: [anchor] });
+    const onDate = result.dailyStates.find((row) => row.date === date);
+    const next = result.dailyStates.find((row) => row.date === anchorDate(episode, 16));
+    expect(onDate?.fatMassKg).toBe(14);
+    expect(onDate?.endWeightKg).toBe(79.5);
+    expect(onDate?.sourceQuality.inBodyAnchor).toEqual({
+      measurementId: 7, measuredOn: date, deviceModel: "InBody 580", extracellularWaterAnchored: true,
+    });
+    expect(next?.startWeightKg).toBeCloseTo(79.5, 6);
+    expect(result.dailyStates.filter((row) => row.sourceQuality.inBodyAnchor).map((row) => row.date)).toEqual([date]);
   });
 });

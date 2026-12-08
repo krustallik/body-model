@@ -4,12 +4,25 @@ import {
   type PersonalizationCalibrationResult,
 } from "@/model/personalization-calibration";
 import { simulateDays } from "@/model/physiological-simulator";
-import type { PhysiologicalSimulatorState } from "@/model/physiological-simulator";
+import type {
+  PhysiologicalDailyInput,
+  PhysiologicalSimulatorOptions,
+  PhysiologicalSimulatorParameters,
+  PhysiologicalSimulatorState,
+  SimulationDayResult,
+} from "@/model/physiological-simulator";
+import type { ExpenditurePersonalization } from "@/model/dynamic-daily-expenditure";
+import {
+  calculateExtracellularFluidLiters,
+  calculateExtracellularFluidMassKg,
+  calculateGlycogenAssociatedMassKg,
+} from "@/model/body-composition/state";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { addCalendarDays } from "./model-calendar";
 import type {
   BuiltSimulationDay,
   DailyModelStateWrite,
+  ModelDaySourceQuality,
   PersistedEpisode,
 } from "./model-episode.types";
 import { analyzeStateContinuity } from "./unknown-intervals";
@@ -56,11 +69,109 @@ function calibrationHistory(days: readonly BuiltSimulationDay[]): CalibrationDay
   }));
 }
 
+/**
+ * A dated InBody report that resets the saved body state on its measured date.
+ * Fat and ECW (when reported) are taken from the report; lean tissue closes the
+ * weight balance against the model's glycogen. Glycogen itself is not measured.
+ */
+export type InBodyStateAnchor = {
+  measurementId: number;
+  measuredOn: string;
+  deviceModel: string;
+  weightKg: number;
+  fatMassKg: number;
+  /** Reported extracellular water; null keeps the modeled extracellular fluid. */
+  extracellularWaterL: number | null;
+};
+
+export class InBodyStateAnchorError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InBodyStateAnchorError";
+  }
+}
+
+/** Applies one anchor to a complete model end state. Pure: returns a new state. */
+export function applyInBodyStateAnchor(
+  end: PhysiologicalSimulatorState,
+  anchor: InBodyStateAnchor,
+): PhysiologicalSimulatorState {
+  const extracellularLiters = anchor.extracellularWaterL ?? calculateExtracellularFluidLiters(end);
+  const leanTissueKg = anchor.weightKg
+    - anchor.fatMassKg
+    - calculateGlycogenAssociatedMassKg(end.glycogenKg)
+    - calculateExtracellularFluidMassKg(extracellularLiters);
+  if (!(anchor.fatMassKg > 0) || !(leanTissueKg > 0)) {
+    throw new InBodyStateAnchorError(
+      `InBody ${anchor.measuredOn} cannot anchor a positive fat and lean state`,
+    );
+  }
+  return {
+    ...end,
+    fatMassKg: anchor.fatMassKg,
+    leanTissueKg,
+    extracellularFluidDeviationLiters: extracellularLiters - end.baselineExtracellularFluidLiters,
+  };
+}
+
+/**
+ * Runs the simulator in segments split at InBody dates. On each anchor date the
+ * complete end state is replaced by the report-anchored state, and later days
+ * continue from it. Days without an anchor follow the unchanged simulator.
+ */
+export function simulateWithInBodyAnchors(input: {
+  initialState: PhysiologicalSimulatorState;
+  parameters: PhysiologicalSimulatorParameters;
+  days: readonly PhysiologicalDailyInput[];
+  options: PhysiologicalSimulatorOptions;
+  personalization?: ExpenditurePersonalization;
+  anchors: readonly InBodyStateAnchor[];
+}): { results: SimulationDayResult[]; anchoredDates: Map<string, InBodyStateAnchor> } {
+  const anchorByDate = new Map(input.anchors.map((anchor) => [anchor.measuredOn, anchor] as const));
+  const results: SimulationDayResult[] = [];
+  const anchoredDates = new Map<string, InBodyStateAnchor>();
+  const simulateSegment = (initialState: PhysiologicalSimulatorState, days: readonly PhysiologicalDailyInput[]) =>
+    simulateDays({
+      initialState,
+      parameters: input.parameters,
+      days,
+      options: input.options,
+      personalization: input.personalization,
+    });
+  let state = input.initialState;
+  let segmentStart = 0;
+  for (let index = 0; index < input.days.length; index += 1) {
+    const anchor = anchorByDate.get(input.days[index].date);
+    if (anchor === undefined) continue;
+    const segment = simulateSegment(state, input.days.slice(segmentStart, index + 1));
+    results.push(...segment);
+    const last = segment.at(-1);
+    if (last === undefined || last.status !== "complete") {
+      throw new InBodyStateAnchorError(`InBody ${anchor.measuredOn} falls on an incomplete model day`);
+    }
+    const anchoredState = applyInBodyStateAnchor(last.endState, anchor);
+    results[results.length - 1] = {
+      ...last,
+      endState: anchoredState,
+      calculations: { ...last.calculations, endWeightKg: anchor.weightKg },
+    };
+    anchoredDates.set(anchor.measuredOn, anchor);
+    state = anchoredState;
+    segmentStart = index + 1;
+  }
+  if (segmentStart < input.days.length) {
+    results.push(...simulateSegment(state, input.days.slice(segmentStart)));
+  }
+  return { results, anchoredDates };
+}
+
 /** Runs robust calibration, then one coherent retrospective personalized pass. */
 export function calculateEpisodeHistory(input: {
   episode: Pick<PersistedEpisode, "ecfPolicy" | "initialState" | "simulatorParameters" | "personalOffsetKcalPerDay" | "modelVersion">
     & Partial<Pick<PersistedEpisode, "initialPersonalOffsetKcalPerDay">>;
   days: readonly BuiltSimulationDay[];
+  /** Production episodes only: InBody reports that reset the saved state on their dates. */
+  inBodyAnchors?: readonly InBodyStateAnchor[];
   resume?: {
     fromDate: string;
     predecessorDate: string;
@@ -92,6 +203,7 @@ export function calculateEpisodeHistory(input: {
     },
     fitMode: "offset-and-activity",
   });
+  const inBodyAnchors = input.inBodyAnchors ?? [];
   const calibrationInputFingerprint = stableSha256(JSON.stringify({
     compatibilityRevision: "episode-calibration-input-v1",
     modelVersion: input.episode.modelVersion,
@@ -103,6 +215,9 @@ export function calculateEpisodeHistory(input: {
       activityCalibration: 1,
     },
     history,
+    // Anchors change the replayed state, so a suffix must not reuse a path
+    // computed without them. Empty anchors keep the pre-InBody fingerprint.
+    ...(inBodyAnchors.length === 0 ? {} : { inBodyAnchors }),
   }));
   const suffixDays = input.resume === undefined
     ? []
@@ -117,18 +232,19 @@ export function calculateEpisodeHistory(input: {
         || interval.postGapObservationDates.some((date) => date >= input.resume!.fromDate)))
     && continuity.resolvedDays.some(({ input: day }) => day.date === input.resume!.predecessorDate);
   const simulationDays = useSuffix ? suffixDays : continuity.resolvedDays;
-  const results = simulateDays({
+  const { results, anchoredDates } = simulateWithInBodyAnchors({
     initialState: useSuffix ? input.resume!.predecessorState : input.episode.initialState,
     parameters: input.episode.simulatorParameters,
     days: simulationDays.map(({ input: day }) => day),
     options: { ecfPolicy: input.episode.ecfPolicy },
     personalization: calibration.parameters,
+    anchors: inBodyAnchors,
   });
   const dailyStates = results.map((result, index): DailyModelStateWrite => {
     if (result.status !== "complete" || result.calculations === null) {
       throw new Error(`resolved-prefix invariant violated on ${result.date}`);
     }
-    const sourceQuality = { ...simulationDays[index].sourceQuality,
+    const sourceQuality: ModelDaySourceQuality = { ...simulationDays[index].sourceQuality,
       issues: [...simulationDays[index].sourceQuality.issues],
       sourceObservationFields: [
         ...simulationDays[index].sourceQuality.sourceObservationFields,
@@ -160,6 +276,15 @@ export function calculateEpisodeHistory(input: {
           },
         }),
     };
+    const inBodyAnchor = anchoredDates.get(result.date);
+    if (inBodyAnchor !== undefined) {
+      sourceQuality.inBodyAnchor = {
+        measurementId: inBodyAnchor.measurementId,
+        measuredOn: inBodyAnchor.measuredOn,
+        deviceModel: inBodyAnchor.deviceModel,
+        extracellularWaterAnchored: inBodyAnchor.extracellularWaterL !== null,
+      };
+    }
     const nutrition = sourceQuality.nutrition;
     return {
       date: result.date,

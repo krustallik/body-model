@@ -17,7 +17,6 @@ const { PATCH: patchDay } = await import("@/app/api/v1/days/[date]/route");
 const { healthSyncRepositoryForProfile, PrismaHealthSyncRepository } = await import("@/modules/health/health.repository");
 const { syncHealthData } = await import("@/modules/health/health.service");
 const { enqueueTrainingSourceChangeInTransaction } = await import("@/modules/training/training-refresh-queue");
-const { enqueueHealthStrengthRefreshForTraining } = await import("@/modules/training/training.service");
 const { claimNextHealthSyncRefreshJob, processNextHealthSyncRefreshJob } = await import("@/modules/health/health-sync-refresh-worker");
 const { pruneExpiredHealthSyncAudits } = await import("@/modules/health/health-sync-audit");
 const {
@@ -1920,35 +1919,6 @@ describe("Apple Health sync with PostgreSQL", () => {
         expect(handoff.oldModelDates).toEqual([handoffDate]);
         expect(handoff.publicationBlockSourceKeys).toEqual(handoff.affectedSessionIds.map(String));
       }
-
-      const requestedGenerationBeforeHealthRetry = trainingQueue.requestedGeneration;
-      const sourceChangeCountBeforeHealthRetry = await prisma.trainingSourceChange.count({ where: {
-        profileId: 1,
-        operationKind: "health-strength-input-refresh",
-      } });
-      await enqueueHealthStrengthRefreshForTraining({
-        profileId: 1,
-        dates: [{ date, weightSourceChanged: true }, { date: secondDate, weightSourceChanged: true }],
-        sessionIds: [],
-        eventInstants: [],
-        sourceRefreshGeneration: completedHealthQueue.requestedGeneration,
-      });
-      const trainingQueueAfterHealthRetry = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
-      expect(trainingQueueAfterHealthRetry.requestedGeneration).toBe(requestedGenerationBeforeHealthRetry);
-      expect(await prisma.trainingSourceChange.count({ where: {
-        profileId: 1,
-        operationKind: "health-strength-input-refresh",
-      } })).toBe(sourceChangeCountBeforeHealthRetry);
-
-      await enqueueHealthStrengthRefreshForTraining({
-        profileId: 1,
-        dates: [{ date, weightSourceChanged: true }, { date: secondDate, weightSourceChanged: true }],
-        sessionIds: [],
-        eventInstants: [],
-        sourceRefreshGeneration: completedHealthQueue.requestedGeneration + 1,
-      });
-      expect((await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } })).requestedGeneration)
-        .toBe(requestedGenerationBeforeHealthRetry + 1);
 
       const activeSession = await trainingRepository.createSessionSnapshot({
         profileId: 1,

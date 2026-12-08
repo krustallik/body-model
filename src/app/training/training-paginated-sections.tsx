@@ -142,7 +142,11 @@ export function TrainingRecentSessionsPanel({
               <article className={styles.card} key={session.id}>
                 <div className={styles.cardTop}>
                   <div>
-                    <strong>{trainingSessionTitle(session.programName, uk)}</strong>
+                    <strong>
+                      <Link className={styles.linkLike} href={`/training/sessions/${session.id}?returnTo=${encodeURIComponent(returnHref)}`}>
+                        {trainingSessionTitle(session.programName, uk)}
+                      </Link>
+                    </strong>
                     <p className={styles.cardMeta}>
                       <span>
                         {formatDateTime(session.occurrenceAt ?? session.webStartedAt, intlLocale)}
@@ -159,9 +163,6 @@ export function TrainingRecentSessionsPanel({
                   <span className={matchBadgeClass(session.matchStatus)}>{matchStatusLabel(session.matchStatus, uk)}</span>
                 </div>
                 <div className={styles.denseCardActions}>
-                  <Link className={styles.linkLike} href={`/training/sessions/${session.id}?returnTo=${encodeURIComponent(returnHref)}`}>
-                    {uk ? "Деталі" : "Details"}
-                  </Link>
                   {(session.status === "COMPLETED" || session.status === "CANCELLED") && (
                     <Link className={styles.linkLike} href={`/training/sessions/${session.id}/edit?returnTo=${encodeURIComponent(returnHref)}`}>
                       {uk ? "Редагувати" : "Edit"}

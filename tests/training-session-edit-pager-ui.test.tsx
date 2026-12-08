@@ -1422,39 +1422,6 @@ describe("Session edit exercise pager", () => {
     expect(plannedSets.disabled).toBe(true);
   });
 
-  it("keeps focus on surviving exercise after program change", async () => {
-    const user = userEvent.setup();
-    stubFetch();
-    render(<SessionEditClient sessionId={88} />);
-    await waitFor(() => {
-      expect(screen.getByText("Жим гантелей на похилій лаві вгору (30°)")).toBeTruthy();
-    });
-
-    await user.click(screen.getAllByRole("button", { name: /Next exercise/i })[0]!);
-    await waitFor(() => {
-      expect(activePane().getByRole("heading", { name: "Розгинання однієї руки в блоці" })).toBeTruthy();
-      expect(screen.getByText("2 / 3 exercises")).toBeTruthy();
-    });
-
-    await user.click(screen.getByRole("button", { name: /Session menu/i }));
-    await user.click(within(screen.getByRole("dialog", { name: "Actions" })).getByRole("button", { name: /Change program/i }));
-    const programSelect = screen.getByLabelText("Program") as HTMLSelectElement;
-    await user.selectOptions(programSelect, "8");
-    await waitFor(() => expect(programSelect.value).toBe("8"));
-    await user.click(screen.getByRole("button", { name: /Apply/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Pull B")).toBeTruthy();
-      expect(screen.getByText("Розгинання однієї руки в блоці")).toBeTruthy();
-      expect(screen.getByText("1 / 2 exercises")).toBeTruthy();
-    }, { timeout: PROGRAM_CHANGE_UI_TIMEOUT_MS });
-    expect(fetch).toHaveBeenCalledWith(
-      "/api/v1/training/sessions/88/program",
-      expect.objectContaining({ method: "POST", body: JSON.stringify({ programId: 8 }) }),
-    );
-    expect(screen.queryByRole("heading", { name: "Жим гантелей на похилій лаві вгору (30°)" })).toBeNull();
-  }, PROGRAM_CHANGE_TEST_TIMEOUT_MS);
-
   it("supports editing a set from the compact list", async () => {
     const user = userEvent.setup();
     stubFetch();
@@ -2268,9 +2235,7 @@ describe("Session edit exercise pager", () => {
     expect(container.querySelector(`.${styles.workoutHero}`)).toBeTruthy();
     const desktop = container.querySelector(`.${styles.workoutDesktopActions}`);
     expect(desktop).toBeTruthy();
-    expect(within(desktop as HTMLElement).getByRole("button", { name: "Change program" })).toBeTruthy();
     expect(within(desktop as HTMLElement).getByRole("button", { name: "Add exercise" })).toBeTruthy();
-    expect(within(desktop as HTMLElement).getByRole("link", { name: "Details" })).toBeTruthy();
     expect(within(desktop as HTMLElement).getByRole("button", { name: "Finish · skip remaining" }).className)
       .toContain(styles.workoutDesktopDangerBtn);
   });
@@ -2307,5 +2272,90 @@ describe("Session edit exercise pager", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /Session menu/i }));
     expect(screen.getAllByRole("button", { name: /Delete diary/i })).toHaveLength(2);
     expect(screen.getAllByRole("button", { name: /Edit exercise/i })).toHaveLength(2);
+  });
+});
+
+describe("Session edit: add exercise to the current session snapshot", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function findExercisePicker(): HTMLElement | null {
+    return screen.queryAllByRole("dialog").find((dialog) => within(dialog).queryByRole("searchbox") !== null) ?? null;
+  }
+
+  async function pickCatalogExercise(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+    await waitFor(() => expect(findExercisePicker()).not.toBeNull());
+    const picker = findExercisePicker() as HTMLElement;
+    const search = within(picker).getByRole("searchbox");
+    await user.clear(search);
+    await user.type(search, "Жим гантелей");
+    await user.click(await within(picker).findByRole("button", { name: /Жим гантелей/ }));
+  }
+
+  function pickerConfirmButton(): HTMLElement {
+    const picker = screen.getAllByRole("dialog").find((dialog) => within(dialog).queryByLabelText("Planned sets") !== null);
+    if (!picker) throw new Error("exercise picker is not open");
+    return within(picker).getByRole("button", { name: "Add exercise" });
+  }
+
+  function stubAddFetch(): ReturnType<typeof vi.fn> {
+    const session = makeSession();
+    const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/v1/training/sessions/88/exercises" && init?.method === "POST") {
+        return Response.json({ session });
+      }
+      if (url.includes("/sessions/88") && !init?.method) return Response.json({ session });
+      if (url === "/api/v1/training/exercises") {
+        return Response.json({
+          exercises: [{ id: 3, name: "Жим гантелей на похилій лаві вгору (30°)", isActive: true, archivedAt: null, muscleMapping: null }],
+        });
+      }
+      if (url.includes("/programs")) return Response.json({ programs: [] });
+      return new Response("not found", { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  }
+
+  it("sends the planned-set count the user typed when adding a programmed exercise", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubAddFetch();
+    render(<SessionEditClient sessionId={88} />);
+    await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
+
+    await user.click(screen.getByRole("button", { name: /Session menu/i }));
+    await user.click(within(screen.getByRole("dialog", { name: "Actions" })).getByRole("button", { name: "Add exercise" }));
+    await pickCatalogExercise(user);
+    const plannedSets = screen.getByLabelText("Planned sets") as HTMLInputElement;
+    expect(plannedSets.value).toBe("3");
+    await user.clear(plannedSets);
+    await user.type(plannedSets, "5");
+    await user.click(pickerConfirmButton());
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/training/sessions/88/exercises",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ catalogId: 3, plannedSets: 5 }) }),
+    ));
+  });
+
+  it("blocks a blank planned-set draft instead of coercing it to zero", async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubAddFetch();
+    render(<SessionEditClient sessionId={88} />);
+    await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
+
+    await user.click(screen.getByRole("button", { name: /Session menu/i }));
+    await user.click(within(screen.getByRole("dialog", { name: "Actions" })).getByRole("button", { name: "Add exercise" }));
+    await pickCatalogExercise(user);
+    await user.clear(screen.getByLabelText("Planned sets"));
+    await user.click(pickerConfirmButton());
+
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([input, init]) => (
+      String(input) === "/api/v1/training/sessions/88/exercises" && init?.method === "POST"
+    ))).toBe(false);
   });
 });

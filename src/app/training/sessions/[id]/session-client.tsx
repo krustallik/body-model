@@ -202,6 +202,8 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   const [catalogExerciseId, setCatalogExerciseId] = useState<number | "">("");
   const [loadingExerciseCatalog, setLoadingExerciseCatalog] = useState(false);
   const [finishOffer, setFinishOffer] = useState(false);
+  const [exerciseDialog, setExerciseDialog] = useState<"plannedSets" | "order" | null>(null);
+  const [plannedSetsDraft, setPlannedSetsDraft] = useState("");
   const [autoAdvanceNonce, setAutoAdvanceNonce] = useState(0);
   const saveInFlightRef = useRef(false);
   const detailRequestIdRef = useRef(0);
@@ -1185,6 +1187,74 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     }
   }
 
+  async function applyExerciseMutation(path: string, init: RequestInit): Promise<boolean> {
+    if (!session || busy || saveInFlightRef.current) return false;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetchWithTrainingTimeout(path, {
+        ...init,
+        headers: { "content-type": "application/json" },
+      });
+      if (!response.ok) {
+        setError(await readApiError(response, uk));
+        return false;
+      }
+      const body = await response.json() as { session: StrengthSessionDto };
+      setSession(body.session);
+      return true;
+    } catch {
+      const authoritative = await readAuthoritativeSessionAfterUnknownWrite();
+      setError(authoritative
+        ? (uk
+          ? "Не вдалося підтвердити зміну. Сесію оновлено; перевірте її перед повтором."
+          : "Could not confirm the change. The latest session is loaded; check it before trying again.")
+        : (uk ? "Не вдалося підтвердити зміну." : "Could not confirm the change."));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openPlannedSetsDialog() {
+    if (!current) return;
+    setPlannedSetsDraft(String(current.plannedSets));
+    setError(null);
+    setExerciseDialog("plannedSets");
+  }
+
+  async function savePlannedSets() {
+    if (!session || !current || pendingCreateOperation) return;
+    // Transient draft: blank is never coerced to 0; a planned count is a whole number 1–50.
+    const planned = plannedSetsDraft.trim() === "" ? Number.NaN : Number(plannedSetsDraft);
+    if (!Number.isInteger(planned) || planned < 1 || planned > 50) {
+      setError(uk
+        ? "Кількість підходів має бути цілим числом від 1 до 50."
+        : "Planned sets must be a whole number from 1 to 50.");
+      return;
+    }
+    const saved = await applyExerciseMutation(
+      `/api/v1/training/sessions/${session.id}/exercises/${current.id}`,
+      { method: "PATCH", body: JSON.stringify({ plannedSets: planned }) },
+    );
+    if (saved) setExerciseDialog(null);
+  }
+
+  async function moveCurrentExercise(delta: -1 | 1) {
+    if (!session || !current || pendingCreateOperation) return;
+    const ids = exercises.map((exercise) => exercise.id);
+    const index = ids.indexOf(current.id);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= ids.length) return;
+    const nextIds = ids.slice();
+    const [moved] = nextIds.splice(index, 1);
+    nextIds.splice(target, 0, moved!);
+    await applyExerciseMutation(
+      `/api/v1/training/sessions/${session.id}/exercises`,
+      { method: "PATCH", body: JSON.stringify({ exerciseIds: nextIds }) },
+    );
+  }
+
   async function deleteSet(setId: number) {
     if (!session) return;
     if (!window.confirm(uk ? "Видалити підхід?" : "Delete this set?")) return;
@@ -1594,6 +1664,26 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             >
               {uk ? "Додати вправу" : "Add exercise"}
             </button>
+            {session.programId !== null && (
+              <button
+                type="button"
+                className={styles.editMenuItem}
+                disabled={busy || pendingCreateOperation !== null}
+                onClick={() => { setMenuOpen(false); openPlannedSetsDialog(); }}
+              >
+                {uk ? "Редагувати вправу" : "Edit exercise"}
+              </button>
+            )}
+            {exercises.length > 1 && (
+              <button
+                type="button"
+                className={styles.editMenuItem}
+                disabled={busy || pendingCreateOperation !== null}
+                onClick={() => { setMenuOpen(false); setError(null); setExerciseDialog("order"); }}
+              >
+                {uk ? "Порядок" : "Order"}
+              </button>
+            )}
             {hasLoggedSet && (
               <button
                 type="button"
@@ -1614,16 +1704,48 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             </button>
           </div>
         )}
-        desktopPrimaryActions={hasLoggedSet && isLast ? (
-          <button
-            type="button"
-            className={styles.workoutDesktopActionBtn}
-            disabled={busy}
-            onClick={() => void finishSession()}
-          >
-            {uk ? "Завершити тренування" : "Finish workout"}
-          </button>
-        ) : null}
+        desktopPrimaryActions={(
+          <>
+            <button
+              type="button"
+              className={styles.workoutDesktopActionBtn}
+              disabled={busy}
+              onClick={() => void openExercisePicker()}
+            >
+              {uk ? "Додати вправу" : "Add exercise"}
+            </button>
+            {session.programId !== null && (
+              <button
+                type="button"
+                className={styles.workoutDesktopActionBtn}
+                disabled={busy || pendingCreateOperation !== null}
+                onClick={() => openPlannedSetsDialog()}
+              >
+                {uk ? "Редагувати вправу" : "Edit exercise"}
+              </button>
+            )}
+            {exercises.length > 1 && (
+              <button
+                type="button"
+                className={styles.workoutDesktopActionBtn}
+                disabled={busy || pendingCreateOperation !== null}
+                onClick={() => { setError(null); setExerciseDialog("order"); }}
+              >
+                {uk ? "Порядок" : "Order"}
+              </button>
+            )}
+            {hasLoggedSet && isLast ? (
+              <button
+                type="button"
+                className={styles.workoutDesktopActionBtn}
+                disabled={busy}
+                onClick={() => void finishSession()}
+              >
+                {uk ? "Завершити тренування" : "Finish workout"}
+              </button>
+            ) : null}
+          </>
+        )}
         desktopDangerActions={(
           <button
             type="button"
@@ -1679,6 +1801,73 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
               onRetry={() => setExercisePickerError(null)}
               confirmLabel={uk ? "Додати вправу" : "Add exercise"}
             />
+          )}
+          {exerciseDialog !== null && current && (
+            <div
+              className={styles.workoutFinishDialog}
+              role="presentation"
+              onKeyDown={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                setExerciseDialog(null);
+              }}
+            >
+              <div className={styles.workoutFinishCard} role="dialog" aria-modal="true" aria-labelledby="exercise-dialog-title" tabIndex={-1}>
+                {exerciseDialog === "plannedSets" ? (
+                  <>
+                    <h2 id="exercise-dialog-title">{uk ? "Заплановані підходи" : "Planned sets"}</h2>
+                    <p>{current.snapshotExerciseName}</p>
+                    <label className={styles.liveField}>
+                      <span>{uk ? "Кількість підходів" : "Planned sets"}</span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={plannedSetsDraft}
+                        onChange={(event) => setPlannedSetsDraft(event.target.value)}
+                        disabled={busy}
+                      />
+                    </label>
+                    <div className={styles.editMenuActions}>
+                      <button type="button" className={styles.liveSecondary} onClick={() => setExerciseDialog(null)}>
+                        {uk ? "Скасувати" : "Cancel"}
+                      </button>
+                      <button type="button" className={styles.liveSave} disabled={busy} onClick={() => void savePlannedSets()}>
+                        {uk ? "Зберегти" : "Save"}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h2 id="exercise-dialog-title">{uk ? "Порядок вправ" : "Exercise order"}</h2>
+                    <p>{current.snapshotExerciseName}</p>
+                    <div className={styles.editMenuActions}>
+                      <button
+                        type="button"
+                        className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`}
+                        disabled={busy || exerciseIndex <= 0}
+                        onClick={() => void moveCurrentExercise(-1)}
+                      >
+                        {uk ? "← Вище" : "← Earlier"}
+                      </button>
+                      <button
+                        type="button"
+                        className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`}
+                        disabled={busy || exerciseIndex >= exercises.length - 1}
+                        onClick={() => void moveCurrentExercise(1)}
+                      >
+                        {uk ? "Нижче →" : "Later →"}
+                      </button>
+                    </div>
+                    <div className={styles.editMenuActions}>
+                      <button type="button" className={styles.liveSave} onClick={() => setExerciseDialog(null)}>
+                        {uk ? "Готово" : "Done"}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
           )}
           {finishOffer && (
           <div className={styles.workoutFinishDialog} role="presentation" onKeyDown={handleFinishOfferKeyDown}>

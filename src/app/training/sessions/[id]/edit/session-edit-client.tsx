@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
+import { ExercisePicker } from "../../../exercise-picker";
 import { bandResistanceMayBeUnspecified, ENTRY_MODE, RESISTANCE, SESSION_STATUS, TRAINING_LIMITS } from "@/modules/training/training.constants";
 import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
 import {
@@ -175,6 +176,8 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   const [programId, setProgramId] = useState<number | "" | null>("");
   const [menu, setMenu] = useState<MenuPanel>("closed");
   const [addCatalogId, setAddCatalogId] = useState<number | "">("");
+  // Transient draft: a user can clear and retype the count. Blank is never coerced to 0.
+  const [addPlannedSets, setAddPlannedSets] = useState("3");
   const [editPlannedSets, setEditPlannedSets] = useState("3");
   const [draft, setDraft] = useState(emptySetDraft());
   const [editingSet, setEditingSet] = useState<StrengthSetDto | null>(null);
@@ -438,14 +441,28 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   async function addExercise() {
     if (sessionActionsBlocked) return;
     if (typeof addCatalogId !== "number") return;
+    // Free workouts carry no planned set count; programmed sessions need a whole 1–50 count.
+    let plannedSets = 0;
+    if (session?.programId !== null) {
+      const draft = addPlannedSets.trim();
+      const parsed = draft === "" ? Number.NaN : Number(draft);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
+        setError(uk
+          ? "Кількість підходів має бути цілим числом від 1 до 50."
+          : "Planned sets must be a whole number from 1 to 50.");
+        return;
+      }
+      plannedSets = parsed;
+    }
     const next = await mutate(`/api/v1/training/sessions/${sessionId}/exercises`, {
       method: "POST",
       body: JSON.stringify({
         catalogId: addCatalogId,
-        plannedSets: session?.programId === null ? 0 : 3,
+        plannedSets,
       }),
     });
     if (next) {
+      setAddPlannedSets("3");
       const ordered = next.exercises.slice().sort((a, b) => a.order - b.order);
       const created = ordered[ordered.length - 1];
       if (created) {
@@ -1355,15 +1372,16 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
         <section className={styles.panel}>
           <div className={styles.panelBody}>
             <div className={styles.editMenuForm}>
-              <label className={styles.liveField}>
-                <span>{uk ? "Вправа з каталогу" : "Catalog exercise"}</span>
-                <select value={addCatalogId} onChange={(event) => selectCatalogExercise(event.target.value === "" ? "" : Number(event.target.value))}>
-                  <option value="">{uk ? "Оберіть…" : "Choose…"}</option>
-                  {catalog.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
               <div className={styles.denseCardActions}>
-                <button type="button" className={styles.liveSave} disabled={sessionActionsBlocked || typeof addCatalogId !== "number"} onClick={() => void addExercise()}>
+                <button
+                  type="button"
+                  className={styles.liveSave}
+                  disabled={sessionActionsBlocked}
+                  onClick={() => {
+                    setAddCatalogId("");
+                    setMenu("add");
+                  }}
+                >
                   {uk ? "Додати вправу" : "Add exercise"}
                 </button>
                 <Link className={styles.liveSecondary} href={sessionDetailHref}>
@@ -1373,7 +1391,36 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             </div>
           </div>
         </section>
+        {menu === "add" && renderAddExercisePicker()}
       </main>
+    );
+  }
+
+  function renderAddExercisePicker() {
+    return (
+      <ExercisePicker
+        open
+        exercises={catalog}
+        uk={uk}
+        selectedId={typeof addCatalogId === "number" ? addCatalogId : null}
+        busy={sessionActionsBlocked}
+        onSelect={(exercise) => selectCatalogExercise(exercise.id)}
+        onConfirm={() => void addExercise()}
+        onClose={() => setMenu("closed")}
+        confirmLabel={uk ? "Додати вправу" : "Add exercise"}
+        footerContent={session !== null && session.programId !== null ? (
+          <label className={styles.liveField}>
+            <span>{uk ? "Заплановані підходи" : "Planned sets"}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={addPlannedSets}
+              onChange={(event) => setAddPlannedSets(event.target.value)}
+              disabled={sessionActionsBlocked}
+            />
+          </label>
+        ) : undefined}
+      />
     );
   }
 
@@ -1384,11 +1431,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     <>
       {menu === "root" && (
         <div className={styles.editMenuList}>
-          {session.programId !== null && (
-            <button type="button" className={styles.editMenuItem} disabled={sessionActionsBlocked} onClick={() => setMenu("program")}>
-              {uk ? "Змінити програму" : "Change program"}
-            </button>
-          )}
           <button
             type="button"
             className={styles.editMenuItem}
@@ -1414,9 +1456,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           <button type="button" className={styles.editMenuItem} disabled={sessionActionsBlocked} onClick={() => setMenu("reorder")}>
             {uk ? "Змінити порядок" : "Reorder"}
           </button>
-          <Link className={styles.editMenuItem} href={sessionDetailHref}>
-            {uk ? "Деталі сесії" : "Session details"}
-          </Link>
           <button
             type="button"
             className={styles.editMenuDanger}
@@ -1437,58 +1476,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
               {uk ? "Видалити запис" : "Delete diary"}
             </button>
           )}
-        </div>
-      )}
-      {menu === "program" && (
-        <div className={styles.editMenuForm}>
-          <label className={styles.liveField}>
-            <span>{uk ? "Програма" : "Program"}</span>
-            <select value={programId ?? ""} onChange={(event) => setProgramId(Number(event.target.value))} disabled={sessionActionsBlocked}>
-              {programs.map((program) => (
-                <option key={program.id} value={program.id}>{program.name}</option>
-              ))}
-            </select>
-          </label>
-          <div className={styles.editMenuActions}>
-            <button type="button" className={styles.liveSecondary} onClick={() => setMenu("root")}>
-              {uk ? "Назад" : "Back"}
-            </button>
-            <button type="button" className={styles.liveSave} disabled={sessionActionsBlocked} onClick={() => void changeProgram()}>
-              {uk ? "Застосувати" : "Apply"}
-            </button>
-          </div>
-        </div>
-      )}
-      {menu === "add" && (
-        <div className={styles.editMenuForm}>
-          <label className={styles.liveField}>
-            <span>{uk ? "З каталогу" : "From catalog"}</span>
-            <select
-              value={addCatalogId}
-              disabled={sessionActionsBlocked}
-              onChange={(event) => selectCatalogExercise(
-                event.target.value === "" ? "" : Number(event.target.value),
-              )}
-            >
-              <option value="">{uk ? "Оберіть…" : "Choose…"}</option>
-              {catalog.map((item) => (
-                <option key={item.id} value={item.id}>{item.name}</option>
-              ))}
-            </select>
-          </label>
-          <div className={styles.editMenuActions}>
-            <button type="button" className={styles.liveSecondary} onClick={() => setMenu("root")}>
-              {uk ? "Назад" : "Back"}
-            </button>
-            <button
-              type="button"
-              className={styles.liveSave}
-              disabled={sessionActionsBlocked || typeof addCatalogId !== "number"}
-              onClick={() => void addExercise()}
-            >
-              {uk ? "Додати" : "Add"}
-            </button>
-          </div>
         </div>
       )}
       {menu === "editExercise" && (
@@ -1526,6 +1513,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   );
 
   return (
+    <>
     <TrainingExerciseWorkspace
       uk={uk}
       mode="edit"
@@ -1552,17 +1540,12 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       clockStartedAt={session.webStartedAt ?? session.matchedWorkout?.startAt ?? null}
       clockEndedAt={session.webEndedAt ?? session.matchedWorkout?.endAt ?? null}
       clockTicking={false}
-      menuOpen={menu !== "closed"}
+      menuOpen={menu !== "closed" && menu !== "add"}
       onToggleMenu={() => { if (!sessionActionsBlocked) setMenu((value) => (value === "closed" ? "root" : "closed")); }}
       onCloseMenu={() => setMenu("closed")}
       menuContent={menuContent}
       desktopPrimaryActions={(
         <>
-          {session.programId !== null && (
-            <button type="button" className={styles.workoutDesktopActionBtn} disabled={sessionActionsBlocked} onClick={() => setMenu("program")}>
-              {uk ? "Змінити програму" : "Change program"}
-            </button>
-          )}
           <button
             type="button"
             className={styles.workoutDesktopActionBtn}
@@ -1587,9 +1570,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             <button type="button" className={styles.workoutDesktopActionBtn} disabled={sessionActionsBlocked} onClick={() => setMenu("reorder")}>
             {uk ? "Порядок" : "Reorder"}
           </button>
-          <Link className={styles.workoutDesktopActionBtn} href={sessionDetailHref}>
-            {uk ? "Деталі" : "Details"}
-          </Link>
         </>
       )}
       desktopDangerActions={(
@@ -1656,5 +1636,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       }}
       onDeleteSet={(setId) => void deleteSet(setId)}
     />
+    {menu === "add" && renderAddExercisePicker()}
+    </>
   );
 }

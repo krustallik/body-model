@@ -299,7 +299,6 @@ describe("Session edit UI", () => {
 
     await user.click(screen.getByRole("button", { name: /Session menu/i }));
     const dialog = screen.getByRole("dialog", { name: /Actions|Дії/i });
-    expect(within(dialog).getByRole("button", { name: /Change program/i })).toBeTruthy();
     await user.click(within(dialog).getByRole("button", { name: /Delete diary/i }));
     await waitFor(() => {
       expect(routerPush.mock.calls.at(-1)?.[0]).toMatch(/^\/training\/backfill\?refresh=\d+$/);

@@ -795,18 +795,6 @@ export function DiagnosticsClient() {
         </article>
       </section>
 
-      <section className={`${styles.panel} ${styles.limitationsPanel}`} data-kind="limitations">
-        <p className={styles.eyebrow}>{uk ? "Межі інтерпретації" : "Interpretation limits"}</p>
-        <h2>{uk ? "Що не варто висновувати" : "What not to infer"}</h2>
-        <ul className={styles.limitations}>{data.limitations.map((item) => <li key={item.id} data-scope={item.scope}><span>{item.scope === "current-state" ? (uk ? "Поточна оцінка" : "Current estimate") : item.scope === "forecast" ? (uk ? "Прогноз" : "Forecast") : (uk ? "Модель" : "Model")}</span>{limitationCopy(item.id, uk)}</li>)}</ul>
-      </section>
-      <p className={styles.technicalIntro}>{uk ? "Службова інформація про розрахунок: версія алгоритму, час оновлення та показники якості. Вона потрібна переважно для перевірки й пошуку помилок; для щоденного користування її можна не відкривати." : "Calculation metadata: algorithm version, update time, and quality metrics. It is mainly for verification and troubleshooting and can stay closed in everyday use."}</p>
-      <details className={styles.technical}><summary onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        const details = event.currentTarget.parentElement as HTMLDetailsElement | null;
-        if (details) details.open = !details.open;
-      }}>{uk ? "Технічні деталі" : "Technical details"}</summary><dl><div><dt>{uk ? "Версія моделі" : "Model version"}</dt><dd>{data.episode.id === 0 ? "—" : data.episode.modelVersion}</dd></div><div><dt>{uk ? "Оновлено" : "Updated"}</dt><dd>{data.episode.id === 0 ? "—" : new Intl.DateTimeFormat(intlLocale, { dateStyle: "medium", timeStyle: "short", timeZone: data.episode.timezone }).format(new Date(data.episode.updatedAt))}</dd></div><div><dt>{uk ? "Статус калібрування" : "Calibration status"}</dt><dd>{data.personalization.status}</dd></div><div><dt>{uk ? "Оцінена корекція енергобалансу" : "Estimated energy-balance correction"}</dt><dd>{number(data.personalization.initialization.estimatedCorrectionKcalPerDay)} kcal/day</dd></div><div><dt>{uk ? "Впевненість initialization" : "Initialization confidence"}</dt><dd>{data.personalization.initialization.confidence}</dd></div><div><dt>{uk ? "Застосована корекція" : "Applied correction"}</dt><dd>{number(data.personalization.initialization.appliedCorrectionKcalPerDay)} kcal/day · {data.personalization.initialization.applied ? (uk ? "застосовано" : "applied") : (uk ? "не застосовано" : "not applied")}</dd></div><div><dt>{uk ? "Пояснення" : "Explanation"}</dt><dd>{data.episode.id === 0 ? (uk ? "Модель ще не створена." : "The model has not been created yet.") : uk && !data.personalization.initialization.applied ? "Оцінку збережено для аудиту, але не застосовано без сильніших незалежних доказів." : data.personalization.initialization.explanation}</dd></div><div><dt>{uk ? "Масштаб активності" : "Activity scale"}</dt><dd>{number(data.personalization.activityCalibration, 3)}</dd></div><div><dt>Recovery ESS</dt><dd>{number(data.recovery.normalizedEffectiveSampleSize, 3)}</dd></div><div><dt>{uk ? "Макс. вага частинки" : "Maximum particle weight"}</dt><dd>{number(data.recovery.maximumWeight, 3)}</dd></div><div><dt>{uk ? "Алгоритм відновлення" : "Recovery algorithm"}</dt><dd>{data.recovery.algorithmVersion ?? "—"}</dd></div></dl></details>
     </>}
   </main>;
 }

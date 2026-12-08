@@ -296,6 +296,7 @@ async function refreshPendingHealthSyncWork(
       skipRetention: true,
       assertRefreshLease: () => assertAndRenewHealthSyncRefreshLease(job),
       onHealthDependenciesComplete: () => { healthDependenciesComplete = true; },
+      sourceRefreshGeneration: job.requestedGeneration,
     },
   );
 

@@ -145,4 +145,40 @@ describe("manual retrospective first-set idempotency", () => {
         deadlineMode: "health-fast",
       }));
   });
+
+  it("does not bump Training again when retrying the same Health refresh generation", async () => {
+    const tx = {
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $queryRaw: vi.fn().mockResolvedValue([{
+        affectedSessionIds: [42],
+        oldEventInstants: ["2026-10-12T10:00:00.000Z"],
+        newEventInstants: ["2026-10-12T10:00:00.000Z"],
+        oldModelDates: [],
+        newModelDates: [],
+      }]),
+    };
+    trainingServiceMocks.prisma.$transaction.mockImplementation(async (...args: unknown[]) => {
+      const callback = args[0] as (client: unknown) => Promise<void>;
+      return callback(tx);
+    });
+
+    const input = {
+      dates: [],
+      sessionIds: [42],
+      eventInstants: ["2026-10-12T10:00:00.000Z"],
+      profileId: 7,
+      sourceRefreshGeneration: 19,
+    };
+    await enqueueHealthStrengthRefreshForTraining(input);
+    expect(trainingServiceMocks.enqueueTrainingSourceChangeInTransaction).not.toHaveBeenCalled();
+    expect(tx.$executeRaw).toHaveBeenCalledOnce();
+    expect(tx.$queryRaw).toHaveBeenCalledOnce();
+
+    tx.$queryRaw.mockResolvedValueOnce([]);
+    await enqueueHealthStrengthRefreshForTraining({ ...input, sourceRefreshGeneration: 20 });
+    expect(trainingServiceMocks.enqueueTrainingSourceChangeInTransaction).toHaveBeenCalledOnce();
+    expect(trainingServiceMocks.enqueueTrainingSourceChangeInTransaction).toHaveBeenCalledWith(tx, expect.objectContaining({
+      newSourceIdentity: { healthSyncRefreshGeneration: 20 },
+    }));
+  });
 });

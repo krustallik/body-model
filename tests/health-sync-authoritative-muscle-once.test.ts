@@ -240,13 +240,14 @@ describe("health sync authoritative muscle suffix rebuild", () => {
     };
 
     const result = await syncHealthData({ days: [{ date: "2026-09-23" }] }, repository as never,
-      undefined, undefined, undefined, { publicationLifecycle: publicationLifecycle as never });
+      undefined, undefined, undefined, { publicationLifecycle: publicationLifecycle as never, sourceRefreshGeneration: 71 });
 
     expect(enqueueHealthStrengthRefreshForTraining).toHaveBeenCalledWith({
       profileId: 1,
       dates: [],
       sessionIds: [201],
       eventInstants: ["2026-09-23T17:45:00.000Z"],
+      sourceRefreshGeneration: 71,
     });
     expect(recordExperimentalStrengthShadowsForChangedInputs).not.toHaveBeenCalled();
     expect(result.modelPublicationStatus).toBe("stale");

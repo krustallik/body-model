@@ -132,6 +132,8 @@ export async function syncHealthData(
     assertRefreshLease?: () => Promise<void>;
     /** Internal worker signal when Health dependencies complete but another source may still block publication. */
     onHealthDependenciesComplete?: () => void;
+    /** Stable retry identity for durable Health refresh handoffs to Training. */
+    sourceRefreshGeneration?: number;
     publicationLifecycle?: Pick<
       PhysiologyV7PersistenceRepository,
       | "readUnifiedPublicationBlockToken"
@@ -331,6 +333,7 @@ export async function syncHealthData(
         dates: weightChangedDates,
         sessionIds: affectedStrengthSessionIds,
         eventInstants: affectedStrengthSessionEventInstants,
+        ...(options.sourceRefreshGeneration === undefined ? {} : { sourceRefreshGeneration: options.sourceRefreshGeneration }),
       }));
     } catch (error) {
       for (const date of chronologicalDates) markRequiredFailure(date.date);

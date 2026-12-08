@@ -439,4 +439,43 @@ describe("InBody state anchors", () => {
     expect(next?.startWeightKg).toBeCloseTo(79.5, 6);
     expect(result.dailyStates.filter((row) => row.sourceQuality.inBodyAnchor).map((row) => row.date)).toEqual([date]);
   });
+
+  it("closes an unbridgeable nutrition gap with a later report and keeps its days unknown", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    for (const index of [10, 11, 12]) {
+      days[index].input.caloriesKcal = null;
+      days[index].sourceQuality = { ...days[index].sourceQuality, status: "missing-nutrition", issues: ["caloriesKcal"] };
+    }
+    const anchorOn = days[15].input.date;
+    const anchor: InBodyStateAnchor = {
+      measurementId: 9, measuredOn: anchorOn, deviceModel: "InBody 580",
+      weightKg: 79.5, fatMassKg: 14, extracellularWaterL: 16.8,
+    };
+    const result = calculateEpisodeHistory({ episode, days, inBodyAnchors: [anchor] });
+    const modeledDates = result.dailyStates.map((row) => row.date);
+    expect(result.continuityStatus).toBe("resolved");
+    expect(result.unknownIntervals).toEqual([expect.objectContaining({
+      startDate: days[10].input.date,
+      lastUnknownDate: days[12].input.date,
+      recoveryRequired: false,
+    })]);
+    expect(modeledDates).not.toContain(days[10].input.date);
+    expect(modeledDates).not.toContain(days[12].input.date);
+    expect(modeledDates).toContain(anchorOn);
+    expect(result.dailyStates.find((row) => row.date === anchorOn)?.fatMassKg).toBe(14);
+    expect(result.latestModeledDate).toBe(days[29].input.date);
+  });
+
+  it("keeps a gap unresolved when no usable report follows it", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    for (const index of [10, 11, 12]) {
+      days[index].input.caloriesKcal = null;
+      days[index].sourceQuality = { ...days[index].sourceQuality, status: "missing-nutrition", issues: ["caloriesKcal"] };
+    }
+    const result = calculateEpisodeHistory({ episode, days, inBodyAnchors: [] });
+    expect(result.continuityStatus).toBe("awaiting-recovery");
+    expect(result.latestModeledDate).toBe(days[9].input.date);
+  });
 });

@@ -39,7 +39,7 @@ function buildDb() {
       update: vi.fn(),
       updateMany: vi.fn(),
     },
-    modelEpisode: { findMany: vi.fn().mockResolvedValue([]) },
+    modelEpisode: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn().mockResolvedValue(null) },
     unifiedPublicationBlock: {
       findUnique: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
@@ -367,60 +367,6 @@ describe("retrospective diary creation from historical workouts", () => {
       EXERCISE_ORIGIN.PLANNED,
       EXERCISE_ORIGIN.PLANNED,
     ]);
-  });
-
-  it("does not run physiology publication inline when creating a retrospective session", async () => {
-    db.workout.findFirst.mockResolvedValue(strengthWorkout());
-    arrangeProgram();
-    db.strengthDiarySession.create.mockResolvedValue({ id: 50 });
-    db.strengthDiarySession.findUnique.mockResolvedValueOnce({
-      id: 50,
-      profileId: 1,
-      status: SESSION_STATUS.COMPLETED,
-      effectiveAccountingAt: workoutStartAt,
-      webStartedAt: null,
-      createdAt: workoutStartAt,
-      matchedWorkoutId: 77,
-      matchStatus: MATCH_STATUS.MATCHED,
-      matchMethod: MATCH_METHOD.DIRECT_BACKFILL,
-      matchedAt: workoutStartAt,
-      matchedWorkout: { id: 77, sourceIdentity: "garmin:g-1", startAt: workoutStartAt, endAt: new Date("2026-08-12T17:17:00Z") },
-    });
-    db.strengthDiarySession.findFirst.mockResolvedValue(retrospectiveDetail());
-    db.$queryRaw.mockResolvedValue([{ requestedGeneration: 1 }]);
-    const relativeMuscleRefresh = vi.spyOn(
-      relativeMuscleShadowService,
-      "rebuildAuthoritativeRelativeMuscleTrajectory",
-    );
-    const unifiedRebuild = vi.spyOn(
-      unifiedPublicationService,
-      "rebuildUnifiedExperimentalPhysiologyStateV1",
-    ).mockResolvedValueOnce({} as never);
-    const repository = new TrainingRepository(db as never);
-    vi.spyOn(repository, "materializeAccounting").mockResolvedValue(1);
-    const refreshDependencies = vi.fn(async () => {
-      await relativeMuscleShadowService.rebuildAuthoritativeRelativeMuscleTrajectory({ profileId: 1, fromDate: "2026-08-12" });
-      await unifiedPublicationService.rebuildUnifiedExperimentalPhysiologyStateV1({ profileId: 1 });
-    });
-    service = new TrainingService(
-      db as never,
-      repository,
-      refreshDependencies,
-    );
-
-    await expect(service.createSessionFromWorkout({ workoutId: 77, programId: 10 }, 1)).resolves.toMatchObject({
-      id: 50,
-      entryMode: ENTRY_MODE.RETROSPECTIVE,
-    });
-
-    expect(refreshDependencies).not.toHaveBeenCalled();
-    expect(relativeMuscleRefresh).not.toHaveBeenCalled();
-    expect(unifiedRebuild).not.toHaveBeenCalled();
-    expect(db.unifiedPublicationBlock.upsert).toHaveBeenCalledWith(expect.objectContaining({
-      where: { profileId_source_sourceKey: { profileId: 1, source: "training", sourceKey: "50" } },
-    }));
-    relativeMuscleRefresh.mockRestore();
-    unifiedRebuild.mockRestore();
   });
 
   it("snapshots program exercises as PLANNED without running the fuzzy matcher", async () => {

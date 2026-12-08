@@ -677,7 +677,7 @@ async function recalculateModelEpisodeProduction(
       latestModeledDate: calculation.latestModeledDate,
       resolvedUntil: calculation.latestModeledDate,
       continuityStatus: calculation.continuityStatus,
-      recoveryRequired: calculation.unknownIntervals.length > 0,
+      recoveryRequired: calculation.unknownIntervals.some((interval) => interval.recoveryRequired),
       unknownIntervals: calculation.unknownIntervals,
       // Candidate refresh dependency must use the effective replay boundary.
       // An invalid D-1 predecessor forces a full replay from episode.startDate,

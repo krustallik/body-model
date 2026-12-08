@@ -19,7 +19,9 @@ import { TrainingRepository } from "./training.repository";
 import { recordExperimentalStrengthGlycogenDemandShadowBySessionId } from "./experimental-strength-glycogen-demand-shadow.service";
 import { recordExperimentalStrengthEnergyShadowBySessionId } from "./experimental-strength-energy-shadow.service";
 import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
+import { dueDailyModelRefreshLocalDate } from "./model-refresh-schedule";
 import {
+  enqueueManualModelRecalculationInTransaction,
   enqueueTrainingSourceChangeInTransaction,
   isManualModelRecalculationGenerationPending,
   readTrainingSourceChanges,
@@ -841,7 +843,59 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
   }
 }
 
+const DAILY_SCHEDULER_INTERVAL_MS = 60_000;
+let nextDailySchedulerAt = 0;
+
+/**
+ * Once each profile's local day reaches its staggered slot, queue exactly one
+ * full recalculation for that local date. The queue then runs it on the single
+ * serialized worker, so only one heavy replay runs on the server at a time.
+ * A live lease is skipped and retried on a later tick.
+ */
+export async function scheduleDailyModelRecalculations(now = new Date()): Promise<number> {
+  const episodes = await prisma.modelEpisode.findMany({
+    where: { active: true },
+    select: { profileId: true, timezone: true, startDate: true },
+  });
+  let scheduled = 0;
+  for (const episode of episodes) {
+    const localDate = dueDailyModelRefreshLocalDate({ profileId: episode.profileId, now, timezone: episode.timezone });
+    if (localDate === null) continue;
+    const queued = await prisma.$transaction(async (tx) => {
+      await new PhysiologyV7PersistenceRepository(tx).lockProfile(episode.profileId);
+      const job = await tx.trainingRefreshJob.findUnique({
+        where: { profileId: episode.profileId },
+        select: { dailyRecalculationLocalDate: true, leaseToken: true, leaseUntil: true },
+      });
+      if (job?.dailyRecalculationLocalDate === localDate) return false;
+      if (job?.leaseToken && job.leaseUntil && job.leaseUntil.getTime() > now.getTime()) return false;
+      await enqueueManualModelRecalculationInTransaction(tx, {
+        profileId: episode.profileId,
+        dirtyFromDate: episode.startDate,
+      });
+      await tx.trainingRefreshJob.update({
+        where: { profileId: episode.profileId },
+        data: { dailyRecalculationLocalDate: localDate },
+      });
+      return true;
+    }, { maxWait: 10_000, timeout: 15_000 });
+    if (queued) {
+      scheduled += 1;
+      logEvent("info", "model_daily_recalculation_scheduled", { profileId: episode.profileId, localDate });
+    }
+  }
+  return scheduled;
+}
+
 export async function processNextTrainingRefreshJob(hooks: TrainingRefreshWorkerHooks = {}): Promise<boolean> {
+  if (Date.now() >= nextDailySchedulerAt) {
+    nextDailySchedulerAt = Date.now() + DAILY_SCHEDULER_INTERVAL_MS;
+    try {
+      await scheduleDailyModelRecalculations();
+    } catch (error) {
+      logEvent("error", "model_daily_recalculation_schedule_failed", { errorType: safeErrorType(error) });
+    }
+  }
   await finalizeExpiredLiveTrainingSessions();
   await reconcileLegacyStepperPublicationBlocksForRecovery();
   await reconcileOrphanActiveEnergyConvergenceBlocks();
@@ -1002,7 +1056,8 @@ export async function runTrainingRefreshLivenessRecovery(
 }
 
 export function startTrainingRefreshWorker(): void {
-  if (trainingRefreshWorkerStarted || process.env.NODE_ENV !== "production") return;
+  // Callers gate startup (production, or an explicit local opt-in in instrumentation).
+  if (trainingRefreshWorkerStarted) return;
   trainingRefreshWorkerStarted = true;
   logEvent("info", "training_refresh_worker_ready", { pollIntervalMs: POLL_INTERVAL_MS });
   // Keep liveness observation independent from the serialized rebuild loop so

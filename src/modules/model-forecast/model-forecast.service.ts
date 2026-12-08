@@ -2,10 +2,9 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { getModelHistory, getModelStatus } from "@/modules/model-episodes/model-episode.service";
 import {
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
-  trainingRefreshWorkerOwnsGeneration,
 } from "@/modules/training/training-refresh-queue";
 import { isOccupationalCategory } from "@/model/occupational-activity";
 import {
@@ -111,12 +110,9 @@ export async function getForecastContext(input: {
   const v7 = latestDate === null
     ? null
     : await new PhysiologyV7PersistenceRepository(client).readDay(input.profileId, latestDate).catch(() => null);
-  const workerOwnsGeneration = await trainingRefreshWorkerOwnsGeneration(
-    client,
-    input.profileId,
-    trainingFence?.requestedGeneration,
-  );
-  if ((isTrainingRefreshPending(trainingFence) && !workerOwnsGeneration)
+  // Only a live Training worker lease can be rewriting the saved rows. A
+  // pending or stale generation is served from the last saved state.
+  if (isTrainingRefreshRunning(trainingFence)
       || await trainingRefreshFenceChanged(client, input.profileId, trainingFence)) {
     throw new ForecastContextTrainingRefreshPendingError();
   }
@@ -388,10 +384,10 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     throw new ModelEpisodeNotFoundError();
   }
   const trainingFence = await readTrainingRefreshVisibilityFence(client, episode.profileId);
-  if (isTrainingRefreshPending(trainingFence)) return blockedV2({
+  if (isTrainingRefreshRunning(trainingFence)) return blockedV2({
     episode,
     reasonCode: "unified-v4-not-current",
-    reason: "Training source changes are waiting for the durable model refresh.",
+    reason: "Training refresh is rewriting the saved model; the forecast resumes when it finishes.",
   });
   const now = request.now ?? new Date();
   const latestCompletedDate = latestCompletedLocalDate(now, episode.timezone);
@@ -409,17 +405,12 @@ export async function forecastModelEpisodeWithInternalArtifacts(
       unifiedPublicationBlockedFromDate: true,
     },
   });
+  // Staleness and failed-refresh blockers are warnings on the model status, not
+  // reasons to withhold the forecast. Only the structural rollout contract gates.
   const v4IsCurrent = lifecycle !== null
     && lifecycle.unifiedTargetRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION
     && lifecycle.unifiedRolloutEpoch > 0
-    && lifecycle.unifiedPublishedRolloutEpoch === lifecycle.unifiedRolloutEpoch
-    && lifecycle.productionStaleFromDate === null
-    && lifecycle.productionPublishedGeneration === lifecycle.invalidationGeneration
-    && lifecycle.unifiedPublishedGeneration === lifecycle.invalidationGeneration
-    && lifecycle.unifiedPublicationBlockedFromDate === null
-    && (lifecycle.staleFromDate === null
-      || lifecycle.staleFromDate < episode.startDate
-      || lifecycle.staleFromDate > latestCompletedDate);
+    && lifecycle.unifiedPublishedRolloutEpoch === lifecycle.unifiedRolloutEpoch;
   if (!v4IsCurrent) return blockedV2({
     episode,
     reasonCode: "unified-v4-not-current",
@@ -758,15 +749,10 @@ export async function forecastModelEpisodeWithInternalArtifacts(
       || finalLifecycle.unifiedPublishedRolloutEpoch !== lifecycle.unifiedPublishedRolloutEpoch
       || finalLifecycle.unifiedRolloutEpoch !== lifecycle.unifiedRolloutEpoch
       || finalLifecycle.unifiedTargetRevision !== UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION
-      || finalLifecycle.productionStaleFromDate !== null
-      || finalLifecycle.productionPublishedGeneration !== finalLifecycle.invalidationGeneration
-      || finalLifecycle.unifiedPublicationBlockedFromDate !== null
-      || (finalLifecycle.staleFromDate !== null
-        && finalLifecycle.staleFromDate >= episode.startDate
-        && finalLifecycle.staleFromDate <= latestCompletedDate)) {
+      ) {
     return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Unified V4 became stale while the forecast was being computed." });
   }
-  if (isTrainingRefreshPending(await readTrainingRefreshVisibilityFence(client, episode.profileId))
+  if (isTrainingRefreshRunning(await readTrainingRefreshVisibilityFence(client, episode.profileId))
       || await trainingRefreshFenceChanged(client, episode.profileId, trainingFence)) {
     return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Training source changes arrived while the forecast was being computed." });
   }

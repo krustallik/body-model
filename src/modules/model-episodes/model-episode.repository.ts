@@ -430,7 +430,7 @@ function toUnknownInterval(record: UnknownIntervalRecord): UnknownIntervalDto {
     postGapObservedDayCount: record.postGapObservedDayCount,
     postGapObservationDates: stringArray(record.postGapObservationDates),
     missingTransitionFields: stringArray(record.missingTransitionFields),
-    recoveryRequired: record.recoveryRequired as true,
+    recoveryRequired: record.recoveryRequired,
     durationDays: unknownIntervalDurationDays(record),
     open: record.endDate === null,
   };
@@ -1206,9 +1206,9 @@ export class ModelEpisodeRepository {
       currentLeanTissueKg: productionCurrent && !fenceUnstable ? latest?.leanTissueKg ?? null : null,
       currentDynamicRmrKcalPerDay: productionCurrent && !fenceUnstable ? latest?.dynamicRmrKcalPerDay ?? null : null,
       currentModeledTdeeKcalPerDay: productionCurrent && !fenceUnstable ? latest?.energyExpenditureKcal ?? null : null,
-      continuityStatus: fenceUnstable || intervalDtos.length > 0 ? "awaiting-recovery" : "resolved",
+      continuityStatus: fenceUnstable || intervalDtos.some((interval) => interval.recoveryRequired) ? "awaiting-recovery" : "resolved",
       lastResolvedDate: fenceUnstable ? null : episode.latestModeledDate,
-      recoveryRequired: fenceUnstable || intervalDtos.length > 0,
+      recoveryRequired: fenceUnstable || intervalDtos.some((interval) => interval.recoveryRequired),
       unknownIntervalCount: intervalDtos.length,
       unresolvedDayCount: intervalDtos.reduce((sum, interval) => sum + interval.durationDays, 0),
       postGapObservedDayCount: intervalDtos.reduce(

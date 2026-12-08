@@ -214,15 +214,16 @@ describe("forecast application service", () => {
     });
   });
 
-  it("blocks when the stale marker intersects the active episode history", async () => {
+  it("serves the saved model when a stale marker intersects the active episode history", async () => {
+    // Staleness is a warning on model status, never a reason to withhold the forecast.
+    repositories.loadSources.mockResolvedValue(sources([
+      sourceDay("2026-08-22"), sourceDay("2026-08-23"),
+    ]));
     const result = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, forecastClient({
       lifecycle: { staleFromDate: episode.startDate },
     }));
-    expect(result).toMatchObject({
-      status: "initial-state-unavailable",
-      forecastVersion: "experimental-forecast-v2",
-      reasonCode: "unified-v4-not-current",
-    });
+    expect(result.reasonCode).not.toBe("unified-v4-not-current");
+    expect(result.status).toBe("ok");
   });
 
   it("returns awaiting explicitly when an unresolved gap has no current recovery", async () => {

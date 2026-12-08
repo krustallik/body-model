@@ -13,8 +13,6 @@ const routeMocks = vi.hoisted(() => ({
   reject: vi.fn(),
   rejectAndPublish: vi.fn(),
   activateVisibility: vi.fn(),
-  recordShadow: vi.fn(),
-  publishActiveEnergy: vi.fn(),
 }));
 
 vi.mock("@/modules/auth/access", () => routeMocks.auth);
@@ -28,12 +26,6 @@ vi.mock("@/modules/training/stepper-reconciliation-action.service", () => ({
 }));
 vi.mock("@/modules/model-episodes/selection-v1-episode-ops", () => ({
   activateConfirmedReconciliationVisibilityV1: routeMocks.activateVisibility,
-}));
-vi.mock("@/modules/profile/experimental-stepper-active-energy-shadow.service", () => ({
-  recordExperimentalStepperActiveEnergyShadowsForWorkouts: routeMocks.recordShadow,
-}));
-vi.mock("@/modules/activity/active-energy-publication", () => ({
-  publishActiveEnergyChangesV1: routeMocks.publishActiveEnergy,
 }));
 
 import { POST as confirm } from "@/app/api/v1/training/stepper-reconciliation/confirm/route";
@@ -53,10 +45,8 @@ describe("Stepper reconciliation write routes", () => {
     routeMocks.prisma.stepperReconciliationCandidate.findMany.mockResolvedValue([]);
     routeMocks.confirm.mockResolvedValue(undefined);
     routeMocks.reject.mockResolvedValue(undefined);
-    routeMocks.rejectAndPublish.mockResolvedValue({ modelPublicationStatus: "current" });
+    routeMocks.rejectAndPublish.mockResolvedValue({ modelPublicationStatus: "stale" });
     routeMocks.activateVisibility.mockResolvedValue(undefined);
-    routeMocks.recordShadow.mockResolvedValue(undefined);
-    routeMocks.publishActiveEnergy.mockResolvedValue(true);
   });
 
   it("rejects malformed confirmation input before reconciliation or visibility side effects", async () => {
@@ -69,39 +59,27 @@ describe("Stepper reconciliation write routes", () => {
     });
     expect(routeMocks.confirm).not.toHaveBeenCalled();
     expect(routeMocks.activateVisibility).not.toHaveBeenCalled();
-    expect(routeMocks.recordShadow).not.toHaveBeenCalled();
-    expect(routeMocks.publishActiveEnergy).not.toHaveBeenCalled();
   });
 
-  it("confirms normally while leaving visibility activation untouched", async () => {
+  it("confirms normally, leaves visibility untouched, and never publishes Active Energy inline", async () => {
     const response = await confirm(jsonRequest({ manualWorkoutId: 31, garminWorkoutId: 44 }));
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ ok: true, activated: false, modelPublicationStatus: "current" });
+    await expect(response.json()).resolves.toEqual({ ok: true, activated: false, modelPublicationStatus: "stale" });
     expect(routeMocks.confirm).toHaveBeenCalledExactlyOnceWith(routeMocks.prisma, {
       profileId: 1,
       manualWorkoutId: 31,
       garminWorkoutId: 44,
     });
     expect(routeMocks.activateVisibility).not.toHaveBeenCalled();
-    expect(routeMocks.recordShadow).toHaveBeenCalledExactlyOnceWith({
-      workoutIds: [31, 44],
-      profileId: 1,
-    });
-    expect(routeMocks.publishActiveEnergy).toHaveBeenCalledExactlyOnceWith({
-      profileId: 1,
-      activeEnergyCandidateScope: { strengthSessionIds: [], workoutIds: [31, 44] },
-    });
   });
 
-  it("reports a stale model publication after a persisted confirmation", async () => {
-    routeMocks.publishActiveEnergy.mockResolvedValueOnce(false);
+  it("reports a stale model after a persisted confirmation without a second publication attempt", async () => {
     const response = await confirm(jsonRequest({ manualWorkoutId: 31, garminWorkoutId: 44 }));
 
     expect(response.status).toBe(200);
     await expect(response.json()).resolves.toEqual({ ok: true, activated: false, modelPublicationStatus: "stale" });
     expect(routeMocks.confirm).toHaveBeenCalledOnce();
-    expect(routeMocks.publishActiveEnergy).toHaveBeenCalledOnce();
   });
 
   it("runs explicitly authorized visibility activation once with the selected generation", async () => {
@@ -113,7 +91,7 @@ describe("Stepper reconciliation write routes", () => {
     }));
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ ok: true, activated: true, modelPublicationStatus: "current" });
+    await expect(response.json()).resolves.toEqual({ ok: true, activated: true, modelPublicationStatus: "stale" });
     expect(routeMocks.confirm).toHaveBeenCalledExactlyOnceWith(routeMocks.prisma, {
       profileId: 1,
       manualWorkoutId: 31,
@@ -129,14 +107,9 @@ describe("Stepper reconciliation write routes", () => {
     expect(routeMocks.confirm.mock.invocationCallOrder[0]).toBeLessThan(
       routeMocks.activateVisibility.mock.invocationCallOrder[0]!,
     );
-    expect(routeMocks.recordShadow).toHaveBeenCalledExactlyOnceWith({
-      workoutIds: [31, 44],
-      profileId: 1,
-    });
-    expect(routeMocks.publishActiveEnergy).toHaveBeenCalledExactlyOnceWith({ profileId: 1 });
   });
 
-  it("maps an already-confirmed domain conflict and does not publish or activate", async () => {
+  it("maps an already-confirmed domain conflict and does not activate visibility", async () => {
     routeMocks.confirm.mockRejectedValueOnce(new Error("already confirmed"));
 
     const response = await confirm(jsonRequest({ manualWorkoutId: 31, garminWorkoutId: 44 }));
@@ -144,11 +117,9 @@ describe("Stepper reconciliation write routes", () => {
     expect(response.status).toBe(409);
     await expect(response.json()).resolves.toEqual({ error: "already confirmed" });
     expect(routeMocks.activateVisibility).not.toHaveBeenCalled();
-    expect(routeMocks.recordShadow).not.toHaveBeenCalled();
-    expect(routeMocks.publishActiveEnergy).not.toHaveBeenCalled();
   });
 
-  it("stops authorized follow-up publication when activation fails", async () => {
+  it("stops authorized activation when activation fails", async () => {
     routeMocks.activateVisibility.mockRejectedValueOnce(new Error("activation failed"));
 
     const response = await confirm(jsonRequest({
@@ -167,8 +138,6 @@ describe("Stepper reconciliation write routes", () => {
       manualWorkoutId: 31,
       garminWorkoutId: 44,
     });
-    expect(routeMocks.recordShadow).not.toHaveBeenCalled();
-    expect(routeMocks.publishActiveEnergy).not.toHaveBeenCalled();
   });
 
   it("rejects malformed rejection input without loading or mutating a candidate group", async () => {
@@ -207,12 +176,12 @@ describe("Stepper reconciliation write routes", () => {
     const response = await reject(jsonRequest({ groupId: 70 }));
 
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ ok: true, modelPublicationStatus: "current" });
+    await expect(response.json()).resolves.toEqual({ ok: true, modelPublicationStatus: "stale" });
     expect(routeMocks.rejectAndPublish).toHaveBeenCalledExactlyOnceWith({ profileId: 1, groupId: 70 });
     expect(routeMocks.activateVisibility).not.toHaveBeenCalled();
   });
 
-  it("reports stale publication after a persisted reconciliation rejection", async () => {
+  it("reports stale model state after a persisted reconciliation rejection", async () => {
     routeMocks.rejectAndPublish.mockResolvedValueOnce({ modelPublicationStatus: "stale" });
 
     const response = await reject(jsonRequest({ groupId: 70 }));
@@ -222,14 +191,12 @@ describe("Stepper reconciliation write routes", () => {
     expect(routeMocks.rejectAndPublish).toHaveBeenCalledExactlyOnceWith({ profileId: 1, groupId: 70 });
   });
 
-  it("does not emit shadow or publication side effects when group rejection fails", async () => {
+  it("maps a failed group rejection to a server error", async () => {
     routeMocks.rejectAndPublish.mockRejectedValueOnce(new Error("database write failed"));
 
     const response = await reject(jsonRequest({ groupId: 70 }));
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({ error: "internal_error" });
-    expect(routeMocks.recordShadow).not.toHaveBeenCalled();
-    expect(routeMocks.publishActiveEnergy).not.toHaveBeenCalled();
   });
 });

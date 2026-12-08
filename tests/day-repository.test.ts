@@ -130,125 +130,26 @@ function fixture() {
 }
 
 describe("DailyMetricRepository", () => {
-  it("repairs all daily publication dependencies before publishing Active Energy and Unified", async () => {
-    const order: string[] = [];
-    vi.mocked(stepperActiveEnergyShadow.recordExperimentalStepperActiveEnergyShadowsForMassWindow)
-      .mockImplementation(async () => { order.push("stepper-energy"); return []; });
-    vi.mocked(strengthTraining.recordExperimentalStrengthShadowsForWeightDate)
-      .mockImplementation(async () => { order.push("strength-energy-and-glycogen-demand"); return []; });
-    vi.mocked(stepperGlycogenShadow.recordExperimentalStepperGlycogenDemandShadowsForLocalDate)
-      .mockImplementation(async () => { order.push("stepper-glycogen-demand"); });
-    vi.mocked(glycogenStateShadow.recordExperimentalGlycogenStateShadow)
-      .mockImplementation(async () => { order.push("glycogen-state"); });
-    vi.mocked(relativeMuscleShadow.rebuildAuthoritativeRelativeMuscleTrajectory)
-      .mockImplementation(async () => { order.push("relative-muscle"); });
-    vi.mocked(activeEnergyPublication.publishActiveEnergyChangesV1)
-      .mockImplementation(async () => { order.push("publish"); return true; });
-
-    const lifecycle = {
-      readUnifiedPublicationBlockToken: vi.fn().mockResolvedValue({ revision: 2, fromDate: "2026-08-22" }),
-      hasUnifiedPublicationBlocks: vi.fn().mockResolvedValue(false),
-      blockUnifiedPublication: vi.fn(),
-      clearUnifiedPublicationBlock: vi.fn().mockResolvedValue(true),
-    } as unknown as InstanceType<typeof PhysiologyV7PersistenceRepository>;
-    await expect(replayProductionDailyMetricShadowsV1(1, "2026-08-22", lifecycle, {
-      weightSourceChanged: true, affectedWorkoutIds: [420],
-    })).resolves.toBe("current");
-
-    expect(order).toEqual([
-      "stepper-energy",
-      "strength-energy-and-glycogen-demand",
-      "stepper-glycogen-demand",
-      "glycogen-state",
-      "relative-muscle",
-      "publish",
-    ]);
-    expect(activeEnergyPublication.publishActiveEnergyChangesV1).toHaveBeenCalledWith({
-      profileId: 1,
-      activeEnergyCandidateScope: { strengthSessionIds: [], workoutIds: [420] },
-    });
-    expect(lifecycle.clearUnifiedPublicationBlock).toHaveBeenCalledWith({
-      profileId: 1, source: "day", sourceKey: "2026-08-22", expectedRevision: 2,
-      expectedFromDate: "2026-08-22",
-    });
-  });
-
-  it("skips mass-dependent candidate refresh when a day edit did not change weight", async () => {
+  it("a day write never replays the model or publishes Active Energy inline and reports stale", async () => {
+    vi.mocked(activeEnergyPublication.publishActiveEnergyChangesV1).mockClear();
     vi.mocked(stepperActiveEnergyShadow.recordExperimentalStepperActiveEnergyShadowsForMassWindow).mockClear();
-    vi.mocked(strengthTraining.recordExperimentalStrengthShadowsForWeightDate).mockClear();
-    vi.mocked(activeEnergyPublication.publishActiveEnergyChangesV1).mockResolvedValue(true);
+    vi.mocked(glycogenStateShadow.recordExperimentalGlycogenStateShadow).mockClear();
+    vi.mocked(relativeMuscleShadow.rebuildAuthoritativeRelativeMuscleTrajectory).mockClear();
     const lifecycle = {
-      readUnifiedPublicationBlockToken: vi.fn().mockResolvedValue({ revision: 3, fromDate: "2026-08-22" }),
-      clearUnifiedPublicationBlock: vi.fn().mockResolvedValue(true),
-      hasUnifiedPublicationBlocks: vi.fn().mockResolvedValue(false),
-      blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
+      readUnifiedPublicationBlockToken: vi.fn(),
+      hasUnifiedPublicationBlocks: vi.fn(),
+      blockUnifiedPublication: vi.fn(),
+      clearUnifiedPublicationBlock: vi.fn(),
     } as unknown as InstanceType<typeof PhysiologyV7PersistenceRepository>;
 
-    await expect(replayProductionDailyMetricShadowsV1(1, "2026-08-22", lifecycle, { affectedWorkoutIds: [] })).resolves.toBe("current");
+    await expect(replayProductionDailyMetricShadowsV1(1, "2026-08-22")).resolves.toBe("stale");
+    expect(lifecycle.readUnifiedPublicationBlockToken).not.toHaveBeenCalled();
 
+    expect(activeEnergyPublication.publishActiveEnergyChangesV1).not.toHaveBeenCalled();
     expect(stepperActiveEnergyShadow.recordExperimentalStepperActiveEnergyShadowsForMassWindow).not.toHaveBeenCalled();
-    expect(strengthTraining.recordExperimentalStrengthShadowsForWeightDate).not.toHaveBeenCalled();
-    expect(activeEnergyPublication.publishActiveEnergyChangesV1).toHaveBeenCalledWith({
-      profileId: 1,
-      activeEnergyCandidateScope: { strengthSessionIds: [], workoutIds: [] },
-    });
-  });
-
-  it("refreshes weight dependencies and uses full candidate fallback for an unknown pending fence", async () => {
-    vi.mocked(stepperActiveEnergyShadow.recordExperimentalStepperActiveEnergyShadowsForMassWindow)
-      .mockClear().mockResolvedValue([420]);
-    vi.mocked(strengthTraining.recordExperimentalStrengthShadowsForWeightDate)
-      .mockClear().mockResolvedValue([430]);
-    vi.mocked(activeEnergyPublication.publishActiveEnergyChangesV1).mockClear().mockResolvedValue(true);
-    const lifecycle = {
-      readUnifiedPublicationBlockToken: vi.fn().mockResolvedValue({ revision: 5, fromDate: "2026-08-21" }),
-      clearUnifiedPublicationBlock: vi.fn().mockResolvedValue(true),
-      hasUnifiedPublicationBlocks: vi.fn().mockResolvedValue(false),
-      blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
-    } as unknown as InstanceType<typeof PhysiologyV7PersistenceRepository>;
-
-    await expect(replayProductionDailyMetricShadowsV1(1, "2026-08-22", lifecycle, {
-      weightSourceChanged: true,
-    })).resolves.toBe("current");
-
-    expect(stepperActiveEnergyShadow.recordExperimentalStepperActiveEnergyShadowsForMassWindow)
-      .toHaveBeenCalledWith({ profileId: 1, measurementDates: ["2026-08-22"] });
-    expect(strengthTraining.recordExperimentalStrengthShadowsForWeightDate)
-      .toHaveBeenCalledWith({ profileId: 1, date: "2026-08-22", refreshHistoricalAsOfFallback: true });
-    expect(activeEnergyPublication.publishActiveEnergyChangesV1).toHaveBeenCalledWith({ profileId: 1 });
-  });
-
-  it("restores the day retry fence when publication fails and shared block state becomes unreadable", async () => {
-    vi.mocked(activeEnergyPublication.publishActiveEnergyChangesV1)
-      .mockRejectedValueOnce(new Error("publication failed"));
-    const lifecycle = {
-      readUnifiedPublicationBlockToken: vi.fn().mockResolvedValue({ revision: 4, fromDate: "2026-08-21" }),
-      clearUnifiedPublicationBlock: vi.fn().mockResolvedValue(true),
-      hasUnifiedPublicationBlocks: vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("block read failed")),
-      blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
-    } as unknown as InstanceType<typeof PhysiologyV7PersistenceRepository>;
-
-    await expect(replayProductionDailyMetricShadowsV1(1, "2026-08-22", lifecycle)).rejects.toThrow("publication failed");
-
-    expect(lifecycle.blockUnifiedPublication).toHaveBeenCalledWith({
-      profileId: 1, fromDate: "2026-08-21", source: "day", sourceKey: "2026-08-22",
-    });
-  });
-
-  it("restores the day retry fence when publication returns stale and the final block read fails", async () => {
-    vi.mocked(activeEnergyPublication.publishActiveEnergyChangesV1).mockResolvedValueOnce(false);
-    const lifecycle = {
-      readUnifiedPublicationBlockToken: vi.fn().mockResolvedValue({ revision: 4, fromDate: "2026-08-21" }),
-      clearUnifiedPublicationBlock: vi.fn().mockResolvedValue(true),
-      hasUnifiedPublicationBlocks: vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error("block read failed")),
-      blockUnifiedPublication: vi.fn().mockResolvedValue(undefined),
-    } as unknown as InstanceType<typeof PhysiologyV7PersistenceRepository>;
-
-    await expect(replayProductionDailyMetricShadowsV1(1, "2026-08-22", lifecycle)).rejects.toThrow("block read failed");
-
-    expect(lifecycle.blockUnifiedPublication).toHaveBeenCalledWith({
-      profileId: 1, fromDate: "2026-08-21", source: "day", sourceKey: "2026-08-22",
-    });
+    expect(glycogenStateShadow.recordExperimentalGlycogenStateShadow).not.toHaveBeenCalled();
+    expect(relativeMuscleShadow.rebuildAuthoritativeRelativeMuscleTrajectory).not.toHaveBeenCalled();
+    expect(lifecycle.clearUnifiedPublicationBlock).not.toHaveBeenCalled();
   });
 
   it("lists newest records with filters and serializes Prisma decimals", async () => {

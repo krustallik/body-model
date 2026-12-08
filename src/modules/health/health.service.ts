@@ -5,20 +5,7 @@ import type { TimestampedHealthMetricSample } from "./normalize-shortcut-range-p
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { errorDiagnosticFields, errorKind, logEvent } from "@/lib/logger";
 import { trainingService } from "@/modules/training/training.service";
-import {
-  recordExperimentalStepperActiveEnergyShadowsForMassWindow,
-  recordExperimentalStepperActiveEnergyShadowsForWorkouts,
-} from "@/modules/profile/experimental-stepper-active-energy-shadow.service";
-import {
-  enqueueHealthStrengthRefreshForTraining,
-  recordExperimentalStrengthShadowsForChangedInputs,
-} from "@/modules/training/training.service";
-import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
-import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
-import { recordExperimentalLocalHypertrophyResponseShadow } from "@/modules/model-episodes/experimental-local-hypertrophy-response-shadow.service";
-import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
-import { recordExperimentalFfmRetentionShadow } from "@/modules/model-episodes/experimental-ffm-retention-shadow.service";
-import { publishActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
+import { enqueueHealthStrengthRefreshForTraining } from "@/modules/training/training.service";
 import { persistStepperReconciliationV1 } from "@/modules/training/stepper-reconciliation.service";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { prisma } from "@/lib/db/prisma";
@@ -230,7 +217,6 @@ export async function syncHealthData(
     failedPublicationDates.add(date);
   };
   const stageTimer = createHealthSyncStageTimer(options.assertRefreshLease);
-  const activeEnergySessionIds = new Set<number>();
   const activeEnergyWorkoutIds = new Set(chronologicalDates.flatMap(({ affectedWorkoutIds }) => affectedWorkoutIds ?? []));
   const healthBlockTokens = new Map<string, { revision: number; fromDate: string } | null>();
   const healthPublicationLifecycle = isPersistentRepository
@@ -296,133 +282,34 @@ export async function syncHealthData(
     });
   }
 
-  try {
-    // Source reconciliation already returns exact changed Workout IDs. Health
-    // sync adds only steppers whose selected snapshot bracket or overlapping
-    // step intervals changed, including candidates on neighboring dates.
-    await stageTimer.run("stepper-active-energy-shadow", () =>
-      recordExperimentalStepperActiveEnergyShadowsForWorkouts({
-        workoutIds: [...dateActiveEnergyWorkoutIds], profileId,
-      }));
-  } catch (error) {
-    markRequiredFailure(date.date);
-    logEvent("warn", "experimental_stepper_active_energy_shadow_failed", {
-      stage: "stepper-active-energy-shadow",
-      ...errorDiagnosticFields(error),
-    });
-  }
 
   }
 
-  if (isPersistentRepository && trainingRefreshPending) {
-    // Training's durable generation owns strength Active Energy and the full
-    // downstream suffix rebuild. Letting Health write this shared candidate
-    // while the Training lease is pending would either violate that fence or
-    // keep Health retrying on the Training worker guard. Its generation gate
-    // keeps readers stale until the Training worker republishes the suffix.
-    logEvent("info", "health_strength_active_energy_refresh_deferred", {
-      stage: "strength-active-energy-shadow-refresh",
-      reason: "training-refresh-pending",
-    });
+  if (isPersistentRepository) {
+    // Health writes never replay model or strength Active Energy inline. The
+    // weight/session change is recorded as durable Training refresh evidence
+    // (idempotent per Health queue generation); the Training worker applies it
+    // on the staggered daily slot or on a manual recalculation. Until then the
+    // readers report the model as stale rather than recalculating on write.
     const weightChangedDates = chronologicalDates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
     const affectedStrengthSessionIds = [...new Set(chronologicalDates.flatMap(({ affectedStrengthSessionIds }) => affectedStrengthSessionIds ?? []))];
     const affectedStrengthSessionEventInstants = [...new Set(chronologicalDates.flatMap(({ affectedStrengthSessionEventInstants }) => affectedStrengthSessionEventInstants ?? []))];
-    try {
-      await stageTimer.run("strength-active-energy-shadow-handoff", () => enqueueHealthStrengthRefreshForTraining({
-        profileId,
-        dates: weightChangedDates,
-        sessionIds: affectedStrengthSessionIds,
-        eventInstants: affectedStrengthSessionEventInstants,
-        ...(options.sourceRefreshGeneration === undefined ? {} : { sourceRefreshGeneration: options.sourceRefreshGeneration }),
-      }));
-    } catch (error) {
-      for (const date of chronologicalDates) markRequiredFailure(date.date);
-      logEvent("warn", "experimental_strength_active_energy_handoff_failed", {
-        stage: "strength-active-energy-shadow-handoff",
-        ...errorDiagnosticFields(error),
-      });
-    }
-  } else if (isPersistentRepository) {
-    const weightChangedDates = chronologicalDates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
-    const affectedStrengthSessionIds = [...new Set(chronologicalDates.flatMap(({ affectedStrengthSessionIds }) => affectedStrengthSessionIds ?? []))];
-    try {
-      const refreshedSessionIds = weightChangedDates.length === 0 && affectedStrengthSessionIds.length === 0 ? [] : await stageTimer.run("strength-active-energy-shadow", () =>
-        recordExperimentalStrengthShadowsForChangedInputs({ dates: weightChangedDates, sessionIds: affectedStrengthSessionIds, profileId }));
-      for (const sessionId of refreshedSessionIds) activeEnergySessionIds.add(sessionId);
-    } catch (error) {
-      for (const date of chronologicalDates) markRequiredFailure(date.date);
-      logEvent("warn", "experimental_strength_active_energy_refresh_failed", {
-        stage: "strength-active-energy-shadow-refresh",
-        ...errorDiagnosticFields(error),
-      });
-    }
-  }
-
-  for (const date of chronologicalDates) {
-  if (!isPersistentRepository) continue;
-
-  try {
-    // Shadow-only MS100 stepper glycogen demand; never feeds TDEE/forecast.
-    await stageTimer.run("stepper-glycogen-demand-shadow", () =>
-      recordExperimentalStepperGlycogenDemandShadowsForLocalDate({ date: date.date, profileId }));
-  } catch (error) {
-    markRequiredFailure(date.date);
-    logEvent("warn", "experimental_stepper_glycogen_demand_shadow_failed", {
-      stage: "stepper-glycogen-demand-shadow",
-      ...errorDiagnosticFields(error),
-    });
-  }
-
-  try {
-    // Shadow-only FFM/slow-nonfat retention; never feeds TDEE/forecast/Hall mean.
-    await stageTimer.run("ffm-retention-shadow", () => recordExperimentalFfmRetentionShadow({ date: date.date, profileId }));
-  } catch (error) {
-    logEvent("warn", "experimental_ffm_retention_shadow_failed", {
-      stage: "ffm-retention-shadow",
-      ...errorDiagnosticFields(error),
-    });
-  }
-
-  try {
-    // Shadow-only weekly local hypertrophy response; never feeds TDEE/forecast.
-    await stageTimer.run("local-hypertrophy-response-shadow", () =>
-      recordExperimentalLocalHypertrophyResponseShadow({ date: date.date, profileId }));
-  } catch (error) {
-    logEvent("warn", "experimental_local_hypertrophy_response_shadow_failed", {
-      stage: "local-hypertrophy-response-shadow",
-      ...errorDiagnosticFields(error),
-    });
-  }
-  }
-
-  // Glycogen is a stateful suffix. All same-batch source shadows above must be
-  // written before one chronological replay; replaying after each day would be
-  // redundant and makes a 30-day historical batch quadratic.
-  if (healthPublicationLifecycle !== null && chronologicalDates.length > 0) {
-    try {
-      await stageTimer.run("glycogen-state-suffix-rebuild", () =>
-        recordExperimentalGlycogenStateShadow({ date: chronologicalDates[0]!.date, profileId }));
-    } catch (error) {
-      markRequiredFailure(chronologicalDates[0]!.date);
-      logEvent("warn", "experimental_glycogen_state_shadow_failed", {
-        stage: "glycogen-state-shadow-rebuild",
-        ...errorDiagnosticFields(error),
-      });
-    }
-  }
-
-  // A health backfill can change exposure/coverage on an earlier date. Replay
-  // the episode-local Relative Muscle trajectory once after the full batch.
-  if (healthPublicationLifecycle !== null && chronologicalDates.length > 0) {
-    try {
-      await stageTimer.run("relative-muscle-suffix-rebuild", () =>
-        rebuildAuthoritativeRelativeMuscleTrajectory({ fromDate: chronologicalDates[0]!.date, profileId }));
-    } catch (error) {
-      markRequiredFailure(chronologicalDates[0]!.date);
-      logEvent("warn", "experimental_authoritative_muscle_suffix_rebuild_failed", {
-        stage: "relative-muscle-suffix-rebuild",
-        ...errorDiagnosticFields(error),
-      });
+    if (weightChangedDates.length > 0 || affectedStrengthSessionIds.length > 0) {
+      try {
+        await stageTimer.run("strength-active-energy-shadow-handoff", () => enqueueHealthStrengthRefreshForTraining({
+          profileId,
+          dates: weightChangedDates,
+          sessionIds: affectedStrengthSessionIds,
+          eventInstants: affectedStrengthSessionEventInstants,
+          ...(options.sourceRefreshGeneration === undefined ? {} : { sourceRefreshGeneration: options.sourceRefreshGeneration }),
+        }));
+      } catch (error) {
+        for (const date of chronologicalDates) markRequiredFailure(date.date);
+        logEvent("warn", "experimental_strength_active_energy_handoff_failed", {
+          stage: "strength-active-energy-shadow-handoff",
+          ...errorDiagnosticFields(error),
+        });
+      }
     }
   }
 
@@ -430,26 +317,9 @@ export async function syncHealthData(
     let healthBlocksClearedForPublication = false;
     let healthBlockRestoreAttempted = false;
     let healthPublicationFence: { invalidationGeneration: number; updatedAt: string } | null = null;
-    try {
-      const weightChangedDates = chronologicalDates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
-      const measurementDates = options.measurementDates ?? weightChangedDates.map(({ date }) => date);
-      const changedWeightDateSet = new Set(weightChangedDates.map(({ date }) => date));
-      const measurementInstants = options.measurementInstants ?? [...changedWeightDateSet]
-        .flatMap((date) => metricSamplesByDate?.get(date) ?? [])
-        .filter((sample) => sample.metric === "weight-kg")
-        .map((sample) => new Date(sample.timestamp))
-        .filter((instant) => Number.isFinite(instant.getTime()));
-      const refreshedWorkoutIds = measurementDates.length === 0 && measurementInstants.length === 0 ? [] : await stageTimer.run("stepper-mass-window-refresh", () =>
-        recordExperimentalStepperActiveEnergyShadowsForMassWindow({ measurementDates, measurementInstants, profileId }));
-      for (const workoutId of refreshedWorkoutIds) activeEnergyWorkoutIds.add(workoutId);
-    } catch (error) {
-      markRequiredFailure(chronologicalDates[0]!.date);
-      logEvent("warn", "experimental_stepper_mass_window_refresh_failed", {
-        stage: "stepper-mass-window-refresh",
-        ...errorDiagnosticFields(error),
-      });
-    }
-
+    // Stepper mass-window Active Energy is not replayed here. Weight changes
+    // are carried as durable Training refresh evidence (see the strength
+    // handoff above) and applied by the worker, never inline on the write.
     try {
       // Reconcile successful dates even when another date failed. Otherwise a
       // successful child refresh can leave a permanent blocker after the
@@ -480,38 +350,20 @@ export async function syncHealthData(
             || isTrainingRefreshPending(await readTrainingRefreshVisibilityFence(prisma, profileId))) {
           modelPublicationStatus = "stale";
         } else {
-          // Publish only after all batch mutations, reconciliation, and
-          // candidate refreshes; source transactions left the old generation
-          // stale before this attempt.
-          healthPublicationFence = await healthPublicationLifecycle.readUnifiedPublicationFence(profileId);
-          if (healthPublicationFence === null) throw new Error("Health publication lifecycle is unavailable.");
-          // The deferred Health queue persists dates, not affected candidate
-          // IDs. Keep its conservative recovery materialization until that
-          // evidence exists; ordinary sync requests carry exact IDs above.
-          const activeEnergyCandidateScope = options.persistedDates === undefined
-            ? {
-              strengthSessionIds: [...activeEnergySessionIds].sort((left, right) => left - right),
-              workoutIds: [...activeEnergyWorkoutIds].sort((left, right) => left - right),
-            }
-            : undefined;
-          const published = await stageTimer.run("active-energy-publication", () => publishActiveEnergyChangesV1({
-            profileId,
-            reuseCurrentProduction: true,
-            ...(activeEnergyCandidateScope === undefined ? {} : { activeEnergyCandidateScope }),
-            ...(options.publicationNow === undefined ? {} : { now: options.publicationNow }),
-            onLifecycleFenceChanged: (fence) => { healthPublicationFence = fence; },
-          }));
-          modelPublicationStatus = published ? "current" : "stale";
-          if (!published && !await healthPublicationLifecycle.hasUnifiedPublicationBlocks(profileId)) {
-            healthBlockRestoreAttempted = true;
-            await restoreHealthUnifiedPublicationBlocksV1({
-              profileId,
-              dates: chronologicalDates.map(({ date }) => date),
-              tokens: healthBlockTokens,
-              expectedFence: healthPublicationFence,
-              lifecycle: healthPublicationLifecycle,
-            });
-          }
+          // Health never publishes Active Energy inline. Its dependency
+          // evidence is already queued in Training's durable refresh (above),
+          // and the Training worker republishes on the daily slot or a manual
+          // recalculation. Until then the shared candidate stays stale.
+          // A sync that changed no weight, strength, or workout input leaves
+          // the shared model as it was; any changed input is stale until the
+          // Training worker applies its durable evidence.
+          const anyEnergyInputChanged = chronologicalDates.some((day) => day.weightSourceChanged === true
+            || (day.affectedWorkoutIds?.length ?? 0) > 0
+            || (day.affectedStrengthSessionIds?.length ?? 0) > 0);
+          modelPublicationStatus = anyEnergyInputChanged ? "stale" : "current";
+          logEvent("info", "active_energy_publication_deferred_to_refresh_worker", {
+            stage: "health-active-energy-publication",
+          });
         }
       }
     } catch (error) {

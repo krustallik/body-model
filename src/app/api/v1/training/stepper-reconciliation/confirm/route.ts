@@ -4,8 +4,6 @@ import { prisma } from "@/lib/db/prisma";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { confirmStepperReconciliationV1 } from "@/modules/training/stepper-reconciliation.service";
 import { activateConfirmedReconciliationVisibilityV1 } from "@/modules/model-episodes/selection-v1-episode-ops";
-import { recordExperimentalStepperActiveEnergyShadowsForWorkouts } from "@/modules/profile/experimental-stepper-active-energy-shadow.service";
-import { publishActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
 
 export const dynamic = "force-dynamic";
 
@@ -43,20 +41,13 @@ export async function POST(request: Request): Promise<Response> {
         garminWorkoutId: parsed.data.garminWorkoutId,
       });
     }
-    await recordExperimentalStepperActiveEnergyShadowsForWorkouts({
-      workoutIds: [parsed.data.manualWorkoutId, parsed.data.garminWorkoutId], profileId: principal.profileId,
-    });
-    const published = await publishActiveEnergyChangesV1({
-      profileId: principal.profileId,
-      ...(parsed.data.activateVisibility === true ? {} : { activeEnergyCandidateScope: {
-        strengthSessionIds: [],
-        workoutIds: [parsed.data.manualWorkoutId, parsed.data.garminWorkoutId],
-      } }),
-    });
+    // Confirm does not replay or publish Active Energy inline; the confirmed
+    // workouts' changes are persisted and applied by the Training worker's
+    // daily or manual recalculation, so the model is reported as stale here.
     return Response.json({
       ok: true,
       activated: parsed.data.activateVisibility === true,
-      modelPublicationStatus: published ? "current" : "stale",
+      modelPublicationStatus: "stale",
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "internal_error";

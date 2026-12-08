@@ -415,7 +415,8 @@ async function runHealthSyncAuditCleanupIfDue(): Promise<void> {
 
 /** Start the durable queue poller once per Node.js server instance. */
 export function startHealthSyncRefreshWorker(): void {
-  if (healthSyncRefreshWorkerStarted || process.env.NODE_ENV !== "production") return;
+  // Callers gate startup (production, or an explicit local opt-in in instrumentation).
+  if (healthSyncRefreshWorkerStarted) return;
   healthSyncRefreshWorkerStarted = true;
   logEvent("info", "health_sync_refresh_worker_ready", { pollIntervalMs: POLL_INTERVAL_MS });
   void (async () => {

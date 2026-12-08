@@ -6,7 +6,10 @@ export async function register(): Promise<void> {
   ]);
   const environment = getEnv();
   logEvent("info", "application_startup", { environment: environment.NODE_ENV });
-  if (environment.NODE_ENV === "production" && process.env.BODYCAST_DISABLE_BACKGROUND_WORKERS !== "1") {
+  // Background workers (model refresh queue, daily scheduler) run in production
+  // and in a local dev server that opts in with BODYCAST_BACKGROUND_WORKERS=1.
+  const workersAllowed = environment.NODE_ENV === "production" || process.env.BODYCAST_BACKGROUND_WORKERS === "1";
+  if (workersAllowed && process.env.BODYCAST_DISABLE_BACKGROUND_WORKERS !== "1") {
     const [
       { startHealthSyncRefreshWorker },
       { startTrainingRefreshWorker },

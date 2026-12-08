@@ -25,7 +25,7 @@ import type {
   ModelDaySourceQuality,
   PersistedEpisode,
 } from "./model-episode.types";
-import { analyzeStateContinuity } from "./unknown-intervals";
+import { analyzeStateContinuityThroughInBody } from "./unknown-intervals";
 
 export type EpisodeCalculation = {
   calibration: PersonalizationCalibrationResult;
@@ -141,6 +141,20 @@ export function simulateWithInBodyAnchors(input: {
   let state = input.initialState;
   let segmentStart = 0;
   for (let index = 0; index < input.days.length; index += 1) {
+    // A bridged gap leaves a calendar jump. The simulator needs consecutive
+    // days, so flush the contiguous segment and carry its last end state over
+    // the unknown days; the next dated report then anchors that carried state.
+    const jumpsGap = index > 0 && input.days[index].date !== addCalendarDays(input.days[index - 1].date, 1);
+    if (jumpsGap && index > segmentStart) {
+      const segment = simulateSegment(state, input.days.slice(segmentStart, index));
+      results.push(...segment);
+      const last = segment.at(-1);
+      if (last === undefined || last.status !== "complete") {
+        throw new InBodyStateAnchorError(`model day ${input.days[index - 1].date} is incomplete before a bridged gap`);
+      }
+      state = last.endState;
+      segmentStart = index;
+    }
     const anchor = anchorByDate.get(input.days[index].date);
     if (anchor === undefined) continue;
     const segment = simulateSegment(state, input.days.slice(segmentStart, index + 1));
@@ -179,14 +193,26 @@ export function calculateEpisodeHistory(input: {
     persistedCalibrationInputFingerprint: string | null;
   };
 }): EpisodeCalculation {
-  const continuity = analyzeStateContinuity(input.days, input.episode.ecfPolicy);
+  const inBodyAnchors = input.inBodyAnchors ?? [];
+  const continuity = analyzeStateContinuityThroughInBody(
+    input.days,
+    input.episode.ecfPolicy,
+    new Set(inBodyAnchors.map((anchor) => anchor.measuredOn)),
+  );
   const firstDependentIndex = continuity.resolvedDays.findIndex(({ sourceQuality }) => (
     sourceQuality.nutrition.source !== "observed"
     || sourceQuality.nutrition.dependency !== "observed"
   ));
-  const calibrationEligibleDays = firstDependentIndex === -1
-    ? continuity.resolvedDays
-    : continuity.resolvedDays.slice(0, firstDependentIndex);
+  // Calibration simulates from the episode start without anchors, so it must
+  // never cross a bridged gap: only the contiguous calendar prefix is eligible.
+  const firstBridgeIndex = continuity.resolvedDays.findIndex((day, index) => (
+    index > 0 && day.input.date !== addCalendarDays(continuity.resolvedDays[index - 1].input.date, 1)
+  ));
+  const eligibleLength = Math.min(
+    firstDependentIndex === -1 ? continuity.resolvedDays.length : firstDependentIndex,
+    firstBridgeIndex === -1 ? continuity.resolvedDays.length : firstBridgeIndex,
+  );
+  const calibrationEligibleDays = continuity.resolvedDays.slice(0, eligibleLength);
   const history = calibrationHistory(calibrationEligibleDays);
   // The initialization estimate may be intentionally unapplied (for example,
   // a weak estimate). Calibration must start from the episode's applied
@@ -203,7 +229,6 @@ export function calculateEpisodeHistory(input: {
     },
     fitMode: "offset-and-activity",
   });
-  const inBodyAnchors = input.inBodyAnchors ?? [];
   const calibrationInputFingerprint = stableSha256(JSON.stringify({
     compatibilityRevision: "episode-calibration-input-v1",
     modelVersion: input.episode.modelVersion,
@@ -343,8 +368,8 @@ export function calculateEpisodeHistory(input: {
     dailyStates,
     latestModeledDate: dailyStates.findLast(({ status }) => status === "complete")?.date ?? null,
     unknownIntervals: continuity.unknownIntervals,
-    continuityStatus: continuity.unknownIntervals.length === 0
-      ? "resolved"
-      : "awaiting-recovery",
+    continuityStatus: continuity.unknownIntervals.some((interval) => interval.recoveryRequired)
+      ? "awaiting-recovery"
+      : "resolved",
   };
 }

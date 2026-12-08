@@ -8,12 +8,6 @@ import { MANUAL_HISTORY_SOURCE_PREFIX, workoutFingerprint } from "@/modules/heal
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { SleepRepository } from "@/modules/health/sleep.repository";
-import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
-import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
-import { recordExperimentalStepperActiveEnergyShadowsForMassWindow } from "@/modules/profile/experimental-stepper-active-energy-shadow.service";
-import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
-import { recordExperimentalStrengthShadowsForWeightDate } from "@/modules/training/training.service";
-import { publishActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
 import type { ActiveEnergyPublicationStatusV1 } from "@/modules/activity/active-energy-publication";
 import { logEvent } from "@/lib/logger";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
@@ -84,112 +78,17 @@ type DailyMetricShadowReplayer = {
   }): Promise<ActiveEnergyPublicationStatusV1>;
 };
 
+// Daily metric writes never replay the model or publish Active Energy inline.
+// The source write already invalidates the production lifecycle through the
+// DB source triggers; the Training worker rebuilds from the episode start on
+// the profile's staggered daily slot or on a manual recalculation. Readers
+// therefore see the model as stale until that durable refresh republishes.
 export async function replayProductionDailyMetricShadowsV1(
   profileId: number,
   date: string,
-  lifecycle = new PhysiologyV7PersistenceRepository(),
-  options: { weightSourceChanged?: boolean; affectedWorkoutIds?: readonly number[] } = {},
 ): Promise<ActiveEnergyPublicationStatusV1> {
-  const blockToken = await lifecycle.readUnifiedPublicationBlockToken({ profileId, source: "day", sourceKey: date });
-  let affectedSessionIds: number[] = [];
-  const affectedWorkoutIds = new Set(options.affectedWorkoutIds ?? []);
-  try {
-    if (options.weightSourceChanged === true) {
-      for (const workoutId of await recordExperimentalStepperActiveEnergyShadowsForMassWindow({ profileId, measurementDates: [date] })) {
-        affectedWorkoutIds.add(workoutId);
-      }
-      affectedSessionIds = await recordExperimentalStrengthShadowsForWeightDate({
-        profileId,
-        date,
-        refreshHistoricalAsOfFallback: true,
-      });
-    }
-    await recordExperimentalStepperGlycogenDemandShadowsForLocalDate({ profileId, date });
-    await recordExperimentalGlycogenStateShadow({ profileId, date });
-    await rebuildAuthoritativeRelativeMuscleTrajectory({ profileId, fromDate: date });
-  } catch (error) {
-    await lifecycle.blockUnifiedPublication({ profileId, fromDate: date, source: "day", sourceKey: date });
-    throw error;
-  }
-  // Only a failed dependency refresh keeps the durable blocker. A later
-  // production/publication failure is retryable with these dependencies
-  // already current and must not create an un-clearable day blocker.
-  if (blockToken !== null && !await lifecycle.clearUnifiedPublicationBlock({
-    profileId, source: "day", sourceKey: date, expectedRevision: blockToken.revision,
-    expectedFromDate: blockToken.fromDate,
-  })) {
-    throw new Error("daily source changed during dependent-shadow refresh; Unified remains blocked");
-  }
-  try {
-    if (await lifecycle.hasUnifiedPublicationBlocks(profileId)) return "stale";
-  } catch (error) {
-    // The source row may already be gone (notably after DELETE). If the
-    // post-clear blocker read fails, restore this operation's durable retry
-    // handle before returning stale. The profile lock and upsert preserve an
-    // earlier boundary or a concurrent newer fence.
-    try {
-      await lifecycle.blockUnifiedPublication({
-        profileId,
-        fromDate: blockToken?.fromDate ?? date,
-        source: "day",
-        sourceKey: date,
-      });
-    } catch (restoreError) {
-      throw new AggregateError(
-        [error, restoreError],
-        "Could not read Unified publication blocks or restore the daily retry fence.",
-      );
-    }
-    throw error;
-  }
-  try {
-    const hasCompleteCandidateScope = options.affectedWorkoutIds !== undefined;
-    if (await publishActiveEnergyChangesV1({
-      profileId,
-      ...(hasCompleteCandidateScope ? { activeEnergyCandidateScope: {
-        strengthSessionIds: affectedSessionIds,
-        workoutIds: [...affectedWorkoutIds].sort((left, right) => left - right),
-      } } : {}),
-    })) return "current";
-  } catch (error) {
-    let anotherBlockRemains: boolean | null = null;
-    try {
-      anotherBlockRemains = await lifecycle.hasUnifiedPublicationBlocks(profileId);
-    } catch {
-      // Unknown blocker state is not evidence that another source owns a
-      // retry handle. Preserve this committed day mutation's retry fence.
-    }
-    if (anotherBlockRemains !== true) {
-      try {
-        await restoreDailyPublicationRetryFenceV1(lifecycle, profileId, date, blockToken);
-      } catch (restoreError) {
-        throw new AggregateError(
-          [error, restoreError],
-          "Active Energy publication failed and the daily retry fence could not be restored.",
-        );
-      }
-    }
-    throw error;
-  }
-  let anotherBlockRemains: boolean;
-  try {
-    anotherBlockRemains = await lifecycle.hasUnifiedPublicationBlocks(profileId);
-  } catch (error) {
-    try {
-      await restoreDailyPublicationRetryFenceV1(lifecycle, profileId, date, blockToken);
-    } catch (restoreError) {
-      throw new AggregateError(
-        [error, restoreError],
-        "Could not read Unified publication blocks or restore the daily retry fence.",
-      );
-    }
-    throw error;
-  }
-  if (anotherBlockRemains) return "stale";
-  // The source and its dependent shadows are durable, but a failed final
-  // publication must keep an exact retry fence for operations such as DELETE
-  // whose source row no longer exists.
-  await restoreDailyPublicationRetryFenceV1(lifecycle, profileId, date, blockToken);
+  void profileId;
+  void date;
   return "stale";
 }
 
@@ -208,7 +107,7 @@ async function restoreDailyPublicationRetryFenceV1(
 }
 
 const productionShadowReplayer: DailyMetricShadowReplayer = {
-  replayFrom: (profileId, date, options) => replayProductionDailyMetricShadowsV1(profileId, date, undefined, options),
+  replayFrom: (profileId, date) => replayProductionDailyMetricShadowsV1(profileId, date),
 };
 
 function workoutCreateData(workouts: NonNullable<CreateDailyMetricInput["workouts"]>, profileId: number) {

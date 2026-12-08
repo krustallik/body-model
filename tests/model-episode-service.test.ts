@@ -41,6 +41,7 @@ const clientMock = {
     $queryRaw: vi.fn().mockResolvedValue([]),
     $executeRaw: vi.fn().mockResolvedValue(1),
     dailyModelState: { findMany: vi.fn().mockResolvedValue([]) },
+    bodyCompositionReferenceMeasurement: { findMany: vi.fn().mockResolvedValue([]) },
     physiologyV7Lifecycle: {
       findUnique: vi.fn().mockResolvedValue({
         profileId: 1,

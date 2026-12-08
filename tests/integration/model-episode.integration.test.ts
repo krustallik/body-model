@@ -45,7 +45,8 @@ import { DailyMetricRepository } from "@/modules/days/day.repository";
 import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
 import { calculateHistoricalBodyweightAsOfV1 } from "@/modules/model-episodes/historical-bodyweight-asof-v1";
 import { trainingRepository } from "@/modules/training/training.repository";
-import { trainingService, recordExperimentalStrengthShadowsForWeightDates } from "@/modules/training/training.service";
+import { trainingService } from "@/modules/training/training.service";
+import { enqueueManualModelRecalculationInTransaction } from "@/modules/training/training-refresh-queue";
 import * as activeEnergyPublication from "@/modules/activity/active-energy-publication";
 import { WorkIntervalRepository } from "@/modules/work-intervals/work-interval.repository";
 import { processNextTrainingRefreshJob } from "@/modules/training/training-refresh-worker";
@@ -499,10 +500,12 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
         // production replay. Repeating the batch must preserve canonical kcal.
         for (let attempt = 0; attempt < 2; attempt += 1) {
           replay.mockClear();
-          await recordExperimentalStrengthShadowsForWeightDates({ profileId: 1, dates: [
-            { date: addCalendarDays(episodeStart, 8) },
-            { date: addCalendarDays(episodeStart, 9) },
-          ] });
+          // Writes only enqueue durable work; the one worker claim below owns
+          // the single shared replay for the overlapping weight dates.
+          await prisma.$transaction((tx) => enqueueManualModelRecalculationInTransaction(tx, {
+            profileId: 1, dirtyFromDate: addCalendarDays(episodeStart, 8),
+          }));
+          expect(await processNextTrainingRefreshJob()).toBe(true);
           expect(replay).toHaveBeenCalledTimes(1);
           expect(await prisma.activeEnergyCanonicalEvent.findMany({
             where: { profileId: 1 }, orderBy: { id: "asc" },

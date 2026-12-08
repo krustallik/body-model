@@ -15,7 +15,7 @@ const { sha256Canonical } = await import("@/modules/training/persisted-load-acco
 const profileId = 991_401;
 const repository = new TrainingRepository(prisma);
 const failedPublication = vi.fn(async () => { throw new Error("injected dependent refresh failure"); });
-const training = new TrainingService(prisma, repository, failedPublication);
+const training = new TrainingService(prisma, repository);
 let sessionId: number | null = null;
 let profileCreated = false;
 

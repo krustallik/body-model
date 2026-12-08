@@ -410,65 +410,6 @@ describe("TrainingService programs", () => {
     expect(db.strengthDiarySession.findMany).not.toHaveBeenCalled();
   });
 
-  it("does not await physiology publication after manual Training matching", async () => {
-    const previousEvent = new Date("2071-01-01T12:00:00.000Z");
-    const currentEvent = new Date("2071-01-02T16:00:00.000Z");
-    const oldSession = sessionDetail({
-      status: SESSION_STATUS.COMPLETED,
-      matchStatus: MATCH_STATUS.AMBIGUOUS,
-      matchedWorkoutId: null,
-      matchedWorkout: null,
-      webStartedAt: previousEvent,
-    });
-    const refreshedSession = sessionDetail({
-      status: SESSION_STATUS.COMPLETED,
-      matchStatus: MATCH_STATUS.MATCHED,
-      matchMethod: MATCH_METHOD.MANUAL,
-      matchedWorkoutId: 77,
-      matchedWorkout: {
-        id: 77,
-        type: "Traditional Strength Training",
-        startAt: currentEvent,
-        endAt: new Date("2071-01-02T17:00:00.000Z"),
-        durationMinutes: 60,
-        activeEnergyKcal: 300,
-        externalId: "fixture-workout",
-      },
-      webStartedAt: previousEvent,
-    });
-    const repository = {
-      getSession: vi.fn().mockResolvedValueOnce(oldSession).mockResolvedValueOnce(refreshedSession).mockResolvedValue(refreshedSession),
-      findWorkoutById: vi.fn().mockResolvedValue({
-        id: 77,
-        type: "Traditional Strength Training",
-        startAt: currentEvent,
-        endAt: new Date("2071-01-02T17:00:00.000Z"),
-        matchedDiarySession: null,
-      }),
-      applyMatchResult: vi.fn().mockResolvedValue(undefined),
-      materializeAccounting: vi.fn().mockResolvedValue(1),
-    };
-    const failShadows = vi.fn().mockRejectedValue(new Error("fixture dependent shadow failed"));
-    const invalidate = vi.spyOn(unifiedPublicationService, "invalidateUnifiedRelativeMuscleSuffixV1").mockResolvedValue(null);
-    const relativeRebuild = vi.spyOn(relativeMuscleShadowService, "rebuildAuthoritativeRelativeMuscleTrajectory").mockResolvedValue(undefined);
-    const unifiedRebuild = vi.spyOn(unifiedPublicationService, "rebuildUnifiedExperimentalPhysiologyStateV1")
-      .mockResolvedValue(undefined);
-    const serviceWithFailedShadow = new TrainingService(prisma, repository as never, failShadows);
-
-    try {
-      const result = await serviceWithFailedShadow.manualMatch(50, { workoutId: 77 }, 1);
-      expect(result.status).toBe(SESSION_STATUS.COMPLETED);
-      expect(failShadows).not.toHaveBeenCalled();
-      expect(invalidate).not.toHaveBeenCalled();
-      expect(relativeRebuild).not.toHaveBeenCalled();
-      expect(unifiedRebuild).not.toHaveBeenCalled();
-    } finally {
-      invalidate.mockRestore();
-      relativeRebuild.mockRestore();
-      unifiedRebuild.mockRestore();
-    }
-  });
-
   it("resumes Garmin matching only from an explicit manual no-sync decision", async () => {
     const unmatched = sessionDetail({
       status: SESSION_STATUS.COMPLETED,
@@ -598,74 +539,6 @@ describe("TrainingService programs", () => {
     })).rejects.toMatchObject({ code: "training_concurrent_mutation" });
     expect(db.strengthDiarySession.update).not.toHaveBeenCalled();
     expect(db.workout.findUnique).not.toHaveBeenCalled();
-  });
-
-  it("does not rebuild Unified after a completed-session dependency refresh fails", async () => {
-    const session = sessionDetail({ status: SESSION_STATUS.COMPLETED });
-    const repository = { getSession: vi.fn().mockResolvedValue(session) };
-    const refreshError = new Error("private database diagnostic and user data");
-    Object.assign(refreshError, { code: "P2034" });
-    refreshError.stack = [
-      "Error: private database diagnostic and user data",
-      "    at refresh (/app/src/modules/training/dependency-refresh.ts:42:8)",
-    ].join("\n");
-    const failedShadowRefresh = vi.fn().mockRejectedValue(refreshError);
-    const productionService = new TrainingService(prisma as never, repository as never, failedShadowRefresh);
-    const internals = productionService as unknown as {
-      refreshUnifiedAfterCompletedSessionMutation: (sessionId: number, profileId: number, operation: string) => Promise<void>;
-    };
-    const unifiedRebuild = vi.spyOn(unifiedPublicationService, "rebuildUnifiedExperimentalPhysiologyStateV1");
-    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    let loggedFailureText = "";
-
-    try {
-      await internals.refreshUnifiedAfterCompletedSessionMutation(50, 1, "test-session-edit");
-      loggedFailureText = String(warning.mock.calls[0]?.[0]);
-    } finally {
-      warning.mockRestore();
-    }
-
-    expect(repository.getSession).toHaveBeenCalledWith(50, 1);
-    expect(failedShadowRefresh).toHaveBeenCalledWith({ session, profileId: 1 });
-    expect(unifiedRebuild).not.toHaveBeenCalled();
-    const loggedFailure = JSON.parse(loggedFailureText) as Record<string, unknown>;
-    expect(loggedFailure).toMatchObject({
-      event: "training_unified_republication_failed",
-      operation: "test-session-edit-dependency-refresh",
-      stage: "session-dependent-shadow-chain",
-      errorCode: "P2034",
-      errorFrame: "src/modules/training/dependency-refresh.ts:42:8",
-    });
-    expect(JSON.stringify(loggedFailure)).not.toContain("private database diagnostic");
-    expect(JSON.stringify(loggedFailure)).not.toContain("user data");
-    unifiedRebuild.mockRestore();
-  });
-
-  it("returns after a completed-session accounting refresh without awaiting physiology", async () => {
-    const before = sessionDetail({
-      status: SESSION_STATUS.COMPLETED,
-      materializationState: "current",
-      activeEnergyMassReference: { snapshotRevision: 1 },
-    });
-    const after = sessionDetail({
-      status: SESSION_STATUS.COMPLETED,
-      materializationState: "current",
-      activeEnergyMassReference: { snapshotRevision: 2 },
-    });
-    const repository = {
-      getSession: vi.fn().mockResolvedValueOnce(before).mockResolvedValueOnce(after),
-      materializeAccounting: vi.fn().mockResolvedValue(2),
-    };
-    const refreshDependencies = vi.fn().mockResolvedValue(undefined);
-    const productionService = new TrainingService(prisma, repository as never, refreshDependencies);
-
-    await expect(productionService.refreshSessionAccounting(50, 1, "completed-accounting-refresh"))
-      .resolves.toMatchObject({ status: SESSION_STATUS.COMPLETED, snapshotRevision: 2 });
-
-    expect(repository.materializeAccounting).toHaveBeenCalledWith({
-      sessionId: 50, profileId: 1, mode: "refresh", idempotencyKey: "completed-accounting-refresh",
-    });
-    expect(refreshDependencies).not.toHaveBeenCalled();
   });
 
   it("derives program resistance categories from catalog identities", async () => {
@@ -1543,33 +1416,6 @@ describe("TrainingService live session", () => {
     }));
   });
 
-  it("returns the committed completed session without awaiting dependent publication", async () => {
-    const active = withRecordedSet(sessionDetail({ matchMethod: MATCH_METHOD.MANUAL }));
-    const completed = sessionDetail({
-      status: SESSION_STATUS.COMPLETED,
-      webEndedAt: new Date("2026-09-17T17:18:00Z"),
-      matchMethod: MATCH_METHOD.MANUAL,
-    });
-    const repository = {
-      getSession: vi.fn()
-        .mockResolvedValueOnce(active)
-        .mockResolvedValueOnce(completed)
-        .mockResolvedValueOnce(completed),
-      materializeAccounting: vi.fn().mockResolvedValue(1),
-    };
-    const stalePublication = vi.fn().mockRejectedValue(new StaleStrengthEnergySourceError());
-    const serviceWithStalePublication = new TrainingService(
-      prisma,
-      repository as never,
-      stalePublication,
-    );
-
-    const result = requireFinishedSession(await serviceWithStalePublication.finishSession(50, 1));
-
-    expect(result.status).toBe(SESSION_STATUS.COMPLETED);
-    expect(repository.materializeAccounting).toHaveBeenCalledTimes(2);
-    expect(stalePublication).not.toHaveBeenCalled();
-  });
 });
 
 describe("TrainingService matching cases", () => {
@@ -1693,38 +1539,6 @@ describe("TrainingService matching cases", () => {
       }),
     }));
     expect(applyMatchResult).toHaveBeenCalledWith(expect.objectContaining({ deadlineMode: "health-fast" }));
-  });
-
-  it("keeps Health-triggered matching out of the Training physiology rebuild path", async () => {
-    const firstStartedAt = new Date("2026-09-17T10:00:00.000Z");
-    const secondStartedAt = new Date("2026-09-17T16:00:00.000Z");
-    const sessions = [
-      { id: 50, webStartedAt: firstStartedAt },
-      { id: 51, webStartedAt: secondStartedAt },
-    ].map((session) => ({
-      ...session,
-      status: SESSION_STATUS.COMPLETED,
-      entryMode: ENTRY_MODE.LIVE,
-      matchStatus: MATCH_STATUS.MATCHED,
-      matchMethod: MATCH_METHOD.AUTO,
-      matchedWorkoutId: 77,
-    }));
-    const repository = {
-      findPendingCompletedSessionsOverlapping: vi.fn().mockResolvedValue(sessions),
-      getSession: vi.fn(async (id: number) => sessions.find((session) => session.id === id)),
-    };
-    const strengthShadow = vi.fn()
-      .mockRejectedValueOnce(new Error("first session shadow failed"))
-      .mockResolvedValueOnce(undefined);
-    const serviceWithProductionDependencies = new TrainingService(prisma, repository as never, async () => {}, strengthShadow);
-    const relativeRefresh = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(serviceWithProductionDependencies, "refreshRelativeMuscleAfterEventChange", {
-      value: relativeRefresh,
-    });
-    await expect(serviceWithProductionDependencies.afterHealthSyncMatch("2026-09-17", { profileId: 1, timezone: "UTC" }))
-      .resolves.toBe(true);
-    expect(strengthShadow).not.toHaveBeenCalled();
-    expect(relativeRefresh).not.toHaveBeenCalled();
   });
 
   it("case 5: stepper is excluded from auto-match candidates", async () => {

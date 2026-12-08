@@ -28,6 +28,7 @@ vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", () => (
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   readTrainingRefreshVisibilityFence: contextMocks.readFence,
   isTrainingRefreshPending: contextMocks.pending,
+  isTrainingRefreshRunning: (fence: { workerRunning?: boolean } | null) => fence?.workerRunning === true,
   trainingRefreshFenceChanged: contextMocks.fenceChanged,
   trainingRefreshWorkerOwnsGeneration: contextMocks.workerOwns,
 }));
@@ -92,15 +93,13 @@ describe("forecast context service", () => {
     expect(result.provenance.latestDay?.dataQuality?.label).toBe("Спостережено");
     expect(result.provenance.latestDay?.nutrition?.label).toBe("Харчування спостережене");
     expect(JSON.stringify(result)).not.toMatch(/updatedAt|fatWeightShadow|shadowFat|FatWeightShadow/i);
-    expect(contextMocks.workerOwns).toHaveBeenCalledWith(client, 1, undefined);
   });
 
-  it("keeps V7 and observed-weight reads best effort while preserving worker-owned pending generations", async () => {
+  it("keeps V7 and observed-weight reads best effort while a pending generation is not running", async () => {
     contextMocks.getModelStatus.mockResolvedValue({ latestModeledDate: "2026-09-28", timezone: "UTC" });
     contextMocks.getModelHistory.mockResolvedValue({ days: [], unknownIntervals: [] });
-    contextMocks.readFence.mockResolvedValue({ requestedGeneration: 5, completedGeneration: 4 });
+    contextMocks.readFence.mockResolvedValue({ requestedGeneration: 5, completedGeneration: 4, workerRunning: false });
     contextMocks.pending.mockReturnValue(true);
-    contextMocks.workerOwns.mockResolvedValue(true);
     contextMocks.readDay.mockRejectedValue(new Error("unavailable"));
     const client = { dailyHealthData: { findMany: vi.fn().mockRejectedValue(new Error("unavailable")) } } as never;
 
@@ -108,19 +107,19 @@ describe("forecast context service", () => {
 
     expect(result.observedWeights).toEqual([]);
     expect(result.provenance.v7Cache).toMatchObject({ tone: "unavailable" });
-    expect(contextMocks.fenceChanged).toHaveBeenCalledWith(client, 1, { requestedGeneration: 5, completedGeneration: 4 });
+    expect(contextMocks.fenceChanged).toHaveBeenCalledWith(client, 1, { requestedGeneration: 5, completedGeneration: 4, workerRunning: false });
   });
 
-  it("fails closed for unowned pending generations and changed fences", async () => {
+  it("fails closed only while a Training worker lease is running or a fence changed", async () => {
     contextMocks.getModelStatus.mockResolvedValue({ latestModeledDate: null, timezone: "UTC" });
     contextMocks.getModelHistory.mockResolvedValue({ days: [], unknownIntervals: [] });
-    contextMocks.readFence.mockResolvedValue({ requestedGeneration: 5 });
+    contextMocks.readFence.mockResolvedValue({ requestedGeneration: 5, completedGeneration: 4, workerRunning: true });
     contextMocks.pending.mockReturnValue(true);
-    contextMocks.workerOwns.mockResolvedValue(false);
     const client = { dailyHealthData: { findMany: vi.fn().mockResolvedValue([]) } } as never;
     await expect(getForecastContext({ profileId: 1, locale: "en" }, client))
       .rejects.toBeInstanceOf(ForecastContextTrainingRefreshPendingError);
 
+    contextMocks.readFence.mockResolvedValue({ requestedGeneration: 5, completedGeneration: 5, workerRunning: false });
     contextMocks.pending.mockReturnValue(false);
     contextMocks.fenceChanged.mockResolvedValue(true);
     await expect(getForecastContext({ profileId: 1, locale: "en" }, client))

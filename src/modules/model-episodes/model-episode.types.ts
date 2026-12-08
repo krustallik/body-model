@@ -320,7 +320,8 @@ export type UnknownIntervalWrite = {
   postGapObservedDayCount: number;
   postGapObservationDates: string[];
   missingTransitionFields: string[];
-  recoveryRequired: true;
+  /** False when a later dated InBody report closed the run; its days stay unknown. */
+  recoveryRequired: boolean;
 };
 
 export type UnknownIntervalDto = UnknownIntervalWrite & {

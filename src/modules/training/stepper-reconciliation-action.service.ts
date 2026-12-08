@@ -1,20 +1,18 @@
 import { prisma } from "@/lib/db/prisma";
-import { publishActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
-import { recordExperimentalStepperActiveEnergyShadowsForWorkouts } from "@/modules/profile/experimental-stepper-active-energy-shadow.service";
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import { rejectStepperReconciliationV1 } from "./stepper-reconciliation.service";
 
-/** Reject a group and refresh only the profile-scoped energy candidates it affected. */
+/**
+ * Reject a group. The core service persists the affected workout energy
+ * invalidation in its own transaction; no Active Energy is replayed or
+ * published inline. Readers see the model as stale until the Training worker
+ * recalculates on its daily slot or a manual recalculation.
+ */
 export async function rejectStepperReconciliationAndPublishV1(input: {
   profileId: number;
   groupId: number;
-}): Promise<{ modelPublicationStatus: "current" | "stale" }> {
+}): Promise<{ modelPublicationStatus: "stale" }> {
   const profileId = requireProfileId(input.profileId);
-  const workoutIds = await rejectStepperReconciliationV1(prisma, { ...input, profileId });
-  await recordExperimentalStepperActiveEnergyShadowsForWorkouts({ workoutIds, profileId });
-  const published = await publishActiveEnergyChangesV1({
-    profileId,
-    activeEnergyCandidateScope: { strengthSessionIds: [], workoutIds },
-  });
-  return { modelPublicationStatus: published ? "current" : "stale" };
+  await rejectStepperReconciliationV1(prisma, { ...input, profileId });
+  return { modelPublicationStatus: "stale" };
 }

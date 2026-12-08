@@ -2,6 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { getTrainingRefreshWorkerLease } from "./training-refresh-worker-context";
+import { nextDailyModelRefreshSlot } from "./model-refresh-schedule";
 
 export type TrainingRefreshDatabaseClient = PrismaClient | Prisma.TransactionClient;
 type TransactionClient = Prisma.TransactionClient;
@@ -47,6 +48,15 @@ function intArray(values: readonly number[]): Prisma.Sql {
     : Prisma.sql`ARRAY[${Prisma.join([...new Set(values)])}]::INTEGER[]`;
 }
 
+/** Next daily model slot for this profile, in the active model's timezone (UTC without one). */
+async function nextDailyModelRefreshSlotInTransaction(tx: TransactionClient, profileId: number): Promise<Date> {
+  const episode = await tx.modelEpisode.findFirst({
+    where: { profileId, active: true },
+    select: { timezone: true },
+  });
+  return nextDailyModelRefreshSlot({ profileId, now: new Date(), timezone: episode?.timezone ?? null });
+}
+
 /**
  * Persist the source evidence and due work in the same bounded transaction as
  * the Training write. The SQL clock anchor is evaluated after the caller's
@@ -65,16 +75,15 @@ export async function enqueueTrainingSourceChangeInTransaction(
   const affectedSetIds = [...new Set(input.affectedSetIds ?? [])].sort((a, b) => a - b);
   const affectedWorkoutIds = [...new Set(input.affectedWorkoutIds ?? [])].sort((a, b) => a - b);
   const publicationBlockSourceKeys = [...new Set(input.publicationBlockSourceKeys ?? [])].sort();
-  const fast = input.deadlineMode === "health-fast" || input.deadlineMode === "stepper-fast";
-  const insertDueAt = fast
-    ? Prisma.sql`clock_timestamp()`
-    : Prisma.sql`clock_timestamp() + INTERVAL '120 seconds'`;
-  const conflictDueAt = fast
-    ? Prisma.sql`CASE
-        WHEN existing."requestedGeneration" > existing."completedGeneration" AND existing."dueAt" IS NOT NULL THEN existing."dueAt"
-        ELSE clock_timestamp()
-      END`
-    : Prisma.sql`clock_timestamp() + INTERVAL '120 seconds'`;
+  // No source write replays the model. Its durable generation waits for the
+  // profile's daily slot; a pending earlier due time (manual or retry) wins.
+  const dailySlot = await nextDailyModelRefreshSlotInTransaction(tx, input.profileId);
+  const insertDueAt = Prisma.sql`${dailySlot}`;
+  const conflictDueAt = Prisma.sql`CASE
+        WHEN existing."requestedGeneration" > existing."completedGeneration" AND existing."dueAt" IS NOT NULL
+          THEN LEAST(existing."dueAt", ${dailySlot})
+        ELSE ${dailySlot}
+      END`;
 
   const [job] = await tx.$queryRaw<Array<{ requestedGeneration: number }>>(Prisma.sql`
     INSERT INTO "TrainingRefreshJob" AS existing (
@@ -223,6 +232,8 @@ export type TrainingRefreshVisibilityFence = {
   completedGeneration: number;
   dirtyFromDate: string | null;
   dirtyToDate: string | null;
+  /** True only while a worker holds an unexpired lease on the job. */
+  workerRunning?: boolean;
 };
 
 export type ActiveEnergyConvergenceVisibilityFence = {
@@ -282,13 +293,34 @@ export async function readTrainingRefreshVisibilityFence(
   if (typeof delegate?.findUnique !== "function") return null;
   const job = await client.trainingRefreshJob.findUnique({
     where: { profileId },
-    select: { requestedGeneration: true, completedGeneration: true, dirtyFromDate: true, dirtyToDate: true },
+    select: {
+      requestedGeneration: true, completedGeneration: true, dirtyFromDate: true, dirtyToDate: true,
+      leaseToken: true, leaseUntil: true,
+    },
   });
-  return job === null ? null : job;
+  if (job === null) return null;
+  return {
+    requestedGeneration: job.requestedGeneration,
+    completedGeneration: job.completedGeneration,
+    dirtyFromDate: job.dirtyFromDate,
+    dirtyToDate: job.dirtyToDate,
+    workerRunning: job.leaseToken !== null && job.leaseToken !== undefined
+      && job.leaseUntil !== null && job.leaseUntil !== undefined
+      && new Date(job.leaseUntil).getTime() > Date.now(),
+  };
 }
 
+/** A durable generation is waiting for its daily slot, a manual request, or a retry. */
 export function isTrainingRefreshPending(fence: TrainingRefreshVisibilityFence | null): boolean {
   return fence !== null && fence.requestedGeneration > fence.completedGeneration;
+}
+
+/**
+ * Only a live worker lease rewrites the saved model. A pending generation that
+ * is still waiting does not, so readers may keep serving the last saved state.
+ */
+export function isTrainingRefreshRunning(fence: TrainingRefreshVisibilityFence | null): boolean {
+  return fence?.workerRunning === true;
 }
 
 /** Only the live worker holding this exact DB lease may read its in-progress generation. */

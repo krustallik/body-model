@@ -778,10 +778,17 @@ export function TrainingClient() {
             ) : (
               <div className={styles.list}>
                 {programs.map((program) => (
-                  <article className={styles.card} key={program.id}>
+                  <article className={`${styles.card} ${styles.cardOpenable}`} key={program.id}>
                     <div className={styles.cardTop}>
                       <div>
-                        <strong>{program.name}</strong>
+                        <strong>
+                          <Link
+                            className={styles.cardOpenLink}
+                            href={`/training/programs/${program.id}/view?returnTo=${encodeURIComponent(hubReturnHref)}`}
+                          >
+                            {program.name}
+                          </Link>
+                        </strong>
                         <p className={styles.cardMeta}>
                           {uk
                             ? `${program.exerciseCount} вправ`
@@ -799,6 +806,9 @@ export function TrainingClient() {
                       >
                         {uk ? "Почати" : "Start"}
                       </button>
+                      <Link className={styles.secondaryButton} href={`/training/programs/${program.id}/view?returnTo=${encodeURIComponent(hubReturnHref)}`}>
+                        {uk ? "Переглянути" : "View"}
+                      </Link>
                       <Link className={styles.secondaryButton} href={`/training/programs/${program.id}?returnTo=${encodeURIComponent(hubReturnHref)}`}>
                         {uk ? "Редагувати" : "Edit"}
                       </Link>

@@ -3537,3 +3537,59 @@ a.editMenuItem + .editMenuDanger {
   .asymmetricFields,
   .loadConfigFields { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Read-only program view (program-view-client.tsx): plain list, parameters in a compact grid. */
+.programViewList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.programViewMeta {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.programViewMeta > div {
+  min-width: 0;
+}
+
+.programViewMeta dt {
+  font-size: 0.78rem;
+  color: var(--text-muted, #8a9a93);
+}
+
+.programViewMeta dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+}
+
+/* Program view: header actions, exercise thumbnails. */
+.programViewActions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; align-items: center; }
+.programViewItem { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 0.9rem; align-items: start; }
+.programViewBody { display: grid; gap: 0.5rem; min-width: 0; }
+.programViewThumbnail { width: 96px; height: 96px; object-fit: cover; border-radius: 0.6rem; border: 1px solid var(--line); }
+@media (max-width: 420px) {
+  .programViewItem { grid-template-columns: 64px minmax(0, 1fr); }
+  .programViewThumbnail { width: 64px; height: 64px; }
+}
+
+/* Whole program card opens the read-only view; action buttons stay above the overlay. */
+.cardOpenable { position: relative; }
+.cardOpenLink { color: inherit; text-decoration: none; }
+.cardOpenLink::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+.cardOpenable:hover { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.cardOpenable .denseCardActions { position: relative; z-index: 1; }
+.cardOpenLink:focus-visible { outline: none; }
+.cardOpenable:has(.cardOpenLink:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Narrow program rows: metadata wraps instead of overlapping; the image stacks above the text. */
+.programViewMeta { grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); }
+@media (max-width: 480px) {
+  .programViewItem { grid-template-columns: minmax(0, 1fr); gap: 0.7rem; }
+  .programViewThumbnail { width: 100%; max-width: 12rem; height: auto; aspect-ratio: 1 / 1; }
+}

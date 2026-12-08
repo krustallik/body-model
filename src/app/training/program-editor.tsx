@@ -273,7 +273,14 @@ export function ProgramEditorClient({
               : "Exercises come from the catalog API. Drag to reorder or use the arrow buttons."}
           </p>
         </div>
-        <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
+        <div className={styles.programViewActions}>
+          {programId !== undefined && (
+            <Link className={styles.secondaryButton} href={`/training/programs/${programId}/view?returnTo=${encodeURIComponent(returnHref)}`}>
+              {uk ? "Переглянути без редагування" : "View without editing"}
+            </Link>
+          )}
+          <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
+        </div>
       </header>
 
       {error && <div className={styles.errorBanner} role="alert">{error}</div>}

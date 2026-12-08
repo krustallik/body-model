@@ -232,11 +232,15 @@ async function invalidateStrengthSessionActiveEnergyInTransaction(
     where: { id: sessionId },
     select: {
       id: true, profileId: true, matchedWorkoutId: true, effectiveAccountingAt: true,
-      accountingTimeZone: true, webStartedAt: true, createdAt: true, status: true,
+      accountingTimeZone: true, webStartedAt: true, createdAt: true, status: true, entryMode: true,
       matchedWorkout: { select: { id: true, startAt: true, endAt: true } },
     },
   });
   if (!session || session.status !== SESSION_STATUS.COMPLETED) return;
+  // Manual retrospective entries are calendar-dated without an accounting
+  // instant. They never feed Active Energy or the Unified publication block,
+  // so a set write must not enqueue a refresh that cannot be materialized.
+  if (session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE) return;
   const sourceChange = await blockCompletedStrengthUnifiedInTransaction(tx, sessionId, publicationBlockSourceKey, {
     ...evidence,
     recordSourceChange: false,

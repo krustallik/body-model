@@ -122,6 +122,9 @@ export async function materializeActiveEnergyCandidatesV1(
       where: {
         profileId,
         status: "COMPLETED",
+        // Manual retrospective entries are calendar-dated and carry no
+        // Active Energy mass reference, so they are not Active Energy inputs.
+        entryMode: { not: "MANUAL_RETROSPECTIVE" },
         ...(candidateScope === undefined ? {} : { id: { in: [...new Set(candidateScope.strengthSessionIds)] } }),
       },
       select: { id: true },
@@ -328,7 +331,9 @@ export async function refreshCandidatesAfterProductionV1(
       orderBy: [{ startDate: "asc" }, { id: "asc" }],
     }),
     prisma.strengthDiarySession.findMany({
-      where: { profileId, status: "COMPLETED" },
+      // Manual retrospective entries are not Active Energy inputs (see
+      // materializeActiveEnergyForProfile); they have no accounting instant.
+      where: { profileId, status: "COMPLETED", entryMode: { not: "MANUAL_RETROSPECTIVE" } },
       select: {
         id: true,
         effectiveAccountingAt: true,

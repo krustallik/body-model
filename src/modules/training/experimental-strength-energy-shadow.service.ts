@@ -406,7 +406,9 @@ export async function listExperimentalStrengthEnergySessionsForWeightDate(input:
   });
   const changedDateIndex = calendarDayIndex(input.date);
   const sessions = await prisma.strengthDiarySession.findMany({
-    where: { profileId, status: "COMPLETED" },
+    // Manual retrospective entries have no accounting instant and no Active
+    // Energy mass reference, so weight changes must not select them.
+    where: { profileId, status: "COMPLETED", entryMode: { not: "MANUAL_RETROSPECTIVE" } },
     select: {
       id: true,
       effectiveAccountingAt: true,

@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { canonicalSha256, INBODY_ONLINE_EXPANSION_MIGRATION } from "./production-migration-authorization.mjs";
+import { canonicalSha256, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION } from "./production-migration-authorization.mjs";
 import { evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
 import { PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT } from "./production-writer-drain.mjs";
 import { validatePreviousAppProvenanceBinding } from "./production-previous-app-provenance.mjs";
 
 async function readJson(filePath) { return JSON.parse(await readFile(filePath, "utf8")); }
 
-const INBODY_REPORT_DATA_MIGRATION = INBODY_ONLINE_EXPANSION_MIGRATION;
+const INBODY_REPORT_DATA_MIGRATIONS = INBODY_ONLINE_EXPANSION_MIGRATIONS;
 const INBODY_ONLINE_PRIOR_MIGRATIONS = Object.freeze([
   "20261128120000_scope_v7_source_invalidation_by_profile",
   "20261129120000_backfill_v7_profile_invalidation",
@@ -31,9 +31,9 @@ function assertExactOnlineExpansion({ rawReport, preflightResult, now }) {
   if (preflightResult?.readyForOnlineExpansion !== true
     || preflightResult?.readyForOwnerAuthorization !== true
     || preflightResult?.manifestId !== "training-session-context-v1"
-    || !Array.isArray(pending) || JSON.stringify([...pending].sort()) !== JSON.stringify([INBODY_REPORT_DATA_MIGRATION])
+    || !Array.isArray(pending) || JSON.stringify([...pending].sort()) !== JSON.stringify(INBODY_REPORT_DATA_MIGRATIONS)
     || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => appliedMigrationNames(preflightResult).has(name))
-    || [...appliedMigrationNames(preflightResult)].some((name) => name > INBODY_REPORT_DATA_MIGRATION)) {
+    || [...appliedMigrationNames(preflightResult)].some((name) => name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION)) {
     throw new Error("Online migration evidence is restricted to the exact ready InBody reportData expansion and reviewed prior history.");
   }
   if (preflightResult.writerDrainReady !== false

@@ -6,7 +6,15 @@ export const AUTHORIZATION_MAX_AGE_MS = 60 * 60 * 1000;
 export const AUTHORIZATION_MAX_FUTURE_SKEW_MS = 60 * 1000;
 export const INBODY_ONLINE_EXPANSION_MODE = "online-expansion";
 export const INBODY_ONLINE_EXPANSION_MANIFEST = "training-session-context-v1";
-export const INBODY_ONLINE_EXPANSION_MIGRATION = "20261206120000_store_inbody_report_data";
+// Single reviewed source for the online-expansion pending set (sorted). Every
+// online-mode check reads this list; add a new additive migration here only.
+export const INBODY_ONLINE_EXPANSION_MIGRATIONS = Object.freeze([
+  "20261206120000_store_inbody_report_data",
+  "20261209120000_allow_inbody_bridged_unknown_intervals",
+  "20261209130000_training_refresh_daily_recalculation_date",
+]);
+export const INBODY_ONLINE_EXPANSION_MIGRATION = INBODY_ONLINE_EXPANSION_MIGRATIONS[0];
+export const INBODY_ONLINE_EXPANSION_LAST_MIGRATION = INBODY_ONLINE_EXPANSION_MIGRATIONS.at(-1);
 export const REQUIRED_AUTHORIZATION_CLAIMS = Object.freeze([
   "repository", "workflowId", "workflowPath", "workflowRunId", "workflowRunAttempt", "actorId",
   "releaseSha", "currentMainSha", "manifestId", "pendingMigrationNames", "pendingSetDigest",
@@ -78,7 +86,7 @@ function validateClaimsShape(claims) {
     if (claims.executionMode !== INBODY_ONLINE_EXPANSION_MODE
       || claims.manifestId !== INBODY_ONLINE_EXPANSION_MANIFEST
       || !Array.isArray(claims.pendingMigrationNames)
-      || JSON.stringify(claims.pendingMigrationNames) !== JSON.stringify([INBODY_ONLINE_EXPANSION_MIGRATION])) {
+      || JSON.stringify(claims.pendingMigrationNames) !== JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)) {
       reject("online-expansion mode is restricted to the exact InBody reportData migration.");
     }
     claimSets.push([...required, "executionMode"].sort());

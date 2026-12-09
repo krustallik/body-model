@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
 import { canonicalSha256, assertSignedAuthorizationRequired, verifyAuthorizationEnvelope } from "./production-migration-authorization.mjs";
-import { INBODY_ONLINE_EXPANSION_MODE, INBODY_ONLINE_EXPANSION_MANIFEST, INBODY_ONLINE_EXPANSION_MIGRATION } from "./production-migration-authorization.mjs";
+import { INBODY_ONLINE_EXPANSION_MODE, INBODY_ONLINE_EXPANSION_MANIFEST, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION } from "./production-migration-authorization.mjs";
 import { assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, verifyPostflightMatchesRestore } from "./production-migration-preflight.mjs";
 import { readPackagedMigrationFiles } from "./production-migration-integrity.mjs";
 import { assertFreshWriterDrain } from "./production-writer-drain.mjs";
@@ -68,9 +68,9 @@ function assertExactOnlineInBodyMode({ executionMode, manifestId, pending, prefl
     || preflightResult?.readyForOnlineExpansion !== true
     || manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST.id
     || !Array.isArray(pending)
-    || JSON.stringify([...pending].sort()) !== JSON.stringify([INBODY_ONLINE_EXPANSION_MIGRATION])
+    || JSON.stringify([...pending].sort()) !== JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)
     || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => appliedMigrationNames(preflightResult).has(name))
-    || [...appliedMigrationNames(preflightResult)].some((name) => name > INBODY_ONLINE_EXPANSION_MIGRATION)) {
+    || [...appliedMigrationNames(preflightResult)].some((name) => name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION)) {
     throw new Error("Online migration authorization is restricted to the exact ready InBody reportData expansion.");
   }
   if (preflightResult.writerDrainReady !== false || evidence.logicalDataFingerprint !== null
@@ -325,7 +325,7 @@ export function verifyFinalGuardReceipt({ receipt, envelope, allowlist, currentW
     || !/^[a-f0-9]{64}$/.test(String(receipt.finalWriterTopologyDigest ?? ""))
     || (!onlineExpansion && !/^[a-f0-9]{64}$/.test(String(receipt.snapshotDataFingerprint ?? "")))
     || (onlineExpansion && (receipt.manifestId !== INBODY_ONLINE_EXPANSION_MANIFEST
-      || JSON.stringify(receipt.pending) !== JSON.stringify([INBODY_ONLINE_EXPANSION_MIGRATION])))
+      || JSON.stringify(receipt.pending) !== JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)))
     || (!onlineExpansion && receipt.executionMode !== undefined && receipt.executionMode !== "maintenance")
     || (receipt.sourceReleaseMarkerDigest !== undefined
       && !/^[a-f0-9]{64}$/.test(String(receipt.sourceReleaseMarkerDigest)))) {

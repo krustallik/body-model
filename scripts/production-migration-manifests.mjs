@@ -1957,6 +1957,7 @@ const TRAINING_SESSION_CONTEXT_OBJECTS = Object.freeze(Object.keys(TRAINING_SESS
 // them as pending outputs rejects a database whose migration history is
 // correct.
 const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS = Object.freeze([
+  "TrainingRefreshJob.dailyRecalculationLocalDate",
   "TrainingRefreshJob.manualRecalculationGeneration",
   "Profile.healthSyncPreferences",
   "StrengthDiarySession.trainingLocalDate",
@@ -1994,6 +1995,7 @@ const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS = Object.freeze([
   "BodyCompositionReferenceMeasurement_profileId_enteredAt_idx",
 ].sort());
 const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES = Object.freeze({
+  "TrainingRefreshJob.dailyRecalculationLocalDate": "character varying(10)|nullable=true|default=",
   "TrainingRefreshJob.manualRecalculationGeneration": "integer|nullable=false|default=0",
   "Profile.healthSyncPreferences": "jsonb|nullable=false|default='{\"fat\": true, \"carbs\": true, \"steps\": true, \"weight\": true, \"protein\": true, \"calories\": true, \"walkingSpeed\": true, \"sleepDuration\": true, \"bodyFatPercent\": true, \"trainingMinutes\": true, \"walkingDistance\": true, \"restingHeartRate\": true, \"watchForStrengthTraining\": true}'::jsonb",
   "StrengthDiarySession.trainingLocalDate": "character varying(10)|nullable=true|default=",

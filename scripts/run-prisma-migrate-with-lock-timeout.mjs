@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isBackupFresh, withPrismaLockTimeout } from "./production-migration-release.mjs";
 import { verifyFinalGuardReceipt } from "./production-migration-final-guard.mjs";
-import { canonicalSha256 } from "./production-migration-authorization.mjs";
+import { canonicalSha256, INBODY_ONLINE_EXPANSION_MIGRATIONS } from "./production-migration-authorization.mjs";
 import { isCanonicalPostgresDatabaseIdentity, matchesPostgresDatabaseIdentityDigest, normalizePostgresDatabaseIdentityRow } from "./postgres-database-identity.mjs";
 import { acknowledgePrismaSpawn, readTrainingPredecessorMarker, writeDdlStartingMarker } from "./production-release-marker.mjs";
 
@@ -71,7 +71,7 @@ export function assertPrismaTargetMatchesSignedIdentity(receipt, targetState, no
   const executionMode = receipt?.executionMode ?? "maintenance";
   const onlineExpansion = executionMode === "online-expansion";
   const onlineReceiptBound = !onlineExpansion || (receipt?.manifestId === "training-session-context-v1"
-    && JSON.stringify(receipt?.pending) === JSON.stringify(["20261206120000_store_inbody_report_data"])
+    && JSON.stringify(receipt?.pending) === JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)
     && Number.isFinite(Date.parse(receipt?.finalOnlineTopologyObservedAt ?? ""))
     && Number.isFinite(Date.parse(receipt?.finalOnlineDatabaseObservedAt ?? "")));
   const checks = [
@@ -109,7 +109,7 @@ export function assertOnlineInBodyServingTopology(receipt, preflightResult, live
   const topologyObservedAt = Date.parse(topology?.observedAt ?? "");
   const fresh = [dbObservedAt, topologyObservedAt].every((value) => Number.isFinite(value)
     && now - value >= -60_000 && now - value <= 30_000);
-  const pending = JSON.stringify(receipt?.pending) === JSON.stringify(["20261206120000_store_inbody_report_data"]);
+  const pending = JSON.stringify(receipt?.pending) === JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS);
   const matchesPrior = prior?.app?.containerId === topology?.app?.containerId
     && prior?.app?.imageId === topology?.app?.imageId
     && prior?.app?.releaseSha === topology?.app?.releaseSha
@@ -184,7 +184,7 @@ export async function assertPrismaMigrationAuthorized(environment = process.env,
   }
   const executionMode = verified.receipt.executionMode ?? "maintenance";
   if (verified.receipt.manifestId === "training-session-context-v1"
-    && JSON.stringify([...(verified.receipt.pending ?? [])].sort()) === JSON.stringify(["20261206120000_store_inbody_report_data"])
+    && JSON.stringify([...(verified.receipt.pending ?? [])].sort()) === JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)
     && executionMode !== "online-expansion") {
     reject("the exact InBody reportData migration cannot execute in maintenance mode.");
   }

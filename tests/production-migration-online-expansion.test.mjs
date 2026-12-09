@@ -6,7 +6,7 @@ import {
   createAuthorizationEnvelope,
   createClaimsFromPreflight,
   INBODY_ONLINE_EXPANSION_MANIFEST,
-  INBODY_ONLINE_EXPANSION_MIGRATION,
+  INBODY_ONLINE_EXPANSION_MIGRATIONS,
   INBODY_ONLINE_EXPANSION_MODE,
   verifyAuthorizationEnvelope,
 } from "../scripts/production-migration-authorization.mjs";
@@ -70,10 +70,10 @@ function preflight(report = onlineReport()) {
     schemaVersion: 1, manifestId: INBODY_ONLINE_EXPANSION_MANIFEST, readyForOwnerAuthorization: true,
     readyForOnlineExpansion: true, writerDrainReady: false, preMaintenanceTopologyReady: true,
     preMaintenanceAppState: "running", previousAppProvenance: null,
-    pending: [INBODY_ONLINE_EXPANSION_MIGRATION], migrations,
+    pending: [...INBODY_ONLINE_EXPANSION_MIGRATIONS], migrations,
     identity: report.identity, writerDrain: report.writerDrain,
     writerDrainDigest: canonicalSha256(report.writerDrain), preMaintenanceStorageHeadroom: headroom,
-    pendingSetDigest: canonicalSha256([INBODY_ONLINE_EXPANSION_MIGRATION]),
+    pendingSetDigest: canonicalSha256(INBODY_ONLINE_EXPANSION_MIGRATIONS),
     logicalDataFingerprint: report.logicalDataFingerprint,
     conflictingLocks: report.conflictingLocks, preparedTransactions: report.preparedTransactions,
   };
@@ -113,7 +113,7 @@ describe("signed online InBody migration mode", () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const allowlist = { schemaVersion: 1, keys: [{ keyId: "test-key", status: "active",
       publicKeyPem: publicKey.export({ type: "spki", format: "pem" }) }] };
-    const pending = [INBODY_ONLINE_EXPANSION_MIGRATION];
+    const pending = [...INBODY_ONLINE_EXPANSION_MIGRATIONS];
     const claims = createClaimsFromPreflight({
       repository: "krustallik/body-model", workflowId: "800", workflowPath: ".github/workflows/production-migrate.yml",
       workflowRunId: "102", workflowRunAttempt: 1, actorId: "126446430", releaseSha: sha("c"), currentMainSha: sha("c"),
@@ -176,7 +176,7 @@ describe("signed online InBody migration mode", () => {
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const allowlist = { schemaVersion: 1, keys: [{ keyId: "test-key", status: "active",
       publicKeyPem: publicKey.export({ type: "spki", format: "pem" }) }] };
-    const pending = [INBODY_ONLINE_EXPANSION_MIGRATION];
+    const pending = [...INBODY_ONLINE_EXPANSION_MIGRATIONS];
     const claims = createClaimsFromPreflight({
       repository: "krustallik/body-model", workflowId: "800", workflowPath: ".github/workflows/production-migrate.yml",
       workflowRunId: "102", workflowRunAttempt: 1, actorId: "126446430", releaseSha: sha("d"), currentMainSha: sha("d"),

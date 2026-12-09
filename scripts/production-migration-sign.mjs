@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { createClaimsFromPreflight, createAuthorizationEnvelope, canonicalSha256, assertExactMigrationConfirmation } from "./production-migration-authorization.mjs";
+import { createClaimsFromPreflight, createAuthorizationEnvelope, canonicalSha256, assertExactMigrationConfirmation, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION } from "./production-migration-authorization.mjs";
 import { verifyPreflightArtifactMetadata } from "./production-migration-release.mjs";
 import { assertPinnedOwnerId } from "./github-owner-identity.mjs";
 import { assertPreMaintenanceStorageHeadroom } from "./production-migration-preflight.mjs";
@@ -67,7 +67,7 @@ export async function createSignedAuthorization({ evidence, report, restore, run
     throw new Error("Exact pending migration set differs from the completed preflight evidence.");
   }
   if (report.manifestId === "training-session-context-v1"
-    && JSON.stringify([...(report.pending ?? [])].sort()) === JSON.stringify(["20261206120000_store_inbody_report_data"])
+    && JSON.stringify([...(report.pending ?? [])].sort()) === JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)
     && executionMode !== "online-expansion") {
     throw new Error("The exact InBody reportData migration cannot be signed for maintenance mode.");
   }
@@ -77,10 +77,10 @@ export async function createSignedAuthorization({ evidence, report, restore, run
   if (executionMode === "online-expansion") {
     if (report?.readyForOnlineExpansion !== true || report?.readyForOwnerAuthorization !== true
       || report.manifestId !== "training-session-context-v1"
-      || JSON.stringify([...(report.pending ?? [])].sort()) !== JSON.stringify(["20261206120000_store_inbody_report_data"])
+      || JSON.stringify([...(report.pending ?? [])].sort()) !== JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)
       || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => (report.migrations ?? []).some((row) => row?.name === name && row?.finishedAt && !row?.rolledBackAt))
       || (report.migrations ?? []).some((row) => row?.finishedAt && !row?.rolledBackAt
-        && row.name > "20261206120000_store_inbody_report_data")) {
+        && row.name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION)) {
       throw new Error("Online migration signing is restricted to the exact ready InBody reportData migration and reviewed history.");
     }
     if (report.writerDrainReady !== false || report.preMaintenanceTopologyReady !== true

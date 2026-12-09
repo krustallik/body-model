@@ -41,7 +41,7 @@ function onlineReport(at = new Date(now).toISOString(), top = topology(at)) {
 function onlineReceipt(report = onlineReport()) {
   return {
     executionMode: "online-expansion", manifestId: "training-session-context-v1",
-    pending: ["20261206120000_store_inbody_report_data"],
+    pending: ["20261206120000_store_inbody_report_data", "20261209120000_allow_inbody_bridged_unknown_intervals", "20261209130000_training_refresh_daily_recalculation_date"],
     productionIdentityDigest: canonicalSha256(identity),
     finalOnlineDatabaseObservedAt: report.writerDrain.observedAt,
     finalOnlineTopologyObservedAt: report.writerDrain.topology.observedAt,
@@ -103,8 +103,8 @@ describe("online InBody DDL handoff", () => {
     expect(script).toContain('bash "$ROOT_DIR/scripts/production-writer-drain.sh" --assert');
     expect(script).toContain('--env "BODYCAST_MIGRATION_EXECUTION_MODE=$SIGNED_EXECUTION_MODE"');
     expect(script).toContain('Production migration blocked: online-inbody-expansion is restricted to training-session-context-v1.');
-    expect(script.indexOf("exactInBodyPending")).toBeGreaterThan(-1);
-    expect(script.indexOf("exactInBodyPending")).toBeLessThan(script.indexOf("bodycast_acquire_production_release_lock"));
+    expect(script.indexOf("exactOnlinePending")).toBeGreaterThan(-1);
+    expect(script.indexOf("exactOnlinePending")).toBeLessThan(script.indexOf("bodycast_acquire_production_release_lock"));
     expect(prismaGuard).toContain("the exact InBody reportData migration cannot execute in maintenance mode.");
   });
 });

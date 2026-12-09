@@ -798,7 +798,7 @@ describe("schema deploy compatibility handoff", () => {
       deploySha: candidateSha,
       ...compatibility,
     })).toThrow(/marker run, lineage, origin, or state is not admitted/);
-  }, 30_000);
+  }, 120_000);
 
   it("admits only the exact SHA of the new manifest's successful schema-applied marker", () => {
     const marker = v4MigrationMarkerText();

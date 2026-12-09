@@ -24,6 +24,7 @@ vi.mock("@/modules/model-episodes/experimental-cessation-detraining-shadow.servi
 vi.mock("@/modules/profile/experimental-stepper-active-energy-shadow.service", () => ({ recordExperimentalStepperActiveEnergyShadowsForMassWindow: vi.fn() }));
 vi.mock("@/modules/profile/experimental-stepper-glycogen-demand-shadow.service", () => ({ recordExperimentalStepperGlycogenDemandShadowsForLocalDate: vi.fn() }));
 vi.mock("@/modules/training/training.service", () => ({ recordExperimentalStrengthShadowsForWeightDate: vi.fn() }));
+vi.mock("@/modules/training/experimental-strength-energy-shadow.service", () => ({ listExperimentalStrengthEnergySessionsForWeightDate: vi.fn(async () => []) }));
 
 const record = {
   date: "2026-08-22",

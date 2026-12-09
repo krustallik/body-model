@@ -17,6 +17,8 @@ import {
 import { prismaVisibilityStoreV1 } from "@/modules/model-episodes/activation-rollback-store";
 import { runSyntheticReplayV1 } from "@/modules/model-episodes/staged-replay-v1";
 import { reconstructSelectionHistoryV1, persistSelectionEpisodeHistoryV1, rollbackSelectionEpisodeActivationV1 } from "@/modules/model-episodes/selection-v1-episode-ops";
+import { enqueueManualModelRecalculationInTransaction } from "@/modules/training/training-refresh-queue";
+import { processNextTrainingRefreshJob } from "@/modules/training/training-refresh-worker";
 import { persistStepperReconciliationV1, confirmStepperReconciliationV1, rejectStepperReconciliationV1 } from "@/modules/training/stepper-reconciliation.service";
 import { StepperWorkoutRepository } from "@/modules/training/stepper-workout.repository";
 import { TrainingService } from "@/modules/training/training.service";
@@ -42,6 +44,15 @@ const version = "bodycast-physiology-v7+selection-v1";
 const programName = "energy-distance-e2e";
 const exerciseName = "energy-distance-e2e-exercise";
 const deletedFixtureTrainingSessionIds = new Set<string>();
+
+// Stepper shadows are materialized by the Training worker, not by the day write.
+async function drainTrainingWorkerFrom(dirtyFromDate: string): Promise<void> {
+  await prisma.$transaction((tx) => enqueueManualModelRecalculationInTransaction(tx, { profileId: 1, dirtyFromDate }));
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    if (!await processNextTrainingRefreshJob()) return;
+  }
+  throw new Error("Training refresh did not drain for energy fixture");
+}
 
 function strengthShadowResult(input: {
   sessionId: number;
@@ -362,6 +373,7 @@ describe("staged energy and distance PostgreSQL integration", () => {
       to: "2091-04-04",
       synchronizedSteps: 8000,
     });
+    await drainTrainingWorkerFrom("2091-04-04");
     const group = await prisma.stepperReconciliationGroup.findFirstOrThrow({
       where: { localDate: "2091-04-04", status: "pending" },
       include: { candidates: true },

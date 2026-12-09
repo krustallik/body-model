@@ -38,13 +38,14 @@ describe("staged physiology v1", () => {
       .toEqual({ massKg: 80, source: "unified-start-of-day" });
   });
 
-  it("does not recalculate entered kcal and excludes declared steps from Apple", () => {
+  it("keeps entered kcal as entered, prefers mechanical steps, and excludes declared steps from Apple", () => {
     const withKcal = adaptManualStepperEnergyV1({
       manualStepCount: 2000,
       manualActiveEnergyKcal: 150,
       bodyMassKg: 80,
     });
-    expect(withKcal).toMatchObject({ manualKcalPresent: true, manualKcal: 150, mechanicalKcal: null, appleDenominatorSteps: null });
+    expect(withKcal).toMatchObject({ manualKcalPresent: true, manualKcal: 150, appleDenominatorSteps: null });
+    expect(withKcal.mechanicalKcal).toBeGreaterThan(0);
     const stepsOnly = adaptManualStepperEnergyV1({
       manualStepCount: 1000,
       manualActiveEnergyKcal: null,

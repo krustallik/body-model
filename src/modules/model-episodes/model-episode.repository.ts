@@ -1084,6 +1084,13 @@ export class ModelEpisodeRepository {
         update: data,
       });
     }
+    // A suffix replay only holds the rewritten days; the modeled horizon is the
+    // latest complete day in the persisted episode, not in the replayed suffix.
+    const persistedLatestComplete = await this.client.dailyModelState.findFirst({
+      where: { episodeId, status: "complete" },
+      orderBy: { date: "desc" },
+      select: { date: true },
+    });
     await this.client.modelEpisode.update({
       where: { profileId_id: { profileId: this.profileId, id: episodeId } },
       data: {
@@ -1098,7 +1105,7 @@ export class ModelEpisodeRepository {
           nutritionProvenance: calculation.calibrationNutritionDiagnostics,
           calibrationInputFingerprint: calculation.calibrationInputFingerprint,
         }),
-        latestModeledDate: calculation.latestModeledDate,
+        latestModeledDate: persistedLatestComplete?.date ?? null,
       },
     });
   }

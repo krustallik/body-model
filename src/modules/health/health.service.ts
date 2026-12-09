@@ -360,7 +360,13 @@ export async function syncHealthData(
           const anyEnergyInputChanged = chronologicalDates.some((day) => day.weightSourceChanged === true
             || (day.affectedWorkoutIds?.length ?? 0) > 0
             || (day.affectedStrengthSessionIds?.length ?? 0) > 0);
-          modelPublicationStatus = anyEnergyInputChanged ? "stale" : "current";
+          // A prior write may have left the shared production candidate stale and
+          // unpublished; an unchanged sync cannot report it current in that case.
+          const sharedProductionStale = await prisma.physiologyV7Lifecycle.findUnique({
+            where: { profileId }, select: { productionStaleFromDate: true },
+          });
+          modelPublicationStatus = anyEnergyInputChanged || (sharedProductionStale !== null && sharedProductionStale.productionStaleFromDate !== null)
+            ? "stale" : "current";
           logEvent("info", "active_energy_publication_deferred_to_refresh_worker", {
             stage: "health-active-energy-publication",
           });

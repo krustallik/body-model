@@ -478,7 +478,11 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       // semantics; until that generation finishes, the correct read is stale.
       expect(updated!.modelPublicationStatus, JSON.stringify({ lifecycleAfterWeightChange, blocksAfterWeightChange }))
         .toBe("stale");
-      expect(blocksAfterWeightChange.some(({ source }) => source === "training")).toBe(true);
+      // The weight write itself records a durable Unified day block. Daily
+      // writes queue no Training generation; the profile's daily slot (modeled
+      // here as a manual recalculation) clears that block when it republishes.
+      expect(blocksAfterWeightChange.some(({ source }) => source === "day")).toBe(true);
+      await prisma.$transaction((tx) => enqueueManualModelRecalculationInTransaction(tx, { profileId: 1, dirtyFromDate: episodeStart }));
       await completePendingTrainingRefresh();
       expect(await getModelStatus(1, episodeId)).toMatchObject({ productionCurrent: true });
       expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId: 1 } })).toEqual([]);
@@ -1128,7 +1132,10 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     expect(firstExit.error?.message).toBeUndefined();
     expect(firstExit.status, firstExit.stderr).toBe(0);
     const firstClaim = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
-    expect(firstClaim).toMatchObject({ requestedGeneration: 1, completedGeneration: 0, attemptCount: 1 });
+    // The daily scheduler queues the profile's first daily generation on the
+    // first worker pass (fresh dailyRecalculationLocalDate), so the claimed
+    // generation is 2 rather than the seeded 1.
+    expect(firstClaim).toMatchObject({ requestedGeneration: 2, completedGeneration: 0, attemptCount: 1 });
     expect(firstClaim.leaseToken).toBeTruthy();
     const firstLeaseToken = firstClaim.leaseToken;
 
@@ -1143,7 +1150,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     expect(restartedWorker.error?.message).toBeUndefined();
     expect(restartedWorker.status, restartedWorker.stderr).toBe(0);
     const reclaimed = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
-    expect(reclaimed).toMatchObject({ requestedGeneration: 1, completedGeneration: 0, attemptCount: 2 });
+    expect(reclaimed).toMatchObject({ requestedGeneration: 2, completedGeneration: 0, attemptCount: 2 });
     expect(reclaimed.leaseToken).toBeTruthy();
     expect(reclaimed.leaseToken).not.toBe(firstLeaseToken);
   }, 90_000);

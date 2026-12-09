@@ -340,6 +340,9 @@ describe("model episode repository mapping", () => {
         weightFilterVarianceKg2: 0.25,
       }],
     };
+    // The horizon is read back from the persisted complete days, not copied from the
+    // in-memory calculation, so it can never run ahead of the rows actually stored.
+    db.dailyModelState.findFirst.mockResolvedValue({ date: "2026-08-22" });
     const repository = new ModelEpisodeRepository(1, client);
     await repository.persistCalculation(3, calculation);
     expect(db.dailyModelState.deleteMany).toHaveBeenCalledWith({

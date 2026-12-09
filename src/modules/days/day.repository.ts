@@ -10,6 +10,8 @@ import { prisma } from "@/lib/db/prisma";
 import { SleepRepository } from "@/modules/health/sleep.repository";
 import type { ActiveEnergyPublicationStatusV1 } from "@/modules/activity/active-energy-publication";
 import { logEvent } from "@/lib/logger";
+import { listExperimentalStrengthEnergySessionsForWeightDate } from "@/modules/training/experimental-strength-energy-shadow.service";
+import { enqueueTrainingSourceChangeInTransaction } from "@/modules/training/training-refresh-queue";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import {
   invalidateStepperMassDependenciesInTransactionV1,
@@ -77,6 +79,32 @@ type DailyMetricShadowReplayer = {
     affectedWorkoutIds?: readonly number[];
   }): Promise<ActiveEnergyPublicationStatusV1>;
 };
+
+/**
+ * A bodyweight change on a day is the same Training input as a Health weight
+ * change: completed strength sessions on that date must rebuild their
+ * accounting snapshot. Queue that durable work in the caller's transaction;
+ * the Training worker performs the rebuild, not the day write.
+ */
+async function enqueueWeightAccountingRefreshInTransaction(
+  tx: Prisma.TransactionClient,
+  profileId: number,
+  date: string,
+): Promise<void> {
+  const sessionIds = await listExperimentalStrengthEnergySessionsForWeightDate({
+    profileId, date, refreshHistoricalAsOfFallback: true,
+  });
+  if (sessionIds.length === 0) return;
+  await enqueueTrainingSourceChangeInTransaction(tx, {
+    profileId,
+    operationKind: "health-strength-input-refresh",
+    affectedSessionIds: sessionIds,
+    publicationBlockSourceKeys: sessionIds.map(String),
+    oldModelDates: [date],
+    newModelDates: [date],
+    deadlineMode: "health-fast",
+  });
+}
 
 // Daily metric writes never replay the model or publish Active Energy inline.
 // The source write already invalidates the production lifecycle through the
@@ -727,6 +755,7 @@ export class DailyMetricRepository {
           await invalidateStepperMassDependenciesInTransactionV1({
             tx, profileId: this.profileId, measurementDates: [date],
           });
+          await enqueueWeightAccountingRefreshInTransaction(tx, this.profileId, date);
         }
         const record = workouts === undefined
           ? updated
@@ -783,6 +812,7 @@ export class DailyMetricRepository {
         await invalidateStepperMassDependenciesInTransactionV1({
           tx: transaction, profileId: this.profileId, measurementDates: [date],
         });
+        await enqueueWeightAccountingRefreshInTransaction(transaction, this.profileId, date);
       }
       await transaction.workout.deleteMany({ where: { profileId: this.profileId, dailyHealthDataId: day.id } });
       // Keep immutable sync evidence and detach only its optional daily-row pointer.

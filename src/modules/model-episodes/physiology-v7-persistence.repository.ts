@@ -282,6 +282,18 @@ export class PhysiologyV7PersistenceRepository {
   /** A cleared source fence need not be recreated when another durable fence
    * still blocks the shared candidate. That other operation will retry the
    * final publication after its own dependencies are refreshed. */
+  /** Exact tokens for every block of one source, so a worker can clear what it captured before rebuilding. */
+  async readUnifiedPublicationBlockTokens(input: {
+    profileId: number;
+    source: "day";
+  }): Promise<Map<string, { revision: number; fromDate: string }>> {
+    const rows = await this.client.unifiedPublicationBlock.findMany({
+      where: { profileId: input.profileId, source: input.source },
+      select: { sourceKey: true, revision: true, fromDate: true },
+    });
+    return new Map(rows.map((row) => [row.sourceKey, { revision: row.revision, fromDate: row.fromDate }]));
+  }
+
   async hasUnifiedPublicationBlocks(profileId: number): Promise<boolean> {
     return (await this.client.unifiedPublicationBlock.findFirst({
       where: { profileId }, select: { profileId: true },

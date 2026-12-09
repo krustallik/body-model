@@ -610,7 +610,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
 
   backend_containers="$(docker network inspect --format '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' "$DB_NETWORK" 2>/dev/null | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
   expected_backend_containers="$DB_CONTAINER"
-  [[ "$app_state" != running ]] || expected_backend_containers="$expected_backend_containers,$APP_CONTAINER"
+  [[ "$app_state" == running ]] && expected_backend_containers="$expected_backend_containers,$APP_CONTAINER" || true
   [[ ",$worker_networks," != *",$DB_NETWORK,"* ]] || expected_backend_containers="$expected_backend_containers,bodycast-app-worker-prod"
   expected_backend_containers="$(printf '%s\n' "$expected_backend_containers" | tr ',' '\n' | sort | paste -sd, -)"
   if [[ "$backend_containers" != "$expected_backend_containers" ]]; then

@@ -613,8 +613,13 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
   [[ "$app_state" != running ]] || expected_backend_containers="$expected_backend_containers,$APP_CONTAINER"
   [[ ",$worker_networks," != *",$DB_NETWORK,"* ]] || expected_backend_containers="$expected_backend_containers,bodycast-app-worker-prod"
   expected_backend_containers="$(printf '%s\n' "$expected_backend_containers" | tr ',' '\n' | sort | paste -sd, -)"
-  [[ "$backend_containers" == "$expected_backend_containers" ]] \
-    || blockers+=("The PostgreSQL network contains an unknown or unapproved client container.")
+  if [[ "$backend_containers" != "$expected_backend_containers" ]]; then
+    safe_backend_observed=unavailable
+    safe_backend_expected=unavailable
+    [[ ! "$backend_containers" =~ ^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$ ]] || safe_backend_observed="$backend_containers"
+    [[ ! "$expected_backend_containers" =~ ^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$ ]] || safe_backend_expected="$expected_backend_containers"
+    blockers+=("The PostgreSQL network contains an unknown or unapproved client container (observed members: ${safe_backend_observed}; expected members: ${safe_backend_expected}).")
+  fi
   if [[ "$app_state" == running && "$app_role" == web && "$worker_state" != running \
     && -n "${route_upstream:-}" ]]; then
     blockers+=("The serving web app has no healthy background worker owner.")

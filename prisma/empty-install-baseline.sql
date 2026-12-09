@@ -1788,7 +1788,8 @@ CREATE TABLE public."ModelUnknownInterval" (
     "updatedAt" timestamp(3) with time zone NOT NULL,
     CONSTRAINT "ModelUnknownInterval_date_check" CHECK (((("startDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text) AND (("lastUnknownDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text) AND (("endDate" IS NULL) OR (("endDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text)) AND (("anchorDate" IS NULL) OR (("anchorDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text)) AND (("firstPostGapObservationDate" IS NULL) OR (("firstPostGapObservationDate")::text ~ '^\d{4}-\d{2}-\d{2}$'::text)))),
     CONSTRAINT "ModelUnknownInterval_observation_count_check" CHECK (("postGapObservedDayCount" >= 0)),
-    CONSTRAINT "ModelUnknownInterval_order_check" CHECK (((("lastUnknownDate")::text >= ("startDate")::text) AND (("endDate" IS NULL) OR (("endDate")::text = ("lastUnknownDate")::text)) AND (("anchorDate" IS NULL) OR (("anchorDate")::text < ("startDate")::text)) AND (("firstPostGapObservationDate" IS NULL) OR (("firstPostGapObservationDate")::text > ("lastUnknownDate")::text))))
+    CONSTRAINT "ModelUnknownInterval_order_check" CHECK (((("lastUnknownDate")::text >= ("startDate")::text) AND (("endDate" IS NULL) OR (("endDate")::text = ("lastUnknownDate")::text)) AND (("anchorDate" IS NULL) OR (("anchorDate")::text < ("startDate")::text)) AND (("firstPostGapObservationDate" IS NULL) OR (("firstPostGapObservationDate")::text > ("lastUnknownDate")::text)))),
+    CONSTRAINT "ModelUnknownInterval_recovery_required_check" CHECK (("recoveryRequired" = true))
 );
 
 
@@ -2587,7 +2588,6 @@ CREATE TABLE public."TrainingRefreshJob" (
     "lastProgressAt" timestamp(3) with time zone,
     "createdAt" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     "updatedAt" timestamp(3) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    "dailyRecalculationLocalDate" character varying(10),
     CONSTRAINT "TrainingRefreshJob_attemptCount_check" CHECK (("attemptCount" >= 0)),
     CONSTRAINT "TrainingRefreshJob_generation_check" CHECK ((("requestedGeneration" >= 0) AND ("completedGeneration" >= 0) AND ("completedGeneration" <= "requestedGeneration")))
 );

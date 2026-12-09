@@ -278,7 +278,7 @@
       "databaseStateSuiteIds": ["postgres-model-episode-history-forecast"],
       "inputFiles": [
         { "path": "tests/workout-activity-v6-e2e-oracle.test.ts", "sha256": "b153381e183853707e7c9caab617848a0a1f09b408eb11770c32c6e69379076c" },
-        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "bc8058f8554ac76249f21612a6394bea6fb19f5265f743f4cca1e64113f12f47" }
+        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "5e4e8aa74b4d7f416980e5637b8fca7b7261b6ee3b316de30e79caf1fad9386b" }
       ]
     },
     {
@@ -322,7 +322,7 @@
       "databaseStateSuiteIds": ["postgres-health-sync-contracts", "postgres-auth-multiuser", "postgres-training-postcommit-publication"],
       "inputFiles": [
         { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "a729ab848503ff5c70cb1e1cd8a08ec8ec75c8cab3e9445843972f1ac92a5cff" },
-        { "path": "tests/integration/training-postcommit-publication.integration.test.ts", "sha256": "4f283948c11bd1a6b4eb4e4953fa6c738d370b76af77c4cc1c4f4cf8a24e0efb" }
+        { "path": "tests/integration/training-postcommit-publication.integration.test.ts", "sha256": "7a322ca104b321fdc77a5ea6fe6523a8f2d62499bcae2d0729d69f20605d3e9c" }
       ]
     },
     {
@@ -332,9 +332,9 @@
       "observationIds": ["FORECAST-01/resolved-history", "CALENDAR-01/spring-dst-range"],
       "databaseStateSuiteIds": ["postgres-model-episode-history-forecast"],
       "inputFiles": [
-        { "path": "tests/model-forecast-service.test.ts", "sha256": "f98f8730efb16e691cb1630425ae8d28eb5b06f0251cd0e9de39bf5026dabc08" },
+        { "path": "tests/model-forecast-service.test.ts", "sha256": "7321edd0c80059519d1468d3bf8413792709d47cfd2c3bf2c89da80298ef1304" },
         { "path": "tests/calendar-range.test.ts", "sha256": "dd68375caf224bcc3a69b8af928c51ab75fc4bf541398b1624a0d33db2a6bc9e" },
-        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "bc8058f8554ac76249f21612a6394bea6fb19f5265f743f4cca1e64113f12f47" }
+        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "5e4e8aa74b4d7f416980e5637b8fca7b7261b6ee3b316de30e79caf1fad9386b" }
       ]
     },
     {

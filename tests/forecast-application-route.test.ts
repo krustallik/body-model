@@ -6,12 +6,14 @@ const services = vi.hoisted(() => ({
   recalculateModelEpisode: vi.fn(),
 }));
 const authAccess = vi.hoisted(() => ({ getSessionPrincipal: vi.fn() }));
-const trainingFence = vi.hoisted(() => ({ read: vi.fn(), pending: vi.fn() }));
+const trainingFence = vi.hoisted(() => ({ read: vi.fn(), pending: vi.fn(), running: vi.fn() }));
+const prismaMock = vi.hoisted(() => ({ trainingRefreshJob: { findUnique: vi.fn() } }));
 vi.mock("@/modules/auth/access", () => authAccess);
-vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
+vi.mock("@/lib/db/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   readTrainingRefreshVisibilityFence: trainingFence.read,
   isTrainingRefreshPending: trainingFence.pending,
+  isTrainingRefreshRunning: trainingFence.running,
 }));
 vi.mock("@/modules/model-forecast/model-forecast.service", () => ({
   forecastModelEpisode: services.forecastModelEpisode,
@@ -35,6 +37,8 @@ describe("forecast application route", () => {
     services.getModelStatus.mockResolvedValue({ daysModeled: 28, latestModeledDate: "2026-08-24" });
     trainingFence.read.mockResolvedValue({ requestedGeneration: 1, completedGeneration: 1 });
     trainingFence.pending.mockReturnValue(false);
+    trainingFence.running.mockReturnValue(false);
+    prismaMock.trainingRefreshJob.findUnique.mockResolvedValue(null);
   });
 
   it("validates and delegates to the real application service with the stable seed", async () => {
@@ -76,7 +80,8 @@ describe("forecast application route", () => {
     services.forecastModelEpisode.mockResolvedValue({ status: "ok", dates: [] });
 
     expect((await POST(request(validBody))).status).toBe(200);
-    expect(services.getModelStatus).not.toHaveBeenCalled();
+    // Bootstrap must not persist or recalculate; only a running lease makes the saved model intermediate,
+    // so a queued write still reports freshness via getModelStatus.
     expect(services.recalculateModelEpisode).not.toHaveBeenCalled();
     expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 });
   });

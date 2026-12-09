@@ -34,6 +34,7 @@ import {
 } from "./training-refresh-worker-context";
 import { rebuildUnifiedExperimentalPhysiologyStateV1 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
 import { TrainingService } from "./training.service";
+import { MATCH_THRESHOLDS } from "./training.constants";
 
 const POLL_INTERVAL_MS = 1_000;
 const LEASE_DURATION_SECONDS = 300;
@@ -41,7 +42,9 @@ const LEASE_HEARTBEAT_MS = 30_000;
 const RETRY_BASE_SECONDS = 30;
 const RETRY_MAX_SECONDS = 3_600;
 const LIVENESS_AUDIT_INTERVAL_MS = 60_000;
+const PENDING_MATCH_SWEEP_INTERVAL_MS = 60_000;
 const STUCK_AFTER_MS = 10 * 60_000;
+let lastPendingMatchSweepAt = Number.NEGATIVE_INFINITY;
 
 type ClaimedTrainingRefreshJob = TrainingRefreshWorkerLease & Readonly<{
   manualRecalculation: boolean;
@@ -86,6 +89,30 @@ export async function finalizeExpiredLiveTrainingSessions(now = new Date()): Pro
     }
   }
   return profiles.length;
+}
+
+/** Stop waiting for Garmin on completed LIVE sessions after 24 hours, without browser activity. */
+export async function finalizeExpiredPendingMatchWaits(now = new Date()): Promise<number> {
+  if (now.getTime() - lastPendingMatchSweepAt < PENDING_MATCH_SWEEP_INTERVAL_MS) return 0;
+  lastPendingMatchSweepAt = now.getTime();
+  const repository = new TrainingRepository(prisma);
+  const before = new Date(now.getTime() - MATCH_THRESHOLDS.pendingMatchTimeoutMs);
+  const profiles = await repository.listProfilesWithExpiredPendingMatches(before);
+  const service = new TrainingService(prisma);
+  let finalized = 0;
+  for (const profileId of profiles) {
+    try {
+      finalized += await service.expirePendingMatchWaits(profileId, now);
+    } catch (error) {
+      logEvent("error", "training_pending_match_timeout_failed", {
+        profileId,
+        errorType: safeErrorType(error),
+        ...errorDiagnosticFields(error),
+      });
+    }
+  }
+  if (finalized > 0) logEvent("info", "training_pending_match_timeout_completed", { finalized });
+  return finalized;
 }
 
 export function trainingRefreshJobHasStalledProgress(input: {
@@ -897,6 +924,7 @@ export async function processNextTrainingRefreshJob(hooks: TrainingRefreshWorker
     }
   }
   await finalizeExpiredLiveTrainingSessions();
+  await finalizeExpiredPendingMatchWaits();
   await reconcileLegacyStepperPublicationBlocksForRecovery();
   await reconcileOrphanActiveEnergyConvergenceBlocks();
   await reconcileOrphanTrainingRefreshJobs();

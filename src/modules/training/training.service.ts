@@ -1519,6 +1519,39 @@ export class TrainingService {
     });
   }
 
+  /** Finalize old Garmin waits through the same fenced write path as a manual no-match. */
+  async expirePendingMatchWaits(profileId: number, now = new Date()): Promise<number> {
+    profileId = requireProfileId(profileId);
+    const before = new Date(now.getTime() - MATCH_THRESHOLDS.pendingMatchTimeoutMs);
+    const sessionIds = await this.repo.listExpiredPendingMatchSessionIds(profileId, before);
+    let expired = 0;
+    for (const sessionId of sessionIds) {
+      try {
+        await this.repo.applyMatchResult({
+          profileId,
+          sessionId,
+          matchStatus: MATCH_STATUS.UNMATCHED,
+          matchMethod: MATCH_METHOD.AUTO,
+          matchedWorkoutId: null,
+          matchedAt: now,
+          expectedCurrentMatch: {
+            matchStatus: MATCH_STATUS.PENDING,
+            matchMethod: null,
+            matchedWorkoutId: null,
+          },
+          pendingMatchExpiryBefore: before,
+        });
+        await this.repo.materializeAccounting({ sessionId, profileId, mode: "ordinary" });
+        expired += 1;
+      } catch (error) {
+        // A late Garmin match or user action won the profile-locked race.
+        if (error instanceof TrainingConcurrentMutationError) continue;
+        throw error;
+      }
+    }
+    return expired;
+  }
+
   async listMatchCandidates(
     sessionId: number,
     profileId: number,
@@ -1663,6 +1696,7 @@ export class TrainingService {
     if (session.entryMode === ENTRY_MODE.RETROSPECTIVE) return;
     if (session.matchMethod === MATCH_METHOD.MANUAL) return;
     if (session.matchMethod === MATCH_METHOD.DIRECT_BACKFILL) return;
+    if (session.matchStatus === MATCH_STATUS.UNMATCHED && session.matchMethod === MATCH_METHOD.AUTO) return;
     if (session.webStartedAt === null) return;
     if (session.matchStatus === MATCH_STATUS.MATCHED && session.matchedWorkoutId != null) return;
 
@@ -1698,19 +1732,34 @@ export class TrainingService {
           matchMethod: MATCH_METHOD.AUTO,
           matchedWorkoutId: result.workoutId,
           matchedAt: new Date(),
+          expectedCurrentMatch: {
+            matchStatus: session.matchStatus,
+            matchMethod: session.matchMethod,
+            matchedWorkoutId: session.matchedWorkoutId,
+          },
           deadlineMode,
         });
       } catch (error) {
+        if (error instanceof TrainingConcurrentMutationError) return;
         if (isUniqueViolation(error)) {
-          await this.repo.applyMatchResult({
-            profileId,
-            sessionId,
-            matchStatus: MATCH_STATUS.AMBIGUOUS,
-            matchMethod: null,
-            matchedWorkoutId: null,
-            matchedAt: null,
-            deadlineMode,
-          });
+          try {
+            await this.repo.applyMatchResult({
+              profileId,
+              sessionId,
+              matchStatus: MATCH_STATUS.AMBIGUOUS,
+              matchMethod: null,
+              matchedWorkoutId: null,
+              matchedAt: null,
+              expectedCurrentMatch: {
+                matchStatus: session.matchStatus,
+                matchMethod: session.matchMethod,
+                matchedWorkoutId: session.matchedWorkoutId,
+              },
+              deadlineMode,
+            });
+          } catch (raceError) {
+            if (!(raceError instanceof TrainingConcurrentMutationError)) throw raceError;
+          }
           return;
         }
         throw error;
@@ -1719,29 +1768,47 @@ export class TrainingService {
     }
 
     if (result.kind === "AMBIGUOUS") {
-      await this.repo.applyMatchResult({
-        profileId,
-        sessionId,
-        matchStatus: MATCH_STATUS.AMBIGUOUS,
-        matchMethod: null,
-        matchedWorkoutId: null,
-        matchedAt: null,
-        deadlineMode,
-      });
+      try {
+        await this.repo.applyMatchResult({
+          profileId,
+          sessionId,
+          matchStatus: MATCH_STATUS.AMBIGUOUS,
+          matchMethod: null,
+          matchedWorkoutId: null,
+          matchedAt: null,
+          expectedCurrentMatch: {
+            matchStatus: session.matchStatus,
+            matchMethod: session.matchMethod,
+            matchedWorkoutId: session.matchedWorkoutId,
+          },
+          deadlineMode,
+        });
+      } catch (error) {
+        if (!(error instanceof TrainingConcurrentMutationError)) throw error;
+      }
       return;
     }
 
-    // NO_MATCH: stay PENDING (waiting for delayed Garmin). Never auto-UNMATCHED.
+    // Keep the delayed-sync window open; the server worker closes it after 24 hours.
     if (session.matchStatus !== MATCH_STATUS.PENDING || session.matchedWorkoutId != null) {
-      await this.repo.applyMatchResult({
-        profileId,
-        sessionId,
-        matchStatus: MATCH_STATUS.PENDING,
-        matchMethod: null,
-        matchedWorkoutId: null,
-        matchedAt: null,
-        deadlineMode,
-      });
+      try {
+        await this.repo.applyMatchResult({
+          profileId,
+          sessionId,
+          matchStatus: MATCH_STATUS.PENDING,
+          matchMethod: null,
+          matchedWorkoutId: null,
+          matchedAt: null,
+          expectedCurrentMatch: {
+            matchStatus: session.matchStatus,
+            matchMethod: session.matchMethod,
+            matchedWorkoutId: session.matchedWorkoutId,
+          },
+          deadlineMode,
+        });
+      } catch (error) {
+        if (!(error instanceof TrainingConcurrentMutationError)) throw error;
+      }
     }
   }
 

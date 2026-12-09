@@ -20,6 +20,7 @@ import { DEFAULT_TIME_ZONE, instantToLocalDateTime } from "@/model/time-zone";
 import { formatDateTime, formatDurationMinutes, formatMetric } from "@/modules/days/metric-format";
 import { WorkActivityDialog } from "@/app/history/work-activity-dialog";
 import { TrainingFinishPublicationNotice } from "@/app/training/training-finish-publication-notice";
+import { StopGarminWaitAction } from "@/components/training/stop-garmin-wait-action";
 import styles from "./dashboard.module.css";
 
 function localToday(): string {
@@ -126,6 +127,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
   const [attentionCount, setAttentionCount] = useState(0);
   const [attentionLoading, setAttentionLoading] = useState(() => !demoMode);
   const [attentionError, setAttentionError] = useState(false);
+  const [resolvingAttentionId, setResolvingAttentionId] = useState<number | null>(null);
   const [workIntervals, setWorkIntervals] = useState<WorkIntervalDto[]>([]);
   const [workLoading, setWorkLoading] = useState(true);
   const [workError, setWorkError] = useState(false);
@@ -232,7 +234,21 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
         <div><p className={styles.eyebrow}>{uk ? "Потрібна увага" : "Needs attention"}</p><h2>{uk ? "Увага до зіставлення" : "Match attention"}</h2></div>
         {!attentionLoading && !attentionError && <span className={styles.priorityCount}>{attentionCount}</span>}
       </div>
-      <ul className={styles.priorityList}>{attentionSessions.map((session) => <li key={session.id}><span>{trainingSessionTitle(session.programName, uk)}</span><b>{matchStatusLabel(session.matchStatus, uk)}</b></li>)}</ul>
+      <ul className={styles.priorityList}>{attentionSessions.map((session) => <li key={session.id}>
+        <div><span>{trainingSessionTitle(session.programName, uk)}</span><b>{matchStatusLabel(session.matchStatus, uk)}</b></div>
+        {session.matchStatus === "PENDING" && <StopGarminWaitAction
+          sessionId={session.id}
+          uk={uk}
+          className={styles.priorityAction}
+          disabled={resolvingAttentionId !== null}
+          busy={resolvingAttentionId === session.id}
+          onBusyChange={setResolvingAttentionId}
+          onResolved={() => {
+            setAttentionSessions((current) => current.filter((item) => item.id !== session.id));
+            setAttentionCount((current) => Math.max(0, current - 1));
+          }}
+        />}
+      </li>)}</ul>
       <Link className={styles.priorityLink} href="/training?attentionPage=1">{uk ? `Переглянути всі (${attentionCount})` : `Review all (${attentionCount})`}</Link>
     </section>
   );

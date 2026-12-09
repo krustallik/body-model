@@ -249,7 +249,7 @@ describe("DiagnosticsClient body-composition card", () => {
     await waitFor(() => expect(resolveRefreshStatus).toBeTypeOf("function"), { timeout: 3000 });
     await act(async () => { resolveRefreshStatus!(Response.json({ state: "retry-wait", generation: 5, completedGeneration: 4, manualRecalculationGeneration: 5 })); });
     expect(await screen.findByText("Діагностика недоступна")).toBeTruthy();
-    expect(screen.getByText("Розрахунок тимчасово не завершився. Повторіть перерахунок пізніше.")).toBeTruthy();
+    expect(screen.getByText("Останній перерахунок не завершився. Чинною лишається попередня збережена модель; наступна спроба буде пізніше.")).toBeTruthy();
     expect(screen.queryByText("89.4 kg")).toBeNull();
     expect(screen.getByRole("button", { name: "Повторити перевірку" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Перерахувати модель" })).toBeTruthy();

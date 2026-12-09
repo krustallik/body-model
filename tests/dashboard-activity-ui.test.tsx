@@ -28,6 +28,7 @@ describe("Dashboard activity and priority cards", () => {
     } });
     Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function close(this: HTMLDialogElement) {
       this.removeAttribute("open");
+      this.dispatchEvent(new Event("close"));
     } });
   });
 
@@ -338,5 +339,98 @@ describe("Dashboard activity and priority cards", () => {
     expect(await screen.findByText("Робочі інтервали за сьогодні не записані.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect([...requestCounts.values()]).toEqual([2, 2, 2, 2]);
+  });
+
+  it("lets the user stop waiting for Garmin from the Dashboard", async () => {
+    const requests: Array<{ url: string; method: string; body: string | null }> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      requests.push({ url, method: init?.method ?? "GET", body: typeof init?.body === "string" ? init.body : null });
+      if (url.includes("/api/v1/dashboard")) return Response.json({
+        today: null,
+        todayTrainingDay: emptyTrainingDayFact(todayInCalendarTimeZone()),
+        recentDays: [],
+        recentTrainingDays: [],
+        hasToday: false,
+        lastSync: { at: null, status: null },
+        restingHeartRate: { latestBpm: null, timestamp: null },
+        sleep: null,
+      });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [{
+        id: 21,
+        status: "COMPLETED",
+        entryMode: "LIVE",
+        programId: 7,
+        programName: "Full body A",
+        webStartedAt: "2026-12-01T10:00:00.000Z",
+        webEndedAt: "2026-12-01T11:00:00.000Z",
+        occurrenceAt: "2026-12-01T10:00:00.000Z",
+        matchStatus: "PENDING",
+        matchMethod: null,
+        matchedWorkoutId: null,
+      }], totalCount: 1 });
+      if (url.includes("/sessions/21/match")) return Response.json({ session: { matchStatus: "UNMATCHED" } });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    const stopButton = await screen.findByRole("button", { name: "Stop waiting for Garmin" });
+    await user.click(stopButton);
+
+    expect(await screen.findByRole("dialog", { name: "Are you sure?" })).toBeTruthy();
+    expect(requests.some(({ method }) => method === "POST")).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: "Stop waiting for Garmin" })).toBeTruthy();
+    expect(requests.some(({ method }) => method === "POST")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Stop waiting for Garmin" }));
+    await user.click(await screen.findByRole("button", { name: "Yes, stop waiting" }));
+
+    expect(await screen.findByRole("dialog", { name: "Done" })).toBeTruthy();
+    expect(screen.getByText("Garmin wait stopped. Recorded sets are preserved.")).toBeTruthy();
+    expect(screen.getByText("Full body A")).toBeTruthy();
+    expect(requests.find(({ method }) => method === "POST")).toMatchObject({
+      url: "/api/v1/training/sessions/21/match",
+      body: JSON.stringify({ workoutId: null }),
+    });
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByText("Full body A")).toBeNull());
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows a centered error dialog and keeps the Dashboard attention item after a failed stop", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/dashboard")) return Response.json({
+        today: null,
+        todayTrainingDay: emptyTrainingDayFact(todayInCalendarTimeZone()),
+        recentDays: [], recentTrainingDays: [], hasToday: false,
+        lastSync: { at: null, status: null }, restingHeartRate: { latestBpm: null, timestamp: null }, sleep: null,
+      });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [{
+        id: 21, status: "COMPLETED", entryMode: "LIVE", programId: 7, programName: "Full body A",
+        webStartedAt: "2026-12-01T10:00:00.000Z", webEndedAt: "2026-12-01T11:00:00.000Z",
+        occurrenceAt: "2026-12-01T10:00:00.000Z", matchStatus: "PENDING", matchMethod: null, matchedWorkoutId: null,
+      }], totalCount: 1 });
+      if (url.includes("/sessions/21/match")) return new Response("failed", { status: 500 });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+    await user.click(await screen.findByRole("button", { name: "Stop waiting for Garmin" }));
+    await user.click(await screen.findByRole("button", { name: "Yes, stop waiting" }));
+
+    expect(await screen.findByRole("dialog", { name: "Something went wrong" })).toBeTruthy();
+    expect(screen.getByText("Could not stop waiting for Garmin. Please try again.")).toBeTruthy();
+    expect(screen.getByText("Full body A")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByText("Full body A")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

@@ -24,6 +24,7 @@ import {
   planCompletionPillClass,
   trainingSessionTitle,
 } from "./training-labels";
+import { StopGarminWaitAction } from "@/components/training/stop-garmin-wait-action";
 import styles from "./training.module.css";
 
 const RECENT_PAGE_SIZE = 6;
@@ -213,6 +214,7 @@ export function TrainingAttentionPanel({
   const [totalCount, setTotalCount] = useState(0);
   const [loadedRequestKey, setLoadedRequestKey] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [resolvingSessionId, setResolvingSessionId] = useState<number | null>(null);
   const sequenceRef = useRef(0);
   const requestKey = `${page}:${refreshVersion}`;
   const loading = loadedRequestKey !== requestKey;
@@ -282,9 +284,21 @@ export function TrainingAttentionPanel({
                     </div>
                     <span className={matchBadgeClass(session.matchStatus)}>{matchStatusLabel(session.matchStatus, uk)}</span>
                   </div>
-                  <Link className={styles.linkLike} href={`/training/sessions/${session.id}?returnTo=${encodeURIComponent(returnHref)}`}>
+                  <Link className={styles.matchAttentionOpen} href={`/training/sessions/${session.id}?returnTo=${encodeURIComponent(returnHref)}`}>
                     {uk ? "Відкрити" : "Open"}
                   </Link>
+                  {session.matchStatus === "PENDING" && <StopGarminWaitAction
+                    sessionId={session.id}
+                    uk={uk}
+                    className={styles.matchAttentionAction}
+                    disabled={resolvingSessionId !== null}
+                    busy={resolvingSessionId === session.id}
+                    onBusyChange={setResolvingSessionId}
+                    onResolved={() => {
+                      setSessions((current) => current.filter((item) => item.id !== session.id));
+                      setTotalCount((current) => Math.max(0, current - 1));
+                    }}
+                  />}
                 </article>
               ))}
             </div>

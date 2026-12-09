@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
 import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, isExactInBodyReportDataExpansion, onlineInBodyExpansionHistoryDiagnostics, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeBlockerCategories, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
-import { createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
+import { INBODY_ONLINE_EXPANSION_MIGRATIONS, createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
 import { readCommittedGitBlob, readCommittedMigrationTree, readPackagedMigrationFiles, sha256, verifyExecutionFileMatchesBlob, verifyManifestBlob } from "../scripts/production-migration-integrity.mjs";
 import { renderProductionDbPreflightSql, getExpectedSchemaObjectNames } from "../scripts/production-db-preflight.mjs";
@@ -1465,7 +1465,8 @@ describe("V5 closed migration manifest and full pending set", () => {
   });
 
   it("admits online execution only for the exact InBody expansion on the unchanged serving topology", async () => {
-    const pending = "20261206120000_store_inbody_report_data";
+    const pendingSet = [...INBODY_ONLINE_EXPANSION_MIGRATIONS];
+    const pending = pendingSet[0];
     const prior = [
       "20261128120000_scope_v7_source_invalidation_by_profile",
       "20261129120000_backfill_v7_profile_invalidation",
@@ -1480,7 +1481,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     const dirs = (await readdir(migrationRoot, { withFileTypes: true }))
       .filter((entry) => entry.isDirectory() && /^\d{14}_[A-Za-z0-9_]+$/.test(entry.name) && entry.name < pending)
       .map((entry) => entry.name).sort();
-    dirs.push(pending);
+    dirs.push(...pendingSet);
     expect(prior.every((name) => dirs.includes(name))).toBe(true);
     const report = validTrainingSessionContextPreflightReport();
     const checksums = {};
@@ -1488,7 +1489,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       const migration = await readFile(new URL(`../prisma/migrations/${name}/migration.sql`, import.meta.url));
       checksums[name] = sha256(migration);
     }
-    report.migrations = dirs.filter((name) => name !== pending)
+    report.migrations = dirs.filter((name) => !pendingSet.includes(name))
       .map((name) => migrationRow({ name, sha256: checksums[name] }));
     const trainingManifest = TRAINING_SESSION_CONTEXT_MANIFEST;
     const absentAfterTraining = new Set(trainingManifest.postflightAbsentObjects);
@@ -2128,7 +2129,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       "20261205120000_add_knee_friendly_training_exercises",
     ];
     const applied = new Set(previousMigrations);
-    const pending = ["20261206120000_store_inbody_report_data"];
+    const pending = [...INBODY_ONLINE_EXPANSION_MIGRATIONS];
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending, applied)).toBe(true);
     expect(onlineInBodyExpansionHistoryDiagnostics(pending, applied, [...previousMigrations, ...pending], [
       { name: previousMigrations[0] },
@@ -2172,8 +2173,8 @@ describe("V5 closed migration manifest and full pending set", () => {
       "20261204100000_allow_unquantified_body_composition_reference",
       "20261205120000_add_knee_friendly_training_exercises",
     ];
-    const pendingMigration = "20261206120000_store_inbody_report_data";
-    const migrationDirectories = [...previousMigrations, pendingMigration];
+    const pendingSet = [...INBODY_ONLINE_EXPANSION_MIGRATIONS];
+    const migrationDirectories = [...previousMigrations, ...pendingSet];
     const checksums = Object.fromEntries(migrationDirectories.map((name, index) => [name, String(index + 1).repeat(64)]));
     const report = validTrainingSessionContextPreflightReport();
     report.migrations = previousMigrations.map((name) => migrationRow({ name, sha256: checksums[name] }));
@@ -2199,7 +2200,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     });
     expect(result.readyForPreMaintenance).toBe(false);
     expect(result.blockers.join(" | ")).toContain("requires online expansion mode; maintenance mode is prohibited");
-    expect(result.pending).toEqual([pendingMigration]);
+    expect(result.pending).toEqual(pendingSet);
     expect(result.blockers.join(" | ")).not.toMatch(/Migration output objects already exist|Prior migration output objects should be absent|pre-migration schema signatures differ|pre-migration schema objects already contain/);
 
     const partial = structuredClone(report);
@@ -2219,7 +2220,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       TRAINING_SESSION_CONTEXT_MANIFEST.id, {
         migrationChecksums: { ...checksums, [extraPendingName]: "8".repeat(64) },
       });
-    expect(extraPending.pending).toEqual([pendingMigration, extraPendingName]);
+    expect(extraPending.pending).toEqual([...pendingSet, extraPendingName]);
     expect(extraPending.partialSchemaObjects).toContain("Profile.healthSyncPreferences");
     expect(extraPending.readyForOwnerAuthorization).toBe(false);
 

@@ -116,6 +116,16 @@ function clientWithInBody(reference: {
       }),
     },
     unifiedExperimentalPhysiologyStateV2: {
+      findFirst: vi.fn(async (args: { where: { date: { lte: string } } }) => ({
+        date: args.where.date.lte,
+        modelRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
+        resultFingerprint: "a".repeat(64),
+        state: {
+          glycogen: { physicalAvailability: "available", physicalKg: 0.5, physicalProvenance: "production-daily-model-state" },
+          glycogenWater: { physicalKg: 1.35 },
+          transientWater: { levelKg: { point: 0.4 } },
+        },
+      })),
       findUnique: vi.fn().mockResolvedValue({
         modelRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
         resultFingerprint: "a".repeat(64),

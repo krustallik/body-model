@@ -69,6 +69,17 @@ function forecastClient(overrides: {
   return {
     physiologyV7Lifecycle: { findUnique: vi.fn().mockResolvedValue(lifecycle) },
     unifiedExperimentalPhysiologyStateV2: {
+      // The saved-state boundary is the requested date or the latest earlier row.
+      findFirst: vi.fn(async (args: { where: { date: { lte: string } } }) => ({
+        date: args.where.date.lte,
+        modelRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
+        resultFingerprint: "a".repeat(64),
+        state: overrides.state ?? {
+          glycogen: { physicalAvailability: "available", physicalKg: 0.5, physicalProvenance: "production-daily-model-state" },
+          glycogenWater: { physicalKg: 1.35 },
+          transientWater: { levelKg: { point: 0.4 } },
+        },
+      })),
       findUnique: vi.fn().mockResolvedValue({
         modelRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
         resultFingerprint: "a".repeat(64),
@@ -222,8 +233,28 @@ describe("forecast application service", () => {
     const result = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, forecastClient({
       lifecycle: { staleFromDate: episode.startDate },
     }));
-    expect(result.reasonCode).not.toBe("unified-v4-not-current");
-    expect(result.status).toBe("ok");
+    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
+  });
+
+  it("anchors on the latest saved V4 row when the latest completed day has none yet", async () => {
+    // After local midnight the daily refresh slot may not have written the latest completed
+    // day. The forecast must start from the last saved state instead of blocking.
+    repositories.loadSources.mockResolvedValue(sources([
+      sourceDay("2026-08-22"), sourceDay("2026-08-23"),
+    ]));
+    const client = forecastClient() as unknown as {
+      unifiedExperimentalPhysiologyStateV2: { findFirst: (args: { where: { date: { lte: string } } }) => Promise<unknown> };
+    };
+    const latestFirst = client.unifiedExperimentalPhysiologyStateV2.findFirst;
+    const requested: string[] = [];
+    client.unifiedExperimentalPhysiologyStateV2.findFirst = async (args) => {
+      requested.push(args.where.date.lte);
+      return { ...(await latestFirst(args) as object), date: "2026-08-22" };
+    };
+    const result = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, client as never);
+
+    expect(requested.length).toBeGreaterThan(0);
+    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
   });
 
   it("returns awaiting explicitly when an unresolved gap has no current recovery", async () => {

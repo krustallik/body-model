@@ -416,10 +416,15 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     reasonCode: "unified-v4-not-current",
     reason: "Unified V4 is not current for the production generation and rollout epoch.",
   });
-  const latestUnifiedRow = await client.unifiedExperimentalPhysiologyStateV2.findUnique({
-    where: { profileId_modelEpisodeId_date: { profileId: episode.profileId, modelEpisodeId: episode.id, date: latestCompletedDate } },
-    select: { modelRevision: true, resultFingerprint: true, state: true },
+  // The saved state anchors the forecast. Its boundary is the latest saved V4 row at
+  // or before the latest completed date, so a missing row for that exact day (for example
+  // before the daily refresh slot) does not block the forecast.
+  const latestUnifiedRow = await client.unifiedExperimentalPhysiologyStateV2.findFirst({
+    where: { profileId: episode.profileId, modelEpisodeId: episode.id, date: { lte: latestCompletedDate } },
+    orderBy: { date: "desc" },
+    select: { date: true, modelRevision: true, resultFingerprint: true, state: true },
   });
+  const modelBoundaryDate = latestUnifiedRow?.date ?? latestCompletedDate;
   if (latestUnifiedRow?.modelRevision !== UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION) return blockedV2({
     episode,
     reasonCode: "unified-v4-not-current",
@@ -444,11 +449,11 @@ export async function forecastModelEpisodeWithInternalArtifacts(
       reason: "Unified V4 does not contain valid physical glycogen and matching canonical 2.7x associated water.",
     });
   }
-  const historyTo = episode.startDate > latestCompletedDate ? episode.startDate : latestCompletedDate;
+  const historyTo = episode.startDate > modelBoundaryDate ? episode.startDate : modelBoundaryDate;
   const sources = await episodes.loadSources(episode.startDate, historyTo);
-  const builtDays = episode.startDate > latestCompletedDate ? [] : buildSimulationDays({
+  const builtDays = episode.startDate > modelBoundaryDate ? [] : buildSimulationDays({
     from: episode.startDate,
-    to: latestCompletedDate,
+    to: modelBoundaryDate,
     sources,
     baselineNutritionFallback: episode.baselineNutritionFallback,
     nutritionGapPolicy: { maxBridgeDays: episode.nutritionMaxBridgeDays },
@@ -464,11 +469,11 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   const bodyCompositionRows = bodyCompositionReferenceDelegate
     ? await new BodyCompositionReferenceMeasurementRepository(client).list(
       episode.profileId,
-      { measuredOnThrough: latestCompletedDate, enteredBefore: now.toISOString() },
+      { measuredOnThrough: modelBoundaryDate, enteredBefore: now.toISOString() },
     )
     : [];
   const bodyCompositionReferences = bodyCompositionReferencesAsOf(bodyCompositionRows, {
-    measuredOnThrough: latestCompletedDate,
+    measuredOnThrough: modelBoundaryDate,
     enteredBefore: now.toISOString(),
   });
   const inBodyReference = bodyCompositionReferences.at(-1) ?? null;
@@ -640,9 +645,9 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     };
     initialParticles = [{ state, weight: 1 }];
     initialStateQuality = "deterministic";
-    startDate = addCalendarDays(latestCompletedDate, 1);
+    startDate = addCalendarDays(modelBoundaryDate, 1);
     currentStateSource = {
-      latestCompletedDate, observedAnchorWeightKg, builtDays, state,
+      modelBoundaryDate, observedAnchorWeightKg, builtDays, state,
       inBodyReference: inBodyReference ?? null,
       unifiedResultFingerprint: latestUnifiedRow.resultFingerprint, fallbackNutrition,
     };
@@ -675,7 +680,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
       modelVersion: episode.modelVersion,
     }));
     const expectedRecoveryFingerprint = recoverySourceFingerprint({ episode, days: builtDays, donorDays: recoveryDonorDays });
-    if (recovery.latestRecoveredDate !== latestCompletedDate
+    if (recovery.latestRecoveredDate !== modelBoundaryDate
         || recovery.sourceFingerprint !== expectedRecoveryFingerprint) return blocked({
       episode, recoveryVersion, quality: "awaiting",
       reason: "The recovery ensemble no longer matches current history and must be rerun before forecasting.",

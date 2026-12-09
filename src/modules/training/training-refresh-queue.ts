@@ -113,15 +113,19 @@ export async function enqueueTrainingSourceChangeInTransaction(
         FROM unnest(existing."affectedSessionIds" || EXCLUDED."affectedSessionIds") AS affected(affectedSessionId)
         ORDER BY affectedSessionId
       ),
-      "leaseToken" = NULL,
-      "leaseUntil" = NULL,
-      "nextAttemptAt" = clock_timestamp(),
-      "attemptCount" = 0,
+      -- A live worker lease must survive: clearing it would let a second worker claim the
+      -- profile and replay concurrently. The running worker picks up the bumped generation.
+      "leaseToken" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp()
+        THEN existing."leaseToken" ELSE NULL END,
+      "leaseUntil" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp()
+        THEN existing."leaseUntil" ELSE NULL END,
+      "nextAttemptAt" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."nextAttemptAt" ELSE clock_timestamp() END,
+      "attemptCount" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."attemptCount" ELSE 0 END,
       "lastAttemptAt" = NULL,
       "lastErrorType" = NULL,
       "lastErrorAt" = NULL,
-      "lastProgressStage" = 'queued',
-      "lastProgressAt" = clock_timestamp(),
+      "lastProgressStage" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."lastProgressStage" ELSE 'queued' END,
+      "lastProgressAt" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."lastProgressAt" ELSE clock_timestamp() END,
       "updatedAt" = clock_timestamp()
     RETURNING "requestedGeneration"
   `);
@@ -199,15 +203,19 @@ export async function enqueueManualModelRecalculationInTransaction(
         WHEN existing."dirtyFromDate" IS NULL THEN EXCLUDED."dirtyFromDate"
         ELSE LEAST(existing."dirtyFromDate", EXCLUDED."dirtyFromDate")
       END,
-      "leaseToken" = NULL,
-      "leaseUntil" = NULL,
-      "nextAttemptAt" = clock_timestamp(),
-      "attemptCount" = 0,
+      -- A live worker lease must survive: clearing it would let a second worker claim the
+      -- profile and replay concurrently. The running worker picks up the bumped generation.
+      "leaseToken" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp()
+        THEN existing."leaseToken" ELSE NULL END,
+      "leaseUntil" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp()
+        THEN existing."leaseUntil" ELSE NULL END,
+      "nextAttemptAt" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."nextAttemptAt" ELSE clock_timestamp() END,
+      "attemptCount" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."attemptCount" ELSE 0 END,
       "lastAttemptAt" = NULL,
       "lastErrorType" = NULL,
       "lastErrorAt" = NULL,
-      "lastProgressStage" = 'queued',
-      "lastProgressAt" = clock_timestamp(),
+      "lastProgressStage" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."lastProgressStage" ELSE 'queued' END,
+      "lastProgressAt" = CASE WHEN existing."leaseUntil" IS NOT NULL AND existing."leaseUntil" > clock_timestamp() THEN existing."lastProgressAt" ELSE clock_timestamp() END,
       "updatedAt" = clock_timestamp()
     RETURNING "requestedGeneration"
   `);
@@ -343,15 +351,19 @@ export async function trainingRefreshWorkerOwnsGeneration(
   return rows[0]?.owned === true;
 }
 
-/** Revalidate a read which spans multiple queries before returning model data. */
+/**
+ * Revalidate a read which spans multiple queries before returning model data.
+ * Only a completed generation or a worker lease starting or ending can rewrite
+ * saved rows. A newly queued request does not, so it must not fail a read.
+ */
 export async function trainingRefreshFenceChanged(
   client: TrainingRefreshDatabaseClient,
   profileId: number,
   before: TrainingRefreshVisibilityFence | null,
 ): Promise<boolean> {
   const after = await readTrainingRefreshVisibilityFence(client, profileId);
-  return before?.requestedGeneration !== after?.requestedGeneration
-    || before?.completedGeneration !== after?.completedGeneration;
+  return before?.completedGeneration !== after?.completedGeneration
+    || (before?.workerRunning ?? false) !== (after?.workerRunning ?? false);
 }
 
 export async function readTrainingSourceChanges(

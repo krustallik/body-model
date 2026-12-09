@@ -76,7 +76,10 @@ type Context = {
   unknownIntervals: UnknownIntervalDto[];
   provenance?: ContextProvenance;
 };
-type Outcome = (ForecastResult | ForecastBlockedResult) & { modelFreshness?: ModelFreshness | null };
+type Outcome = (ForecastResult | ForecastBlockedResult) & {
+  modelFreshness?: ModelFreshness | null;
+  modelRefreshFailure?: { retryAt: string | null } | null;
+};
 type SubmittedRun = { mode: ScenarioMode; horizon: ForecastHorizon; plan: PlanValues };
 type ForecastAction = "recover" | "recalculate" | "initialize";
 
@@ -590,6 +593,12 @@ export function ForecastClient() {
       {!loading && !outcome && !error && (settingsDirty || submittedRun === null) && <section className={styles.pendingCard}><strong>{uk ? "Налаштування змінено" : "Settings changed"}</strong><span>{uk ? "Прогноз оновиться автоматично через мить." : "The forecast will update automatically in a moment."}</span></section>}
 
       {result && endpoint && <>
+        {outcome?.modelRefreshFailure && <section className={`${styles.freshnessNote} ${styles.freshnessStale}`} role="alert" data-refresh-failure="retry-wait">
+          <strong>{locale === "uk" ? "Перерахунок моделі не завершився" : "Model recalculation did not finish"}</strong>
+          <span>{locale === "uk"
+            ? "Прогноз іде від попередньої збереженої моделі. Наступна спроба буде пізніше за розкладом."
+            : "The forecast uses the previous saved model. The next attempt runs later on schedule."}</span>
+        </section>}
         {freshnessNote && freshnessNote.latestModeledDate && <section className={`${styles.freshnessNote} ${freshnessNote.band === "stale" ? styles.freshnessStale : ""}`} data-freshness={freshnessNote.band}>
           <strong>{freshnessNote.band === "stale"
             ? (uk ? "Модель давно не оновлювалась" : "The model has not been refreshed for a while")

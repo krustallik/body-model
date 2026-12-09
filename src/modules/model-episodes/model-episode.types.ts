@@ -267,6 +267,8 @@ export type ModelDaySourceQuality = {
     measuredOn: string;
     deviceModel: string;
     extracellularWaterAnchored: boolean;
+    /** Set on a report-only day: the day whose end-of-day glycogen was carried over. */
+    glycogenCarriedFrom?: string | null;
   };
   workWalkingReconstruction?: Array<{
     intervalId: number;

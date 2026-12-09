@@ -9,6 +9,12 @@ export type StateContinuityAnalysis = {
   resolvedDays: BuiltSimulationDay[];
   lastResolvedDate: string | null;
   unknownIntervals: UnknownIntervalWrite[];
+  /**
+   * InBody days whose inputs are missing. They are not simulated: the report
+   * alone resets the state on that date, with glycogen carried from the last
+   * resolved day.
+   */
+  anchorOnlyDays: BuiltSimulationDay[];
 };
 
 type MissingRun = {
@@ -70,15 +76,19 @@ export function analyzeStateContinuityThroughInBody(
   inBodyAnchorDates: ReadonlySet<string>,
 ): StateContinuityAnalysis {
   const missing = days.map(({ input }) => missingPhysiologicalTransitionFields(input, ecfPolicy));
-  const runs = missingRuns(days, missing);
+  // An InBody day with missing inputs separates runs: it is never part of an unknown run.
+  const anchorOnly = days.map(({ input }, index) => missing[index].length > 0 && inBodyAnchorDates.has(input.date));
+  const effectiveMissing = missing.map((fields, index) => (anchorOnly[index] ? [] : fields));
+  const runs = missingRuns(days, effectiveMissing);
   const resolvedDays: BuiltSimulationDay[] = [];
+  const anchorOnlyDays: BuiltSimulationDay[] = [];
   const unknownIntervals: UnknownIntervalWrite[] = [];
   const nextRunStartAfter = (runIndex: number) => runs[runIndex + 1]?.startIndex ?? days.length;
 
   const anchorIndexAfter = (afterIndex: number): number => {
     if (inBodyAnchorDates.size === 0) return -1;
     for (let index = afterIndex + 1; index < days.length; index += 1) {
-      if (missing[index].length === 0 && inBodyAnchorDates.has(days[index].input.date)) return index;
+      if (effectiveMissing[index].length === 0 && inBodyAnchorDates.has(days[index].input.date)) return index;
     }
     return -1;
   };
@@ -108,7 +118,12 @@ export function analyzeStateContinuityThroughInBody(
   let runIndex = 0;
   let blockedAt: number | null = null;
   while (index < days.length) {
-    if (missing[index].length === 0) {
+    if (anchorOnly[index]) {
+      anchorOnlyDays.push({ ...days[index] });
+      index += 1;
+      continue;
+    }
+    if (effectiveMissing[index].length === 0) {
       resolvedDays.push({ ...days[index] });
       index += 1;
       continue;
@@ -136,7 +151,7 @@ export function analyzeStateContinuityThroughInBody(
       unknownIntervals.push(intervalFor(unresolved, true, lastResolvedDate));
     }
   }
-  return { resolvedDays, lastResolvedDate, unknownIntervals };
+  return { resolvedDays, lastResolvedDate, unknownIntervals, anchorOnlyDays };
 }
 
 export function unknownIntervalDurationDays(interval: {

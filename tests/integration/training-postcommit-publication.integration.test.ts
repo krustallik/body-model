@@ -119,7 +119,9 @@ describe("Training post-commit publication recovery on isolated PostgreSQL", () 
     expect(failedPublication).not.toHaveBeenCalled();
     const queuedAfterEdit = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId } });
     expect(queuedAfterEdit.requestedGeneration).toBeGreaterThan(queuedAfterFinish.requestedGeneration);
-    expect(queuedAfterEdit.dueAt?.getTime()).toBeGreaterThan(pastDueAt.getTime() + 110_000);
+    // Source writes no longer debounce for 120 seconds: a pending earlier due time wins over
+    // the profile's daily slot, so the edit must not push it later.
+    expect(queuedAfterEdit.dueAt?.getTime()).toBeLessThanOrEqual(pastDueAt.getTime());
 
     const beforeNoOpSet = await prisma.strengthSet.findUniqueOrThrow({ where: { id: created.id } });
     const beforeNoOpJob = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId } });

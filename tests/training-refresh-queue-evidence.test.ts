@@ -177,7 +177,9 @@ describe("manual model recalculation queue", () => {
     expect(manualInsertSql.sql).toContain('"manualRecalculationGeneration" = existing."requestedGeneration" + 1');
     expect(manualInsertSql.sql).toContain('ON CONFLICT ("profileId") DO UPDATE SET');
     expect(manualInsertSql.sql).toContain('"dueAt" = clock_timestamp()');
-    expect(manualInsertSql.sql).toContain('"nextAttemptAt" = clock_timestamp()');
+    // A live worker lease keeps its progress stamps; only an idle job resets them.
+    expect(manualInsertSql.sql).toContain('"nextAttemptAt" = CASE WHEN existing."leaseUntil" IS NOT NULL');
+    expect(manualInsertSql.sql).toContain('"leaseToken" = CASE WHEN existing."leaseUntil" IS NOT NULL');
     expect(boundSqlValues(manualInsertSql)).toEqual([32, "2026-01-02"]);
   });
 
@@ -225,7 +227,16 @@ describe("training refresh visibility fences", () => {
     await expect(readTrainingRefreshVisibilityFence(client as never, 1)).resolves.toBeNull();
     const before = await readTrainingRefreshVisibilityFence(client as never, 1);
     expect(isTrainingRefreshPending(before)).toBe(true);
-    await expect(trainingRefreshFenceChanged(client as never, 1, before)).resolves.toBe(true);
+    // A newly queued request does not rewrite saved rows, so it must not fail a read.
+    await expect(trainingRefreshFenceChanged(client as never, 1, before)).resolves.toBe(false);
+    const completed = vi.fn().mockResolvedValueOnce({
+      requestedGeneration: 3, completedGeneration: 2, dirtyFromDate: null, dirtyToDate: null,
+    }).mockResolvedValueOnce({
+      requestedGeneration: 3, completedGeneration: 3, dirtyFromDate: null, dirtyToDate: null,
+    });
+    const completedClient = { trainingRefreshJob: { findUnique: completed } };
+    const beforeCompleted = await readTrainingRefreshVisibilityFence(completedClient as never, 1);
+    await expect(trainingRefreshFenceChanged(completedClient as never, 1, beforeCompleted)).resolves.toBe(true);
     expect(findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 1 } }));
   });
 

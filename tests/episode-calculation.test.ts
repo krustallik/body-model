@@ -413,6 +413,79 @@ describe("InBody state anchors", () => {
     })).toThrow(/cannot anchor/);
   });
 
+  it("resets a day without nutrition from its report, carries glycogen, and resumes from the report", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    const date = days[15].input.date;
+    days[15].input.caloriesKcal = null;
+    days[15].sourceQuality = { ...days[15].sourceQuality, status: "missing-nutrition", issues: ["caloriesKcal"] };
+    const anchor: InBodyStateAnchor = {
+      measurementId: 9, measuredOn: date, deviceModel: "InBody 580",
+      weightKg: 79.5, fatMassKg: 14, extracellularWaterL: 16.8,
+    };
+    const result = calculateEpisodeHistory({ episode, days, inBodyAnchors: [anchor] });
+    const onDate = result.dailyStates.find((row) => row.date === date);
+    const before = result.dailyStates.find((row) => row.date === days[14].input.date);
+    const next = result.dailyStates.find((row) => row.date === days[16].input.date);
+
+    expect(onDate).toMatchObject({ status: "incomplete", fatMassKg: 14, endWeightKg: 79.5, energyIntakeKcal: null });
+    expect(onDate?.sourceQuality.inBodyAnchor).toMatchObject({
+      measurementId: 9, measuredOn: date, glycogenCarriedFrom: days[14].input.date,
+    });
+    expect(onDate?.glycogenKg).toBe(before?.glycogenKg);
+    expect(next?.status).toBe("complete");
+    expect(next?.startWeightKg).toBeCloseTo(79.5, 6);
+    // The report day is an anchor, not an unknown interval, so nothing is left awaiting recovery.
+    expect(result.unknownIntervals.some((interval) => interval.lastUnknownDate === date)).toBe(false);
+    expect(result.continuityStatus).toBe("resolved");
+  });
+
+  it("records a report on the last day without nutrition as a report-only row", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    const date = days[29].input.date;
+    days[29].input.caloriesKcal = null;
+    days[29].sourceQuality = { ...days[29].sourceQuality, status: "missing-nutrition", issues: ["caloriesKcal"] };
+    const anchor: InBodyStateAnchor = {
+      measurementId: 11, measuredOn: date, deviceModel: "InBody 580",
+      weightKg: 78, fatMassKg: 13, extracellularWaterL: null,
+    };
+    const result = calculateEpisodeHistory({ episode, days, inBodyAnchors: [anchor] });
+    expect(result.dailyStates.find((row) => row.date === date)).toMatchObject({ status: "incomplete", fatMassKg: 13, endWeightKg: 78 });
+    expect(result.dailyStates.filter((row) => row.status === "complete").at(-1)?.date).toBe(days[28].input.date);
+  });
+
+  it("applies a report dated after the last simulated day to the carried state", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    const lastDate = days[29].input.date;
+    const date = addCalendarDays(lastDate, 1);
+    const anchor: InBodyStateAnchor = {
+      measurementId: 10, measuredOn: date, deviceModel: "InBody 580",
+      weightKg: 80, fatMassKg: 15, extracellularWaterL: null,
+    };
+    // A report dated after the last day has no row in the history, so it must not be applied as a day.
+    const result = calculateEpisodeHistory({ episode, days, inBodyAnchors: [anchor] });
+    expect(result.dailyStates.some((row) => row.date === date)).toBe(false);
+    expect(result.dailyStates.filter((row) => row.status === "complete").at(-1)?.date).toBe(lastDate);
+  });
+
+  it("skips an unusable report instead of failing the whole replay", () => {
+    const episode = persistedEpisodeFixture("2026-01-01");
+    const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    const date = anchorDate(episode, 12);
+    const unusable: InBodyStateAnchor = {
+      measurementId: 8, measuredOn: date, deviceModel: "InBody 580",
+      weightKg: 20, fatMassKg: 25, extracellularWaterL: null,
+    };
+    const result = calculateEpisodeHistory({ episode, days, inBodyAnchors: [unusable] });
+    expect(result.dailyStates).toHaveLength(days.length);
+    expect(result.dailyStates.filter((row) => row.sourceQuality.inBodyAnchor)).toEqual([]);
+    // The rejection is reported, and continuity must not treat its date as an anchor.
+    expect(result.rejectedInBodyAnchors.map(({ anchor }) => anchor.measurementId)).toEqual([8]);
+    expect(result.unknownIntervals.some((interval) => interval.anchorDate === date)).toBe(false);
+  });
+
   it("is a no-op when no anchors are supplied", () => {
     const episode = persistedEpisodeFixture("2026-01-01");
     const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });

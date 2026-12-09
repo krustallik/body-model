@@ -402,8 +402,8 @@ export function DiagnosticsClient() {
         if (status.state === "retry-wait") {
           setDiagnosticsCurrent(false);
           setError(uk
-            ? "Розрахунок тимчасово не завершився. Повторіть перерахунок пізніше."
-            : "The calculation did not finish yet. Retry it later.");
+            ? "Останній перерахунок не завершився. Чинною лишається попередня збережена модель; наступна спроба буде пізніше."
+            : "The last recalculation did not finish. The previous saved model stays in use; the next attempt runs later.");
           setRefreshPending(false);
           setRefreshStage(null);
           return;
@@ -531,8 +531,8 @@ export function DiagnosticsClient() {
         setRefreshPending(false);
         setRefreshStage(null);
         setError(uk
-          ? "Розрахунок тимчасово не завершився. Повторіть перерахунок пізніше."
-          : "The calculation did not finish yet. Retry it later.");
+          ? "Останній перерахунок не завершився. Чинною лишається попередня збережена модель; наступна спроба буде пізніше."
+          : "The last recalculation did not finish. The previous saved model stays in use; the next attempt runs later.");
         return;
       }
       const manualRefreshCompleted = (manualGeneration > generationBaseline || (baselineWasRetryWait && manualGeneration === generationBaseline))

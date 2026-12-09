@@ -9,7 +9,7 @@ import { forecastModelEpisode } from "@/modules/model-forecast/model-forecast.se
 import { forecastQaNow } from "./qa-now";
 import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { tryAcquireOperation } from "@/lib/operation-gate";
-import { isTrainingRefreshPending, readTrainingRefreshVisibilityFence } from "@/modules/training/training-refresh-queue";
+import { isTrainingRefreshPending, isTrainingRefreshRunning, readTrainingRefreshVisibilityFence } from "@/modules/training/training-refresh-queue";
 import { prisma } from "@/lib/db/prisma";
 import { ActiveEnergyConvergenceBusyError } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { getSessionPrincipal } from "@/modules/auth/access";
@@ -43,10 +43,24 @@ async function ensurePersistedModelDays(profileId: number, now?: Date): Promise<
   }
 }
 
+/**
+ * A failed recalculation is waiting for its retry. The last saved model stays
+ * in use; the client shows a warning instead of silently serving it as current.
+ */
+async function forecastModelRefreshFailureFor(profileId: number): Promise<{ retryAt: string | null } | null> {
+  const job = await prisma.trainingRefreshJob.findUnique({
+    where: { profileId },
+    select: { requestedGeneration: true, completedGeneration: true, lastProgressStage: true, nextAttemptAt: true },
+  });
+  if (!job || job.requestedGeneration <= job.completedGeneration || job.lastProgressStage !== "retry-wait") return null;
+  return { retryAt: job.nextAttemptAt.toISOString() };
+}
+
 async function forecastModelFreshnessFor(profileId: number, now?: Date): Promise<ModelFreshness | null> {
   try {
-    // While Training publication is pending the saved model is intermediate; report no freshness rather than a misleading band.
-    if (isTrainingRefreshPending(await readTrainingRefreshVisibilityFence(prisma, profileId))) return null;
+    // Only a running worker lease makes the saved model intermediate. A queued write waits for the daily slot
+    // while the last saved model stays valid, so its staleness band must still show.
+    if (isTrainingRefreshRunning(await readTrainingRefreshVisibilityFence(prisma, profileId))) return null;
     const status = await getModelStatus(profileId);
     return modelFreshness(status, now ?? new Date());
   } catch (error) {
@@ -69,7 +83,8 @@ export async function POST(request: Request): Promise<Response> {
     await ensurePersistedModelDays(principal.profileId, now);
     const forecast = await forecastModelEpisode({ ...parsed.data, profileId: principal.profileId, ...(now ? { now } : {}) });
     const modelFreshnessState = await forecastModelFreshnessFor(principal.profileId, now);
-    return Response.json({ ...forecast, modelFreshness: modelFreshnessState });
+    const modelRefreshFailure = await forecastModelRefreshFailureFor(principal.profileId);
+    return Response.json({ ...forecast, modelFreshness: modelFreshnessState, modelRefreshFailure });
   } catch (error) {
     if (error instanceof ActiveEnergyConvergenceBusyError) {
       return Response.json({ error: "model_refresh_pending" }, { status: 503, headers: { "Retry-After": "3" } });

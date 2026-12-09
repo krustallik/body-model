@@ -3,7 +3,7 @@ import {
   type CalibrationDay,
   type PersonalizationCalibrationResult,
 } from "@/model/personalization-calibration";
-import { simulateDays } from "@/model/physiological-simulator";
+import { missingPhysiologicalTransitionFields, simulateDays } from "@/model/physiological-simulator";
 import type {
   PhysiologicalDailyInput,
   PhysiologicalSimulatorOptions,
@@ -43,6 +43,8 @@ export type EpisodeCalculation = {
   latestModeledDate: string | null;
   unknownIntervals: import("./model-episode.types").UnknownIntervalWrite[];
   continuityStatus: "resolved" | "awaiting-recovery";
+  /** InBody reports the simulator could not apply; they were dropped from the replay. */
+  rejectedInBodyAnchors: RejectedInBodyStateAnchor[];
 };
 
 function calibrationHistory(days: readonly BuiltSimulationDay[]): CalibrationDay[] {
@@ -119,6 +121,23 @@ export function applyInBodyStateAnchor(
  * complete end state is replaced by the report-anchored state, and later days
  * continue from it. Days without an anchor follow the unchanged simulator.
  */
+export type RejectedInBodyStateAnchor = { anchor: InBodyStateAnchor; reason: string };
+
+/** A report that stands on a day without simulated flows; its state carries glycogen from an earlier day. */
+export type AnchorOnlyState = {
+  date: string;
+  anchor: InBodyStateAnchor;
+  state: PhysiologicalSimulatorState;
+  glycogenCarriedFrom: string | null;
+};
+
+/**
+ * Runs the simulator in segments split at InBody dates. On each anchor date the
+ * complete end state is replaced by the report-anchored state, and later days
+ * continue from it. A report on a day without simulated flows is applied to the
+ * carried state between the surrounding days, with glycogen carried over.
+ * Days without an anchor follow the unchanged simulator.
+ */
 export function simulateWithInBodyAnchors(input: {
   initialState: PhysiologicalSimulatorState;
   parameters: PhysiologicalSimulatorParameters;
@@ -126,10 +145,21 @@ export function simulateWithInBodyAnchors(input: {
   options: PhysiologicalSimulatorOptions;
   personalization?: ExpenditurePersonalization;
   anchors: readonly InBodyStateAnchor[];
-}): { results: SimulationDayResult[]; anchoredDates: Map<string, InBodyStateAnchor> } {
+  /** Dates of reports that stand on days without simulated flows. */
+  anchorOnlyDates?: ReadonlySet<string>;
+}): {
+  results: SimulationDayResult[];
+  anchoredDates: Map<string, InBodyStateAnchor>;
+  /** Anchors that cannot be applied safely; the replay continues without them. */
+  rejectedAnchors: RejectedInBodyStateAnchor[];
+  anchorOnlyStates: AnchorOnlyState[];
+} {
   const anchorByDate = new Map(input.anchors.map((anchor) => [anchor.measuredOn, anchor] as const));
+  const anchorOnlyList = [...(input.anchorOnlyDates ?? [])].filter((date) => anchorByDate.has(date)).sort();
   const results: SimulationDayResult[] = [];
   const anchoredDates = new Map<string, InBodyStateAnchor>();
+  const rejectedAnchors: RejectedInBodyStateAnchor[] = [];
+  const anchorOnlyStates: AnchorOnlyState[] = [];
   const simulateSegment = (initialState: PhysiologicalSimulatorState, days: readonly PhysiologicalDailyInput[]) =>
     simulateDays({
       initialState,
@@ -139,6 +169,26 @@ export function simulateWithInBodyAnchors(input: {
       personalization: input.personalization,
     });
   let state = input.initialState;
+  // The day whose end-of-day glycogen the current state carries; null before the first simulated day.
+  let glycogenSourceDate: string | null = null;
+  let anchorOnlyCursor = 0;
+  const applyAnchorOnlyBefore = (bound: string | null) => {
+    while (anchorOnlyCursor < anchorOnlyList.length && (bound === null || anchorOnlyList[anchorOnlyCursor] < bound)) {
+      const date = anchorOnlyList[anchorOnlyCursor];
+      anchorOnlyCursor += 1;
+      const anchor = anchorByDate.get(date);
+      if (anchor === undefined) continue;
+      try {
+        state = applyInBodyStateAnchor(state, anchor);
+      } catch (error) {
+        if (!(error instanceof InBodyStateAnchorError)) throw error;
+        rejectedAnchors.push({ anchor, reason: error.message });
+        continue;
+      }
+      anchoredDates.set(date, anchor);
+      anchorOnlyStates.push({ date, anchor, state, glycogenCarriedFrom: glycogenSourceDate });
+    }
+  };
   let segmentStart = 0;
   for (let index = 0; index < input.days.length; index += 1) {
     // A bridged gap leaves a calendar jump. The simulator needs consecutive
@@ -153,17 +203,28 @@ export function simulateWithInBodyAnchors(input: {
         throw new InBodyStateAnchorError(`model day ${input.days[index - 1].date} is incomplete before a bridged gap`);
       }
       state = last.endState;
+      glycogenSourceDate = last.date;
       segmentStart = index;
     }
+    if (jumpsGap || index === 0) applyAnchorOnlyBefore(input.days[index].date);
     const anchor = anchorByDate.get(input.days[index].date);
     if (anchor === undefined) continue;
     const segment = simulateSegment(state, input.days.slice(segmentStart, index + 1));
-    results.push(...segment);
     const last = segment.at(-1);
-    if (last === undefined || last.status !== "complete") {
-      throw new InBodyStateAnchorError(`InBody ${anchor.measuredOn} falls on an incomplete model day`);
+    let anchoredState: PhysiologicalSimulatorState;
+    try {
+      if (last === undefined || last.status !== "complete") {
+        throw new InBodyStateAnchorError(`InBody ${anchor.measuredOn} falls on an incomplete model day`);
+      }
+      anchoredState = applyInBodyStateAnchor(last.endState, anchor);
+    } catch (error) {
+      // One unusable report must not fail every later replay. Skip it: the
+      // unanchored segment continues from the carried state, and the rejection is returned.
+      if (!(error instanceof InBodyStateAnchorError)) throw error;
+      rejectedAnchors.push({ anchor, reason: error.message });
+      continue;
     }
-    const anchoredState = applyInBodyStateAnchor(last.endState, anchor);
+    results.push(...segment);
     results[results.length - 1] = {
       ...last,
       endState: anchoredState,
@@ -171,16 +232,44 @@ export function simulateWithInBodyAnchors(input: {
     };
     anchoredDates.set(anchor.measuredOn, anchor);
     state = anchoredState;
+    glycogenSourceDate = input.days[index].date;
     segmentStart = index + 1;
   }
   if (segmentStart < input.days.length) {
-    results.push(...simulateSegment(state, input.days.slice(segmentStart)));
+    const tail = simulateSegment(state, input.days.slice(segmentStart));
+    results.push(...tail);
+    const last = tail.at(-1);
+    if (last !== undefined && last.status === "complete") {
+      state = last.endState;
+      glycogenSourceDate = last.date;
+    }
   }
-  return { results, anchoredDates };
+  // Reports dated after the last simulated day stand on the carried end state.
+  applyAnchorOnlyBefore(null);
+  return { results, anchoredDates, rejectedAnchors, anchorOnlyStates };
+}
+
+/**
+ * Replays with the usable InBody reports only. A report the simulator rejects is
+ * dropped and the replay runs again, so unknown-day continuity never closes a gap
+ * on an anchor that was not applied. Each pass drops at least one report, so the loop ends.
+ */
+export function calculateEpisodeHistory(input: Parameters<typeof calculateEpisodeHistoryOnce>[0]): EpisodeCalculation {
+  let anchors = input.inBodyAnchors ?? [];
+  const rejected: RejectedInBodyStateAnchor[] = [];
+  for (;;) {
+    const calculation = calculateEpisodeHistoryOnce({ ...input, inBodyAnchors: anchors });
+    if (calculation.rejectedInBodyAnchors.length === 0) {
+      return { ...calculation, rejectedInBodyAnchors: rejected };
+    }
+    rejected.push(...calculation.rejectedInBodyAnchors);
+    const rejectedDates = new Set(calculation.rejectedInBodyAnchors.map(({ anchor }) => anchor.measuredOn));
+    anchors = anchors.filter((anchor) => !rejectedDates.has(anchor.measuredOn));
+  }
 }
 
 /** Runs robust calibration, then one coherent retrospective personalized pass. */
-export function calculateEpisodeHistory(input: {
+function calculateEpisodeHistoryOnce(input: {
   episode: Pick<PersistedEpisode, "ecfPolicy" | "initialState" | "simulatorParameters" | "personalOffsetKcalPerDay" | "modelVersion">
     & Partial<Pick<PersistedEpisode, "initialPersonalOffsetKcalPerDay">>;
   days: readonly BuiltSimulationDay[];
@@ -255,17 +344,62 @@ export function calculateEpisodeHistory(input: {
     && !continuity.unknownIntervals.some((interval) => interval.startDate < input.resume!.fromDate
       && (interval.lastUnknownDate >= input.resume!.fromDate
         || interval.postGapObservationDates.some((date) => date >= input.resume!.fromDate)))
-    && continuity.resolvedDays.some(({ input: day }) => day.date === input.resume!.predecessorDate);
+    && continuity.resolvedDays.some(({ input: day }) => day.date === input.resume!.predecessorDate)
+    // A report-only day at or after the predecessor is not in the stored prefix, so replay in full.
+    && !continuity.anchorOnlyDays.some(({ input: day }) => day.date >= input.resume!.predecessorDate);
   const simulationDays = useSuffix ? suffixDays : continuity.resolvedDays;
-  const { results, anchoredDates } = simulateWithInBodyAnchors({
+  const { results, anchoredDates, rejectedAnchors, anchorOnlyStates } = simulateWithInBodyAnchors({
     initialState: useSuffix ? input.resume!.predecessorState : input.episode.initialState,
     parameters: input.episode.simulatorParameters,
     days: simulationDays.map(({ input: day }) => day),
     options: { ecfPolicy: input.episode.ecfPolicy },
     personalization: calibration.parameters,
     anchors: inBodyAnchors,
+    anchorOnlyDates: new Set(continuity.anchorOnlyDays.map(({ input: day }) => day.date)),
   });
-  const dailyStates = results.map((result, index): DailyModelStateWrite => {
+  const anchorOnlyRows = anchorOnlyStates.map(({ date, anchor, state, glycogenCarriedFrom }): DailyModelStateWrite => {
+    const day = continuity.anchorOnlyDays.find(({ input: candidate }) => candidate.date === date);
+    if (day === undefined) throw new Error(`report-only day ${date} is missing from continuity`);
+    const sourceQuality: ModelDaySourceQuality = {
+      ...day.sourceQuality,
+      inBodyAnchor: {
+        measurementId: anchor.measurementId,
+        measuredOn: anchor.measuredOn,
+        deviceModel: anchor.deviceModel,
+        extracellularWaterAnchored: anchor.extracellularWaterL !== null,
+        glycogenCarriedFrom,
+      },
+    };
+    return {
+      date,
+      status: "incomplete",
+      dataQuality: "incomplete",
+      nutrition: day.sourceQuality.nutrition,
+      sourceQuality,
+      missingFields: missingPhysiologicalTransitionFields(day.input, input.episode.ecfPolicy),
+      modelVersion: input.episode.modelVersion,
+      startWeightKg: null,
+      endWeightKg: anchor.weightKg,
+      fatMassKg: state.fatMassKg,
+      leanTissueKg: state.leanTissueKg,
+      glycogenKg: state.glycogenKg,
+      extracellularFluidDeviationLiters: state.extracellularFluidDeviationLiters,
+      dynamicRmrKcalPerDay: null,
+      tefKcalPerDay: null,
+      activityKcalPerDay: null,
+      adaptiveThermogenesisKcalPerDay: null,
+      energyIntakeKcal: null,
+      energyExpenditureKcal: null,
+      energyBalanceKcal: null,
+      deltaFatKg: null,
+      deltaLeanTissueKg: null,
+      deltaGlycogenKg: null,
+      filteredWeightKg: null,
+      weightFilterVarianceKg2: null,
+    };
+  });
+  const dailyStates = [
+    ...results.map((result, index): DailyModelStateWrite => {
     if (result.status !== "complete" || result.calculations === null) {
       throw new Error(`resolved-prefix invariant violated on ${result.date}`);
     }
@@ -342,9 +476,12 @@ export function calculateEpisodeHistory(input: {
       filteredWeightKg: result.calculations.filteredObservedWeightKg,
       weightFilterVarianceKg2: result.endState.weightFilterState.varianceKg2,
     };
-  });
+    }),
+    ...anchorOnlyRows,
+  ].sort((left, right) => (left.date < right.date ? -1 : left.date > right.date ? 1 : 0));
   return {
     calibration,
+    rejectedInBodyAnchors: rejectedAnchors,
     calibrationNutritionDiagnostics: {
       observedNutritionDays: input.days.filter(({ sourceQuality }) => (
         sourceQuality.nutrition.source === "observed"

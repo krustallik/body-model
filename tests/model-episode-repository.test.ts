@@ -287,6 +287,7 @@ describe("model episode repository mapping", () => {
 
   it("upserts calculation rows, removes stale dates, and updates episode diagnostics", async () => {
     const calculation: EpisodeCalculation = {
+      rejectedInBodyAnchors: [],
       calibration: {
         status: "defaults-retained",
         parameters: { personalOffsetKcalPerDay: 0, activityCalibration: 1 },
@@ -359,6 +360,7 @@ describe("model episode repository mapping", () => {
 
   it("synchronizes unknown intervals and upgrades persisted semantics atomically", async () => {
     const calculation: EpisodeCalculation = {
+      rejectedInBodyAnchors: [],
       calibration: {
         status: "insufficient-history",
         parameters: { personalOffsetKcalPerDay: 10, activityCalibration: 0.95 },

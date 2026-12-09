@@ -334,7 +334,7 @@
       "inputFiles": [
         { "path": "tests/model-forecast-service.test.ts", "sha256": "7321edd0c80059519d1468d3bf8413792709d47cfd2c3bf2c89da80298ef1304" },
         { "path": "tests/calendar-range.test.ts", "sha256": "dd68375caf224bcc3a69b8af928c51ab75fc4bf541398b1624a0d33db2a6bc9e" },
-        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "5e4e8aa74b4d7f416980e5637b8fca7b7261b6ee3b316de30e79caf1fad9386b" }
+        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "ead830b7fdd33ad3c6ecbe9bfcbf7662381fb29fb9a6c8342726e428734aa2c9" }
       ]
     },
     {
@@ -470,7 +470,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": ["postgres-unified-physiology-state"],
       "inputFiles": [
-        { "path": "tests/integration/unified-experimental-physiology-state.integration.test.ts", "sha256": "d78e34af90c59aa454a71dc7d967c088be5a0ed02d0940154fe1bd0bc3e8cddc" },
+        { "path": "tests/integration/unified-experimental-physiology-state.integration.test.ts", "sha256": "4d074005b1b6f9ba3001a734612d1f1ef7d4c50c8919a8697263e16fc68e0289" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "17c7f1e392df9182e44938dfba78f4d9585ca81badf926c0b633efa7725ac208" }
       ]
     },
@@ -497,7 +497,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": ["postgres-auth-multiuser", "postgres-health-sync-contracts"],
       "inputFiles": [
-        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "e827bc9b701d3e9e34e62d5e60736c3c2f9a0cb6aca600800b20f6c11a97a021" },
+        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "b04b894e4960545cfb6bc7ca7f4d34e23b1c1513eca4de591e2e418775e8a106" },
         { "path": "tests/helpers/legacy-shortcut-owner.ts", "sha256": "d959e9033d0cc4cc612d515121fef6564277cf07737932c82600480b6af7cc63" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },

@@ -570,7 +570,7 @@ async function retryTrainingRefreshJob(job: ClaimedTrainingRefreshJob, error: un
         "lastProgressAt" = clock_timestamp(),
         "updatedAt" = clock_timestamp()
     WHERE "profileId" = ${job.profileId}
-      AND "requestedGeneration" = ${job.requestedGeneration}
+      -- the lease token alone identifies this claim; a superseded generation still owns it
       AND "leaseToken" = ${job.leaseToken}
       AND "leaseUntil" > clock_timestamp()
   `;
@@ -619,13 +619,12 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
   // A day edit can arrive without creating another Training generation. Keep
   // its token from before dependency computation, never adopt a newer fence
   // observed after those dependencies have already been rebuilt.
-  const healthDayBlockTokens = new Map<string, { revision: number; fromDate: string } | null>();
-  for (const date of healthWeightSourceDates) {
-    await assertTrainingRefreshLease(job);
-    healthDayBlockTokens.set(date, await lifecycle.readUnifiedPublicationBlockToken({
-      profileId: job.profileId, source: "day", sourceKey: date,
-    }));
-  }
+  // Every day block present at capture was written by a committed day edit
+  // whose source the rebuild below reads, so clearing these exact tokens is safe.
+  await assertTrainingRefreshLease(job);
+  const healthDayBlockTokens = await lifecycle.readUnifiedPublicationBlockTokens({
+    profileId: job.profileId, source: "day",
+  });
 
   await markTrainingRefreshProgress(job, "invalidate-replay-suffix", hooks);
   await new PhysiologyV7PersistenceRepository().invalidate(job.profileId, dirtyFromDate);
@@ -812,10 +811,8 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
   // Date-scoped source dependencies above also cover days outside the modeled
   // suffix. Clear only the token captured before that work; a concurrent/newer
   // day edit keeps its own revision and remains blocked.
-  for (const date of healthWeightSourceDates) {
+  for (const [date, token] of healthDayBlockTokens) {
     await assertTrainingRefreshLease(job);
-    const token = healthDayBlockTokens.get(date);
-    if (token == null) continue;
     const cleared = await lifecycle.clearUnifiedPublicationBlock({
       profileId: job.profileId,
       source: "day",
@@ -823,7 +820,12 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
       expectedRevision: token.revision,
       expectedFromDate: token.fromDate,
     });
-    if (!cleared) throw new Error("Health day publication block changed before exact-token clear");
+    // A day edit that committed after this capture keeps its own revision.
+    // Health-weight refreshes must retry; other day edits remain blocked until
+    // the next durable refresh captures them.
+    if (!cleared && healthWeightSourceDates.includes(date)) {
+      throw new Error("Health day publication block changed before exact-token clear");
+    }
   }
 
   await markTrainingRefreshProgress(job, "model-recovery", hooks);

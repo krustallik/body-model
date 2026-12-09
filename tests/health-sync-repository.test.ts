@@ -16,6 +16,13 @@ vi.mock("@/modules/activity/active-energy-invalidation", () => ({
   invalidateStepperMassDependenciesInTransactionV1: invalidation.mass,
 }));
 
+const trainingQueue = vi.hoisted(() => ({ enqueue: vi.fn().mockResolvedValue(undefined) }));
+
+vi.mock("@/modules/training/training-refresh-queue", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/modules/training/training-refresh-queue")>()),
+  enqueueTrainingSourceChangeInTransaction: trainingQueue.enqueue,
+}));
+
 function repositoryFixture(existingDates: string[] = [], existingWorkouts: Array<{
   id: number;
   sourceIdentity: string | null;
@@ -490,8 +497,10 @@ describe("Prisma health synchronization repository", () => {
       },
     ]);
     await repository.syncDay({ date: "2026-08-21" });
-    expect(transaction.workout.findMany).toHaveBeenCalledTimes(1);
-    expect(transaction.workout.findMany).toHaveBeenCalledWith({
+    // Call 1 is the reconciliation lookup; a second call, when present, is only the
+    // post-sync lookup of created Stair Climbing rows for the stepper demand refresh.
+    expect(transaction.workout.findMany.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(transaction.workout.findMany).toHaveBeenNthCalledWith(1, {
       where: { profileId: 1, hiddenFromHistory: false, type: { equals: "Stair Climbing", mode: "insensitive" } },
       select: { id: true, startAt: true, endAt: true },
     });
@@ -521,8 +530,10 @@ describe("Prisma health synchronization repository", () => {
         }],
       },
     );
-    expect(transaction.workout.findMany).toHaveBeenCalledTimes(1);
-    expect(transaction.workout.findMany).toHaveBeenCalledWith({
+    // Call 1 is the reconciliation lookup; a second call, when present, is only the
+    // post-sync lookup of created Stair Climbing rows for the stepper demand refresh.
+    expect(transaction.workout.findMany.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(transaction.workout.findMany).toHaveBeenNthCalledWith(1, {
       where: { profileId: 1, hiddenFromHistory: false, type: { equals: "Stair Climbing", mode: "insensitive" } },
       select: { id: true, startAt: true, endAt: true },
     });
@@ -559,5 +570,35 @@ describe("Prisma health synchronization repository", () => {
     expect(healthSyncSnapshot.deleteMany).not.toHaveBeenCalled();
     expect(dailyHealthData.deleteMany).not.toHaveBeenCalled();
     expect(client.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("queues a stepper demand refresh when a Health sync touches a stair workout", async () => {
+    trainingQueue.enqueue.mockClear();
+    const { repository } = repositoryFixture(["2026-08-21"], [{
+      id: 11,
+      sourceIdentity: "ext:stair",
+      externalId: "stair",
+      type: "Stair Climbing",
+      startAt: new Date("2026-08-21T06:00:00Z"),
+      endAt: new Date("2026-08-21T06:12:00Z"),
+      matchedDiarySession: null,
+    }]);
+    await repository.syncDay({
+      date: "2026-08-21",
+      workouts: [{
+        externalId: "stair",
+        type: "Stair Climbing",
+        startAt: "2026-08-21T08:00:00+02:00",
+        endAt: "2026-08-21T08:20:00+02:00",
+        activeEnergyKcal: 150,
+      }],
+    });
+    // Health owns the source write; the stepper glycogen demand shadow is a Training
+    // dependency, so the same transaction must queue it rather than leave it stale.
+    expect(trainingQueue.enqueue).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      operationKind: "stepper_workout_health_sync",
+      affectedWorkoutIds: [11],
+      newModelDates: ["2026-08-21"],
+    }));
   });
 });

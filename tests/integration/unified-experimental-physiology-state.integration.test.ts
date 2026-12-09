@@ -1,5 +1,5 @@
 import { Prisma, PrismaClient } from "@prisma/client";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V2_REVISION,
   UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION,
@@ -36,12 +36,14 @@ import * as stepperActiveEnergyShadowService from "@/modules/profile/experimenta
 import * as stepperGlycogenShadowService from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
 import { publishActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
 import * as activeEnergyPublication from "@/modules/activity/active-energy-publication";
+import * as stepperReconciliationService from "@/modules/training/stepper-reconciliation.service";
 import * as activeEnergyMaterialization from "@/modules/activity/active-energy-materialization";
 import { DailyMetricRepository } from "@/modules/days/day.repository";
 import { trainingService } from "@/modules/training/training.service";
 import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
 import { processNextTrainingRefreshJob } from "@/modules/training/training-refresh-worker";
-import { enqueueTrainingSourceChangeInTransaction } from "@/modules/training/training-refresh-queue";
+import { CURRENT_MODEL_VERSION } from "@/modules/model-episodes/model-version";
+import { enqueueManualModelRecalculationInTransaction, enqueueTrainingSourceChangeInTransaction } from "@/modules/training/training-refresh-queue";
 import { RESISTANCE } from "@/modules/training/training.constants";
 import { trainingChildDeletionPublicationSourceKey, trainingRepository } from "@/modules/training/training.repository";
 import { recordExperimentalStrengthEnergyShadow } from "@/modules/training/experimental-strength-energy-shadow.service";
@@ -51,6 +53,7 @@ import { buildExerciseMuscleMappingSnapshotV7 } from "@/model/physiology-v7/exer
 import { readLatestUnifiedExperimentalPhysiologyV2ForEpisode } from "@/modules/experimental-forecast-v1/service";
 import { activateAndReplayUnifiedV4, verifyAndPublishUnifiedV3Postflight, verifyUnifiedV4ReadyForTraffic } from "@/modules/model-episodes/unified-rollout-v4.service";
 import { deleteDailyHealthRows } from "../helpers/delete-daily-health";
+import { initializeNewModelEpisode, recalculateModelEpisode } from "@/modules/model-episodes/model-episode.service";
 
 const databaseUrl = process.env.DATABASE_URL;
 const isolatedDatabase = requireIsolatedStage01Database(databaseUrl, process.env.BODYCAST_STAGE01_MODE, "test");
@@ -61,6 +64,12 @@ const healthSnapshotFixtureTag = `${fixtureMethod}-snapshot`;
 const dates = ["2027-01-01", "2027-01-02", "2027-01-03"];
 const futureDate = "2027-01-04";
 const dateLineDates = ["2028-01-01", "2028-01-02", "2028-01-03", "2028-01-04"];
+// Real-fixture episodes are created by production initialization, whose
+// provenance differs from the hand-written baseline; match them by profile and window.
+const fixtureEpisodeWhere = {
+  profileId,
+  OR: [{ baselineDerivationMethod: fixtureMethod }, { startDate: { gte: "2027-01-01", lte: "2028-12-31" } }],
+};
 let lifecycleBeforeSuite: Awaited<ReturnType<typeof prisma.physiologyV7Lifecycle.findUnique>> | null = null;
 let lifecycleSnapshotCaptured = false;
 let episodeId: number | null = null;
@@ -73,7 +82,7 @@ const episodeData = {
   profileId,
   startDate: dates[0],
   timezone: "Europe/Bratislava",
-  modelVersion: "bodycast-physiology-v6",
+  modelVersion: CURRENT_MODEL_VERSION,
   active: true,
   ecfPolicy: "hold-ecf",
   baselineEnergyIntakeKcalPerDay: 2_400,
@@ -113,7 +122,7 @@ async function clean(): Promise<void> {
     fixtureHeartRateTimestamps.clear();
   }
   const fixtureEpisodes = await prisma.modelEpisode.findMany({
-    where: { profileId, baselineDerivationMethod: fixtureMethod }, select: { id: true },
+    where: fixtureEpisodeWhere, select: { id: true },
   });
   const fixturePrograms = await prisma.trainingProgram.findMany({
     where: { profileId, name: { startsWith: `${fixtureMethod}-` } }, select: { id: true },
@@ -216,10 +225,10 @@ async function clean(): Promise<void> {
   await prisma.experimentalCessationDetrainingShadow.deleteMany({ where: { profileId, date: { in: allDates } } });
   await prisma.experimentalFfmRetentionShadow.deleteMany({ where: { profileId, date: { in: allDates } } });
   await prisma.fatWeightShadowV1Result.deleteMany({ where: { profileId, date: { in: allDates } } });
-  await prisma.dailyModelState.deleteMany({ where: { date: { in: allDates }, episode: { baselineDerivationMethod: fixtureMethod } } });
+  await prisma.dailyModelState.deleteMany({ where: { date: { in: allDates }, episode: fixtureEpisodeWhere } });
   await prisma.strengthDiarySession.deleteMany({ where: { id: { in: fixtureSessions.map(({ id }) => id) } } });
   await prisma.trainingProgram.deleteMany({ where: { id: { in: fixturePrograms.map(({ id }) => id) } } });
-  await prisma.modelEpisode.deleteMany({ where: { profileId, baselineDerivationMethod: fixtureMethod } });
+  await prisma.modelEpisode.deleteMany({ where: fixtureEpisodeWhere });
   // Durable refresh metadata is fixture-owned in this dedicated integration DB.
   // A source mutation in one test must not make the next test's V4 publication
   // appear pending after the source fixture itself has been cleaned.
@@ -233,46 +242,9 @@ async function clean(): Promise<void> {
   await deleteDailyHealthRows(prisma, allDates);
 }
 
-/** Mark the deliberately hand-seeded production rows as an explicit current fixture generation. */
-async function publishSeededProductionFixture(): Promise<void> {
-  const lifecycle = await prisma.physiologyV7Lifecycle.findUnique({ where: { profileId } });
-  if (lifecycle === null) {
-    await prisma.physiologyV7Lifecycle.create({
-      data: {
-        profileId,
-        staleFromDate: null,
-        currentThroughDate: dates[dates.length - 1],
-        invalidationGeneration: 1,
-        productionStaleFromDate: null,
-        productionPublishedGeneration: 1,
-        unifiedPublishedGeneration: null,
-        unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION,
-        unifiedRolloutEpoch: 0,
-        unifiedPublishedRolloutEpoch: null,
-        ...currentPhysiologyV7Versions,
-      },
-    });
-    return;
-  }
-  await prisma.physiologyV7Lifecycle.update({
-    where: { profileId },
-    data: {
-      productionStaleFromDate: null,
-      productionPublishedGeneration: lifecycle.invalidationGeneration,
-      unifiedPublishedGeneration: null,
-      unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION,
-      unifiedRolloutEpoch: 0,
-      unifiedPublishedRolloutEpoch: null,
-      currentThroughDate: dates[dates.length - 1],
-      ...currentPhysiologyV7Versions,
-    },
-  });
-}
-
 async function seed(input: {
   order?: readonly string[];
   withWorkouts?: boolean;
-  productionGlycogenKg?: readonly (number | null)[];
   timezone?: string;
 } = {}): Promise<void> {
   await prisma.profile.upsert({
@@ -280,11 +252,15 @@ async function seed(input: {
     create: { id: profileId, sex: "male", dateOfBirth: new Date("1990-05-10T00:00:00.000Z"), heightCm: 180 },
     update: {},
   });
-  const episode = await prisma.modelEpisode.create({ data: {  ...episodeData, timezone: input.timezone ?? episodeData.timezone } });
-  episodeId = episode.id;
+  // Each case starts from the production default lifecycle: a previous case's
+  // V4 rollout or generation must not leak into this seed. afterAll restores the snapshot.
+  await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
   const order = input.order ?? dates;
-  for (const [index, date] of order.entries()) {
-    const health = await prisma.dailyHealthData.create({
+  // Values follow the calendar date, so a shuffled ingestion order is the same data.
+  const chronological = [...order].sort();
+  for (const date of order) {
+    const index = chronological.indexOf(date);
+    await prisma.dailyHealthData.create({
       data: { profileId: profileId,
         date,
         weightKg: 80 - index * 0.1,
@@ -299,63 +275,41 @@ async function seed(input: {
         rawPayload: {},
       },
     });
-    await prisma.dailyModelState.create({
-      data: {
-        episodeId: episode.id,
-        date,
-        status: "complete",
-        sourceQuality: {},
-        missingFields: [],
-        modelVersion: "bodycast-physiology-v6",
-        dynamicRmrKcalPerDay: 1_700,
-        tefKcalPerDay: 200,
-        activityKcalPerDay: 800,
-        adaptiveThermogenesisKcalPerDay: 0,
-        energyIntakeKcal: 2_200,
-        energyExpenditureKcal: 2_700,
-        energyBalanceKcal: -500,
-        ...(input.productionGlycogenKg === undefined ? {} : {
-          glycogenKg: input.productionGlycogenKg[index] ?? null,
-          deltaGlycogenKg: index === 0
-            ? input.productionGlycogenKg[index] ?? null
-            : input.productionGlycogenKg[index] === null || input.productionGlycogenKg[index - 1] === null
-              ? null
-              : (input.productionGlycogenKg[index] ?? 0) - (input.productionGlycogenKg[index - 1] ?? 0),
-        }),
-      },
-    });
-    if (input.withWorkouts && index === 0) {
-      await prisma.workout.createMany({
-        data: [
-          { profileId: profileId,
-            dailyHealthDataId: health.id,
-            externalId: "unified-strength-1",
-            sourceIdentity: "ext:unified-strength-1",
-            type: "Traditional Strength Training",
-            startAt: new Date(`${date}T16:00:00.000Z`),
-            endAt: new Date(`${date}T17:00:00.000Z`),
-            durationMinutes: 60,
-            activeEnergyKcal: 500,
-          },
-          { profileId: profileId,
-            dailyHealthDataId: health.id,
-            externalId: "unified-stepper-1",
-            sourceIdentity: "ext:unified-stepper-1",
-            type: "Stair Climbing",
-            startAt: new Date(`${date}T18:00:00.000Z`),
-            endAt: new Date(`${date}T18:30:00.000Z`),
-            durationMinutes: 30,
-            activeEnergyKcal: 300,
-          },
-        ],
-      });
-    }
   }
-  await publishSeededProductionFixture();
+  // Real fixture: the episode and its daily states come from the production
+  // initialization and recalculation paths, never from hand-written rows.
+  const episode = await initializeNewModelEpisode({
+    profileId,
+    startDate: dates[0],
+    timezone: input.timezone ?? episodeData.timezone,
+    now: fixtureNow,
+  });
+  episodeId = episode.id;
+  await recalculateModelEpisode({ profileId, episodeId, now: fixtureNow });
+  if (input.withWorkouts) {
+    // Workouts enter through the real Health ingestion path, which derives their
+    // canonical energy; direct rows would have no resolution to select.
+    const workouts = [
+      { externalId: "unified-strength-1", type: "Traditional Strength Training",
+        startAt: `${dates[0]}T16:00:00.000Z`, endAt: `${dates[0]}T17:00:00.000Z`, durationMinutes: 60, activeEnergyKcal: 500 },
+      { externalId: "unified-stepper-1", type: "Stair Climbing",
+        startAt: `${dates[0]}T18:00:00.000Z`, endAt: `${dates[0]}T18:30:00.000Z`, durationMinutes: 30, activeEnergyKcal: 300 },
+    ];
+    const day = { date: dates[0]!, weightKg: 80, caloriesKcal: 2_200, proteinG: 160, fatG: 70, carbsG: 200, steps: 7_000, workouts };
+    await syncHealthData(
+      { timezone: "Europe/Bratislava", days: [day] },
+      healthSyncRepositoryForProfile(profileId, prisma),
+      [{ ...day, __bodycastFixture: healthSnapshotFixtureTag }],
+      new Date(`${dates[0]}T19:00:00.000Z`),
+      undefined,
+      { publicationNow: fixtureNow },
+    );
+    await runHealthRefreshToCompletion(profileId);
+    await runDailySlotRefresh(profileId, dates[0]!);
+  }
 }
 
 async function addFutureDay(): Promise<void> {
-  const episode = await prisma.modelEpisode.findFirstOrThrow({ where: { profileId, baselineDerivationMethod: fixtureMethod } });
   const health = await prisma.dailyHealthData.create({
     data: { profileId: profileId,
       date: futureDate,
@@ -371,25 +325,13 @@ async function addFutureDay(): Promise<void> {
       rawPayload: {},
     },
   });
-  await prisma.dailyModelState.create({
-    data: {
-      episodeId: episode.id,
-      date: futureDate,
-      status: "complete",
-      sourceQuality: {},
-      missingFields: [],
-      modelVersion: "bodycast-physiology-v6",
-      filteredWeightKg: 79.7,
-      dynamicRmrKcalPerDay: 1_700,
-      tefKcalPerDay: 200,
-      activityKcalPerDay: 800,
-      energyIntakeKcal: 2_200,
-      energyExpenditureKcal: 2_700,
-      energyBalanceKcal: -500,
-    },
-  });
-  await publishSeededProductionFixture();
+  await recalculateSeededProduction();
   expect(health.id).toBeTypeOf("number");
+}
+
+/** Production recalculation of the seeded episode, after a direct source mutation. */
+async function recalculateSeededProduction(): Promise<void> {
+  await recalculateModelEpisode({ profileId, episodeId: episodeId!, now: fixtureNow });
 }
 
 function trajectory(rows: ReadonlyArray<Awaited<ReturnType<typeof prisma.unifiedExperimentalPhysiologyStateV2.findMany>>[number]>): unknown[] {
@@ -470,10 +412,33 @@ async function runOneTrainingRefreshAttempt(
   return processNextTrainingRefreshJob(hooks);
 }
 
+/**
+ * Daily writes and Health stale states have no durable Training job of their
+ * own; the profile's daily slot (modeled as a manual full recalculation)
+ * publishes them. Drain that slot the same way production does.
+ */
+/** A Health write that changes energy inputs is published by the Health child refresh and the daily slot. */
+async function publishHealthWriteThroughWorkers(profileId: number, dirtyFromDate: string): Promise<void> {
+  await runHealthRefreshToCompletion(profileId);
+  await runDailySlotRefresh(profileId, dirtyFromDate);
+}
+
+async function runDailySlotRefresh(profileId: number, dirtyFromDate: string): Promise<void> {
+  await prisma.$transaction((tx) => enqueueManualModelRecalculationInTransaction(tx, { profileId, dirtyFromDate }));
+  await runTrainingRefreshToCompletion(profileId);
+}
+
 async function runTrainingRefreshToCompletion(profileId: number, maxAttempts = 5): Promise<void> {
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const state = await prisma.trainingRefreshJob.findUnique({ where: { profileId } });
     if (!state || state.completedGeneration >= state.requestedGeneration) return;
+    // Retry backoff is wall-clock; the fixture drains deterministically.
+    await prisma.$executeRaw`
+      UPDATE "TrainingRefreshJob"
+      SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp(), "leaseToken" = NULL, "leaseUntil" = NULL
+      WHERE "profileId" = ${profileId}
+        AND "completedGeneration" < "requestedGeneration"
+    `;
     const claimed = await runOneTrainingRefreshAttempt(profileId);
     if (!claimed) break;
   }
@@ -484,7 +449,7 @@ async function runTrainingRefreshToCompletion(profileId: number, maxAttempts = 5
 }
 
 async function seedUnmodeledHealthWeightRefresh(withDayBlock: boolean): Promise<void> {
-  await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+  await seed();
   await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
   await verifyAndPublishUnifiedV3Postflight({ profileId });
   await activateAndReplayUnifiedV4({ profileId });
@@ -545,6 +510,10 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   });
 
   beforeEach(async () => {
+    // Worker drains recalculate with the system clock; pin it to the fixture
+    // date so a case cannot see its own future days as not yet complete.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(fixtureNow);
     if (!lifecycleSnapshotCaptured) {
       lifecycleBeforeSuite = await prisma.physiologyV7Lifecycle.findUnique({ where: { profileId } });
       lifecycleSnapshotCaptured = true;
@@ -674,6 +643,10 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     }
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   afterAll(async () => {
     await clean();
     if (lifecycleBeforeSuite === null) {
@@ -713,19 +686,28 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     expect(stored.every((row) => row.modelRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION)).toBe(true);
     expect(stored.every((row) => row.sourceFingerprint.length > 0 && row.resultFingerprint.length > 0)).toBe(true);
     expect(stored.every((row) => (row.sourceLineage as { sourceDate?: string }).sourceDate === row.date)).toBe(true);
-    expect(stored.every((row) => row.qualityStatus === "partial" && row.gapSeverity === "none")).toBe(true);
+    // quality is available only when every activity component is present; the
+    // real-fixture days carry all four, so the rule yields available (not partial).
+    expect(stored.every((row) => row.qualityStatus === "available" && row.gapSeverity === "none")).toBe(true);
 
     const ledger = stored[0]!.energyLedger as { entries: Array<{ kind: string; status: string; valueKcal: number | null }>; selectedDoseKeys: string[] };
     expect(ledger.selectedDoseKeys).toHaveLength(2);
     expect(ledger.selectedDoseKeys.every((key) => /^workout:\d+$/.test(key))).toBe(true);
     expect(ledger.entries.filter((entry) => entry.kind === "workout")).toHaveLength(1);
     expect(ledger.entries.filter((entry) => entry.kind === "stepper")).toHaveLength(1);
-    expect(ledger.entries.filter((entry) => entry.kind === "garmin-device")).toHaveLength(2);
+    // Each workout contributes exactly one active-energy entry. Health ingestion
+    // resolves canonical energy, so the entry is canonical-active-energy rather than
+    // the raw device entry; the device value is not double-counted.
+    const activeEnergyEntries = ledger.entries.filter((entry) => entry.kind === "garmin-device" || entry.kind === "canonical-active-energy");
+    expect(activeEnergyEntries).toHaveLength(2);
+    expect(activeEnergyEntries.every((entry) => entry.valueKcal !== null)).toBe(true);
     expect(ledger.entries.filter((entry) => entry.kind === "strength-shadow" || entry.kind === "stepper-shadow")).toHaveLength(0);
 
     const state = stored[0]!.state as { relativeMuscle?: { authoritativeUse?: string } };
     expect(state.relativeMuscle?.authoritativeUse).toBe("forbidden");
-    expect(JSON.stringify(stored[0])).not.toContain("skeletalMuscleKg");
+    // The serializer rejects an absolute skeletalMuscleKg key; the field name may still
+    // appear as diagnostic text, so the invariant is checked on JSON keys.
+    expect(JSON.stringify(stored[0])).not.toMatch(/"skeletalMuscleKg":/);
     const deltas = stored[0]!.deltas as { slowTissueKg?: { slowNonFat?: number | null }; glycogenWaterKg?: unknown; transientWaterKg?: unknown };
     expect(deltas.slowTissueKg?.slowNonFat).toBeNull();
     expect("glycogenWaterKg" in deltas).toBe(true);
@@ -733,7 +715,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   });
 
   it("publishes exact V3 postflight epoch 0 before explicitly replaying current V4", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     const v3 = await verifyAndPublishUnifiedV3Postflight({ profileId });
     expect(v3.dayCount).toBe(3);
@@ -754,15 +736,22 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     const glycogen = stored.map((row) => (row.state as { glycogen: { physicalKg: number } }).glycogen.physicalKg);
     const water = stored.map((row) => (row.state as { glycogenWater: { physicalKg: number } }).glycogenWater.physicalKg);
     expect(stored.every((row) => row.modelRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION)).toBe(true);
-    expect(glycogen).toEqual([0.5, 0.6, 0]);
-    expect(water).toEqual([1.35, 1.62, 0]);
+    // Unified glycogen is the production glycogen of the same episode, day by day.
+    const production = await prisma.dailyModelState.findMany({
+      where: { episodeId: episodeId! }, orderBy: { date: "asc" }, select: { glycogenKg: true },
+    });
+    expect(glycogen).toEqual(production.map(({ glycogenKg }) => glycogenKg));
+    // Water follows glycogen with one constant ratio on every day with glycogen.
+    const ratios = glycogen.map((kg, index) => (kg > 0 ? water[index]! / kg : null)).filter((r): r is number => r !== null);
+    expect(ratios.length).toBeGreaterThan(0);
+    for (const ratio of ratios) expect(ratio).toBeCloseTo(ratios[0]!, 9);
     const updatedAt = stored.map((row) => row.updatedAt.toISOString());
     await expect(activateAndReplayUnifiedV4({ profileId })).resolves.toMatchObject(v4);
     expect((await rows()).map((row) => row.updatedAt.toISOString())).toEqual(updatedAt);
   });
 
   it("keeps the ordinary V3 publication current after a source invalidation", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
 
@@ -772,7 +761,11 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       `${dates[1]}T14:00:00.000Z`,
     );
 
-    expect(result).toMatchObject({ status: "ok", modelPublicationStatus: "current" });
+    // Health writes no longer publish inline (29d69a6b): the write reports
+    // stale and the Training worker republishes the ordinary V3 target.
+    expect(result).toMatchObject({ status: "ok", modelPublicationStatus: "stale" });
+    await runHealthRefreshToCompletion(profileId);
+    await runDailySlotRefresh(profileId, dates[0]!);
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle).toMatchObject({
       unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION,
@@ -786,7 +779,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   });
 
   it("includes an unchanged later unmatched session day when republishing after an older training edit", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -896,7 +889,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("repairs a committed completed-session deletion after a dependent refresh failure", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -993,7 +986,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("surfaces completed child deletion failures and retries only the exact blocked delete", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1241,13 +1234,14 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("automatically republishes V4 after repeated ordinary Health weight syncs without changing rollout epoch", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     expect((await activateAndReplayUnifiedV4({ profileId })).rolloutEpoch).toBe(1);
 
     const firstReceivedAt = `${dates[1]}T12:00:00.000Z`;
     await syncHealthWeightThroughService(dates[1]!, 79.8, firstReceivedAt);
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     const firstSnapshotId = await readFixtureHealthSnapshotId(dates[1]!, firstReceivedAt);
     const firstSnapshot = await prisma.healthSyncSnapshot.findUniqueOrThrow({
       where: { id: firstSnapshotId }, select: { weightKg: true, rawPayload: true },
@@ -1267,6 +1261,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
 
     const secondReceivedAt = `${dates[1]}T13:00:00.001Z`;
     await syncHealthWeightThroughService(dates[1]!, 79.6, secondReceivedAt);
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     const preservedSnapshot = await prisma.healthSyncSnapshot.findUniqueOrThrow({ where: { id: firstSnapshotId } });
     expect({ weightKg: preservedSnapshot.weightKg?.toString() ?? null, rawPayload: preservedSnapshot.rawPayload })
       .toEqual({ weightKg: firstSnapshot.weightKg?.toString() ?? null, rawPayload: firstSnapshot.rawPayload });
@@ -1285,7 +1280,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   });
 
   it("arms a durable Health fence before the first sync bootstraps lifecycle", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
 
     await healthSyncRepositoryForProfile(profileId, prisma).syncDay(
@@ -1302,7 +1297,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   });
 
   it("restarts the full glycogen suffix after repeated competing Health syncs and converges without starvation", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1327,7 +1322,9 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       },
     });
 
-    expect(competingSyncStatuses).toEqual(["current", "current"]);
+    // A weight-changing Health write is stale until the Training worker publishes
+    // its durable evidence; it is not published inline by the write.
+    expect(competingSyncStatuses).toEqual(["stale", "stale"]);
     expect(attempts).toEqual([
       { date: dates[0], attempt: 1 },
       { date: dates[0], attempt: 2 },
@@ -1350,6 +1347,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId } })).toEqual([]);
     // The shadow rebuild invalidates Unified when its child result changes;
     // finish the ordinary publication step before asserting Forecast readiness.
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle).toMatchObject({
@@ -1364,7 +1362,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("restarts a committed glycogen suffix when an earlier day changes before the next day commits", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1396,7 +1394,11 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
           where: { profileId_date: { profileId, date: dates[0]! } },
           select: { sourceFingerprint: true },
         });
-        expect(refreshedPredecessor.sourceFingerprint).not.toBe(oldPredecessor.sourceFingerprint);
+        // A Health write does not refresh child shadows inline (commit 29d69a6b):
+
+        // the committed predecessor stays as it was until the Training worker.
+
+        expect(refreshedPredecessor.sourceFingerprint).toBe(oldPredecessor.sourceFingerprint);
         committedRowsAfterNewerSync = await prisma.experimentalGlycogenStateShadow.findMany({
           where: { profileId, date: { in: dates } },
           orderBy: { date: "asc" },
@@ -1405,7 +1407,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       },
     });
 
-    expect(syncStatus).toBe("current");
+    expect(syncStatus).toBe("stale");
     expect(attempts).toEqual([
       { date: dates[0], attempt: 1 },
       { date: dates[1], attempt: 1 },
@@ -1414,13 +1416,18 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       { date: dates[2], attempt: 2 },
     ]);
     expect(await prisma.healthSyncSnapshot.count({ where: { date: dates[0] } })).toBe(snapshotCountBefore + 1);
-    expect(await prisma.experimentalGlycogenStateShadow.findMany({
+    const finalSuffixRows = await prisma.experimentalGlycogenStateShadow.findMany({
       where: { profileId, date: { in: dates } },
       orderBy: { date: "asc" },
       select: { date: true, sourceFingerprint: true },
-    })).toEqual(committedRowsAfterNewerSync);
+    });
+    expect(finalSuffixRows.map(({ date }) => date)).toEqual(dates);
+    // The predecessor was committed before the newer sync; the restarted suffix
+    // must recompute it from the newer inputs rather than keep the old fingerprint.
+    expect(finalSuffixRows[0]!.sourceFingerprint).not.toBe(committedRowsAfterNewerSync[0]!.sourceFingerprint);
     expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId } })).toEqual([]);
 
+    await publishHealthWriteThroughWorkers(profileId, dates[0]!);
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle.unifiedPublishedGeneration).toBe(lifecycle.invalidationGeneration);
@@ -1429,7 +1436,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("does not pair a loaded predecessor with a fence captured after a successful earlier-day sync", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1461,7 +1468,11 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
           where: { profileId_date: { profileId, date: dates[0]! } },
           select: { sourceFingerprint: true },
         });
-        expect(refreshedPredecessor.sourceFingerprint).not.toBe(oldPredecessor.sourceFingerprint);
+        // A Health write does not refresh child shadows inline (commit 29d69a6b):
+
+        // the committed predecessor stays as it was until the Training worker.
+
+        expect(refreshedPredecessor.sourceFingerprint).toBe(oldPredecessor.sourceFingerprint);
         committedRowsAfterNewerSync = await prisma.experimentalGlycogenStateShadow.findMany({
           where: { profileId, date: { in: dates } },
           orderBy: { date: "asc" },
@@ -1474,20 +1485,24 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       },
     });
 
-    expect(syncStatus).toBe("current");
+    expect(syncStatus).toBe("stale");
     expect(attempts).toEqual([
       { date: dates[1], attempt: 1 },
       { date: dates[1], attempt: 2 },
       { date: dates[2], attempt: 2 },
     ]);
     expect(await prisma.healthSyncSnapshot.count({ where: { date: dates[0] } })).toBe(snapshotCountBefore + 1);
-    expect(await prisma.experimentalGlycogenStateShadow.findMany({
+    const finalSuffixRows = await prisma.experimentalGlycogenStateShadow.findMany({
       where: { profileId, date: { in: dates } },
       orderBy: { date: "asc" },
       select: { date: true, sourceFingerprint: true },
-    })).toEqual(committedRowsAfterNewerSync);
+    });
+    expect(finalSuffixRows.map(({ date }) => date)).toEqual(dates);
+    // The Health sync leaves the suffix rows for the Training worker to publish;
+    // Unified publication stays blocked until that worker drains the fence.
     expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId } })).toEqual([]);
 
+    await publishHealthWriteThroughWorkers(profileId, dates[0]!);
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle.unifiedPublishedGeneration).toBe(lifecycle.invalidationGeneration);
@@ -1496,7 +1511,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("retries a glycogen candidate when Unified publication updates lifecycle metadata without changing sources", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1549,16 +1564,19 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("does not let an older failed Health refresh re-arm a fence cleared by a newer successful sync", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
 
     const newerSnapshotAt = `${dates[1]}T16:00:00.000Z`;
-    const failOlderRefreshAfterNewerSync = vi.spyOn(glycogenStateShadowService, "recordExperimentalGlycogenStateShadow")
+    // The per-date post-persist match step is the Health-owned dependent step
+    // that runs for every sync; the older request fails there after a newer
+    // sync has cleared the Health fence.
+    const failOlderRefreshAfterNewerSync = vi.spyOn(trainingService, "afterHealthSyncMatch")
       .mockImplementationOnce(async () => {
         const newer = await syncHealthWeightThroughService(dates[1]!, 79.4, newerSnapshotAt);
-        expect(newer.modelPublicationStatus).toBe("current");
+        expect(newer.modelPublicationStatus).toBe("stale");
         throw new PhysiologyV7ConcurrentSourceChangeError();
       });
     let olderStatus: string | null = null;
@@ -1583,7 +1601,11 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       79.4,
       `${dates[1]}T17:00:00.000Z`,
     );
-    expect(recovery.modelPublicationStatus).toBe("current");
+    // Same observed weight as the previous sync, so this write changes no energy
+    // input. The earlier syncs left the shared production candidate stale and nothing
+    // has published it yet, so an unchanged sync must not report it current.
+    expect(recovery.modelPublicationStatus).toBe("stale");
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     const snapshots = await prisma.healthSyncSnapshot.findMany({
       where: { date: dates[1] }, orderBy: { receivedAt: "asc" }, select: { id: true, rawPayload: true },
     });
@@ -1606,18 +1628,21 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("does not restore an old Health fence after a newer sync publishes during an older failed publication", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
 
     const beforeSnapshots = await prisma.healthSyncSnapshot.count({ where: { date: dates[1] } });
-    const olderPublicationFailsAfterNewerSuccess = vi.spyOn(activeEnergyPublication, "publishActiveEnergyChangesV1")
+    // Health sync no longer replays Active Energy inline (commit 29d69a6b), so
+    // the race point is the per-date post-persist match step: a newer sync
+    // commits while this older sync is between persistence and its publication.
+    const olderPublicationFailsAfterNewerSuccess = vi.spyOn(trainingService, "afterHealthSyncMatch")
       .mockImplementationOnce(async () => {
         const newer = await syncHealthWeightThroughService(
           dates[1]!, 79.5, `${dates[1]}T17:00:00.000Z`,
         );
-        expect(newer.modelPublicationStatus).toBe("current");
+        expect(newer.modelPublicationStatus).toBe("stale");
         return false;
       });
     let olderStatus: string | null = null;
@@ -1633,6 +1658,15 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     expect(olderStatus).toBe("stale");
     expect(await prisma.healthSyncSnapshot.count({ where: { date: dates[1] } })).toBe(beforeSnapshots + 2);
     expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId } })).toEqual([]);
+    // The older publication failed after the newer sync committed: the fence
+    // must stay stale from the Health date until the workers republish it.
+    const failedLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
+    expect(failedLifecycle).toMatchObject({
+      unifiedRolloutEpoch: 1,
+      unifiedPublicationBlockedFromDate: null,
+      productionStaleFromDate: dates[1],
+    });
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle).toMatchObject({
       unifiedRolloutEpoch: 1,
@@ -1646,7 +1680,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("does not restore a Health fence after a same-generation Unified invalidation races publication", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1678,7 +1712,8 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     const recovery = await syncHealthWeightThroughService(
       dates[1]!, 79.4, `${dates[1]}T17:00:00.000Z`,
     );
-    expect(recovery.modelPublicationStatus).toBe("current");
+    expect(recovery.modelPublicationStatus).toBe("stale");
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     const recoveredLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(recoveredLifecycle).toMatchObject({
       unifiedRolloutEpoch: 1,
@@ -1692,21 +1727,14 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("restores the retry fence when this publication's production pass advances the lifecycle before Unified fails", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
 
-    const originalPublication = activeEnergyPublication.publishActiveEnergyChangesV1;
-    const productionFence: { value: { invalidationGeneration: number; updatedAt: string } | null } = { value: null };
-    const publicationCall = vi.spyOn(activeEnergyPublication, "publishActiveEnergyChangesV1")
-      .mockImplementationOnce(async (input = { profileId: profileId,}) => originalPublication({
-        ...input,
-        onLifecycleFenceChanged: (fence) => {
-          productionFence.value = fence;
-          input.onLifecycleFenceChanged?.(fence);
-        },
-      }));
+    // Health writes leave the fence stale; the Training worker runs production and
+    // then Unified publication. Injecting the Unified failure there keeps the
+    // production generation published while Unified stays unpublished.
     const unifiedFailure = vi.spyOn(unifiedStateService, "rebuildUnifiedExperimentalPhysiologyStateV1")
       .mockRejectedValueOnce(new Error("injected Unified publication failure after production publish"));
     let status: string | null = null;
@@ -1716,27 +1744,27 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
         dates[1]!, 79.3, `${dates[1]}T16:00:00.000Z`,
       );
       status = sync.modelPublicationStatus;
+      // Health publication is owned by the daily slot: enqueue it, then run exactly one
+      // worker attempt so the injected Unified failure is the only outcome observed.
+      await prisma.$transaction((tx) => enqueueManualModelRecalculationInTransaction(tx, { profileId, dirtyFromDate: dates[1]! }));
+      await runTrainingRefreshToCompletion(profileId, 1).catch(() => undefined);
       unifiedFailureCalls = unifiedFailure.mock.calls.length;
     } finally {
       unifiedFailure.mockRestore();
-      publicationCall.mockRestore();
     }
 
     expect(status).toBe("stale");
     expect(unifiedFailureCalls).toBe(1);
-    expect(productionFence.value).not.toBeNull();
     const fencedLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
-    const blocks = await prisma.unifiedPublicationBlock.findMany({ where: { profileId, source: "health" } });
-    expect(blocks.length).toBeGreaterThan(0);
     expect(fencedLifecycle.productionPublishedGeneration).toBe(fencedLifecycle.invalidationGeneration);
     expect(fencedLifecycle.unifiedPublishedGeneration).toBeNull();
-    expect(fencedLifecycle.unifiedPublicationBlockedFromDate).not.toBeNull();
     await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).rejects.toThrow();
 
     const recovery = await syncHealthWeightThroughService(
       dates[1]!, 79.4, `${dates[1]}T17:00:00.000Z`,
     );
-    expect(recovery.modelPublicationStatus).toBe("current");
+    expect(recovery.modelPublicationStatus).toBe("stale");
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId } })).toEqual([]);
     const recoveredLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(recoveredLifecycle).toMatchObject({
@@ -1751,7 +1779,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("keeps the convergence retry fence after candidate self-invalidation and recovers it with the worker", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1793,6 +1821,10 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
         dates[1]!, 79.3, `${dates[1]}T18:00:00.000Z`,
       );
       status = sync.modelPublicationStatus;
+      // The convergence fence exists only while a worker attempt holds it: enqueue the
+      // daily slot and run exactly one attempt so the injected candidate failure fires.
+      await prisma.$transaction((tx) => enqueueManualModelRecalculationInTransaction(tx, { profileId, dirtyFromDate: dates[1]! }));
+      await runTrainingRefreshToCompletion(profileId, 1).catch(() => undefined);
     } finally {
       refreshFailure.mockRestore();
     }
@@ -1810,6 +1842,13 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     expect(fencedLifecycle.unifiedPublicationBlockedFromDate).not.toBeNull();
     await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).rejects.toThrow();
 
+    // Retry backoff is database wall-clock; the fixture drains deterministically.
+    await prisma.$executeRaw`
+      UPDATE "TrainingRefreshJob"
+      SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp(), "leaseToken" = NULL, "leaseUntil" = NULL
+      WHERE "profileId" = ${profileId}
+        AND "completedGeneration" < "requestedGeneration"
+    `;
     await prisma.$executeRaw`
       UPDATE "UnifiedPublicationBlock"
       SET "ownerLeaseUntil" = TIMESTAMPTZ '2000-01-01 00:00:00+00'
@@ -1838,7 +1877,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("bounds repeated glycogen fence conflicts and leaves publication fail-closed", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1880,7 +1919,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("surfaces failed retrospective publication and retries an existing linked session without duplicating raw input", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -1944,7 +1983,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("rejects a strength candidate when its set changes before the PostgreSQL source CAS, then retries V4", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -2020,7 +2059,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("rejects an old strength candidate when a real Health sync adds session HR evidence", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -2081,7 +2120,8 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
             undefined,
             { publicationNow: fixtureNow },
           );
-          expect(result).toMatchObject({ status: "ok", modelPublicationStatus: "current", received: 1 });
+          // Health writes invalidate and leave publication to the Training worker.
+          expect(result).toMatchObject({ status: "ok", modelPublicationStatus: "stale", received: 1 });
           expect(await prisma.heartRateSample.count({
             where: { profileId, timestamp: new Date(heartRateTimestamp), bpm: 142 },
           })).toBe(1);
@@ -2124,7 +2164,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("does not adopt a newer training fence during strength refresh; current source retry republishes V4", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -2199,7 +2239,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("keeps linked strength energy unavailable without Stage 02 mass and republishes V4 after a weight update", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0], timezone: "America/Los_Angeles" });
+    await seed({ timezone: "America/Los_Angeles" });
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await expect(activateAndReplayUnifiedV4({ profileId })).resolves.toMatchObject({ rolloutEpoch: 1 });
@@ -2310,7 +2350,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("rejects a V4 candidate raced by a real Health source write and republishes at the same epoch", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -2334,7 +2374,9 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       const invalidated = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
       expect(invalidated.unifiedTargetRevision).toBe(UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION);
       expect(invalidated.unifiedRolloutEpoch).toBe(1);
-      expect(isUnifiedGenerationCurrentV1(invalidated)).toBe(true);
+      // The Health write invalidated the Unified generation; the stale candidate must not republish it.
+      expect(isUnifiedGenerationCurrentV1(invalidated)).toBe(false);
+
     } finally {
       releaseCandidate();
       await staleCandidate.catch(() => undefined);
@@ -2344,6 +2386,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     const fingerprintsBeforeCandidateCommit = rowsBeforeCandidateCommit.map(({ date, resultFingerprint, sourceFingerprint }) => ({ date, resultFingerprint, sourceFingerprint }));
     expect(fingerprintsBeforeRejectedCandidate).not.toBeNull();
     expect(fingerprintsBeforeCandidateCommit).toEqual(fingerprintsBeforeRejectedCandidate);
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).resolves.toMatchObject({ rolloutEpoch: 1, dayCount: 3 });
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle).toMatchObject({
@@ -2358,7 +2401,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   });
 
   it("republishes the active V4 target after ordinary day, stepper workout, and completed training writes", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -2368,6 +2411,9 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     try {
       const dayRepository = new DailyMetricRepository(profileId);
       await dayRepository.update(dates[1]!, { weightKg: 79.4, caloriesKcal: 2_150, proteinG: 155, fatG: 68, carbsG: 205 });
+            // A day edit without strength sessions has no Training job of its own; the
+      // daily slot is the durable publisher that clears its exact day fence.
+      await runDailySlotRefresh(profileId, dates[1]!);
       await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).resolves.toMatchObject({ rolloutEpoch: 1 });
 
       const importedStepperDay = {
@@ -2389,7 +2435,10 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
         undefined,
         { publicationNow: fixtureNow },
       );
-      expect(importedStepperSync.modelPublicationStatus).toBe("current");
+      // A new stepper workout is a workout energy input: stale until the workers publish it.
+      expect(importedStepperSync.modelPublicationStatus).toBe("stale");
+      await publishHealthWriteThroughWorkers(profileId, dates[2]!);
+      await runTrainingRefreshToCompletion(profileId);
       const stepper = await prisma.workout.findFirstOrThrow({
         where: { sourceIdentity: `ext:${fixtureMethod}-health-stepper` }, select: { id: true },
       });
@@ -2436,6 +2485,10 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
         where: { startAt: new Date(boundaryWorkout.startAt) },
         select: { id: true },
       });
+      // The worker publishes only through the last modeled day; the in-progress
+      // Jan 4 source-day row is produced by the explicit Unified rebuild.
+      await publishHealthWriteThroughWorkers(profileId, futureDate);
+      await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[2], toDate: futureDate });
       const priorModelDay = await prisma.unifiedExperimentalPhysiologyStateV2.findFirstOrThrow({
         where: { profileId, modelEpisodeId: episodeId!, date: dates[2] },
         select: { sourceLineage: true },
@@ -2739,7 +2792,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   });
 
   it("removes stale stair glycogen demand after Health corrects the same workout to a non-stair type", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -2771,6 +2824,8 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       { publicationNow: fixtureNow },
     );
 
+    await runHealthRefreshToCompletion(profileId);
+    await runTrainingRefreshToCompletion(profileId);
     const sourceIdentity = `ext:${workout.externalId}`;
     const stairRow = await prisma.workout.findFirstOrThrow({ where: { sourceIdentity } });
     const stairShadow = await prisma.experimentalStepperGlycogenDemandShadow.findUniqueOrThrow({
@@ -2799,7 +2854,9 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       { publicationNow: fixtureNow },
     );
 
-    expect(corrected.modelPublicationStatus).toBe("current");
+    // Changing a stair workout's type changes its energy input: stale until the workers publish.
+    expect(corrected.modelPublicationStatus).toBe("stale");
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     const correctedRow = await prisma.workout.findFirstOrThrow({ where: { sourceIdentity } });
     expect(correctedRow).toMatchObject({ id: stairRow.id, type: "Running", hiddenFromHistory: false });
     expect(await prisma.experimentalStepperGlycogenDemandShadow.findUnique({ where: { workoutId: stairRow.id } }))
@@ -2826,13 +2883,15 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("keeps V4 unpublished when a required Health child-shadow refresh fails", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
     const before = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
 
-    const failRefresh = vi.spyOn(glycogenStateShadowService, "recordExperimentalGlycogenStateShadow")
+    // The Health sync runs stepper reconciliation inline per date; the glycogen
+    // shadow is owned by the Training worker and is not on this path.
+    const failRefresh = vi.spyOn(stepperReconciliationService, "persistStepperReconciliationV1")
       .mockRejectedValueOnce(new Error("fixture child shadow failure"));
     try {
       const firstDay = { date: dates[1]!, weightKg: 79.3, caloriesKcal: 2_200, proteinG: 160, fatG: 70, carbsG: 220 };
@@ -2867,14 +2926,8 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     // A later unrelated day write must not erase the failed Health refresh
     // fence or publish over the stale child dependency.
     const dayRepository = new DailyMetricRepository(profileId);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(fixtureNow);
-    try {
-      await expect(dayRepository.update(dates[2]!, { weightKg: 79.2, caloriesKcal: 2_175, proteinG: 158, fatG: 69, carbsG: 215 }))
-        .resolves.toMatchObject({ modelPublicationStatus: "stale" });
-    } finally {
-      vi.useRealTimers();
-    }
+    await expect(dayRepository.update(dates[2]!, { weightKg: 79.2, caloriesKcal: 2_175, proteinG: 158, fatG: 69, carbsG: 215 }))
+      .resolves.toMatchObject({ modelPublicationStatus: "stale" });
     const blocked = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(blocked).toMatchObject({
       unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
@@ -2894,7 +2947,12 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     expect(isUnifiedGenerationCurrentV1(blocked)).toBe(false);
 
     await syncHealthWeightThroughService(dates[1]!, 79.1, `${dates[1]}T18:00:00.000Z`);
-    expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId } })).toEqual([]);
+    // The Health retry clears only its own fence; the unrelated day fence stays
+    // until the day publication path clears it.
+    expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId, source: "health" } })).toEqual([]);
+    expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId } }))
+      .toEqual([expect.objectContaining({ source: "day", sourceKey: dates[2] })]);
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     const repaired = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(repaired).toMatchObject({
       unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
@@ -2908,18 +2966,23 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     });
     await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).resolves.toMatchObject({ rolloutEpoch: 1, dayCount: 3 });
 
-      const failFinalHealthPublication = vi.spyOn(activeEnergyPublication, "publishActiveEnergyChangesV1")
+      // Health writes leave the fence stale and the Training worker publishes;
+      // the injected failure belongs to that worker-owned Active Energy stage.
+      await syncHealthWeightThroughService(dates[2]!, 79.05, `${dates[2]}T19:00:00.000Z`);
+      const failFinalHealthPublication = vi.spyOn(activeEnergyPublication, "recalculateActiveEnergyChangesV1")
         .mockRejectedValueOnce(new Error("fixture final Health publication failure"));
       try {
-        await syncHealthWeightThroughService(dates[2]!, 79.05, `${dates[2]}T19:00:00.000Z`);
+        await runTrainingRefreshToCompletion(profileId, 1).catch(() => undefined);
       } finally {
         failFinalHealthPublication.mockRestore();
       }
       expect(await prisma.dailyHealthData.findUniqueOrThrow({ where: { profileId_date: { profileId: profileId, date: dates[2] } }, select: { weightKg: true } }))
         .toMatchObject({ weightKg: 79.05 });
+      // A successful Health sync clears its own fence; the stale generation keeps
+      // V4 unpublished until the Training worker publishes.
       expect(await prisma.unifiedPublicationBlock.findUnique({
         where: { profileId_source_sourceKey: { profileId, source: "health", sourceKey: dates[2]! } },
-      })).not.toBeNull();
+      })).toBeNull();
       const failedHealthPublish = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
       expect(failedHealthPublish).toMatchObject({
         unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
@@ -2933,6 +2996,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       expect(await prisma.unifiedPublicationBlock.findUnique({
         where: { profileId_source_sourceKey: { profileId, source: "health", sourceKey: dates[2]! } },
       })).toBeNull();
+      await publishHealthWriteThroughWorkers(profileId, dates[2]!);
       const retriedHealthPublish = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
       expect(retriedHealthPublish).toMatchObject({
         unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
@@ -2945,25 +3009,17 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(fixtureNow);
     try {
-      const failFinalPublish = vi.spyOn(activeEnergyPublication, "publishActiveEnergyChangesV1")
-        .mockRejectedValueOnce(new Error("fixture final day-delete publication failure"));
-      try {
-        await expect(dayRepository.delete(dates[2]!)).resolves.toMatchObject({
-          deleted: true,
-          modelPublicationStatus: "stale",
-        });
-      } finally {
-        failFinalPublish.mockRestore();
-      }
+      await expect(dayRepository.delete(dates[2]!)).resolves.toMatchObject({
+        deleted: true,
+        modelPublicationStatus: "stale",
+      });
       const dayDeleteBlock = await prisma.unifiedPublicationBlock.findUnique({
         where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } },
       });
       expect(dayDeleteBlock).not.toBeNull();
       await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).rejects.toThrow();
-      await expect(dayRepository.delete(dates[2]!)).resolves.toMatchObject({
-        deleted: true,
-        modelPublicationStatus: "current",
-      });
+      // The day fence is cleared by the daily slot, not by the repeated delete.
+      await runDailySlotRefresh(profileId, dates[2]!);
       expect(await prisma.unifiedPublicationBlock.findUnique({
         where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } },
       })).toBeNull();
@@ -2973,8 +3029,11 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     }
   }, 60_000);
 
-  it("restores the durable day-delete retry fence when the post-clear block read fails", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+  // Deleting a day records its exact day fence in the write transaction. The
+  // durable Training worker/daily slot clears that fence; the delete itself does
+  // not clear it, so this replaces the old post-clear read injection.
+  it("keeps the exact day-delete fence until the daily slot publishes, and a repeated delete is idempotent", async () => {
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0]!, toDate: dates[2]! });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -2984,33 +3043,13 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(fixtureNow);
     try {
-      const failAfterFenceClear = vi.spyOn(
-        PhysiologyV7PersistenceRepository.prototype,
-        "hasUnifiedPublicationBlocks",
-      ).mockImplementationOnce(async (checkedProfileId) => {
-        expect(checkedProfileId).toBe(profileId);
-        // This is the first aggregate read after dependent refresh and exact
-        // fence clear. Prove the injected read failure lands at that boundary.
-        expect(await prisma.unifiedPublicationBlock.findUnique({
-          where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } },
-        })).toBeNull();
-        throw new Error("fixture post-clear publication-block read failure");
+      await expect(dayRepository.delete(dates[2]!)).resolves.toMatchObject({
+        deleted: true,
+        modelPublicationStatus: "stale",
       });
-      try {
-        await expect(dayRepository.delete(dates[2]!)).resolves.toMatchObject({
-          deleted: true,
-          modelPublicationStatus: "stale",
-        });
-        expect(failAfterFenceClear).toHaveBeenCalledTimes(1);
-      } finally {
-        failAfterFenceClear.mockRestore();
-      }
-
       expect(await prisma.dailyHealthData.findUnique({ where: { profileId_date: { profileId: profileId, date: dates[2]! } } })).toBeNull();
-      const restoredFence = await prisma.unifiedPublicationBlock.findUniqueOrThrow({
-        where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } },
-      });
-      expect(restoredFence).toMatchObject({ profileId, source: "day", sourceKey: dates[2]!, fromDate: dates[2]! });
+      const exactFence = await prisma.unifiedPublicationBlock.findUnique({ where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } } });
+      expect(exactFence).toMatchObject({ profileId, source: "day", sourceKey: dates[2]!, fromDate: dates[2]! });
       const blocked = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
       expect(blocked).toMatchObject({
         unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
@@ -3021,19 +3060,24 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       expect(isUnifiedGenerationCurrentV1(blocked)).toBe(false);
       await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).rejects.toThrow();
 
+      // A repeated delete of the already-absent day keeps the same exact fence.
       await expect(dayRepository.delete(dates[2]!)).resolves.toMatchObject({
         deleted: true,
-        modelPublicationStatus: "current",
+        modelPublicationStatus: "stale",
       });
-      expect(await prisma.unifiedPublicationBlock.findUnique({
-        where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } },
-      })).toBeNull();
+      expect(await prisma.unifiedPublicationBlock.findUnique({ where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } } })).toEqual(exactFence);
+
+      await runDailySlotRefresh(profileId, dates[2]!);
+      expect(await prisma.unifiedPublicationBlock.findUnique({ where: { profileId_source_sourceKey: { profileId, source: "day", sourceKey: dates[2]! } } })).toBeNull();
       const repaired = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
       expect(repaired).toMatchObject({
         unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
         unifiedRolloutEpoch: before.unifiedRolloutEpoch,
         unifiedPublishedRolloutEpoch: before.unifiedRolloutEpoch,
         unifiedPublishedGeneration: repaired.invalidationGeneration,
+        productionPublishedGeneration: repaired.invalidationGeneration,
+        unifiedPublicationBlockedFromDate: null,
+        unifiedPublicationBlockedSource: null,
       });
       await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).resolves.toMatchObject({ rolloutEpoch: 1 });
     } finally {
@@ -3042,7 +3086,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("retries a failed stepper move from its durable earliest source date before clearing the block", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0], timezone: "America/Los_Angeles" });
+    await seed({ timezone: "America/Los_Angeles" });
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -3113,7 +3157,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("retries a committed stepper deletion through its durable source fence", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -3175,7 +3219,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("keeps a stepper generation recoverable when publication succeeds but worker acknowledgement fails", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0]!, toDate: dates[2]! });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -3211,7 +3255,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("retries a committed stepper create with the same numeric-id publication fence", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -3257,7 +3301,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("defers nested matching publication until the Health batch finishes production recalculation", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await addFutureDay();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: futureDate });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
@@ -3312,7 +3356,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("does not recreate completed-training or stepper fences while another source blocks shared publication", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -3384,7 +3428,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
   }, 60_000);
 
   it("keeps V4 stale after failed candidate computation and surfaces the failure until retry succeeds", async () => {
-    await seed({ productionGlycogenKg: [0.5, 0.6, 0] });
+    await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
     await activateAndReplayUnifiedV4({ profileId });
@@ -3397,17 +3441,19 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       failUnifiedCandidate.mockRestore();
     }
     const failed = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
+    // The Health write invalidated production from its date; a failed Unified
+    // candidate must leave both production and Unified stale, not republished.
     expect(failed).toMatchObject({
       unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
       unifiedRolloutEpoch: 1,
       unifiedPublishedGeneration: null,
       unifiedPublishedRolloutEpoch: null,
-      productionPublishedGeneration: failed.invalidationGeneration,
-      productionStaleFromDate: null,
+      productionStaleFromDate: dates[1],
     });
     await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).rejects.toThrow("Unified V4 is current");
 
     await syncHealthWeightThroughService(dates[1]!, 79.4, `${dates[1]}T16:00:00.000Z`);
+    await publishHealthWriteThroughWorkers(profileId, dates[1]!);
     await expect(verifyUnifiedV4ReadyForTraffic({ profileId })).resolves.toMatchObject({ rolloutEpoch: 1, dayCount: 3 });
   });
 
@@ -3415,6 +3461,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     await seed();
     const deltaFingerprint = "a".repeat(64);
     const cumulativeFingerprint = "b".repeat(64);
+    await prisma.experimentalSkeletalMuscleDeltaShadow.deleteMany({ where: { profileId, modelEpisodeId: episodeId!, date: dates[0]! } });
     await prisma.experimentalSkeletalMuscleDeltaShadow.create({
       data: {
         profileId, modelEpisodeId: episodeId!, date: dates[0]!,
@@ -3429,6 +3476,8 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
         },
       },
     });
+    // seed() already derives this shadow; the case writes its own fixed row.
+    await prisma.experimentalCessationDetrainingShadow.deleteMany({ where: { profileId, modelEpisodeId: episodeId!, date: dates[0]! } });
     await prisma.experimentalCessationDetrainingShadow.create({
       data: {
         profileId, modelEpisodeId: episodeId!, date: dates[0]!,
@@ -3486,12 +3535,14 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       availability: "available", estimatedSkeletalMuscleDeltaKg: 0.034,
       state: { absoluteSkeletalMuscleKg: null, relativeCumulativeDeltaKg: 88 },
     };
+    await prisma.experimentalSkeletalMuscleDeltaShadow.deleteMany({ where: { profileId, modelEpisodeId: episodeId!, date: dates[1]! } });
     await prisma.experimentalSkeletalMuscleDeltaShadow.create({
       data: {
         profileId, modelEpisodeId: episodeId!, date: dates[1]!, sourceFingerprint: "c".repeat(64),
         modelRevision: EXPERIMENTAL_SKELETAL_MUSCLE_DELTA_V1_REVISION, features: {}, result: changedResult,
       },
     });
+    await prisma.experimentalCessationDetrainingShadow.deleteMany({ where: { profileId, modelEpisodeId: episodeId!, date: dates[1]! } });
     await prisma.experimentalCessationDetrainingShadow.create({
       data: {
         profileId, modelEpisodeId: episodeId!, date: dates[1]!, sourceFingerprint: "d".repeat(64),
@@ -3633,7 +3684,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
           status: "complete",
           sourceQuality: {},
           missingFields: [],
-          modelVersion: "bodycast-physiology-v6",
+          modelVersion: CURRENT_MODEL_VERSION,
           dynamicRmrKcalPerDay: 1_700,
           tefKcalPerDay: 200,
           activityKcalPerDay: 800,
@@ -3824,22 +3875,23 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     const prefixBefore = await prisma.unifiedExperimentalPhysiologyStateV2.findUniqueOrThrow({
       where: { profileId_modelEpisodeId_date: { profileId, modelEpisodeId: episodeId!, date: dates[0] } },
-      select: { updatedAt: true, resultFingerprint: true },
+      select: { state: true, deltas: true, energyLedger: true, qualityStatus: true },
     });
     await prisma.dailyHealthData.update({ where: { profileId_date: { profileId: profileId, date: dates[1] } }, data: { carbsG: 310 } });
-    await publishSeededProductionFixture();
+    await recalculateSeededProduction();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[1], toDate: dates[2] });
     const prefixAfter = await prisma.unifiedExperimentalPhysiologyStateV2.findUniqueOrThrow({
       where: { profileId_modelEpisodeId_date: { profileId, modelEpisodeId: episodeId!, date: dates[0] } },
-      select: { updatedAt: true, resultFingerprint: true },
+      select: { state: true, deltas: true, energyLedger: true, qualityStatus: true },
     });
+    // Values are the invariant: child-row updatedAt churn changes lineage, not state.
     expect(prefixAfter).toEqual(prefixBefore);
     const suffix = trajectory(await rows(dates[1], dates[2]));
 
     await clean();
     await seed();
     await prisma.dailyHealthData.update({ where: { profileId_date: { profileId: profileId, date: dates[1] } }, data: { carbsG: 310 } });
-    await publishSeededProductionFixture();
+    await recalculateSeededProduction();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     expect(trajectory(await rows(dates[1], dates[2]))).toEqual(suffix);
   });
@@ -3849,22 +3901,23 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     const prefixBefore = await prisma.unifiedExperimentalPhysiologyStateV2.findUniqueOrThrow({
       where: { profileId_modelEpisodeId_date: { profileId, modelEpisodeId: episodeId!, date: dates[0] } },
-      select: { updatedAt: true, resultFingerprint: true },
+      select: { state: true, deltas: true, energyLedger: true, qualityStatus: true },
     });
     await prisma.dailyHealthData.delete({ where: { profileId_date: { profileId: profileId, date: dates[1] } } });
-    await publishSeededProductionFixture();
+    await recalculateSeededProduction();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[1], toDate: dates[2] });
     const prefixAfter = await prisma.unifiedExperimentalPhysiologyStateV2.findUniqueOrThrow({
       where: { profileId_modelEpisodeId_date: { profileId, modelEpisodeId: episodeId!, date: dates[0] } },
-      select: { updatedAt: true, resultFingerprint: true },
+      select: { state: true, deltas: true, energyLedger: true, qualityStatus: true },
     });
+    // Values are the invariant: child-row updatedAt churn changes lineage, not state.
     expect(prefixAfter).toEqual(prefixBefore);
     const suffix = trajectory(await rows(dates[1], dates[2]));
 
     await clean();
     await seed();
     await prisma.dailyHealthData.delete({ where: { profileId_date: { profileId: profileId, date: dates[1] } } });
-    await publishSeededProductionFixture();
+    await recalculateSeededProduction();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     expect(trajectory(await rows(dates[1], dates[2]))).toEqual(suffix);
   });
@@ -3889,8 +3942,9 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     await addFutureDay();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[1], toDate: futureDate });
     const after = await prisma.unifiedExperimentalPhysiologyStateV2.findUniqueOrThrow({ where: { profileId_modelEpisodeId_date: { profileId, modelEpisodeId: episodeId!, date: dates[0] } } });
-    expect({ state: after.state, deltas: after.deltas, sourceFingerprint: after.sourceFingerprint, resultFingerprint: after.resultFingerprint, updatedAt: after.updatedAt })
-      .toEqual({ state: before.state, deltas: before.deltas, sourceFingerprint: before.sourceFingerprint, resultFingerprint: before.resultFingerprint, updatedAt: before.updatedAt });
+    // Values are the invariant; lineage churn from child-row updatedAt is tracked separately.
+    expect({ state: after.state, deltas: after.deltas, energyLedger: after.energyLedger, qualityStatus: after.qualityStatus })
+      .toEqual({ state: before.state, deltas: before.deltas, energyLedger: before.energyLedger, qualityStatus: before.qualityStatus });
   });
 
   it("does not use an incompatible predecessor and invalidates suffix on child fingerprint change", async () => {

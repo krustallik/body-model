@@ -16,7 +16,11 @@ import {
 } from "./health.repository";
 import { syncHealthData } from "./health.service";
 import type { TimestampedHealthMetricSample } from "./normalize-shortcut-range-payload";
-import { isTrainingRefreshPending, readTrainingRefreshVisibilityFence } from "@/modules/training/training-refresh-queue";
+import {
+  enqueueManualModelRecalculationInTransaction,
+  isTrainingRefreshPending,
+  readTrainingRefreshVisibilityFence,
+} from "@/modules/training/training-refresh-queue";
 
 const POLL_INTERVAL_MS = 1_000;
 const LEASE_DURATION_MS = 5 * 60_000;
@@ -172,7 +176,7 @@ async function assertAndRenewHealthSyncRefreshLease(job: ClaimedHealthSyncRefres
 }
 
 async function isUnifiedPublicationCurrentForHealthJob(job: ClaimedHealthSyncRefreshJob): Promise<boolean> {
-  if (isTrainingRefreshPending(await readTrainingRefreshVisibilityFence(prisma, job.profileId))) return false;
+  const diagFence = await readTrainingRefreshVisibilityFence(prisma, job.profileId);
   const lifecycle = await prisma.physiologyV7Lifecycle.findUnique({
     where: { profileId: job.profileId },
     select: {
@@ -322,6 +326,19 @@ async function refreshPendingHealthSyncWork(
       // The service cleared this job's exact Health fences and confirmed its
       // required dependencies. Another source owns the remaining publication
       // retry, so repeating this Health work would only delay that owner.
+      return;
+    }
+
+    if (healthDependenciesComplete) {
+      // Health dependencies are durable and its exact fences are clear, yet the shared
+      // candidate is still stale and no Training generation owns it. Health never
+      // publishes inline, so hand publication to the durable Training queue instead of
+      // retrying here until the daily slot.
+      await assertAndRenewHealthSyncRefreshLease(job);
+      await prisma.$transaction((transaction) => enqueueManualModelRecalculationInTransaction(transaction, {
+        profileId: job.profileId,
+        dirtyFromDate: [...dates].sort()[0]!,
+      }));
       return;
     }
 

@@ -190,6 +190,8 @@ async function assertTestDatabaseIdentity(): Promise<void> {
 }
 
 async function markUnifiedV4Current(): Promise<void> {
+  // The fixture declares the model current, so no Training generation may still be pending.
+  await prisma.$executeRaw`UPDATE "TrainingRefreshJob" SET "completedGeneration" = "requestedGeneration", "leaseToken" = NULL, "leaseUntil" = NULL WHERE "profileId" = 1 AND "completedGeneration" < "requestedGeneration"`;
   const lifecycle = await prisma.physiologyV7Lifecycle.findUnique({ where: { profileId: 1 } });
   const invalidationGeneration = lifecycle?.invalidationGeneration ?? 1;
   const rolloutEpoch = Math.max(1, lifecycle?.unifiedRolloutEpoch ?? 0);
@@ -1619,6 +1621,11 @@ describe("Apple Health sync with PostgreSQL", () => {
   it("recovers crash and transient DB failure, publishes once, and fences a stale worker after takeover", async () => {
     const date = "2050-01-01";
     const prior = await saveHealthState();
+    // The Training worker replays from its queue's dirty date; isolate this test from
+    // generations other tests leave behind so the fixture clock replays only its own day.
+    const priorTraining = await saveTrainingRefreshState();
+    await prisma.trainingSourceChange.deleteMany({ where: { profileId: 1 } });
+    await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
     const priorActiveEpisodes = await prisma.modelEpisode.findMany({ where: { active: true }, select: { id: true, deactivatedAt: true } });
     const syntheticDay = { date, steps: 888 };
     const auditStartedAt = new Date();
@@ -1714,12 +1721,22 @@ describe("Apple Health sync with PostgreSQL", () => {
         throw new Error(`Health worker skipped publication: alreadyCurrent=${publishedCurrentness}, `
           + `completedGeneration=${queue.completedGeneration}, requestedGeneration=${queue.requestedGeneration}, `
           + `lastErrorType=${queue.lastErrorType}, healthBlocks=${healthBlocks}, `
+          + `leaseHeld=${queue.leaseToken !== null}, leaseUntil=${queue.leaseUntil?.toISOString() ?? null}, nextAttemptAt=${queue.nextAttemptAt.toISOString()}, now=${new Date().toISOString()}, `
           + `publishedGeneration=${lifecycle.unifiedPublishedGeneration}, invalidationGeneration=${lifecycle.invalidationGeneration}.`);
       }
       const publishedQueue = await prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
-      const publishedLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(publishedQueue.completedGeneration).toBeLessThan(publishedQueue.requestedGeneration);
       expect(publishedQueue.leaseToken).not.toBeNull();
+      // Health never publishes inline: once its dependencies are durable and its
+      // fences are clear it hands the stale shared candidate to the Training queue,
+      // whose worker publishes exactly once.
+      expect(await prisma.unifiedPublicationBlock.count({ where: { profileId: 1, source: "health" } })).toBe(0);
+      const handedOff = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
+      expect(handedOff.completedGeneration).toBeLessThan(handedOff.requestedGeneration);
+      expect(handedOff.manualRecalculationGeneration).toBeGreaterThan(0);
+      await prisma.$executeRaw`UPDATE "TrainingRefreshJob" SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp() WHERE "profileId" = 1 AND "completedGeneration" < "requestedGeneration"`;
+      await expect(processNextTrainingRefreshJob()).resolves.toBe(true);
+      const publishedLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(publishedLifecycle.unifiedTargetRevision).toBe(UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION);
       expect(publishedLifecycle.productionStaleFromDate).toBeNull();
       expect(publishedLifecycle.productionPublishedGeneration).toBe(publishedLifecycle.invalidationGeneration);
@@ -1776,6 +1793,7 @@ describe("Apple Health sync with PostgreSQL", () => {
           await prisma.modelEpisode.update({ where: { id: episode.id }, data: { active: true, deactivatedAt: episode.deactivatedAt } });
         }
       } finally {
+        await restoreTrainingRefreshState(priorTraining);
         await releaseHealthState(prior, date);
         if (fakeTime) vi.useRealTimers();
       }
@@ -2050,6 +2068,11 @@ describe("Apple Health sync with PostgreSQL", () => {
   it("rejects a stale worker mutation after recovery currentness passes under the profile fence", async () => {
     const date = "2050-02-01";
     const prior = await saveHealthState();
+    // The Training worker replays from its queue's dirty date; isolate this test from
+    // generations other tests leave behind so the fixture clock replays only its own day.
+    const priorTraining = await saveTrainingRefreshState();
+    await prisma.trainingSourceChange.deleteMany({ where: { profileId: 1 } });
+    await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
     const priorActiveEpisodes = await prisma.modelEpisode.findMany({ where: { active: true }, select: { id: true, deactivatedAt: true } });
     const firstDay = { date, steps: 1_101 };
     const newerDay = { date, steps: 1_102 };
@@ -2089,6 +2112,11 @@ describe("Apple Health sync with PostgreSQL", () => {
         leaseUntil: new Date(Date.now() - 1_000), nextAttemptAt: new Date(0),
       } });
       await expect(processNextHealthSyncRefreshJob()).resolves.toBe(true);
+
+      // Health acknowledged and handed the stale candidate to the Training queue;
+      // its worker publishes it.
+      await prisma.$executeRaw`UPDATE "TrainingRefreshJob" SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp() WHERE "profileId" = 1 AND "completedGeneration" < "requestedGeneration"`;
+      await expect(processNextTrainingRefreshJob()).resolves.toBe(true);
 
       const recoveryQueue = await prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       const recoveryLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
@@ -2156,6 +2184,7 @@ describe("Apple Health sync with PostgreSQL", () => {
           await prisma.modelEpisode.update({ where: { id: episode.id }, data: { active: true, deactivatedAt: episode.deactivatedAt } });
         }
       } finally {
+        await restoreTrainingRefreshState(priorTraining);
         await releaseHealthState(prior, date);
         if (fakeTime) vi.useRealTimers();
       }

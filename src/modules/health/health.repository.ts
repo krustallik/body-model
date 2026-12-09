@@ -748,6 +748,33 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
         affectedModelDates: [day.date],
         staleMatchingAliasesOnly: true,
       });
+      // A Health stair/stepper workout change also changes its glycogen demand
+      // shadow. Manual stepper writes queue that work; Health writes must queue
+      // it too, in this transaction, or the shadow stays stale or orphaned.
+      // Stepper rows deleted by this sync were loaded before reconciliation.
+      const stepperWorkoutIdSet = new Set(stepperWorkouts.map((workout) => workout.id));
+      // Rows created by this sync are not in the pre-reconciliation list.
+      const createdStepperWorkouts = affectedIds.length === 0 ? [] : await transaction.workout.findMany({
+        where: {
+          profileId: this.profileId,
+          id: { in: affectedIds },
+          type: { equals: "Stair Climbing", mode: "insensitive" },
+        },
+        select: { id: true },
+      });
+      for (const workout of createdStepperWorkouts) stepperWorkoutIdSet.add(workout.id);
+      const affectedStepperWorkoutIds = affectedIds.filter((id) => stepperWorkoutIdSet.has(id));
+      if (affectedStepperWorkoutIds.length > 0) {
+        await enqueueTrainingSourceChangeInTransaction(transaction, {
+          profileId: this.profileId,
+          operationKind: "stepper_workout_health_sync",
+          affectedSessionIds: [],
+          affectedWorkoutIds: affectedStepperWorkoutIds,
+          oldModelDates: [day.date],
+          newModelDates: [day.date],
+          deadlineMode: "health-fast",
+        });
+      }
       const weightSourceChanged = dailyWeightChanged || changedWeightRows.length > 0;
       if (weightSourceChanged) {
         await invalidateStepperMassDependenciesInTransactionV1({

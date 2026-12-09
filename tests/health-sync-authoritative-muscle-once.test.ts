@@ -15,7 +15,10 @@ const {
     pruneOlderThan = vi.fn().mockResolvedValue({ deletedDays: 0, deletedSnapshots: 0 });
   }
   const healthSyncRepository = new MockPrismaHealthSyncRepository();
-  const prisma = { trainingRefreshJob: { findUnique: vi.fn().mockResolvedValue(null) } };
+  const prisma = {
+    trainingRefreshJob: { findUnique: vi.fn().mockResolvedValue(null) },
+    physiologyV7Lifecycle: { findUnique: vi.fn().mockResolvedValue({ productionStaleFromDate: null }) },
+  };
   return {
     prisma,
     afterHealthSyncMatch: vi.fn().mockResolvedValue(true),
@@ -59,6 +62,7 @@ describe("health sync write path never replays the model inline", () => {
     vi.clearAllMocks();
     afterHealthSyncMatch.mockResolvedValue(true);
     prisma.trainingRefreshJob.findUnique.mockResolvedValue(null);
+    prisma.physiologyV7Lifecycle.findUnique.mockResolvedValue({ productionStaleFromDate: null });
     healthSyncRepository.syncDay.mockImplementation(async (day: { date: string }) => ({
       date: day.date,
       action: "created" as const,
@@ -99,6 +103,17 @@ describe("health sync write path never replays the model inline", () => {
     expect(enqueueHealthStrengthRefreshForTraining).not.toHaveBeenCalled();
     expect(publishActiveEnergyChangesV1).not.toHaveBeenCalled();
     expect(result.modelPublicationStatus).toBe("current");
+  });
+
+  it("does not report a no-change sync as current while the shared production candidate is stale", async () => {
+    prisma.physiologyV7Lifecycle.findUnique.mockResolvedValue({ productionStaleFromDate: "2026-09-22" });
+    const publicationLifecycle = lifecycleMock();
+
+    const result = await syncHealthData({ days: [{ date: "2026-09-23" }] }, healthSyncRepository as never,
+      undefined, undefined, undefined, { publicationLifecycle: publicationLifecycle as never });
+
+    expect(publishActiveEnergyChangesV1).not.toHaveBeenCalled();
+    expect(result.modelPublicationStatus).toBe("stale");
   });
 
   it("keeps publication deferred after source persistence when the caller defers dependent refresh", async () => {

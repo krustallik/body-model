@@ -686,12 +686,19 @@ describe("PostgreSQL shadow gap future-asof matrix A–K", () => {
 
     const days = new DailyMetricRepository(profileId);
     await days.update(D2, { carbsG: 175 });
+    // Day writes no longer replay inline: they record a durable Unified block and
+    // the shadow suffix is rebuilt by the owning replay (Training worker path).
+    expect(await prisma.unifiedPublicationBlock.count({
+      where: { profileId, source: "day", sourceKey: D2 },
+    })).toBeGreaterThan(0);
+    await rebuildExperimentalGlycogenStateShadows({ profileId, fromDate: D2, toDate: D3 });
     const afterEdit = await prisma.experimentalGlycogenStateShadow.findUniqueOrThrow({
       where: { profileId_date: { profileId, date: D2 } },
     });
     expect(afterEdit.sourceFingerprint).not.toBe(before.sourceFingerprint);
 
     await expect(days.delete(D2)).resolves.toMatchObject({ deleted: true });
+    await rebuildExperimentalGlycogenStateShadows({ profileId, fromDate: D1, toDate: D3 });
     const afterDelete = await prisma.experimentalGlycogenStateShadow.findUniqueOrThrow({
       where: { profileId_date: { profileId, date: D2 } },
     });

@@ -230,6 +230,18 @@ describe("preserved isolated app writer drain", () => {
     expect(asserted.stdout).toContain("exact captured app remains running but isolated");
   });
 
+  it.skipIf(!bashAvailable)("names observed and expected PostgreSQL network members when pre-maintenance topology blocks on an unknown client", () => {
+    const f = fixture();
+    const result = runDrain(f, {
+      MODE: "--pre-maintenance-report",
+      BODYCAST_FAKE_BACKEND_CONTAINERS: "bodycast-db-prod\nunknown-client\n",
+    });
+    expect(result.status, `${result.stdout}\n${result.stderr}`).not.toBe(0);
+    expect(result.stderr).toContain("unknown or unapproved client container");
+    expect(result.stderr).toContain("observed members: bodycast-db-prod,unknown-client");
+    expect(result.stderr).toMatch(/expected members: [A-Za-z0-9_.,-]+\)/);
+  });
+
   it.skipIf(!bashAvailable)("fails closed on an app still connected, a changed identity, or a remaining DB client session", () => {
     for (const overrides of [
       [{ BODYCAST_FAKE_APP_NETWORKS: "bodycast-backend-prod\nbodycast-shared-proxy\n" }, /still attached/],

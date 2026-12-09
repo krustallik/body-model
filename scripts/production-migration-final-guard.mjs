@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { ACTIVE_ENERGY_UNIFIED_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
 import { canonicalSha256, assertSignedAuthorizationRequired, verifyAuthorizationEnvelope } from "./production-migration-authorization.mjs";
-import { INBODY_ONLINE_EXPANSION_MODE, INBODY_ONLINE_EXPANSION_MANIFEST, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION } from "./production-migration-authorization.mjs";
+import { INBODY_ONLINE_EXPANSION_MODE, INBODY_ONLINE_EXPANSION_MANIFEST, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION, isAppliedBeyondInBodyOnlineSet } from "./production-migration-authorization.mjs";
 import { assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, verifyPostflightMatchesRestore } from "./production-migration-preflight.mjs";
 import { readPackagedMigrationFiles } from "./production-migration-integrity.mjs";
 import { assertFreshWriterDrain } from "./production-writer-drain.mjs";
@@ -70,7 +70,7 @@ function assertExactOnlineInBodyMode({ executionMode, manifestId, pending, prefl
     || !Array.isArray(pending)
     || JSON.stringify([...pending].sort()) !== JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)
     || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => appliedMigrationNames(preflightResult).has(name))
-    || [...appliedMigrationNames(preflightResult)].some((name) => name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION)) {
+    || [...appliedMigrationNames(preflightResult)].some((name) => isAppliedBeyondInBodyOnlineSet(name))) {
     throw new Error("Online migration authorization is restricted to the exact ready InBody reportData expansion.");
   }
   if (preflightResult.writerDrainReady !== false || evidence.logicalDataFingerprint !== null

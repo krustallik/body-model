@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
-import { canonicalSha256, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION } from "./production-migration-authorization.mjs";
+import { canonicalSha256, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION, isAppliedBeyondInBodyOnlineSet } from "./production-migration-authorization.mjs";
 import { evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
 import { PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT } from "./production-writer-drain.mjs";
 import { validatePreviousAppProvenanceBinding } from "./production-previous-app-provenance.mjs";
@@ -33,7 +33,7 @@ function assertExactOnlineExpansion({ rawReport, preflightResult, now }) {
     || preflightResult?.manifestId !== "training-session-context-v1"
     || !Array.isArray(pending) || JSON.stringify([...pending].sort()) !== JSON.stringify(INBODY_REPORT_DATA_MIGRATIONS)
     || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => appliedMigrationNames(preflightResult).has(name))
-    || [...appliedMigrationNames(preflightResult)].some((name) => name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION)) {
+    || [...appliedMigrationNames(preflightResult)].some((name) => isAppliedBeyondInBodyOnlineSet(name))) {
     throw new Error("Online migration evidence is restricted to the exact ready InBody reportData expansion and reviewed prior history.");
   }
   if (preflightResult.writerDrainReady !== false

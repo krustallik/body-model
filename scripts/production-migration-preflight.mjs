@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
 import { verifyManifestBlob, verifyExecutionFileMatchesBlob, readCommittedMigrationTree, readCommittedGitBlob, sha256 } from "./production-migration-integrity.mjs";
-import { canonicalSha256, verifyAuthorizationEnvelope, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION } from "./production-migration-authorization.mjs";
+import { canonicalSha256, verifyAuthorizationEnvelope, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION, isAppliedBeyondInBodyOnlineSet } from "./production-migration-authorization.mjs";
 import { evaluateProductionPreMaintenanceReadiness, evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
 import { isCanonicalPostgresDatabaseIdentity, isHistoricalPostgresDatabaseIdentity, samePostgresDatabaseIdentity } from "./postgres-database-identity.mjs";
 import { successfulMigrationHistory } from "./production-empty-install-ledger.mjs";
@@ -973,7 +973,7 @@ export function isExactInBodyReportDataExpansion(manifestId, pending, applied) {
   return manifestId === TRAINING_SESSION_CONTEXT_MANIFEST.id
     && sameArray(pending, INBODY_ONLINE_EXPANSION_MIGRATIONS)
     && TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS.every((name) => applied.has(name))
-    && ![...applied].some((name) => name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION);
+    && ![...applied].some((name) => isAppliedBeyondInBodyOnlineSet(name));
 }
 
 export function onlineInBodyExpansionHistoryDiagnostics(pending, applied, reviewedMigrationNames, migrationRows = []) {
@@ -990,7 +990,7 @@ export function onlineInBodyExpansionHistoryDiagnostics(pending, applied, review
     pendingMatchesExpected: sameArray(pendingNames, INBODY_ONLINE_EXPANSION_MIGRATIONS),
     reviewedMigrationNames: reviewedNames,
     missingPriorMigrations: TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS.filter((name) => !appliedNames.includes(name)),
-    appliedMigrationsAfterTarget: sorted(appliedNames.filter((name) => name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION && reviewed.has(name))),
+    appliedMigrationsAfterTarget: sorted(appliedNames.filter((name) => isAppliedBeyondInBodyOnlineSet(name) && reviewed.has(name))),
     migrationHistoryShape: {
       rowCount: rows.length,
       invalidNameRowCount: invalidNameRows.length,

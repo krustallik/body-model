@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { createClaimsFromPreflight, createAuthorizationEnvelope, canonicalSha256, assertExactMigrationConfirmation, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION } from "./production-migration-authorization.mjs";
+import { createClaimsFromPreflight, createAuthorizationEnvelope, canonicalSha256, assertExactMigrationConfirmation, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION, isAppliedBeyondInBodyOnlineSet } from "./production-migration-authorization.mjs";
 import { verifyPreflightArtifactMetadata } from "./production-migration-release.mjs";
 import { assertPinnedOwnerId } from "./github-owner-identity.mjs";
 import { assertPreMaintenanceStorageHeadroom } from "./production-migration-preflight.mjs";
@@ -80,7 +80,7 @@ export async function createSignedAuthorization({ evidence, report, restore, run
       || JSON.stringify([...(report.pending ?? [])].sort()) !== JSON.stringify(INBODY_ONLINE_EXPANSION_MIGRATIONS)
       || !INBODY_ONLINE_PRIOR_MIGRATIONS.every((name) => (report.migrations ?? []).some((row) => row?.name === name && row?.finishedAt && !row?.rolledBackAt))
       || (report.migrations ?? []).some((row) => row?.finishedAt && !row?.rolledBackAt
-        && row.name > INBODY_ONLINE_EXPANSION_LAST_MIGRATION)) {
+        && isAppliedBeyondInBodyOnlineSet(row.name))) {
       throw new Error("Online migration signing is restricted to the exact ready InBody reportData migration and reviewed history.");
     }
     if (report.writerDrainReady !== false || report.preMaintenanceTopologyReady !== true

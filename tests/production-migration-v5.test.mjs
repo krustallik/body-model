@@ -1526,7 +1526,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     };
     const result = evaluateProductionPreflight(report, dirs, TRAINING_SESSION_CONTEXT_MANIFEST.id,
       { onlineExpansion: true, now, migrationChecksums: checksums });
-    expect(result.pending).toEqual([pending]);
+    expect(result.pending).toEqual(pendingSet);
     expect(result.readyForOnlineExpansion, result.blockers.join(" | ")).toBe(true);
     expect(result.readyForOwnerAuthorization).toBe(true);
     expect(result.writerDrainReady).toBe(false);
@@ -2220,7 +2220,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       TRAINING_SESSION_CONTEXT_MANIFEST.id, {
         migrationChecksums: { ...checksums, [extraPendingName]: "8".repeat(64) },
       });
-    expect(extraPending.pending).toEqual([...pendingSet, extraPendingName]);
+    expect(extraPending.pending).toEqual([...pendingSet, extraPendingName].sort());
     expect(extraPending.partialSchemaObjects).toContain("Profile.healthSyncPreferences");
     expect(extraPending.readyForOwnerAuthorization).toBe(false);
 

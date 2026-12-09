@@ -15,6 +15,12 @@ export const INBODY_ONLINE_EXPANSION_MIGRATIONS = Object.freeze([
 ]);
 export const INBODY_ONLINE_EXPANSION_MIGRATION = INBODY_ONLINE_EXPANSION_MIGRATIONS[0];
 export const INBODY_ONLINE_EXPANSION_LAST_MIGRATION = INBODY_ONLINE_EXPANSION_MIGRATIONS.at(-1);
+
+// Applied history after the reviewed InBody prior migrations is only admissible when it is part of the reviewed set.
+export const INBODY_ONLINE_PRIOR_LAST_MIGRATION = "20261205120000_add_knee_friendly_training_exercises";
+export function isAppliedBeyondInBodyOnlineSet(name) {
+  return name > INBODY_ONLINE_PRIOR_LAST_MIGRATION && !INBODY_ONLINE_EXPANSION_MIGRATIONS.includes(name);
+}
 export const REQUIRED_AUTHORIZATION_CLAIMS = Object.freeze([
   "repository", "workflowId", "workflowPath", "workflowRunId", "workflowRunAttempt", "actorId",
   "releaseSha", "currentMainSha", "manifestId", "pendingMigrationNames", "pendingSetDigest",

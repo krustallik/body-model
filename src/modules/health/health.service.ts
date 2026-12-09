@@ -316,7 +316,7 @@ export async function syncHealthData(
   if (healthPublicationLifecycle !== null && chronologicalDates.length > 0) {
     let healthBlocksClearedForPublication = false;
     let healthBlockRestoreAttempted = false;
-    let healthPublicationFence: { invalidationGeneration: number; updatedAt: string } | null = null;
+    const healthPublicationFence: { invalidationGeneration: number; updatedAt: string } | null = null;
     // Stepper mass-window Active Energy is not replayed here. Weight changes
     // are carried as durable Training refresh evidence (see the strength
     // handoff above) and applied by the worker, never inline on the write.

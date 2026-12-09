@@ -26,14 +26,16 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [stableKeyByCatalogId, setStableKeyByCatalogId] = useState<Record<number, string | null>>({});
+  const missingProgramMessage = programId === null ? (uk ? "Програму не знайдено." : "Program not found.") : null;
+  const shownError = missingProgramMessage ?? error;
+  const shownLoading = programId === null ? false : loading;
 
   useEffect(() => {
-    if (programId === null) {
-      setLoading(false);
-      setError(uk ? "Програму не знайдено." : "Program not found.");
-      return;
-    }
+    // A missing program id is derived during render below; no state update here.
+    if (programId === null) return;
     let cancelled = false;
+    // Reset the view for the newly requested program before its fetch starts (same pattern as backfill-client).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setLoading(true);
     setError(null);
     // Stable keys only pick the illustration; a failed catalog read leaves the list text-only and never blocks it.
@@ -103,9 +105,9 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
         </div>
       </header>
 
-      {error && <div className={styles.errorBanner} role="alert">{error}</div>}
+      {shownError && <div className={styles.errorBanner} role="alert">{shownError}</div>}
 
-      {loading ? (
+      {shownLoading ? (
         <p className={styles.cardMeta} role="status">{uk ? "Завантаження…" : "Loading…"}</p>
       ) : program && (
         <section className={styles.panel} aria-labelledby="program-view-exercises">

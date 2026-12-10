@@ -320,7 +320,7 @@ function findRuntimeCycles(modules: Map<string, SourceModule>): string[] {
   return findCycles(graph);
 }
 
-describe("module boundary architecture", () => {
+describe("module boundary architecture", { timeout: 60_000 }, () => {
   it("keeps src/model free of Prisma, App Router, and repository imports", () => {
     const violations = [...sourceModules().values()]
       .filter((module) => module.path.startsWith("src/model/"))

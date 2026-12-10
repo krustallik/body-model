@@ -13,6 +13,7 @@ import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/
 import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import { recalculateActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
 import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
+import { modelDataUnavailableError } from "@/modules/model-episodes/awaiting-model-data";
 import { ensureModelEpisodeForRefresh, parkIfAwaitingModelData, safeErrorType } from "./training-refresh-failure";
 import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
 import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
@@ -123,6 +124,23 @@ export function trainingRefreshJobHasStalledProgress(input: {
 }): boolean {
   const progressAt = input.lastProgressAt?.getTime() ?? Number.NEGATIVE_INFINITY;
   return (input.now ?? Date.now()) - progressAt >= (input.thresholdMs ?? STUCK_AFTER_MS);
+}
+
+export function trainingRefreshJobIsStuck(input: {
+  dueAt: Date;
+  attemptCount: number;
+  lastProgressAt: Date | null;
+  now?: number;
+  thresholdMs?: number;
+}): boolean {
+  const now = input.now ?? Date.now();
+  return input.dueAt.getTime() <= now
+    && input.attemptCount > 0
+    && trainingRefreshJobHasStalledProgress({
+      lastProgressAt: input.lastProgressAt,
+      now,
+      thresholdMs: input.thresholdMs,
+    });
 }
 
 export function trainingRefreshJobShouldRevokeLease(input: {
@@ -687,6 +705,15 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
       productionPublishedGeneration: lifecycle?.productionPublishedGeneration ?? null,
       productionStaleFromDate: lifecycle?.productionStaleFromDate ?? null,
     });
+    const episodeInitialization = current === null ? null : await prisma.modelEpisode.findUnique({
+      where: { id: current.episodeId },
+      select: { initializationStatus: true },
+    });
+    const awaitingModelData = current === null ? null : modelDataUnavailableError({
+      initializationStatus: episodeInitialization?.initializationStatus,
+      latestModeledDate: current.latestModeledDate,
+    });
+    if (awaitingModelData) throw awaitingModelData;
     throw new Error("production model is unavailable after Training source change");
   }
   const earliestAffectedDate = dirtyFromDate < production.effectiveReplayFromDate
@@ -1043,11 +1070,11 @@ export async function auditTrainingRefreshLiveness(): Promise<number> {
   }
   const pending = await prisma.$queryRaw<Array<{
     profileId: number; requestedGeneration: number; completedGeneration: number; dirtyFromDate: string | null;
-    leaseUntil: Date | null; nextAttemptAt: Date; retryEligible: boolean; lastErrorType: string | null; lastErrorAt: Date | null;
+    dueAt: Date; leaseUntil: Date | null; attemptCount: number; lastErrorType: string | null; lastErrorAt: Date | null;
     lastProgressStage: string | null; lastProgressAt: Date | null;
   }>>`
     SELECT "profileId", "requestedGeneration", "completedGeneration", "dirtyFromDate",
-      "leaseUntil", "nextAttemptAt", ("nextAttemptAt" <= clock_timestamp()) AS "retryEligible",
+      "dueAt", "leaseUntil", "attemptCount",
       "lastErrorType", "lastErrorAt", "lastProgressStage", "lastProgressAt"
     FROM "TrainingRefreshJob"
     WHERE "requestedGeneration" > "completedGeneration"
@@ -1056,7 +1083,12 @@ export async function auditTrainingRefreshLiveness(): Promise<number> {
   for (const job of pending) {
     const progressAgeMs = job.lastProgressAt === null ? Number.POSITIVE_INFINITY : now - job.lastProgressAt.getTime();
     const leaseExpired = job.leaseUntil === null || job.leaseUntil.getTime() <= now;
-    if (job.retryEligible && trainingRefreshJobHasStalledProgress({ lastProgressAt: job.lastProgressAt, now })) {
+    if (trainingRefreshJobIsStuck({
+      dueAt: job.dueAt,
+      attemptCount: job.attemptCount,
+      lastProgressAt: job.lastProgressAt,
+      now,
+    })) {
       logEvent("error", "training_refresh_job_stuck", {
         profileId: job.profileId,
         generation: job.requestedGeneration,

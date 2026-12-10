@@ -14,6 +14,8 @@ vi.mock("@/modules/training/training-refresh-queue", () => ({
   trainingRefreshFenceChanged: visibility.trainingChanged,
   trainingRefreshWorkerOwnsGeneration: visibility.workerOwns,
   isTrainingRefreshPending: visibility.pending,
+
+  isTrainingRefreshRunning: visibility.pending,
 }));
 
 import { hideSessionDerivedResultsWhileTrainingRefreshIsPending } from "@/modules/training/training.repository";

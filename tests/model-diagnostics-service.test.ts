@@ -13,6 +13,8 @@ vi.mock("@/modules/model-diagnostics/model-diagnostics", async (importOriginal) 
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   readTrainingRefreshVisibilityFence: fence.read,
   isTrainingRefreshPending: fence.pending,
+
+  isTrainingRefreshRunning: fence.pending,
   trainingRefreshFenceChanged: fence.changed,
   trainingRefreshWorkerOwnsGeneration: fence.owns,
 }));

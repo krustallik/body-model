@@ -149,11 +149,12 @@ describe("model episode repository mapping", () => {
     await expect(repository.getById(999)).resolves.toBeNull();
   });
 
-  it("masks stale recovery status and interval history while Training publication is pending", async () => {
+  it("masks stale recovery status and interval history while a Training worker is rewriting the saved rows", async () => {
     db.modelEpisode.findFirst.mockResolvedValue(record());
     db.trainingRefreshJob.findUnique.mockResolvedValue({
       requestedGeneration: 2, completedGeneration: 1,
       dirtyFromDate: "2026-08-21", dirtyToDate: "2026-08-22",
+      leaseToken: "live-lease", leaseUntil: new Date(Date.now() + 60_000),
     });
     db.dailyModelState.count.mockResolvedValue(2);
     db.dailyModelState.findFirst.mockResolvedValue({
@@ -191,6 +192,37 @@ describe("model episode repository mapping", () => {
       unknownIntervals: [],
       observationsAwaitingRecovery: [],
     });
+  });
+
+  it("keeps serving the saved model while a Training generation only waits for its slot", async () => {
+    db.modelEpisode.findFirst.mockResolvedValue(record());
+    db.trainingRefreshJob.findUnique.mockResolvedValue({
+      requestedGeneration: 2, completedGeneration: 1,
+      dirtyFromDate: "2026-08-14", dirtyToDate: "2026-08-22",
+      leaseToken: null, leaseUntil: null,
+    });
+    db.dailyModelState.count.mockResolvedValue(7);
+    db.dailyModelState.findFirst.mockResolvedValue({
+      date: "2026-08-20", endWeightKg: 79, filteredWeightKg: 79,
+      fatMassKg: 16, leanTissueKg: 47, dynamicRmrKcalPerDay: 1700,
+      energyExpenditureKcal: 2400,
+    });
+    db.modelUnknownInterval.findMany.mockResolvedValue([]);
+
+    const status = await new ModelEpisodeRepository(1, client).status();
+    expect(status).toMatchObject({
+      latestModeledDate: expect.any(String),
+      currentPredictedWeightKg: expect.anything(),
+      daysModeled: 7,
+    });
+    expect(status?.daysModeled).toBeGreaterThan(0);
+    expect(status?.calibrationStatus).not.toBeNull();
+
+    db.dailyModelState.findMany.mockResolvedValue([{
+      date: "2026-08-20", status: "complete", updatedAt: new Date("2026-08-21T00:00:00Z"),
+    }]);
+    const history = await new ModelEpisodeRepository(1, client).history({ limit: 10, offset: 0 });
+    expect(history?.days).toHaveLength(1);
   });
 
   it("keeps production status and history stale while Active Energy candidates converge", async () => {

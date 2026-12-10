@@ -695,8 +695,8 @@ export function DiagnosticsClient() {
     {hasCurrentDiagnostics && <aside className={styles.accuracyNotice} role="note"><strong>{accuracyEvidence.title}</strong><span>{accuracyEvidence.detail}</span></aside>}
     {!hasCurrentDiagnostics && !error && !refreshPending && !recalculating && <section className={styles.loading} role="status" aria-live="polite">{uk ? "Завантажуємо стан моделі…" : "Loading model status…"}</section>}
     {error && <section className={styles.error} role="status"><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : noActiveModel ? (uk ? "Модель ще не створена" : "Model not created yet") : (uk ? "Діагностика недоступна" : "Diagnostics unavailable")}</strong><span>{error}</span><div className={styles.actions}>
-      {!noActiveModel && <button type="button" disabled={recalculating || refreshPending} onClick={() => { setError(null); setReadAttempt((value) => value + 1); }}>{uk ? "Повторити перевірку" : "Check again"}</button>}
-      <button type="button" disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button><Link href="/dashboard">{uk ? "Перейти до огляду" : "Go to dashboard"}</Link><Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
+      {!noActiveModel && <button type="button" disabled={recalculating} onClick={() => { setError(null); setReadAttempt((value) => value + 1); }}>{uk ? "Повторити перевірку" : "Check again"}</button>}
+      <button type="button" disabled={recalculating} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button><Link href="/dashboard">{uk ? "Перейти до огляду" : "Go to dashboard"}</Link><Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
     {recalculating || (refreshPending && !error) ? (
       <section className={styles.actionProgress} role="status" aria-live="polite" aria-busy="true">
         <span className={styles.actionProgressMarker} aria-hidden="true" />

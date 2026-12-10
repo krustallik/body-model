@@ -17,7 +17,7 @@ import { enqueueTrainingSourceChangeInTransaction } from "./training-refresh-que
 import { sha256Canonical } from "./persisted-load-accounting-v1";
 import {
   activeEnergyConvergenceFenceChanged,
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readActiveEnergyConvergenceVisibilityFence,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
@@ -223,7 +223,7 @@ export class StepperWorkoutRepository {
     });
     const workouts = await attachReconciliation(this.client, profileId, rows.map(toDto));
     if (convergenceFence?.active === true
-        || isTrainingRefreshPending(trainingFence)
+        || isTrainingRefreshRunning(trainingFence)
         || await trainingRefreshFenceChanged(this.client, profileId, trainingFence)
         || await activeEnergyConvergenceFenceChanged(this.client, profileId, convergenceFence)) {
       return workouts.map((workout) => ({

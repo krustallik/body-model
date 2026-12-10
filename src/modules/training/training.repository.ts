@@ -67,7 +67,7 @@ import {
 import {
   activeEnergyConvergenceFenceChanged,
   enqueueTrainingSourceChangeInTransaction,
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readActiveEnergyConvergenceVisibilityFence,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
@@ -703,7 +703,7 @@ export async function hideSessionDerivedResultsWhileTrainingRefreshIsPending(
     db, profileId, trainingFence?.requestedGeneration,
   );
   if (convergenceFence?.active === true
-      || (isTrainingRefreshPending(trainingFence) && !workerOwnsGeneration)
+      || (isTrainingRefreshRunning(trainingFence) && !workerOwnsGeneration)
       || await trainingRefreshFenceChanged(db, profileId, trainingFence)
       || await activeEnergyConvergenceFenceChanged(db, profileId, convergenceFence)) {
     return {

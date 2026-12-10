@@ -3,7 +3,7 @@ import { getSessionPrincipal } from "@/modules/auth/access";
 import { prisma } from "@/lib/db/prisma";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import {
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
 } from "@/modules/training/training-refresh-queue";
@@ -18,7 +18,7 @@ export async function GET(_request: Request, context: RouteContext<"/api/v1/work
   if (!Number.isSafeInteger(workoutId) || workoutId <= 0) return Response.json({ error: "invalid_workout_id" }, { status: 400 });
   try {
     const fence = await readTrainingRefreshVisibilityFence(prisma, principal.profileId);
-    if (isTrainingRefreshPending(fence)) {
+    if (isTrainingRefreshRunning(fence)) {
       return Response.json({ error: "training_refresh_pending" }, { status: 503 });
     }
     const lifecycle = new PhysiologyV7PersistenceRepository(prisma);

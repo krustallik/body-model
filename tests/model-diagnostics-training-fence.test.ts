@@ -37,6 +37,8 @@ vi.mock("@/modules/model-diagnostics/model-diagnostics", () => ({
 }));
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   isTrainingRefreshPending: fence.pending,
+
+  isTrainingRefreshRunning: fence.pending,
   readTrainingRefreshVisibilityFence: fence.read,
   trainingRefreshFenceChanged: fence.changed,
   trainingRefreshWorkerOwnsGeneration: fence.owns,

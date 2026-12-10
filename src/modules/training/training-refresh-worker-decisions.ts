@@ -99,6 +99,30 @@ export function hasCompleteSupportedTrainingRefreshEvidence(
   return sourceChanges.every((change) => change.schemaVersion === 1 && change.evidenceComplete);
 }
 
+/** Attempts that retry the full period before the model is rebuilt without its newest days. */
+export const TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS = 2;
+/** Matches the soft-stale window: a model this far behind is still shown, with a warning. */
+export const TRAINING_REFRESH_MAX_FALLBACK_DAYS = 7;
+
+/**
+ * How many of the newest days to leave out of a rebuild. Attempts 1 and 2 use the full
+ * period, each later attempt leaves out one more day, up to the cap. A new generation,
+ * a manual recalculation and every nightly slot start again from attempt 1.
+ */
+export function trainingRefreshFallbackDays(attemptCount: number): number {
+  if (!Number.isSafeInteger(attemptCount) || attemptCount <= TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS) return 0;
+  return Math.min(TRAINING_REFRESH_MAX_FALLBACK_DAYS, attemptCount - TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS);
+}
+
+/**
+ * The clock a rebuild uses to decide which days are complete. Moving it back by whole
+ * days drops the newest days and any InBody report entered after the moved clock. Around
+ * a daylight-saving change the result can be one day off, which is harmless for a fallback.
+ */
+export function trainingRefreshFallbackNow(now: Date, fallbackDays: number): Date | undefined {
+  return fallbackDays > 0 ? new Date(now.getTime() - fallbackDays * 86_400_000) : undefined;
+}
+
 export function retryDelaySeconds(attemptCount: number): number {
   return Math.min(3_600, 30 * (2 ** Math.min(attemptCount - 1, 7)));
 }

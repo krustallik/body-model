@@ -15,7 +15,7 @@ import type { StrengthSessionDto } from "@/modules/training/training.types";
 import { emptyTrainingDayFact } from "./training-day-fact-empty";
 import {
   activeEnergyConvergenceFenceChanged,
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readActiveEnergyConvergenceVisibilityFence,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
@@ -607,7 +607,7 @@ export class TrainingDayFactRepository {
     });
     const visibleFacts = facts.filter(({ date }) => (!range.from || date >= range.from) && (!range.to || date <= range.to));
     const refreshPending = convergenceFence?.active === true
-      || isTrainingRefreshPending(trainingFence)
+      || isTrainingRefreshRunning(trainingFence)
       || await trainingRefreshFenceChanged(this.client, this.profileId, trainingFence)
       || await activeEnergyConvergenceFenceChanged(this.client, this.profileId, convergenceFence);
     if (!refreshPending) return visibleFacts;

@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import {
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
 } from "@/modules/training/training-refresh-queue";
@@ -355,7 +355,7 @@ export async function experimentalForecastModelEpisode(
     return null;
   }
   const trainingFence = await readTrainingRefreshVisibilityFence(client, episode.profileId);
-  if (isTrainingRefreshPending(trainingFence)) return null;
+  if (isTrainingRefreshRunning(trainingFence)) return null;
   const now = request.now ?? new Date();
   const latestDate = latestCompletedLocalDate(now, episode.timezone);
   const lifecycle = await client.physiologyV7Lifecycle.findUnique({
@@ -458,7 +458,7 @@ export async function experimentalForecastModelEpisode(
       || finalLifecycle.invalidationGeneration !== expectedGeneration
       || finalLifecycle.productionPublishedGeneration !== expectedGeneration
       || finalLifecycle.unifiedPublishedGeneration !== expectedGeneration
-      || isTrainingRefreshPending(await readTrainingRefreshVisibilityFence(client, episode.profileId))
+      || isTrainingRefreshRunning(await readTrainingRefreshVisibilityFence(client, episode.profileId))
       || await trainingRefreshFenceChanged(client, episode.profileId, trainingFence)) return null;
   return mapExperimentalForecastToLegacy(experimental, episode.modelVersion);
 }

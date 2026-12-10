@@ -512,7 +512,7 @@ export function ForecastClient() {
         <div className={styles.actionPanel}>
         <div className={styles.runRow}>
           <button className={styles.runButton} type="button" aria-busy={busy} disabled={busy} onClick={() => void runForecast()}>{loading ? (uk ? "Запустити оновлений прогноз" : "Run updated forecast") : (uk ? "Побудувати прогноз" : "Run forecast")}</button>
-          {showRecalculate && <button className={needsRecalculation ? styles.recalculateButtonPrimary : styles.recalculateButton} type="button" aria-busy={actionLoading === "recalculate"} disabled={busy} onClick={() => void runAction("recalculate")}>{actionLoading === "recalculate" ? recalculateCopy.loadingAction : recalculateCopy.action}</button>}
+          {showRecalculate && <button className={needsRecalculation ? styles.recalculateButtonPrimary : styles.recalculateButton} type="button" aria-busy={actionLoading === "recalculate"} disabled={actionLoading !== null} onClick={() => void runAction("recalculate")}>{actionLoading === "recalculate" ? recalculateCopy.loadingAction : recalculateCopy.action}</button>}
         </div>
         <p className={styles.runHelp}>{uk ? "Після зміни періоду, режиму або числового поля прогноз оновиться автоматично. Ця кнопка повторює розрахунок вручну." : "The forecast updates after you change the horizon, mode, or a number. Use this button to rerun it manually."}</p>
         {showRecalculate && <p className={styles.recalculateHint}>{recalculateCopy.hint}</p>}
@@ -567,7 +567,7 @@ export function ForecastClient() {
         <h2>{noActiveModelCopy.title}</h2>
         <p>{error}</p>
         <div className={styles.actions}>
-          <button type="button" disabled={busy} aria-busy={actionLoading === "initialize"} onClick={() => void runAction("initialize")}>
+          <button type="button" disabled={actionLoading !== null} aria-busy={actionLoading === "initialize"} onClick={() => void runAction("initialize")}>
             {actionLoading === "initialize" ? noActiveModelCopy.loadingAction : noActiveModelCopy.primaryAction}
           </button>
           <Link href="/history">{noActiveModelCopy.addObservations}</Link>
@@ -579,7 +579,7 @@ export function ForecastClient() {
         <strong>{uk ? "Показано доступний прогноз" : "Showing the available forecast"}</strong>
         <span>{error}</span>
         {showStartModel && <div className={styles.actions}>
-          <button type="button" disabled={busy} aria-busy={actionLoading === "initialize"} onClick={() => void runAction("initialize")}>
+          <button type="button" disabled={actionLoading !== null} aria-busy={actionLoading === "initialize"} onClick={() => void runAction("initialize")}>
             {actionLoading === "initialize" ? noActiveModelCopy.loadingAction : noActiveModelCopy.primaryAction}
           </button>
           <Link href="/history">{noActiveModelCopy.addObservations}</Link>

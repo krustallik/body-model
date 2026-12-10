@@ -4,7 +4,7 @@ import { NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episod
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import { ModelRecoveryRepository } from "@/modules/model-recovery/model-recovery.repository";
 import {
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
   trainingRefreshWorkerOwnsGeneration,
@@ -71,7 +71,7 @@ export async function getModelDiagnostics(profileId: number, client: ModelEpisod
     profileId,
     trainingFence?.requestedGeneration,
   );
-  if ((isTrainingRefreshPending(trainingFence) && !workerOwnsGeneration)
+  if ((isTrainingRefreshRunning(trainingFence) && !workerOwnsGeneration)
       || await trainingRefreshFenceChanged(client, profileId, trainingFence)) {
     // Deterministic and recovery snapshots form one composed current-state
     // response. A partial fallback could still expose the previous generation's

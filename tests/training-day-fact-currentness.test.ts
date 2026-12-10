@@ -27,6 +27,8 @@ vi.mock("@/modules/training/training.repository", () => ({
 vi.mock("@/modules/days/training-day-fact", () => ({ resolveTrainingDayFacts: sources.resolve }));
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   isTrainingRefreshPending: queue.pending,
+
+  isTrainingRefreshRunning: queue.pending,
   readTrainingRefreshVisibilityFence: queue.read,
   trainingRefreshFenceChanged: queue.changed,
   readActiveEnergyConvergenceVisibilityFence: queue.convergenceRead,

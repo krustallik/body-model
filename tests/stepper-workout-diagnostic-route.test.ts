@@ -24,6 +24,8 @@ vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", () => (
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   readTrainingRefreshVisibilityFence: state.readFence,
   isTrainingRefreshPending: state.pending,
+
+  isTrainingRefreshRunning: state.pending,
   trainingRefreshFenceChanged: state.fenceChanged,
 }));
 

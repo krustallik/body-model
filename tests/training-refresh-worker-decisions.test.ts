@@ -6,6 +6,10 @@ import {
   hasCompleteSupportedTrainingRefreshEvidence,
   instantsFromJson,
   retryDelaySeconds,
+  TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS,
+  TRAINING_REFRESH_MAX_FALLBACK_DAYS,
+  trainingRefreshFallbackDays,
+  trainingRefreshFallbackNow,
   uniqueIntegers,
   type TrainingRefreshDecisionSourceChange,
 } from "@/modules/training/training-refresh-worker-decisions";
@@ -83,3 +87,30 @@ describe("pure Training refresh worker decisions", () => {
     expect([1, 2, 7, 8, 10].map(retryDelaySeconds)).toEqual([30, 60, 1_920, 3_600, 3_600]);
   });
 });
+
+describe("fallback window for repeated Training refresh failures", () => {
+  it("uses the full period for the first attempts", () => {
+    expect([0, 1, TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS].map(trainingRefreshFallbackDays)).toEqual([0, 0, 0]);
+  });
+
+  it("leaves out one more newest day on each later attempt", () => {
+    expect([3, 4, 5, 6].map(trainingRefreshFallbackDays)).toEqual([1, 2, 3, 4]);
+  });
+
+  it("stops at the soft-stale cap however many attempts have failed", () => {
+    expect(trainingRefreshFallbackDays(2 + TRAINING_REFRESH_MAX_FALLBACK_DAYS)).toBe(TRAINING_REFRESH_MAX_FALLBACK_DAYS);
+    expect(trainingRefreshFallbackDays(500)).toBe(TRAINING_REFRESH_MAX_FALLBACK_DAYS);
+  });
+
+  it("treats a malformed attempt count as the full period", () => {
+    expect([Number.NaN, Number.POSITIVE_INFINITY, -3, 2.5].map(trainingRefreshFallbackDays)).toEqual([0, 0, 0, 0]);
+  });
+
+  it("keeps the clock unchanged for the full period and moves it back by whole days otherwise", () => {
+    const now = new Date("2026-12-10T22:05:00.000Z");
+    expect(trainingRefreshFallbackNow(now, 0)).toBeUndefined();
+    expect(trainingRefreshFallbackNow(now, 1)?.toISOString()).toBe("2026-12-09T22:05:00.000Z");
+    expect(trainingRefreshFallbackNow(now, 3)?.toISOString()).toBe("2026-12-07T22:05:00.000Z");
+  });
+});
+

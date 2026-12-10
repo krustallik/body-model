@@ -144,7 +144,7 @@ describe("training source change queue evidence", () => {
 });
 
 describe("manual model recalculation queue", () => {
-  it("reuses an authorized pending generation and resets retry state", async () => {
+  it("reuses an authorized pending generation, wakes it now and resets retry state", async () => {
     const tx = transactionMock([[
       { requestedGeneration: 6, completedGeneration: 4, manualRecalculationGeneration: 6 },
     ]]);
@@ -157,8 +157,8 @@ describe("manual model recalculation queue", () => {
     expect(retryResetSql.sql).toContain('"lastProgressStage" = CASE WHEN "lastProgressStage" = \'retry-wait\' THEN \'queued\'');
     expect(retryResetSql.sql).toContain('"attemptCount" = CASE WHEN "lastProgressStage" = \'retry-wait\' THEN 0');
     expect(retryResetSql.sql).toContain('"lastErrorType" = CASE WHEN "lastProgressStage" = \'retry-wait\' THEN NULL');
-    expect(retryResetSql.sql).toContain('"dueAt" = CASE WHEN "lastProgressStage" IN (\'retry-wait\', \'awaiting-model-data\') THEN clock_timestamp() ELSE "dueAt" END');
-    expect(retryResetSql.sql).toContain('"nextAttemptAt" = CASE WHEN "lastProgressStage" IN (\'retry-wait\', \'awaiting-model-data\') THEN clock_timestamp() ELSE "nextAttemptAt" END');
+    expect(retryResetSql.sql).toContain('"dueAt" = CASE WHEN "lastProgressStage" IN (\'retry-wait\', \'awaiting-model-data\', \'queued\') THEN clock_timestamp() ELSE "dueAt" END');
+    expect(retryResetSql.sql).toContain('"nextAttemptAt" = CASE WHEN "lastProgressStage" IN (\'retry-wait\', \'awaiting-model-data\', \'queued\') THEN clock_timestamp() ELSE "nextAttemptAt" END');
     expect(retryResetSql.sql).toContain('WHERE "profileId" = ?');
     expect(boundSqlValues(retryResetSql)).toEqual([31]);
     expect(tx.createSourceChange).not.toHaveBeenCalled();

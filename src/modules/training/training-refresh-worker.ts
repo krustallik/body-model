@@ -9,10 +9,10 @@ import { recordExperimentalFfmRetentionShadow } from "@/modules/model-episodes/e
 import { recordExperimentalLocalHypertrophyResponseShadow } from "@/modules/model-episodes/experimental-local-hypertrophy-response-shadow.service";
 import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
 import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
-import { recalculateActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
 import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
 import { modelDataUnavailableError } from "@/modules/model-episodes/awaiting-model-data";
 import { ensureModelEpisodeForRefresh, parkIfAwaitingModelData, safeErrorType } from "./training-refresh-failure";
+import { recalculateProductionForAttempt } from "./training-refresh-fallback";
 import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
 import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
 import { TrainingRepository } from "./training.repository";
@@ -597,7 +597,7 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
       });
     }
   }
-  const production = await recalculateActiveEnergyChangesV1({
+  const production = await recalculateProductionForAttempt(job, {
     profileId: job.profileId,
     requireDependentStages: true,
     ...(candidateScope === undefined ? {} : { activeEnergyCandidateScope: candidateScope }),

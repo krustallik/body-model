@@ -14,6 +14,8 @@ vi.mock("@/modules/training/training-refresh-queue", () => ({
   activeEnergyConvergenceFenceChanged: fences.convergenceChanged,
   isTrainingRefreshPending: (fence: { requestedGeneration: number; completedGeneration: number } | null) =>
     fence !== null && fence.requestedGeneration > fence.completedGeneration,
+  isTrainingRefreshRunning: (fence: { requestedGeneration: number; completedGeneration: number } | null) =>
+    fence !== null && fence.requestedGeneration > fence.completedGeneration,
 }));
 
 import { StepperWorkoutRepository } from "@/modules/training/stepper-workout.repository";

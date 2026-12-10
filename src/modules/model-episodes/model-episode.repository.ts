@@ -24,7 +24,7 @@ import { persistedPayloadFromUnknown } from "@/modules/training/persisted-load-a
 import { episodeTimeContextForInstantV1 } from "./episode-time-context-v1";
 import {
   activeEnergyConvergenceFenceChanged,
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readActiveEnergyConvergenceVisibilityFence,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
@@ -1103,7 +1103,7 @@ export class ModelEpisodeRepository {
     const episode = id === undefined ? await this.getActive() : await this.getById(id);
     if (!episode) return null;
     const trainingFence = await readTrainingRefreshVisibilityFence(this.client, episode.profileId);
-    const trainingPending = isTrainingRefreshPending(trainingFence)
+    const trainingPending = isTrainingRefreshRunning(trainingFence)
       && !await trainingRefreshWorkerOwnsGeneration(this.client, episode.profileId, trainingFence?.requestedGeneration);
     const lifecycle = await this.client.physiologyV7Lifecycle.findUnique({
       where: { profileId: episode.profileId },
@@ -1169,7 +1169,7 @@ export class ModelEpisodeRepository {
       this.client, episode.profileId, trainingFence?.requestedGeneration,
     );
     const fenceUnstable = trainingFenceChanged
-      || (isTrainingRefreshPending(trainingFence) && !workerStillOwnsGeneration)
+      || (isTrainingRefreshRunning(trainingFence) && !workerStillOwnsGeneration)
       || convergenceFence?.active === true
       || await activeEnergyConvergenceFenceChanged(this.client, episode.profileId, convergenceFence);
     const intervalDtos = fenceUnstable ? [] : unknownIntervals.map(toUnknownInterval);
@@ -1222,7 +1222,7 @@ export class ModelEpisodeRepository {
       : await this.getById(query.episodeId);
     if (!episode) return null;
     const trainingFence = await readTrainingRefreshVisibilityFence(this.client, episode.profileId);
-    const trainingPending = isTrainingRefreshPending(trainingFence)
+    const trainingPending = isTrainingRefreshRunning(trainingFence)
       && !await trainingRefreshWorkerOwnsGeneration(this.client, episode.profileId, trainingFence?.requestedGeneration);
     const lifecycle = await this.client.physiologyV7Lifecycle.findUnique({
       where: { profileId: episode.profileId },

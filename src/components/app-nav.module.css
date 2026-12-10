@@ -48,6 +48,17 @@
   }
 }
 
+/* Touch widths (phones and tablets): keep every navigation link at least 44px tall.
+   Page topbars style `.topbar > nav a` with higher specificity, so this rule doubles the class. */
+@media (max-width: 768px) {
+  .nav.nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
+  }
+}
+
 .nav a:hover {
   color: var(--text);
   background: color-mix(in srgb, var(--surface-2) 72%, transparent);

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   health: vi.fn(),
   sleep: vi.fn(),
   activeEpisode: vi.fn(),
+  repositoryConstructor: vi.fn(),
 }));
 
 vi.mock("@/lib/db/prisma", () => ({
@@ -24,6 +25,7 @@ vi.mock("@/modules/health/sleep.repository", () => ({
 
 vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
   ModelEpisodeRepository: class {
+    constructor(...args: unknown[]) { mocks.repositoryConstructor(...args); }
     async getActive() { return mocks.activeEpisode(); }
     async history() { return null; }
   },
@@ -40,6 +42,7 @@ describe("Body Map analytics repository", () => {
     mocks.health.mockReset();
     mocks.sleep.mockReset();
     mocks.activeEpisode.mockReset().mockResolvedValue(null);
+    mocks.repositoryConstructor.mockReset();
     mocks.sessions.mockResolvedValue([{
       id: 41,
       effectiveAccountingAt: new Date(`${sessionDate}T12:00:00.000Z`),
@@ -61,6 +64,8 @@ describe("Body Map analytics repository", () => {
     mocks.health.mockResolvedValue([{ date: sessionDate, caloriesKcal: null, proteinG: null, updatedAt }]);
 
     const result = await readBodyMapTrainingAnalyticsV1(41, 4, new Date("2026-09-10T00:00:00.000Z"));
+
+    expect(mocks.repositoryConstructor).toHaveBeenCalledWith(41, undefined, expect.any(Function));
 
     expect(result.sessionContexts[0]?.nutrition).toEqual({
       status: "unavailable",

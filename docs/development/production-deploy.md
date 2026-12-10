@@ -491,7 +491,7 @@ preflight and confirms the exact app image, route, public probes, and current-ma
 app replacement and route changes. This keeps repeated successful CI events idempotent without
 claiming the Docker image cache is read-only.
 
-## Blue-Green worker ownership (Stage 1E candidate)
+## Blue-Green worker ownership (Stage 1E accepted)
 
 Before rotation, the serving app may be the sole worker owner. The candidate starts with
 `BODYCAST_DISABLE_BACKGROUND_WORKERS=1`; readiness checks confirm the exact app image/SHA and one
@@ -531,9 +531,10 @@ automatic reconciliation. Verify each slot's container identity, immutable image
 worker role before assuming that either slot remains a usable rollback target; do not start workers
 manually, remove slots, rewrite markers, or retry blindly. A
 pre-route candidate failure leaves the serving app and its ownership in place. Durable job state
-remains in PostgreSQL, though an in-flight job may be delayed until its lease expires. This is
-candidate source documentation only: isolated rehearsal and independent Stage 1E acceptance are still
-required; it is not a production deployment record.
+remains in PostgreSQL, though an in-flight job may be delayed until its lease expires. Stage 1E was
+accepted on `62c9c59e269a9e4dbf777c00a576bbb6981ebddd`; isolated rehearsal run `46809024032`
+succeeded on that exact SHA. This records the accepted worker-ownership path and rehearsal evidence;
+it is not a production deployment record.
 
 ## Imported-data V4 recovery status (historical)
 

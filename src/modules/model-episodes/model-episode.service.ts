@@ -20,7 +20,8 @@ import type {
   PersistedEpisode,
   PreparedEpisodeInitialization,
 } from "./model-episode.types";
-import { ModelEpisodeRepository } from "./model-episode.repository";
+import type { ModelEpisodeRepository } from "./model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { getModelDiagnostics } from "@/modules/model-diagnostics/model-diagnostics.service";
 import {
   episodeReadinessFromCalculation,
@@ -226,7 +227,7 @@ const TRANSACTION_OPTIONS = {
  */
 export function ensureActiveModelEpisode(profileId: number, client: PrismaClient = prisma) {
   return ensureActiveEpisode({
-    findActive: (id) => new ModelEpisodeRepository(id, client).getActive(),
+    findActive: (id) => createModelEpisodeRepository(id, client).getActive(),
     initialize: (id) => initializeNewModelEpisode({ profileId: id }, client),
   }, profileId);
 }
@@ -250,7 +251,7 @@ export async function initializeNewModelEpisode(
   }
 
   const episode = await client.$transaction(async (transaction) => {
-    const repository = new ModelEpisodeRepository(input.profileId, transaction);
+    const repository = createModelEpisodeRepository(input.profileId, transaction);
     const [profile, sources] = await Promise.all([
       repository.getProfile(),
       repository.loadSources(addCalendarDays(startDate, -125), startDate, timezone),
@@ -349,7 +350,7 @@ async function recalculateModelEpisodeProduction(
   // transaction, so the long candidate transaction never holds a lifecycle
   // row lock while later waiting for that same profile fence.
   await client.$transaction(async (transaction) => {
-    const repository = new ModelEpisodeRepository(input.profileId, transaction);
+    const repository = createModelEpisodeRepository(input.profileId, transaction);
     const episode = input.episodeId === undefined
       ? await repository.getActive()
       : await repository.getById(input.episodeId);
@@ -368,7 +369,7 @@ async function recalculateModelEpisodeProduction(
     timeout: 10_000,
   });
   const production = await client.$transaction(async (transaction) => {
-    const repository = new ModelEpisodeRepository(input.profileId, transaction);
+    const repository = createModelEpisodeRepository(input.profileId, transaction);
     let episode = input.episodeId === undefined
       ? await repository.getActive()
       : await repository.getById(input.episodeId);
@@ -710,7 +711,7 @@ async function recalculateModelEpisodeProduction(
       ? Prisma.TransactionIsolationLevel.ReadCommitted
       : TRANSACTION_OPTIONS.isolationLevel,
   });
-  const current = production.current ?? await new ModelEpisodeRepository(input.profileId, client).status(production.episodeId);
+  const current = production.current ?? await createModelEpisodeRepository(input.profileId, client).status(production.episodeId);
   const productionResult = { ...production, current };
   // Post-commit shadow rebuild: preserve the legacy result on failure, but do
   // not publish a response while dependency-relevant rebuilds are still
@@ -874,7 +875,7 @@ export async function getModelStatus(
   episodeId?: number,
   client: PrismaClient = prisma,
 ) {
-  const result = await new ModelEpisodeRepository(profileId, client).status(episodeId);
+  const result = await createModelEpisodeRepository(profileId, client).status(episodeId);
   if (!result) {
     if (episodeId === undefined) throw new NoActiveModelEpisodeError();
     throw new ModelEpisodeNotFoundError();
@@ -886,7 +887,7 @@ export async function getModelHistory(
   query: ModelHistoryQuery & { profileId: number },
   client: PrismaClient = prisma,
 ) {
-  const result = await new ModelEpisodeRepository(query.profileId, client).history(query);
+  const result = await createModelEpisodeRepository(query.profileId, client).history(query);
   if (!result) {
     if (query.episodeId === undefined) throw new NoActiveModelEpisodeError();
     throw new ModelEpisodeNotFoundError();

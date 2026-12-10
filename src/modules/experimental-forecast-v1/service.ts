@@ -7,7 +7,8 @@ import {
 } from "@/modules/training/training-refresh-queue";
 import { UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION } from "@/model/unified-experimental-physiology-v1/contracts";
 import { latestCompletedLocalDate, addCalendarDays } from "@/modules/model-episodes/model-calendar";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
+import type { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
 import type { ModelHealthDaySource, NutritionVector } from "@/modules/model-episodes/model-episode.types";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import type {
@@ -347,7 +348,7 @@ export async function experimentalForecastModelEpisode(
   if (!client || typeof (client as unknown as { unifiedExperimentalPhysiologyStateV2?: unknown }).unifiedExperimentalPhysiologyStateV2 !== "object") {
     return null;
   }
-  const episodes = new ModelEpisodeRepository(request.profileId, client);
+  const episodes = createModelEpisodeRepository(request.profileId, client);
   const episode = request.episodeId === undefined ? await episodes.getActive() : await episodes.getById(request.episodeId);
   if (!episode) {
     if (request.episodeId !== undefined) return null;

@@ -9,7 +9,7 @@ import { observedNutritionProvenance } from "@/modules/model-episodes/nutrition-
 const db = {
   profile: { findUnique: vi.fn() },
   modelEpisode: {
-    findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn(), update: vi.fn(),
+    findFirst: vi.fn(), findUnique: vi.fn(), findMany: vi.fn(), create: vi.fn(), updateMany: vi.fn(), update: vi.fn(),
   },
   dailyHealthData: { findMany: vi.fn() },
   healthSyncSnapshot: { findMany: vi.fn() },
@@ -18,6 +18,7 @@ const db = {
   workout: { findMany: vi.fn() },
   heartRateSample: { findMany: vi.fn() },
   strengthDiarySession: { findMany: vi.fn() },
+  activeEnergyEventAlias: { findMany: vi.fn() },
   stepperReconciliationCandidate: { findMany: vi.fn() },
   dailyModelState: {
     deleteMany: vi.fn(), upsert: vi.fn(), count: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(),
@@ -239,6 +240,43 @@ describe("model episode repository mapping", () => {
     });
     expect(result.snapshots[0].walkingDistanceKm).toBe(1.25);
     expect(result.workIntervals).toHaveLength(1);
+  });
+
+  it("only resolves historical energy mass when a resolver is composed", async () => {
+    const session = {
+      id: 91,
+      accountingTimeZone: null,
+      effectiveAccountingAt: null,
+      webStartedAt: null,
+      webEndedAt: null,
+      createdAt: new Date("2026-08-22T12:00:00.000Z"),
+      currentSnapshotRevision: null,
+      accountingInputRevision: 0,
+      currentAccountingSnapshot: null,
+      exercises: [],
+    };
+    db.dailyHealthData.findMany.mockResolvedValue([]);
+    db.healthSyncSnapshot.findMany.mockResolvedValue([]);
+    db.healthActivityInterval.findMany.mockResolvedValue([]);
+    db.workInterval.findMany.mockResolvedValue([]);
+    db.workout.findMany.mockResolvedValue([]);
+    db.heartRateSample.findMany.mockResolvedValue([]);
+    db.strengthDiarySession.findMany.mockResolvedValue([session]);
+    db.stepperReconciliationCandidate.findMany.mockResolvedValue([]);
+    db.modelEpisode.findMany.mockResolvedValue([]);
+    db.activeEnergyEventAlias.findMany.mockResolvedValue([]);
+    const resolver = vi.fn().mockResolvedValue(null);
+
+    await new ModelEpisodeRepository(1, client).loadSources("2026-08-22", "2026-08-22");
+    expect(resolver).not.toHaveBeenCalled();
+
+    await new ModelEpisodeRepository(1, client, resolver).loadSources("2026-08-22", "2026-08-22");
+    expect(resolver).toHaveBeenCalledWith(client, {
+      profileId: 1,
+      stage02Mass: null,
+      localDate: "2026-08-22",
+      timeZone: "Europe/Bratislava",
+    });
   });
 
   it("deactivates and creates a fully frozen prepared episode", async () => {

@@ -30,6 +30,53 @@ Shared project instructions for Cursor, Codex, and other coding agents. Keep thi
 - Treat versioned source modules as the authority for formulas, source priority, provenance, uncertainty, taxonomy, mappings, and persisted snapshot meaning. In particular, keep BodyMap presentation separate from `body-map-catalog-v2.ts`, `exercise-anatomy-mapping-v3.ts`, and `body-map-training-analytics-v1.ts`; keep Training load presentation separate from `load-accounting-v1.ts` and `persisted-load-accounting-v1.ts`.
 - Add pure behavior tests with the owning module’s focused test suite. Put transaction, locking, migration, and race tests in isolated PostgreSQL integration suites; preserve existing comparator and contract tests rather than weakening frozen assertions.
 
+## Target architecture for new code
+
+These rules apply to code you write now. The migration plan is `docs/architecture/refactoring-master-plan.md`; its target-architecture section defines the layers below. Existing code that breaks these rules is debt, not a template. Do not copy its shape into new files.
+
+Layers, in dependency order:
+
+1. **Domain contracts**: types, schemas, policies, provenance, and versioned formats. Owned by one feature module (`src/modules/<feature>/`) or, for versioned scientific code, by `src/model/<area>/`.
+2. **Pure calculation**: deterministic functions with no Prisma, no clock, no network or filesystem I/O, and no hidden mutation. Pass `now`, the timezone, and every other input as parameters.
+3. **Persistence**: `*.repository.ts` files hold SQL/Prisma, row locks, snapshot writes, and query mapping. A repository does not decide what a value means; a pure function does.
+4. **Orchestration**: `*.service.ts` files hold application flow, the transaction boundary, and the explicit order of dependent jobs, publications, and fences.
+5. **Delivery**: `src/app/api/**` route handlers and UI. A route resolves the profile principal, parses input with the feature schema, calls one service, and maps the result to HTTP. It holds no domain rules and no transactions.
+
+Dependency rules:
+
+- `src/model/**` never imports Prisma, App Router code, `src/app`, or feature repositories.
+- A feature module does not import another feature's repository. A cross-feature need goes through an exported contract or an injected function.
+- Do not add an import that closes a cycle. If a cycle already exists, do not extend it. The known cycles are listed in the plan (F3).
+- Client components do not import Prisma, repositories, or `src/app` route helpers.
+- New routes delegate to a service and do not import Prisma. The direct-repository adapters named in Architecture are the only exception; do not add new ones.
+- Do not add an interface, wrapper, or event bus unless it measurably reduces dependency fan-out or test setup.
+
+Where new logic goes:
+
+- Put domain logic in the owning module's pure file, not in a route, page, component, or repository.
+- Do not add new responsibilities to a file over about 1,000 lines. Current oversized files: `src/modules/training/training.repository.ts` (~4,200), `src/app/training/sessions/[id]/session-client.tsx` (~2,200), `src/modules/model-episodes/model-episode.repository.ts` (~1,300), and `src/modules/training/training-refresh-worker.ts` (~1,100). Put new behavior in a new cohesive module and leave only the call in the large file.
+- New UI state or request lifecycle goes in a hook or container module. Presentational panels take props and own no server state.
+- Do not add another copy of `addCalendarDays`. Use the owning module's existing helper. Consolidating the three existing copies is a separate planned stage (11A).
+
+Versioned contracts and frozen evidence:
+
+- A formula, source priority, provenance rule, uncertainty model, taxonomy, mapping, or persisted snapshot meaning changes by adding a new version. Do not edit a shipped version in place, merge versions with similar names, or remove the reader for an old one.
+- Do not re-pin frozen comparator fixtures under `tests/fixtures/refactor-comparator/` to make a test pass. A pin change needs an explicit owner decision.
+
+Writes, publication, and workers:
+
+- Do not add inline publication to a write path. Health, Day, and stepper writes now mark model currentness stale and leave publication to the worker (`29d69a6b`). The owner has not yet approved this model (plan item W-4), so do not change it without a decision.
+- Workers own claim, lease, retry, ack, and ordering. An extracted step is a pure function or a service call that receives the lease context. It must not hide queue state.
+
+Migrations and release tooling:
+
+- Applied migrations under `prisma/migrations/` are immutable. A change is a new additive migration with a later timestamp. Do not edit or delete an applied migration file.
+- A new release script or workflow replaces an equivalent one, or the PR states why nothing can be removed. Baseline on 2026-12-10 (origin/main `55fe186c`, counted with the plan's filter): 11 workflows (~6,600 lines) and 117 release-related scripts (~36,600 lines). Do not let these grow without a removal.
+
+Enforcement:
+
+- A boundary that matters must be enforced by a test, not only written here. Follow `tests/training-route-architecture.test.ts`. When you introduce a new boundary, add a matching `tests/*-architecture.test.ts`.
+
 ## Design system (authoritative)
 
 - Canonical skill: `.agents/skills/bodycast-design-system/SKILL.md`.

@@ -30,7 +30,7 @@ vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", () => (
   },
 }));
 
-import { processNextHealthSyncRefreshJob } from "@/modules/health/health-sync-refresh-worker";
+import { processNextHealthSyncRefreshJob, selectRefreshSourceDates } from "@/modules/health/health-sync-refresh-worker";
 import {
   UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION,
   UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
@@ -334,5 +334,22 @@ describe("durable Health sync refresh worker", () => {
     refresh.resolve();
     await expect(first).resolves.toBe(true);
     expect(syncHealthData).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("selectRefreshSourceDates", () => {
+  it("keeps unique well-formed dates in first-seen order", () => {
+    expect(selectRefreshSourceDates(["2026-12-03", "2026-12-01", "2026-12-03"]))
+      .toEqual(["2026-12-03", "2026-12-01"]);
+  });
+
+  it("drops malformed entries without repairing them", () => {
+    expect(selectRefreshSourceDates(["2026-1-3", "2026-12-01T00:00", "", "2026-12-02", "x"]))
+      .toEqual(["2026-12-02"]);
+  });
+
+  it("returns an empty list when no source date is valid", () => {
+    expect(selectRefreshSourceDates([])).toEqual([]);
+    expect(selectRefreshSourceDates(["nope"])).toEqual([]);
   });
 });

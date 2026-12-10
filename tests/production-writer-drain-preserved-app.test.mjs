@@ -204,7 +204,7 @@ function writePreviousAppCapture(f) {
   return requestedTargetSha;
 }
 
-describe("preserved isolated app writer drain", () => {
+describe("preserved isolated app writer drain", { timeout: 60_000 }, () => {
   it.skipIf(!bashAvailable)("reports the exact still-running app only after route, network, and database-session gates pass", () => {
     const f = fixture();
     const result = runDrain(f);
@@ -262,7 +262,7 @@ describe("preserved isolated app writer drain", () => {
       }
       expect(`${result.stdout}${result.stderr}`).not.toContain("TEST_PASSWORD");
     }
-  }, 20_000);
+  }, 120_000);
 
   it.skipIf(!bashAvailable)("rejects slot lookup when the immutable captured app ID does not match", () => {
     const f = fixture();

@@ -44,17 +44,17 @@ Layers, in dependency order:
 
 Dependency rules:
 
-- `src/model/**` never imports Prisma, App Router code, `src/app`, or feature repositories.
-- A feature module does not import another feature's repository. A cross-feature need goes through an exported contract or an injected function.
-- Do not add an import that closes a cycle. If a cycle already exists, do not extend it. The known cycles are listed in the plan (F3).
-- Client components do not import Prisma, repositories, or `src/app` route helpers.
-- New routes delegate to a service and do not import Prisma. The direct-repository adapters named in Architecture are the only exception; do not add new ones.
+- `src/model/**` never imports Prisma, App Router code, `src/app`, or feature repositories. Two existing files break this rule and are recorded in the boundary test.
+- A feature module does not import another feature's repository. A cross-feature need goes through an exported contract or an injected function. Existing cross-feature repository imports are recorded in the boundary test.
+- Do not add an import that closes a runtime cycle. Known cycles are recorded in the boundary test, and that list only shrinks.
+- Components do not import Prisma, repositories, or `src/app` route helpers.
+- New routes delegate to a service and do not import Prisma or repositories. Routes that already do are recorded in the boundary test; do not add to those lists.
 - Do not add an interface, wrapper, or event bus unless it measurably reduces dependency fan-out or test setup.
 
 Where new logic goes:
 
 - Put domain logic in the owning module's pure file, not in a route, page, component, or repository.
-- Do not add new responsibilities to a file over about 1,000 lines. Current oversized files: `src/modules/training/training.repository.ts` (~4,200), `src/app/training/sessions/[id]/session-client.tsx` (~2,200), `src/modules/model-episodes/model-episode.repository.ts` (~1,300), and `src/modules/training/training-refresh-worker.ts` (~1,100). Put new behavior in a new cohesive module and leave only the call in the large file.
+- Do not add new responsibilities to a file of 1,000 lines or more. The boundary test records the current size of each such file, and growth fails it. Put new behavior in a new cohesive module and leave only the call in the large file.
 - New UI state or request lifecycle goes in a hook or container module. Presentational panels take props and own no server state.
 - Do not add another copy of `addCalendarDays`. Use the owning module's existing helper. Consolidating the three existing copies is a separate planned stage (11A).
 
@@ -71,11 +71,12 @@ Writes, publication, and workers:
 Migrations and release tooling:
 
 - Applied migrations under `prisma/migrations/` are immutable. A change is a new additive migration with a later timestamp. Do not edit or delete an applied migration file.
-- A new release script or workflow replaces an equivalent one, or the PR states why nothing can be removed. Baseline on 2026-12-10 (origin/main `55fe186c`, counted with the plan's filter): 11 workflows (~6,600 lines) and 117 release-related scripts (~36,600 lines). Do not let these grow without a removal.
+- A new release script or workflow replaces an equivalent one, or the PR states why nothing can be removed. Baseline on 2026-12-10 (origin/main `55fe186c`, counted with the plan's filter): 11 workflows (~6,600 lines) and 117 release-related scripts (~36,600 lines). Do not let these grow without a removal. The boundary test caps GitHub workflows at 11; the script count and migration immutability are reviewed by hand.
 
 Enforcement:
 
-- A boundary that matters must be enforced by a test, not only written here. Follow `tests/training-route-architecture.test.ts`. When you introduce a new boundary, add a matching `tests/*-architecture.test.ts`.
+- `tests/module-boundary-architecture.test.ts` enforces the dependency, route, cycle, and size rules above. It records existing debt as exact lists. Fixing a recorded item means deleting its entry in the same change. Raising a size or workflow baseline needs a reviewed reason.
+- Other boundary tests: `tests/training-route-architecture.test.ts` and `tests/client-ui-architecture.test.ts`. When you introduce a new boundary, add a matching `tests/*-architecture.test.ts`.
 
 ## Design system (authoritative)
 

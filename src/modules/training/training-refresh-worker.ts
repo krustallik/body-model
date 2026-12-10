@@ -1,9 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { logEvent } from "@/lib/logger";
 import { errorDiagnosticFields } from "@/lib/logger";
-import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
@@ -38,12 +36,19 @@ import { rebuildUnifiedExperimentalPhysiologyStateV1 } from "@/modules/model-epi
 import { TrainingService } from "./training.service";
 import { MATCH_THRESHOLDS } from "./training.constants";
 import { auditTrainingRefreshLiveness, LIVENESS_AUDIT_INTERVAL_MS } from "./training-refresh-stall";
+import {
+  dateList,
+  deriveTrainingRefreshInputs,
+  enumerateDates,
+  hasCompleteSupportedTrainingRefreshEvidence,
+  instantsFromJson,
+  retryDelaySeconds,
+  uniqueIntegers,
+} from "./training-refresh-worker-decisions";
 
 const POLL_INTERVAL_MS = 1_000;
 const LEASE_DURATION_SECONDS = 300;
 const LEASE_HEARTBEAT_MS = 30_000;
-const RETRY_BASE_SECONDS = 30;
-const RETRY_MAX_SECONDS = 3_600;
 const PENDING_MATCH_SWEEP_INTERVAL_MS = 60_000;
 let lastPendingMatchSweepAt = Number.NEGATIVE_INFINITY;
 
@@ -114,20 +119,6 @@ export async function finalizeExpiredPendingMatchWaits(now = new Date()): Promis
   }
   if (finalized > 0) logEvent("info", "training_pending_match_timeout_completed", { finalized });
   return finalized;
-}
-
-function dateList(changes: ClaimedTrainingRefreshJob["sourceChanges"]): string[] {
-  const values = changes.flatMap((change) => [...change.oldModelDates, ...change.newModelDates]);
-  return [...new Set(values.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)))].sort();
-}
-
-function instantsFromJson(value: Prisma.JsonValue | null): Date[] {
-  const candidates = Array.isArray(value) ? value : value === null ? [] : [value];
-  return candidates.flatMap((candidate) => {
-    if (typeof candidate !== "string") return [];
-    const instant = new Date(candidate);
-    return Number.isFinite(instant.getTime()) ? [instant] : [];
-  });
 }
 
 async function resolveDirtyDate(job: ClaimedTrainingRefreshJob): Promise<string> {
@@ -529,7 +520,7 @@ async function completeTrainingRefreshJob(job: ClaimedTrainingRefreshJob): Promi
 }
 
 async function retryTrainingRefreshJob(job: ClaimedTrainingRefreshJob, error: unknown): Promise<void> {
-  const delaySeconds = Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * (2 ** Math.min(job.attemptCount - 1, 7)));
+  const delaySeconds = retryDelaySeconds(job.attemptCount);
   await prisma.$executeRaw`
     UPDATE "TrainingRefreshJob"
     SET "leaseToken" = NULL,
@@ -547,46 +538,23 @@ async function retryTrainingRefreshJob(job: ClaimedTrainingRefreshJob, error: un
   `;
 }
 
-function uniqueIntegers(values: readonly number[]): number[] {
-  return [...new Set(values.filter((value) => Number.isSafeInteger(value) && value > 0))].sort((a, b) => a - b);
-}
-
-function enumerateDates(fromDate: string, toDate: string): string[] {
-  const dates: string[] = [];
-  for (let date = fromDate; date <= toDate; date = addCalendarDays(date, 1)) dates.push(date);
-  return dates;
-}
-
 async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: TrainingRefreshWorkerHooks): Promise<void> {
   if (job.sourceChanges.length === 0 && !job.manualRecalculation) {
     throw new Error("Training refresh generation has no durable source-change evidence");
   }
-  if (job.sourceChanges.some((change) => change.schemaVersion !== 1 || !change.evidenceComplete)) {
+  if (!hasCompleteSupportedTrainingRefreshEvidence(job.sourceChanges)) {
     throw new Error("Training refresh source-change evidence is incomplete or unsupported");
   }
   await ensureModelEpisodeForRefresh(job.profileId);
   const dirtyFromDate = await resolveDirtyDate(job);
-  const affectedSessionIds = uniqueIntegers([
-    ...job.affectedSessionIds,
-    ...job.sourceChanges.flatMap((change) => change.affectedSessionIds),
-  ]);
-  const affectedWorkoutIds = uniqueIntegers(job.sourceChanges.flatMap((change) => change.affectedWorkoutIds));
-  const hasScopedEvidence = job.sourceChanges.length > 0
-    || job.affectedSessionIds.length > 0
-    || affectedWorkoutIds.length > 0;
-  const candidateScope = !job.manualRecalculation && hasScopedEvidence && job.sourceChanges.every((change) =>
-    change.affectedSessionIds.length > 0 || change.affectedWorkoutIds.length > 0)
-    ? { strengthSessionIds: affectedSessionIds, workoutIds: affectedWorkoutIds }
-    : undefined;
-  const publicationBlockSourceKeys = [...new Set(job.sourceChanges.flatMap((change) => change.publicationBlockSourceKeys))].sort();
-  const stepperChanges = job.sourceChanges.filter((change) => change.operationKind.startsWith("stepper_workout_"));
-  const stepperPublicationBlockSourceKeys = [...new Set(stepperChanges.flatMap((change) => change.publicationBlockSourceKeys))].sort();
-  const stepperSourceDates = [...new Set(stepperChanges.flatMap((change) => [
-    ...change.oldModelDates,
-    ...change.newModelDates,
-  ]).filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date)))].sort();
-  const healthWeightSourceDates = dateList(job.sourceChanges.filter((change) =>
-    change.operationKind === "health_weight_accounting_refresh"));
+  const {
+    affectedSessionIds,
+    candidateScope,
+    publicationBlockSourceKeys,
+    stepperPublicationBlockSourceKeys,
+    stepperSourceDates,
+    healthWeightSourceDates,
+  } = deriveTrainingRefreshInputs(job);
   const lifecycle = new PhysiologyV7PersistenceRepository();
   // A day edit can arrive without creating another Training generation. Keep
   // its token from before dependency computation, never adopt a newer fence

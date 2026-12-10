@@ -88,7 +88,6 @@ const KNOWN_ROUTES_IMPORTING_PRISMA: string[] = [
   "src/app/api/registration/password-reset/route.ts",
   "src/app/api/registration/resend/route.ts",
   "src/app/api/registration/start/route.ts",
-  "src/app/api/v1/training/stepper-reconciliation/confirm/route.ts",
   "src/app/api/v1/workouts/[id]/stepper-diagnostic/route.ts",
 ];
 

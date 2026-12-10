@@ -4,9 +4,8 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const TRAINING_API_ROOT = path.join(process.cwd(), "src/app/api/v1/training");
-const KNOWN_LEGACY_PRISMA_ROUTES = new Set([
-  "stepper-reconciliation/confirm/route.ts",
-]);
+// Confirmation orchestration moved to stepper-reconciliation-action.service.ts (stage 7B).
+const KNOWN_LEGACY_PRISMA_ROUTES = new Set<string>();
 
 function listRouteFiles(directory: string, parent = ""): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -68,7 +67,7 @@ function importsPrismaClient(source: string, containingFile: string): boolean {
 }
 
 describe("Training API route architecture", () => {
-  it("keeps direct Prisma imports limited to the documented confirmation debt", () => {
+  it("keeps direct Prisma imports out of Training routes", () => {
     const directImports = listRouteFiles(TRAINING_API_ROOT)
       .filter((route) => {
         const absoluteRoute = path.join(TRAINING_API_ROOT, route);

@@ -967,6 +967,7 @@ const TRAINING_SESSION_CONTEXT_INBODY_PRIOR_MIGRATIONS = Object.freeze([
   "20261203140000_body_composition_reference_measurement",
   "20261204100000_allow_unquantified_body_composition_reference",
   "20261205120000_add_knee_friendly_training_exercises",
+  "20261206120000_store_inbody_report_data",
 ]);
 
 export function isExactInBodyReportDataExpansion(manifestId, pending, applied) {
@@ -999,15 +1000,22 @@ export function onlineInBodyExpansionHistoryDiagnostics(pending, applied, review
   };
 }
 
+// Objects created by the pending online-expansion migrations. 20261209120000 only
+// replaces a check constraint outside the reviewed schema inventory.
+const INBODY_ONLINE_PENDING_OUTPUT_OBJECTS = Object.freeze([
+  "TrainingRefreshJob.dailyRecalculationLocalDate",
+]);
+
 function schemaManifestForAppliedTrainingRelease(manifest, manifestId, pending, applied) {
   if (!isExactInBodyReportDataExpansion(manifestId, pending, applied)) return manifest;
 
-  const reportDataColumn = "BodyCompositionReferenceMeasurement.reportData";
-  const schemaVersionCheck = "BodyCompositionReferenceMeasurement_schema_version_check";
-  const alreadyAppliedOutputs = (manifest.partialObjects ?? []).filter((name) => name !== reportDataColumn);
+  // Prior migrations (including 20261206 reportData) are completed history, so
+  // their objects are pre-migration state and must match the reviewed
+  // post-migration signatures. Only the pending outputs are absent before.
+  const pendingOutputs = new Set(INBODY_ONLINE_PENDING_OUTPUT_OBJECTS);
   const requiredAbsentObjectsBefore = [...new Set([
     ...(manifest.requiredAbsentObjectsBefore ?? []).filter((name) => !(manifest.partialObjects ?? []).includes(name)),
-    reportDataColumn,
+    ...INBODY_ONLINE_PENDING_OUTPUT_OBJECTS,
   ])].sort();
   const requiredObjectSignatureIncludes = {
     ...manifest.requiredObjectSignatureIncludes,
@@ -1017,21 +1025,19 @@ function schemaManifestForAppliedTrainingRelease(manifest, manifestId, pending, 
     ...manifest.requiredObjectSignatureEquals,
     ...manifest.postflightSignatureEquals,
   };
-  delete requiredObjectSignatureIncludes[reportDataColumn];
-  delete requiredObjectSignatureIncludes[schemaVersionCheck];
-  delete requiredObjectSignatureEquals[reportDataColumn];
-  for (const name of requiredAbsentObjectsBefore) {
+  for (const name of [...requiredAbsentObjectsBefore, ...pendingOutputs]) {
     delete requiredObjectSignatureIncludes[name];
     delete requiredObjectSignatureEquals[name];
   }
-  requiredObjectSignatureEquals[schemaVersionCheck] =
-    'c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("schemaVersion" = 1)';
 
   return {
     ...manifest,
-    requiredObjectsBefore: [...new Set([...manifest.requiredObjectsBefore, ...alreadyAppliedOutputs])].sort(),
+    requiredObjectsBefore: [...new Set([
+      ...manifest.requiredObjectsBefore,
+      ...(manifest.partialObjects ?? []).filter((name) => !pendingOutputs.has(name)),
+    ])].sort(),
     requiredAbsentObjectsBefore,
-    partialObjects: [reportDataColumn],
+    partialObjects: [...INBODY_ONLINE_PENDING_OUTPUT_OBJECTS],
     requiredObjectSignatureIncludes,
     requiredObjectSignatureEquals,
   };

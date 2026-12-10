@@ -8,8 +8,9 @@ export const INBODY_ONLINE_EXPANSION_MODE = "online-expansion";
 export const INBODY_ONLINE_EXPANSION_MANIFEST = "training-session-context-v1";
 // Single reviewed source for the online-expansion pending set (sorted). Every
 // online-mode check reads this list; add a new additive migration here only.
+// 20261206120000_store_inbody_report_data is already in completed production
+// history (prod 2026-12-10: pending = these two), so it is no longer pending.
 export const INBODY_ONLINE_EXPANSION_MIGRATIONS = Object.freeze([
-  "20261206120000_store_inbody_report_data",
   "20261209120000_allow_inbody_bridged_unknown_intervals",
   "20261209130000_training_refresh_daily_recalculation_date",
 ]);
@@ -17,7 +18,9 @@ export const INBODY_ONLINE_EXPANSION_MIGRATION = INBODY_ONLINE_EXPANSION_MIGRATI
 export const INBODY_ONLINE_EXPANSION_LAST_MIGRATION = INBODY_ONLINE_EXPANSION_MIGRATIONS.at(-1);
 
 // Applied history after the reviewed InBody prior migrations is only admissible when it is part of the reviewed set.
-export const INBODY_ONLINE_PRIOR_LAST_MIGRATION = "20261205120000_add_knee_friendly_training_exercises";
+// 20261206120000_store_inbody_report_data is completed production history; the
+// online expansion set starts after it.
+export const INBODY_ONLINE_PRIOR_LAST_MIGRATION = "20261206120000_store_inbody_report_data";
 export function isAppliedBeyondInBodyOnlineSet(name) {
   return name > INBODY_ONLINE_PRIOR_LAST_MIGRATION && !INBODY_ONLINE_EXPANSION_MIGRATIONS.includes(name);
 }

@@ -61,7 +61,7 @@ export function fingerprintHistoricalSourcesV1(sources: HistoricalModelSources):
 export type SelectionReconstructionV1 = {
   modelVersion: typeof SELECTION_V1_MODEL_VERSION;
   sourceRevision: string;
-  status: "complete" | "stale-source";
+  status: "complete" | "stale-source" | "empty-history";
   completed: Array<{ date: string; fingerprint: string; donorEligible: boolean }>;
   donorEligibleDates: string[];
 };
@@ -178,6 +178,21 @@ export async function persistSelectionEpisodeHistoryV1(input: {
     active: input.episode.active,
   };
   const history = calculateEpisodeHistory({ episode: calcEpisode, days });
+  // Zero-row staged history must not replace persisted rows: this caller bypasses
+  // shouldSwitchModelEpisode, so an empty replacement would clear the horizon
+  // while the episode still reports productionCurrent.
+  if (history.dailyStates.length === 0) {
+    return {
+      modelVersion: SELECTION_V1_MODEL_VERSION,
+      sourceRevision,
+      status: "empty-history",
+      completed: [],
+      donorEligibleDates: [],
+      persisted: false,
+      activated: false,
+      previousModelVersion: null,
+    };
+  }
   const donorEligible = new Set(
     eligibleHistoricalDonors(SELECTION_V1_MODEL_VERSION, days).map((day) => day.input.date),
   );
@@ -286,6 +301,11 @@ export async function rollbackSelectionEpisodeActivationV1(input: {
     episode: { ...input.episode, modelVersion: restoredModelVersion },
     days,
   });
+  // Same guard as the staged persist: an empty rollback replay must not erase
+  // persisted rows or zero the horizon while the episode stays production-current.
+  if (history.dailyStates.length === 0) {
+    return { restoredModelVersion: input.episode.modelVersion, conflicts: true };
+  }
   await input.repository.persistCalculation(input.episode.id, history, restoredModelVersion);
   return { restoredModelVersion, conflicts: false };
 }

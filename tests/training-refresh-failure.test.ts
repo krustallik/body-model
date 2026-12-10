@@ -52,6 +52,10 @@ describe("training refresh failure handling", () => {
     expect(await parkIfAwaitingModelData(lease, error)).toBe(true);
   });
 
+  it("parks when an attempt finds no modeled output", async () => {
+    expect(await parkIfAwaitingModelData(lease, new EpisodeInitializationError("model-data-unavailable"))).toBe(true);
+  });
+
   it("leaves other failures to the retry path", async () => {
     expect(await parkIfAwaitingModelData(lease, new Error("database timeout"))).toBe(false);
     expect(db.transaction).not.toHaveBeenCalled();

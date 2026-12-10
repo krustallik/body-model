@@ -1,6 +1,7 @@
 export type EpisodeInitializationFailure =
   | "profile-missing"
   | "insufficient-baseline-data"
+  | "model-data-unavailable"
   | "insufficient-weight-bia"
   | "invalid-initial-state"
   | "start-date-not-complete";

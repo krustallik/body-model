@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
+import { reconcileLegacyStepperPublicationBlocksForRecovery } from "@/modules/training/training-refresh-worker";
 import {
-  reconcileLegacyStepperPublicationBlocksForRecovery,
   trainingRefreshJobHasStalledProgress,
+  trainingRefreshJobIsStuck,
   trainingRefreshJobShouldRevokeLease,
-} from "@/modules/training/training-refresh-worker";
+} from "@/modules/training/training-refresh-stall";
 
 describe("Training refresh liveness age", () => {
   it("detects missing progress after the operational threshold even with a live lease", () => {
@@ -25,6 +26,32 @@ describe("Training refresh liveness age", () => {
 
   it("treats a job without a progress timestamp as stuck", () => {
     expect(trainingRefreshJobHasStalledProgress({ lastProgressAt: null, now: Date.now() })).toBe(true);
+  });
+
+  it("does not report a future daily slot as stuck before any attempt starts", () => {
+    const now = Date.parse("2026-10-16T18:00:00.000Z");
+    expect(trainingRefreshJobIsStuck({
+      dueAt: new Date(now + 60 * 60_000),
+      attemptCount: 0,
+      lastProgressAt: null,
+      now,
+    })).toBe(false);
+  });
+
+  it("reports only due work that has started and lacks recent progress", () => {
+    const now = Date.parse("2026-10-16T18:00:00.000Z");
+    expect(trainingRefreshJobIsStuck({
+      dueAt: new Date(now - 60_000),
+      attemptCount: 1,
+      lastProgressAt: new Date(now - 10 * 60_000),
+      now,
+    })).toBe(true);
+    expect(trainingRefreshJobIsStuck({
+      dueAt: new Date(now - 60_000),
+      attemptCount: 0,
+      lastProgressAt: null,
+      now,
+    })).toBe(false);
   });
 
   it("revokes only a live lease whose durable progress is stale", () => {

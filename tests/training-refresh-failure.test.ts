@@ -1,0 +1,62 @@
+import { describe, expect, it, vi, beforeEach } from "vitest";
+
+const db = vi.hoisted(() => ({
+  executeRaw: vi.fn(async () => 1),
+  transaction: vi.fn(),
+}));
+
+vi.mock("@/lib/db/prisma", () => ({
+  prisma: {
+    $transaction: db.transaction,
+  },
+}));
+
+vi.mock("@/modules/training/training-refresh-queue", () => ({
+  nextDailyModelRefreshSlotInTransaction: vi.fn(async () => new Date("2026-12-11T06:00:00Z")),
+  enqueueManualModelRecalculationInTransaction: vi.fn(async () => undefined),
+}));
+
+vi.mock("@/modules/model-episodes/model-episode.service", () => ({
+  ensureActiveModelEpisode: vi.fn(),
+}));
+
+import { EpisodeInitializationError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
+import { parkIfAwaitingModelData, safeErrorType } from "@/modules/training/training-refresh-failure";
+
+const lease = { profileId: 2, leaseToken: "lease-1" };
+
+describe("training refresh failure handling", () => {
+  beforeEach(() => {
+    db.executeRaw.mockClear();
+    db.transaction.mockReset();
+    db.transaction.mockImplementation(async (callback: (tx: { $executeRaw: typeof db.executeRaw }) => unknown) => {
+      return callback({ $executeRaw: db.executeRaw });
+    });
+  });
+
+  it("parks a job that is waiting for model data with a quoted stage value", async () => {
+    const parked = await parkIfAwaitingModelData(lease, new NoActiveModelEpisodeError());
+
+    expect(parked).toBe(true);
+    expect(db.executeRaw).toHaveBeenCalledTimes(1);
+    const [strings] = db.executeRaw.mock.calls[0] as unknown as [TemplateStringsArray];
+    const sql = strings.join("?");
+    expect(sql).toContain(`"lastProgressStage" = 'awaiting-model-data'`);
+    expect(sql).toContain(`"leaseToken" = ?`);
+  });
+
+  it("parks on insufficient baseline data too", async () => {
+    const error = new EpisodeInitializationError("insufficient-baseline-data");
+    expect(await parkIfAwaitingModelData(lease, error)).toBe(true);
+  });
+
+  it("leaves other failures to the retry path", async () => {
+    expect(await parkIfAwaitingModelData(lease, new Error("database timeout"))).toBe(false);
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it("reports only plain error names and generic text otherwise", () => {
+    expect(safeErrorType(new NoActiveModelEpisodeError())).toBe("NoActiveModelEpisodeError");
+    expect(safeErrorType("oops")).toBe("UnknownError");
+  });
+});

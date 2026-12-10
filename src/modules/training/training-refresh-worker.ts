@@ -12,8 +12,8 @@ import { recordExperimentalLocalHypertrophyResponseShadow } from "@/modules/mode
 import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
 import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import { recalculateActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
-import { ensureActiveModelEpisode, getModelStatus } from "@/modules/model-episodes/model-episode.service";
-import { isAwaitingModelDataError } from "@/modules/model-episodes/awaiting-model-data";
+import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
+import { ensureModelEpisodeForRefresh, parkIfAwaitingModelData, safeErrorType } from "./training-refresh-failure";
 import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
 import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
 import { TrainingRepository } from "./training.repository";
@@ -23,7 +23,6 @@ import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/mo
 import { dueDailyModelRefreshLocalDate } from "./model-refresh-schedule";
 import {
   enqueueManualModelRecalculationInTransaction,
-  nextDailyModelRefreshSlotInTransaction,
   enqueueTrainingSourceChangeInTransaction,
   isManualModelRecalculationGenerationPending,
   readTrainingSourceChanges,
@@ -140,11 +139,6 @@ export function trainingRefreshJobShouldRevokeLease(input: {
       now,
       thresholdMs: input.thresholdMs,
     });
-}
-
-function safeErrorType(error: unknown): string {
-  const name = error instanceof Error ? error.name : "UnknownError";
-  return /^[A-Za-z][A-Za-z0-9_.-]{0,99}$/.test(name) ? name : "TrainingRefreshError";
 }
 
 function dateList(changes: ClaimedTrainingRefreshJob["sourceChanges"]): string[] {
@@ -559,32 +553,6 @@ async function completeTrainingRefreshJob(job: ClaimedTrainingRefreshJob): Promi
   }, { maxWait: 10_000, timeout: 15_000 });
 }
 
-/**
- * Waiting for profile data cannot be shortened by retries: park the job until the next daily
- * slot. New source changes keep the same slot, and a manual recalculation wakes it immediately.
- */
-async function parkTrainingRefreshUntilDailySlot(job: ClaimedTrainingRefreshJob, error: unknown): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const slot = await nextDailyModelRefreshSlotInTransaction(tx, job.profileId);
-    await tx.$executeRaw`
-      UPDATE "TrainingRefreshJob"
-      SET "leaseToken" = NULL,
-          "leaseUntil" = NULL,
-          "dueAt" = ${slot},
-          "nextAttemptAt" = ${slot},
-          "attemptCount" = 0,
-          "lastErrorType" = ${safeErrorType(error)},
-          "lastErrorAt" = clock_timestamp(),
-          "lastProgressStage" = awaiting-model-data,
-          "lastProgressAt" = clock_timestamp(),
-          "updatedAt" = clock_timestamp()
-      WHERE "profileId" = ${job.profileId}
-        AND "leaseToken" = ${job.leaseToken}
-        AND "leaseUntil" > clock_timestamp()
-    `;
-  }, { maxWait: 10_000, timeout: 15_000 });
-}
-
 async function retryTrainingRefreshJob(job: ClaimedTrainingRefreshJob, error: unknown): Promise<void> {
   const delaySeconds = Math.min(RETRY_MAX_SECONDS, RETRY_BASE_SECONDS * (2 ** Math.min(job.attemptCount - 1, 7)));
   await prisma.$executeRaw`
@@ -621,15 +589,7 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
   if (job.sourceChanges.some((change) => change.schemaVersion !== 1 || !change.evidenceComplete)) {
     throw new Error("Training refresh source-change evidence is incomplete or unsupported");
   }
-  // A profile without an active model gets one as soon as its history supports it. Insufficient
-  // history throws, and the catch parks this job until the next daily slot instead of retrying.
-  const ensured = await ensureActiveModelEpisode(job.profileId);
-  if (ensured.created) {
-    await prisma.$transaction(async (tx) => enqueueManualModelRecalculationInTransaction(tx, {
-      profileId: job.profileId,
-      dirtyFromDate: ensured.episode.startDate,
-    }));
-  }
+  await ensureModelEpisodeForRefresh(job.profileId);
   const dirtyFromDate = await resolveDirtyDate(job);
   const affectedSessionIds = uniqueIntegers([
     ...job.affectedSessionIds,
@@ -1019,8 +979,7 @@ export async function processNextTrainingRefreshJob(hooks: TrainingRefreshWorker
       // Queue retry remains authoritative; missing diagnostics do not change it.
     }
     try {
-      if (isAwaitingModelDataError(error)) await parkTrainingRefreshUntilDailySlot(job, error);
-      else await retryTrainingRefreshJob(job, error);
+      if (!(await parkIfAwaitingModelData(job, error))) await retryTrainingRefreshJob(job, error);
     } catch (queueError) {
       logEvent("error", "training_refresh_worker_retry_persist_failed", {
         generation: job.requestedGeneration,

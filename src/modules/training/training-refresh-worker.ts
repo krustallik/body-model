@@ -13,6 +13,7 @@ import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/
 import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import { recalculateActiveEnergyChangesV1 } from "@/modules/activity/active-energy-publication";
 import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
+import { modelDataUnavailableError } from "@/modules/model-episodes/awaiting-model-data";
 import { ensureModelEpisodeForRefresh, parkIfAwaitingModelData, safeErrorType } from "./training-refresh-failure";
 import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
 import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
@@ -36,15 +37,14 @@ import {
 import { rebuildUnifiedExperimentalPhysiologyStateV1 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
 import { TrainingService } from "./training.service";
 import { MATCH_THRESHOLDS } from "./training.constants";
+import { auditTrainingRefreshLiveness, LIVENESS_AUDIT_INTERVAL_MS } from "./training-refresh-stall";
 
 const POLL_INTERVAL_MS = 1_000;
 const LEASE_DURATION_SECONDS = 300;
 const LEASE_HEARTBEAT_MS = 30_000;
 const RETRY_BASE_SECONDS = 30;
 const RETRY_MAX_SECONDS = 3_600;
-const LIVENESS_AUDIT_INTERVAL_MS = 60_000;
 const PENDING_MATCH_SWEEP_INTERVAL_MS = 60_000;
-const STUCK_AFTER_MS = 10 * 60_000;
 let lastPendingMatchSweepAt = Number.NEGATIVE_INFINITY;
 
 type ClaimedTrainingRefreshJob = TrainingRefreshWorkerLease & Readonly<{
@@ -114,31 +114,6 @@ export async function finalizeExpiredPendingMatchWaits(now = new Date()): Promis
   }
   if (finalized > 0) logEvent("info", "training_pending_match_timeout_completed", { finalized });
   return finalized;
-}
-
-export function trainingRefreshJobHasStalledProgress(input: {
-  lastProgressAt: Date | null;
-  now?: number;
-  thresholdMs?: number;
-}): boolean {
-  const progressAt = input.lastProgressAt?.getTime() ?? Number.NEGATIVE_INFINITY;
-  return (input.now ?? Date.now()) - progressAt >= (input.thresholdMs ?? STUCK_AFTER_MS);
-}
-
-export function trainingRefreshJobShouldRevokeLease(input: {
-  leaseUntil: Date | null;
-  lastProgressAt: Date | null;
-  now?: number;
-  thresholdMs?: number;
-}): boolean {
-  const now = input.now ?? Date.now();
-  return input.leaseUntil !== null
-    && input.leaseUntil.getTime() > now
-    && trainingRefreshJobHasStalledProgress({
-      lastProgressAt: input.lastProgressAt,
-      now,
-      thresholdMs: input.thresholdMs,
-    });
 }
 
 function dateList(changes: ClaimedTrainingRefreshJob["sourceChanges"]): string[] {
@@ -687,6 +662,15 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
       productionPublishedGeneration: lifecycle?.productionPublishedGeneration ?? null,
       productionStaleFromDate: lifecycle?.productionStaleFromDate ?? null,
     });
+    const episodeInitialization = current === null ? null : await prisma.modelEpisode.findUnique({
+      where: { id: current.episodeId },
+      select: { initializationStatus: true },
+    });
+    const awaitingModelData = current === null ? null : modelDataUnavailableError({
+      initializationStatus: episodeInitialization?.initializationStatus,
+      latestModeledDate: current.latestModeledDate,
+    });
+    if (awaitingModelData) throw awaitingModelData;
     throw new Error("production model is unavailable after Training source change");
   }
   const earliestAffectedDate = dirtyFromDate < production.effectiveReplayFromDate
@@ -1002,75 +986,6 @@ export async function processNextTrainingRefreshJob(hooks: TrainingRefreshWorker
 }
 
 let trainingRefreshWorkerStarted = false;
-let nextLivenessAuditAt = 0;
-
-export async function auditTrainingRefreshLiveness(): Promise<number> {
-  if (Date.now() < nextLivenessAuditAt) return 0;
-  nextLivenessAuditAt = Date.now() + LIVENESS_AUDIT_INTERVAL_MS;
-  const repairedNullDueAt = await prisma.$executeRaw`
-    UPDATE "TrainingRefreshJob"
-    SET "dueAt" = clock_timestamp(),
-        "nextAttemptAt" = LEAST("nextAttemptAt", clock_timestamp()),
-        "lastProgressStage" = 'recovered-null-due-at',
-        "lastProgressAt" = clock_timestamp(),
-        "updatedAt" = clock_timestamp()
-    WHERE "requestedGeneration" > "completedGeneration"
-      AND "dueAt" IS NULL
-      AND ("leaseUntil" IS NULL OR "leaseUntil" <= clock_timestamp())
-  `;
-  if (repairedNullDueAt > 0) logEvent("warn", "training_refresh_null_deadline_recovered", { count: repairedNullDueAt });
-  // Revoke an apparently live lease only after a long durable-progress gap.
-  // Every publication-capable transaction revalidates the exact lease under
-  // the profile lock, so a resumed old worker cannot commit after takeover.
-  const revokedStalledLeases = await prisma.$executeRaw`
-    UPDATE "TrainingRefreshJob"
-    SET "leaseToken" = NULL,
-        "leaseUntil" = NULL,
-        "nextAttemptAt" = clock_timestamp(),
-        "lastErrorType" = 'StalledWorkerProgress',
-        "lastErrorAt" = clock_timestamp(),
-        "lastProgressStage" = 'stalled-lease-revoked',
-        "lastProgressAt" = clock_timestamp(),
-        "updatedAt" = clock_timestamp()
-    WHERE "requestedGeneration" > "completedGeneration"
-      AND "leaseToken" IS NOT NULL
-      AND "leaseUntil" > clock_timestamp()
-      AND ("lastProgressAt" IS NULL
-        OR "lastProgressAt" <= clock_timestamp() - (${STUCK_AFTER_MS} * INTERVAL '1 millisecond'))
-  `;
-  if (revokedStalledLeases > 0) {
-    logEvent("error", "training_refresh_stalled_lease_revoked", { count: revokedStalledLeases });
-  }
-  const pending = await prisma.$queryRaw<Array<{
-    profileId: number; requestedGeneration: number; completedGeneration: number; dirtyFromDate: string | null;
-    leaseUntil: Date | null; nextAttemptAt: Date; retryEligible: boolean; lastErrorType: string | null; lastErrorAt: Date | null;
-    lastProgressStage: string | null; lastProgressAt: Date | null;
-  }>>`
-    SELECT "profileId", "requestedGeneration", "completedGeneration", "dirtyFromDate",
-      "leaseUntil", "nextAttemptAt", ("nextAttemptAt" <= clock_timestamp()) AS "retryEligible",
-      "lastErrorType", "lastErrorAt", "lastProgressStage", "lastProgressAt"
-    FROM "TrainingRefreshJob"
-    WHERE "requestedGeneration" > "completedGeneration"
-  `;
-  const now = Date.now();
-  for (const job of pending) {
-    const progressAgeMs = job.lastProgressAt === null ? Number.POSITIVE_INFINITY : now - job.lastProgressAt.getTime();
-    const leaseExpired = job.leaseUntil === null || job.leaseUntil.getTime() <= now;
-    if (job.retryEligible && trainingRefreshJobHasStalledProgress({ lastProgressAt: job.lastProgressAt, now })) {
-      logEvent("error", "training_refresh_job_stuck", {
-        profileId: job.profileId,
-        generation: job.requestedGeneration,
-        completedGeneration: job.completedGeneration,
-        dirtyFromDate: job.dirtyFromDate,
-        lastProgressStage: job.lastProgressStage,
-        lastErrorType: job.lastErrorType,
-        progressAgeMs,
-        leaseExpired,
-      });
-    }
-  }
-  return revokedStalledLeases;
-}
 
 export async function runTrainingRefreshLivenessRecovery(
   hooks: TrainingRefreshWorkerHooks = {},

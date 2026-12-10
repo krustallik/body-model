@@ -8,7 +8,19 @@ const AWAITING_DATA_INITIALIZATION_REASONS: ReadonlySet<string> = new Set([
   "profile-missing",
   "insufficient-baseline-data",
   "insufficient-weight-bia",
+  "model-data-unavailable",
 ]);
+
+/** Classifies a completed refresh attempt that has no modeled output to continue from. */
+export function modelDataUnavailableError(input: {
+  initializationStatus?: string | null;
+  latestModeledDate: string | null;
+}): EpisodeInitializationError | null {
+  if (input.initializationStatus === "insufficient" || input.latestModeledDate === null) {
+    return new EpisodeInitializationError("model-data-unavailable");
+  }
+  return null;
+}
 
 /** True when a refresh cannot build the model yet because the profile has no usable data. */
 export function isAwaitingModelDataError(error: unknown): boolean {

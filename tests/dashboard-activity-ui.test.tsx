@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { formatMetric } from "@/modules/days/metric-format";
 
 const localeState = vi.hoisted(() => ({ locale: "en" as "en" | "uk" }));
 
@@ -304,6 +305,8 @@ describe("Dashboard activity and priority cards", () => {
     const requestCounts = new Map<string, number>();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      // InBody reference reads are outside the activity request contract counted below.
+      if (url.includes("/api/v1/profile/body-composition-reference-measurements")) return Response.json({ measurements: [] });
       const key = url.includes("/sessions/active") ? "active"
         : url.includes("/sessions/match-attention") ? "matches"
           : url.includes("/api/v1/work-intervals") ? "work" : "dashboard";
@@ -339,6 +342,42 @@ describe("Dashboard activity and priority cards", () => {
     expect(await screen.findByText("Робочі інтервали за сьогодні не записані.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expect([...requestCounts.values()]).toEqual([2, 2, 2, 2]);
+  });
+
+  it("shows body fat calibrated from the latest InBody report, not the scale reading", async () => {
+    const today = todayInCalendarTimeZone();
+    const anchorDate = new Date(Date.parse(`${today}T00:00:00Z`) - 5 * 86_400_000).toISOString().slice(0, 10);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/profile/body-composition-reference-measurements")) {
+        return Response.json({ measurements: [{ measuredOn: anchorDate, bodyFatPercent: 26 }] });
+      }
+      if (url.includes("/api/v1/model/history")) {
+        // Model fat % is 25.0 at the report and 25.5 today, so the InBody line reads 26.0 + 0.5.
+        return Response.json({ days: [
+          { date: anchorDate, fatMassKg: 20, endWeightKg: 80 },
+          { date: today, fatMassKg: 20.4, endWeightKg: 80 },
+        ] });
+      }
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [], totalCount: 0 });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return Response.json({
+        today: { date: today, weightKg: 86.2, bodyFatPercent: 26.2 },
+        todayTrainingDay: emptyTrainingDayFact(today),
+        recentDays: [],
+        recentTrainingDays: [],
+        hasToday: true,
+        lastSync: { at: null, status: null },
+        restingHeartRate: { latestBpm: null, timestamp: null },
+        sleep: null,
+      });
+    }));
+
+    render(<DashboardClient />);
+    const row = () => screen.getByText("Body fat · InBody").closest("div");
+    await waitFor(() => expect(row()?.querySelector("strong")?.textContent).toBe(formatMetric(26.5, "en-US")));
+    expect(row()?.querySelector("strong")?.textContent).not.toBe(formatMetric(26.2, "en-US"));
   });
 
   it("lets the user stop waiting for Garmin from the Dashboard", async () => {

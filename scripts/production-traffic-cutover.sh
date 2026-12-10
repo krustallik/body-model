@@ -1355,6 +1355,20 @@ serve_training_release() {
           echo "Auth migration-free serving requires the Auth V3 handoff marker." >&2
           return 1
         }
+      elif [[ "${BODYCAST_ONLINE_INBODY_EXPANSION:-0}" == "1" \
+        && "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" ]]; then
+        # Online InBody expansion whose migration SHA is the candidate SHA: the reviewed
+        # V2 schema-applied marker is admitted unchanged by the handoff ("not-needed"),
+        # and the healthy candidate then writes its exact V2 app-ready marker. Accept
+        # only that exact state; no other V2 marker is admitted on this path.
+        [[ "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" \
+          && "$BODYCAST_MARKER_STATE" == "app-ready" \
+          && "$BODYCAST_MARKER_RELEASE_SHA" == "$expected_release_sha" ]] || {
+          echo "Online InBody serving requires the exact V2 app-ready Training marker for the candidate SHA." >&2
+          return 1
+        }
+        marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
+        [[ "$marker_digest" =~ ^[a-f0-9]{64}$ ]] || { echo "Online InBody handoff marker digest is invalid." >&2; return 1; }
       else
         [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
           && "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" ]] || {
@@ -1362,15 +1376,17 @@ serve_training_release() {
           return 1
         }
       fi
-      [[ "$BODYCAST_MARKER_STATE" == "app-ready" \
-        && "$BODYCAST_MARKER_DEPLOY_SHA" == "$expected_release_sha" ]] || {
-        echo "Migration-free serving requires an app-ready marker for the exact candidate SHA." >&2
-        return 1
-      }
-      node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check \
-        "$BODYCAST_MARKER_FILE_PATH" "$expected_release_sha" "$ROOT_DIR"
-      marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
-      [[ "$marker_digest" =~ ^[a-f0-9]{64}$ ]] || { echo "Schema handoff marker digest is invalid." >&2; return 1; }
+      if [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" ]]; then
+        [[ "$BODYCAST_MARKER_STATE" == "app-ready" \
+          && "$BODYCAST_MARKER_DEPLOY_SHA" == "$expected_release_sha" ]] || {
+          echo "Migration-free serving requires an app-ready marker for the exact candidate SHA." >&2
+          return 1
+        }
+        node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check \
+          "$BODYCAST_MARKER_FILE_PATH" "$expected_release_sha" "$ROOT_DIR"
+        marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
+        [[ "$marker_digest" =~ ^[a-f0-9]{64}$ ]] || { echo "Schema handoff marker digest is invalid." >&2; return 1; }
+      fi
     fi
     bodycast_assert_production_db_identity_unchanged "${BODYCAST_EXPECTED_DB_IDENTITY:-}"
     expected_prisma_database_identity="$(bodycast_production_db_endpoint_from_identity "${BODYCAST_EXPECTED_DB_IDENTITY:-}")" || return 1

@@ -8,9 +8,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
 import {
-  ENTRY_MODE,
-  MATCH_METHOD,
-  MATCH_STATUS,
   RESISTANCE,
   SESSION_STATUS,
   TRAINING_LIMITS,
@@ -36,22 +33,18 @@ import {
   resolveFocusedExerciseId,
 } from "../../exercise-pager";
 import {
-  formatClock,
   formatDateTime,
   formatDurationMinutes,
-  formatLoadKg,
-  formatSelectedActiveEnergyText,
-  formatTrainingKcal,
-  formatSetCompletionClock,
-  matchStatusLabel,
   planCompletionPillClass,
   readApiError,
-  resistanceLoadValueLabel,
-  resistanceLabel,
   resistanceRequiredMessage,
-  setCompletionTimestampIso,
   trainingSessionTitle,
 } from "../../training-labels";
+import {
+  SessionMatchPanel,
+  SessionSourcesPanel,
+  SessionExercisesPanel,
+} from "./session-detail-panels";
 import {
   emptySetDraft,
   TrainingExerciseWorkspace,
@@ -88,29 +81,6 @@ function setMatchesSavePayload(set: StrengthSetDto, payload: Record<string, unkn
   });
 }
 
-function formatPaceMean(seconds: number, uk: boolean): string {
-  const roundedSeconds = Math.round(seconds);
-  const minutes = Math.floor(roundedSeconds / 60);
-  const remainingSeconds = roundedSeconds % 60;
-  if (minutes === 0) return `${remainingSeconds} ${uk ? "с" : "sec"}`;
-  return uk
-    ? `${minutes} хв ${remainingSeconds} с`
-    : `${minutes} min ${remainingSeconds} sec`;
-}
-
-function formatPaceIntervalCount(count: number, uk: boolean): string {
-  if (!uk) return `${count} ${count === 1 ? "interval" : "intervals"}`;
-  const lastTwoDigits = count % 100;
-  const lastDigit = count % 10;
-  const noun = lastTwoDigits >= 11 && lastTwoDigits <= 14
-    ? "інтервалів"
-    : lastDigit === 1
-      ? "інтервал"
-      : lastDigit >= 2 && lastDigit <= 4
-        ? "інтервали"
-        : "інтервалів";
-  return `${count} ${noun}`;
-}
 
 export async function setCreatePayloadDigest(
   operation: Pick<StoredSetCreateOperation, "sessionId" | "exerciseId" | "payload">,
@@ -1975,259 +1945,33 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       {error && <div className={styles.errorBanner} role="alert">{error}</div>}
 
       <div className={`${styles.stack} ${styles.sessionDetailStack}`}>
-        <section className={`${styles.panel} ${styles.panelInfo}`}>
-          <div className={styles.panelHeader}>
-            <div>
-              <h2>{uk ? "Джерела" : "Sources"}</h2>
-              <p>{uk ? "Щоденник і Garmin окремо" : "Diary and Garmin kept separate"}</p>
-            </div>
-            <span className={
-              session.matchStatus === MATCH_STATUS.MATCHED ? styles.badgeSuccess
-                : session.matchStatus === MATCH_STATUS.AMBIGUOUS ? styles.badgeWarning
-                  : session.matchStatus === MATCH_STATUS.UNMATCHED ? styles.badgeWarning
-                    : session.matchStatus === MATCH_STATUS.PENDING ? styles.badgeInfo
-                      : styles.badgeMuted
-            }>
-              {matchStatusLabel(session.matchStatus, uk)}
-            </span>
-          </div>
-          <div className={`${styles.panelBody} ${styles.sectionSplit}`}>
-            <section>
-              <h3>{uk ? "Запис щоденника (web)" : "Diary entry (web)"}</h3>
-              <dl className={styles.metaGrid}>
-                <div>
-                  <dt>{uk ? "Статус" : "Status"}</dt>
-                  <dd>{session.status}</dd>
-                </div>
-                <div>
-                  <dt>{uk ? "Початок" : "Started"}</dt>
-                  <dd>{formatClock(session.webStartedAt, intlLocale)}</dd>
-                </div>
-                <div>
-                  <dt>{uk ? "Кінець" : "Ended"}</dt>
-                  <dd>{session.webEndedAt ? formatClock(session.webEndedAt, intlLocale) : "—"}</dd>
-                </div>
-                {session.entryMode === "LIVE" && session.status === SESSION_STATUS.COMPLETED && (
-                  <div className={styles.sessionPaceMeta}>
-                    <dt>{uk ? "Темп між завершеннями підходів" : "Pace between set completions"}</dt>
-                    <dd>
-                      {sessionPace ? (
-                        <span className={styles.sessionPaceValues}>
-                          <span>{uk ? "Перша половина" : "First half"}: {formatPaceMean(sessionPace.firstHalfMeanSeconds, uk)} ({formatPaceIntervalCount(sessionPace.firstHalfIntervalCount, uk)})</span>
-                          <span>{uk ? "Друга половина" : "Second half"}: {formatPaceMean(sessionPace.secondHalfMeanSeconds, uk)} ({formatPaceIntervalCount(sessionPace.secondHalfIntervalCount, uk)})</span>
-                        </span>
-                      ) : (uk ? "Недостатньо достовірних інтервалів" : "Not enough reliable intervals")}
-                      <span className={styles.sessionPaceNote}>
-                        {uk
-                          ? "Середній інтервал може включати відпочинок і час внесення; це темп тренування, а не тривалість виконання підходу."
-                          : "The average interval may include rest and logging time; it describes training pace, not set duration."}
-                      </span>
-                    </dd>
-                  </div>
-                )}
-                <div>
-                  <dt>{uk ? "Звичайний тоннаж" : "Ordinary tonnage"}</dt>
-                  <dd>
-                    {session.ordinaryTonnageKg === null
-                      ? (uk ? "лише зовнішня вага" : "external weight only")
-                      : `${session.ordinaryTonnageKg} kg`}
-                  </dd>
-                </div>
-                <div>
-                  <dt>{uk ? "Обрана активна енергія" : "Selected active energy"}</dt>
-                  <dd>
-                    {session.selectedActiveEnergy === undefined
-                      ? "—"
-                      : formatSelectedActiveEnergyText({
-                        status: session.selectedActiveEnergy.status,
-                        kcal: session.selectedActiveEnergy.kcal,
-                        source: session.selectedActiveEnergy.source,
-                        fullCoverage: session.selectedActiveEnergy.fullCoverage,
-                        uk,
-                      })}
-                    {energyReadError && <span role="status"> {energyReadError} <button type="button" onClick={() => { void load(true).then(() => setEnergyReadAttempt((value) => value + 1)); }}>{uk ? "Повторити перевірку" : "Check again"}</button></span>}
-                  </dd>
-                </div>
-              </dl>
-            </section>
-            <section>
-              <h3>{uk ? "Garmin / пристрій" : "Garmin / device"}</h3>
-              {session.matchedWorkout ? (
-                <dl className={styles.metaGrid}>
-                  <div>
-                    <dt>{uk ? "Тип" : "Type"}</dt>
-                    <dd>{session.matchedWorkout.type}</dd>
-                  </div>
-                  <div>
-                    <dt>{uk ? "Інтервал" : "Interval"}</dt>
-                    <dd>
-                      {formatClock(session.matchedWorkout.startAt, intlLocale)}
-                      –
-                      {formatClock(session.matchedWorkout.endAt, intlLocale)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{uk ? "Тривалість" : "Duration"}</dt>
-                    <dd>
-                      {session.matchedWorkout.durationMinutes === null
-                        ? "—"
-                        : `${session.matchedWorkout.durationMinutes} ${uk ? "хв" : "min"}`}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{uk ? "Активні ккал (оцінка пристрою)" : "Active kcal (device estimate)"}</dt>
-                    <dd>
-                      {session.matchedWorkout.activeEnergyKcal === null
-                        ? "—"
-                        : `${formatTrainingKcal(session.matchedWorkout.activeEnergyKcal, intlLocale)} ${uk ? "оцінка/пристрій" : "estimated/device"}`}
-                    </dd>
-                  </div>
-                </dl>
-              ) : (
-                <p className={styles.cardMeta}>
-                  {uk ? "Немає зіставленого workout з пристрою." : "No matched device workout."}
-                </p>
-              )}
-            </section>
-          </div>
-        </section>
+        <SessionSourcesPanel
+          session={session}
+          uk={uk}
+          intlLocale={intlLocale}
+          sessionPace={sessionPace}
+          energyReadError={energyReadError}
+          onRetryEnergyRead={() => { void load(true).then(() => setEnergyReadAttempt((value) => value + 1)); }}
+        />
 
         <div className={styles.sessionDetailBody}>
-        <section className={`${styles.panel} ${styles.sessionMatchPanel}`}>
-          <div className={styles.panelHeader}>
-            <div>
-              <h2>{uk ? "Ручне зіставлення" : "Manual match"}</h2>
-              <p>{uk ? "Кандидати біля часу сесії" : "Candidates near the session window"}</p>
-            </div>
-          </div>
-          <div className={styles.panelBody}>
-            {session.matchStatus === MATCH_STATUS.MATCHED ? (
-              <p className={styles.cardMeta}>
-                {uk ? "Garmin уже зіставлено з цим записом." : "Garmin is already matched to this entry."}
-              </p>
-            ) : candidates.length === 0 ? (
-              <div className={styles.empty}>
-                <span>{uk ? "Кандидатів немає." : "No candidates."}</span>
-              </div>
-            ) : (
-              <div className={styles.candidateList}>
-                {candidates.map((candidate) => (
-                  <article className={styles.candidateCard} key={candidate.id}>
-                    <div>
-                      <strong>{candidate.type}</strong>
-                      <p className={styles.cardMeta}>
-                        {formatClock(candidate.startAt, intlLocale)}–{formatClock(candidate.endAt, intlLocale)}
-                        {candidate.activeEnergyKcal !== null
-                          ? ` · ${formatTrainingKcal(candidate.activeEnergyKcal, intlLocale)} ${uk ? "ккал (оцінка)" : "kcal (estimate)"}`
-                          : ""}
-                      </p>
-                    </div>
-                    <button
-                      className={styles.secondaryButton}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void matchWorkout({ workoutId: candidate.id })}
-                    >
-                      {uk ? "Зіставити" : "Match"}
-                    </button>
-                  </article>
-                ))}
-              </div>
-            )}
-            {session.status === SESSION_STATUS.COMPLETED && session.matchStatus !== MATCH_STATUS.UNMATCHED && (
-              <div className={styles.formActions}>
-                <button className={styles.textButton} type="button" disabled={busy} onClick={() => void matchWorkout({ workoutId: null })}>
-                  {uk ? "Позначити без зіставлення" : "Mark unmatched"}
-                </button>
-              </div>
-            )}
-            {session.entryMode === ENTRY_MODE.LIVE
-                && session.matchStatus === MATCH_STATUS.UNMATCHED
-                && session.matchMethod === MATCH_METHOD.MANUAL
-                && session.matchedWorkoutId === null && (
-              <div className={styles.formActions}>
-                <button className={styles.textButton} type="button" disabled={busy} onClick={() => void matchWorkout({ action: "resume-pending" })}>
-                  {uk ? "Знову очікувати Garmin" : "Resume waiting for Garmin"}
-                </button>
-              </div>
-            )}
-          </div>
-        </section>
+        <SessionMatchPanel
+          session={session}
+          candidates={candidates}
+          busy={busy}
+          uk={uk}
+          intlLocale={intlLocale}
+          onMatchWorkout={(workoutId) => void matchWorkout({ workoutId })}
+          onMarkUnmatched={() => void matchWorkout({ workoutId: null })}
+          onResumePending={() => void matchWorkout({ action: "resume-pending" })}
+        />
 
-        <section className={`${styles.panel} ${styles.sessionExercisesPanel}`}>
-          <div className={styles.panelHeader}>
-            <div>
-              <h2>{uk ? "Вправи та підходи" : "Exercises and sets"}</h2>
-              <p>{uk ? "Знімок програми на момент старту" : "Program snapshot at start"}</p>
-            </div>
-          </div>
-          <div className={styles.panelBody}>
-            <div className={styles.list}>
-              {exercises.map((exercise) => (
-                <article className={styles.card} key={exercise.id}>
-                  <div className={styles.cardTop}>
-                    <div>
-                      <strong>{exercise.snapshotExerciseName}</strong>
-                      <p className={styles.cardMeta}>
-                        {resistanceLabel(exercise.resistanceType, uk, exercise.stableKey, exercise.snapshotExerciseName)}
-                        {" · "}
-                        {uk ? `план ${exercise.plannedSets}` : `planned ${exercise.plannedSets}`}
-                        {" · "}
-                        {uk ? `факт ${exercise.sets.length}` : `logged ${exercise.sets.length}`}
-                      </p>
-                    </div>
-                  </div>
-                  {exercise.sets.length > 0 && (
-                    <ul className={styles.historicalSetList}>
-                      {exercise.sets
-                        .slice()
-                        .sort((a, b) => a.setNumber - b.setNumber)
-                        .map((set) => {
-                          const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
-                          const additionalLoadKg = parsedOverride.success
-                            ? parsedOverride.data.additionalLoadKg
-                            : undefined;
-                          const assistanceLoadKgSigned = signedAssistanceForUi(set.loadAccountingOverride);
-                          const load = exercise.resistanceType === RESISTANCE.EXTERNAL_WEIGHT && set.weightKg !== null
-                            ? `${set.weightKg}kg`
-                            : exercise.resistanceType === RESISTANCE.RESISTANCE_BAND && set.bandNominalResistanceKg !== null
-                              ? resistanceLoadValueLabel(set.bandNominalResistanceKg, uk, exercise.stableKey, exercise.snapshotExerciseName)
-                              : exercise.resistanceType === RESISTANCE.ASSISTANCE
-                                ? assistanceLoadKgSigned === undefined
-                                  ? (uk ? "допомога не записана" : "assistance not recorded")
-                                  : `${uk ? "допомога" : "assistance"} ${formatLoadKg(assistanceLoadKgSigned, intlLocale)} ${uk ? "кг" : "kg"}`
-                              : exercise.resistanceType === RESISTANCE.BODYWEIGHT
-                                ? additionalLoadKg !== undefined && additionalLoadKg >= 0
-                                  ? `${uk ? "власна вага" : "bodyweight"} +${formatLoadKg(additionalLoadKg, intlLocale)} ${uk ? "кг" : "kg"}`
-                                  : (uk ? "власна вага" : "bodyweight")
-                                : "";
-                          const clockIso = session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE
-                            ? null
-                            : setCompletionTimestampIso(set);
-                          return (
-                            <li className={styles.historicalSetRow} key={set.id}>
-                              <span>
-                                {`#${set.setNumber} ${set.reps}${load ? `×${load}` : ""}`}
-                              </span>
-                              {clockIso ? (
-                                <time className={styles.liveSetClock} dateTime={clockIso}>
-                                  {formatSetCompletionClock(set, intlLocale)}
-                                </time>
-                              ) : (
-                                <span className={styles.liveSetClock}>
-                                  {uk ? "час недоступний" : "time unavailable"}
-                                </span>
-                              )}
-                            </li>
-                          );
-                        })}
-                    </ul>
-                  )}
-                </article>
-              ))}
-            </div>
-          </div>
-        </section>
+        <SessionExercisesPanel
+          exercises={exercises}
+          entryMode={session.entryMode}
+          uk={uk}
+          intlLocale={intlLocale}
+        />
         </div>
         <SessionAccountingPanel
           session={session}

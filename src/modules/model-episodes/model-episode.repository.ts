@@ -1,26 +1,16 @@
 import { resolveStrengthEnergyMassReferenceV1 } from "@/modules/training/session-mass-reference";
-import { isValidTimeZone } from "@/model/time-zone";
 import type { StrengthSessionDto } from "@/modules/training/training.types";
 import { requireProfileId } from "@/modules/profile/profile-scope";
-import { normalizeDailyMeasurements } from "@/modules/days/measurement-policy";
-import { resolveWorkoutFeedObserved } from "@/modules/health/workout-feed-coverage";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
-import { DEFAULT_TIME_ZONE, instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
+import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
 import { addCalendarDays } from "./model-calendar";
+import { normalizeModelEpisodeSourceMeasurementsV1 } from "./model-episode-source-normalization";
 import { createGlycogenParameters } from "@/model/body-composition/glycogen";
 import type { EpisodeCalculation } from "./episode-calculation";
 import type { ModelHistoryQuery } from "./model-episode.schema";
 import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
-import type {
-  HistoricalModelSources,
-  ModelProfileSource,
-  ModelStatusDto,
-  NutritionVector,
-  PersistedEpisode,
-  PreparedEpisodeInitialization,
-  UnknownIntervalDto,
-} from "./model-episode.types";
+import type { HistoricalModelSources, ModelProfileSource, ModelStatusDto, NutritionVector, PersistedEpisode, PreparedEpisodeInitialization, UnknownIntervalDto } from "./model-episode.types";
 import { unknownIntervalDurationDays } from "./unknown-intervals";
 
 import {
@@ -411,10 +401,6 @@ function toEpisode(record: EpisodeRecord): PersistedEpisode {
   };
 }
 
-function decimal(value: Prisma.Decimal | null): number | null {
-  return value?.toNumber() ?? null;
-}
-
 function stringArray(value: Prisma.JsonValue): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 }
@@ -761,24 +747,7 @@ export class ModelEpisodeRepository {
       isStale: alias.event.isStale,
     }]));
     return {
-      days: days.map(normalizeDailyMeasurements).map((day) => ({
-        ...day,
-        bodyFatPercent: decimal(day.bodyFatPercent),
-        averageWalkingSpeedKmh: decimal(day.averageWalkingSpeedKmh),
-        walkingDistanceKm: decimal(day.walkingDistanceKm),
-        strengthTrainingMinutes: decimal(day.strengthTrainingMinutes),
-        workoutFeedObserved: day.workoutFeedObserved
-          ?? (resolveWorkoutFeedObserved(day.rawPayload) ? true : null),
-      })),
-      snapshots: snapshots.map(normalizeDailyMeasurements).map((snapshot) => ({
-        ...snapshot,
-        walkingDistanceKm: decimal(snapshot.walkingDistanceKm),
-      })),
-      activityIntervals: activityIntervals.map((interval) => ({
-        ...interval,
-        metric: interval.metric as "steps" | "walking-distance-km",
-        value: interval.value.toNumber(),
-      })),
+      ...normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals }),
       workIntervals,
       workouts: workoutRows.map((workout) => {
         const session = workout.matchedDiarySession;

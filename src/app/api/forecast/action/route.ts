@@ -32,8 +32,10 @@ export async function GET(request: Request): Promise<Response> {
   });
   if (!job) return Response.json({ state: "idle", generation: 0, completedGeneration: 0, manualRecalculationGeneration: 0 });
   const pending = job.requestedGeneration > job.completedGeneration;
+  const awaitingModelData = pending && job.lastProgressStage === "awaiting-model-data";
   const state = !pending ? "complete"
-    : job.lastProgressStage === "retry-wait" ? "retry-wait"
+    : awaitingModelData ? "awaiting-model-data"
+      : job.lastProgressStage === "retry-wait" ? "retry-wait"
       : job.lastProgressStage === "claimed" || job.lastProgressStage?.includes("-") ? "running" : "queued";
   return Response.json({
     state,
@@ -43,6 +45,10 @@ export async function GET(request: Request): Promise<Response> {
     stage: job.lastProgressStage,
     updatedAt: job.lastProgressAt?.toISOString() ?? null,
     errorType: pending ? job.lastErrorType : null,
+    ...(awaitingModelData ? {
+      error: "insufficient_model_data",
+      message: "Для розрахунку моделі поки недостатньо даних. Додайте дані й повторіть розрахунок або дочекайтеся наступної запланованої спроби.",
+    } : {}),
     retryAt: state === "retry-wait" ? job.nextAttemptAt.toISOString() : null,
   });
 }

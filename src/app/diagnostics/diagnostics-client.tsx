@@ -408,6 +408,15 @@ export function DiagnosticsClient() {
           setRefreshStage(null);
           return;
         }
+        if (status.state === "awaiting-model-data") {
+          setDiagnosticsCurrent(false);
+          setError(uk
+            ? "Для розрахунку моделі поки недостатньо даних. Попередня збережена модель залишається доступною; додайте дані або дочекайтеся наступної запланованої спроби."
+            : "There is not enough data to calculate the model yet. The previous saved model remains available; add data or wait for the next scheduled attempt.");
+          setRefreshPending(false);
+          setRefreshStage(null);
+          return;
+        }
       } catch (cause: unknown) {
         if (!controller.signal.aborted) {
           setDiagnosticsCurrent(false);
@@ -520,6 +529,14 @@ export function DiagnosticsClient() {
       const isRetryWaitGenerationResumed = baselineWasRetryWait
         && manualGeneration === generationBaseline && manualRefreshPending;
       const isThisManualRefreshPending = isNewManualRefreshPending || isRetryWaitGenerationResumed;
+      if (status.state === "awaiting-model-data" && isThisManualRefreshPending) {
+        setRefreshPending(false);
+        setRefreshStage(null);
+        setError(uk
+          ? "Для розрахунку моделі поки недостатньо даних. Попередня збережена модель залишається доступною; додайте дані або дочекайтеся наступної запланованої спроби."
+          : "There is not enough data to calculate the model yet. The previous saved model remains available; add data or wait for the next scheduled attempt.");
+        return;
+      }
       if ((status.state === "queued" || status.state === "running") && isThisManualRefreshPending) {
         setError(null);
         setNoActiveModel(false);

@@ -899,3 +899,5 @@
   .dayCard,
   .tableWrap tbody tr { transition: none; }
 }
+
+.chartFooter { margin: 0.55rem 0 0; color: var(--text-secondary); font-size: 0.82rem; line-height: 1.4; }

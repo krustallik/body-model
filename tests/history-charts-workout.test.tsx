@@ -129,10 +129,12 @@ describe("HistoryCharts workout series", () => {
     const sleepRows = chartPayloads.find((rows) => rows.some((row) => (
       Object.prototype.hasOwnProperty.call(row, "sleepHours")
     )));
-    expect(sleepRows).toEqual([
+    expect(sleepRows?.map(({ date, sleepHours }) => ({ date, sleepHours }))).toEqual([
       { date: "2026-09-01", sleepHours: 7.78 },
       { date: "2026-09-02", sleepHours: 8 },
     ]);
+    // The period average line is an additional series; every row carries the same mean.
+    expect(sleepRows?.every((row) => typeof row.sleepAverageHours === "number")).toBe(true);
   });
   it("shows zero event days and keeps event duration unknown when an event has no duration", () => {
     // Keep the fixed September fixture inside HistoryCharts' default 30-day range.

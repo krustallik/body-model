@@ -73,6 +73,37 @@ function longDate(value: string, locale: Locale): string {
     .format(new Date(`${value}T00:00:00Z`));
 }
 
+/** Mean of the finite values; null when the period has none, so no average is invented. */
+export function meanOfPresent(values: ReadonlyArray<number | null | undefined>): number | null {
+  const present = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (present.length === 0) return null;
+  return present.reduce((sum, value) => sum + value, 0) / present.length;
+}
+
+function formatOneDecimal(value: number, uk: boolean): string {
+  return new Intl.NumberFormat(uk ? "uk-UA" : "en-US", { maximumFractionDigits: 1 }).format(value);
+}
+
+/** One line under a chart: today against the period mean. Null when the period has no values. */
+export function todayAgainstAverageNote(input: { todayValue: number | null; average: number | null; unit: string; uk: boolean }): string | null {
+  const { todayValue, average, unit, uk } = input;
+  if (average === null) return null;
+  const avg = formatOneDecimal(average, uk);
+  if (todayValue === null) {
+    return uk ? `Сьогодні даних ще немає · середнє за період ${avg} ${unit}` : `No value today yet · period average ${avg} ${unit}`;
+  }
+  const today = formatOneDecimal(todayValue, uk);
+  const diff = todayValue - average;
+  if (Math.abs(diff) < 0.05) {
+    return uk ? `Сьогодні ${today} ${unit} · як зазвичай (середнє ${avg} ${unit})` : `Today ${today} ${unit} · typical (average ${avg} ${unit})`;
+  }
+  const delta = formatOneDecimal(Math.abs(diff), uk);
+  const side = diff > 0 ? (uk ? "більше" : "above") : (uk ? "менше" : "below");
+  return uk
+    ? `Сьогодні ${today} ${unit} · на ${delta} ${unit} ${side} за середнє ${avg} ${unit}`
+    : `Today ${today} ${unit} · ${delta} ${unit} ${side} the period average of ${avg} ${unit}`;
+}
+
 function HistoryLineChart({
   title,
   description,
@@ -82,6 +113,7 @@ function HistoryLineChart({
   dualAxis = false,
   loading = false,
   locale,
+  footer = null,
 }: {
   title: string;
   description: string;
@@ -91,6 +123,7 @@ function HistoryLineChart({
   dualAxis?: boolean;
   loading?: boolean;
   locale: Locale;
+  footer?: string | null;
 }) {
   const leftAxisSeries = series.find(({ yAxisId }) => yAxisId === "left")
     ?? series.find(({ yAxisId }) => yAxisId === undefined)
@@ -201,6 +234,7 @@ function HistoryLineChart({
           </LineChart>
         </ResponsiveContainer>
       </div>
+      {footer && <p className={styles.chartFooter}>{footer}</p>}
     </article>
   );
 }
@@ -283,6 +317,9 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
     workoutEventCount: "workoutEventCount" in day ? day.workoutEventCount : day.trainingDayFact?.eventCount ?? (day.workoutSource === "workouts" ? day.workouts.length : 0),
   }));
   const chronologicalDays = projectedDays.sort((left, right) => left.date.localeCompare(right.date));
+  const sleepAverageHours = meanOfPresent(chronologicalDays.map((day) => minutesToHours(day.sleepMinutes)));
+  const restingAverageBpm = meanOfPresent(chronologicalDays.map((day) => day.restingHeartRateLatest));
+  const todayRow = chronologicalDays.find((day) => day.date === today);
   const firstObservedDate = chronologicalDays[0]?.date ?? today;
   const from = range === "all" ? firstObservedDate : rangeStartDate(range, today);
   const byDate = new Map(chronologicalDays.map((day) => [day.date, day]));
@@ -365,9 +402,13 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
           loading={loading}
           title={uk ? "Пульс у спокої" : "Resting heart rate"}
           description={uk ? "Останнє значення кожного дня · bpm" : "Latest value on each day · bpm"}
-          days={chronologicalDays}
+          days={chronologicalDays.map((day) => ({ ...day, restingAverageBpm }))}
           locale={locale}
-          series={[{ key: "restingHeartRateLatest", label: uk ? "Пульс у спокої" : "Resting HR", unit: "bpm", color: "#b45f45" }]}
+          footer={todayAgainstAverageNote({ todayValue: todayRow?.restingHeartRateLatest ?? null, average: restingAverageBpm, unit: "bpm", uk })}
+          series={[
+            { key: "restingHeartRateLatest", label: uk ? "Пульс у спокої" : "Resting HR", unit: "bpm", color: "#b45f45" },
+            { key: "restingAverageBpm", label: uk ? "Середнє за період" : "Period average", unit: "bpm", color: "var(--text-secondary)", strokeWidth: 1, strokeDasharray: "3 4", dot: false },
+          ]}
         />
         <HistoryLineChart
           tone="nutrition"
@@ -401,14 +442,25 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
           days={chronologicalDays.map((day) => ({
             date: day.date,
             sleepHours: minutesToHours(day.sleepMinutes),
+            sleepAverageHours,
           }))}
           locale={locale}
+          footer={todayAgainstAverageNote({ todayValue: minutesToHours(todayRow?.sleepMinutes), average: sleepAverageHours, unit: uk ? "год" : "h", uk })}
           series={[
             {
               key: "sleepHours",
               label: uk ? "Сон" : "Sleep",
               unit: uk ? "год" : "h",
               color: "var(--health-sleep)",
+            },
+            {
+              key: "sleepAverageHours",
+              label: uk ? "Середнє за період" : "Period average",
+              unit: uk ? "год" : "h",
+              color: "var(--text-secondary)",
+              strokeWidth: 1,
+              strokeDasharray: "3 4",
+              dot: false,
             },
           ]}
         />

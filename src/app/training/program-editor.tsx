@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
 import { recommendedResistanceTypeForCatalogStableKey } from "@/modules/training/training.constants";
@@ -11,6 +11,17 @@ import type { ExerciseCatalogDto, TrainingProgramDto } from "@/modules/training/
 import { ExerciseLoadConfigEditor } from "./exercise-load-config-editor";
 import { resolveExerciseImageSrc } from "./exercise-images";
 import { ExercisePicker } from "./exercise-picker";
+import {
+  PROGRAM_DRAG_START_PX,
+  PROGRAM_TOUCH_LIFT_MS,
+  PROGRAM_TOUCH_SCROLL_CANCEL_PX,
+  programAutoScrollStep,
+  programDropTargetIndex,
+  programExerciseRowDragStyle,
+  swapProgramExercises,
+  type ProgramExerciseDrag,
+  type ProgramRowBox,
+} from "./program-exercise-drag";
 import { EXERCISE_PICKER_URL_PARAMS, openExercisePickerUrl, resolveExercisePickerMovement, updateExercisePickerUrl, useExercisePickerOpenFromUrl } from "./exercise-picker-url-state";
 import { readApiError } from "./training-labels";
 import { safeTrainingReturnHref } from "./training-url-state";
@@ -29,6 +40,21 @@ type DraftExercise = {
 function newKey(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
+
+type ExerciseDragSession = {
+  index: number;
+  pointerId: number;
+  pointerType: string;
+  row: HTMLElement;
+  boxes: ProgramRowBox[];
+  startClientY: number;
+  lastClientY: number;
+  startDocY: number;
+  overIndex: number | null;
+  active: boolean;
+  touchId: number | null;
+  liftTimer: number | null;
+};
 
 export function ProgramEditorClient({
   programId,
@@ -53,6 +79,188 @@ export function ProgramEditorClient({
 
   const [name, setName] = useState("");
   const [exercises, setExercises] = useState<DraftExercise[]>([]);
+  // Dragging a card swaps it with the card under the pointer on release. A mouse press moves the
+  // card after a few px. A finger lifts its card after a short hold; then that finger moves the
+  // card, other fingers still scroll the page, and near the viewport edge the page scrolls itself.
+  const exerciseDragSessionRef = useRef<ExerciseDragSession | null>(null);
+  const [exerciseDrag, setExerciseDrag] = useState<ProgramExerciseDrag | null>(null);
+  const canDragExercises = exercises.length >= 2;
+
+  useEffect(() => {
+    if (!canDragExercises) return;
+    let autoScrollFrame: number | null = null;
+
+    function endSession(commit: boolean) {
+      const session = exerciseDragSessionRef.current;
+      if (!session) return;
+      if (session.liftTimer !== null) window.clearTimeout(session.liftTimer);
+      if (autoScrollFrame !== null) {
+        window.cancelAnimationFrame(autoScrollFrame);
+        autoScrollFrame = null;
+      }
+      exerciseDragSessionRef.current = null;
+      setExerciseDrag(null);
+      if (commit && session.active && session.overIndex !== null) {
+        const from = session.index;
+        const over = session.overIndex;
+        setExercises((current) => swapProgramExercises(current, from, over));
+      }
+    }
+
+    function refreshDrag(session: ExerciseDragSession) {
+      const documentY = session.lastClientY + window.scrollY;
+      session.overIndex = programDropTargetIndex(documentY, session.boxes, session.index);
+      window.getSelection()?.removeAllRanges();
+      setExerciseDrag({
+        fromIndex: session.index,
+        dy: documentY - session.startDocY,
+        overIndex: session.overIndex,
+        boxes: session.boxes,
+      });
+    }
+
+    function autoScrollTick() {
+      autoScrollFrame = null;
+      const session = exerciseDragSessionRef.current;
+      if (!session?.active) return;
+      const step = programAutoScrollStep(session.lastClientY, window.innerHeight);
+      if (step !== 0) {
+        window.scrollBy(0, step);
+        refreshDrag(session);
+      }
+      autoScrollFrame = window.requestAnimationFrame(autoScrollTick);
+    }
+
+    function activate(session: ExerciseDragSession) {
+      session.liftTimer = null;
+      session.active = true;
+      session.startDocY = session.lastClientY + window.scrollY;
+      refreshDrag(session);
+      autoScrollFrame = window.requestAnimationFrame(autoScrollTick);
+    }
+
+    function onPointerDown(event: PointerEvent) {
+      if (event.button !== 0 || exerciseDragSessionRef.current) return;
+      const target = event.target as HTMLElement | null;
+      if (!target || target.closest("button, input, select, textarea, a, label")) return;
+      const row = target.closest<HTMLElement>("[data-exercise-row]");
+      if (!row) return;
+      const rows = Array.from(document.querySelectorAll<HTMLElement>("[data-exercise-row]"));
+      const index = Number(row.dataset.exerciseIndex);
+      const boxes = rows.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { top: rect.top + window.scrollY, height: rect.height };
+      });
+      const session: ExerciseDragSession = {
+        index,
+        pointerId: event.pointerId,
+        pointerType: event.pointerType,
+        row,
+        boxes,
+        startClientY: event.clientY,
+        lastClientY: event.clientY,
+        startDocY: event.clientY + window.scrollY,
+        overIndex: null,
+        active: false,
+        touchId: null,
+        liftTimer: null,
+      };
+      exerciseDragSessionRef.current = session;
+      if (event.pointerType === "touch") {
+        session.liftTimer = window.setTimeout(() => {
+          if (exerciseDragSessionRef.current === session && !session.active) activate(session);
+        }, PROGRAM_TOUCH_LIFT_MS);
+      }
+    }
+
+    function onPointerMove(event: PointerEvent) {
+      const session = exerciseDragSessionRef.current;
+      if (!session || event.pointerId !== session.pointerId) return;
+      if (session.pointerType === "touch") {
+        if (!session.active) {
+          session.lastClientY = event.clientY;
+          if (Math.abs(event.clientY - session.startClientY) > PROGRAM_TOUCH_SCROLL_CANCEL_PX) endSession(false);
+        }
+        return; // an active finger drag is driven by touchmove, where the page scroll is held back
+      }
+      session.lastClientY = event.clientY;
+      if (!session.active) {
+        if (Math.abs(event.clientY - session.startClientY) < PROGRAM_DRAG_START_PX) return;
+        session.active = true;
+        autoScrollFrame = window.requestAnimationFrame(autoScrollTick);
+      }
+      refreshDrag(session);
+    }
+
+    function onPointerUp(event: PointerEvent) {
+      const session = exerciseDragSessionRef.current;
+      if (!session || event.pointerId !== session.pointerId) return;
+      endSession(true);
+    }
+
+    function onPointerCancel(event: PointerEvent) {
+      const session = exerciseDragSessionRef.current;
+      if (!session || event.pointerId !== session.pointerId) return;
+      // The browser may cancel the pointer once a finger starts scrolling; a lifted card keeps going.
+      if (session.pointerType === "touch" && session.active) return;
+      endSession(false);
+    }
+
+    function onTouchStart(event: TouchEvent) {
+      const session = exerciseDragSessionRef.current;
+      if (!session || session.pointerType !== "touch" || session.touchId !== null) return;
+      session.touchId = event.changedTouches[0]?.identifier ?? null;
+    }
+
+    function onTouchMove(event: TouchEvent) {
+      const session = exerciseDragSessionRef.current;
+      if (!session?.active || session.pointerType !== "touch" || session.touchId === null) return;
+      for (const touch of Array.from(event.changedTouches)) {
+        if (touch.identifier !== session.touchId) continue;
+        event.preventDefault();
+        session.lastClientY = touch.clientY;
+        refreshDrag(session);
+        return;
+      }
+    }
+
+    function onTouchFinish(event: TouchEvent, cancelled: boolean) {
+      const session = exerciseDragSessionRef.current;
+      if (!session || session.pointerType !== "touch" || session.touchId === null) return;
+      if (Array.from(event.changedTouches).some((touch) => touch.identifier === session.touchId)) {
+        endSession(!cancelled);
+      }
+    }
+
+    function onContextMenu(event: Event) {
+      if (exerciseDragSessionRef.current?.active) event.preventDefault();
+    }
+
+    const onTouchEnd = (event: TouchEvent) => onTouchFinish(event, false);
+    const onTouchCancel = (event: TouchEvent) => onTouchFinish(event, true);
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerCancel);
+    window.addEventListener("touchstart", onTouchStart, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: false });
+    window.addEventListener("touchend", onTouchEnd);
+    window.addEventListener("touchcancel", onTouchCancel);
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerCancel);
+      window.removeEventListener("touchstart", onTouchStart);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onTouchEnd);
+      window.removeEventListener("touchcancel", onTouchCancel);
+      window.removeEventListener("contextmenu", onContextMenu);
+      endSession(false);
+    };
+  }, [canDragExercises]);
+
   const [catalog, setCatalog] = useState<ExerciseCatalogDto[]>([]);
   const [addCatalogId, setAddCatalogId] = useState<string>("");
   const [addPlannedSets, setAddPlannedSets] = useState("3");
@@ -269,8 +477,8 @@ export function ProgramEditorClient({
           <h1>{isEdit ? (uk ? "Редагувати програму" : "Edit program") : (uk ? "Нова програма" : "New program")}</h1>
           <p className={styles.intro}>
             {uk
-              ? "Вправи з каталогу API. Переставляйте перетягуванням або кнопками зі стрілками."
-              : "Exercises come from the catalog API. Drag to reorder or use the arrow buttons."}
+              ? "Вправи з каталогу API. Перетягніть вправу на іншу: вони поміняються місцями. Можна й кнопками зі стрілками."
+              : "Exercises come from the catalog API. Drag one card onto another to swap them, or use the arrow buttons."}
           </p>
         </div>
         <div className={styles.programViewActions}>
@@ -318,10 +526,11 @@ export function ProgramEditorClient({
                   <article
                     className={styles.exerciseRow}
                     key={exercise.key}
-                    draggable
-                    onDragStart={(event) => { event.dataTransfer.setData("text/plain", String(index)); event.dataTransfer.effectAllowed = "move"; }}
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={(event) => { event.preventDefault(); const from = Number(event.dataTransfer.getData("text/plain")); if (Number.isInteger(from) && from !== index) { setExercises((current) => { const next = current.slice(); const [moved] = next.splice(from, 1); if (moved) next.splice(index, 0, moved); return next; }); } }}
+                    data-exercise-row
+                    data-exercise-index={index}
+                    data-dragging={exerciseDrag?.fromIndex === index ? "true" : undefined}
+                    data-drop-target={exerciseDrag?.overIndex === index ? "true" : undefined}
+                    style={programExerciseRowDragStyle(exerciseDrag, index)}
                   >
                     <div className={styles.exerciseRowHeader}>
                       <div className={styles.programExerciseIdentity}>

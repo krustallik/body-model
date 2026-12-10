@@ -757,9 +757,34 @@
   background: var(--soft);
   border: 1px solid var(--line);
   border-radius: 0.85rem;
+  cursor: grab;
   transition:
+    transform var(--training-ease),
     border-color var(--training-ease),
     box-shadow var(--training-ease);
+}
+
+/* The lifted card keeps its own look; only a shadow shows it is held. */
+/* Stops the iOS long-press callout and text selection that would fight a finger drag. */
+.exerciseRow {
+  -webkit-touch-callout: none;
+}
+
+.exerciseRow[data-dragging="true"] {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+  transition: none;
+  box-shadow: 0 16px 36px rgb(0 0 0 / 0.5);
+}
+
+/* The card the drag would swap with: outlined, and sliding into the held card's slot. */
+.exerciseRow[data-drop-target="true"] {
+  border-color: color-mix(in srgb, var(--training-primary) 60%, var(--training-border-strong));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .exerciseRow { transition: none; }
 }
 
 .programExerciseIdentity {

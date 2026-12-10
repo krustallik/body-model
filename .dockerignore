@@ -9,3 +9,8 @@ coverage
 .idea
 artifacts
 3d-model
+.worktrees
+.local-data
+.pnpm-store
+.vitest-reports
+tests/node_modules

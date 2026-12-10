@@ -4,6 +4,7 @@ import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { missingPhysiologicalTransitionFields } from "@/model/physiological-simulator";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { calculateEpisodeHistory, type EpisodeCalculation } from "./episode-calculation";
+import { ensureActiveEpisode } from "./awaiting-model-data";
 import { inBodyStateAnchorsFromReferences } from "./inbody-state-anchors";
 import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
 import { bodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
@@ -218,6 +219,17 @@ const TRANSACTION_OPTIONS = {
   maxWait: 5_000,
   timeout: 30_000,
 } as const;
+
+/**
+ * Active episode for the profile, created automatically when its history supports one.
+ * Insufficient history throws EpisodeInitializationError to the caller.
+ */
+export function ensureActiveModelEpisode(profileId: number, client: PrismaClient = prisma) {
+  return ensureActiveEpisode({
+    findActive: (id) => new ModelEpisodeRepository(id, client).getActive(),
+    initialize: (id) => initializeNewModelEpisode({ profileId: id }, client),
+  }, profileId);
+}
 
 /** Starts a new auditable episode and deactivates, rather than mutating, the old one. */
 export async function initializeNewModelEpisode(

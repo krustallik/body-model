@@ -49,7 +49,7 @@ function intArray(values: readonly number[]): Prisma.Sql {
 }
 
 /** Next daily model slot for this profile, in the active model's timezone (UTC without one). */
-async function nextDailyModelRefreshSlotInTransaction(tx: TransactionClient, profileId: number): Promise<Date> {
+export async function nextDailyModelRefreshSlotInTransaction(tx: TransactionClient, profileId: number): Promise<Date> {
   const episode = await tx.modelEpisode.findFirst({
     where: { profileId, active: true },
     select: { timezone: true },
@@ -173,8 +173,8 @@ export async function enqueueManualModelRecalculationInTransaction(
   if (pendingJob && isManualModelRecalculationGenerationPending(pendingJob)) {
     await tx.$executeRaw(Prisma.sql`
       UPDATE "TrainingRefreshJob"
-      SET "dueAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN clock_timestamp() ELSE "dueAt" END,
-          "nextAttemptAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN clock_timestamp() ELSE "nextAttemptAt" END,
+      SET "dueAt" = CASE WHEN "lastProgressStage" IN ('retry-wait', 'awaiting-model-data') THEN clock_timestamp() ELSE "dueAt" END,
+          "nextAttemptAt" = CASE WHEN "lastProgressStage" IN ('retry-wait', 'awaiting-model-data') THEN clock_timestamp() ELSE "nextAttemptAt" END,
           "attemptCount" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN 0 ELSE "attemptCount" END,
           "lastAttemptAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN NULL ELSE "lastAttemptAt" END,
           "lastErrorType" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN NULL ELSE "lastErrorType" END,

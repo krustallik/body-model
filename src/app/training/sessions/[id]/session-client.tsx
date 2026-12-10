@@ -19,6 +19,12 @@ import { setExecutionOverrideWriteSchema } from "@/modules/training/training.sch
 import { sessionPlanCompletion } from "@/modules/training/session-plan-completion";
 import { summarizeLiveSessionPace } from "@/modules/training/session-pace";
 import { shouldAutoAdvanceAfterSet } from "@/modules/training/auto-advance";
+import {
+  fetchWithTrainingTimeout,
+  isLatestSessionRequest,
+  SESSION_RECONCILIATION_TIMEOUT_MS,
+  SET_CREATE_RESULT_RETRY_DELAYS_MS,
+} from "./session-request-lifecycle";
 import type {
   ExerciseCatalogDto,
   MatchCandidateDto,
@@ -113,35 +119,6 @@ async function readTrainingErrorCode(response: Response): Promise<string | null>
   }
 }
 
-async function fetchWithTrainingTimeout(
-  input: RequestInfo | URL,
-  init: RequestInit,
-  timeoutMs = 8_000,
-): Promise<Response> {
-  const controller = new AbortController();
-  let rejectDeadline!: (reason: Error) => void;
-  const deadline = new Promise<never>((_resolve, reject) => { rejectDeadline = reject; });
-  const timeout = window.setTimeout(() => {
-    controller.abort();
-    rejectDeadline(new Error("Training request timed out"));
-  }, timeoutMs);
-  try {
-    const response = await Promise.race([
-      fetch(input, { ...init, signal: controller.signal }),
-      deadline,
-    ]);
-    const readJson = response.json.bind(response);
-    Object.defineProperty(response, "json", {
-      configurable: true,
-      value: () => Promise.race([readJson(), deadline]).finally(() => window.clearTimeout(timeout)),
-    });
-    return response;
-  } catch (error) {
-    window.clearTimeout(timeout);
-    throw error;
-  }
-}
-
 export function SessionClient({ sessionId }: { sessionId: number }) {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
@@ -191,15 +168,15 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     try {
       const response = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${sessionId}${readOnly ? "?readOnly=true" : ""}`, { cache: "no-store" });
       if (!response.ok) {
-        if (requestId !== detailRequestIdRef.current || saveInFlightRef.current) return;
+        if (!isLatestSessionRequest(requestId, detailRequestIdRef.current) || saveInFlightRef.current) return;
         const apiError = await readApiError(response, uk);
-        if (requestId !== detailRequestIdRef.current || saveInFlightRef.current) return;
+        if (!isLatestSessionRequest(requestId, detailRequestIdRef.current) || saveInFlightRef.current) return;
         setError(apiError);
         setSession(null);
         return;
       }
       const body = await response.json() as { session: StrengthSessionDto };
-      if (requestId !== detailRequestIdRef.current || saveInFlightRef.current) return;
+      if (!isLatestSessionRequest(requestId, detailRequestIdRef.current) || saveInFlightRef.current) return;
       const ordered = body.session.exercises.slice().sort((a, b) => a.order - b.order);
       const urlIndex = parseExerciseSearchParam(searchParams.get("exercise"), ordered.length);
       setSession(body.session);
@@ -208,11 +185,11 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         current ?? ordered[urlIndex]?.id ?? null,
       ));
     } catch {
-      if (requestId === detailRequestIdRef.current && !saveInFlightRef.current) {
+      if (isLatestSessionRequest(requestId, detailRequestIdRef.current) && !saveInFlightRef.current) {
         setError(uk ? "Не вдалося завантажити сесію." : "Could not load the session.");
       }
     } finally {
-      if (requestId === detailRequestIdRef.current && !saveInFlightRef.current) setLoading(false);
+      if (isLatestSessionRequest(requestId, detailRequestIdRef.current) && !saveInFlightRef.current) setLoading(false);
     }
   }, [searchParams, sessionId, uk]);
 
@@ -293,7 +270,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
 
   async function readAuthoritativeSessionAfterUnknownWrite(): Promise<StrengthSessionDto | null | undefined> {
     try {
-      const response = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${sessionId}`, { cache: "no-store" }, 2_000);
+      const response = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${sessionId}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS);
       if (response.status === 404) return null;
       if (!response.ok) return undefined;
       const body = await response.json() as { session: StrengthSessionDto };
@@ -347,13 +324,13 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     } catch {
       return null;
     }
-    for (const delayMs of [0, 100, 250]) {
+    for (const delayMs of SET_CREATE_RESULT_RETRY_DELAYS_MS) {
       if (delayMs > 0) await new Promise((resolve) => window.setTimeout(resolve, delayMs));
       try {
         const response = await fetchWithTrainingTimeout(
           `/api/v1/training/set-create-operations/${operation.operationId}?digest=${digest}`,
           { cache: "no-store" },
-          2_000,
+          SESSION_RECONCILIATION_TIMEOUT_MS,
         );
         if (response.status === 404 || response.status === 202) continue;
         if (response.status === 410) {
@@ -940,7 +917,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           return;
         }
         if (response.status === 409 || response.status >= 500) {
-          const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000);
+          const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS);
           if (detail.ok) {
             const body = await detail.json() as { session: StrengthSessionDto };
             setSession(body.session);
@@ -994,7 +971,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       }
     } catch {
       try {
-        const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000);
+        const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS);
         if (detail.ok) {
           const body = await detail.json() as { session: StrengthSessionDto };
           setSession(body.session);
@@ -1067,12 +1044,12 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         const response = await fetchWithTrainingTimeout("/api/v1/training/exercises", { cache: "no-store" });
         if (!response.ok) {
           const message = await readApiError(response, uk);
-          if (requestId !== exercisePickerRequestIdRef.current) return;
+          if (!isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) return;
           setExercisePickerError(message);
           return;
         }
         const body = await response.json() as { exercises: ExerciseCatalogDto[] };
-        if (requestId !== exercisePickerRequestIdRef.current) return;
+        if (!isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) return;
         setExerciseCatalog(body.exercises);
         const requestedExercise = resolveExercisePickerMovement(
           body.exercises,
@@ -1080,10 +1057,10 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         );
         setCatalogExerciseId(requestedExercise ? requestedExercise.id : "");
       } catch {
-        if (requestId !== exercisePickerRequestIdRef.current) return;
+        if (!isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) return;
         setExercisePickerError(uk ? "Не вдалося завантажити каталог вправ." : "Could not load the exercise catalog.");
       } finally {
-        if (requestId === exercisePickerRequestIdRef.current) setLoadingExerciseCatalog(false);
+        if (isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) setLoadingExerciseCatalog(false);
       }
     })();
   }, [exercisePickerError, exercisePickerOpen, exerciseCatalog.length, uk]);
@@ -1308,7 +1285,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       return true;
     };
     const readCompletedSession = async (): Promise<boolean> => {
-      const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000);
+      const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS);
       if (!detail.ok) return false;
       const body = await detail.json() as { session?: StrengthSessionDto };
       return body.session ? routeToCompletedSession(body.session) : false;
@@ -1399,7 +1376,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           return;
         }
         if (response.status >= 500) {
-          const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000).catch(() => null);
+          const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS).catch(() => null);
           if (current?.status === 404) {
             router.push(returnHref);
             return;
@@ -1418,7 +1395,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       }
       router.push(returnHref);
     } catch {
-      const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000).catch(() => null);
+      const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS).catch(() => null);
       if (current?.status === 404) {
         router.push(returnHref);
         return;
@@ -1498,7 +1475,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       }
       await load();
     } catch {
-      const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, 2_000).catch(() => null);
+      const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS).catch(() => null);
       if (current?.ok) {
         const body = await current.json() as { session: StrengthSessionDto };
         setSession(body.session);

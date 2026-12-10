@@ -212,6 +212,86 @@ function setViewportWidth(width: number) {
 const originalViewportWidth = window.innerWidth;
 
 describe("Live training session mobile UI", () => {
+  it("keeps a delayed set create pending, ignores duplicate submit, and preserves request order", async () => {
+    const session = buildSession();
+    const delayedCreate = deferred<Response>();
+    const requestOrder: string[] = [];
+    const savedSet = {
+      id: 901,
+      sessionExerciseId: 1,
+      setNumber: 1,
+      reps: 12,
+      weightKg: 30,
+      bandNominalResistanceKg: null,
+      rir: null,
+      comment: null,
+      completedAt: "2026-10-16T06:00:00.000Z",
+      createdAt: "2026-10-16T06:00:00.000Z",
+      updatedAt: "2026-10-16T06:00:00.000Z",
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      requestOrder.push(`${method} ${url}`);
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      if (url.endsWith("/exercises/1/sets") && method === "POST") return delayedCreate.promise;
+      return Response.json({ session });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SessionClient sessionId={42} />);
+    await screen.findByTestId("active-exercise-pane");
+    const numberInputs = activePane().getAllByRole("textbox");
+    fireEvent.change(numberInputs[0]!, { target: { value: "30" } });
+    fireEvent.change(numberInputs[1]!, { target: { value: "12" } });
+    const save = screen.getAllByRole("button").find((button) => button.className.includes("liveSave"));
+    expect(save).toBeTruthy();
+
+    fireEvent.click(save!);
+    fireEvent.click(save!);
+
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([url, init]) =>
+      String(url).endsWith("/exercises/1/sets") && init?.method === "POST")).toHaveLength(1));
+    expect((save as HTMLButtonElement).disabled).toBe(true);
+    expect(requestOrder.slice(0, 4)).toEqual([
+      "GET /api/v1/training/sessions/42",
+      "GET /api/v1/training/sessions/42/exercises/1/history",
+      "GET /api/v1/training/sessions/42/exercises/2/history",
+      "POST /api/v1/training/sessions/42/exercises/1/sets",
+    ]);
+
+    delayedCreate.resolve(Response.json({ set: savedSet, modelPublicationStatus: "current" }, { status: 201 }));
+    await waitFor(() => expect(screen.getByTestId("active-exercise-pane").textContent).toContain("1 / 4"));
+    expect(fetchMock.mock.calls.filter(([url, init]) =>
+      String(url).endsWith("/exercises/1/sets") && init?.method === "POST")).toHaveLength(1);
+    expect(activePane().queryByRole("alert")).toBeNull();
+  });
+
+  it("aborts a timed-out detail request and displays its load error", async () => {
+    let requestSignal: AbortSignal | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      requestSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => undefined);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    try {
+      render(<SessionClient sessionId={42} />);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(requestSignal).toBeDefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(8_000); });
+      expect(requestSignal?.aborted).toBe(true);
+      expect(screen.getByRole("alert")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("preserves an unsaved set draft when a read-only energy refresh completes", async () => {
     const session = buildSession({ selectedActiveEnergy: { status: "pending", kcal: null, source: "unavailable", fullCoverage: false } });
     const energy = deferred<Response>();

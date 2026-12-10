@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
 import { prisma } from "@/lib/db/prisma";
+import { reconcileLegacyStepperPublicationBlocksForRecovery } from "@/modules/training/training-refresh-worker";
 import {
-  reconcileLegacyStepperPublicationBlocksForRecovery,
   trainingRefreshJobHasStalledProgress,
   trainingRefreshJobIsStuck,
   trainingRefreshJobShouldRevokeLease,
-} from "@/modules/training/training-refresh-worker";
+} from "@/modules/training/training-refresh-stall";
 
 describe("Training refresh liveness age", () => {
   it("detects missing progress after the operational threshold even with a live lease", () => {

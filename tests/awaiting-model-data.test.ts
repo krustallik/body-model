@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ensureActiveEpisode, isAwaitingModelDataError } from "@/modules/model-episodes/awaiting-model-data";
+import { ensureActiveEpisode, isAwaitingModelDataError, modelDataUnavailableError } from "@/modules/model-episodes/awaiting-model-data";
 import { EpisodeInitializationError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 
 describe("isAwaitingModelDataError", () => {
@@ -12,6 +12,19 @@ describe("isAwaitingModelDataError", () => {
 
   it("parks a refresh that finds no active episode", () => {
     expect(isAwaitingModelDataError(new NoActiveModelEpisodeError())).toBe(true);
+  });
+
+  it("classifies an insufficient episode or an empty modeled date as awaiting model data", () => {
+    expect(modelDataUnavailableError({ initializationStatus: "insufficient", latestModeledDate: null }))
+      .toEqual(new EpisodeInitializationError("model-data-unavailable"));
+    expect(modelDataUnavailableError({ initializationStatus: "strong", latestModeledDate: null }))
+      .toEqual(new EpisodeInitializationError("model-data-unavailable"));
+    expect(modelDataUnavailableError({ initializationStatus: "strong", latestModeledDate: "2026-12-09" }))
+      .toBeNull();
+    expect(isAwaitingModelDataError(modelDataUnavailableError({
+      initializationStatus: "insufficient",
+      latestModeledDate: null,
+    }))).toBe(true);
   });
 
   it.each(["invalid-initial-state", "start-date-not-complete"] as const)(

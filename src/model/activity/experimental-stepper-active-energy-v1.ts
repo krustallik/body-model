@@ -1,7 +1,7 @@
 import {
   WORKOUT_RECOVERY_ENERGY_SCIENTIFIC_DECISION,
   type WorkoutRecoveryEnergyScientificDecision,
-} from "@/model/activity/workout-energy";
+} from "@/model/activity/workout-recovery-energy";
 import type { StepperEquipmentAssignmentV7 } from "@/model/activity/personal-stepper-reference-v7";
 import type { WorkoutStepperEvidenceV7 } from "@/model/activity/workout-stepper-v7";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";

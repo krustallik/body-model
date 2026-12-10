@@ -118,7 +118,6 @@ const KNOWN_ROUTES_IMPORTING_REPOSITORIES: string[] = [
 
 // Runtime import cycles. Type-only imports are excluded.
 const KNOWN_IMPORT_CYCLES: string[] = [
-  "src/model/activity/experimental-stepper-active-energy-v1.ts <-> src/model/activity/stepper-hr-aware-active-energy-v1.ts <-> src/model/activity/workout-energy.ts",
   "src/modules/model-episodes/model-episode.repository.ts <-> src/modules/training/session-mass-reference.ts",
 ];
 

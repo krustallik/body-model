@@ -1476,6 +1476,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       "20261203140000_body_composition_reference_measurement",
       "20261204100000_allow_unquantified_body_composition_reference",
       "20261205120000_add_knee_friendly_training_exercises",
+      "20261206120000_store_inbody_report_data",
     ];
     const migrationRoot = new URL("../prisma/migrations/", import.meta.url);
     const dirs = (await readdir(migrationRoot, { withFileTypes: true }))
@@ -1494,16 +1495,15 @@ describe("V5 closed migration manifest and full pending set", () => {
     const trainingManifest = TRAINING_SESSION_CONTEXT_MANIFEST;
     const absentAfterTraining = new Set(trainingManifest.postflightAbsentObjects);
     report.objects = getProductionSchemaInventoryObjectNames(trainingManifest.id).map((name) => {
-      const reportDataColumn = name === "BodyCompositionReferenceMeasurement.reportData";
-      const schemaVersionCheck = name === "BodyCompositionReferenceMeasurement_schema_version_check";
-      const present = !reportDataColumn && !absentAfterTraining.has(name);
+      // 20261206 (reportData) is completed history: present, with its reviewed
+      // post-migration signatures. Only 20261209130000's output is pending.
+      const present = !absentAfterTraining.has(name) && name !== "TrainingRefreshJob.dailyRecalculationLocalDate";
       const signature = !present ? null
-        : schemaVersionCheck ? 'c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("schemaVersion" = 1)'
-          : trainingManifest.postflightSignatureEquals[name]
-            ?? trainingManifest.postflightSignatureIncludes[name]
-            ?? trainingManifest.requiredObjectSignatureEquals[name]
-            ?? trainingManifest.requiredObjectSignatureIncludes[name]
-            ?? "reviewed-signature";
+        : trainingManifest.postflightSignatureEquals[name]
+          ?? trainingManifest.postflightSignatureIncludes[name]
+          ?? trainingManifest.requiredObjectSignatureEquals[name]
+          ?? trainingManifest.requiredObjectSignatureIncludes[name]
+          ?? "reviewed-signature";
       const kind = !present ? "missing" : name.startsWith("function:") ? "function"
         : name.startsWith("trigger:") ? "trigger" : name.includes(".") ? "column"
           : name.endsWith("_idx") ? "index" : "reviewed";
@@ -2127,6 +2127,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       "20261203140000_body_composition_reference_measurement",
       "20261204100000_allow_unquantified_body_composition_reference",
       "20261205120000_add_knee_friendly_training_exercises",
+      "20261206120000_store_inbody_report_data",
     ];
     const applied = new Set(previousMigrations);
     const pending = [...INBODY_ONLINE_EXPANSION_MIGRATIONS];
@@ -2149,7 +2150,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending,
       new Set(previousMigrations.slice(0, -1)))).toBe(false);
     expect(onlineInBodyExpansionHistoryDiagnostics(pending, new Set(previousMigrations.slice(0, -1)), [...previousMigrations, ...pending]).missingPriorMigrations)
-      .toEqual(["20261205120000_add_knee_friendly_training_exercises"]);
+      .toEqual(["20261206120000_store_inbody_report_data"]);
     const reviewedFutureMigration = "20261207120000_future_migration";
     expect(isExactInBodyReportDataExpansion(TRAINING_SESSION_CONTEXT_MANIFEST.id, pending,
       new Set([...previousMigrations, reviewedFutureMigration]))).toBe(false);
@@ -2162,7 +2163,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(isExactInBodyReportDataExpansion(AUTH_MULTIUSER_MANIFEST.id, pending, applied)).toBe(false);
   });
 
-  it("checks the post-prior-migration InBody baseline when only reportData remains pending", () => {
+  it("checks the post-prior-migration InBody baseline when only the pending outputs remain pending", () => {
     const previousMigrations = [
       "20261128120000_scope_v7_source_invalidation_by_profile",
       "20261129120000_backfill_v7_profile_invalidation",
@@ -2172,6 +2173,7 @@ describe("V5 closed migration manifest and full pending set", () => {
       "20261203140000_body_composition_reference_measurement",
       "20261204100000_allow_unquantified_body_composition_reference",
       "20261205120000_add_knee_friendly_training_exercises",
+      "20261206120000_store_inbody_report_data",
     ];
     const pendingSet = [...INBODY_ONLINE_EXPANSION_MIGRATIONS];
     const migrationDirectories = [...previousMigrations, ...pendingSet];
@@ -2179,7 +2181,8 @@ describe("V5 closed migration manifest and full pending set", () => {
     const report = validTrainingSessionContextPreflightReport();
     report.migrations = previousMigrations.map((name) => migrationRow({ name, sha256: checksums[name] }));
 
-    for (const name of TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects.filter((name) => name !== "BodyCompositionReferenceMeasurement.reportData")) {
+    const pendingOutput = "TrainingRefreshJob.dailyRecalculationLocalDate";
+    for (const name of TRAINING_SESSION_CONTEXT_MANIFEST.partialObjects.filter((name) => name !== pendingOutput)) {
       const object = report.objects.find((candidate) => candidate.name === name);
       object.present = true;
       object.kind = name.includes(".") ? "column" : "constraint";
@@ -2188,12 +2191,10 @@ describe("V5 closed migration manifest and full pending set", () => {
     }
     for (const [name, signature] of Object.entries(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals)) {
       const object = report.objects.find((candidate) => candidate.name === name);
-      if (object && name !== "BodyCompositionReferenceMeasurement.reportData") object.signature = signature;
+      if (object && name !== pendingOutput) object.signature = signature;
     }
-    report.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement.reportData").present = false;
-    report.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement.reportData").signature = null;
-    report.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement_schema_version_check").signature =
-      'c|validated=true|table="BodyCompositionReferenceMeasurement"|definition=CHECK ("schemaVersion" = 1)';
+    report.objects.find((object) => object.name === pendingOutput).present = false;
+    report.objects.find((object) => object.name === pendingOutput).signature = null;
 
     const result = evaluateProductionPreflight(report, migrationDirectories, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
       preMaintenance: true, now, migrationChecksums: checksums,
@@ -2204,7 +2205,7 @@ describe("V5 closed migration manifest and full pending set", () => {
     expect(result.blockers.join(" | ")).not.toMatch(/Migration output objects already exist|Prior migration output objects should be absent|pre-migration schema signatures differ|pre-migration schema objects already contain/);
 
     const partial = structuredClone(report);
-    partial.objects.find((object) => object.name === "BodyCompositionReferenceMeasurement.reportData").present = true;
+    partial.objects.find((object) => object.name === pendingOutput).present = true;
     expect(evaluateProductionPreflight(partial, migrationDirectories, TRAINING_SESSION_CONTEXT_MANIFEST.id, {
       migrationChecksums: checksums,
     }).blockers.join(" ")).toContain("Migration output objects already exist");

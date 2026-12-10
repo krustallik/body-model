@@ -2,7 +2,7 @@ import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DailyMetricRepository } from "@/modules/days/day.repository";
 import { PrismaHealthSyncRepository } from "@/modules/health/health.repository";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { buildSimulationDays } from "@/modules/model-episodes/simulation-input-builder";
 import { CURRENT_MODEL_VERSION } from "@/modules/model-episodes/model-version";
 import { calculateEpisodeHistory } from "@/modules/model-episodes/episode-calculation";
@@ -66,7 +66,7 @@ async function cleanFixtureDates(dates: string[]): Promise<void> {
 
 describe("durable source retention PostgreSQL", () => {
   const repository = new PrismaHealthSyncRepository(1, prisma);
-  const episodeRepository = new ModelEpisodeRepository(1, prisma);
+  const episodeRepository = createModelEpisodeRepository(1, prisma);
 
   beforeAll(async () => {
     const existing = await prisma.dailyHealthData.findMany({

@@ -50,11 +50,9 @@ const KNOWN_CROSS_FEATURE_REPOSITORY_IMPORTS: string[] = [
   "src/modules/model-episodes/physiology-v7-runtime.repository.ts -> src/modules/training/training.repository.ts",
   "src/modules/model-episodes/relative-muscle-shadow-core.service.ts -> src/modules/training/training.repository.ts",
   "src/modules/model-forecast/model-forecast.service.ts -> src/modules/body-composition/reference-measurement.repository.ts",
-  "src/modules/model-forecast/model-forecast.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/model-forecast/model-forecast.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/model-forecast/model-forecast.service.ts -> src/modules/model-recovery/model-recovery.repository.ts",
   "src/modules/model-recovery/model-recovery.repository.ts -> src/modules/model-episodes/model-episode.repository.ts",
-  "src/modules/model-recovery/model-recovery.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/model-recovery/model-recovery.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/model-target-solver/model-target-solver.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/profile/experimental-stepper-active-energy-shadow.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
@@ -117,7 +115,6 @@ const KNOWN_ROUTES_IMPORTING_REPOSITORIES: string[] = [
 
 // Runtime import cycles. Type-only imports are excluded.
 const KNOWN_IMPORT_CYCLES: string[] = [
-  "src/modules/model-episodes/model-episode.repository.ts <-> src/modules/training/session-mass-reference.ts",
 ];
 
 // Files at or above LINE_LIMIT lines may not grow beyond their recorded size.

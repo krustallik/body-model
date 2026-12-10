@@ -6,7 +6,7 @@ import type { BodyCompositionState } from "@/model/body-composition/state";
 import { syncHealthData } from "@/modules/health/health.service";
 import { healthSyncRepositoryForProfile } from "@/modules/health/health.repository";
 import { STAIR_CLIMBING_TYPE, TRADITIONAL_STRENGTH_TRAINING_TYPE } from "@/modules/health/expand-training-workouts";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { buildSimulationDays, eligibleHistoricalDonors } from "@/modules/model-episodes/simulation-input-builder";
 import { calculateEpisodeHistory } from "@/modules/model-episodes/episode-calculation";
 import { CURRENT_MODEL_VERSION } from "@/modules/model-episodes/model-version";
@@ -38,7 +38,7 @@ import { inventoryFullHistoryRawInputs } from "@/modules/model-episodes/full-his
 import { requireLoopbackTestDatabaseUrl } from "../helpers/require-loopback-test-database";
 
 const prisma = new PrismaClient({ datasourceUrl: requireLoopbackTestDatabaseUrl(process.env.DATABASE_URL) });
-const repository = new ModelEpisodeRepository(1, prisma);
+const repository = createModelEpisodeRepository(1, prisma);
 const steppers = new StepperWorkoutRepository(prisma);
 const version = "bodycast-physiology-v7+selection-v1";
 const programName = "energy-distance-e2e";

@@ -1,4 +1,3 @@
-import { resolveStrengthEnergyMassReferenceV1 } from "@/modules/training/session-mass-reference";
 import type { StrengthSessionDto } from "@/modules/training/training.types";
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import { Prisma, type PrismaClient } from "@prisma/client";
@@ -33,6 +32,16 @@ import {
 } from "@/modules/training/training-refresh-queue";
 
 export type ModelDatabaseClient = PrismaClient | Prisma.TransactionClient;
+
+export type StrengthEnergyMassResolver = (
+  db: ModelDatabaseClient,
+  input: {
+    profileId: number;
+    stage02Mass: NonNullable<StrengthSessionDto["activeEnergyMassReference"]> | null;
+    localDate: string;
+    timeZone: string;
+  },
+) => Promise<NonNullable<StrengthSessionDto["activeEnergyMassReference"]> | null>;
 
 function strengthShadowSessionRevision(result: unknown): number | null {
   if (result === null || typeof result !== "object" || Array.isArray(result)) return null;
@@ -424,7 +433,11 @@ function toUnknownInterval(record: UnknownIntervalRecord): UnknownIntervalDto {
 
 export class ModelEpisodeRepository {
   private readonly profileId: number;
-  constructor(profileId: number, private readonly client: ModelDatabaseClient = prisma) {
+  constructor(
+    profileId: number,
+    private readonly client: ModelDatabaseClient = prisma,
+    private readonly resolveEnergyMass?: StrengthEnergyMassResolver,
+  ) {
     this.profileId = requireProfileId(profileId);
   }
 
@@ -696,13 +709,13 @@ export class ModelEpisodeRepository {
       ...workoutRows.flatMap((workout) => workout.matchedDiarySession ? [workout.matchedDiarySession] : []),
     ];
     const energyMassBySessionId = new Map<number, StrengthSessionDto["activeEnergyMassReference"]>();
-    if (options.resolveEnergyMass !== false) {
+    if (options.resolveEnergyMass !== false && this.resolveEnergyMass) {
       for (const session of strengthSessions) {
         const massTimeZone = session.accountingTimeZone && isValidTimeZone(session.accountingTimeZone)
           ? session.accountingTimeZone : DEFAULT_TIME_ZONE;
         const massInstant = session.effectiveAccountingAt ?? session.webStartedAt ?? session.createdAt;
         const stage02Mass = strengthStage02MassSnapshot(session);
-        energyMassBySessionId.set(session.id, await resolveStrengthEnergyMassReferenceV1(this.client, {
+        energyMassBySessionId.set(session.id, await this.resolveEnergyMass(this.client, {
           profileId: this.profileId,
           stage02Mass,
           localDate: stage02Mass?.reference.localDate ?? instantToLocalDateTime(massInstant, massTimeZone).date,

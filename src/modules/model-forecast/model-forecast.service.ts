@@ -16,7 +16,7 @@ import {
   ModelEpisodeNotFoundError,
   NoActiveModelEpisodeError,
 } from "@/modules/model-episodes/model-episode.errors";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import type { BuiltSimulationDay, ModelDaySourceQuality, PersistedEpisode } from "@/modules/model-episodes/model-episode.types";
 import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
@@ -375,7 +375,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   request: ForecastModelRequest & { profileId: number; now?: Date },
   client: PrismaClient = prisma,
 ): Promise<ForecastModelEpisodeInternalResult> {
-  const episodes = new ModelEpisodeRepository(request.profileId, client);
+  const episodes = createModelEpisodeRepository(request.profileId, client);
   const recoveryRepository = new ModelRecoveryRepository(client);
   const episode = request.episodeId === undefined
     ? await episodes.getActive() : await episodes.getById(request.episodeId);

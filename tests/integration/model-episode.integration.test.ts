@@ -43,6 +43,7 @@ import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { stepperActiveEnergyCandidateFingerprintV1 } from "@/model/activity/stepper-historical-mass-v1";
 import { DailyMetricRepository } from "@/modules/days/day.repository";
 import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { calculateHistoricalBodyweightAsOfV1 } from "@/modules/model-episodes/historical-bodyweight-asof-v1";
 import { trainingRepository } from "@/modules/training/training.repository";
 import { trainingService } from "@/modules/training/training.service";
@@ -442,7 +443,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       expect(asOfEpisode, "the fixture must have an active episode for the session date").not.toBeNull();
       const asOfEstimate = calculateHistoricalBodyweightAsOfV1({
         episode: asOfEpisode!,
-        sources: await new ModelEpisodeRepository(1, prisma).loadSources(asOfEpisode!.startDate, addCalendarDays(episodeStart, 8)),
+        sources: await createModelEpisodeRepository(1, prisma).loadSources(asOfEpisode!.startDate, addCalendarDays(episodeStart, 8)),
         localDate: addCalendarDays(episodeStart, 8),
       });
       expect(asOfEstimate, `historical as-of model estimate unavailable: ${asOfEstimate.reason ?? "no reason"}; initialization=${asOfEpisode!.initializationStatus}`).toMatchObject({ status: "available" });

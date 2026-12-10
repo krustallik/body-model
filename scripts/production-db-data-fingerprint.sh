@@ -193,6 +193,7 @@ fingerprint_digest="$(
     printf 'bodycast-inbody-schema-expansion-data-v1\n'
     printf 'excluded-schema-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-additive-nullable-column:BodyCompositionReferenceMeasurement.reportData\n'
+    printf 'excluded-additive-nullable-column:TrainingRefreshJob.dailyRecalculationLocalDate\n'
   else
     printf 'bodycast-logical-data-fingerprint-v1\n'
   fi
@@ -243,6 +244,10 @@ fingerprint_digest="$(
       run_psql --command "COPY (SELECT ${projection}::text FROM public.\"${table}\" AS row_value ORDER BY ${projection}::text) TO STDOUT;"
     elif [[ "$fingerprint_mode" == "inbody-schema-expansion-data" && "$table" == "BodyCompositionReferenceMeasurement" ]]; then
       projection="(to_jsonb(row_value) - 'reportData')"
+      run_psql --command "COPY (SELECT ${projection}::text FROM public.\"${table}\" AS row_value ORDER BY ${projection}::text) TO STDOUT;"
+    elif [[ "$fingerprint_mode" == "inbody-schema-expansion-data" && "$table" == "TrainingRefreshJob" ]]; then
+      # 20261209130000 adds this nullable column with no backfill; existing rows keep their values.
+      projection="(to_jsonb(row_value) - 'dailyRecalculationLocalDate')"
       run_psql --command "COPY (SELECT ${projection}::text FROM public.\"${table}\" AS row_value ORDER BY ${projection}::text) TO STDOUT;"
     elif [[ "$fingerprint_mode" == "v4-replay-stable-state" \
       && ( "$table" == "PhysiologyV7Lifecycle" || "$table" == "UnifiedExperimentalPhysiologyStateV2" ) ]]; then

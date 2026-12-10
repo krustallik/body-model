@@ -21,7 +21,9 @@ vi.mock("@/modules/model-episodes/model-episode.service", () => ({
 }));
 
 import { EpisodeInitializationError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
-import { parkIfAwaitingModelData, safeErrorType } from "@/modules/training/training-refresh-failure";
+import { ensureActiveModelEpisode } from "@/modules/model-episodes/model-episode.service";
+import { enqueueManualModelRecalculationInTransaction } from "@/modules/training/training-refresh-queue";
+import { ensureModelEpisodeForRefresh, parkIfAwaitingModelData, safeErrorType } from "@/modules/training/training-refresh-failure";
 
 const lease = { profileId: 2, leaseToken: "lease-1" };
 
@@ -58,5 +60,21 @@ describe("training refresh failure handling", () => {
   it("reports only plain error names and generic text otherwise", () => {
     expect(safeErrorType(new NoActiveModelEpisodeError())).toBe("NoActiveModelEpisodeError");
     expect(safeErrorType("oops")).toBe("UnknownError");
+  });
+
+  it("does nothing more when the profile already has an active model", async () => {
+    vi.mocked(ensureActiveModelEpisode).mockResolvedValueOnce({ created: false, episode: { startDate: "2026-01-01" } } as never);
+    await ensureModelEpisodeForRefresh(2);
+    expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it("queues a model recalculation from the new episode start when it creates the model", async () => {
+    vi.mocked(ensureActiveModelEpisode).mockResolvedValueOnce({ created: true, episode: { startDate: "2026-11-01" } } as never);
+    await ensureModelEpisodeForRefresh(2);
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(enqueueManualModelRecalculationInTransaction).toHaveBeenCalledWith(expect.anything(), {
+      profileId: 2,
+      dirtyFromDate: "2026-11-01",
+    });
   });
 });

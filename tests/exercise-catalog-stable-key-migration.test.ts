@@ -11,10 +11,10 @@ const fiveExerciseMigrationPath = "prisma/migrations/20261017120000_add_five_tra
 const kneeFriendlyExerciseMigrationPath = "prisma/migrations/20261205120000_add_knee_friendly_training_exercises/migration.sql";
 
 describe("ExerciseCatalog stable-key migration contract", () => {
-  const stableKeyMigration = readFileSync(stableKeyMigrationPath, "utf8");
-  const pullUpMigration = readFileSync(pullUpMigrationPath, "utf8");
-  const fiveExerciseMigration = readFileSync(fiveExerciseMigrationPath, "utf8");
-  const kneeFriendlyExerciseMigration = readFileSync(kneeFriendlyExerciseMigrationPath, "utf8");
+  const stableKeyMigration = readFileSync(stableKeyMigrationPath, "utf8").replace(/\r\n/g, "\n");
+  const pullUpMigration = readFileSync(pullUpMigrationPath, "utf8").replace(/\r\n/g, "\n");
+  const fiveExerciseMigration = readFileSync(fiveExerciseMigrationPath, "utf8").replace(/\r\n/g, "\n");
+  const kneeFriendlyExerciseMigration = readFileSync(kneeFriendlyExerciseMigrationPath, "utf8").replace(/\r\n/g, "\n");
 
   it("keeps the original stable-key migration additive", () => {
     expect(stableKeyMigration).toContain('ALTER TABLE "ExerciseCatalog" ADD COLUMN "stableKey" VARCHAR(80)');

@@ -480,7 +480,10 @@ export class DailyMetricRepository {
   }
 
   async historyChart(input: { from?: string; to: string }): Promise<HistoryChartDay[]> {
-    const [healthRows, trainingDays] = await Promise.all([
+    const restingReadClient = this.client as unknown as {
+      restingHeartRateSample?: { findMany(args: unknown): Promise<Array<{ date: string; timestamp: Date; bpm: number }>> };
+    };
+    const [healthRows, trainingDays, restingRows] = await Promise.all([
       this.client.dailyHealthData.findMany({
         where: {
           profileId: this.profileId,
@@ -494,8 +497,25 @@ export class DailyMetricRepository {
         },
       }),
       this.trainingFacts.listChartFacts({ from: input.from, to: input.to }),
+      // Resting samples are read by their own calendar date. A sample whose timestamp falls
+      // on another day than the synced row is intentionally not linked to that row, so the
+      // relation alone cannot see it.
+      restingReadClient.restingHeartRateSample
+        ? restingReadClient.restingHeartRateSample.findMany({
+          where: { profileId: this.profileId, date: { ...(input.from ? { gte: input.from } : {}), lte: input.to } },
+          select: { date: true, timestamp: true, bpm: true },
+          orderBy: { timestamp: "asc" },
+        })
+        : Promise.resolve([] as Array<{ date: string; timestamp: Date; bpm: number }>),
     ]);
-    const dates = [...new Set([...healthRows.map(({ date }) => date), ...trainingDays.map(({ date }) => date)])];
+    // Rows are ordered by timestamp ascending, so the last value per date is the latest.
+    const restingLatestByDate = new Map<string, number>();
+    for (const row of restingRows) restingLatestByDate.set(row.date, row.bpm);
+    const dates = [...new Set([
+      ...healthRows.map(({ date }) => date),
+      ...trainingDays.map(({ date }) => date),
+      ...restingLatestByDate.keys(),
+    ])];
     const sleepByDate = await new SleepRepository(this.profileId, this.client).summariesByDates(dates);
     const healthByDate = new Map(healthRows.map((row) => [row.date, row]));
     const trainingByDate = new Map(trainingDays.map((fact) => [fact.date, fact]));
@@ -513,7 +533,7 @@ export class DailyMetricRepository {
         steps: health?.steps ?? null,
         walkingDistanceKm: decimalToNumber(health?.walkingDistanceKm ?? null),
         sleepMinutes: sleepByDate.get(date)?.totalSleepMinutes ?? null,
-        restingHeartRateLatest: health?.restingHeartRateSamples.at(-1)?.bpm ?? null,
+        restingHeartRateLatest: restingLatestByDate.get(date) ?? health?.restingHeartRateSamples.at(-1)?.bpm ?? null,
         totalWorkoutMinutes: training ? training.durationMinutes : health ? 0 : null,
         workoutEventCount: training?.eventCount ?? 0,
       };

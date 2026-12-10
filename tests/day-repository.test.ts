@@ -537,6 +537,29 @@ describe("DailyMetricRepository", () => {
     }
   });
 
+  it("reads chart resting heart rate by calendar date for samples not linked to a synced row", async () => {
+    const { repository, dailyHealthData, restingHeartRateSample } = fixture();
+    const date = "2026-08-22";
+    dailyHealthData.findMany.mockResolvedValue([]);
+    restingHeartRateSample.findMany.mockResolvedValue([
+      { date, timestamp: new Date(`${date}T06:00:00.000Z`), bpm: 55 },
+      { date, timestamp: new Date(`${date}T07:00:00.000Z`), bpm: 53 },
+    ]);
+    const factRead = vi.spyOn(TrainingDayFactRepository.prototype, "listChartFacts").mockResolvedValue([]);
+    const sleepRead = vi.spyOn(SleepRepository.prototype, "summariesByDates").mockResolvedValue(new Map());
+
+    try {
+      const days = await repository.historyChart({ from: date, to: date });
+      expect(restingHeartRateSample.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { profileId: 1, date: { gte: date, lte: date } },
+      }));
+      expect(days).toEqual([expect.objectContaining({ date, restingHeartRateLatest: 53 })]);
+    } finally {
+      factRead.mockRestore();
+      sleepRead.mockRestore();
+    }
+  });
+
   it("keeps unknown workout duration null when health measurements exist", async () => {
     const { repository, dailyHealthData } = fixture();
     const date = "2026-08-22";

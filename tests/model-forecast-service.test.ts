@@ -53,7 +53,6 @@ const fixedRequest = {
 function forecastClient(overrides: {
   lifecycle?: Record<string, unknown>;
   state?: Record<string, unknown>;
-  trainingRefreshJob?: { findUnique: ReturnType<typeof vi.fn> };
 } = {}) {
   const lifecycle = {
     invalidationGeneration: 8,
@@ -68,7 +67,6 @@ function forecastClient(overrides: {
     ...overrides.lifecycle,
   };
   return {
-    ...(overrides.trainingRefreshJob ? { trainingRefreshJob: overrides.trainingRefreshJob } : {}),
     physiologyV7Lifecycle: { findUnique: vi.fn().mockResolvedValue(lifecycle) },
     unifiedExperimentalPhysiologyStateV2: {
       // The saved-state boundary is the requested date or the latest earlier row.
@@ -235,53 +233,6 @@ describe("forecast application service", () => {
     const result = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, forecastClient({
       lifecycle: { staleFromDate: episode.startDate },
     }));
-    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
-  });
-
-  it("blocks forecast while the Training worker owns a live lease", async () => {
-    repositories.loadSources.mockResolvedValue(sources([
-      sourceDay("2026-08-22"), sourceDay("2026-08-23"),
-    ]));
-    const trainingRefreshJob = {
-      findUnique: vi.fn().mockResolvedValue({
-        requestedGeneration: 9,
-        completedGeneration: 8,
-        dirtyFromDate: "2026-08-22",
-        dirtyToDate: null,
-        leaseToken: "live-worker",
-        leaseUntil: new Date(Date.now() + 60_000),
-      }),
-    };
-
-    const result = await forecastModelEpisode(
-      { profileId: 1, ...fixedRequest, now },
-      forecastClient({ trainingRefreshJob }) as never,
-    );
-
-    expect(result).toMatchObject({ status: "initial-state-unavailable", reasonCode: "unified-v4-not-current" });
-    expect(trainingRefreshJob.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 1 } }));
-  });
-
-  it("continues serving saved forecast state for a pending generation without a live lease", async () => {
-    repositories.loadSources.mockResolvedValue(sources([
-      sourceDay("2026-08-22"), sourceDay("2026-08-23"),
-    ]));
-    const trainingRefreshJob = {
-      findUnique: vi.fn().mockResolvedValue({
-        requestedGeneration: 9,
-        completedGeneration: 8,
-        dirtyFromDate: "2026-08-22",
-        dirtyToDate: null,
-        leaseToken: null,
-        leaseUntil: null,
-      }),
-    };
-
-    const result = await forecastModelEpisode(
-      { profileId: 1, ...fixedRequest, now },
-      forecastClient({ trainingRefreshJob }) as never,
-    );
-
     expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
   });
 

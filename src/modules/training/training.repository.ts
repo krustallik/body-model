@@ -30,8 +30,14 @@ import {
 import type { ProgramReconcilePlan } from "./training.program-reconcile";
 import { ordinaryExternalWeightTonnageKg } from "./training.tonnage";
 import { historicalExerciseStableKey } from "./exercise-mapping-snapshot";
-import { calculateLoadAccountingWithBreakdownV1, LOAD_ACCOUNTING_METHOD_V1, LEGACY_LOAD_INTERPRETATION_V1, classifyPersistedExerciseIdentityV1, loadConfigV1Schema, type BodyweightReferenceV1, type IdentityStatusV1, type LoadAccountingOutputV1 } from "./load-accounting-v1";
+import { LOAD_ACCOUNTING_METHOD_V1, type BodyweightReferenceV1, type LoadAccountingOutputV1 } from "./load-accounting-v1";
 import { BODYWEIGHT_RESOLUTION_METHOD_V2 } from "./bodyweight-reference-v2";
+import {
+  buildAccountingInputFingerprintV1,
+  buildAccountingSnapshotPayloadV2,
+  buildSessionLoadAccountingCalculationV1,
+  reusableMassReferenceV1,
+} from "./training-accounting-candidate";
 import { buildMassResolutionIdentity, isPersistedLoadAccountingPayloadVersion, PERSISTED_LOAD_ACCOUNTING_PAYLOAD_V2, persistedPayloadFromUnknown, sha256Canonical } from "./persisted-load-accounting-v1";
 import { rebaseCurrentAccountingSnapshotTimestamp } from "./rebase-current-accounting-snapshot";
 import { resolveSessionHistoricalMassReferenceV1, resolveStrengthEnergyMassReferenceV1 } from "./session-mass-reference";
@@ -590,66 +596,6 @@ async function resolveSessionBodyweightReference(
       && exercise.sets.length > 0;
   })) return unavailable;
   return resolveSessionHistoricalMassReferenceV1(profileId, db, localDate, timeZone);
-}
-
-function calculateSessionLoadAccounting(
-  record: SessionDetailRecord,
-  localDate: string,
-  bodyweightReference: BodyweightReferenceV1,
-) {
-  return calculateLoadAccountingWithBreakdownV1({
-    sessionId: record.id,
-    localDate,
-    bodyweightReference,
-    exercises: record.exercises.map((exercise) => {
-      const stableKey = historicalExerciseStableKey(
-        exercise.muscleMappingSnapshot,
-        exercise.sourceExerciseCatalog?.stableKey,
-      );
-      const identityClass = classifyPersistedExerciseIdentityV1({
-        sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
-        snapshotStableKey: exercise.muscleMappingSnapshot ? stableKey : null,
-        catalogStableKey: exercise.sourceExerciseCatalog?.stableKey ?? null,
-      });
-      const identity: IdentityStatusV1 = identityClass === "canonical"
-        ? "canonical-snapshot"
-        : identityClass === "legacy" ? "known-legacy"
-          : identityClass === "custom" ? "custom" : "ambiguous";
-      const catalogCategory = identityClass === "canonical" || identityClass === "legacy"
-        ? recommendedResistanceTypeForCatalogStableKey(stableKey)
-        : exercise.resistanceType as ResistanceType;
-      const config = exercise.loadAccountingConfigSnapshot;
-      const configParsed = config == null ? null : loadConfigV1Schema.safeParse(config);
-      const configValue = configParsed?.success ? configParsed.data : config;
-      const provenance = configParsed?.success
-        ? {
-          kind: configParsed.data.configVersion === LEGACY_LOAD_INTERPRETATION_V1
-            ? "legacy-interpretation" as const : "session-snapshot" as const,
-          version: configParsed.data.configVersion,
-          stableKey: stableKey ?? undefined,
-        }
-        : undefined;
-      return {
-        sessionExerciseId: exercise.id,
-        exerciseOrder: exercise.sortOrder,
-        exerciseName: exercise.snapshotExerciseName,
-        identity: { status: identity, stableKey },
-        resistanceHint: catalogCategory === RESISTANCE.RESISTANCE_BAND ? "band-nominal" as const
-          : catalogCategory === RESISTANCE.BODYWEIGHT || catalogCategory === RESISTANCE.ASSISTANCE ? "bodyweight" as const
-            : "external" as const,
-        configSnapshot: configValue,
-        configProvenance: provenance,
-        sets: exercise.sets.map((set) => ({
-          strengthSetId: set.id,
-          setNumber: set.setNumber,
-          reps: set.reps,
-          weightKg: decimalToNumber(set.weightKg),
-          bandNominalResistanceKg: decimalToNumber(set.bandNominalResistanceKg),
-          override: set.loadAccountingOverride,
-        })),
-      };
-    }),
-  });
 }
 
 export function toSessionDto(
@@ -1871,15 +1817,7 @@ export class TrainingRepository {
         take: 20,
         select: { payloadVersion: true, payload: true },
       });
-      for (const candidate of previous) {
-        if (!isPersistedLoadAccountingPayloadVersion(candidate.payloadVersion)) continue;
-        const parsed = persistedPayloadFromUnknown(candidate.payload);
-        if (parsed && parsed.schemaVersion === candidate.payloadVersion
-            && parsed.massReference.status !== "unavailable") {
-          massReference = parsed.massReference;
-          break;
-        }
-      }
+      massReference = reusableMassReferenceV1(previous);
     }
     if (!massReference) {
       massReference = await resolveSessionBodyweightReference(
@@ -1891,7 +1829,13 @@ export class TrainingRepository {
       );
     }
 
-    const accounting = calculateSessionLoadAccounting(record, localDate, massReference);
+    const accounting = buildSessionLoadAccountingCalculationV1({
+      sessionId: record.id,
+      localDate,
+      bodyweightReference: massReference,
+      exercises: record.exercises,
+      historicalStableKey: historicalExerciseStableKey,
+    });
     const result = accounting.result;
     const breakdown = accounting.breakdown;
     const massResolutionIdentity = buildMassResolutionIdentity({
@@ -1900,35 +1844,13 @@ export class TrainingRepository {
       methodVersion: BODYWEIGHT_RESOLUTION_METHOD_V2,
       reference: massReference,
     });
-    const inputFingerprint = sha256Canonical({
-      effectiveLocalDate: localDate,
+    const inputFingerprint = buildAccountingInputFingerprintV1({
+      localDate,
       timeZone,
       timeZoneProvenance,
-      accountingMethodVersion: LOAD_ACCOUNTING_METHOD_V1,
-      massResolutionMethodVersion: BODYWEIGHT_RESOLUTION_METHOD_V2,
       massResolutionIdentity,
-      exercises: record.exercises.map((exercise) => ({
-        stableKey: historicalExerciseStableKey(
-          exercise.muscleMappingSnapshot,
-          exercise.sourceExerciseCatalog?.stableKey,
-        ),
-        identityStatus: classifyPersistedExerciseIdentityV1({
-          sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
-          snapshotStableKey: exercise.muscleMappingSnapshot
-            ? historicalExerciseStableKey(exercise.muscleMappingSnapshot, exercise.sourceExerciseCatalog?.stableKey)
-            : null,
-          catalogStableKey: exercise.sourceExerciseCatalog?.stableKey ?? null,
-        }),
-        resistanceType: exercise.resistanceType,
-        config: exercise.loadAccountingConfigSnapshot,
-        sets: [...exercise.sets].sort((left, right) => left.setNumber - right.setNumber).map((set) => ({
-          setNumber: set.setNumber,
-          reps: set.reps,
-          weightKg: decimalToNumber(set.weightKg),
-          bandNominalResistanceKg: decimalToNumber(set.bandNominalResistanceKg),
-          override: set.loadAccountingOverride,
-        })),
-      })),
+      exercises: record.exercises,
+      historicalStableKey: historicalExerciseStableKey,
     });
     return this.db.$transaction(async (tx) => {
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(profileId);
@@ -2042,25 +1964,20 @@ export class TrainingRepository {
         _max: { snapshotRevision: true },
       });
       const snapshotRevision = (aggregate._max.snapshotRevision ?? 0) + 1;
-      const payload = {
-        schemaVersion: PERSISTED_LOAD_ACCOUNTING_PAYLOAD_V2,
+      const parsedPayload = buildAccountingSnapshotPayloadV2({
         sessionId: record.id,
         snapshotRevision,
         accountingInputRevision: record.accountingInputRevision,
-        effectiveAccountingAt: effectiveAt.toISOString(),
-        effectiveLocalDate: localDate,
+        effectiveAt,
+        localDate,
         timeZone,
         timeZoneProvenance,
         inputFingerprint,
-        accountingMethodVersion: LOAD_ACCOUNTING_METHOD_V1,
-        massResolutionMethodVersion: BODYWEIGHT_RESOLUTION_METHOD_V2,
         massResolutionIdentity,
         massReference,
         result,
         breakdown,
-      };
-      const parsedPayload = persistedPayloadFromUnknown(payload);
-      if (!parsedPayload) throw new Error("generated Stage 02 payload failed strict validation");
+      });
 
       await tx.strengthSessionAccountingSnapshot.create({
         data: {

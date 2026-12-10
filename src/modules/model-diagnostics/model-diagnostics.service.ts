@@ -1,6 +1,5 @@
 import { prisma } from "@/lib/db/prisma";
-import type { ModelDatabaseClient } from "@/modules/model-episodes/model-episode.repository";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import { ModelRecoveryRepository } from "@/modules/model-recovery/model-recovery.repository";
@@ -20,10 +19,12 @@ export class TrainingRefreshPendingDiagnosticsError extends Error {
   }
 }
 
-export async function getModelDiagnostics(profileId: number, client: ModelDatabaseClient = prisma) {
+type ModelEpisodeClient = NonNullable<Parameters<typeof createModelEpisodeRepository>[1]>;
+
+export async function getModelDiagnostics(profileId: number, client: ModelEpisodeClient = prisma) {
   if (!Number.isInteger(profileId) || profileId <= 0) throw new Error("profileId must be a positive integer");
   const trainingFence = await readTrainingRefreshVisibilityFence(client, profileId);
-  const episodes = new ModelEpisodeRepository(profileId, client);
+  const episodes = createModelEpisodeRepository(profileId, client);
   const episode = await episodes.getActive();
   if (!episode) throw new NoActiveModelEpisodeError();
   const status = await episodes.status(episode.id);

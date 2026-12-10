@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const dependencies = vi.hoisted(() => ({ getActive: vi.fn(), status: vi.fn(), evidence: vi.fn(), recovery: vi.fn(), build: vi.fn() }));
+const dependencies = vi.hoisted(() => ({ repositoryConstructor: vi.fn(), getActive: vi.fn(), status: vi.fn(), evidence: vi.fn(), recovery: vi.fn(), build: vi.fn() }));
 const fence = vi.hoisted(() => ({ read: vi.fn(), pending: vi.fn(), changed: vi.fn(), owns: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
-vi.mock("@/modules/model-episodes/model-episode.repository", () => ({ ModelEpisodeRepository: class { getActive = dependencies.getActive; status = dependencies.status; } }));
+vi.mock("@/modules/model-episodes/model-episode.repository", () => ({ ModelEpisodeRepository: class { constructor(...args: unknown[]) { dependencies.repositoryConstructor(...args); } getActive = dependencies.getActive; status = dependencies.status; } }));
 vi.mock("@/modules/model-diagnostics/model-diagnostics.repository", () => ({ ModelDiagnosticsRepository: class { loadEvidence = dependencies.evidence; } }));
 vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({ ModelRecoveryRepository: class { latestStatus = dependencies.recovery; } }));
 vi.mock("@/modules/model-diagnostics/model-diagnostics", async (importOriginal) => {
@@ -51,6 +51,7 @@ describe("getModelDiagnostics", () => {
     dependencies.evidence.mockResolvedValue(evidence);
     dependencies.recovery.mockResolvedValue({ status: "recovered" });
     expect(await getModelDiagnostics(1)).toEqual({ ok: true });
+    expect(dependencies.repositoryConstructor).toHaveBeenCalledWith(1, {}, expect.any(Function));
     expect(dependencies.evidence).toHaveBeenCalledWith({ episodeId: 2, profileId: 1, historyStartDate: "2026-01-01", recentFromDate: "2026-07-29", recentToDate: "2026-08-25", latestModeledDate: "2026-08-25" });
     expect(dependencies.build).toHaveBeenCalledWith({ episode, status, evidence, windowStartDate: "2026-07-29", recovery: { status: "recovered" } });
   });

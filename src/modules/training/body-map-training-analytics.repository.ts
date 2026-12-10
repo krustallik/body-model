@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { SleepRepository } from "@/modules/health/sleep.repository";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
 import { summarizeBodyMapEnergyBalanceContextV1 } from "@/modules/training/body-map-energy-balance-context-v1";
 import {
   buildBodyMapTrainingAnalyticsV1,
@@ -20,7 +20,7 @@ export async function readBodyMapTrainingAnalyticsV1(
   now = new Date(),
   months?: BodyMapAnalyticsMonthsV1,
 ): Promise<BodyMapTrainingAnalyticsResponseV1> {
-  const modelEpisodes = new ModelEpisodeRepository(profileId);
+  const modelEpisodes = createModelEpisodeRepository(profileId);
   // Episode timezone improves date-only boundaries, but its lookup is not a
   // prerequisite for the underlying training analytics.
   const activeEpisode = await modelEpisodes.getActive().catch(() => null);

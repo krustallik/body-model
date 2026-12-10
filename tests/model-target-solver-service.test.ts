@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ForecastResult } from "@/modules/model-forecast/forecast.types";
 import { persistedEpisodeFixture } from "./model-episode-fixtures";
 
-const mocks = vi.hoisted(() => ({ getActive: vi.fn(), getById: vi.fn(), forecast: vi.fn() }));
+const mocks = vi.hoisted(() => ({ repositoryConstructor: vi.fn(), getActive: vi.fn(), getById: vi.fn(), forecast: vi.fn() }));
 
 vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
   ModelEpisodeRepository: class {
+    constructor(...args: unknown[]) { mocks.repositoryConstructor(...args); }
     getActive = mocks.getActive;
     getById = mocks.getById;
   },
@@ -80,6 +81,7 @@ describe("model target solver application service", () => {
 
   it("converts the local goal date to a 30-day horizon and uses search/final path counts", async () => {
     const result = await solveModelEpisodeTarget({ profileId: 1, ...request, now }, {} as never);
+    expect(mocks.repositoryConstructor).toHaveBeenCalledWith(1, {}, expect.any(Function));
     expect(result.status).toBe("solved");
     expect("goal" in result && result.goal.horizonDays).toBe(30);
     expect(mocks.forecast.mock.calls.every(([input]) => input.seed === 17 && input.horizonDays === 30)).toBe(true);

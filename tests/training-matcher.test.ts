@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { matchDiaryToWorkouts } from "@/modules/training/training.matcher";
+import {
+  autoMatchExclusionReason,
+  isMatchableStrengthWorkoutType,
+  matchDiaryToWorkouts,
+} from "@/modules/training/training.matcher";
 
 const session = {
   startAt: new Date("2026-09-17T16:02:00Z"),
@@ -107,5 +111,43 @@ describe("matchDiaryToWorkouts", () => {
       strength(5, "2026-09-17T16:18:00Z", "2026-09-17T17:05:00Z"),
     ]);
     expect(result.kind).toBe("NO_MATCH");
+  });
+});
+
+describe("strength matching eligibility", () => {
+  it("accepts only canonical traditional strength training", () => {
+    expect(isMatchableStrengthWorkoutType("Traditional Strength Training")).toBe(true);
+    expect(isMatchableStrengthWorkoutType("Stair Climbing")).toBe(false);
+    expect(isMatchableStrengthWorkoutType("Running")).toBe(false);
+  });
+
+  const eligible = {
+    status: "COMPLETED",
+    entryMode: "LIVE",
+    matchStatus: "PENDING",
+    matchMethod: null,
+    matchedWorkoutId: null,
+    webStartedAt: "2026-09-17T16:02:00.000Z",
+  } as const;
+
+  it("lets a completed live pending session be auto-matched", () => {
+    expect(autoMatchExclusionReason({ ...eligible })).toBeNull();
+  });
+
+  it("keeps manual, backfill, retrospective and unfinished sessions out of auto-matching", () => {
+    expect(autoMatchExclusionReason({ ...eligible, matchMethod: "MANUAL" })).toBe("manual_sticky");
+    expect(autoMatchExclusionReason({ ...eligible, matchMethod: "DIRECT_BACKFILL" })).toBe("direct_backfill_sticky");
+    expect(autoMatchExclusionReason({ ...eligible, entryMode: "RETROSPECTIVE" })).toBe("retrospective");
+    expect(autoMatchExclusionReason({ ...eligible, status: "ACTIVE" })).toBe("not_completed");
+    expect(autoMatchExclusionReason({ ...eligible, webStartedAt: null })).toBe("no_live_start");
+  });
+
+  it("keeps a settled automatic match and an unmatched auto session out of re-matching", () => {
+    expect(autoMatchExclusionReason({
+      ...eligible, matchStatus: "MATCHED", matchMethod: "AUTO", matchedWorkoutId: 7,
+    })).toBe("already_matched");
+    expect(autoMatchExclusionReason({
+      ...eligible, matchStatus: "UNMATCHED", matchMethod: "AUTO",
+    })).toBe("auto_unmatched");
   });
 });

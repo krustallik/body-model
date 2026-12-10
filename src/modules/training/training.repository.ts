@@ -30,10 +30,21 @@ import {
 import type { ProgramReconcilePlan } from "./training.program-reconcile";
 import { ordinaryExternalWeightTonnageKg } from "./training.tonnage";
 import { historicalExerciseStableKey } from "./exercise-mapping-snapshot";
-import { calculateLoadAccountingWithBreakdownV1, LOAD_ACCOUNTING_METHOD_V1, LEGACY_LOAD_INTERPRETATION_V1, classifyPersistedExerciseIdentityV1, loadConfigV1Schema, type BodyweightReferenceV1, type IdentityStatusV1, type LoadAccountingOutputV1 } from "./load-accounting-v1";
+import { LOAD_ACCOUNTING_METHOD_V1, type BodyweightReferenceV1, type LoadAccountingOutputV1 } from "./load-accounting-v1";
 import { BODYWEIGHT_RESOLUTION_METHOD_V2 } from "./bodyweight-reference-v2";
+import {
+  buildAccountingInputFingerprintV1,
+  buildAccountingSnapshotPayloadV2,
+  buildSessionLoadAccountingCalculationV1,
+  reusableMassReferenceV1,
+} from "./training-accounting-candidate";
 import { buildMassResolutionIdentity, isPersistedLoadAccountingPayloadVersion, PERSISTED_LOAD_ACCOUNTING_PAYLOAD_V2, persistedPayloadFromUnknown, sha256Canonical } from "./persisted-load-accounting-v1";
 import { rebaseCurrentAccountingSnapshotTimestamp } from "./rebase-current-accounting-snapshot";
+import {
+  nullableJsonInput,
+  TrainingProgramRepository,
+  type OrderedProgramExerciseWrite,
+} from "./training-program.repository";
 import { resolveSessionHistoricalMassReferenceV1, resolveStrengthEnergyMassReferenceV1 } from "./session-mass-reference";
 import { sessionPlanCompletion } from "./session-plan-completion";
 import {
@@ -70,7 +81,6 @@ import type {
   HistoricalStrengthWorkoutDto,
   MatchCandidateDto,
   MatchedWorkoutDto,
-  ProgramExerciseDto,
   ProgramVersionSummaryDto,
   StrengthSessionDto,
   StrengthSessionExerciseDto,
@@ -284,19 +294,6 @@ const catalogSelect = {
   currentLoadAccountingConfig: { select: { configVersion: true, configuration: true } },
 } satisfies Prisma.ExerciseCatalogSelect;
 
-const programExerciseSelect = {
-  id: true,
-  exerciseCatalogId: true,
-  sortOrder: true,
-  plannedSets: true,
-  plannedRepsMin: true,
-  plannedRepsMax: true,
-  plannedRir: true,
-  resistanceType: true,
-  loadAccountingConfigSnapshot: true,
-  exerciseCatalog: { select: { id: true, name: true } },
-} satisfies Prisma.ProgramExerciseSelect;
-
 const setSelect = {
   id: true,
   sessionExerciseId: true,
@@ -418,7 +415,6 @@ const sessionSummarySelect = {
 } satisfies Prisma.StrengthDiarySessionSelect;
 
 type CatalogRecord = Prisma.ExerciseCatalogGetPayload<{ select: typeof catalogSelect }>;
-type ProgramExerciseRecord = Prisma.ProgramExerciseGetPayload<{ select: typeof programExerciseSelect }>;
 type SetRecord = Prisma.StrengthSetGetPayload<{ select: typeof setSelect }>;
 type SessionExerciseRecord = Prisma.StrengthSessionExerciseGetPayload<{ select: typeof sessionExerciseSelect }>;
 type MatchedWorkoutRecord = Prisma.WorkoutGetPayload<{ select: typeof matchedWorkoutSelect }>;
@@ -506,21 +502,6 @@ function toCatalogDto(record: CatalogRecord): ExerciseCatalogDto {
   };
 }
 
-function toProgramExerciseDto(record: ProgramExerciseRecord): ProgramExerciseDto {
-  return {
-    id: record.id,
-    catalogId: record.exerciseCatalogId,
-    catalogName: record.exerciseCatalog.name,
-    order: record.sortOrder,
-    plannedSets: record.plannedSets,
-    plannedRepsMin: record.plannedRepsMin,
-    plannedRepsMax: record.plannedRepsMax,
-    plannedRir: record.plannedRir,
-    resistanceType: record.resistanceType as ResistanceType,
-    loadAccountingConfigSnapshot: record.loadAccountingConfigSnapshot ?? null,
-  };
-}
-
 function toSetDto(record: SetRecord): StrengthSetDto {
   return {
     id: record.id,
@@ -590,66 +571,6 @@ async function resolveSessionBodyweightReference(
       && exercise.sets.length > 0;
   })) return unavailable;
   return resolveSessionHistoricalMassReferenceV1(profileId, db, localDate, timeZone);
-}
-
-function calculateSessionLoadAccounting(
-  record: SessionDetailRecord,
-  localDate: string,
-  bodyweightReference: BodyweightReferenceV1,
-) {
-  return calculateLoadAccountingWithBreakdownV1({
-    sessionId: record.id,
-    localDate,
-    bodyweightReference,
-    exercises: record.exercises.map((exercise) => {
-      const stableKey = historicalExerciseStableKey(
-        exercise.muscleMappingSnapshot,
-        exercise.sourceExerciseCatalog?.stableKey,
-      );
-      const identityClass = classifyPersistedExerciseIdentityV1({
-        sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
-        snapshotStableKey: exercise.muscleMappingSnapshot ? stableKey : null,
-        catalogStableKey: exercise.sourceExerciseCatalog?.stableKey ?? null,
-      });
-      const identity: IdentityStatusV1 = identityClass === "canonical"
-        ? "canonical-snapshot"
-        : identityClass === "legacy" ? "known-legacy"
-          : identityClass === "custom" ? "custom" : "ambiguous";
-      const catalogCategory = identityClass === "canonical" || identityClass === "legacy"
-        ? recommendedResistanceTypeForCatalogStableKey(stableKey)
-        : exercise.resistanceType as ResistanceType;
-      const config = exercise.loadAccountingConfigSnapshot;
-      const configParsed = config == null ? null : loadConfigV1Schema.safeParse(config);
-      const configValue = configParsed?.success ? configParsed.data : config;
-      const provenance = configParsed?.success
-        ? {
-          kind: configParsed.data.configVersion === LEGACY_LOAD_INTERPRETATION_V1
-            ? "legacy-interpretation" as const : "session-snapshot" as const,
-          version: configParsed.data.configVersion,
-          stableKey: stableKey ?? undefined,
-        }
-        : undefined;
-      return {
-        sessionExerciseId: exercise.id,
-        exerciseOrder: exercise.sortOrder,
-        exerciseName: exercise.snapshotExerciseName,
-        identity: { status: identity, stableKey },
-        resistanceHint: catalogCategory === RESISTANCE.RESISTANCE_BAND ? "band-nominal" as const
-          : catalogCategory === RESISTANCE.BODYWEIGHT || catalogCategory === RESISTANCE.ASSISTANCE ? "bodyweight" as const
-            : "external" as const,
-        configSnapshot: configValue,
-        configProvenance: provenance,
-        sets: exercise.sets.map((set) => ({
-          strengthSetId: set.id,
-          setNumber: set.setNumber,
-          reps: set.reps,
-          weightKg: decimalToNumber(set.weightKg),
-          bandNominalResistanceKg: decimalToNumber(set.bandNominalResistanceKg),
-          override: set.loadAccountingOverride,
-        })),
-      };
-    }),
-  });
 }
 
 export function toSessionDto(
@@ -905,10 +826,6 @@ function jsonInput(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNu
   return value as Prisma.InputJsonValue;
 }
 
-function nullableJsonInput(value: Prisma.InputJsonValue | null): Prisma.InputJsonValue | typeof Prisma.DbNull {
-  return value === null ? Prisma.DbNull : value;
-}
-
 /**
  * Park rows on negative sortOrder before writing final positions so the
  * (sessionId, sortOrder) unique index cannot collide mid-reorder.
@@ -959,19 +876,57 @@ function moveWithin(orderedIds: readonly number[], exerciseId: number, position:
   return [...without.slice(0, target), exerciseId, ...without.slice(target)];
 }
 
-export type OrderedProgramExerciseWrite = {
-  exerciseCatalogId: number;
-  sortOrder: number;
-  plannedSets: number;
-  plannedRepsMin: number | null;
-  plannedRepsMax: number | null;
-  plannedRir: number | null;
-  resistanceType: ResistanceType;
-  loadAccountingConfigSnapshot: Prisma.InputJsonValue | null;
-};
+export type { OrderedProgramExerciseWrite } from "./training-program.repository";
 
 export class TrainingRepository {
-  constructor(private readonly db: PrismaClient = prisma) {}
+  private readonly programs: TrainingProgramRepository;
+
+  constructor(private readonly db: PrismaClient = prisma) {
+    this.programs = new TrainingProgramRepository(db);
+  }
+
+  listPrograms(options: {
+    profileId: number;
+    includeArchived?: boolean;
+  }): Promise<TrainingProgramSummaryDto[]> {
+    return this.programs.listPrograms(options);
+  }
+
+  getProgram(programId: number, profileId: number): Promise<TrainingProgramDto | null> {
+    return this.programs.getProgram(programId, profileId);
+  }
+
+  createProgramWithVersion(input: {
+    profileId: number;
+    name: string;
+    exercises: OrderedProgramExerciseWrite[];
+  }): Promise<TrainingProgramDto> {
+    return this.programs.createProgramWithVersion(input);
+  }
+
+  updateProgramWithNewVersion(input: {
+    programId: number;
+    profileId: number;
+    name?: string;
+    exercises?: OrderedProgramExerciseWrite[];
+  }): Promise<TrainingProgramDto | null> {
+    return this.programs.updateProgramWithNewVersion(input);
+  }
+
+  archiveProgram(
+    programId: number,
+    profileId: number,
+    archivedAt: Date = new Date(),
+  ): Promise<TrainingProgramDto | null> {
+    return this.programs.archiveProgram(programId, profileId, archivedAt);
+  }
+
+  listProgramVersions(
+    programId: number,
+    profileId: number,
+  ): Promise<ProgramVersionSummaryDto[] | null> {
+    return this.programs.listProgramVersions(programId, profileId);
+  }
 
   async listCatalog(options: {
     profileId: number;
@@ -1157,244 +1112,6 @@ export class TrainingRepository {
       });
       return true;
     });
-  }
-
-  async listPrograms(options: {
-    profileId: number;
-    includeArchived?: boolean;
-  }): Promise<TrainingProgramSummaryDto[]> {
-    const profileId = requireProfileId(options.profileId);
-    const rows = await this.db.trainingProgram.findMany({
-      where: {
-        profileId,
-        ...(options.includeArchived ? {} : { archivedAt: null }),
-      },
-      select: {
-        id: true,
-        name: true,
-        archivedAt: true,
-        currentVersionId: true,
-        createdAt: true,
-        updatedAt: true,
-        currentVersion: {
-          select: {
-            id: true,
-            versionNumber: true,
-            _count: { select: { exercises: true } },
-          },
-        },
-      },
-      orderBy: [{ archivedAt: "asc" }, { name: "asc" }, { id: "asc" }],
-    });
-
-    return rows.map((row) => ({
-      id: row.id,
-      name: row.name,
-      archivedAt: row.archivedAt?.toISOString() ?? null,
-      currentVersionId: row.currentVersionId,
-      currentVersionNumber: row.currentVersion?.versionNumber ?? null,
-      exerciseCount: row.currentVersion?._count.exercises ?? 0,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    }));
-  }
-
-  async getProgram(
-    programId: number,
-    profileId: number,
-  ): Promise<TrainingProgramDto | null> {
-    profileId = requireProfileId(profileId);
-    const row = await this.db.trainingProgram.findFirst({
-      where: { id: programId, profileId },
-      select: {
-        id: true,
-        name: true,
-        archivedAt: true,
-        currentVersionId: true,
-        createdAt: true,
-        updatedAt: true,
-        currentVersion: {
-          select: {
-            id: true,
-            versionNumber: true,
-            exercises: {
-              select: programExerciseSelect,
-              orderBy: { sortOrder: "asc" },
-            },
-          },
-        },
-      },
-    });
-    if (!row) return null;
-
-    return {
-      id: row.id,
-      name: row.name,
-      archivedAt: row.archivedAt?.toISOString() ?? null,
-      currentVersionId: row.currentVersionId,
-      currentVersionNumber: row.currentVersion?.versionNumber ?? null,
-      exercises: (row.currentVersion?.exercises ?? []).map(toProgramExerciseDto),
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    };
-  }
-
-  async createProgramWithVersion(input: {
-    profileId: number;
-    name: string;
-    exercises: OrderedProgramExerciseWrite[];
-  }): Promise<TrainingProgramDto> {
-    const profileId = requireProfileId(input.profileId);
-
-    const created = await this.db.$transaction(async (tx) => {
-      const program = await tx.trainingProgram.create({
-        data: { profileId, name: input.name },
-        select: { id: true },
-      });
-      const version = await tx.trainingProgramVersion.create({
-        data: {
-          profileId,
-          programId: program.id,
-          versionNumber: 1,
-          exercises: {
-            create: input.exercises.map((exercise) => ({
-              sortOrder: exercise.sortOrder,
-              plannedSets: exercise.plannedSets,
-              plannedRepsMin: exercise.plannedRepsMin,
-              plannedRepsMax: exercise.plannedRepsMax,
-              plannedRir: exercise.plannedRir,
-              resistanceType: exercise.resistanceType,
-              loadAccountingConfigSnapshot: nullableJsonInput(exercise.loadAccountingConfigSnapshot),
-              exerciseCatalog: {
-                connect: { profileId_id: { profileId, id: exercise.exerciseCatalogId } },
-              },
-              profile: { connect: { id: profileId } },
-            })),
-          },
-        },
-        select: { id: true },
-      });
-      await tx.trainingProgram.update({
-        where: { profileId_id: { profileId, id: program.id } },
-        data: { currentVersionId: version.id },
-      });
-      return program.id;
-    });
-
-    const dto = await this.getProgram(created, profileId);
-    if (!dto) throw new Error("created program missing after write");
-    return dto;
-  }
-
-  async updateProgramWithNewVersion(input: {
-    programId: number;
-    profileId: number;
-    name?: string;
-    exercises?: OrderedProgramExerciseWrite[];
-  }): Promise<TrainingProgramDto | null> {
-    const profileId = requireProfileId(input.profileId);
-
-    const updatedId = await this.db.$transaction(async (tx) => {
-      const existing = await tx.trainingProgram.findFirst({
-        where: { id: input.programId, profileId },
-        select: {
-          id: true,
-          name: true,
-          currentVersionId: true,
-          currentVersion: {
-            select: {
-              versionNumber: true,
-              exercises: {
-                select: {
-                  exerciseCatalogId: true,
-                  sortOrder: true,
-                  plannedSets: true,
-                  plannedRepsMin: true,
-                  plannedRepsMax: true,
-                  plannedRir: true,
-                  resistanceType: true,
-                  loadAccountingConfigSnapshot: true,
-                },
-                orderBy: { sortOrder: "asc" },
-              },
-            },
-          },
-        },
-      });
-      if (!existing) return null;
-
-      const nextName = input.name ?? existing.name;
-      const nextExercises =
-        input.exercises
-        ?? (existing.currentVersion?.exercises ?? []).map((exercise) => ({
-          exerciseCatalogId: exercise.exerciseCatalogId,
-          sortOrder: exercise.sortOrder,
-          plannedSets: exercise.plannedSets,
-          plannedRepsMin: exercise.plannedRepsMin,
-          plannedRepsMax: exercise.plannedRepsMax,
-          plannedRir: exercise.plannedRir,
-          resistanceType: exercise.resistanceType as ResistanceType,
-          loadAccountingConfigSnapshot: exercise.loadAccountingConfigSnapshot as Prisma.InputJsonValue | null,
-        }));
-
-      const nextVersionNumber = (existing.currentVersion?.versionNumber ?? 0) + 1;
-      const version = await tx.trainingProgramVersion.create({
-        data: {
-          profileId,
-          programId: existing.id,
-          versionNumber: nextVersionNumber,
-          exercises: {
-            create: nextExercises.map((exercise) => ({
-              sortOrder: exercise.sortOrder,
-              plannedSets: exercise.plannedSets,
-              plannedRepsMin: exercise.plannedRepsMin,
-              plannedRepsMax: exercise.plannedRepsMax,
-              plannedRir: exercise.plannedRir,
-              resistanceType: exercise.resistanceType,
-              loadAccountingConfigSnapshot: nullableJsonInput(exercise.loadAccountingConfigSnapshot),
-              exerciseCatalog: {
-                connect: { profileId_id: { profileId, id: exercise.exerciseCatalogId } },
-              },
-              profile: { connect: { id: profileId } },
-            })),
-          },
-        },
-        select: { id: true },
-      });
-
-      await tx.trainingProgram.update({
-        where: { profileId_id: { profileId, id: existing.id } },
-        data: {
-          name: nextName,
-          currentVersionId: version.id,
-        },
-      });
-
-      return existing.id;
-    });
-
-    if (updatedId == null) return null;
-    return this.getProgram(updatedId, profileId);
-  }
-
-  async archiveProgram(
-    programId: number,
-    profileId: number,
-    archivedAt: Date = new Date(),
-  ): Promise<TrainingProgramDto | null> {
-    profileId = requireProfileId(profileId);
-    const existing = await this.db.trainingProgram.findFirst({
-      where: { id: programId, profileId },
-      select: { id: true, archivedAt: true },
-    });
-    if (!existing) return null;
-    if (existing.archivedAt) return this.getProgram(programId, profileId);
-
-    await this.db.trainingProgram.update({
-      where: { profileId_id: { profileId, id: programId } },
-      data: { archivedAt },
-    });
-    return this.getProgram(programId, profileId);
   }
 
   async getActiveSession(profileId: number): Promise<StrengthSessionDto | null> {
@@ -1871,15 +1588,7 @@ export class TrainingRepository {
         take: 20,
         select: { payloadVersion: true, payload: true },
       });
-      for (const candidate of previous) {
-        if (!isPersistedLoadAccountingPayloadVersion(candidate.payloadVersion)) continue;
-        const parsed = persistedPayloadFromUnknown(candidate.payload);
-        if (parsed && parsed.schemaVersion === candidate.payloadVersion
-            && parsed.massReference.status !== "unavailable") {
-          massReference = parsed.massReference;
-          break;
-        }
-      }
+      massReference = reusableMassReferenceV1(previous);
     }
     if (!massReference) {
       massReference = await resolveSessionBodyweightReference(
@@ -1891,7 +1600,13 @@ export class TrainingRepository {
       );
     }
 
-    const accounting = calculateSessionLoadAccounting(record, localDate, massReference);
+    const accounting = buildSessionLoadAccountingCalculationV1({
+      sessionId: record.id,
+      localDate,
+      bodyweightReference: massReference,
+      exercises: record.exercises,
+      historicalStableKey: historicalExerciseStableKey,
+    });
     const result = accounting.result;
     const breakdown = accounting.breakdown;
     const massResolutionIdentity = buildMassResolutionIdentity({
@@ -1900,35 +1615,13 @@ export class TrainingRepository {
       methodVersion: BODYWEIGHT_RESOLUTION_METHOD_V2,
       reference: massReference,
     });
-    const inputFingerprint = sha256Canonical({
-      effectiveLocalDate: localDate,
+    const inputFingerprint = buildAccountingInputFingerprintV1({
+      localDate,
       timeZone,
       timeZoneProvenance,
-      accountingMethodVersion: LOAD_ACCOUNTING_METHOD_V1,
-      massResolutionMethodVersion: BODYWEIGHT_RESOLUTION_METHOD_V2,
       massResolutionIdentity,
-      exercises: record.exercises.map((exercise) => ({
-        stableKey: historicalExerciseStableKey(
-          exercise.muscleMappingSnapshot,
-          exercise.sourceExerciseCatalog?.stableKey,
-        ),
-        identityStatus: classifyPersistedExerciseIdentityV1({
-          sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
-          snapshotStableKey: exercise.muscleMappingSnapshot
-            ? historicalExerciseStableKey(exercise.muscleMappingSnapshot, exercise.sourceExerciseCatalog?.stableKey)
-            : null,
-          catalogStableKey: exercise.sourceExerciseCatalog?.stableKey ?? null,
-        }),
-        resistanceType: exercise.resistanceType,
-        config: exercise.loadAccountingConfigSnapshot,
-        sets: [...exercise.sets].sort((left, right) => left.setNumber - right.setNumber).map((set) => ({
-          setNumber: set.setNumber,
-          reps: set.reps,
-          weightKg: decimalToNumber(set.weightKg),
-          bandNominalResistanceKg: decimalToNumber(set.bandNominalResistanceKg),
-          override: set.loadAccountingOverride,
-        })),
-      })),
+      exercises: record.exercises,
+      historicalStableKey: historicalExerciseStableKey,
     });
     return this.db.$transaction(async (tx) => {
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(profileId);
@@ -2042,25 +1735,20 @@ export class TrainingRepository {
         _max: { snapshotRevision: true },
       });
       const snapshotRevision = (aggregate._max.snapshotRevision ?? 0) + 1;
-      const payload = {
-        schemaVersion: PERSISTED_LOAD_ACCOUNTING_PAYLOAD_V2,
+      const parsedPayload = buildAccountingSnapshotPayloadV2({
         sessionId: record.id,
         snapshotRevision,
         accountingInputRevision: record.accountingInputRevision,
-        effectiveAccountingAt: effectiveAt.toISOString(),
-        effectiveLocalDate: localDate,
+        effectiveAt,
+        localDate,
         timeZone,
         timeZoneProvenance,
         inputFingerprint,
-        accountingMethodVersion: LOAD_ACCOUNTING_METHOD_V1,
-        massResolutionMethodVersion: BODYWEIGHT_RESOLUTION_METHOD_V2,
         massResolutionIdentity,
         massReference,
         result,
         breakdown,
-      };
-      const parsedPayload = persistedPayloadFromUnknown(payload);
-      if (!parsedPayload) throw new Error("generated Stage 02 payload failed strict validation");
+      });
 
       await tx.strengthSessionAccountingSnapshot.create({
         data: {
@@ -4149,38 +3837,6 @@ export class TrainingRepository {
       },
     });
     return { ...program, version };
-  }
-
-  /** Null when the program does not exist for this profile. */
-  async listProgramVersions(
-    programId: number,
-    profileId: number,
-  ): Promise<ProgramVersionSummaryDto[] | null> {
-    profileId = requireProfileId(profileId);
-    const program = await this.db.trainingProgram.findFirst({
-      where: { id: programId, profileId },
-      select: { id: true },
-    });
-    if (!program) return null;
-
-    const rows = await this.db.trainingProgramVersion.findMany({
-      where: { programId, profileId },
-      select: {
-        id: true,
-        programId: true,
-        versionNumber: true,
-        createdAt: true,
-        _count: { select: { exercises: true } },
-      },
-      orderBy: [{ versionNumber: "desc" }],
-    });
-    return rows.map((row) => ({
-      id: row.id,
-      programId: row.programId,
-      versionNumber: row.versionNumber,
-      exerciseCount: row._count.exercises,
-      createdAt: row.createdAt.toISOString(),
-    }));
   }
 
   async loadProgramForStart(programId: number, profileId: number) {

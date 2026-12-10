@@ -1,5 +1,15 @@
 import { canonicalizeWorkoutType } from "@/model/activity/workout-energy";
-import { MATCH_THRESHOLDS } from "./training.constants";
+import {
+  ENTRY_MODE,
+  MATCH_METHOD,
+  MATCH_STATUS,
+  MATCH_THRESHOLDS,
+  SESSION_STATUS,
+  type EntryMode,
+  type MatchMethod,
+  type MatchStatus,
+  type SessionStatus,
+} from "./training.constants";
 
 export type MatchInterval = {
   startAt: Date;
@@ -84,6 +94,43 @@ function scoreCandidate(
     durationRelativeDelta,
     strong,
   };
+}
+
+/**
+ * The single eligibility rule for a Garmin workout to take part in strength
+ * matching or diary creation. Only canonical traditional-strength-training qualifies.
+ */
+export function isMatchableStrengthWorkoutType(type: string): boolean {
+  return isCanonicalStrength(type);
+}
+
+export type AutoMatchSessionFacts = {
+  status: SessionStatus;
+  entryMode: EntryMode;
+  matchStatus: MatchStatus;
+  matchMethod: MatchMethod | null;
+  matchedWorkoutId: number | null;
+  webStartedAt: string | Date | null;
+};
+
+/**
+ * Why automatic matching must leave a session alone, or null when it may run.
+ * Manual and direct-backfill links are sticky; retrospective sessions and
+ * sessions without a live start have no interval to search around.
+ */
+export function autoMatchExclusionReason(session: AutoMatchSessionFacts): string | null {
+  if (session.status !== SESSION_STATUS.COMPLETED) return "not_completed";
+  if (session.entryMode === ENTRY_MODE.RETROSPECTIVE) return "retrospective";
+  if (session.matchMethod === MATCH_METHOD.MANUAL) return "manual_sticky";
+  if (session.matchMethod === MATCH_METHOD.DIRECT_BACKFILL) return "direct_backfill_sticky";
+  if (session.matchStatus === MATCH_STATUS.UNMATCHED && session.matchMethod === MATCH_METHOD.AUTO) {
+    return "auto_unmatched";
+  }
+  if (session.webStartedAt === null) return "no_live_start";
+  if (session.matchStatus === MATCH_STATUS.MATCHED && session.matchedWorkoutId != null) {
+    return "already_matched";
+  }
+  return null;
 }
 
 /**

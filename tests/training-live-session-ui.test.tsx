@@ -232,6 +232,8 @@ describe("Live training session mobile UI", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
+      // The device-sections switch lookup is not part of the session request order.
+      if (url === "/api/v1/profile") return Response.json({ profile: null });
       requestOrder.push(`${method} ${url}`);
       if (url.includes("/history")) return Response.json({ entries: [] });
       if (url.endsWith("/exercises/1/sets") && method === "POST") return delayedCreate.promise;

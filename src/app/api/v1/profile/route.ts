@@ -3,6 +3,8 @@ import { profileRepository } from "@/modules/profile/profile.repository";
 import { HealthSyncPreferencesPatchSchema, ProfileInputSchema } from "@/modules/profile/profile.schema";
 import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local-demo-mode";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
+import { trainingService } from "@/modules/training/training.service";
+import { logEvent, errorKind } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
 
@@ -62,6 +64,15 @@ export async function PATCH(request: Request): Promise<Response> {
       parsed.data.healthSyncPreferences,
     );
     if (!profile) return Response.json({ error: "profile_not_found" }, { status: 404 });
+    if (patch.watchForStrengthTraining === false) {
+      // Sessions already waiting for a watch stop waiting. A failure here must not undo the saved switch:
+      // the 24-hour timeout still closes them.
+      try {
+        await trainingService.settleAllPendingMatchWaits(principal.profileId);
+      } catch (error) {
+        logEvent("warn", "watch_switch_settle_failed", { errorType: errorKind(error) });
+      }
+    }
     return Response.json({ profile }, { headers: { "cache-control": "no-store" } });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });

@@ -12,7 +12,10 @@ const authAccess = vi.hoisted(() => ({
   originRejected: vi.fn(() => Response.json({ error: "origin_rejected" }, { status: 403 })),
 }));
 
+const trainingService = vi.hoisted(() => ({ settleAllPendingMatchWaits: vi.fn() }));
+
 vi.mock("@/modules/profile/profile.repository", () => ({ profileRepository }));
+vi.mock("@/modules/training/training.service", () => ({ trainingService }));
 vi.mock("@/modules/auth/access", () => authAccess);
 
 import { GET, PATCH, PUT } from "@/app/api/v1/profile/route";
@@ -90,6 +93,22 @@ describe("/api/v1/profile", () => {
     const response = await PATCH(patchRequest(body));
     expect(response.status).toBe(400);
     expect(profileRepository.patchHealthSyncPreferences).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting for the watch on finished sessions when the watch switch is turned off", async () => {
+    profileRepository.patchHealthSyncPreferences.mockResolvedValue(profile);
+    trainingService.settleAllPendingMatchWaits.mockResolvedValue(2);
+    const off = await PATCH(patchRequest({ healthSyncPreferences: { watchForStrengthTraining: false } }));
+    expect(off.status).toBe(200);
+    expect(trainingService.settleAllPendingMatchWaits).toHaveBeenCalledWith(42);
+
+    trainingService.settleAllPendingMatchWaits.mockClear();
+    await PATCH(patchRequest({ healthSyncPreferences: { watchForStrengthTraining: true } }));
+    expect(trainingService.settleAllPendingMatchWaits).not.toHaveBeenCalled();
+
+    trainingService.settleAllPendingMatchWaits.mockRejectedValue(new Error("boom"));
+    const failing = await PATCH(patchRequest({ healthSyncPreferences: { watchForStrengthTraining: false } }));
+    expect(failing.status).toBe(200);
   });
 
   it("refuses sleep phases while sleep duration is off, and accepts them when duration is on or sent along", async () => {

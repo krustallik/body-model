@@ -59,6 +59,7 @@ import { SessionAccountingPanel } from "../../session-accounting-panel";
 import { ExercisePicker } from "../../exercise-picker";
 import { EXERCISE_PICKER_URL_PARAMS, openExercisePickerUrl, resolveExercisePickerMovement, updateExercisePickerUrl, useExercisePickerOpenFromUrl } from "../../exercise-picker-url-state";
 import { safeTrainingReturnHref } from "../../training-url-state";
+import { useWatchStrengthTrainingEnabled } from "@/app/use-health-sync-preferences";
 import styles from "../../training.module.css";
 import {
   listSetCreateOperations,
@@ -133,6 +134,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   const [editingSetId, setEditingSetId] = useState<number | null>(null);
   const [additionalLoadDirtySetId, setAdditionalLoadDirtySetId] = useState<number | null>(null);
   const [candidates, setCandidates] = useState<MatchCandidateDto[]>([]);
+  const watchEnabled = useWatchStrengthTrainingEnabled();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingCreateOperation, setPendingCreateOperation] = useState<StoredSetCreateOperation | null>(null);
@@ -632,7 +634,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   }, [exerciseIndex, exercises.length, pathname, router, searchParams, session]);
 
   useEffect(() => {
-    if (!session || session.status === SESSION_STATUS.ACTIVE) return;
+    if (!session || session.status === SESSION_STATUS.ACTIVE || !watchEnabled) return;
     let cancelled = false;
     async function loadCandidates() {
       try {
@@ -648,7 +650,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     return () => {
       cancelled = true;
     };
-  }, [session, sessionId]);
+  }, [session, sessionId, watchEnabled]);
 
   async function saveSet() {
     if (!session || !current || saveInFlightRef.current) return;
@@ -1927,12 +1929,13 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           uk={uk}
           intlLocale={intlLocale}
           sessionPace={sessionPace}
+          showWatch={watchEnabled}
           energyReadError={energyReadError}
           onRetryEnergyRead={() => { void load(true).then(() => setEnergyReadAttempt((value) => value + 1)); }}
         />
 
         <div className={styles.sessionDetailBody}>
-        <SessionMatchPanel
+        {watchEnabled && <SessionMatchPanel
           session={session}
           candidates={candidates}
           busy={busy}
@@ -1941,7 +1944,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           onMatchWorkout={(workoutId) => void matchWorkout({ workoutId })}
           onMarkUnmatched={() => void matchWorkout({ workoutId: null })}
           onResumePending={() => void matchWorkout({ action: "resume-pending" })}
-        />
+        />}
 
         <SessionExercisesPanel
           exercises={exercises}

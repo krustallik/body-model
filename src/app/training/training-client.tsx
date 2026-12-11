@@ -27,6 +27,7 @@ import {
   storeStepperCreateOperation,
   type StoredStepperCreateOperation,
 } from "@/app/training/set-create-operation-store";
+import { useWatchStrengthTrainingEnabled } from "@/app/use-health-sync-preferences";
 import styles from "./training.module.css";
 
 type StepperCreatePayload = {
@@ -95,6 +96,7 @@ export function TrainingClient() {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
   const router = useRouter();
+  const watchEnabled = useWatchStrengthTrainingEnabled();
   const [active, setActive] = useState<StrengthSessionDto | null>(null);
   const [programs, setPrograms] = useState<TrainingProgramSummaryDto[]>([]);
   const [listsRevision, setListsRevision] = useState(0);
@@ -694,15 +696,21 @@ export function TrainingClient() {
           <p className={styles.eyebrow}>{uk ? "Щоденник тренувань" : "Training diary"}</p>
           <h1>{uk ? "Тренування" : "Training"}</h1>
           <p className={styles.intro}>
-            {uk
-              ? "Силові програми, степер, історичні записи та зіставлення з Garmin."
-              : "Strength programs, stepper workouts, historical backfill, and Garmin matching."}
+            {watchEnabled
+              ? (uk
+                ? "Силові програми, степер, історичні записи та зіставлення з Garmin."
+                : "Strength programs, stepper workouts, historical backfill, and Garmin matching.")
+              : (uk
+                ? "Силові програми, степер і щоденник тренувань."
+                : "Strength programs, stepper workouts and the training diary.")}
           </p>
         </div>
         <div className={styles.rowActions}>
-          <Link className={styles.infoButton} href={`/training/backfill?returnTo=${encodeURIComponent(hubReturnHref)}`}>
-            {uk ? "Історія Garmin" : "Garmin history"}
-          </Link>
+          {watchEnabled && (
+            <Link className={styles.infoButton} href={`/training/backfill?returnTo=${encodeURIComponent(hubReturnHref)}`}>
+              {uk ? "Історія Garmin" : "Garmin history"}
+            </Link>
+          )}
           <Link className={styles.primaryButton} href={`/training/programs/new?returnTo=${encodeURIComponent(hubReturnHref)}`}>
             {uk ? "Нова програма" : "New program"}
           </Link>
@@ -713,7 +721,7 @@ export function TrainingClient() {
       {notice && <p className={styles.emptyCompact} role="status">{notice}</p>}
 
       <div className={styles.stack}>
-        <TrainingAttentionPanel uk={uk} intlLocale={intlLocale} refreshVersion={listsRevision} />
+        {watchEnabled && <TrainingAttentionPanel uk={uk} intlLocale={intlLocale} refreshVersion={listsRevision} />}
         <div className={`${styles.trainingHubGrid} ${styles.trainingPrimaryGrid}`}>
         {active ? <section className={`${styles.panel} ${styles.panelActive}`} aria-label={uk ? "Активна сесія" : "Active session"}>
           <div className={styles.panelHeader}>
@@ -836,6 +844,7 @@ export function TrainingClient() {
           refreshVersion={listsRevision}
           busySessionId={busySessionId}
           onDeleteSession={deleteSession}
+          showMatchStatus={watchEnabled}
         />
 
         <section className={`${styles.panel} ${styles.panelInfo}`} aria-label={uk ? "Тренування на степері" : "Stepper workouts"}>

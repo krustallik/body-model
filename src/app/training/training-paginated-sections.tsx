@@ -69,10 +69,13 @@ export function TrainingRecentSessionsPanel({
   refreshVersion,
   busySessionId,
   onDeleteSession,
+  showMatchStatus = true,
 }: {
   uk: boolean;
   intlLocale: string;
   refreshVersion: number;
+  /** False when "strength training from watch" is off: sessions carry no match badge. */
+  showMatchStatus?: boolean;
   busySessionId: number | null;
   onDeleteSession: (sessionId: number) => void;
 }) {
@@ -126,7 +129,9 @@ export function TrainingRecentSessionsPanel({
       <div className={styles.panelHeader}>
         <div>
           <h2>{uk ? "Нещодавні силові сесії" : "Recent strength sessions"}</h2>
-          <p>{uk ? "Дата, програма, тривалість, зіставлення" : "Date, program, duration, match state"}</p>
+          <p>{showMatchStatus
+            ? (uk ? "Дата, програма, тривалість, зіставлення" : "Date, program, duration, match state")
+            : (uk ? "Дата, програма, тривалість" : "Date, program, duration")}</p>
         </div>
       </div>
       <div className={styles.panelBody} aria-busy={loading}>
@@ -161,7 +166,7 @@ export function TrainingRecentSessionsPanel({
                       )}
                     </p>
                   </div>
-                  <span className={matchBadgeClass(session.matchStatus)}>{matchStatusLabel(session.matchStatus, uk)}</span>
+                  {showMatchStatus && <span className={matchBadgeClass(session.matchStatus)}>{matchStatusLabel(session.matchStatus, uk)}</span>}
                 </div>
                 <div className={styles.denseCardActions}>
                   {(session.status === "COMPLETED" || session.status === "CANCELLED") && (

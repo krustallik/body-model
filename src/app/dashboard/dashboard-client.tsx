@@ -71,8 +71,9 @@ function eventTime(instant: string | null, locale: string, uk = false): string {
   }).format(new Date(instant));
 }
 
-function workSourceCopy(source: TrainingDayEventFact["source"], uk: boolean): string {
-  if (source === "matched") return uk ? "Garmin і щоденник тренування" : "Garmin and training diary";
+function workSourceCopy(source: TrainingDayEventFact["source"], uk: boolean, watchEnabled: boolean): string {
+  if (source === "matched" && watchEnabled) return uk ? "Garmin і щоденник тренування" : "Garmin and training diary";
+  if (source === "matched") return uk ? "Щоденник тренування" : "Training diary";
   if (source === "diary") return uk ? "Щоденник тренування" : "Training diary";
   return uk ? "Запис активності" : "Activity record";
 }
@@ -167,6 +168,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
   const workRequestSequence = useRef(0);
   const restingHeartRate = dashboard.restingHeartRate;
   const sleep = dashboard.sleep;
+  const showWatch = dashboard.healthSyncPreferences?.watchForStrengthTraining ?? true;
   const showSleep = dashboard.healthSyncPreferences?.sleepDuration ?? true;
   const showSleepPhases = dashboard.healthSyncPreferences?.sleepPhases ?? true;
   const showRestingHeartRate = dashboard.healthSyncPreferences?.restingHeartRate ?? true;
@@ -320,7 +322,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
 
       {!demoMode && attentionError && <div className={styles.errorBanner} role="alert">{uk ? "Не вдалося перевірити зіставлення." : "Could not check workout matches."}</div>}
       {!demoMode && activeSessionError && <div className={styles.errorBanner} role="alert">{uk ? "Не вдалося перевірити активну сесію." : "Could not check the active workout."}</div>}
-      {showMatchPriority && matchAttentionCard}
+      {showMatchPriority && showWatch && matchAttentionCard}
       {showActiveSessionPriority && activeSessionCard}
 
       {error && <div className={styles.errorBanner} role="alert">{error}</div>}
@@ -374,7 +376,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                           : <time dateTime={event.occurrenceAt}>{eventTime(event.occurrenceAt, intlLocale, uk)}</time>}
                       </summary>
                       <dl>
-                        <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk)}</dd></div>
+                        <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk, showWatch)}</dd></div>
                         <div><dt>{uk ? "Тривалість" : "Duration"}</dt><dd>{event.durationMinutes === null ? (uk ? "Невідома" : "Unknown") : `${formatMetric(event.durationMinutes, intlLocale)} ${uk ? "хв" : "min"}`}</dd></div>
                         <div><dt>{uk ? "Активна енергія" : "Active energy"}</dt><dd>{event.activeEnergyKcal === null ? "—" : `${formatMetric(event.activeEnergyKcal, intlLocale)} kcal`}</dd></div>
                         {event.diarySessionId !== null && <div><dt>{uk ? "Запис" : "Diary"}</dt><dd><Link href={`/training/sessions/${event.diarySessionId}?returnTo=${encodeURIComponent("/dashboard")}`}>{uk ? "Відкрити деталі" : "Open details"}</Link></dd></div>}

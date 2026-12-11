@@ -56,10 +56,13 @@ export function SessionSourcesPanel({
   sessionPace,
   energyReadError,
   onRetryEnergyRead,
+  showWatch = true,
 }: {
   session: StrengthSessionDto;
   uk: boolean;
   intlLocale: string;
+  /** False when "strength training from watch" is off: no matching status and no device section. */
+  showWatch?: boolean;
   sessionPace: ReturnType<typeof summarizeLiveSessionPace>;
   energyReadError: string | null;
   onRetryEnergyRead: () => void;
@@ -69,9 +72,9 @@ export function SessionSourcesPanel({
       <div className={styles.panelHeader}>
         <div>
           <h2>{uk ? "Джерела" : "Sources"}</h2>
-          <p>{uk ? "Щоденник і Garmin окремо" : "Diary and Garmin kept separate"}</p>
+          <p>{showWatch ? (uk ? "Щоденник і Garmin окремо" : "Diary and Garmin kept separate") : (uk ? "Запис щоденника" : "Diary entry")}</p>
         </div>
-        <span className={
+        {showWatch && <span className={
           session.matchStatus === MATCH_STATUS.MATCHED ? styles.badgeSuccess
             : session.matchStatus === MATCH_STATUS.AMBIGUOUS ? styles.badgeWarning
               : session.matchStatus === MATCH_STATUS.UNMATCHED ? styles.badgeWarning
@@ -79,7 +82,7 @@ export function SessionSourcesPanel({
                   : styles.badgeMuted
         }>
           {matchStatusLabel(session.matchStatus, uk)}
-        </span>
+        </span>}
       </div>
       <div className={`${styles.panelBody} ${styles.sectionSplit}`}>
         <section>
@@ -140,7 +143,7 @@ export function SessionSourcesPanel({
             </div>
           </dl>
         </section>
-        <section>
+        {showWatch && <section>
           <h3>{uk ? "Garmin / пристрій" : "Garmin / device"}</h3>
           {session.matchedWorkout ? (
             <dl className={styles.metaGrid}>
@@ -178,7 +181,7 @@ export function SessionSourcesPanel({
               {uk ? "Немає зіставленого workout з пристрою." : "No matched device workout."}
             </p>
           )}
-        </section>
+        </section>}
       </div>
     </section>
   );

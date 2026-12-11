@@ -28,6 +28,7 @@ import * as relativeMuscleShadowService from "@/modules/model-episodes/experimen
 import * as unifiedPublicationService from "@/modules/model-episodes/unified-experimental-physiology-state.service";
 
 type MockDb = {
+  profile: { findUnique: ReturnType<typeof vi.fn> };
   exerciseCatalog: {
     findMany: ReturnType<typeof vi.fn>;
   };
@@ -118,6 +119,7 @@ function buildDb(): MockDb {
       findMany: vi.fn(),
       findUnique: vi.fn(),
     },
+    profile: { findUnique: vi.fn().mockResolvedValue({ healthSyncPreferences: {} }) },
     modelEpisode: { findMany: vi.fn().mockResolvedValue([]) },
     activeEnergyCanonicalEvent: {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
@@ -1723,6 +1725,35 @@ describe("TrainingService matching cases", () => {
     const result = requireFinishedSession(await service.finishSession(50, 1));
     expect(result.matchStatus).toBe(MATCH_STATUS.PENDING);
     expect(result.matchMethod).toBeNull();
+  });
+
+  it("watch switch off: a waiting session is settled as unmatched and no watch workout is searched", async () => {
+    const pending = sessionDetail({
+      status: SESSION_STATUS.COMPLETED,
+      webEndedAt: new Date("2026-09-17T17:18:00Z"),
+      matchStatus: MATCH_STATUS.PENDING,
+      matchMethod: null,
+      matchedWorkoutId: null,
+    });
+    const repository = {
+      findPendingCompletedSessionsOverlapping: vi.fn().mockResolvedValue([pending]),
+      getSession: vi.fn().mockResolvedValue(pending),
+      isWatchMatchingEnabled: vi.fn().mockResolvedValue(false),
+      findWorkoutsNearInterval: vi.fn(),
+      applyMatchResult: vi.fn().mockResolvedValue(undefined),
+    };
+    const offService = new TrainingService(prisma, repository as never);
+
+    await offService.afterHealthSyncMatch("2026-09-17", { profileId: 1 });
+
+    expect(repository.findWorkoutsNearInterval).not.toHaveBeenCalled();
+    expect(repository.applyMatchResult).toHaveBeenCalledWith(expect.objectContaining({
+      sessionId: 50,
+      matchStatus: MATCH_STATUS.UNMATCHED,
+      matchMethod: MATCH_METHOD.AUTO,
+      matchedWorkoutId: null,
+      expectedCurrentMatch: { matchStatus: MATCH_STATUS.PENDING, matchMethod: null, matchedWorkoutId: null },
+    }));
   });
 
   it("source separation: diary DTO keeps snapshot/sets separate from matched workout fields", async () => {

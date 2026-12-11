@@ -81,6 +81,22 @@ export class ModelDiagnosticsRepository {
     const experimentalEnergySummary = energySummary
       ? { ...energySummary, recentTypicalMaintenanceKcalPerDay: recentAverageMaintenanceKcalPerDay }
       : null;
+    const energyWindows = ([7, 14, 28] as const).map((days) => {
+      if (latestEnergyDay === null) return { days, maintenanceKcalPerDay: null, restingKcalPerDay: null, eligibleDays: 0 };
+      const from = addCalendarDays(latestEnergyDay.date, -days + 1);
+      const inWindow = energySummaryDays.filter((day) => day.date >= from && day.date <= latestEnergyDay.date);
+      const tdee = inWindow.flatMap((day) => day.productionTdeeKcalPerDay === null ? [] : [day.productionTdeeKcalPerDay]);
+      const rmr = inWindow.flatMap((day) => day.dynamicRmrKcalPerDay === null ? [] : [day.dynamicRmrKcalPerDay]);
+      // Require at least half of the window so a couple of stray days are not shown as a period average.
+      const minimum = Math.ceil(days / 2);
+      const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+      return {
+        days,
+        maintenanceKcalPerDay: tdee.length >= minimum ? mean(tdee) : null,
+        restingKcalPerDay: rmr.length >= minimum ? mean(rmr) : null,
+        eligibleDays: tdee.length,
+      };
+    });
     return {
       modeledDayCount,
       completeDayCount,
@@ -91,6 +107,7 @@ export class ModelDiagnosticsRepository {
       weightObservationCount,
       fullHistoryWeightObservationCount,
       ...(experimentalEnergySummary === null ? {} : { experimentalEnergySummary }),
+      energyWindows,
       energyHistory: {
         latestModeledDay: latestModeledDay && (latestModeledDay.status === "complete" || latestModeledDay.status === "incomplete")
           ? { date: latestModeledDay.date, status: latestModeledDay.status, expenditureKcalPerDay: latestModeledDay.energyExpenditureKcal }

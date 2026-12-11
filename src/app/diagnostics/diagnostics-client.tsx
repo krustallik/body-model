@@ -16,10 +16,8 @@ import {
   noActiveModelPresentation,
   recalculateCompletionMessage,
   recalculateModelPresentation,
-  forecastAccuracyEvidence,
   type RecalculationPublicationStatus,
 } from "@/modules/model-forecast/forecast-ui";
-import { RecentHabitsCard } from "./recent-habits-card";
 import styles from "./diagnostics.module.css";
 
 const EMPTY_DIAGNOSTICS: DiagnosticsDto = {
@@ -139,36 +137,48 @@ function gateLabel(gate: DiagnosticGate, uk: boolean) {
   const labels = uk ? {
     "offset-observations": "Скільки зважувань для простого підлаштування", "offset-span": "Скільки днів історії для простого підлаштування",
     "full-observations": "Скільки зважувань для повного підлаштування", "full-span": "Скільки днів історії для повного підлаштування",
-    "activity-standard-deviation": "Наскільки різний рух день у день", "activity-coefficient-of-variation": "Наскільки відносний розкид руху",
+    "activity-standard-deviation": "Різниця руху між днями", "activity-coefficient-of-variation": "Різниця руху відносно середнього",
   } : {
     "offset-observations": "Weigh-ins for simple tuning", "offset-span": "History span for simple tuning",
     "full-observations": "Weigh-ins for full tuning", "full-span": "History span for full tuning",
-    "activity-standard-deviation": "How varied movement is day to day", "activity-coefficient-of-variation": "Relative movement spread",
+    "activity-standard-deviation": "Movement difference between days", "activity-coefficient-of-variation": "Movement difference relative to average",
   };
   return labels[gate.id];
 }
 
 function gateHelp(gate: DiagnosticGate, uk: boolean) {
+  if (gate.id === "offset-observations" || gate.id === "full-observations") return uk
+    ? "Скільки днів із вашим зважуванням модель може використати для звірки. Зліва — скільки є, справа — скільки потрібно."
+    : "How many days with your weigh-in the model can use for checking. Left is what you have; the second figure is what is needed.";
   if (gate.id === "offset-span" || gate.id === "full-span") return uk
-    ? "Це календарний проміжок між придатними зважуваннями для калібрування, а не кількість повних модельних днів. Покриття рахує змодельовані дні у своєму вікні; калібруванню потрібні окремі спостереження ваги."
-    : "This is the calendar span between usable weigh-ins for calibration, not the number of complete modeled days. Coverage counts modeled days in its own window; calibration needs separate weight observations.";
+    ? "Це календарний проміжок між першим і останнім придатним зважуванням, а не кількість повних модельних днів."
+    : "This is the calendar span between the first and last usable weigh-in, not the number of complete modeled days.";
   if (gate.id === "activity-standard-deviation") return uk
-    ? "Показує, наскільки відрізнялися витрати на рух у різні дні. Щоб модель могла відокремити вплив активності від інших причин зміни ваги, потрібно щонайменше 75 ккал/день стандартного відхилення. «—» означає, що показник ще неможливо надійно порахувати."
-    : "Shows how much movement expenditure differed between days. At least 75 kcal/day of standard deviation is needed to separate activity from other weight changes. A dash means it cannot yet be estimated reliably.";
+    ? "Наскільки сильно відрізнялися ваші витрати на рух у різні дні, у ккал/день. Щоб модель могла відокремити вплив руху від інших причин зміни ваги, різниця має бути не менше потрібної. «—» означає, що показник ще неможливо надійно порахувати."
+    : "How much your movement expenditure differed between days, in kcal/day. For the model to separate movement from other causes of weight change, the difference must reach the required level. A dash means it cannot yet be estimated reliably.";
   if (gate.id === "activity-coefficient-of-variation") return uk
-    ? "Це розкид руху відносно вашого середнього рівня активності. Поріг 0,2 означає, що денна активність має змінюватися приблизно на 20% від середнього. «—» означає, що для розрахунку ще замало придатних днів."
-    : "This is movement variation relative to your average activity. A 0.2 threshold means daily activity should vary by roughly 20% of the average. A dash means there are not enough usable days yet.";
+    ? "Та сама різниця руху, але у відсотках від вашого середнього рівня активності. 20% означає, що денна активність має змінюватися приблизно на п’яту частину від середньої. «—» означає, що придатних днів ще замало."
+    : "The same movement difference as a percentage of your average activity. 20% means daily activity should vary by about a fifth of the average. A dash means there are not enough usable days yet.";
   return null;
+}
+
+function gateValue(value: number | null, unit: DiagnosticGate["unit"], uk: boolean) {
+  if (value === null) return "—";
+  if (unit === "coefficient-of-variation") return `${Math.round(value * 100)}%`;
+  if (unit === "kcal/day-sd") return `${Math.round(value)} ${uk ? "ккал/день" : "kcal/day"}`;
+  if (unit === "days") return `${Math.round(value)} ${uk ? "дн." : "days"}`;
+  return String(Math.round(value));
+}
+
+function energyForWindow(data: DiagnosticsDto | null, days: 7 | 14 | 28): { days: number; maintenance: number | null; resting: number | null } {
+  const window = data?.energyWindows?.find((item) => item.days === days);
+  if (window) return { days, maintenance: window.maintenanceKcalPerDay, resting: window.restingKcalPerDay };
+  const legacy = data?.experimentalEnergySummary;
+  return { days: 28, maintenance: legacy?.recentTypicalMaintenanceKcalPerDay ?? null, resting: legacy?.restingRmrKcalPerDay ?? null };
 }
 
 function formatDiagnosticDate(value: string, locale: string) {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
-}
-
-function modeledDayStatusLabel(status: "complete" | "incomplete" | null, uk: boolean) {
-  if (status === "complete") return uk ? "розрахунок повний" : "calculation complete";
-  if (status === "incomplete") return uk ? "розрахунок неповний" : "calculation incomplete";
-  return uk ? "статус недоступний" : "status unavailable";
 }
 
 function recoveryStatusLabel(status: DiagnosticsDto["recovery"]["status"], uk: boolean) {
@@ -182,21 +192,33 @@ function recoveryStatusLabel(status: DiagnosticsDto["recovery"]["status"], uk: b
   return labels[status];
 }
 
-function calibrationReasonLabel(reason: string, uk: boolean) {
-  const labels: Record<string, string> = uk ? {
-    "incomplete-simulation-day": "Неповні модельні дні не дозволили перевірити кандидата.",
-    "insufficient-activity-variation": "Рух змінювався недостатньо, щоб окремо оцінити його масштаб.",
-    "weak-two-parameter-identifiability": "За цією історією не вдалося надійно розділити зсув калорій і масштаб руху.",
-    "parameter-at-bound": "Кандидат уперся в межу параметра; типові налаштування залишено.",
-    "validation-improvement-too-small": "Кандидат недостатньо покращив відкладену перевірку.",
-  } : {
-    "incomplete-simulation-day": "Incomplete modeled days prevented candidate validation.",
-    "insufficient-activity-variation": "Movement varied too little to estimate its scale separately.",
-    "weak-two-parameter-identifiability": "The history could not reliably distinguish a calorie offset from movement scaling.",
-    "parameter-at-bound": "The candidate reached a parameter bound; typical settings were kept.",
-    "validation-improvement-too-small": "The candidate did not improve held-out validation enough.",
+function calibrationReasonLabel(reason: string, uk: boolean): { text: string; help: string } {
+  const labels: Record<string, { uk: [string, string]; en: [string, string] }> = {
+    "incomplete-simulation-day": {
+      uk: ["Неповні модельні дні не дозволили перевірити кандидата.", "У частині днів не вистачило даних (наприклад, калорій), тому модель не змогла чесно перевірити підібрані значення."],
+      en: ["Incomplete modeled days prevented candidate validation.", "Some days lacked data (for example calories), so the model could not fairly validate the tuned values."],
+    },
+    "insufficient-activity-variation": {
+      uk: ["Рух змінювався недостатньо, щоб окремо оцінити його масштаб.", "Щоб відрізнити вплив руху від інших причин зміни ваги, активність має помітно різнитися між днями. Зараз вона майже однакова."],
+      en: ["Movement varied too little to estimate its scale separately.", "To tell movement apart from other causes of weight change, activity has to differ clearly between days. Right now it is almost constant."],
+    },
+    "weak-two-parameter-identifiability": {
+      uk: ["За цією історією не вдалося надійно розділити зсув калорій і масштаб руху.", "Модель підбирає два числа: загальну поправку калорій і силу впливу руху. Якщо різні пари чисел однаково добре пояснюють вашу вагу, їх не можна відрізнити, і підлаштування відхиляється."],
+      en: ["The history could not reliably distinguish a calorie offset from movement scaling.", "The model fits two numbers: an overall calorie correction and the strength of movement’s effect. If different pairs explain your weight equally well, they cannot be told apart and the tuning is rejected."],
+    },
+    "parameter-at-bound": {
+      uk: ["Кандидат уперся в межу параметра; типові налаштування залишено.", "Найкраще значення опинилося на краю дозволеного діапазону (поправка калорій до ±500 ккал/день, рух 0,5–1,5×). Це ознака, що дані не звужують відповідь надійно."],
+      en: ["The candidate reached a parameter bound; typical settings were kept.", "The best value landed on the edge of the allowed range (calorie correction up to ±500 kcal/day, movement 0.5–1.5×). That suggests the data do not pin the answer down reliably."],
+    },
+    "validation-improvement-too-small": {
+      uk: ["Кандидат недостатньо покращив відкладену перевірку.", "Модель відклала останні дні й перевірила на них підібрані значення. Вони майже не покращили передбачення ваги порівняно з типовими."],
+      en: ["The candidate did not improve held-out validation enough.", "The model set the most recent days aside and tested the tuned values on them. They barely improved weight predictions compared with typical settings."],
+    },
   };
-  return labels[reason] ?? (uk ? "Причину цього рішення не збережено." : "The reason for this decision was not recorded.");
+  const found = labels[reason];
+  if (found) { const [text, help] = uk ? found.uk : found.en; return { text, help }; }
+  const fallback = uk ? "Причину цього рішення не збережено." : "The reason for this decision was not recorded.";
+  return { text: fallback, help: fallback };
 }
 
 function personalizationCopy(personalization: DiagnosticsDto["personalization"], uk: boolean) {
@@ -214,39 +236,36 @@ function personalizationCopy(personalization: DiagnosticsDto["personalization"],
     "fully-calibrated": ["Full calibration accepted", "The calorie offset and movement scale passed internal validation."],
     "defaults-retained": ["Typical settings kept", "The candidate was rejected; active parameters did not change."],
   };
-  const eligibility = personalization.calibrationDecision.attemptEligibility;
   const outcome = personalization.calibrationDecision.outcome;
-  const eligibilityCopy = uk ? {
-    ineligible: "Технічні критерії спроби ще не виконані.",
-    "offset-only": "Виконані критерії для спроби простого калібрування; повне калібрування ще не має всіх потрібних даних.",
-    full: "Виконані технічні критерії для спроби повного калібрування; це не доводить його точність.",
-  } : {
-    ineligible: "Technical criteria for a calibration attempt are not met yet.",
-    "offset-only": "The simple-calibration attempt criteria are met; full calibration still lacks one or more required inputs.",
-    full: "Technical criteria for a full-calibration attempt are met; this does not prove accuracy.",
-  };
   const outcomeCopy = uk ? {
-    "not-attempted": "Результат: калібрування не запускалося.", invalid: "Результат: кандидат не перевірено через некоректні дані.",
-    rejected: "Результат: кандидат відхилено; активні налаштування збережено.",
-    "accepted-offset": "Результат: прийнято лише загальний зсув.", "accepted-full": "Результат: прийнято зсув і масштаб руху.",
+    "not-attempted": "Типові значення: підлаштування ще не запускалося.", invalid: "Типові значення: частину днів не вдалося порахувати.",
+    rejected: "Типові значення: підібрані значення не пройшли перевірку.",
+    "accepted-offset": "Підібрано загальну поправку калорій.", "accepted-full": "Підібрано поправку калорій і масштаб руху.",
   } : {
-    "not-attempted": "Outcome: calibration was not attempted.", invalid: "Outcome: candidate was not validated because the data were invalid.",
-    rejected: "Outcome: candidate rejected; active settings were retained.",
-    "accepted-offset": "Outcome: only the overall offset was accepted.", "accepted-full": "Outcome: the offset and movement scale were accepted.",
+    "not-attempted": "Typical values: tuning has not run yet.", invalid: "Typical values: some days could not be calculated.",
+    rejected: "Typical values: the tuned values did not pass validation.",
+    "accepted-offset": "An overall calorie correction was fitted.", "accepted-full": "A calorie correction and a movement scale were fitted.",
+  };
+  const outcomeHelp = uk ? {
+    "not-attempted": "Історії поки замало навіть для спроби. Модель користується типовими значеннями для дорослої людини, а прогноз усе одно рахується.",
+    invalid: "Деякі дні не вдалося безпечно порахувати, тому перевірити підлаштування не можна. Модель лишається на типових значеннях.",
+    rejected: "Модель спробувала підлаштуватися під вас, але перевірка на останніх днях не показала надійного покращення. Тому активні значення не змінено.",
+    "accepted-offset": "Модель знайшла, наскільки ваші реальні витрати відрізняються від типових, і вносить одну постійну поправку в калорії. Реакція на рух лишилася типовою.",
+    "accepted-full": "Модель підібрала і постійну поправку калорій, і те, наскільки сильно рух впливає на ваші витрати.",
+  } : {
+    "not-attempted": "There is not enough history even to try. The model uses typical values for an adult, and the forecast is still calculated.",
+    invalid: "Some days could not be calculated safely, so the tuning cannot be validated. The model stays on typical values.",
+    rejected: "The model tried to tune itself to you, but validation on the latest days showed no reliable improvement. Active values were not changed.",
+    "accepted-offset": "The model found how far your real expenditure is from typical and applies one constant calorie correction. The response to movement stays typical.",
+    "accepted-full": "The model fitted both a constant calorie correction and how strongly movement affects your expenditure.",
   };
   return {
     title: copy[status][0],
     detail: copy[status][1],
-    eligibility: eligibilityCopy[eligibility],
     outcome: outcomeCopy[outcome],
+    outcomeHelp: outcomeHelp[outcome],
     reasons: personalization.calibrationDecision.reasons.map((reason) => calibrationReasonLabel(reason, uk)),
   };
-}
-
-function currentStateTitle(status: DiagnosticsDto["currentState"]["status"], uk: boolean) {
-  if (status === "available") return uk ? "Поточна оцінка є" : "Current estimate is ready";
-  if (status === "awaiting-recovery") return uk ? "Чекаємо, поки закриється пропуск" : "Waiting for a data gap to close";
-  return uk ? "Поточної оцінки ще немає" : "No current estimate yet";
 }
 
 function forecastReasonLabel(reason: string, uk: boolean) {
@@ -261,25 +280,6 @@ function forecastReasonLabel(reason: string, uk: boolean) {
     return uk ? "Спочатку потрібно закрити пропуск у даних" : "A data gap must be closed first";
   }
   return labels[reason] ?? reason;
-}
-
-function limitationCopy(id: DiagnosticsDto["limitations"][number]["id"], uk: boolean) {
-  const values = uk ? {
-    "latent-state-not-scale-reading": "Поточна вага — внутрішня оцінка моделі, а не «що покажуть ваги завтра вранці».",
-    "future-behavior-conditional": "Прогноз залежить від того, який режим ви обрали далі.",
-    "measurement-noise-not-modeled": "Діапазон прогнозу не включає звичайну похибку вагів.",
-    "parameter-uncertainty-not-modeled": "Діапазон ще не включає всі можливі помилки налаштувань моделі.",
-    "hold-ecf": "Швидкі зміни рідини в тілі (наприклад від солі) модель зараз не рахує.",
-    "long-horizon-numerical-quality": "Прогноз на рік перевіряється окремо й може бути грубішим.",
-  } : {
-    "latent-state-not-scale-reading": "Current weight is the model’s internal estimate, not “what the scale will show tomorrow morning.”",
-    "future-behavior-conditional": "The forecast depends on the routine you choose next.",
-    "measurement-noise-not-modeled": "Forecast ranges do not include ordinary scale noise.",
-    "parameter-uncertainty-not-modeled": "Ranges do not yet include every possible model-setting error.",
-    "hold-ecf": "Fast body-fluid shifts (for example from salt) are not calculated right now.",
-    "long-horizon-numerical-quality": "A one-year forecast is checked per run and may be rougher.",
-  };
-  return values[id];
 }
 
 function refreshStageLabel(stage: string | null, uk: boolean): string | null {
@@ -328,6 +328,7 @@ export function DiagnosticsClient() {
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshStage, setRefreshStage] = useState<string | null>(null);
   const [diagnosticsCurrent, setDiagnosticsCurrent] = useState(false);
+  const [energyWindowDays, setEnergyWindowDays] = useState<7 | 14 | 28>(28);
 
   const loadDiagnostics = useCallback(async (signal?: AbortSignal) => {
     const response = await fetchCurrentModelRead("/api/diagnostics", {
@@ -676,7 +677,6 @@ export function DiagnosticsClient() {
   }
 
   const personalization = data ? personalizationCopy(data.personalization, uk) : null;
-  const accuracyEvidence = forecastAccuracyEvidence(locale);
   const needsRecalculation = data
     ? modelNeedsRecalculation({
       daysModeled: data.dataContinuity.modeledDayCount,
@@ -684,6 +684,7 @@ export function DiagnosticsClient() {
       currentPredictedWeightKg: data.currentState.predictedWeightKg,
     })
     : false;
+  const energy = energyForWindow(data, energyWindowDays);
   const actionLabel = noActiveModel ? noActiveCopy.primaryAction : recalculateCopy.action;
   const actionLoadingLabel = noActiveModel ? noActiveCopy.loadingAction : recalculateCopy.loadingAction;
   const hasCurrentDiagnostics = Boolean(data && diagnosticsCurrent && !refreshPending && !recalculating);
@@ -691,9 +692,8 @@ export function DiagnosticsClient() {
   return <main className={styles.page} aria-busy={refreshPending || recalculating}>
     <div className={styles.topbar}><Link className={styles.brand} href="/dashboard">BodyCast<span>{uk ? "Прозорість моделі" : "Model transparency"}</span></Link><AppNav active="diagnostics" /></div>
     <header className={styles.hero}>
-      <div><p className={styles.eyebrow}>{uk ? "Діагностика · не оцінка здоров’я" : "Diagnostics · not a health score"}</p><h1>{uk ? "Що модель знає — і чого не знає." : "What the model knows—and what it does not."}</h1><p>{uk ? "Тут кілька окремих перевірок: дані, підлаштування під вас, пропуски й прогноз. Одного спільного бала немає." : "There are several separate checks: data, tuning to you, gaps, and forecast. There is no single overall score."}</p></div>
+      <div><p className={styles.eyebrow}>{uk ? "Діагностика · не оцінка здоров’я" : "Diagnostics · not a health score"}</p><h1>{uk ? "Що модель знає — і чого не знає." : "What the model knows—and what it does not."}</h1></div>
     </header>
-    {hasCurrentDiagnostics && <aside className={styles.accuracyNotice} role="note"><strong>{accuracyEvidence.title}</strong><span>{accuracyEvidence.detail}</span></aside>}
     {!hasCurrentDiagnostics && !error && !refreshPending && !recalculating && <section className={styles.loading} role="status" aria-live="polite">{uk ? "Завантажуємо стан моделі…" : "Loading model status…"}</section>}
     {error && <section className={styles.error} role="status"><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : noActiveModel ? (uk ? "Модель ще не створена" : "Model not created yet") : (uk ? "Діагностика недоступна" : "Diagnostics unavailable")}</strong><span>{error}</span><div className={styles.actions}>
       {!noActiveModel && <button type="button" disabled={recalculating} onClick={() => { setError(null); setReadAttempt((value) => value + 1); }}>{uk ? "Повторити перевірку" : "Check again"}</button>}
@@ -707,111 +707,82 @@ export function DiagnosticsClient() {
     {hasCurrentDiagnostics && data && <>
       <section className={styles.recalculateBanner} aria-label={actionLabel}>
         <div><strong>{diagnosticsRecalculateTitle({ noActiveModel, needsRecalculation, daysModeled: data.dataContinuity.modeledDayCount }, locale)}<HelpTip>{uk ? "Кнопка бере записи з таблиці «Історія», заново рахує фізіологічну модель, зберігає результат і за потреби сама оцінює стан після пропуску для Діагностики, Прогнозу та Цілі. Самі записи здоров’я вона не змінює." : "This reads Health History, recalculates the physiology model, saves results, and when needed estimates state after a data gap for Diagnostics, Forecast, and Goal. It does not edit health records."}</HelpTip></strong><span>{noActiveModel ? noActiveCopy.detail : recalculateCopy.hint}</span>{error && noActiveModel && <span>{error}</span>}</div>
-        <button type="button" className={needsRecalculation || noActiveModel ? styles.recalculatePrimary : styles.recalculateSecondary} disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button>
+        <button type="button" className={styles.recalculatePrimary} disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button>
       </section>
       {actionComplete ? (
         <p className={styles.actionComplete} role="status" aria-live="polite">{recalculateCompletionMessage(actionComplete, locale)}</p>
       ) : null}
 
       <section className={styles.overview} aria-label={uk ? "Огляд стану моделі" : "Model status overview"}>
-        <article data-kind="state" data-level={data.currentState.level}>
-          <div className={styles.cardTop}><span>{uk ? "Поточна оцінка" : "Current estimate"}<HelpTip>{uk ? "Внутрішня оцінка складу тіла після останнього порахованого дня. Вона може не збігатися з ранковим показом вагів через воду, їжу та шум вимірювання." : "The internal body-state estimate after the latest calculated day. It can differ from a morning weigh-in because of water, food, and measurement noise."}</HelpTip></span><b>{levelLabel(data.currentState.level, uk)}</b></div>
-          <strong>{currentStateTitle(data.currentState.status, uk)}</strong>
-          <p>{uk ? "Тип стартової оцінки" : "Starting estimate type"}: {data.currentState.source ? <ModelStateSource value={data.currentState.source} uk={uk} /> : "—"}</p>
-          <a className={styles.modelViewAction} href="#model-estimate-details">{uk ? "Переглянути модель" : "View model"}</a>
-        </article>
-        <article data-kind="coverage" data-level={data.dataContinuity.level}>
-          <div className={styles.cardTop}><span>{uk ? "Покриття · вся модельна історія" : "Coverage · full model history"}<HelpTip>{uk ? "Діапазон і лічильники охоплюють поточний, придатний для читання префікс від початку епізоду моделі до останнього змодельованого дня. Календарні дні, модельні дні та зважування мають різні знаменники." : "The range and counts cover the current readable model prefix from the episode start through the latest modeled day. Calendar days, modeled days, and weigh-ins use different denominators."}</HelpTip></span><b>{levelLabel(data.dataContinuity.level, uk)}</b></div>
-          <strong>{data.episode.id === 0 ? (uk ? "Історію ще не пораховано" : "History not calculated yet") : `${data.dataContinuity.fullHistory.completeDayCount}/${data.dataContinuity.fullHistory.modeledDayCount} ${uk ? "повних модельних днів" : "complete modeled days"}`}</strong>
-          <p>{data.episode.id === 0 ? (uk ? "Записи здоров’я ще не стали модельними днями." : "Health records have not become modeled days yet.") : `${data.dataContinuity.fullHistory.startDate} — ${data.dataContinuity.fullHistory.endDate ?? "—"} · ${data.dataContinuity.fullHistory.calendarDayCount} ${uk ? "календарних днів" : "calendar days"}`}</p>
-          <p>{data.episode.id === 0 ? "" : `${data.dataContinuity.fullHistory.incompleteDayCount} ${uk ? "неповних" : "incomplete"} · ${data.dataContinuity.fullHistory.unmodeledCalendarDayCount} ${uk ? "без модельного дня" : "without a model day"} · ${data.dataContinuity.fullHistory.weightObservationCount} ${uk ? "днів зі зважуванням" : "weigh-in days"}`}</p>
-          <p>{data.episode.id === 0 ? "" : `${uk ? "Харчування" : "Nutrition"}: ${data.dataContinuity.fullHistory.observedNutritionDayCount} ${uk ? "спостережених" : "observed"} · ${data.dataContinuity.fullHistory.imputedNutritionDayCount} ${uk ? "заповнених" : "imputed"} · ${data.dataContinuity.fullHistory.unresolvedNutritionDayCount} ${uk ? "невирішених" : "unresolved"}`}</p>
-        </article>
         <article data-kind="personalization" data-level={data.personalization.level}>
-          <div className={styles.cardTop}><span>{uk ? "Персоналізація" : "Personalization"}<HelpTip>{uk ? "Модель порівнює прогнозовану й записану вагу. За достатньої тривалості та різноманітності історії вона може обережно скоригувати енергобаланс і реакцію на активність." : "The model compares predicted and logged weight. With enough long and varied history, it can cautiously tune energy balance and activity response."}</HelpTip></span><b>{levelLabel(data.personalization.level, uk)}</b></div>
+          <div className={styles.cardTop}><span>{uk ? "Підлаштування під вас" : "Tuning to you"}<HelpTip>{uk ? "Модель порівнює прогнозовану й записану вагу. За достатньої тривалості та різноманітності історії вона може обережно скоригувати енергобаланс і реакцію на активність. Інакше вона працює з типовими значеннями, і прогноз усе одно доступний." : "The model compares predicted and recorded weight. With enough varied history it can carefully adjust energy balance and its response to activity. Otherwise it uses typical values and the forecast is still available."}</HelpTip></span><b data-level={data.personalization.level}>{levelLabel(data.personalization.level, uk)}</b></div>
           <strong>{personalization?.title}</strong><p>{personalization?.detail}</p>
         </article>
         <article data-kind="availability" data-level={data.forecastReadiness.level}>
-          <div className={styles.cardTop}><span>{uk ? "Доступність сценарію" : "Scenario availability"}</span><b>{data.forecastReadiness.allowed ? (uk ? "Доступний" : "Available") : levelLabel(data.forecastReadiness.level, uk)}</b></div>
-          <strong>{data.forecastReadiness.allowed ? (uk ? "Сценарій можна розрахувати" : "Scenario can be calculated") : (uk ? "Зараз заблоковано" : "Currently blocked")}</strong>
-          <p>{data.forecastReadiness.initialStateSource ? <>{uk ? "Тип стартової оцінки" : "Starting estimate type"}: <ModelStateSource value={data.forecastReadiness.initialStateSource} uk={uk} /></> : data.forecastReadiness.reasons.map((reason) => forecastReasonLabel(reason, uk)).join(", ")}</p>
+          <div className={styles.cardTop}><span>{uk ? "Доступність сценарію" : "Scenario availability"}</span><b data-level={data.forecastReadiness.allowed ? "good" : data.forecastReadiness.level}>{data.forecastReadiness.allowed ? (uk ? "Так" : "Yes") : (uk ? "Ні" : "No")}</b></div>
+          <strong>{data.forecastReadiness.allowed ? (uk ? "Сценарій можна розрахувати" : "A scenario can be calculated") : noActiveModel ? noActiveCopy.title : (uk ? "Для сценарію потрібна актуальна оцінка" : "A current estimate is needed for a scenario")}</strong>
+          {!data.forecastReadiness.allowed && (noActiveModel
+            ? <p>{noActiveCopy.detail}</p>
+            : data.forecastReadiness.reasons.length > 0 && <ul className={styles.reasonList}>{data.forecastReadiness.reasons.map((reason) => <li key={reason}>{forecastReasonLabel(reason, uk)}</li>)}</ul>)}
+          <div className={styles.actions}><Link href="/forecast">{uk ? "Відкрити прогноз" : "Open forecast"}</Link><Link href="/history">{uk ? "Перевірити історію" : "Review history"}</Link></div>
         </article>
       </section>
 
       <section className={styles.modelWorkspace} aria-label={uk ? "Стан і походження оцінки" : "State and estimate sources"}>
         <article id="model-estimate-details" tabIndex={-1} className={`${styles.panel} ${styles.modelPanel} ${styles.modelEstimateAnchor}`} data-kind="state">
-          <p className={styles.eyebrow}>{uk ? "Оцінка моделі" : "Model estimate"}<HelpTip>{uk ? "Це розрахований внутрішній стан на кінець останнього обробленого дня, а не показ вагів. Вага моделі складається з окремо показаних компартментів." : "This is the calculated internal state at the end of the latest processed day, not a scale reading. Model weight is composed of the compartments shown below."}</HelpTip></p>
-          <h2>{uk ? "Що модель оцінює зараз" : "What the model estimates now"}</h2>
-          <div className={styles.currentWeight}><span>{uk ? "Розрахункова вага" : "Estimated weight"}</span><strong>{number(data.currentState.predictedWeightKg, 1)} kg</strong><small>{uk ? "Стан на останній змодельований день" : "State at latest modeled day"} · {modeledDayStatusLabel(data.energyHistory.latestModeledDay?.status ?? null, uk)}</small></div>
-          <dl className={styles.metrics}>
+          <p className={styles.eyebrow}>{uk ? "Оцінка моделі" : "Model estimate"}<HelpTip>{uk ? "Це розрахований внутрішній стан на кінець останнього обробленого дня, а не показ вагів. Ранкове зважування може відрізнятися через воду, їжу в травній системі та звичайну похибку вагів." : "This is the calculated internal state at the end of the latest processed day, not a scale reading. A morning weigh-in can differ because of water, food in the digestive system, and ordinary scale noise."}</HelpTip></p>
+          <h2>{uk ? "З чого складається вага моделі" : "What the model’s weight is made of"}</h2>
+          <dl className={styles.composition}>
+            <div data-total="true"><dt>{uk ? "Вага моделі" : "Model weight"}</dt><dd>{number(data.currentState.predictedWeightKg, 1)} kg</dd></div>
             <div><dt>{uk ? "Жир" : "Fat mass"}</dt><dd>{number(data.currentState.fatMassKg, 1)} kg</dd></div>
-            <div><dt>{uk ? "Нежирова тканина (без глікогену й ECF)" : "Lean tissue (excl. glycogen & ECF)"}<HelpTip>{uk ? "Компартмент leanTissueKg моделі Hall/Forbes — це не скелетний м’яз і не вся маса без жиру. Глікоген з водою та позаклітинна рідина показані окремо." : "Hall/Forbes leanTissueKg is not skeletal muscle and not all non-fat mass. Glycogen with water and extracellular fluid are shown separately."}</HelpTip></dt><dd>{number(data.currentState.leanTissueKg, 1)} kg</dd></div>
-            <div><dt>{uk ? "Глікоген, вода й ECF" : "Glycogen, water & ECF"}<HelpTip>{uk ? "Залишок, що замикає рівняння ваги: розрахункова вага − жир − нежирова тканина." : "The residual that closes the weight equation: estimated weight − fat − lean tissue."}</HelpTip></dt><dd>{number(data.currentState.glycogenAndExtracellularFluidMassKg, 1)} kg</dd></div>
+            <div><dt>{uk ? "Нежирова тканина" : "Lean tissue"}<HelpTip>{uk ? "Без глікогену й позаклітинної рідини. Це компартмент leanTissueKg моделі Hall/Forbes — не скелетний м’яз і не вся маса без жиру." : "Excluding glycogen and extracellular fluid. This is the Hall/Forbes leanTissueKg compartment, not skeletal muscle and not all fat-free mass."}</HelpTip></dt><dd>{number(data.currentState.leanTissueKg, 1)} kg</dd></div>
+            <div><dt>{uk ? "Глікоген, вода й ECF" : "Glycogen, water & ECF"}<HelpTip>{uk ? "Залишок, що замикає рівняння ваги: вага моделі − жир − нежирова тканина." : "The residual that closes the weight equation: model weight − fat − lean tissue."}</HelpTip></dt><dd>{number(data.currentState.glycogenAndExtracellularFluidMassKg, 1)} kg</dd></div>
           </dl>
-          <p className={styles.note}>{uk ? "Ранкове зважування може відрізнятися через воду, їжу в травній системі та звичайну похибку вагів." : "A morning weigh-in can differ because of water, food in the digestive system, and ordinary scale noise."}</p>
-          {(data.experimentalEnergySummary || data.energyHistory.latestModeledDay || data.energyHistory.previousCompletedDays.length > 0) && <div className={styles.energySummary} aria-label={uk ? "Додаткові оцінки енерговитрат" : "Additional energy estimates"}>
-            <p className={styles.subheading}>{uk ? "Енерговитрати" : "Energy use"}</p>
+          {(data.energyWindows || data.experimentalEnergySummary) && <div className={styles.energySummary} aria-label={uk ? "Енерговитрати" : "Energy use"}>
+            <div className={styles.energyHead}>
+              <p className={styles.subheading}>{uk ? "Енерговитрати" : "Energy use"}</p>
+              {data.energyWindows && <div className={styles.periodSwitch} role="group" aria-label={uk ? "Період усереднення" : "Averaging period"}>{([7, 14, 28] as const).map((days) => <button key={days} type="button" aria-pressed={energyWindowDays === days} onClick={() => setEnergyWindowDays(days)}>{days} {uk ? "дн." : "days"}</button>)}</div>}
+            </div>
             <dl className={styles.energyMetrics}>
-               <div><dt>{uk ? "Енерговитрати останнього змодельованого дня" : "Expenditure on latest modeled day"}<HelpTip>{uk ? "Оцінка моделі для конкретного останнього дня в історії. Це не вимір сьогоднішніх витрат." : "The model estimate for the exact latest day in history. It is not a measurement of today's expenditure."}</HelpTip></dt><dd>{data.energyHistory.latestModeledDay?.expenditureKcalPerDay === null || !data.energyHistory.latestModeledDay ? (uk ? "немає оцінки" : "estimate unavailable") : `${number(data.energyHistory.latestModeledDay.expenditureKcalPerDay)} kcal`}<small>{data.energyHistory.latestModeledDay?.date ? formatDiagnosticDate(data.energyHistory.latestModeledDay.date, intlLocale) : "—"}</small></dd></div>
-              {data.experimentalEnergySummary && <>
-                 <div><dt>{uk ? "Типова підтримка · середнє за 28 днів" : "Typical maintenance · 28-day average"}<HelpTip>{uk ? "Середнє арифметичне доступних модельних оцінок добових енерговитрат у ковзному календарному вікні на 28 днів, що закінчується останнім днем з оцінкою. Потрібно щонайменше 14 придатних модельних днів; відсутні дні не вважаються нулем. Це довгостроковий орієнтир моделі, а не точний припис калорій. Значення останнього дня може відрізнятися: це оцінка одного дня, тоді як середнє враховує придатні дні у вікні." : "The arithmetic mean of available modeled daily expenditure estimates in a rolling 28-calendar-day window ending on the latest day with an estimate. At least 14 eligible modeled days are required; missing days are not treated as zero. This is a long-term model reference, not an exact calorie prescription. The latest-day estimate can differ: it describes one day, while the average includes eligible days in the window."}</HelpTip></dt><dd>{number(data.experimentalEnergySummary.recentTypicalMaintenanceKcalPerDay)} kcal<small>{data.experimentalEnergySummary.typicalMaintenanceEligibleDays}/28 {uk ? "придатних модельних днів" : "eligible modeled days"}</small></dd></div>
-                <div><dt>{uk ? "Енерговитрати у спокої · RMR" : "Resting expenditure · RMR"}<HelpTip>{uk ? "Окремий компонент витрат у спокої; не включає повні добові витрати на рух і перетравлення їжі." : "The resting component only; it does not include total daily movement and digestion expenditure."}</HelpTip></dt><dd>{number(data.experimentalEnergySummary.restingRmrKcalPerDay)} kcal</dd></div>
-              </>}
+              <div><dt>{uk ? `Типова підтримка · середнє за ${energy.days} днів` : `Typical maintenance · ${energy.days}-day average`}<HelpTip>{uk ? "Середня добова витрата енергії за ці дні за оцінкою моделі: спокій, рух і перетравлення їжі. Дні без оцінки не враховуються." : "Average daily energy expenditure over these days according to the model: rest, movement, and digestion. Days without an estimate are skipped."}</HelpTip></dt><dd>{energy.maintenance === null ? "—" : `${Math.round(energy.maintenance)} kcal/${uk ? "день" : "day"}`}</dd></div>
+              <div><dt>{uk ? `Витрати у спокої · середнє за ${energy.days} днів` : `Resting expenditure · ${energy.days}-day average`}<HelpTip>{uk ? "Лише витрати у спокої (RMR); без руху й перетравлення їжі." : "The resting component only (RMR); it excludes movement and digestion."}</HelpTip></dt><dd>{energy.resting === null ? "—" : `${Math.round(energy.resting)} kcal/${uk ? "день" : "day"}`}</dd></div>
             </dl>
-            <section className={styles.energyHistory} aria-label={uk ? "Оцінки енерговитрат за сім календарних днів перед останнім модельним днем" : "Expenditure estimates for the seven calendar days before the latest modeled day"}>
-              <h3>{uk ? "Сім календарних днів перед останнім змодельованим днем" : "Seven calendar days before the latest modeled day"}</h3>
-              {data.energyHistory.previousCompletedDays.length > 0 ? <ul>{data.energyHistory.previousCompletedDays.map((day) => <li key={day.date}><time dateTime={day.date}>{formatDiagnosticDate(day.date, intlLocale)}</time><span>{uk ? "оцінка моделі" : "model estimate"}</span><strong>{day.expenditureKcalPerDay === null ? (uk ? "немає актуальної оцінки" : "no current estimate") : `${number(day.expenditureKcalPerDay)} kcal`}</strong></li>)}</ul> : <p>{uk ? "Актуальної енерговитрати за попередні дні немає." : "No current expenditure estimates are available for previous days."}</p>}
-              <p className={styles.note}>{uk ? "Показано саме сім дат безпосередньо перед останнім модельним днем. Неповні, відсутні або застарілі оцінки позначені як недоступні, а не як 0 kcal." : "These are the seven dates immediately before the latest modeled day; incomplete, missing, or stale estimates are marked unavailable, never as 0 kcal."}</p>
-            </section>
           </div>}
         </article>
         <article className={`${styles.panel} ${styles.coveragePanel}`} data-kind="coverage" data-level={data.dataContinuity.level}>
-          <div className={styles.sectionHead}><div><p className={styles.eyebrow}>{uk ? "Окреме ковзне вікно" : "Separate rolling window"}</p><h2>{uk ? "Харчування · до 28 календарних днів" : "Nutrition · up to 28 calendar days"}</h2></div><span className={styles.statusPill} data-level={data.dataContinuity.level}>{levelLabel(data.dataContinuity.level, uk)}</span></div>
-          <p className={styles.note}>{data.dataContinuity.windowStartDate && data.dataContinuity.windowEndDate ? `${data.dataContinuity.windowStartDate} — ${data.dataContinuity.windowEndDate}` : (uk ? "Немає актуального ковзного вікна" : "No current rolling window")}</p>
-          <p className={styles.coverageSummary}>{data.episode.id === 0 ? (uk ? "Історію ще не пораховано" : "History not calculated yet") : `${data.dataContinuity.completeDayCount}/${data.dataContinuity.modeledDayCount} ${uk ? "повних порахованих днів" : "complete calculated days"}`}</p>
-          <p className={styles.note}>{uk ? "Цей окремий 28-денний показник використовується для недавнього покриття й розрахунку підтримки. Повна історія показана окремо вище." : "This separate 28-day measure is used for recent coverage and maintenance estimates. Full model history is shown separately above."}</p>
+          <div className={styles.sectionHead}><div><h2>{uk ? "Харчування · останні 28 днів" : "Nutrition · last 28 days"}</h2></div><span className={styles.statusPill} data-level={data.dataContinuity.level}>{levelLabel(data.dataContinuity.level, uk)}</span></div>
           <div className={styles.provenance} aria-label={uk ? "Походження даних про калорії" : "Nutrition data provenance"}>
-            <span><i data-kind="observed" />{uk ? "Записано вами" : "Logged by you"}<b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.observedDayCount}</b></span>
-            <span><i data-kind="imputed" />{uk ? "Заповнено із сусідніх днів" : "Filled from nearby days"}<b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.imputedDayCount}</b></span>
-            <span><i data-kind="missing" />{uk ? "Без даних про калорії" : "Missing calories"}<b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.unresolvedDayCount}</b></span>
+            <span><i data-kind="observed" /><em>{uk ? "Дні з записаним харчуванням" : "Days with logged nutrition"}<HelpTip>{uk ? "Дні, за які ви самі внесли калорії та БЖВ." : "Days for which you logged calories and macros yourself."}</HelpTip></em><b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.observedDayCount}</b></span>
+            <span><i data-kind="imputed" /><em>{uk ? "Заповнено із сусідніх днів" : "Filled from nearby days"}<HelpTip>{uk ? "Якщо за день калорії не записані (наприклад, один день пропущено), модель підставляє значення сусідніх днів, щоб не обривати розрахунок. Такий день менш надійний." : "When a day has no logged calories (for example one skipped day), the model fills it from neighboring days so the calculation is not cut off. Such a day is less reliable."}</HelpTip></em><b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.imputedDayCount}</b></span>
+            <span><i data-kind="missing" /><em>{uk ? "Без даних про калорії" : "Missing calories"}<HelpTip>{uk ? "Дні, для яких калорій немає і безпечно підставити їх не вдалося." : "Days without calories that could not be filled safely."}</HelpTip></em><b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.unresolvedDayCount}</b></span>
           </div>
           <dl className={styles.coverageFacts}>
-            <div><dt>{uk ? "Неповні модельні дні у вікні" : "Incomplete modeled days in window"}</dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.incompleteDayCount}</dd></div>
-            <div><dt>{uk ? "Днів зі зважуванням у вікні" : "Weigh-in days in window"}</dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.weightObservationCount}</dd></div>
-            <div><dt>{uk ? "Невідомі інтервали" : "Unknown intervals"}</dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.unknownIntervalCount}</dd></div>
-            <div><dt>{uk ? "Дні, що потребують уточнення" : "Days needing clarification"}</dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.unresolvedDayCount}</dd></div>
+            <div><dt>{uk ? "Неповні модельні дні" : "Incomplete modeled days"}<HelpTip>{uk ? "Дні, для яких не вистачило даних на повний розрахунок (наприклад, калорій). Модель їх не використовує для підлаштування." : "Days without enough data for a full calculation (for example calories). The model does not use them for tuning."}</HelpTip></dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.incompleteDayCount}</dd></div>
+            <div><dt>{uk ? "Днів зі зважуванням" : "Days with a weigh-in"}<HelpTip>{uk ? "Скільки днів цього періоду мають ваше зважування. Саме з ними модель звіряє свої розрахунки." : "How many days in this period have your weigh-in. The model checks its calculations against them."}</HelpTip></dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.weightObservationCount}</dd></div>
+            <div><dt>{uk ? "Довгі пропуски" : "Long gaps"}<HelpTip>{uk ? "Кількість довгих проміжків без записів (на кшталт відпустки), коли модель не може знати, що відбувалося з тілом. Після такого проміжку їй потрібні нові зважування, щоб відновити оцінку." : "The number of long stretches without records (like a vacation) when the model cannot know what happened to the body. After one it needs new weigh-ins to recover its estimate."}</HelpTip></dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.unknownIntervalCount}</dd></div>
+            <div><dt>{uk ? "Дні, що потребують уточнення" : "Days needing clarification"}<HelpTip>{uk ? "Скільки всього днів потрапило в такі довгі пропуски. Якщо ви можете внести записи за ці дні в Історії, модель зможе їх порахувати." : "How many days in total fall inside those long gaps. If you can add records for them in History, the model will be able to calculate them."}</HelpTip></dt><dd>{data.episode.id === 0 ? "—" : data.dataContinuity.unresolvedDayCount}</dd></div>
           </dl>
-          <p className={styles.note}>{data.episode.id === 0 ? (uk ? "Після першого розрахунку тут з’явиться розподіл записів." : "The record breakdown will appear here after the first calculation.") : (uk ? "Якщо робочий інтервал не записаний, модель вважає, що додаткової активності на роботі не було. Інші записи цього дня не вважаються втраченими." : "If no work interval is logged, the model assumes no additional occupational activity. Other records for that day are not treated as missing.")}</p>
+          {data.episode.id === 0 && <p className={styles.note}>{uk ? "Після першого розрахунку тут з’явиться розподіл записів." : "The record breakdown will appear here after the first calculation."}</p>}
         </article>
       </section>
 
-      <RecentHabitsCard uk={uk} />
-
       <section className={`${styles.panel} ${styles.personalizationPanel}`} data-kind="personalization" data-level={data.personalization.level} aria-labelledby="diagnostics-personalization-heading">
-        <p>{personalization?.detail}</p>
+        <p className={styles.eyebrow}>{uk ? "Підлаштування під вас" : "Tuning to you"}</p>
+        <h2 id="diagnostics-personalization-heading">{personalization?.title}</h2>
         <dl className={styles.calibrationDecision}>
-          <div><dt>{uk ? "Критерії спроби" : "Attempt eligibility"}</dt><dd>{personalization?.eligibility}</dd></div>
-          <div><dt>{uk ? "Результат кандидата" : "Candidate outcome"}</dt><dd>{personalization?.outcome}</dd></div>
+          <div><dt>{uk ? "Результат" : "Outcome"}{personalization && <HelpTip>{personalization.outcomeHelp}</HelpTip>}</dt><dd>{personalization?.outcome}</dd></div>
         </dl>
-        {personalization?.reasons.length ? <ul className={styles.calibrationReasons}>{personalization.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : null}
-        <div className={styles.gates}>{data.personalization.gates.map((gate) => { const help = gateHelp(gate, uk); return <div key={gate.id} data-met={gate.met}><span>{gateLabel(gate, uk)}{help && <HelpTip>{help}</HelpTip>}</span><strong>{number(gate.current, gate.unit === "coefficient-of-variation" ? 2 : 0)} / {gate.required}{gate.unit === "kcal/day-sd" ? (uk ? " ккал/день" : " kcal/day SD") : gate.unit === "days" ? ` ${uk ? "днів" : "days"}` : ""}</strong><small>{gate.met ? (uk ? "критерій виконано" : "criterion met") : (uk ? "критерій не виконано" : "criterion not met")}</small></div>; })}</div>
-        <p className={styles.note}>{uk ? "20 зважувань / 28 календарних днів дають лише право спробувати просте калібрування. 35 / 56 і достатня мінливість руху дають лише право спробувати повне. Прийняття кандидата означає проходження внутрішньої перевірки, а не доказ точності майбутнього Forecast. Повні модельні дні й календарний проміжок між зважуваннями мають різні знаменники." : "20 weigh-ins / 28 calendar days only make a simple calibration attempt eligible. 35 / 56 plus sufficient movement variation only make a full attempt eligible. An accepted candidate passed internal validation; it does not prove future Forecast accuracy. Complete modeled days and calendar span between weigh-ins use different denominators."}</p>
+        {personalization?.reasons.length ? <ul className={styles.calibrationReasons}>{personalization.reasons.map((reason) => <li key={reason.text}>{reason.text}<HelpTip>{reason.help}</HelpTip></li>)}</ul> : null}
+        <div className={styles.gates}>{data.personalization.gates.map((gate) => { const help = gateHelp(gate, uk); return <div key={gate.id} data-met={gate.met}><span>{gateLabel(gate, uk)}{help && <HelpTip>{help}</HelpTip>}</span><strong>{gateValue(gate.current, gate.unit, uk)}</strong><small>{gate.met ? (uk ? "виконано" : "met") : (uk ? "ще не виконано" : "not met yet")} · {uk ? "потрібно від" : "need at least"} {gateValue(gate.required, gate.unit, uk)}</small></div>; })}</div>
       </section>
 
-      <section className={styles.readinessGrid} aria-label={uk ? "Пропуски та наступна дія" : "History gaps and next step"}>
+      <section className={styles.readinessGrid} aria-label={uk ? "Пропуски в даних" : "Gaps in the data"}>
         <article className={`${styles.panel} ${styles.recoveryPanel}`} data-level={data.recovery.level}>
           <p className={styles.eyebrow}>{uk ? "Безперервність розрахунку" : "Calculation continuity"}</p>
           <h2>{uk ? "Як пропуски вплинули на оцінку" : "How gaps affected the estimate"}<HelpTip>{uk ? "Критичний пропуск — це ділянка, де бракує даних, потрібних для послідовного розрахунку стану тіла. Тут показані точні дати та наслідок для поточної оцінки." : "A critical gap is a period missing data required for a sequential body-state calculation. This card shows the exact dates and the effect on the current estimate."}</HelpTip></h2>
           <p className={styles.largeStatus}>{recoveryStatusLabel(data.recovery.status, uk)}</p>
           {data.recovery.gaps.length > 0 ? <ul className={styles.gapList}>{data.recovery.gaps.map((gap) => <li key={`${gap.startDate}-${gap.endDate}`}><strong>{formatDiagnosticDate(gap.startDate, intlLocale)}{gap.endDate && gap.endDate !== gap.startDate ? ` — ${formatDiagnosticDate(gap.endDate, intlLocale)}` : ""}</strong><span>{gap.durationDays} {uk ? "дн." : "days"}</span></li>)}</ul> : <p>{data.episode.id === 0 ? (uk ? "Модель ще не має порахованої історії." : "The model has not calculated any history yet.") : (uk ? "У порахованій історії немає ділянок, які розривають розрахунок." : "There are no periods in the calculated history that break the calculation.")}</p>}
           <p>{data.currentState.source ? <>{uk ? "Тип поточної оцінки" : "Current estimate type"}: <ModelStateSource value={data.currentState.source} uk={uk} />.</> : (uk ? "Надійної поточної оцінки поки немає, тому прогноз заблоковано." : "There is no reliable current estimate yet, so forecasting is blocked.")}</p>
-        </article>
-        <article className={`${styles.panel} ${styles.readinessPanel}`} data-level={data.forecastReadiness.level}>
-          <p className={styles.eyebrow}>{uk ? "Доступність сценарію" : "Scenario availability"}</p>
-          <div className={styles.readinessTitle}><h2>{data.forecastReadiness.allowed ? (uk ? "Сценарій можна розрахувати" : "Scenario can be calculated") : (uk ? "Для сценарію потрібна актуальна оцінка" : "A current estimate is needed for this scenario")}</h2><span className={styles.statusPill} data-level={data.forecastReadiness.allowed ? "informational" : data.forecastReadiness.level}>{data.forecastReadiness.allowed ? (uk ? "Доступний" : "Available") : levelLabel(data.forecastReadiness.level, uk)}</span></div>
-          <p>{data.forecastReadiness.allowed ? (uk ? "Це перевіряє доступність поточного стану й входів. Точність прогнозу наведена окремо." : "This checks whether the current state and inputs are available. Forecast accuracy is reported separately.") : noActiveModel ? noActiveCopy.detail : (uk ? "Перевірте пропуски або дочекайтеся нових зважувань. Якщо історія вже має нові дні — перерахуйте модель." : "Review the gaps or wait for new weigh-ins. If newer days are already in history, recalculate the model.")}</p>
-          {!data.forecastReadiness.allowed && data.forecastReadiness.reasons.length > 0 && <ul className={styles.reasonList}>{data.forecastReadiness.reasons.map((reason) => <li key={reason}>{forecastReasonLabel(reason, uk)}</li>)}</ul>}
-          <div className={styles.actions}><button type="button" disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button><Link href="/forecast">{uk ? "Відкрити прогноз" : "Open forecast"}</Link><Link href="/history">{uk ? "Перевірити історію" : "Review history"}</Link></div>
         </article>
       </section>
 

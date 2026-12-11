@@ -26,6 +26,12 @@ describe("ModelDiagnosticsRepository", () => {
       observedNutritionDayCount: 18, imputedNutritionDayCount: 6,
       unresolvedNutritionDayCount: 1, weightObservationCount: 9,
       fullHistoryWeightObservationCount: 9,
+      // Two eligible days are fewer than half of any window, so no period average is claimed.
+      energyWindows: [
+        { days: 7, maintenanceKcalPerDay: null, restingKcalPerDay: null, eligibleDays: 2 },
+        { days: 14, maintenanceKcalPerDay: null, restingKcalPerDay: null, eligibleDays: 2 },
+        { days: 28, maintenanceKcalPerDay: null, restingKcalPerDay: null, eligibleDays: 2 },
+      ],
       energyHistory: {
         latestModeledDay: { date: "2026-08-25", status: "incomplete", expenditureKcalPerDay: null },
         previousCompletedDays: [
@@ -91,6 +97,12 @@ describe("ModelDiagnosticsRepository", () => {
       },
       experimentalEnergySummary: { latestModeledExpenditureKcalPerDay: 900 },
     });
+    // Nine stored days: 7 and 14 day windows have at least half their days, the 28 day window does not.
+    expect(result.energyWindows).toEqual([
+      { days: 7, maintenanceKcalPerDay: 600, restingKcalPerDay: 60, eligibleDays: 7 },
+      { days: 14, maintenanceKcalPerDay: 500, restingKcalPerDay: 50, eligibleDays: 9 },
+      { days: 28, maintenanceKcalPerDay: null, restingKcalPerDay: null, eligibleDays: 9 },
+    ]);
     expect(result.energyHistory?.previousCompletedDays.every((day) => day.date < "2026-10-10")).toBe(true);
     expect(result.energyHistory?.previousCompletedDays.map((day) => day.date)).toEqual([
       "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05", "2026-10-06", "2026-10-07", "2026-10-08",

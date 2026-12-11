@@ -183,6 +183,7 @@ export function buildDiagnosticsDto(input: {
     episode: { id: episode.id, modelVersion: episode.modelVersion, timezone: episode.timezone, startDate: episode.startDate, latestModeledDate: status.latestModeledDate, updatedAt: episode.updatedAt },
     refreshPending: status.productionCurrent === false && status.productionDirtyFromDate != null,
     ...(evidence.experimentalEnergySummary !== undefined ? { experimentalEnergySummary: evidence.experimentalEnergySummary } : {}),
+    ...(evidence.energyWindows !== undefined ? { energyWindows: evidence.energyWindows } : {}),
     energyHistory: evidence.energyHistory ?? { latestModeledDay: null, previousCompletedDays: [] },
     currentState: {
       level: currentStatus === "available" ? (source === "degraded" ? "limited" : "good") : "blocked",

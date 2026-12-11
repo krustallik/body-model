@@ -8,6 +8,7 @@ import {
   vi,
 } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { DiagnosticsDto } from "@/modules/model-diagnostics/model-diagnostics.types";
 
 vi.mock("next/link", () => ({
@@ -167,28 +168,37 @@ describe("DiagnosticsClient body-composition card", () => {
   it("renders Hall compartments that reconcile to estimated weight without FFM mislabel", async () => {
     render(<DiagnosticsClient />);
     await waitFor(() => {
-      expect(screen.getByText("Що модель оцінює зараз")).toBeTruthy();
+      expect(screen.getByText("З чого складається вага моделі")).toBeTruthy();
     });
-    expect(screen.getByText("Нежирова тканина (без глікогену й ECF)")).toBeTruthy();
+    expect(screen.getByText("Вага моделі")).toBeTruthy();
+    expect(screen.getByText("Нежирова тканина")).toBeTruthy();
     expect(screen.getByText("Глікоген, вода й ECF")).toBeTruthy();
     expect(screen.queryByText("М’язи й інше без жиру")).toBeNull();
+    expect(screen.queryByText("Розрахункова вага")).toBeNull();
     expect(screen.getByText("89.4 kg")).toBeTruthy();
     expect(screen.getByText("24.4 kg")).toBeTruthy();
     expect(screen.getByText("44.7 kg")).toBeTruthy();
     expect(screen.getByText("20.3 kg")).toBeTruthy();
-    expect(screen.getByText("3053 kcal")).toBeTruthy();
+    expect(screen.getByText("2900 kcal/день")).toBeTruthy();
   });
 
-  it("separates full modeled history from the rolling 28-day window and forecast accuracy", async () => {
+  it("shows one nutrition window and drops the duplicate coverage, accuracy and availability blocks", async () => {
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("54/56 повних модельних днів")).toBeTruthy();
-    expect(screen.getByText(/58 календарних днів/)).toBeTruthy();
-    expect(screen.getByText(/2 без модельного дня/)).toBeTruthy();
-    expect(screen.getByText("Харчування · до 28 календарних днів")).toBeTruthy();
-    expect(screen.getByText(/Точність прогнозу ще недостатньо перевірена/)).toBeTruthy();
+    expect(await screen.findByText("Харчування · останні 28 днів")).toBeTruthy();
+    expect(screen.getByText("Дні з записаним харчуванням")).toBeTruthy();
+    expect(screen.getByText("Заповнено із сусідніх днів")).toBeTruthy();
+    expect(screen.getByText("Довгі пропуски")).toBeTruthy();
+    expect(screen.queryByText("54/56 повних модельних днів")).toBeNull();
+    expect(screen.queryByText(/календарних днів/)).toBeNull();
+    expect(screen.queryByText(/Точність прогнозу ще недостатньо перевірена/)).toBeNull();
+    expect(screen.queryByText("Поточна оцінка")).toBeNull();
+    expect(screen.queryByText(/Окреме ковзне вікно/)).toBeNull();
+    expect(screen.queryByText(/Якщо робочий інтервал не записаний/)).toBeNull();
+    expect(screen.getAllByText("Доступність сценарію")).toHaveLength(1);
+    expect(screen.getByText("Сценарій можна розрахувати")).toBeTruthy();
   });
 
-  it("shows the persisted parameter-bound rejection instead of generic lack of improvement", async () => {
+  it("shows the persisted parameter-bound rejection with its explanation instead of generic lack of improvement", async () => {
     const dto = diagnosticsDto();
     dto.personalization.status = "defaults-retained";
     dto.personalization.calibrationDecision = {
@@ -197,9 +207,25 @@ describe("DiagnosticsClient body-composition card", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(dto)));
     render(<DiagnosticsClient />);
     expect(await screen.findByText("Кандидат уперся в межу параметра; типові налаштування залишено.")).toBeTruthy();
-    expect(screen.getByText(/Виконані технічні критерії для спроби повного калібрування/)).toBeTruthy();
-    expect(screen.getByText(/Результат: кандидат відхилено/)).toBeTruthy();
+    expect(screen.getByText(/Типові значення: підібрані значення не пройшли перевірку/)).toBeTruthy();
+    expect(screen.getByText(/Найкраще значення опинилося на краю дозволеного діапазону/)).toBeTruthy();
+    expect(screen.queryByText(/Виконані технічні критерії/)).toBeNull();
     expect(screen.queryByText(/не покращило перевірку/)).toBeNull();
+  });
+
+  it("shows calibration thresholds as value and requirement, without a slash ratio", async () => {
+    const dto = diagnosticsDto();
+    dto.personalization.gates = [
+      { id: "activity-standard-deviation", current: 131, required: 75, unit: "kcal/day-sd", met: true },
+      { id: "activity-coefficient-of-variation", current: 0.38, required: 0.2, unit: "coefficient-of-variation", met: true },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(dto)));
+    render(<DiagnosticsClient />);
+    expect(await screen.findByText("131 ккал/день")).toBeTruthy();
+    expect(screen.getByText("38%")).toBeTruthy();
+    expect(screen.getAllByText(/потрібно від 75 ккал\/день/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/потрібно від 20%/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/131 \/ 75/)).toBeNull();
   });
 
   it("recovers pending diagnostics automatically without posting a recalculation", async () => {
@@ -633,58 +659,41 @@ describe("DiagnosticsClient body-composition card", () => {
     expect(screen.getAllByRole("button", { name: "Перерахувати модель" }).length).toBeGreaterThan(0);
   }, 7000);
 
-  it("explains modeled expenditure periods, completion status, and omits the misleading today estimate", async () => {
+  it("shows maintenance and resting energy for a chosen 7, 14 or 28 day period", async () => {
+    const dto = diagnosticsDto();
+    dto.energyWindows = [
+      { days: 7, maintenanceKcalPerDay: 2810.4, restingKcalPerDay: 1801.2, eligibleDays: 7 },
+      { days: 14, maintenanceKcalPerDay: 2900.2, restingKcalPerDay: 1810.6, eligibleDays: 14 },
+      { days: 28, maintenanceKcalPerDay: 3053.1, restingKcalPerDay: 1820.9, eligibleDays: 22 },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(dto)));
+    const user = userEvent.setup();
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("Енерговитрати останнього змодельованого дня")).toBeTruthy();
-    expect(screen.getByText("Типова підтримка · середнє за 28 днів")).toBeTruthy();
-    expect(screen.getByText("22/28 придатних модельних днів")).toBeTruthy();
-    expect(screen.getByText("Сім календарних днів перед останнім змодельованим днем")).toBeTruthy();
-    expect(screen.getByText(/Стан на останній змодельований день · розрахунок повний/)).toBeTruthy();
-    expect(screen.getByText("Енерговитрати останнього змодельованого дня").parentElement?.parentElement?.textContent).toContain("18 вер. 2026 р.");
-    expect(screen.getByText("17 вер. 2026 р.")).toBeTruthy();
-    expect(screen.getAllByText("немає актуальної оцінки")).toHaveLength(6);
-    expect(screen.getAllByText("оцінка моделі")).toHaveLength(7);
-    expect(screen.getByText(/Значення останнього дня може відрізнятися/i)).toBeTruthy();
+    expect(await screen.findByText("Типова підтримка · середнє за 28 днів")).toBeTruthy();
+    expect(screen.getByText("3053 kcal/день")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "7 дн." }));
+    expect(screen.getByText("Типова підтримка · середнє за 7 днів")).toBeTruthy();
+    expect(screen.getByText("2810 kcal/день")).toBeTruthy();
+    expect(screen.getByText("1801 kcal/день")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "7 дн." }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("drops the latest-day expenditure and the seven-day list", async () => {
+    const { container } = render(<DiagnosticsClient />);
+    expect(await screen.findByText("Типова підтримка · середнє за 28 днів")).toBeTruthy();
+    expect(screen.queryByText("Енерговитрати останнього змодельованого дня")).toBeNull();
+    expect(screen.queryByText("Сім календарних днів перед останнім змодельованим днем")).toBeNull();
+    expect(container.querySelectorAll("time[datetime]")).toHaveLength(0);
     expect(screen.queryByText("Сьогодні")).toBeNull();
   });
 
-  it("shows every prior calendar date as unavailable when none has a current estimate", async () => {
-    const dto = diagnosticsDto();
-    dto.energyHistory.previousCompletedDays = dto.energyHistory.previousCompletedDays.map((day) => ({
-      ...day,
-      expenditureKcalPerDay: null,
-    }));
-    vi.stubGlobal("fetch", vi.fn(async () => Response.json(dto)));
-
-    const { container } = render(<DiagnosticsClient />);
-    expect(await screen.findByText("Сім календарних днів перед останнім змодельованим днем")).toBeTruthy();
-    expect(container.querySelectorAll("time[datetime]")).toHaveLength(7);
-    expect(screen.getByText("Енерговитрати останнього змодельованого дня")).toBeTruthy();
-    expect(screen.getAllByText("немає актуальної оцінки")).toHaveLength(7);
-    expect(screen.queryByText("Актуальної енерговитрати за попередні дні немає.")).toBeNull();
-  });
-
-  it("keeps the seven-day calendar visible when the optional experimental summary is absent", async () => {
+  it("hides the energy block when no energy data is available", async () => {
     const dto = diagnosticsDto();
     delete dto.experimentalEnergySummary;
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(dto)));
-
-    const { container } = render(<DiagnosticsClient />);
-    expect(await screen.findByText("Сім календарних днів перед останнім змодельованим днем")).toBeTruthy();
-    expect(container.querySelectorAll("time[datetime]")).toHaveLength(7);
-    expect(screen.getByText("Енерговитрати останнього змодельованого дня")).toBeTruthy();
-    expect(screen.queryByText("Типова підтримка · середнє за 28 днів")).toBeNull();
-  });
-
-  it("does not show a prior available expenditure as the latest day's missing estimate", async () => {
-    const dto = diagnosticsDto();
-    dto.experimentalEnergySummary = { ...dto.experimentalEnergySummary!, latestModeledExpenditureKcalPerDay: 3333 };
-    dto.energyHistory.latestModeledDay = { date: "2026-09-18", status: "incomplete", expenditureKcalPerDay: null };
-    vi.mocked(fetch).mockResolvedValueOnce(Response.json(dto));
     render(<DiagnosticsClient />);
-    expect(await screen.findAllByText("немає оцінки")).toHaveLength(1);
-    expect(screen.getAllByText("немає актуальної оцінки")).toHaveLength(6);
-    expect(screen.queryByText("3333 kcal")).toBeNull();
+    expect(await screen.findByText("З чого складається вага моделі")).toBeTruthy();
+    expect(screen.queryByText(/Типова підтримка/)).toBeNull();
   });
 
   it("says modeled days need refreshing when the current estimate is unavailable", async () => {

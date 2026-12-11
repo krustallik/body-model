@@ -43,6 +43,13 @@ export type DiagnosticsDto = {
     typicalMaintenanceEligibleDays: number;
     typicalMaintenanceWindowDays: 28;
   } | null;
+  /** Mean modeled expenditure over the last 7, 14 and 28 days that end at the latest modeled expenditure day. */
+  energyWindows?: Array<{
+    days: 7 | 14 | 28;
+    maintenanceKcalPerDay: number | null;
+    restingKcalPerDay: number | null;
+    eligibleDays: number;
+  }>;
   energyHistory: {
     latestModeledDay: { date: string; status: "complete" | "incomplete"; expenditureKcalPerDay: number | null } | null;
     previousCompletedDays: Array<{ date: string; expenditureKcalPerDay: number | null }>;
@@ -141,4 +148,5 @@ export type DiagnosticsEvidence = {
   fullHistoryWeightObservationCount: number;
   experimentalEnergySummary?: DiagnosticsDto["experimentalEnergySummary"];
   energyHistory?: DiagnosticsDto["energyHistory"];
+  energyWindows?: DiagnosticsDto["energyWindows"];
 };

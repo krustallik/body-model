@@ -259,3 +259,49 @@
 .modelViewAction:active { background: color-mix(in srgb, var(--info) 20%, var(--surface)); transform: var(--press); }
 .modelEstimateAnchor:focus-visible { outline: 2px solid color-mix(in srgb, var(--info) 58%, transparent); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .modelViewAction { transition-duration: 0s; } }
+
+/* Page header is separated from the content, like History and Overview. */
+.topbar { padding-bottom: .85rem; border-bottom: 1px solid var(--line); }
+.hero { padding-top: 2.75rem; }
+@media (max-width: 620px) { .hero { padding-top: 2rem; } }
+
+/* The recalculation button is the one primary action on this page. */
+.recalculateBanner { border-color: color-mix(in srgb, var(--primary) 38%, var(--line)); background: color-mix(in srgb, var(--primary) 7%, var(--surface)); }
+.recalculatePrimary { min-height: 3rem; padding-inline: 1.35rem; color: var(--primary-ink); background: var(--primary); border: 1px solid var(--primary); font-size: .88rem; box-shadow: 0 .35rem 1rem color-mix(in srgb, var(--primary) 28%, transparent); transition: background-color var(--ease), box-shadow var(--ease); }
+.recalculatePrimary:not(:disabled):hover { background: var(--primary-strong); }
+.recalculatePrimary:not(:disabled):active { background: var(--primary-pressed); }
+@media (max-width: 620px) { .recalculatePrimary { width: 100%; } }
+
+/* Two summary cards: tuning and scenario availability. */
+.overview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.overview article > strong { min-height: 0; }
+.overview article .actions { margin-top: .9rem; }
+.overview .reasonList { margin: .6rem 0 0; }
+@media (max-width: 620px) { .overview { grid-template-columns: minmax(0, 1fr); } }
+
+/* Model weight and what it is made of: no single number is the hero. */
+.composition { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem .85rem; margin: 1rem 0 0; }
+.composition > div { min-width: 0; padding-top: .65rem; border-top: 1px solid var(--line); }
+.composition > div[data-total="true"] { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; padding: .7rem .8rem; background: var(--surface-2); border: 0; border-radius: .65rem; }
+.composition dt { color: var(--muted); font-size: .7rem; }
+.composition dd { margin: .3rem 0 0; font-size: 1.1rem; font-weight: 850; font-variant-numeric: tabular-nums; }
+.composition > div[data-total="true"] dd { margin: 0; font-size: 1.1rem; }
+@media (max-width: 390px) { .composition { grid-template-columns: minmax(0, 1fr); } }
+
+.energyHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.periodSwitch { display: inline-flex; gap: .25rem; padding: .2rem; background: var(--surface-2); border-radius: .6rem; }
+.periodSwitch button { min-height: 2.25rem; padding: .3rem .65rem; color: var(--muted); background: transparent; border: 0; border-radius: .45rem; font: inherit; font-size: .72rem; font-weight: 800; cursor: pointer; }
+.periodSwitch button[aria-pressed="true"] { color: var(--primary-ink); background: var(--primary); }
+@media (pointer: coarse) { .periodSwitch button { min-height: 2.75rem; padding-inline: .85rem; } }
+.page .periodSwitch button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.provenance em { min-width: 0; color: inherit; font-style: normal; }
+
+/* The only remaining pair is gaps; it spans the full width. */
+.readinessGrid { grid-template-columns: minmax(0, 1fr); }
+
+.provenance em { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .1rem .4rem; }
+.calibrationDecision { grid-template-columns: minmax(0, 1fr); }
+.composition { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 620px) { .composition { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 390px) { .composition { grid-template-columns: minmax(0, 1fr); } }

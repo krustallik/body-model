@@ -346,3 +346,6 @@
 .freshnessStale strong { color: var(--warning-strong); }
 .detailGrid > article:only-child { grid-column: 1 / -1; }
 .detailGrid dd small { display: block; margin-top: .15rem; font-size: .75rem; font-weight: 500; color: var(--text-secondary, var(--muted)); }
+
+/* Page header is separated from the content, like History and Overview. */
+.topbar { padding-bottom: .85rem; border-bottom: 1px solid var(--line); }

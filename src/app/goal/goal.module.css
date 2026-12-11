@@ -315,3 +315,6 @@
 .summaryGrid > article:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .summaryGrid article .metricLabel { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-height: 0; }
 .summaryGrid article .metricLabel span { display: inline-flex; min-height: 0; }
+
+/* Page header is separated from the content, like History and Overview. */
+.topbar { padding-bottom: .85rem; border-bottom: 1px solid var(--line); }

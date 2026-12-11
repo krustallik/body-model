@@ -55,3 +55,7 @@
     white-space: normal;
   }
 }
+
+/* Page header is separated from the content, like History and Overview. */
+.topbar { position: relative; padding-bottom: .85rem; }
+.topbar::after { content: ""; position: absolute; right: var(--app-page-gutter); bottom: 0; left: var(--app-page-gutter); height: 1px; background: var(--line); }

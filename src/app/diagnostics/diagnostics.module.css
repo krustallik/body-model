@@ -305,3 +305,21 @@
 .composition { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 620px) { .composition { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 390px) { .composition { grid-template-columns: minmax(0, 1fr); } }
+
+.overview { grid-template-columns: minmax(0, 1fr); }
+.statusBanner { margin-bottom: .8rem; display: grid; gap: .8rem; padding: 1.2rem 1.3rem; background: var(--surface); border: 1px solid var(--line); border-inline-start: 5px solid var(--success); border-radius: 1rem; }
+.statusBanner[data-level="limited"] { border-inline-start-color: var(--warning); }
+.statusBanner[data-level="blocked"] { border-inline-start-color: var(--danger); }
+.statusHead { display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; }
+.statusHead > div { flex: 1 1 14rem; min-width: 0; }
+.statusHead h2 { margin: .1rem 0 0; font-size: clamp(1.35rem, 3vw, 1.75rem); line-height: 1.15; }
+.statusMark { display: inline-grid; place-items: center; flex: none; width: 2.6rem; height: 2.6rem; border-radius: 50%; font-weight: 800; font-size: 1.2rem; color: var(--success-strong); background: var(--success-soft); }
+.statusBanner[data-level="limited"] .statusMark { color: var(--warning-strong); background: var(--warning-soft); }
+.statusBanner[data-level="blocked"] .statusMark { color: var(--danger-strong); background: var(--danger-soft); }
+.statusForecast { padding: .45rem .75rem; border-radius: 999px; font-size: .78rem; font-weight: 700; color: var(--success-strong); background: var(--success-soft); }
+.statusForecast[data-level="limited"] { color: var(--warning-strong); background: var(--warning-soft); }
+.statusForecast[data-level="blocked"] { color: var(--danger-strong); background: var(--danger-soft); }
+.statusProblems { display: grid; gap: .4rem; margin: 0; padding-left: 1.2rem; font-size: .88rem; line-height: 1.5; }
+.statusBanner[data-level="blocked"] .statusProblems { color: var(--danger-strong); }
+.statusBanner[data-level="limited"] .statusProblems { color: var(--warning-strong); }
+.statusFix, .statusNote { margin: 0; font-size: .85rem; line-height: 1.5; color: var(--muted); }

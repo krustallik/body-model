@@ -18,6 +18,7 @@ import {
   recalculateModelPresentation,
   type RecalculationPublicationStatus,
 } from "@/modules/model-forecast/forecast-ui";
+import { summarizeModelStatus } from "./model-status";
 import styles from "./diagnostics.module.css";
 
 const EMPTY_DIAGNOSTICS: DiagnosticsDto = {
@@ -684,6 +685,9 @@ export function DiagnosticsClient() {
       currentPredictedWeightKg: data.currentState.predictedWeightKg,
     })
     : false;
+  const modelStatus = data ? summarizeModelStatus({
+    data, needsRecalculation, uk, formatDate: (value) => formatDiagnosticDate(value, intlLocale),
+  }) : null;
   const energy = energyForWindow(data, energyWindowDays);
   const actionLabel = noActiveModel ? noActiveCopy.primaryAction : recalculateCopy.action;
   const actionLoadingLabel = noActiveModel ? noActiveCopy.loadingAction : recalculateCopy.loadingAction;
@@ -705,6 +709,17 @@ export function DiagnosticsClient() {
       </section>
     ) : null}
     {hasCurrentDiagnostics && data && <>
+      {modelStatus && <section className={styles.statusBanner} data-level={modelStatus.level} aria-labelledby="diagnostics-model-status-heading">
+        <div className={styles.statusHead}>
+          <span className={styles.statusMark} aria-hidden="true">{modelStatus.level === "ready" ? "✓" : modelStatus.level === "limited" ? "!" : "✕"}</span>
+          <div><p className={styles.eyebrow}>{uk ? "Готовність моделі" : "Model readiness"}</p><h2 id="diagnostics-model-status-heading">{modelStatus.title}</h2></div>
+          <b className={styles.statusForecast} data-level={modelStatus.level}>{modelStatus.forecast}</b>
+        </div>
+        {modelStatus.problems.length > 0 && <ul className={styles.statusProblems}>{modelStatus.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
+        {modelStatus.fixes.length > 0 && <p className={styles.statusFix}>{modelStatus.fixes.join(" ")}</p>}
+        {modelStatus.note && <p className={styles.statusNote}>{modelStatus.note}</p>}
+        <div className={styles.actions}><Link href="/forecast">{uk ? "Відкрити прогноз" : "Open forecast"}</Link><Link href="/history">{uk ? "Перевірити історію" : "Review history"}</Link></div>
+      </section>}
       <section className={styles.recalculateBanner} aria-label={actionLabel}>
         <div><strong>{diagnosticsRecalculateTitle({ noActiveModel, needsRecalculation, daysModeled: data.dataContinuity.modeledDayCount }, locale)}<HelpTip>{uk ? "Кнопка бере записи з таблиці «Історія», заново рахує фізіологічну модель, зберігає результат і за потреби сама оцінює стан після пропуску для Діагностики, Прогнозу та Цілі. Самі записи здоров’я вона не змінює." : "This reads Health History, recalculates the physiology model, saves results, and when needed estimates state after a data gap for Diagnostics, Forecast, and Goal. It does not edit health records."}</HelpTip></strong><span>{noActiveModel ? noActiveCopy.detail : recalculateCopy.hint}</span>{error && noActiveModel && <span>{error}</span>}</div>
         <button type="button" className={styles.recalculatePrimary} disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button>
@@ -717,14 +732,6 @@ export function DiagnosticsClient() {
         <article data-kind="personalization" data-level={data.personalization.level}>
           <div className={styles.cardTop}><span>{uk ? "Підлаштування під вас" : "Tuning to you"}<HelpTip>{uk ? "Модель порівнює прогнозовану й записану вагу. За достатньої тривалості та різноманітності історії вона може обережно скоригувати енергобаланс і реакцію на активність. Інакше вона працює з типовими значеннями, і прогноз усе одно доступний." : "The model compares predicted and recorded weight. With enough varied history it can carefully adjust energy balance and its response to activity. Otherwise it uses typical values and the forecast is still available."}</HelpTip></span><b data-level={data.personalization.level}>{levelLabel(data.personalization.level, uk)}</b></div>
           <strong>{personalization?.title}</strong><p>{personalization?.detail}</p>
-        </article>
-        <article data-kind="availability" data-level={data.forecastReadiness.level}>
-          <div className={styles.cardTop}><span>{uk ? "Доступність сценарію" : "Scenario availability"}</span><b data-level={data.forecastReadiness.allowed ? "good" : data.forecastReadiness.level}>{data.forecastReadiness.allowed ? (uk ? "Так" : "Yes") : (uk ? "Ні" : "No")}</b></div>
-          <strong>{data.forecastReadiness.allowed ? (uk ? "Сценарій можна розрахувати" : "A scenario can be calculated") : noActiveModel ? noActiveCopy.title : (uk ? "Для сценарію потрібна актуальна оцінка" : "A current estimate is needed for a scenario")}</strong>
-          {!data.forecastReadiness.allowed && (noActiveModel
-            ? <p>{noActiveCopy.detail}</p>
-            : data.forecastReadiness.reasons.length > 0 && <ul className={styles.reasonList}>{data.forecastReadiness.reasons.map((reason) => <li key={reason}>{forecastReasonLabel(reason, uk)}</li>)}</ul>)}
-          <div className={styles.actions}><Link href="/forecast">{uk ? "Відкрити прогноз" : "Open forecast"}</Link><Link href="/history">{uk ? "Перевірити історію" : "Review history"}</Link></div>
         </article>
       </section>
 

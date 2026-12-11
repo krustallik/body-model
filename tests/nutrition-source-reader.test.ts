@@ -57,7 +57,7 @@ describe("nutrition source reader", () => {
 
   it("adds a diary-only day with positive calories when asked to, in date order, and never invents one otherwise", async () => {
     const rows = [entry("2026-12-07", 100, 120, 4), entry("2026-12-12", 100, 0, 0)];
-    const blank = (date: string) => ({ date, caloriesKcal: null, proteinG: null, fatG: null, carbsG: null, steps: null });
+    const blank = (date: string) => ({ date, caloriesKcal: null, proteinG: null, fatG: null, carbsG: null, steps: 0 });
     const withBlank = await selectNutritionForDaysV1({ client: client("phone", rows), profileId: 1, fromDate: "2026-12-07", toDate: "2026-12-12", days, makeMissingDay: blank });
     expect(withBlank.map((item) => item.date)).toEqual(["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11"]);
     expect(withBlank[0]).toMatchObject({ nutritionSource: "diary", caloriesKcal: 120, proteinG: 4 });

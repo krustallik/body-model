@@ -31,6 +31,15 @@ function DisplayValue({ value, digits = 0, locale, unavailableLabel }: { value: 
   return <>{new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)}</>;
 }
 
+function ukPlural(count: number): string {
+  const lastTwo = count % 100;
+  const last = count % 10;
+  if (lastTwo >= 11 && lastTwo <= 14) return "продуктів";
+  if (last === 1) return "продукт";
+  if (last >= 2 && last <= 4) return "продукти";
+  return "продуктів";
+}
+
 function localizedError(error: unknown, uk: boolean): string {
   const message = error instanceof Error ? error.message : "";
   if (/fetch|network/i.test(message)) return uk ? "Не вдалося з’єднатися із сервером. Перевірте мережу й повторіть." : "Could not reach the server. Check your connection and try again.";
@@ -288,7 +297,7 @@ export function CalorieDiaryClient() {
         </section>
 
         <section className={styles.entriesPanel} aria-labelledby="entries-title" aria-busy={loading}>
-          <div className={styles.sectionHeading}><div><h2 id="entries-title">{uk ? "Записи дня" : "Day entries"}</h2><p>{uk ? `${entries.length} продуктів` : `${entries.length} foods`}</p></div></div>
+          <div className={styles.sectionHeading}><div><h2 id="entries-title">{uk ? "Записи дня" : "Day entries"}</h2><p>{uk ? `${entries.length} ${ukPlural(entries.length)}` : `${entries.length} ${entries.length === 1 ? "item" : "items"}`}</p></div></div>
           {loadError && <p className={styles.error} role="alert">{loadError}<button className={styles.textButton} type="button" onClick={() => void loadDiary()}>{uk ? "Повторити" : "Retry"}</button></p>}
           {!loadError && loading && <p className={styles.status} role="status">{uk ? "Завантажуємо записи…" : "Loading entries…"}</p>}
           {!loadError && !loading && entries.length === 0 && <div className={styles.empty}><span className={styles.emptyMark}>○</span><strong>{uk ? "Поки немає записів" : "No entries yet"}</strong><p>{uk ? "Знайдіть продукт або внесіть його вручну, щоб почати." : "Search for a food or enter one manually to get started."}</p></div>}

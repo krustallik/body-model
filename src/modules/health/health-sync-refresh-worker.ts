@@ -17,7 +17,7 @@ import {
 import { syncHealthData } from "./health.service";
 import type { TimestampedHealthMetricSample } from "./normalize-shortcut-range-payload";
 import {
-  enqueueManualModelRecalculationInTransaction,
+  enqueueTrainingSourceChangeInTransaction,
   isTrainingRefreshPending,
   readTrainingRefreshVisibilityFence,
 } from "@/modules/training/training-refresh-queue";
@@ -339,12 +339,15 @@ async function refreshPendingHealthSyncWork(
     if (healthDependenciesComplete) {
       // Health dependencies are durable and its exact fences are clear, yet the shared
       // candidate is still stale and no Training generation owns it. Health never
-      // publishes inline, so hand publication to the durable Training queue instead of
-      // retrying here until the daily slot.
+      // publishes inline. Hand publication to the Training queue as an ordinary source
+      // write, so it runs at the profile daily slot. A manual recalculation here would
+      // replay the model on every sync and break the once-a-day rule.
       await assertAndRenewHealthSyncRefreshLease(job);
-      await prisma.$transaction((transaction) => enqueueManualModelRecalculationInTransaction(transaction, {
+      await prisma.$transaction((transaction) => enqueueTrainingSourceChangeInTransaction(transaction, {
         profileId: job.profileId,
-        dirtyFromDate: [...dates].sort()[0]!,
+        operationKind: "health-publication-handoff",
+        affectedSessionIds: [],
+        oldModelDates: dates,
       }));
       return;
     }

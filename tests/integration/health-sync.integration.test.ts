@@ -1728,12 +1728,12 @@ describe("Apple Health sync with PostgreSQL", () => {
       expect(publishedQueue.completedGeneration).toBeLessThan(publishedQueue.requestedGeneration);
       expect(publishedQueue.leaseToken).not.toBeNull();
       // Health never publishes inline: once its dependencies are durable and its
-      // fences are clear it hands the stale shared candidate to the Training queue,
-      // whose worker publishes exactly once.
+      // fences are clear it hands the stale shared candidate to the Training queue
+      // for the profile daily slot, not a manual replay now.
       expect(await prisma.unifiedPublicationBlock.count({ where: { profileId: 1, source: "health" } })).toBe(0);
       const handedOff = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(handedOff.completedGeneration).toBeLessThan(handedOff.requestedGeneration);
-      expect(handedOff.manualRecalculationGeneration).toBeGreaterThan(0);
+      expect(handedOff.dueAt?.getTime()).toBeGreaterThan(Date.now());
       await prisma.$executeRaw`UPDATE "TrainingRefreshJob" SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp() WHERE "profileId" = 1 AND "completedGeneration" < "requestedGeneration"`;
       await expect(processNextTrainingRefreshJob()).resolves.toBe(true);
       const publishedLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });

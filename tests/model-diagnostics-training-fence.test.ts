@@ -25,6 +25,7 @@ vi.mock("@/modules/model-diagnostics/model-diagnostics.repository", () => ({
   ModelDiagnosticsRepository: class {
     loadEvidence = repositories.loadEvidence;
   },
+  loadUnsavedWorkoutsSummary: async () => null,
 }));
 vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({
   ModelRecoveryRepository: class {

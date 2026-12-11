@@ -30,6 +30,14 @@ vi.mock("@/modules/model-episodes/physiology-v7-persistence.repository", () => (
   },
 }));
 
+vi.mock("@/modules/training/training-refresh-queue", () => ({
+  enqueueManualModelRecalculationInTransaction: vi.fn().mockResolvedValue(1),
+  enqueueTrainingSourceChangeInTransaction: vi.fn().mockResolvedValue(1),
+  isTrainingRefreshPending: vi.fn().mockReturnValue(false),
+  readTrainingRefreshVisibilityFence: vi.fn().mockResolvedValue(null),
+}));
+
+import * as trainingQueue from "@/modules/training/training-refresh-queue";
 import { processNextHealthSyncRefreshJob, selectRefreshSourceDates } from "@/modules/health/health-sync-refresh-worker";
 import {
   UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION,
@@ -190,6 +198,26 @@ describe("durable Health sync refresh worker", () => {
     expect(prisma.healthSyncRefreshJob.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ completedGeneration: 3 }),
     }));
+  });
+
+  it("hands a stale publication to the daily-slot queue instead of a manual replay", async () => {
+    syncHealthData.mockImplementationOnce(async (...args) => {
+      const options = args[5] as { onHealthDependenciesComplete?: () => void };
+      options.onHealthDependenciesComplete?.();
+      return { status: "ok", modelPublicationStatus: "stale" };
+    });
+    prisma.physiologyV7Lifecycle.findUnique.mockImplementation(async ({ select }: { select: Record<string, boolean> }) => {
+      if (select.profileId) return { profileId: 1 };
+      return staleLifecycle;
+    });
+
+    await expect(processNextHealthSyncRefreshJob()).resolves.toBe(true);
+
+    expect(trainingQueue.enqueueTrainingSourceChangeInTransaction).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ profileId: 1, operationKind: "health-publication-handoff", oldModelDates: ["2040-01-01"] }),
+    );
+    expect(trainingQueue.enqueueManualModelRecalculationInTransaction).not.toHaveBeenCalled();
   });
 
   it("acknowledges completed Health dependencies when another source owns the publication block", async () => {

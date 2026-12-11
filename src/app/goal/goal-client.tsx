@@ -33,6 +33,7 @@ import { GOAL_SETTINGS_KEY, readBrowserSettings, resetBrowserSettings, writeBrow
 import { clearResultCache, GOAL_RESULT_CACHE_KEY, readResultCache, writeResultCache } from "@/modules/browser-settings/result-cache";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { OccupationalCategoryDescriptions, WorkCategoryHelper } from "@/components/work-category-helper";
+import { hasMissingModelPrerequisites, ModelPrerequisitesNotice, type ModelPrerequisitesView } from "@/components/model-prerequisites-notice";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
 
 type HistoricalDay = { date: string; modeledWeightKg: number | null; filteredWeightKg: number | null; fatMassKg: number | null; leanTissueKg: number | null; glycogenAssociatedMassKg: number | null; dataQuality: string };
@@ -145,6 +146,7 @@ export function GoalClient() {
     key: symbol;
     status: "ready" | "no-active-episode" | "error";
     error?: string;
+    prerequisites?: ModelPrerequisitesView;
   } | null>(null);
   const [contextLoadAttempt, setContextLoadAttempt] = useState(0);
   const [refreshPending, setRefreshPending] = useState(false);
@@ -172,10 +174,10 @@ export function GoalClient() {
       if (controller.signal.aborted) return;
       if (!response.ok) {
         if (response.status === 404) {
-          const body = await response.clone().json().catch(() => null) as { error?: string } | null;
+          const body = await response.clone().json().catch(() => null) as { error?: string; prerequisites?: ModelPrerequisitesView } | null;
           if (controller.signal.aborted) return;
           if (body?.error === "no_active_episode") {
-            setContextLoad({ key: requestKey, status: "no-active-episode" });
+            setContextLoad({ key: requestKey, status: "no-active-episode", ...(body.prerequisites ? { prerequisites: body.prerequisites } : {}) });
             return;
           }
         }
@@ -371,7 +373,9 @@ export function GoalClient() {
     <header className={styles.hero}><div><p className={styles.eyebrow}>{uk ? "Сценарій · не припис" : "Scenario · not a prescription"}</p><h1>{uk ? "Перевірте шлях до цілі" : "Explore a path to your goal"}</h1><p>{uk ? "Порівняйте бажану вагу з розрахованою траєкторією та межами прогнозу." : "Compare your target weight with the modeled trajectory and forecast limits."}</p></div><div className={styles.statePill}><span className={solving ? styles.pulse : undefined} />{solving ? (uk ? "Розраховуємо…" : "Solving…") : (uk ? "Гіпотетичний план" : "Hypothetical plan")}</div></header>
 
     {loadingContext && <section className={styles.loadingCard} aria-live="polite"><div className={styles.spinner} /><strong>{refreshPending ? (uk ? "Модель оновлюється. Перевіряємо готовність…" : "Model updating. Checking readiness…") : (uk ? "Завантажуємо поточний стан моделі" : "Loading current model state")}</strong></section>}
-    {!loadingContext && noActiveEpisode && <section className={styles.errorCard} role="status"><strong>{uk ? "Активної моделі ще немає" : "No active model yet"}</strong><p>{uk ? "Щоб побудувати ціль, спочатку додайте історичні дані та розрахуйте модель." : "Add history and calculate a model before planning a goal."}</p><p><Link href="/history">{uk ? "Відкрити історію" : "Open History"}</Link> · <Link href="/forecast">{uk ? "Відкрити Forecast і розрахувати модель" : "Open Forecast and calculate a model"}</Link></p></section>}
+    {!loadingContext && noActiveEpisode && <section className={styles.errorCard} role="status"><strong>{uk ? "Активної моделі ще немає" : "No active model yet"}</strong>{hasMissingModelPrerequisites(currentContextLoad?.prerequisites)
+      ? <ModelPrerequisitesNotice prerequisites={currentContextLoad.prerequisites} uk={uk} classNames={{ list: styles.needsList }} />
+      : <p>{uk ? "Щоб побудувати ціль, потрібна модель. Для першої моделі історії не потрібно: достатньо профілю й одного зважування. Запустіть її на сторінці «Прогноз»." : "A model is needed to plan a goal. A first model needs no history, only your profile and one weigh-in. Start it on the Forecast page."}</p>}<p><Link href="/history">{uk ? "Відкрити історію" : "Open History"}</Link> · <Link href="/forecast">{uk ? "Відкрити Forecast і розрахувати модель" : "Open Forecast and calculate a model"}</Link></p></section>}
     {!loadingContext && contextLoadError && <section className={styles.errorCard} role={refreshPending ? "status" : "alert"}><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : (uk ? "Стан моделі не завантажено" : "Model state did not load")}</strong><p>{contextLoadError}</p><button type="button" onClick={() => setContextLoadAttempt((attempt) => attempt + 1)}>{uk ? "Спробувати ще раз" : "Try again"}</button></section>}
     {!loadingContext && contextReady && initialized && !canPlan && <section className={styles.errorCard} role="status"><strong>{uk ? "Немає змодельованого стану" : "No modeled state yet"}</strong><p>{uk ? "Активна модель є, але останній змодельований день ще недоступний. Додайте історію й розрахуйте модель, перш ніж будувати ціль." : "There is an active model, but the latest modeled day is not available yet. Add history and calculate the model before planning a goal."}</p><p><Link href="/forecast">{uk ? "Перейти до прогнозу / запуску моделі" : "Go to forecast / start model"}</Link> · <Link href="/history">{uk ? "Історія" : "History"}</Link></p></section>}
     {!loadingContext && contextReady && initialized && canPlan && latestModeledDate && <div className={`${styles.workspace} ${result ? styles.hasResult : ""}`}>

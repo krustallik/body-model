@@ -5,7 +5,7 @@ import {
 } from "@/modules/model-diagnostics/model-diagnostics.service";
 import { errorKind, logEvent } from "@/lib/logger";
 import { getSessionPrincipal } from "@/modules/auth/access";
-import { getModelPrerequisites } from "@/modules/model-episodes/model-prerequisites";
+import { getModelPrerequisitesOrNull } from "@/modules/model-episodes/model-prerequisites";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +20,7 @@ export async function GET(request: Request): Promise<Response> {
     }
     if (error instanceof NoActiveModelEpisodeError) {
       // Tell the person what a first model still needs; never fail the 404 over it.
-      const prerequisites = await getModelPrerequisites(principal.profileId).catch(() => null);
+      const prerequisites = await getModelPrerequisitesOrNull(principal.profileId);
       return Response.json({ error: "no_active_episode", ...(prerequisites ? { prerequisites } : {}) }, { status: 404 });
     }
     logEvent("error", "diagnostics_failed", { errorType: errorKind(error) });

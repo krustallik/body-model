@@ -222,6 +222,23 @@ describe("GoalClient interaction", () => {
     vi.restoreAllMocks();
   });
 
+  it("lists what a first model still needs instead of asking for history", async () => {
+    mockI18n.locale = "uk";
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/forecast/context")) {
+        return Promise.resolve(jsonResponse({ error: "no_active_episode", prerequisites: { missingProfileFields: ["dateOfBirth"], weighInCount: 0 } }, 404));
+      }
+      return Promise.resolve(jsonResponse({ profile: null }));
+    }));
+    render(<GoalClient />);
+    expect(await screen.findByText("Активної моделі ще немає")).toBeTruthy();
+    expect(screen.getByText("У профілі бракує: дата народження.")).toBeTruthy();
+    expect(screen.getByText("Немає жодного зважування.")).toBeTruthy();
+    expect(screen.getByText(/загальними формулами/)).toBeTruthy();
+    expect(screen.queryByText(/додайте історичні дані/i)).toBeNull();
+  });
+
   it("does not apply an old context when its profile request resolves after a locale change", async () => {
     let resolveOldProfile!: (response: Response) => void;
     const oldProfile = new Promise<Response>((resolve) => { resolveOldProfile = resolve; });

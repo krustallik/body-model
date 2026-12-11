@@ -13,6 +13,7 @@ import { isTrainingRefreshPending, isTrainingRefreshRunning, readTrainingRefresh
 import { prisma } from "@/lib/db/prisma";
 import { ActiveEnergyConvergenceBusyError } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { getSessionPrincipal } from "@/modules/auth/access";
+import { getModelPrerequisitesOrNull } from "@/modules/model-episodes/model-prerequisites";
 
 export const dynamic = "force-dynamic";
 
@@ -90,13 +91,16 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "model_refresh_pending" }, { status: 503, headers: { "Retry-After": "3" } });
     }
     if (error instanceof NoActiveModelEpisodeError) {
-      return Response.json({ error: "no_active_episode" }, { status: 404 });
+      const prerequisites = await getModelPrerequisitesOrNull(principal.profileId);
+      return Response.json({ error: "no_active_episode", ...(prerequisites ? { prerequisites } : {}) }, { status: 404 });
     }
     if (error instanceof ModelEpisodeNotFoundError) return Response.json({ error: "episode_not_found" }, { status: 404 });
     if (error instanceof ForecastUnavailableError) {
+      const prerequisites = await getModelPrerequisitesOrNull(principal.profileId);
       return Response.json({
         error: "forecast_unavailable",
         reason: error.reason,
+        ...(prerequisites ? { prerequisites } : {}),
         message: error.reason === "missing-weight"
           ? "Додайте хоча б одне вимірювання ваги, щоб побудувати стартовий прогноз."
           : "Заповніть профіль, щоб побудувати прогноз.",

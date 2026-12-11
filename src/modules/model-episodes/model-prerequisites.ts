@@ -32,3 +32,12 @@ export async function getModelPrerequisites(
   if (profile?.heightCm === null || profile?.heightCm === undefined) missingProfileFields.push("heightCm");
   return { missingProfileFields, weighInCount };
 }
+
+/** Same as {@link getModelPrerequisites}, but a lookup failure never hides the original "no model" answer. */
+export async function getModelPrerequisitesOrNull(profileId: number): Promise<ModelPrerequisites | null> {
+  try {
+    return await getModelPrerequisites(profileId);
+  } catch {
+    return null;
+  }
+}

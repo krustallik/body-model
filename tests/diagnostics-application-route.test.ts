@@ -10,7 +10,7 @@ const authAccess = vi.hoisted(() => ({
 vi.mock("@/modules/model-diagnostics/model-diagnostics.service", () => services);
 vi.mock("@/modules/auth/access", () => authAccess);
 const prerequisites = vi.hoisted(() => ({
-  getModelPrerequisites: vi.fn(),
+  getModelPrerequisitesOrNull: vi.fn(),
 }));
 vi.mock("@/modules/model-episodes/model-prerequisites", () => prerequisites);
 
@@ -22,7 +22,7 @@ describe("diagnostics application route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authAccess.getSessionPrincipal.mockResolvedValue({ profileId: 42, userId: "user-42", method: "session" });
-    prerequisites.getModelPrerequisites.mockResolvedValue({ missingProfileFields: ["heightCm"], weighInCount: 0 });
+    prerequisites.getModelPrerequisitesOrNull.mockResolvedValue({ missingProfileFields: ["heightCm"], weighInCount: 0 });
   });
 
   it("returns the compact diagnostic projection", async () => {
@@ -40,9 +40,9 @@ describe("diagnostics application route", () => {
       error: "no_active_episode",
       prerequisites: { missingProfileFields: ["heightCm"], weighInCount: 0 },
     });
-    expect(prerequisites.getModelPrerequisites).toHaveBeenCalledWith(42);
+    expect(prerequisites.getModelPrerequisitesOrNull).toHaveBeenCalledWith(42);
     services.getModelDiagnostics.mockRejectedValueOnce(new NoActiveModelEpisodeError());
-    prerequisites.getModelPrerequisites.mockRejectedValueOnce(new Error("db down"));
+    prerequisites.getModelPrerequisitesOrNull.mockResolvedValueOnce(null);
     const degraded = await GET(new Request("http://localhost/api/diagnostics"));
     expect(degraded.status).toBe(404);
     expect(await degraded.json()).toEqual({ error: "no_active_episode" });

@@ -40,6 +40,7 @@ import styles from "./forecast.module.css";
 import { isForecastBrowserSettings } from "@/modules/browser-settings/planning-settings";
 import { FORECAST_RESULT_CACHE_KEY, readResultCache, writeResultCache } from "@/modules/browser-settings/result-cache";
 import type { RecentHabitsSummary } from "@/modules/model-forecast/recent-habits";
+import { hasMissingModelPrerequisites, ModelPrerequisitesNotice, type ModelPrerequisitesView } from "@/components/model-prerequisites-notice";
 import { FORECAST_SETTINGS_KEY, readBrowserSettings, resetBrowserSettings, writeBrowserSettings } from "@/modules/browser-settings/versioned-settings";
 
 type HistoricalDay = {
@@ -93,6 +94,7 @@ async function forecastError(response: Response, locale: Locale): Promise<{
   code: string | null;
   reason?: string;
   donorDayCount?: number;
+  prerequisites?: ModelPrerequisitesView;
 }> {
   const fallback = `Request failed (${response.status})`;
   try {
@@ -101,6 +103,7 @@ async function forecastError(response: Response, locale: Locale): Promise<{
       message?: string;
       reason?: string;
       details?: Array<{ message?: string }>;
+      prerequisites?: ModelPrerequisitesView;
     };
     const raw = body.message ?? body.details?.[0]?.message ?? body.error?.replaceAll("_", " ") ?? fallback;
     const received = /received\s+(\d+)/i.exec(raw)?.[1];
@@ -129,6 +132,7 @@ async function forecastError(response: Response, locale: Locale): Promise<{
       message: (body.error && messages[body.error]) || raw,
       code: body.error ?? null,
       ...(received ? { donorDayCount: Number(received) } : {}),
+      ...(body.prerequisites ? { prerequisites: body.prerequisites } : {}),
     };
   } catch { return { message: fallback, code: null }; }
 }
@@ -220,6 +224,7 @@ export function ForecastClient() {
   const [actionComplete, setActionComplete] = useState<"available" | "unavailable" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorCode, setErrorCode] = useState<string | null>(null);
+  const [prerequisites, setPrerequisites] = useState<ModelPrerequisitesView | null>(null);
   const requestRef = useRef({ current: 0 });
   const controllerRef = useRef<AbortController | null>(null);
   const actionRef = useRef(false);
@@ -307,6 +312,7 @@ export function ForecastClient() {
       if (nextContext) setContext(nextContext);
       if (issue) {
         setErrorCode(issue.code);
+        setPrerequisites(issue.prerequisites ?? null);
       }
       setError(runError instanceof ModelRefreshPendingError
         ? (uk ? "Розрахунок ще триває. Повторіть перевірку готовності." : "The calculation is still updating. Check readiness again.")
@@ -435,6 +441,7 @@ export function ForecastClient() {
         const issue = await forecastError(response, locale);
         setError(issue.message);
         setErrorCode(issue.code);
+        setPrerequisites(issue.prerequisites ?? null);
         return;
       }
       const forecastUpdated = await runForecast();
@@ -561,7 +568,9 @@ export function ForecastClient() {
       {error && showStartModel && !hasForecastResult && <section className={styles.blocked} role="alert">
         <p className={styles.eyebrow}>{noActiveModelCopy.eyebrow}</p>
         <h2>{noActiveModelCopy.title}</h2>
-        <p>{error}</p>
+        {hasMissingModelPrerequisites(prerequisites)
+          ? <ModelPrerequisitesNotice prerequisites={prerequisites} uk={uk} classNames={{ list: styles.needsList }} />
+          : <p>{error}</p>}
         <div className={styles.actions}>
           <button type="button" disabled={actionLoading !== null} aria-busy={actionLoading === "initialize"} onClick={() => void runAction("initialize")}>
             {actionLoading === "initialize" ? noActiveModelCopy.loadingAction : noActiveModelCopy.primaryAction}
@@ -570,7 +579,9 @@ export function ForecastClient() {
         </div>
       </section>}
 
-      {error && !showStartModel && !hasForecastResult && <section className={styles.blocked} role="alert"><p className={styles.eyebrow}>{uk ? "Прогноз недоступний" : "Forecast unavailable"}</p><h2>{uk ? "Цей варіант поки неможливо порахувати." : "We can’t calculate this option yet."}</h2><p>{error}</p><div className={styles.actions}>{mode === "recent-behavior" && <button type="button" onClick={() => selectMode("target-centered")}>{uk ? "Спробувати план з відхиленнями" : "Try a plan with drift"}</button>}<Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
+      {error && !showStartModel && !hasForecastResult && <section className={styles.blocked} role="alert"><p className={styles.eyebrow}>{uk ? "Прогноз недоступний" : "Forecast unavailable"}</p><h2>{uk ? "Цей варіант поки неможливо порахувати." : "We can’t calculate this option yet."}</h2>{errorCode === "forecast_unavailable" && hasMissingModelPrerequisites(prerequisites)
+        ? <ModelPrerequisitesNotice prerequisites={prerequisites} uk={uk} classNames={{ list: styles.needsList }} />
+        : <p>{error}</p>}<div className={styles.actions}>{mode === "recent-behavior" && <button type="button" onClick={() => selectMode("target-centered")}>{uk ? "Спробувати план з відхиленнями" : "Try a plan with drift"}</button>}<Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
       {error && hasForecastResult && <section className={styles.notice} role="status">
         <strong>{uk ? "Показано доступний прогноз" : "Showing the available forecast"}</strong>
         <span>{error}</span>

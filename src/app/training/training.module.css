@@ -627,6 +627,66 @@
   gap: 0.35rem;
 }
 
+/* Yes/No question: a bordered group with large touch targets, not a text input */
+.choiceGroup {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid var(--field-border);
+  border-radius: 0.6rem;
+}
+
+.choiceGroup legend {
+  padding: 0 0.3rem;
+  color: var(--training-text-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.choiceGroup small {
+  color: var(--training-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.choiceOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.choiceOption {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  color: var(--training-text);
+  background: var(--field-bg);
+  border: 1px solid var(--field-border);
+  border-radius: 0.6rem;
+  cursor: pointer;
+}
+
+.choiceOption input {
+  width: 1.15rem;
+  height: 1.15rem;
+  margin: 0;
+  accent-color: var(--training-primary);
+  cursor: pointer;
+}
+
+.choiceOption:has(input:checked) {
+  border-color: var(--training-primary);
+}
+
+.choiceOption:has(input:focus-visible) {
+  outline: 2px solid var(--training-primary);
+  outline-offset: 2px;
+}
+
 .field span {
   color: var(--training-text-muted);
   font-size: 0.8125rem;

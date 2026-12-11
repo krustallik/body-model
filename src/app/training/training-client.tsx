@@ -913,16 +913,18 @@ export function TrainingClient() {
                     <span>{uk ? "Кроки MS100 · необов’язково" : "MS100 steps · optional"}</span>
                     <input aria-label={uk ? "Кроки степера" : "Stepper steps"} type="number" min="0" max="2147483647" step="1" disabled={pendingStepperCreate !== null} value={stepperSteps} onChange={(event) => setStepperSteps(event.target.value)} />
                   </label>
-                  <fieldset className={styles.field} disabled={pendingStepperCreate !== null}>
+                  <fieldset className={styles.choiceGroup} disabled={pendingStepperCreate !== null}>
                     <legend>{uk ? "Чи носив(ла) пристрій, що рахує калорії?" : "Did you wear a device that counts calories?"}</legend>
-                    <label>
+                    <div className={styles.choiceOptions}>
+                    <label className={styles.choiceOption}>
                       <input type="radio" name="stepper-device-worn" value="yes" required checked={stepperDeviceWorn === "yes"} onChange={() => setStepperDeviceWorn("yes")} />
                       {" "}{uk ? "Так" : "Yes"}
                     </label>
-                    <label>
+                    <label className={styles.choiceOption}>
                       <input type="radio" name="stepper-device-worn" value="no" required checked={stepperDeviceWorn === "no"} onChange={() => setStepperDeviceWorn("no")} />
                       {" "}{uk ? "Ні" : "No"}
                     </label>
+                    </div>
                     <small>{uk
                       ? "Якщо так, ці кроки віднімаються від кроків за день (годинник або телефон порахував приблизно 80 % з них). Калорії степера рахує BodyCast."
                       : "If yes, these steps are subtracted from the day's steps (your watch or phone counted roughly 80% of them). BodyCast computes the stepper calories."}</small>

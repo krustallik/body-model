@@ -6,6 +6,10 @@ import { HistoryPageQuerySchema } from "@/modules/days/history-page.schema";
 import { historyDateKeyPage } from "@/modules/days/history-pagination";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
+import { maskDayForPreferences } from "@/modules/days/health-preferences-mask";
+import { loadDistanceEstimateContext, withWalkingDistanceEstimate } from "@/modules/days/walking-distance-estimate";
+import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
+import { profileRepository } from "@/modules/profile/profile.repository";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +35,7 @@ export async function GET(request: Request): Promise<Response> {
     const dateKeys = new Set(page.dateKeys);
     return Response.json({
       days: dataset.days.filter(({ date }) => dateKeys.has(date)),
+      healthSyncPreferences: resolveHealthSyncPreferences(undefined),
       trainingDays: trainingDays.filter(({ date }) => dateKeys.has(date)),
       page: page.page,
       pageCount: page.pageCount,
@@ -44,8 +49,17 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
 
   try {
-    const result = await new DailyMetricRepository(principal.profileId).historyPage(query.data);
-    return Response.json(result, { headers: { "cache-control": "no-store" } });
+    const dailyMetrics = new DailyMetricRepository(principal.profileId);
+    const [result, settings] = await Promise.all([
+      dailyMetrics.historyPage(query.data),
+      profileRepository.getWalkingDistanceSettings(principal.profileId),
+    ]);
+    const estimate = await loadDistanceEstimateContext(dailyMetrics, settings, result.days.map(({ date }) => date));
+    return Response.json({
+      ...result,
+      days: result.days.map((day) => withWalkingDistanceEstimate(maskDayForPreferences(day, settings.preferences), estimate)),
+      healthSyncPreferences: settings.preferences,
+    }, { headers: { "cache-control": "no-store" } });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

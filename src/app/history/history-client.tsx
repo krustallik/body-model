@@ -24,6 +24,7 @@ import { SleepNightChart } from "./sleep-night-chart";
 import { WorkActivityDialog } from "./work-activity-dialog";
 import { WorkoutDetailsDialog } from "./workout-details-dialog";
 import { TrainingFinishPublicationNotice } from "@/app/training/training-finish-publication-notice";
+import { HEALTH_SYNC_PREFERENCE_DEFAULTS, type HealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { HistoryDayCard } from "./history-day-card";
 import styles from "./history.module.css";
 
@@ -186,6 +187,7 @@ async function fetchChartDays(range: HistoryRange, getUk: () => boolean, signal?
 
 type HistoryPageResponse = {
   days: DailyMetricDto[];
+  healthSyncPreferences?: HealthSyncPreferences;
   trainingDays: TrainingDayFact[];
   page: number;
   pageCount: number;
@@ -262,6 +264,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
   const [editor, setEditor] = useState<EditorState>(null);
   const [range, setRange] = useState<HistoryRange>(initialRange);
   const [page, setPage] = useState(initialPage);
+  const [healthSyncPreferences, setHealthSyncPreferences] = useState<HealthSyncPreferences>(HEALTH_SYNC_PREFERENCE_DEFAULTS);
   const [pageInfo, setPageInfo] = useState({ pageCount: 0, totalDateKeys: 0, hasPrevious: false, hasNext: false });
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [workDate, setWorkDate] = useState<string | null>(null);
@@ -339,6 +342,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
         return;
       }
       setDays(loaded.days);
+      if (loaded.response.healthSyncPreferences) setHealthSyncPreferences(loaded.response.healthSyncPreferences);
       setWorkActivityDates(loaded.workActivityDates);
       setPageInfo({
         pageCount: loaded.response.pageCount,
@@ -512,16 +516,18 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
         </div>
       </section>
 
-      <HistoryCharts days={chartLoading ? [] : chartDays} range={range} loading={chartLoading} />
+      <HistoryCharts days={chartLoading ? [] : chartDays} range={range} loading={chartLoading} preferences={healthSyncPreferences} />
 
       <section className={styles.dailySignals} aria-label={uk ? "Пульс і сон за день" : "Daily heart rate and sleep"}>
         <section className={styles.heartRateDaySection} aria-label={uk ? "Пульс за обраний день" : "Heart rate for selected day"}>
           <HeartRateDayChart />
         </section>
 
-        <section className={styles.heartRateDaySection} aria-label={uk ? "Сон за обрану ніч" : "Sleep for selected night"}>
-          <SleepNightChart />
-        </section>
+        {healthSyncPreferences.sleepDuration && healthSyncPreferences.sleepPhases && (
+          <section className={styles.heartRateDaySection} aria-label={uk ? "Сон за обрану ніч" : "Sleep for selected night"}>
+            <SleepNightChart />
+          </section>
+        )}
       </section>
 
       <section className={styles.panel} aria-busy={loading}>
@@ -562,18 +568,22 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
                       </th>
                     );
                   })}
-                  <th className={styles.compactCol}>
-                    <span className={styles.thStack}>
-                      <span className={styles.thMain}>{uk ? "Тривалість сну" : "Sleep duration"}</span>
-                      <span className={styles.thUnit}>{uk ? "год:хв" : "h:mm"}</span>
-                    </span>
-                  </th>
-                  <th className={styles.compactCol}>
-                    <span className={styles.thStack}>
-                      <span className={styles.thMain}>{uk ? "Пульс у спокої" : "Resting HR"}</span>
-                      <span className={styles.thUnit}>bpm</span>
-                    </span>
-                  </th>
+                  {healthSyncPreferences.sleepDuration && (
+                    <th className={styles.compactCol}>
+                      <span className={styles.thStack}>
+                        <span className={styles.thMain}>{uk ? "Тривалість сну" : "Sleep duration"}</span>
+                        <span className={styles.thUnit}>{uk ? "год:хв" : "h:mm"}</span>
+                      </span>
+                    </th>
+                  )}
+                  {healthSyncPreferences.restingHeartRate && (
+                    <th className={styles.compactCol}>
+                      <span className={styles.thStack}>
+                        <span className={styles.thMain}>{uk ? "Пульс у спокої" : "Resting HR"}</span>
+                        <span className={styles.thUnit}>bpm</span>
+                      </span>
+                    </th>
+                  )}
                   <th>{uk ? "дії" : "actions"}</th>
                 </tr>
               </thead>
@@ -584,7 +594,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
                     {tableFields.map(({ key }) => {
                       const value = tableMetricValue(day, key);
                       const label = localizedMetricLabel(key, uk);
-                      const display = formatMetric(value, intlLocale);
+                      const display = (key === "walkingDistanceKm" && day.walkingDistanceEstimated ? "≈ " : "") + formatMetric(value, intlLocale);
                       const isWorkout = key === "strengthTrainingMinutes";
                       const clickable = isWorkout && dayHasWorkoutDetail(day);
                       return (
@@ -611,14 +621,18 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
                         </td>
                       );
                     })}
-                    <td data-label={uk ? "Тривалість сну" : "Sleep duration"} className={styles.compactCol}>
-                      {formatDurationClock(day.sleepMinutes ?? null)}
-                    </td>
-                    <td data-label={uk ? "Пульс у спокої" : "Resting HR"} className={styles.compactCol}>
-                      {day.restingHeartRateBpm == null
-                        ? "—"
-                        : formatMetric(day.restingHeartRateBpm, intlLocale)}
-                    </td>
+                    {healthSyncPreferences.sleepDuration && (
+                      <td data-label={uk ? "Тривалість сну" : "Sleep duration"} className={styles.compactCol}>
+                        {formatDurationClock(day.sleepMinutes ?? null)}
+                      </td>
+                    )}
+                    {healthSyncPreferences.restingHeartRate && (
+                      <td data-label={uk ? "Пульс у спокої" : "Resting HR"} className={styles.compactCol}>
+                        {day.restingHeartRateBpm == null
+                          ? "—"
+                          : formatMetric(day.restingHeartRateBpm, intlLocale)}
+                      </td>
+                    )}
                     <td data-label="actions">
                       {renderDayActions(day)}
                     </td>
@@ -636,6 +650,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
                 intlLocale={intlLocale}
                 uk={uk}
                 workActivityPresent={workActivityDates === null ? null : workActivityDates.has(day.date)}
+                preferences={healthSyncPreferences}
                 onDetails={() => setWorkoutDay(day)}
                 onWork={() => setWorkDate(day.date)}
                 onEdit={() => editDay(day)}

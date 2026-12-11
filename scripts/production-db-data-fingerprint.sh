@@ -87,7 +87,7 @@ fi
 
 tables_output="$(run_psql --command "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename;")"
 if [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
-  tables="$(printf '%s\n' "$tables_output" | tr -d '\r' | grep -Fvx -e 'BodyCompositionReferenceMeasurement' -e 'PhysiologyV7Lifecycle' || true)"
+  tables="$(printf '%s\n' "$tables_output" | tr -d '\r' | grep -Fvx -e 'BodyCompositionReferenceMeasurement' -e 'PhysiologyV7Lifecycle' -e 'CalorieDiaryEntry' -e 'CalorieDiaryOperation' -e 'food_catalog_products' || true)"
 else
   tables="$tables_output"
 fi
@@ -184,11 +184,11 @@ fingerprint_digest="$(
     printf 'excluded-owned-sequences:profile_id_seq\n'
   elif [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
     printf 'bodycast-training-session-context-source-fingerprint-v4\n'
-    printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,PhysiologyV7Lifecycle\n'
+    printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,CalorieDiaryEntry,CalorieDiaryOperation,PhysiologyV7Lifecycle,food_catalog_products\n'
     printf 'allowed-catalog-additions:Profile1 canonical knee-friendly exercise identities only\n'
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthDiarySession.trainingLocalDate,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
-    printf 'excluded-operational-columns:Profile.healthSyncPreferences,TrainingRefreshJob.manualRecalculationGeneration\n'
+    printf 'excluded-operational-columns:Profile.calorieSourcePriority,Profile.healthSyncPreferences,Profile.stepLengthCm,TrainingRefreshJob.manualRecalculationGeneration,Workout.manualDeviceWorn\n'
   elif [[ "$fingerprint_mode" == "inbody-schema-expansion-data" ]]; then
     printf 'bodycast-inbody-schema-expansion-data-v1\n'
     printf 'excluded-schema-bookkeeping-table:_prisma_migrations\n'
@@ -206,7 +206,8 @@ fingerprint_digest="$(
       || "$table" == "UnifiedExperimentalPhysiologyStateV2" || "$table" == "ExperimentalTransientExerciseWaterShadow" \
       || "$table" == "UnifiedPublicationBlock" || "$table" == "_prisma_migrations" ) ) \
       || ( "$fingerprint_mode" == "training-session-context-source-inputs" && ( "$table" == "_prisma_migrations" \
-      || "$table" == "PhysiologyV7Lifecycle" || "$table" == "BodyCompositionReferenceMeasurement" ) ) \
+      || "$table" == "PhysiologyV7Lifecycle" || "$table" == "BodyCompositionReferenceMeasurement" \
+      || "$table" == "CalorieDiaryEntry" || "$table" == "CalorieDiaryOperation" || "$table" == "food_catalog_products" ) ) \
       || ( "$fingerprint_mode" == "inbody-schema-expansion-data" && "$table" == "_prisma_migrations" ) \
       || ( "$fingerprint_mode" == "auth-multiuser-source-inputs" && ( "$table" == "User" || "$table" == "Session" \
       || "$table" == "Account" || "$table" == "Verification" || "$table" == "ProfileApiKey" \
@@ -237,7 +238,8 @@ fingerprint_digest="$(
         ProgramExercise|StrengthSessionExercise) projection="(to_jsonb(row_value) - 'plannedRepsMin' - 'plannedRepsMax' - 'plannedRir')" ;;
         StrengthDiarySession) projection="(to_jsonb(row_value) - 'sessionIntent' - 'trainingBlockLabel' - 'trainingWeekNumber' - 'sessionLoadAssessment' - 'trainingLocalDate')" ;;
         StrengthSet) projection="(to_jsonb(row_value) - 'restBeforeSeconds')" ;;
-        Profile) projection="(to_jsonb(row_value) - 'healthSyncPreferences')" ;;
+        Profile) projection="(to_jsonb(row_value) - 'healthSyncPreferences' - 'stepLengthCm' - 'calorieSourcePriority')" ;;
+        Workout) projection="(to_jsonb(row_value) - 'manualDeviceWorn')" ;;
         TrainingRefreshJob) projection="(to_jsonb(row_value) - 'manualRecalculationGeneration')" ;;
         *) projection="to_jsonb(row_value)" ;;
       esac
@@ -270,7 +272,7 @@ fingerprint_digest="$(
       if [[ "$fingerprint_mode" == "v4-replay-stable-state" ]]; then
         sequence_owners="'UnifiedExperimentalPhysiologyStateV2'"
       else
-        sequence_owners="'BodyCompositionReferenceMeasurement', 'PhysiologyV7Lifecycle', 'ExerciseCatalog'"
+        sequence_owners="'BodyCompositionReferenceMeasurement', 'CalorieDiaryEntry', 'CalorieDiaryOperation', 'PhysiologyV7Lifecycle', 'ExerciseCatalog', 'food_catalog_products'"
       fi
     fi
     run_psql --command "COPY (SELECT s.schemaname || '.' || s.sequencename || ':' || COALESCE(s.last_value::text, 'null')

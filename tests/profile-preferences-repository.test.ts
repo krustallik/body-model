@@ -14,7 +14,7 @@ describe("ProfileRepository HealthSync preference patch", () => {
       targetWeightKg: null,
       targetDate: null,
       autoAdvanceExercises: false,
-      healthSyncPreferences: { ...HEALTH_SYNC_PREFERENCE_DEFAULTS, steps: false },
+      healthSyncPreferences: { ...HEALTH_SYNC_PREFERENCE_DEFAULTS, restingHeartRate: false },
       createdAt: updatedAt,
       updatedAt,
     });
@@ -24,14 +24,14 @@ describe("ProfileRepository HealthSync preference patch", () => {
       profile: { findUnique: profileFindUnique },
     } as never);
 
-    const result = await repository.patchHealthSyncPreferences(42, { steps: false });
+    const result = await repository.patchHealthSyncPreferences(42, { restingHeartRate: false });
 
     expect(executeRaw).toHaveBeenCalledOnce();
     const statement = executeRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
     expect(statement.sql).toContain('"healthSyncPreferences" = "healthSyncPreferences" ||');
-    expect(statement.values).toEqual([JSON.stringify({ steps: false }), 42]);
+    expect(statement.values).toEqual([JSON.stringify({ restingHeartRate: false }), 42]);
     expect(profileFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 42 } }));
-    expect(result?.healthSyncPreferences).toEqual({ ...HEALTH_SYNC_PREFERENCE_DEFAULTS, steps: false });
+    expect(result?.healthSyncPreferences).toEqual({ ...HEALTH_SYNC_PREFERENCE_DEFAULTS, restingHeartRate: false });
   });
 
   it("does not return another profile when the authenticated profile id is absent", async () => {
@@ -42,7 +42,7 @@ describe("ProfileRepository HealthSync preference patch", () => {
       profile: { findUnique: profileFindUnique },
     } as never);
 
-    await expect(repository.patchHealthSyncPreferences(99, { steps: false })).resolves.toBeNull();
+    await expect(repository.patchHealthSyncPreferences(99, { restingHeartRate: false })).resolves.toBeNull();
     expect(profileFindUnique).not.toHaveBeenCalled();
   });
 });

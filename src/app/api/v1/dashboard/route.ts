@@ -8,6 +8,10 @@ import { emptyTrainingDayFact } from "@/modules/days/training-day-fact-empty";
 import { isLocalDemoMode } from "@/modules/demo/local-demo-mode";
 import { localDemoDashboard } from "@/modules/demo/local-demo-data";
 import { getSessionPrincipal } from "@/modules/auth/access";
+import { maskDashboardForPreferences } from "@/modules/days/health-preferences-mask";
+import { loadDistanceEstimateContext, withWalkingDistanceEstimate } from "@/modules/days/walking-distance-estimate";
+import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
+import { profileRepository } from "@/modules/profile/profile.repository";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +20,7 @@ export async function GET(request: Request): Promise<Response> {
   if (!query.success) return validationResponse(query.error);
 
   const date = query.data.date ?? todayInCalendarTimeZone();
-  if (isLocalDemoMode()) return Response.json(localDemoDashboard(date));
+  if (isLocalDemoMode()) return Response.json({ ...localDemoDashboard(date), healthSyncPreferences: resolveHealthSyncPreferences(undefined) });
   const principal = await getSessionPrincipal(request);
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
   const recentFrom = addCalendarDays(date, -6);
@@ -25,14 +29,16 @@ export async function GET(request: Request): Promise<Response> {
     const dailyMetricRepository = new DailyMetricRepository(principal.profileId);
     const sleepRepository = new SleepRepository(principal.profileId);
     const latestRestingHeartRate = dailyMetricRepository.latestRestingHeartRate;
-    const [recentResult, lastSyncAt, restingHeartRate, sleep] = await Promise.all([
+    const [recentResult, lastSyncAt, restingHeartRate, sleep, settings] = await Promise.all([
       dailyMetricRepository.listWithTrainingFacts({ from: recentFrom, to: date, limit: 7, offset: 0, includeTrainingDays: true }),
       dailyMetricRepository.latestUpdatedAt(),
       latestRestingHeartRate
         ? latestRestingHeartRate.call(dailyMetricRepository)
         : Promise.resolve({ latestBpm: null, timestamp: null }),
       sleepRepository.latestCompleted(),
+      profileRepository.getWalkingDistanceSettings(principal.profileId),
     ]);
+    const healthSyncPreferences = settings.preferences;
     const recentDays = [...recentResult.days]
       .sort((left, right) => right.date.localeCompare(left.date))
       .slice(0, 7);
@@ -50,7 +56,14 @@ export async function GET(request: Request): Promise<Response> {
       restingHeartRate,
       sleep,
     };
-    return Response.json(dashboard);
+    const masked = maskDashboardForPreferences(dashboard, healthSyncPreferences);
+    const estimate = await loadDistanceEstimateContext(dailyMetricRepository, settings, masked.recentDays.map(({ date }) => date));
+    return Response.json({
+      ...masked,
+      today: masked.today ? withWalkingDistanceEstimate(masked.today, estimate) : null,
+      recentDays: masked.recentDays.map((day) => withWalkingDistanceEstimate(day, estimate)),
+      healthSyncPreferences,
+    });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

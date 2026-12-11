@@ -26,6 +26,7 @@ describe("ProfileClient stepper equipment", () => {
     expect(await screen.findByRole("heading", { name: "Your profile." })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Body-composition measurements" })).toBeTruthy();
     expect(screen.queryByText(/MS100/i)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    // profile, api keys, body-composition measurements and the calorie-source preference
+    expect(fetchMock).toHaveBeenCalledTimes(4);
   });
 });

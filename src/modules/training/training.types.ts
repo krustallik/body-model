@@ -155,6 +155,8 @@ export type StepperWorkoutDto = {
   activeEnergyKcal: number | null;
   manualStepCount: number | null;
   manualActiveEnergyKcal: number | null;
+  /** Null when the question was not asked (older rows). */
+  manualDeviceWorn: boolean | null;
   selectedActiveEnergyKcal: number | null;
   selectedActiveEnergySource: string;
   selectedActiveEnergyFullCoverage: boolean;

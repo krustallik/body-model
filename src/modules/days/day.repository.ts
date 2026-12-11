@@ -561,6 +561,26 @@ export class DailyMetricRepository {
     return toDto(record, undefined, null, await this.trainingFacts.forDate(record.date));
   }
 
+  /** Declared steps of manual stepper sessions done with a calorie-counting device worn, per date. */
+  async deviceWornStepperStepsByDate(dates: readonly string[]): Promise<Map<string, number>> {
+    const totals = new Map<string, number>();
+    if (dates.length === 0) return totals;
+    const rows = await this.client.workout.findMany({
+      where: {
+        profileId: this.profileId,
+        hiddenFromHistory: false,
+        manualDeviceWorn: true,
+        manualStepCount: { not: null },
+        dailyHealthData: { date: { in: [...new Set(dates)] } },
+      },
+      select: { manualStepCount: true, dailyHealthData: { select: { date: true } } },
+    });
+    for (const row of rows) {
+      totals.set(row.dailyHealthData.date, (totals.get(row.dailyHealthData.date) ?? 0) + (row.manualStepCount ?? 0));
+    }
+    return totals;
+  }
+
   async latestUpdatedAt(): Promise<string | null> {
     const record = await this.client.dailyHealthData.findFirst({
       where: { profileId: this.profileId },

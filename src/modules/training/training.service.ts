@@ -78,6 +78,7 @@ import {
   type LoadConfigV1,
 } from "./load-accounting-v1";
 import { noteTrainingSourceChange } from "./training.source-revision";
+import { settledWithoutWatch } from "./watch-match-wait";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 import {
   listExperimentalStrengthEnergySessionsForWeightDate,
@@ -101,7 +102,6 @@ import {
   invalidateUnifiedRelativeMuscleSuffixV1,
   rebuildUnifiedExperimentalPhysiologyStateV1,
 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
-
 import { isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
 import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { strengthSessionSourceFingerprintV1 } from "./strength-publication-v1";
@@ -1518,9 +1518,9 @@ export class TrainingService {
   }
 
   /** Finalize old Garmin waits through the same fenced write path as a manual no-match. */
-  async expirePendingMatchWaits(profileId: number, now = new Date()): Promise<number> {
+  async expirePendingMatchWaits(profileId: number, now = new Date(), timeoutMs: number = MATCH_THRESHOLDS.pendingMatchTimeoutMs): Promise<number> {
     profileId = requireProfileId(profileId);
-    const before = new Date(now.getTime() - MATCH_THRESHOLDS.pendingMatchTimeoutMs);
+    const before = new Date(now.getTime() - timeoutMs);
     const sessionIds = await this.repo.listExpiredPendingMatchSessionIds(profileId, before);
     let expired = 0;
     for (const sessionId of sessionIds) {
@@ -1686,7 +1686,7 @@ export class TrainingService {
   ): Promise<void> {
     const session = await this.repo.getSession(sessionId, profileId);
     if (!session) return;
-    if (autoMatchExclusionReason(session) !== null) return;
+    if (autoMatchExclusionReason(session) !== null || await settledWithoutWatch(this.db, this.repo, session, profileId, deadlineMode)) return;
     // The eligibility rule above excludes a missing live start; this narrows the type for the interval.
     if (session.webStartedAt === null) return;
 

@@ -71,8 +71,9 @@ function eventTime(instant: string | null, locale: string, uk = false): string {
   }).format(new Date(instant));
 }
 
-function workSourceCopy(source: TrainingDayEventFact["source"], uk: boolean): string {
-  if (source === "matched") return uk ? "Garmin і щоденник тренування" : "Garmin and training diary";
+function workSourceCopy(source: TrainingDayEventFact["source"], uk: boolean, watchEnabled: boolean): string {
+  if (source === "matched" && watchEnabled) return uk ? "Garmin і щоденник тренування" : "Garmin and training diary";
+  if (source === "matched") return uk ? "Щоденник тренування" : "Training diary";
   if (source === "diary") return uk ? "Щоденник тренування" : "Training diary";
   return uk ? "Запис активності" : "Activity record";
 }
@@ -167,6 +168,10 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
   const workRequestSequence = useRef(0);
   const restingHeartRate = dashboard.restingHeartRate;
   const sleep = dashboard.sleep;
+  const showWatch = dashboard.healthSyncPreferences?.watchForStrengthTraining ?? true;
+  const showSleep = dashboard.healthSyncPreferences?.sleepDuration ?? true;
+  const showSleepPhases = dashboard.healthSyncPreferences?.sleepPhases ?? true;
+  const showRestingHeartRate = dashboard.healthSyncPreferences?.restingHeartRate ?? true;
   const sleepLocale = uk ? "uk" : "en";
   const recentRows = dashboardRecentRows(dashboard);
   const hasRecentHealthOrTraining = dashboard.recentDays.length > 0
@@ -317,7 +322,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
 
       {!demoMode && attentionError && <div className={styles.errorBanner} role="alert">{uk ? "Не вдалося перевірити зіставлення." : "Could not check workout matches."}</div>}
       {!demoMode && activeSessionError && <div className={styles.errorBanner} role="alert">{uk ? "Не вдалося перевірити активну сесію." : "Could not check the active workout."}</div>}
-      {showMatchPriority && matchAttentionCard}
+      {showMatchPriority && showWatch && matchAttentionCard}
       {showActiveSessionPriority && activeSessionCard}
 
       {error && <div className={styles.errorBanner} role="alert">{error}</div>}
@@ -350,10 +355,10 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                         className={styles.metricReading}
                         data-primary-metric={key === "weightKg" || key === "caloriesKcal" || key === "steps" ? key : undefined}
                       >
-                        <strong>{formatMetric(value, intlLocale)}</strong>
+                        <strong>{key === "walkingDistanceKm" && dashboard.today?.walkingDistanceEstimated ? "≈ " : ""}{formatMetric(value, intlLocale)}</strong>
                         <span>{key === "totalWorkoutMinutes"
                           ? dashboardTrainingMetricCaption(dashboard.todayTrainingDay, uk)
-                          : value === null ? (key === "bodyFatPercent" ? (uk ? "Немає InBody" : "No InBody") : (uk ? "Немає даних" : "No data")) : unit ?? (uk ? "сьогодні" : "today")}</span>
+                          : value === null ? (key === "bodyFatPercent" ? (uk ? "Немає InBody" : "No InBody") : (uk ? "Немає даних" : "No data")) : key === "walkingDistanceKm" && dashboard.today?.walkingDistanceEstimated ? (uk ? "км · оцінка за кроками" : "km · estimated from steps") : unit ?? (uk ? "сьогодні" : "today")}</span>
                       </dd>
                     </div>
                   );
@@ -371,7 +376,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                           : <time dateTime={event.occurrenceAt}>{eventTime(event.occurrenceAt, intlLocale, uk)}</time>}
                       </summary>
                       <dl>
-                        <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk)}</dd></div>
+                        <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk, showWatch)}</dd></div>
                         <div><dt>{uk ? "Тривалість" : "Duration"}</dt><dd>{event.durationMinutes === null ? (uk ? "Невідома" : "Unknown") : `${formatMetric(event.durationMinutes, intlLocale)} ${uk ? "хв" : "min"}`}</dd></div>
                         <div><dt>{uk ? "Активна енергія" : "Active energy"}</dt><dd>{event.activeEnergyKcal === null ? "—" : `${formatMetric(event.activeEnergyKcal, intlLocale)} kcal`}</dd></div>
                         {event.diarySessionId !== null && <div><dt>{uk ? "Запис" : "Diary"}</dt><dd><Link href={`/training/sessions/${event.diarySessionId}?returnTo=${encodeURIComponent("/dashboard")}`}>{uk ? "Відкрити деталі" : "Open details"}</Link></dd></div>}
@@ -392,7 +397,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
               )}
             </section>
           ))}
-          <article className={styles.sleepCard} aria-label={uk ? "Сон" : "Sleep"}>
+          {showSleep && <article className={styles.sleepCard} aria-label={uk ? "Сон" : "Sleep"}>
             {sleep ? (
               <>
                 <div className={styles.sleepPrimary}>
@@ -405,7 +410,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                     <strong>{formatDurationMinutes(sleep.timeInBedMinutes, sleepLocale)}</strong>
                   </div>
                 </div>
-                <dl className={styles.sleepStages}>
+                {showSleepPhases && <dl className={styles.sleepStages}>
                   <div>
                     <dt>{uk ? "Глибокий" : "Deep"}</dt>
                     <dd>{formatDurationMinutes(sleep.deepMinutes, sleepLocale)}</dd>
@@ -418,7 +423,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                     <dt>{uk ? "Без сну" : "Awake"}</dt>
                     <dd>{formatDurationMinutes(sleep.awakeMinutes, sleepLocale)}</dd>
                   </div>
-                </dl>
+                </dl>}
                 <span className={styles.sleepMeta}>
                   {uk ? `Ніч · ${sleep.sleepDate}` : `Night · ${sleep.sleepDate}`}
                 </span>
@@ -429,11 +434,11 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                 <strong>{uk ? "Немає даних про сон" : "No sleep data"}</strong>
               </div>
             )}
-          </article>
-          <article className={styles.heartRateCard} aria-label={uk ? "Пульс у спокої" : "Resting Heart Rate"}>
+          </article>}
+          {showRestingHeartRate && <article className={styles.heartRateCard} aria-label={uk ? "Пульс у спокої" : "Resting Heart Rate"}>
             <div><p>{uk ? "Пульс у спокої" : "Resting Heart Rate"}</p><strong>{formatMetric(restingHeartRate.latestBpm, intlLocale)}{restingHeartRate.latestBpm === null ? "" : " bpm"}</strong></div>
             <span>{restingHeartRate.timestamp ? (instantToLocalDateTime(new Date(restingHeartRate.timestamp), DEFAULT_TIME_ZONE).date === localToday() ? (uk ? "Сьогодні" : "Today") : (uk ? "Останнє значення" : "Latest")) : (uk ? "Немає даних" : "No data")}</span>
-          </article>
+          </article>}
         </div>
       </section>
 

@@ -1,11 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import {
-  HealthSyncPreferencesSchema,
   type HealthSyncPreferencesPatch,
   type ProfileInput,
 } from "./profile.schema";
-import { HEALTH_SYNC_PREFERENCE_DEFAULTS } from "./profile.preferences";
+import { resolveHealthSyncPreferences, type HealthSyncPreferences } from "./profile.preferences";
 import type { ProfileDto } from "./profile.types";
 
 const profileSelect = {
@@ -14,6 +13,7 @@ const profileSelect = {
   sex: true,
   dateOfBirth: true,
   heightCm: true,
+  stepLengthCm: true,
   targetWeightKg: true,
   targetDate: true,
   autoAdvanceExercises: true,
@@ -30,19 +30,17 @@ function calendarDate(value: Date | null): string | null {
 }
 
 function toDto(record: ProfileRecord): ProfileDto {
-  const parsedPreferences = HealthSyncPreferencesSchema.safeParse(record.healthSyncPreferences);
   return {
     id: record.id,
     locale: record.locale as ProfileDto["locale"],
     sex: record.sex as ProfileDto["sex"],
     dateOfBirth: calendarDate(record.dateOfBirth),
     heightCm: record.heightCm?.toNumber() ?? null,
+    stepLengthCm: record.stepLengthCm?.toNumber() ?? null,
     targetWeightKg: record.targetWeightKg?.toNumber() ?? null,
     targetDate: record.targetDate ? calendarDate(record.targetDate) : null,
     autoAdvanceExercises: record.autoAdvanceExercises ?? false,
-    healthSyncPreferences: parsedPreferences.success
-      ? parsedPreferences.data
-      : { ...HEALTH_SYNC_PREFERENCE_DEFAULTS },
+    healthSyncPreferences: resolveHealthSyncPreferences(record.healthSyncPreferences),
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };
@@ -63,12 +61,34 @@ export class ProfileRepository {
     return record ? toDto(record) : null;
   }
 
+  /** Effective preferences for server-side filtering; every switch is on when the profile is unknown. */
+  async getHealthSyncPreferences(profileId: number): Promise<HealthSyncPreferences> {
+    const record = await this.client.profile.findUnique({
+      where: { id: profileId },
+      select: { healthSyncPreferences: true },
+    });
+    return resolveHealthSyncPreferences(record?.healthSyncPreferences);
+  }
+
+  /** What presentation and the model need to show or estimate walking distance. */
+  async getWalkingDistanceSettings(profileId: number): Promise<{ preferences: HealthSyncPreferences; stepLengthCm: number | null }> {
+    const record = await this.client.profile.findUnique({
+      where: { id: profileId },
+      select: { healthSyncPreferences: true, stepLengthCm: true },
+    });
+    return {
+      preferences: resolveHealthSyncPreferences(record?.healthSyncPreferences),
+      stepLengthCm: record?.stepLengthCm?.toNumber() ?? null,
+    };
+  }
+
   async update(profileId: number, input: ProfileInput): Promise<ProfileDto> {
     const profileData = {
       locale: input.locale,
       sex: input.sex,
       dateOfBirth: asDatabaseDate(input.dateOfBirth),
       heightCm: input.heightCm,
+      ...(input.stepLengthCm !== undefined ? { stepLengthCm: input.stepLengthCm } : {}),
       autoAdvanceExercises: input.autoAdvanceExercises ?? false,
     };
     // Goal fields remain in the profile DTO for legacy API clients. New profile writes

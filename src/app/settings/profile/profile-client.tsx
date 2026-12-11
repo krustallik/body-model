@@ -17,7 +17,7 @@ import { ProfileBodyCompositionReference } from "./profile-body-composition-refe
 import { ProfileCalorieSource } from "./profile-calorie-source";
 import styles from "./profile.module.css";
 
-type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "autoAdvanceExercises";
+type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "stepLengthCm" | "autoAdvanceExercises";
 type FormValues = Record<ProfileField, string>;
 type FieldErrors = Partial<Record<ProfileField, string>>;
 
@@ -26,23 +26,44 @@ const emptyForm: FormValues = {
   sex: "",
   dateOfBirth: "",
   heightCm: "",
+  stepLengthCm: "",
   autoAdvanceExercises: "false",
 };
 
 const healthSyncPreferenceLabels: Record<HealthSyncPreferenceKey, readonly [string, string]> = {
-  weight: ["Вага", "Weight"],
-  bodyFatPercent: ["Відсоток жиру", "Body fat percentage"],
-  calories: ["Калорії", "Calories"],
-  protein: ["Білки", "Protein"],
-  fat: ["Жири", "Fat"],
-  carbs: ["Вуглеводи", "Carbohydrates"],
-  steps: ["Кроки", "Steps"],
-  walkingSpeed: ["Швидкість ходьби", "Walking speed"],
-  walkingDistance: ["Дистанція ходьби", "Walking distance"],
-  trainingMinutes: ["Тривалість тренування", "Training duration"],
-  sleepDuration: ["Тривалість сну", "Sleep duration"],
-  restingHeartRate: ["Пульс у спокої", "Resting heart rate"],
   watchForStrengthTraining: ["Силові тренування з годинника", "Strength training from watch"],
+  stepperSync: ["Степер із синхронізації", "Stepper from sync"],
+  restingHeartRate: ["Пульс у спокої", "Resting heart rate"],
+  sleepDuration: ["Тривалість сну", "Sleep duration"],
+  sleepPhases: ["Фази сну", "Sleep phases"],
+  walkingDistance: ["Дистанція ходьби", "Walking distance"],
+};
+
+const healthSyncPreferenceHints: Record<HealthSyncPreferenceKey, readonly [string, string]> = {
+  watchForStrengthTraining: [
+    "Вимкнено: без зіставлення з годинником, без пульсу тренування й історії Garmin.",
+    "Off: no watch matching, no workout heart rate and no Garmin history.",
+  ],
+  stepperSync: [
+    "Вимкнено: степер не синхронізується, його можна лише додати вручну.",
+    "Off: the stepper is not synced and can only be added by hand.",
+  ],
+  restingHeartRate: [
+    "Вимкнено: не імпортується, не показується і не впливає на модель.",
+    "Off: not imported, not shown and not used by the model.",
+  ],
+  sleepDuration: [
+    "Вимкнено: сон не імпортується, не показується і не впливає на модель.",
+    "Off: sleep is not imported, not shown and not used by the model.",
+  ],
+  sleepPhases: [
+    "Потрібна тривалість сну. Вимкнено: показуємо лише тривалість.",
+    "Needs sleep duration. Off: only the duration is shown.",
+  ],
+  walkingDistance: [
+    "Вимкнено: відстань із телефона ігнорується, її рахуємо за кроками й довжиною кроку.",
+    "Off: the phone distance is ignored and we estimate it from steps and step length.",
+  ],
 };
 
 function formFromProfile(profile: ProfileDto): FormValues {
@@ -51,6 +72,7 @@ function formFromProfile(profile: ProfileDto): FormValues {
     sex: profile.sex ?? "",
     dateOfBirth: profile.dateOfBirth ?? "",
     heightCm: profile.heightCm === null ? "" : String(profile.heightCm),
+    stepLengthCm: profile.stepLengthCm === null || profile.stepLengthCm === undefined ? "" : String(profile.stepLengthCm),
     autoAdvanceExercises: String(profile.autoAdvanceExercises),
   };
 }
@@ -313,6 +335,25 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
               </label>
 
               <label className={styles.field}>
+                <span>{uk ? "Довжина кроку" : "Step length"}</span>
+                <div className={styles.unitInput}>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={values.stepLengthCm}
+                    onChange={(event) => updateField("stepLengthCm", event.target.value)}
+                    placeholder="80"
+                    aria-invalid={Boolean(fieldErrors.stepLengthCm)}
+                  />
+                  <span>cm</span>
+                </div>
+                <small>{uk
+                  ? "Необов’язково. Якщо Apple не дає відстань або ви вимкнули її, ми оцінимо її за кроками. Довжину кроку показує iPhone."
+                  : "Optional. When Apple gives no distance, or you switched it off, we estimate it from steps. Your iPhone shows your step length."}</small>
+                {fieldErrors.stepLengthCm && <small role="alert">{fieldErrors.stepLengthCm}</small>}
+              </label>
+
+              <label className={styles.field}>
                 <span>{uk ? "Тренування" : "Training"}</span>
                 <span className={styles.checkboxRow}>
                   <input
@@ -340,24 +381,29 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
               <p className={styles.eyebrow}>HealthSync</p>
               <h2 id="health-sync-preferences-title">{uk ? "Збережені вподобання" : "Saved preferences"}</h2>
             </div>
-            <p>{uk ? "Ці перемикачі поки не змінюють імпорт або відображення даних." : "These switches do not yet change data imports or display."}</p>
+            <p>{uk ? "Вага, склад тіла, харчування, кроки й швидкість ходьби синхронізуються завжди." : "Weight, body composition, nutrition, steps and walking speed are always synced."}</p>
           </div>
           <p className={styles.preferencesNote}>
             {uk
-              ? "Вподобання зберігаються у вашому профілі для майбутніх налаштувань HealthSync. Зараз вони не впливають на імпорт, Dashboard, History чи розрахунки."
-              : "Preferences are saved to your profile for future HealthSync settings. They currently do not affect imports, Dashboard, History, or calculations."}
+              ? "Вимкнене поле більше не приходить із синхронізації, не показується в Історії й на Огляді та не використовується моделлю. Уже збережені дані не видаляються: після ввімкнення вони повертаються."
+              : "A switched-off field is no longer imported, shown in History or the Overview, and is not used by the model. Saved data is kept and comes back when you switch it on again."}
           </p>
           <div className={styles.preferencesGrid}>
             {HEALTH_SYNC_PREFERENCE_KEYS.map((key) => {
               const label = healthSyncPreferenceLabels[key];
+              const hint = healthSyncPreferenceHints[key];
+              const lockedBySleepDuration = key === "sleepPhases" && !healthSyncPreferences.sleepDuration;
               return (
                 <label className={styles.preferenceRow} key={key}>
-                  <span>{label[uk ? 0 : 1]}</span>
+                  <span>
+                    {label[uk ? 0 : 1]}
+                    <small className={styles.preferenceHint}>{hint[uk ? 0 : 1]}</small>
+                  </span>
                   <input
                     type="checkbox"
                     role="switch"
                     checked={healthSyncPreferences[key]}
-                    disabled={savingPreference !== null}
+                    disabled={savingPreference !== null || lockedBySleepDuration}
                     onChange={(event) => void updateHealthSyncPreference(key, event.currentTarget.checked)}
                     aria-label={label[uk ? 0 : 1]}
                   />

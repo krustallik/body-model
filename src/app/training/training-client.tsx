@@ -27,13 +27,17 @@ import {
   storeStepperCreateOperation,
   type StoredStepperCreateOperation,
 } from "@/app/training/set-create-operation-store";
+import { useWatchStrengthTrainingEnabled } from "@/app/use-health-sync-preferences";
 import styles from "./training.module.css";
 
 type StepperCreatePayload = {
   startAt: string;
   durationMinutes: number;
   manualStepCount: number | null;
+  /** Legacy field kept in the payload shape (and digest); the form no longer asks for it. */
   manualActiveEnergyKcal: number | null;
+  /** Null for operations queued before the question existed. */
+  manualDeviceWorn?: boolean | null;
 };
 
 const STEPPER_REQUEST_TIMEOUT_MS = 15_000;
@@ -45,6 +49,9 @@ async function stepperCreateOperationStatusUrl(operation: StoredStepperCreateOpe
   const canonicalPayload = {
     durationMinutes: payload.durationMinutes,
     manualActiveEnergyKcal: payload.manualActiveEnergyKcal ?? null,
+    ...(payload.manualDeviceWorn === null || payload.manualDeviceWorn === undefined
+      ? {}
+      : { manualDeviceWorn: payload.manualDeviceWorn }),
     manualStepCount: payload.manualStepCount ?? null,
     startAt: new Date(payload.startAt).toISOString(),
     version: 1,
@@ -72,12 +79,18 @@ async function withStepperRequestTimeout<T>(operation: (signal: AbortSignal) => 
   }
 }
 
+type DeviceWornChoice = "" | "yes" | "no";
+
+function deviceWornToChoice(value: boolean | null | undefined): DeviceWornChoice {
+  return value === true ? "yes" : value === false ? "no" : "";
+}
+
 function applyStepperPayload(payload: StepperCreatePayload) {
   return {
     startAt: workoutLocalDateTime(payload.startAt),
     duration: String(payload.durationMinutes),
     steps: payload.manualStepCount === null ? "" : String(payload.manualStepCount),
-    kcal: payload.manualActiveEnergyKcal === null ? "" : String(payload.manualActiveEnergyKcal),
+    deviceWorn: deviceWornToChoice(payload.manualDeviceWorn),
   };
 }
 
@@ -95,6 +108,7 @@ export function TrainingClient() {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
   const router = useRouter();
+  const watchEnabled = useWatchStrengthTrainingEnabled();
   const [active, setActive] = useState<StrengthSessionDto | null>(null);
   const [programs, setPrograms] = useState<TrainingProgramSummaryDto[]>([]);
   const [listsRevision, setListsRevision] = useState(0);
@@ -103,7 +117,7 @@ export function TrainingClient() {
   const [stepperStartAt, setStepperStartAt] = useState(nowLocalDateTime);
   const [stepperDuration, setStepperDuration] = useState("20");
   const [stepperSteps, setStepperSteps] = useState("");
-  const [stepperKcal, setStepperKcal] = useState("");
+  const [stepperDeviceWorn, setStepperDeviceWorn] = useState<DeviceWornChoice>("");
   const [stepperBusy, setStepperBusy] = useState(false);
   const [pendingStepperCreate, setPendingStepperCreate] = useState<StoredStepperCreateOperation | null>(null);
   const [stepperCreateQueue, setStepperCreateQueue] = useState<StoredStepperCreateOperation[]>([]);
@@ -136,14 +150,14 @@ export function TrainingClient() {
         setStepperStartAt(draft.startAt);
         setStepperDuration(draft.duration);
         setStepperSteps(draft.steps);
-        setStepperKcal(draft.kcal);
+        setStepperDeviceWorn(draft.deviceWorn);
         setStepperFormOpen(true);
       } else if (tombstoned[0]) {
         const draft = applyStepperPayload(tombstoned[0].payload as StepperCreatePayload);
         setStepperStartAt(draft.startAt);
         setStepperDuration(draft.duration);
         setStepperSteps(draft.steps);
-        setStepperKcal(draft.kcal);
+        setStepperDeviceWorn(draft.deviceWorn);
         setStepperFormOpen(true);
       } else if (rejected[0]) {
         const draft = applyStepperPayload(rejected[0].payload as StepperCreatePayload);
@@ -151,7 +165,7 @@ export function TrainingClient() {
         setStepperStartAt(draft.startAt);
         setStepperDuration(draft.duration);
         setStepperSteps(draft.steps);
-        setStepperKcal(draft.kcal);
+        setStepperDeviceWorn(draft.deviceWorn);
         setStepperFormOpen(true);
       }
       setStepperOperationRecoveryReady(true);
@@ -186,14 +200,14 @@ export function TrainingClient() {
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
-      setStepperKcal(draft.kcal);
+      setStepperDeviceWorn(draft.deviceWorn);
       setStepperFormOpen(true);
     } else if (tombstoned[0]) {
       const draft = applyStepperPayload(tombstoned[0].payload as StepperCreatePayload);
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
-      setStepperKcal(draft.kcal);
+      setStepperDeviceWorn(draft.deviceWorn);
       setStepperFormOpen(true);
     } else if (rejected[0]) {
       const draft = applyStepperPayload(rejected[0].payload as StepperCreatePayload);
@@ -201,14 +215,14 @@ export function TrainingClient() {
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
-      setStepperKcal(draft.kcal);
+      setStepperDeviceWorn(draft.deviceWorn);
     } else {
       setStepperFormOpen(false);
       setEditingStepper(null);
       setStepperStartAt(nowLocalDateTime());
       setStepperDuration("20");
       setStepperSteps("");
-      setStepperKcal("");
+      setStepperDeviceWorn("");
     }
     return next;
   }
@@ -232,7 +246,8 @@ export function TrainingClient() {
         startAt: localDateTimeToInstant(date!, time!, DEFAULT_TIME_ZONE).toISOString(),
         durationMinutes: Number(stepperDuration),
         manualStepCount: stepperSteps.trim() === "" ? null : Number(stepperSteps),
-        manualActiveEnergyKcal: stepperKcal.trim() === "" ? null : Number(stepperKcal),
+        manualActiveEnergyKcal: null,
+        manualDeviceWorn: stepperDeviceWorn === "" ? null : stepperDeviceWorn === "yes",
       };
       const operation = { operationId: crypto.randomUUID(), payload, createdAt: Date.now() };
       await replaceStepperCreateOperation(prior.operationId, operation);
@@ -284,7 +299,7 @@ export function TrainingClient() {
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
-      setStepperKcal(draft.kcal);
+      setStepperDeviceWorn(draft.deviceWorn);
       setStepperFormOpen(true);
       return;
     }
@@ -293,7 +308,7 @@ export function TrainingClient() {
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
-      setStepperKcal(draft.kcal);
+      setStepperDeviceWorn(draft.deviceWorn);
       setStepperFormOpen(true);
       return;
     }
@@ -302,14 +317,14 @@ export function TrainingClient() {
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
-      setStepperKcal(draft.kcal);
+      setStepperDeviceWorn(draft.deviceWorn);
       setStepperFormOpen(true);
       return;
     }
     setStepperStartAt(nowLocalDateTime());
     setStepperDuration("20");
     setStepperSteps("");
-    setStepperKcal("");
+    setStepperDeviceWorn("");
     setStepperFormOpen(true);
   }
 
@@ -322,7 +337,7 @@ export function TrainingClient() {
     setStepperStartAt(workoutLocalDateTime(workout.startAt));
     setStepperDuration(String(workout.durationMinutes ?? 20));
     setStepperSteps(workout.manualStepCount === null ? "" : String(workout.manualStepCount));
-    setStepperKcal(workout.manualActiveEnergyKcal === null ? "" : String(workout.manualActiveEnergyKcal));
+    setStepperDeviceWorn(deviceWornToChoice(workout.manualDeviceWorn));
     setStepperFormOpen(true);
   }
 
@@ -344,7 +359,8 @@ export function TrainingClient() {
         startAt: instant,
         durationMinutes: Number(stepperDuration),
         manualStepCount: stepperSteps.trim() === "" ? null : Number(stepperSteps),
-        manualActiveEnergyKcal: stepperKcal.trim() === "" ? null : Number(stepperKcal),
+        manualActiveEnergyKcal: null,
+        manualDeviceWorn: stepperDeviceWorn === "" ? null : stepperDeviceWorn === "yes",
       };
       if (!editingStepper && operation === null) {
         operation = {
@@ -694,15 +710,21 @@ export function TrainingClient() {
           <p className={styles.eyebrow}>{uk ? "Щоденник тренувань" : "Training diary"}</p>
           <h1>{uk ? "Тренування" : "Training"}</h1>
           <p className={styles.intro}>
-            {uk
-              ? "Силові програми, степер, історичні записи та зіставлення з Garmin."
-              : "Strength programs, stepper workouts, historical backfill, and Garmin matching."}
+            {watchEnabled
+              ? (uk
+                ? "Силові програми, степер, історичні записи та зіставлення з Garmin."
+                : "Strength programs, stepper workouts, historical backfill, and Garmin matching.")
+              : (uk
+                ? "Силові програми, степер і щоденник тренувань."
+                : "Strength programs, stepper workouts and the training diary.")}
           </p>
         </div>
         <div className={styles.rowActions}>
-          <Link className={styles.infoButton} href={`/training/backfill?returnTo=${encodeURIComponent(hubReturnHref)}`}>
-            {uk ? "Історія Garmin" : "Garmin history"}
-          </Link>
+          {watchEnabled && (
+            <Link className={styles.infoButton} href={`/training/backfill?returnTo=${encodeURIComponent(hubReturnHref)}`}>
+              {uk ? "Історія Garmin" : "Garmin history"}
+            </Link>
+          )}
           <Link className={styles.primaryButton} href={`/training/programs/new?returnTo=${encodeURIComponent(hubReturnHref)}`}>
             {uk ? "Нова програма" : "New program"}
           </Link>
@@ -713,7 +735,7 @@ export function TrainingClient() {
       {notice && <p className={styles.emptyCompact} role="status">{notice}</p>}
 
       <div className={styles.stack}>
-        <TrainingAttentionPanel uk={uk} intlLocale={intlLocale} refreshVersion={listsRevision} />
+        {watchEnabled && <TrainingAttentionPanel uk={uk} intlLocale={intlLocale} refreshVersion={listsRevision} />}
         <div className={`${styles.trainingHubGrid} ${styles.trainingPrimaryGrid}`}>
         {active ? <section className={`${styles.panel} ${styles.panelActive}`} aria-label={uk ? "Активна сесія" : "Active session"}>
           <div className={styles.panelHeader}>
@@ -836,6 +858,7 @@ export function TrainingClient() {
           refreshVersion={listsRevision}
           busySessionId={busySessionId}
           onDeleteSession={deleteSession}
+          showMatchStatus={watchEnabled}
         />
 
         <section className={`${styles.panel} ${styles.panelInfo}`} aria-label={uk ? "Тренування на степері" : "Stepper workouts"}>
@@ -874,8 +897,8 @@ export function TrainingClient() {
                 </div>
                 <p className={styles.cardMeta}>
                   {uk
-                    ? "Дата, час і тривалість обов’язкові. Кроки та активні ккал можна вказати окремо: вони не є спостереженням Apple Health. Якщо вказані ккал, кроки їх не перераховують."
-                    : "Date, time, and duration are required. Steps and active kcal are optional declarations, not Apple Health observations. Entered kcal are not recalculated from steps."}
+                    ? "Дата, час і тривалість обов’язкові. Кроки — необов’язково: калорії степера BodyCast рахує за кроками й вашою масою."
+                    : "Date, time, and duration are required. Steps are optional: BodyCast computes the stepper calories from steps and your body mass."}
                 </p>
                 <div className={`${styles.exerciseFields} ${styles.stepperFields}`}>
                   <label className={styles.field}>
@@ -890,10 +913,22 @@ export function TrainingClient() {
                     <span>{uk ? "Кроки MS100 · необов’язково" : "MS100 steps · optional"}</span>
                     <input aria-label={uk ? "Кроки степера" : "Stepper steps"} type="number" min="0" max="2147483647" step="1" disabled={pendingStepperCreate !== null} value={stepperSteps} onChange={(event) => setStepperSteps(event.target.value)} />
                   </label>
-                  <label className={styles.field}>
-                    <span>{uk ? "Активні ккал · необов’язково" : "Active kcal · optional"}</span>
-                    <input aria-label={uk ? "Активні ккал степера" : "Stepper active kcal"} type="number" min="0" step="1" disabled={pendingStepperCreate !== null} value={stepperKcal} onChange={(event) => setStepperKcal(event.target.value)} />
-                  </label>
+                  <fieldset className={styles.choiceGroup} disabled={pendingStepperCreate !== null}>
+                    <legend>{uk ? "Чи носив(ла) пристрій, що рахує калорії?" : "Did you wear a device that counts calories?"}</legend>
+                    <div className={styles.choiceOptions}>
+                    <label className={styles.choiceOption}>
+                      <input type="radio" name="stepper-device-worn" value="yes" required checked={stepperDeviceWorn === "yes"} onChange={() => setStepperDeviceWorn("yes")} />
+                      {" "}{uk ? "Так" : "Yes"}
+                    </label>
+                    <label className={styles.choiceOption}>
+                      <input type="radio" name="stepper-device-worn" value="no" required checked={stepperDeviceWorn === "no"} onChange={() => setStepperDeviceWorn("no")} />
+                      {" "}{uk ? "Ні" : "No"}
+                    </label>
+                    </div>
+                    <small>{uk
+                      ? "Якщо так, ці кроки віднімаються від кроків за день (годинник або телефон порахував приблизно 80 % з них). Калорії степера рахує BodyCast."
+                      : "If yes, these steps are subtracted from the day's steps (your watch or phone counted roughly 80% of them). BodyCast computes the stepper calories."}</small>
+                  </fieldset>
                 </div>
                 <div className={styles.denseCardActions}>
                   <button className={styles.primaryButton} type="submit" disabled={stepperBusy}>

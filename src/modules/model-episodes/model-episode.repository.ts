@@ -5,6 +5,8 @@ import { prisma } from "@/lib/db/prisma";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
 import { addCalendarDays } from "./model-calendar";
 import { normalizeModelEpisodeSourceMeasurementsV1 } from "./model-episode-source-normalization";
+import { readModelWalkingDistanceSettings } from "./health-sync-model-inputs";
+import { withWalkingDistanceSettings } from "./walking-distance-model-inputs";
 import { createGlycogenParameters } from "@/model/body-composition/glycogen";
 import type { EpisodeCalculation } from "./episode-calculation";
 import type { ModelHistoryQuery } from "./model-episode.schema";
@@ -491,12 +493,14 @@ export class ModelEpisodeRepository {
     const workoutWindowEnd = localDateTimeToInstant(addCalendarDays(to, 1), "00:00", timeZone);
     const webWindowStart = localDateTimeToInstant(addCalendarDays(from, -2), "00:00", timeZone);
     const webWindowEnd = localDateTimeToInstant(addCalendarDays(to, 3), "00:00", timeZone);
+    const distanceSettings = await readModelWalkingDistanceSettings(this.client, this.profileId);
     const [days, snapshots, activityIntervals, workIntervals, workoutRows, heartRateSamples, webSessions, reconciliationRows] = await Promise.all([
       this.client.dailyHealthData.findMany({
         where: { profileId: this.profileId, date: { gte: from, lte: to } },
         orderBy: { date: "asc" },
         select: {
           date: true,
+          steps: true,
           weightKg: true,
           bodyFatPercent: true,
           caloriesKcal: true,
@@ -567,6 +571,7 @@ export class ModelEpisodeRepository {
           energyKcal: true,
           activeEnergyKcal: true,
           manualStepCount: true,
+          manualDeviceWorn: true,
           manualActiveEnergyKcal: true,
           activeEnergyAliases: {
             where: { profileId: this.profileId, sourceType: "workout" },
@@ -760,10 +765,11 @@ export class ModelEpisodeRepository {
       resolutionRevision: alias.event.resolutionRevision,
       isStale: alias.event.isStale,
     }]));
-    const normalizedSources = normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals });
+    const measurements = withWalkingDistanceSettings(
+      normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals }), distanceSettings, workoutRows);
     return {
-      ...normalizedSources,
-      days: await selectNutritionForDaysV1({ client: this.client, profileId: this.profileId, fromDate: from, toDate: to, days: normalizedSources.days }),
+      ...measurements,
+      days: await selectNutritionForDaysV1({ client: this.client, profileId: this.profileId, fromDate: from, toDate: to, days: measurements.days }),
       workIntervals,
       workouts: workoutRows.map((workout) => {
         const session = workout.matchedDiarySession;

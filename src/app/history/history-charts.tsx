@@ -26,6 +26,7 @@ import {
 import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { formatMetric } from "@/modules/days/metric-format";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
+import { HEALTH_SYNC_PREFERENCE_DEFAULTS, type HealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import styles from "./history.module.css";
 
 function round2(value: number | null | undefined): number | null {
@@ -248,7 +249,9 @@ function ChartHeading({ title, description }: { title: string; description: stri
   );
 }
 
-export function HistoryCharts({ days, range = 30, loading = false }: { days: Array<HistoryChartDay | DailyMetricDto>; range?: HistoryRange; loading?: boolean }) {
+const ALL_ON = HEALTH_SYNC_PREFERENCE_DEFAULTS;
+
+export function HistoryCharts({ days, range = 30, loading = false, preferences = ALL_ON }: { days: Array<HistoryChartDay | DailyMetricDto>; range?: HistoryRange; loading?: boolean; preferences?: Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration"> }) {
   const { locale } = useI18n();
   const uk = locale === "uk";
   const today = todayInCalendarTimeZone();
@@ -397,19 +400,21 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
           locale={locale}
           series={bodyFatSeries}
         />
-        <HistoryLineChart
-          tone="heart"
-          loading={loading}
-          title={uk ? "Пульс у спокої" : "Resting heart rate"}
-          description={uk ? "Останнє значення кожного дня · bpm" : "Latest value on each day · bpm"}
-          days={chronologicalDays.map((day) => ({ ...day, restingAverageBpm }))}
-          locale={locale}
-          footer={todayAgainstAverageNote({ todayValue: todayRow?.restingHeartRateLatest ?? null, average: restingAverageBpm, unit: "bpm", uk })}
-          series={[
-            { key: "restingHeartRateLatest", label: uk ? "Пульс у спокої" : "Resting HR", unit: "bpm", color: "#b45f45" },
-            { key: "restingAverageBpm", label: uk ? "Середнє за період" : "Period average", unit: "bpm", color: "var(--text-secondary)", strokeWidth: 1, strokeDasharray: "3 4", dot: false },
-          ]}
-        />
+        {preferences.restingHeartRate && (
+          <HistoryLineChart
+            tone="heart"
+            loading={loading}
+            title={uk ? "Пульс у спокої" : "Resting heart rate"}
+            description={uk ? "Останнє значення кожного дня · bpm" : "Latest value on each day · bpm"}
+            days={chronologicalDays.map((day) => ({ ...day, restingAverageBpm }))}
+            locale={locale}
+            footer={todayAgainstAverageNote({ todayValue: todayRow?.restingHeartRateLatest ?? null, average: restingAverageBpm, unit: "bpm", uk })}
+            series={[
+              { key: "restingHeartRateLatest", label: uk ? "Пульс у спокої" : "Resting HR", unit: "bpm", color: "#b45f45" },
+              { key: "restingAverageBpm", label: uk ? "Середнє за період" : "Period average", unit: "bpm", color: "var(--text-secondary)", strokeWidth: 1, strokeDasharray: "3 4", dot: false },
+            ]}
+          />
+        )}
         <HistoryLineChart
           tone="nutrition"
           loading={loading}
@@ -434,36 +439,38 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
             { key: "carbsG", label: uk ? "Вуглеводи" : "Carbs", unit: "g", color: "#1aabb8", yAxisId: "left" },
           ]}
         />
-        <HistoryLineChart
-          tone="sleep"
-          loading={loading}
-          title={uk ? "Тривалість сну" : "Sleep duration"}
-          description={uk ? "Загальний сон за ніч · години (wake date)" : "Total sleep per night · hours (wake date)"}
-          days={chronologicalDays.map((day) => ({
-            date: day.date,
-            sleepHours: minutesToHours(day.sleepMinutes),
-            sleepAverageHours,
-          }))}
-          locale={locale}
-          footer={todayAgainstAverageNote({ todayValue: minutesToHours(todayRow?.sleepMinutes), average: sleepAverageHours, unit: uk ? "год" : "h", uk })}
-          series={[
-            {
-              key: "sleepHours",
-              label: uk ? "Сон" : "Sleep",
-              unit: uk ? "год" : "h",
-              color: "var(--health-sleep)",
-            },
-            {
-              key: "sleepAverageHours",
-              label: uk ? "Середнє за період" : "Period average",
-              unit: uk ? "год" : "h",
-              color: "var(--text-secondary)",
-              strokeWidth: 1,
-              strokeDasharray: "3 4",
-              dot: false,
-            },
-          ]}
-        />
+        {preferences.sleepDuration && (
+          <HistoryLineChart
+            tone="sleep"
+            loading={loading}
+            title={uk ? "Тривалість сну" : "Sleep duration"}
+            description={uk ? "Загальний сон за ніч · години (wake date)" : "Total sleep per night · hours (wake date)"}
+            days={chronologicalDays.map((day) => ({
+              date: day.date,
+              sleepHours: minutesToHours(day.sleepMinutes),
+              sleepAverageHours,
+            }))}
+            locale={locale}
+            footer={todayAgainstAverageNote({ todayValue: minutesToHours(todayRow?.sleepMinutes), average: sleepAverageHours, unit: uk ? "год" : "h", uk })}
+            series={[
+              {
+                key: "sleepHours",
+                label: uk ? "Сон" : "Sleep",
+                unit: uk ? "год" : "h",
+                color: "var(--health-sleep)",
+              },
+              {
+                key: "sleepAverageHours",
+                label: uk ? "Середнє за період" : "Period average",
+                unit: uk ? "год" : "h",
+                color: "var(--text-secondary)",
+                strokeWidth: 1,
+                strokeDasharray: "3 4",
+                dot: false,
+              },
+            ]}
+          />
+        )}
         <HistoryLineChart
           tone="steps"
           loading={loading}
@@ -477,7 +484,7 @@ export function HistoryCharts({ days, range = 30, loading = false }: { days: Arr
           tone="movement"
           loading={loading}
           title={uk ? "Рух і тренування" : "Movement & training"}
-          description={uk ? "Дистанція ходьби та сумарна тривалість тренувань" : "Walking distance and total workout duration"}
+          description={uk ? "Дистанція ходьби (де немає вимірювання — оцінка за кроками) та сумарна тривалість тренувань" : "Walking distance (estimated from steps where not measured) and total workout duration"}
           days={movementTraining}
           dualAxis
           locale={locale}

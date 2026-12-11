@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
+import { randomAnswerOrder } from "@/modules/work-intervals/answer-order";
 import { recommendWorkCategoryDetailed, type WorkCategoryAnswers } from "@/modules/work-intervals/work-category-recommendation";
 import styles from "./work-category-helper.module.css";
 
@@ -66,6 +67,14 @@ const UK_QUESTIONS: Record<QuestionKey, { title: string; options: Array<{ value:
   ] },
 };
 
+function identityOrder(): Record<QuestionKey, number[]> {
+  return Object.fromEntries(QUESTION_KEYS.map((key) => [key, EN_QUESTIONS[key].options.map((_, index) => index)])) as Record<QuestionKey, number[]>;
+}
+
+function shuffledOrder(): Record<QuestionKey, number[]> {
+  return Object.fromEntries(QUESTION_KEYS.map((key) => [key, randomAnswerOrder(EN_QUESTIONS[key].options.length)])) as Record<QuestionKey, number[]>;
+}
+
 export function WorkCategoryHelper({
   onRecommend,
   triggerClassName,
@@ -82,6 +91,8 @@ export function WorkCategoryHelper({
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Partial<WorkCategoryAnswers>>({});
+  // Option order is fixed per opening of the dialog and never reflects light-to-heavy.
+  const [optionOrder, setOptionOrder] = useState<Record<QuestionKey, number[]>>(() => identityOrder());
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -122,7 +133,7 @@ export function WorkCategoryHelper({
     <button
       className={triggerClassName ?? styles.trigger}
       type="button"
-      onClick={() => { setAnswers({}); setStep(0); setOpen(true); }}
+      onClick={() => { setAnswers({}); setStep(0); setOptionOrder(shuffledOrder()); setOpen(true); }}
     >{uk ? "Допомогти визначити рівень" : "Help me choose a level"}</button>
     <dialog
       ref={dialogRef}
@@ -149,7 +160,7 @@ export function WorkCategoryHelper({
             <fieldset className={styles.question}>
               <legend ref={questionRef} tabIndex={-1} aria-live="polite"><span>{String(step + 1).padStart(2, "0")}</span>{question.title}</legend>
               <div className={styles.options}>
-                {question.options.map((option) => (
+                {optionOrder[key].map((index) => question.options[index]).filter((option): option is typeof question.options[number] => option !== undefined).map((option) => (
                   <label className={styles.option} key={option.value}>
                     <input
                       type="radio"

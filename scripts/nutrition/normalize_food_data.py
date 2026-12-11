@@ -36,6 +36,7 @@ COFID_ALCOHOLIC_BEVERAGE_CODES = {
 COUNTRY_ALIASES = {
     "sk": "SK", "slovakia": "SK", "slovak-republic": "SK",
     "cz": "CZ", "czechia": "CZ", "czech-republic": "CZ",
+    "pl": "PL", "poland": "PL",
     "us": "US", "usa": "US", "united-states": "US", "united-states-of-america": "US",
     "ua": "UA", "ukraine": "UA", "gb": "GB", "uk": "GB", "united-kingdom": "GB",
     "nz": "NZ", "new-zealand": "NZ", "ca": "CA", "canada": "CA",
@@ -134,10 +135,79 @@ def flags_for(product: dict[str, Any]) -> list[str]:
     return flags
 
 
+PORTION_LIMIT = 30
+# Measure suffix -> (unit family, factor to that family's base unit).
+MEASURE_TO_UNIT = {"ml": ("ml", 1.0), "cl": ("ml", 10.0), "l": ("ml", 1000.0), "g": ("g", 1.0), "kg": ("g", 1000.0)}
+SERVING_MEASURE_RE = re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*(ml|cl|l|g|kg)\b")
+
+
+def format_amount(value: float) -> str:
+    return f"{value:g}"
+
+
+def clean_portions(raw: list[dict[str, Any]], unit: str) -> list[dict[str, Any]]:
+    """Named household or piece portions in the product's own unit; unusable entries are dropped."""
+    kept: list[dict[str, Any]] = []
+    seen: set[tuple[str, float]] = set()
+    for item in raw:
+        label = " ".join(str(item.get("label") or "").split())[:120]
+        amount = number(item.get("amount"))
+        if not label or amount is None or not 0 < amount <= 100_000:
+            continue
+        key = (label.casefold(), round(amount, 3))
+        if key in seen:
+            continue
+        seen.add(key)
+        kept.append({"label": label, "amount": round(amount, 3)})
+        if len(kept) == PORTION_LIMIT:
+            break
+    return kept
+
+
+def off_serving_portion(serving_size: str | None, unit: str) -> list[dict[str, Any]]:
+    """OFF serving text such as '1 cup (240 ml)': keep the last measure only when it matches the product unit."""
+    text = " ".join((serving_size or "").split())
+    matches = list(SERVING_MEASURE_RE.finditer(text))
+    if not matches:
+        return []
+    # A bare weight such as "30.05047g" names no portion; the gram amount alone is not a named portion.
+    if not re.search(r"[A-Za-z]{2,}", SERVING_MEASURE_RE.sub("", text)):
+        return []
+    match = matches[-1]
+    family, factor = MEASURE_TO_UNIT[match.group(2).lower()]
+    if family != unit:
+        return []
+    return [{"label": text, "amount": float(match.group(1).replace(",", ".")) * factor}]
+
+
+def usda_portions(item: dict[str, Any], source: str) -> list[dict[str, Any]]:
+    """Branded gives one household serving; Foundation and SR Legacy give foodPortions with a gram weight."""
+    if source == "usda-branded":
+        household = " ".join(str(item.get("householdServingFullText") or "").split())
+        size = number(item.get("servingSize"))
+        return [{"label": household, "amount": size}] if household and size else []
+    portions: list[dict[str, Any]] = []
+    for portion in item.get("foodPortions") or []:
+        grams = number(portion.get("gramWeight"))
+        if grams is None or grams <= 0:
+            continue
+        measure = str((portion.get("measureUnit") or {}).get("name") or "").strip()
+        if measure.casefold() in ("", "undetermined", "racc"):
+            measure = ""
+        modifier = str(portion.get("modifier") or "").strip()
+        base = " ".join(part for part in (modifier, measure) if part) or str(portion.get("portionDescription") or "").strip()
+        if not base:
+            continue
+        count = number(portion.get("amount")) or 1
+        label = base if base[0].isdigit() else f"{format_amount(count)} {base}"
+        portions.append({"label": label, "amount": grams})
+    return portions
+
+
 def envelope(source: str, record_id: Any, version: str, updated_at: str,
              name: str, brand: str | None, barcode: str | None, unit: str,
              energy_kcal: Any = None, energy_kj: Any = None, protein: Any = None,
-             fat: Any = None, carbs: Any = None, countries: str | None = None) -> dict[str, Any] | None:
+             fat: Any = None, carbs: Any = None, countries: str | None = None, portions: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
     name = name.strip()
     if not name or record_id is None:
         return None
@@ -167,6 +237,9 @@ def envelope(source: str, record_id: Any, version: str, updated_at: str,
         energy_kj_number = number(energy_kj)
         if energy_kj_number is not None:
             product["caloriesKcal"] = energy_kj_number * KJ_TO_KCAL
+    # A record without all three macros is incomplete for the catalog and is dropped, not stored.
+    if any(product[key] is None for key in ("proteinG", "fatG", "carbsG")):
+        return None
     country_list, source_country_tags, country_flags = country_metadata(countries)
     search_text = normalize_text(" ".join(part for part in (name, product["brand"] or "") if part))
     flags = flags_for(product) + country_flags + negative_flags
@@ -185,6 +258,7 @@ def envelope(source: str, record_id: Any, version: str, updated_at: str,
         "sourceBarcode": raw_barcode,
         "qualityFlags": flags,
         "searchText": search_text,
+        "portions": clean_portions(portions or [], unit),
     }
 
 
@@ -222,6 +296,7 @@ def off_rows(path: Path, version: str, country_filter: str | None = None) -> Ite
                 energy_kcal=nutr.get("energy-kcal_100g"), energy_kj=nutr.get("energy_100g"),
                 protein=nutr.get("proteins_100g"), fat=nutr.get("fat_100g"),
                 carbs=nutr.get("carbohydrates_100g"), countries=row.get("countries_tags"),
+                portions=off_serving_portion(row.get("serving_size"), unit),
             )  # type: ignore[misc]
 
 
@@ -346,6 +421,7 @@ def usda_rows(path: Path, source: str, version: str) -> Iterator[dict[str, Any]]
             energy_kcal=mapped.get("kcal"), energy_kj=mapped.get("kj"),
             protein=mapped.get("protein"), fat=mapped.get("fat"), carbs=mapped.get("carbs"),
             countries=item.get("marketCountry"),
+            portions=usda_portions(item, source),
         )  # type: ignore[misc]
 
 
@@ -443,7 +519,7 @@ def main() -> int:
     counts = {"inputPath": str(args.input.resolve()), "source": args.source, "version": args.version,
               "sourceBytes": args.input.stat().st_size, "sha256": sha256(args.input),
               "written": 0, "skipped": 0, "withBarcode": 0, "withKcal": 0,
-              "withProtein": 0, "withFat": 0, "withCarbs": 0, "qualityFlags": {},
+              "withProtein": 0, "withFat": 0, "withCarbs": 0, "withPortions": 0, "portionCount": 0, "qualityFlags": {},
               "createdAt": datetime.now(timezone.utc).isoformat()}
     if args.country:
         counts["countryFilter"] = args.country.upper()
@@ -457,6 +533,8 @@ def main() -> int:
             output.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
             counts["written"] += 1
             counts["withBarcode"] += row["barcode"] is not None
+            counts["withPortions"] += 1 if row["portions"] else 0
+            counts["portionCount"] += len(row["portions"])
             for key in ("caloriesKcal", "proteinG", "fatG", "carbsG"):
                 counts[{"caloriesKcal": "withKcal", "proteinG": "withProtein", "fatG": "withFat", "carbsG": "withCarbs"}[key]] += row[key] is not None
             for flag in row["qualityFlags"]:

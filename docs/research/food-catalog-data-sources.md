@@ -14,7 +14,7 @@ Research checked 2026-12-11. Raw downloads, normalized JSONL and local PostgreSQ
 
 ## Normalization and search contract
 
-`scripts/nutrition/normalize_food_data.py` emits one JSONL record per source record. The API DTO is `{id,name,brand,barcode,unit,caloriesKcal,proteinG,fatG,carbsG}` and all nutrient values are per 100 g or 100 ml. The import envelope adds `sourceId`, `sourceRecordId`, `sourceVersion`, `sourceUpdatedAt`, `countries`, `sourceCountryTags`, `sourceBarcode`, `qualityFlags`, and normalized `searchText`. `countries` has only mapped ISO alpha-2 codes; source-native tags remain intact. OFF maps known values such as `en:slovakia` to `SK`; unknown tags are retained and flagged, not treated as coverage. `null` stays unknown and explicit zero stays zero. kJ is converted by 4.184 kcal/kJ. Volume basis is kept as ml and is never equated to grams.
+`scripts/nutrition/normalize_food_data.py` emits one JSONL record per source record. Records without protein, fat, and carbohydrate values are dropped at normalization, not stored as incomplete. The API DTO is `{id,name,brand,barcode,unit,caloriesKcal,proteinG,fatG,carbsG}` and all nutrient values are per 100 g or 100 ml. The import envelope adds `sourceId`, `sourceRecordId`, `sourceVersion`, `sourceUpdatedAt`, `countries`, `sourceCountryTags`, `sourceBarcode`, `qualityFlags`, and normalized `searchText`. `countries` has only mapped ISO alpha-2 codes; source-native tags remain intact. OFF maps known values such as `en:slovakia` to `SK`; unknown tags are retained and flagged, not treated as coverage. `null` stays unknown and explicit zero stays zero. kJ is converted by 4.184 kcal/kJ. Volume basis is kept as ml and is never equated to grams.
 
 The PostgreSQL table is `food_catalog_products`; source-record uniqueness makes re-import idempotent while distinct sources retain conflicting barcode products as alternatives. Exact barcode uses a B-tree index and preserves leading zeroes; only checksum-valid GTIN-12/13 padding is treated as an alias. Text search uses Unicode/diacritic normalization at import, a prefix B-tree and a GiST `pg_trgm` index with KNN distance ordering. One-character queries return no results; two-to-three character queries are prefix-only with a 50-row cap; fuzzy search starts at four characters. API code calls `searchFoodCatalog(new PrismaFoodCatalogRepository(prisma, profileId), query, limit)`. Custom products use the same table with an integer `profile_id`, remain private to that profile, and are inserted through `createProfileProduct`.
 
@@ -23,6 +23,17 @@ The normalizer generates a `.manifest.json` beside each JSONL file with the arch
 ## Open Food Facts unit basis
 
 The official [product schema](https://openfoodfacts.github.io/documentation/docs/Product-Opener/schemas/schemas/product/) distinguishes raw entered values from normalized `<nutrient>_100g` fields; the latter are per 100 g, or per 100 ml for liquids. The official CSV omits `nutrition_data_per`, so its absence is not a reason to discard normalized `*_100g` fields. The importer reads only normalized kcal/protein/fat/carbohydrate fields. It maps a liquid to ml only when the package `quantity` explicitly carries ml/cl/l; beverage-category rows without a volume quantity are excluded rather than mislabeled as g. Other rows default to g. This rule yielded 409 ml rows in the SK-tagged subset; no serving-size conversion is applied.
+
+## Portions
+
+A portion is a named household or piece serving in the product's own unit (g or ml). The normalizer keeps at most 30 per product, drops entries without a label or amount, and never keeps a bare weight as a portion.
+
+- USDA Foundation and SR Legacy: `foodPortions`, labelled from the modifier and measure unit. Entries whose measure is `undetermined` or `RACC` keep the modifier only; an entry with neither is dropped.
+- USDA Branded: one `householdServingFullText` with its `servingSize`, when the unit matches the product's g or ml basis.
+- Open Food Facts: the last `serving_size` measure (e.g. `1 Tbsp (14 g)`), only when its unit family matches the product unit and the text has a name beside the weight.
+- CoFID: none in the source files.
+
+Portions live in `food_catalog_portions` and are replaced per product on every load (`load-food-catalog.ts --portions-only` rewrites them without touching products). A diary entry logged by portion stores the portion label, its amount and the count; its amount is the portion amount times the count.
 
 ## Search benchmark
 

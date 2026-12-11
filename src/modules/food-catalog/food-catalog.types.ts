@@ -1,5 +1,12 @@
 export type FoodCatalogUnit = 'g' | 'ml';
 
+/** A named household or piece portion; its amount is in the product's own unit. */
+export type FoodCatalogPortion = {
+  sortOrder: number;
+  label: string;
+  amount: number;
+};
+
 /** API-facing, normalized values are expressed per 100 g or 100 ml. */
 export type FoodCatalogProduct = {
   id: string;
@@ -11,6 +18,7 @@ export type FoodCatalogProduct = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  portions?: FoodCatalogPortion[];
 };
 
 /** Provenance carried by import files; it is deliberately not part of the API DTO. */

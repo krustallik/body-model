@@ -1,6 +1,6 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { randomUUID } from 'node:crypto';
-import type { FoodCatalogProduct } from './food-catalog.types';
+import type { FoodCatalogPortion, FoodCatalogProduct } from './food-catalog.types';
 import { normalizeText } from './food-catalog-normalization';
 import type { FoodCatalogSearchRepository } from './food-catalog-search';
 
@@ -91,6 +91,24 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       ORDER BY ${input.normalizedQuery} <<-> search_text, name, source_id
       LIMIT ${input.limit}
     `);
+  }
+
+  /** Portions for the given products in sort order; a product without portions is absent from the map. */
+  async portionsFor(productIds: string[]): Promise<Map<string, FoodCatalogPortion[]>> {
+    const byProduct = new Map<string, FoodCatalogPortion[]>();
+    if (productIds.length === 0) return byProduct;
+    const rows = await this.prisma.$queryRaw<Array<FoodCatalogPortion & { productId: string }>>(Prisma.sql`
+      SELECT product_id AS "productId", sort_order AS "sortOrder", label, amount
+      FROM food_catalog_portions
+      WHERE product_id IN (${Prisma.join(productIds)})
+      ORDER BY product_id, sort_order
+    `);
+    for (const { productId, ...portion } of rows) {
+      const list = byProduct.get(productId) ?? [];
+      list.push(portion);
+      byProduct.set(productId, list);
+    }
+    return byProduct;
   }
 
   async createProfileProduct(

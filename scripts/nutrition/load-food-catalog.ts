@@ -4,7 +4,9 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import type { FoodCatalogImportRecord } from '../../src/modules/food-catalog/food-catalog.types';
 
 const prisma = new PrismaClient();
-const inputs = process.argv.slice(2);
+// --portions-only rewrites portions for products that are already loaded; products are not touched.
+const portionsOnly = process.argv.includes('--portions-only');
+const inputs = process.argv.slice(2).filter((arg) => arg !== '--portions-only');
 const batchSize = 400;
 
 if (inputs.length === 0) {
@@ -40,7 +42,7 @@ async function writeBatch(batch: Array<FoodCatalogImportRecord & { searchText: s
     ${row.sourceId}, ${row.sourceRecordId}, ${row.sourceVersion}, ${new Date(row.sourceUpdatedAt).toISOString()}::timestamptz,
     ${textArray(row.countries)}, ${textArray(row.sourceCountryTags)}, ${row.sourceBarcode}, ${textArray(row.qualityFlags)}, ${row.searchText}, NULL
   )`));
-  await prisma.$executeRaw(Prisma.sql`
+  if (!portionsOnly) await prisma.$executeRaw(Prisma.sql`
     INSERT INTO food_catalog_products (
       id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g,
       source_id, source_record_id, source_version, source_updated_at,
@@ -56,6 +58,19 @@ async function writeBatch(batch: Array<FoodCatalogImportRecord & { searchText: s
       quality_flags = EXCLUDED.quality_flags, search_text = EXCLUDED.search_text,
       updated_at = NOW()
   `);
+  await writePortions(batch);
+}
+
+// Portions are replaced per product, so a product's list always matches its latest normalized record.
+async function writePortions(batch: Array<FoodCatalogImportRecord & { searchText: string }>): Promise<void> {
+  const rows = batch.flatMap((row) => (row.portions ?? []).map((portion, index) =>
+    Prisma.sql`(${row.id}, ${index}, ${portion.label}, ${portion.amount})`));
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw(Prisma.sql`DELETE FROM food_catalog_portions WHERE product_id IN (${Prisma.join(batch.map((row) => row.id))})`);
+    if (rows.length > 0) {
+      await tx.$executeRaw(Prisma.sql`INSERT INTO food_catalog_portions (product_id, sort_order, label, amount) VALUES ${Prisma.join(rows)}`);
+    }
+  });
 }
 
 async function main(): Promise<void> {

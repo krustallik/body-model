@@ -8,7 +8,9 @@ export type CreateProfileFoodProduct = Omit<FoodCatalogProduct, "id">;
 export class FoodCatalogService {
   async search(profileId: number, query: string, limit = 20): Promise<FoodCatalogProduct[]> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
-    return searchFoodCatalog(repository, query, limit);
+    const products = await searchFoodCatalog(repository, query, limit);
+    const portions = await repository.portionsFor(products.map((product) => product.id));
+    return products.map((product) => ({ ...product, portions: portions.get(product.id) ?? [] }));
   }
 
   async createProfileProduct(profileId: number, input: CreateProfileFoodProduct): Promise<FoodCatalogProduct> {

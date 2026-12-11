@@ -33,6 +33,7 @@ import { minimumGoalDate } from "@/modules/model-target-solver/goal-date";
 import styles from "./goal.module.css";
 import { goalSettingsFromForm, isGoalBrowserSettings } from "@/modules/browser-settings/planning-settings";
 import { GOAL_SETTINGS_KEY, readBrowserSettings, resetBrowserSettings, writeBrowserSettings } from "@/modules/browser-settings/versioned-settings";
+import { clearResultCache, GOAL_RESULT_CACHE_KEY, readResultCache, writeResultCache } from "@/modules/browser-settings/result-cache";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { OccupationalCategoryDescriptions, WorkCategoryHelper } from "@/components/work-category-helper";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
@@ -106,6 +107,20 @@ function nutritionLimitationText(code: string, uk: boolean): string {
   return value ? (uk ? value.uk : value.en) : code;
 }
 
+type CachedGoal = { result: GoalPlanningResponse; form: GoalFormValues };
+
+function isCachedGoal(value: unknown): value is CachedGoal {
+  if (!value || typeof value !== "object") return false;
+  const { result, form } = value as Partial<CachedGoal>;
+  return Boolean(result && typeof result === "object" && typeof (result as { status?: unknown }).status === "string"
+    && (result as { goal?: unknown }).goal && typeof (result as { goal?: unknown }).goal === "object"
+    && form && typeof form === "object" && (form as { plan?: unknown }).plan && typeof (form as { plan?: unknown }).plan === "object");
+}
+
+function formatCachedAt(iso: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale === "uk" ? "uk-UA" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
+}
+
 export function GoalClient() {
   const { locale } = useI18n();
   const uk = locale === "uk";
@@ -114,6 +129,7 @@ export function GoalClient() {
   const [initialized, setInitialized] = useState(false);
   const [formErrors, setFormErrors] = useState<GoalFormErrors>({});
   const [result, setResult] = useState<GoalPlanningResponse | null>(null);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [chartHistoryRange, setChartHistoryRange] = useState<"recent" | "full">("recent");
   const [chartMetric, setChartMetric] = useState<"physiologicalBodyWeightKg" | "fatMassKg">("physiologicalBodyWeightKg");
   const [contextLoad, setContextLoad] = useState<{
@@ -186,7 +202,16 @@ export function GoalClient() {
       } else {
         setForm(initial.form);
       }
-      setResult(null);
+      // The last calculated plan survives leaving the page; edits clear it.
+      const cached = readResultCache(GOAL_RESULT_CACHE_KEY, isCachedGoal);
+      if (cached) {
+        setForm(cached.value.form);
+        setResult(cached.value.result);
+        setCachedAt(cached.savedAt);
+        calculationSubmittedRef.current = true;
+      } else {
+        setResult(null);
+      }
       setError(null);
       setFormErrors({});
       setInitialized(true);
@@ -255,11 +280,13 @@ export function GoalClient() {
   function updateForm<K extends keyof GoalFormValues>(key: K, value: GoalFormValues[K]) {
     inputRevisionRef.current += 1;
     setForm((current) => ({ ...current, [key]: value }));
+    clearResultCache(GOAL_RESULT_CACHE_KEY); setCachedAt(null);
     setResult(null); setError(null); setFormErrors({});
   }
   function updatePlan<K extends keyof PlanValues>(key: K, value: PlanValues[K]) {
     inputRevisionRef.current += 1;
     setForm((current) => ({ ...current, plan: { ...current.plan, [key]: value } }));
+    clearResultCache(GOAL_RESULT_CACHE_KEY); setCachedAt(null);
     setResult(null); setError(null); setFormErrors({});
   }
 
@@ -270,6 +297,7 @@ export function GoalClient() {
     const initial = initialGoalFormWithRecommendation(context.status.latestModeledDate, context.status, context.latestCompletedLocalDate, context.profile ?? null);
     skipSettingsWrite.current = true;
     setForm(initial.form);
+    clearResultCache(GOAL_RESULT_CACHE_KEY); setCachedAt(null);
     setResult(null); setError(null); setFormErrors({});
   }
 
@@ -299,7 +327,11 @@ export function GoalClient() {
       const response = await fetch("/api/goal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(built.request), signal: controller.signal });
       if (!response.ok) throw new Error(await responseError(response, locale));
       const next = await response.json() as GoalPlanningResponse;
-      if (isCurrentForecastRequest(requestRef.current, requestId)) setResult(next);
+      if (isCurrentForecastRequest(requestRef.current, requestId)) {
+        setResult(next);
+        setCachedAt(null);
+        writeResultCache(GOAL_RESULT_CACHE_KEY, { result: next, form: { ...form, plan: { ...form.plan, ...referenceNutrition } } });
+      }
     } catch (reason) {
       if (!controller.signal.aborted && isCurrentForecastRequest(requestRef.current, requestId)) setError(reason instanceof Error ? reason.message : uk ? "Не вдалося розрахувати ціль." : "Could not calculate the goal.");
     } finally {
@@ -398,6 +430,7 @@ export function GoalClient() {
       </section>
       <section className={styles.resultColumn} aria-label={uk ? "Результат цілі" : "Goal result"}>
         {!result && !solving && <section className={styles.emptyResult}><span>{uk ? "Що покаже розрахунок" : "What the result shows"}</span><strong>{uk ? "Ціль, траєкторія та ймовірність" : "Target, trajectory, and attainment"}</strong><p>{uk ? "Після розрахунку тут з’являться медіанний результат, інтервали невизначеності та графік із цільовою датою." : "After calculation, the median outcome, uncertainty ranges, and target-date chart appear here."}</p></section>}
+    {result && cachedAt && <p className={styles.cachedNote} role="status">{uk ? `Розраховано раніше · ${formatCachedAt(cachedAt, locale)}` : `Calculated earlier · ${formatCachedAt(cachedAt, locale)}`}</p>}
     {result && statusCopy && <section className={`${styles.statusCard} ${styles[statusCopy.tone]}`}><p className={styles.eyebrow}>{uk ? "Результат планування" : "Planning result"}</p><h2>{statusCopy.title}</h2><p>{statusCopy.detail}</p></section>}
     {result && <section className={`${styles.statusCard} ${styles.warning}`} role="note"><p className={styles.eyebrow}>{uk ? "Перевірка прогнозу" : "Forecast evidence"}</p><h2>{accuracyEvidence.title}</h2><p>{accuracyEvidence.detail}</p></section>}
     {result && <>

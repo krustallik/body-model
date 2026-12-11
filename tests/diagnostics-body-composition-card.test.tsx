@@ -212,6 +212,7 @@ describe("DiagnosticsClient body-composition card", () => {
         return Response.json(diagnosticsReads === 1 ? { refreshPending: true } : diagnosticsDto());
       }
       if (path === "/api/forecast/action") return Response.json({ state: "complete" });
+      if (path === "/api/forecast/recent-habits") return Response.json({ error: "no_active_episode" }, { status: 404 });
       throw new Error(`Unexpected diagnostics request: ${path}`);
     });
     vi.stubGlobal("fetch", fetch);
@@ -219,7 +220,7 @@ describe("DiagnosticsClient body-composition card", () => {
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
     expect(await screen.findByText("89.4 kg", {}, { timeout: 5000 })).toBeTruthy();
     expect(diagnosticsReads).toBe(2);
-    expect(fetch.mock.calls.map(([input]) => String(input))).toEqual([
+    expect(fetch.mock.calls.map(([input]) => String(input)).filter((path) => path !== "/api/forecast/recent-habits")).toEqual([
       "/api/diagnostics", "/api/forecast/action", "/api/diagnostics",
     ]);
   }, 6000);

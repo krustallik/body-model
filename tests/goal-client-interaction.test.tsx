@@ -204,6 +204,7 @@ describe("GoalClient interaction", () => {
   beforeEach(() => {
     mockI18n.locale = "en";
     localStorage.clear();
+    sessionStorage.clear();
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function showModal(this: HTMLDialogElement) {
       this.setAttribute("open", "");
     } });
@@ -216,6 +217,7 @@ describe("GoalClient interaction", () => {
     Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
     Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
     localStorage.clear();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -924,5 +926,31 @@ describe("GoalClient interaction", () => {
     const userInputs = Array.from(document.querySelectorAll("input, select"));
     expect(userInputs.map((input) => input.getAttribute("aria-label") ?? input.id).join(" "))
       .not.toMatch(/walking distance|walking speed|km/i);
+  });
+
+  it("keeps the calculated plan after leaving the page and drops it when an input changes", async () => {
+    let posts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/forecast/context")) return jsonResponse({ status: modelStatus(), latestCompletedLocalDate: "2026-08-24", history: [] });
+      if (url.includes("/api/goal") && init?.method === "POST") { posts += 1; return jsonResponse(solvedGoal()); }
+      return jsonResponse({ error: "unexpected" }, 500);
+    }));
+    const user = userEvent.setup();
+    const first = render(<GoalClient />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Calculate scenario" })).toBeTruthy());
+    await user.click(screen.getByRole("button", { name: "Calculate scenario" }));
+    await waitFor(() => expect(screen.getByText("Recommended nutrition")).toBeTruthy());
+    expect(posts).toBe(1);
+    first.unmount();
+
+    render(<GoalClient />);
+    await waitFor(() => expect(screen.getByText("Recommended nutrition")).toBeTruthy());
+    expect(screen.getByText(/Calculated earlier/)).toBeTruthy();
+    expect(posts).toBe(1);
+
+    fireEvent.change(screen.getByLabelText(/Target weight/i), { target: { value: "75" } });
+    expect(screen.queryByText("Recommended nutrition")).toBeNull();
+    expect(sessionStorage.getItem("bodycast.goal.result.v1")).toBeNull();
   });
 });

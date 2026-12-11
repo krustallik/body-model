@@ -1,0 +1,98 @@
+import type { PlanValues } from "@/modules/planning-scenario/planning-scenario";
+import { DEFAULT_PLAN } from "@/modules/planning-scenario/planning-scenario";
+import { PLANNING_ADAPTER_KM_PER_STEP } from "@/modules/planning-activity/planning-activity-adapter";
+import type { ForecastBehaviorDay } from "./forecast.types";
+
+/** The "As lately" plan looks at this many completed calendar days. */
+export const RECENT_HABITS_WINDOW_DAYS = 14;
+/** Fewer complete donor days than this and no plan is suggested. */
+export const RECENT_HABITS_MIN_DAYS = 7;
+
+export type RecentHabitsSummary =
+  | { status: "ok"; plan: PlanValues; eligibleDays: number; windowDays: number }
+  | { status: "insufficient"; eligibleDays: number; windowDays: number };
+
+const WORK_CATEGORIES: ReadonlySet<PlanValues["workCategory"]> = new Set([
+  "standingLight", "manualLight", "standingLightModerate", "manualModerate",
+]);
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+}
+
+function mode<T>(values: readonly [T, ...T[]]): T {
+  const counts = new Map<T, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  let best = values[0];
+  let bestCount = 0;
+  for (const [value, count] of counts) {
+    if (count > bestCount) { best = value; bestCount = count; }
+  }
+  return best;
+}
+
+const roundTo = (value: number, digits = 0) => {
+  const scale = 10 ** digits;
+  return Math.round(value * scale) / scale;
+};
+
+function strengthMinutesOf(day: ForecastBehaviorDay): number {
+  const fromEvents = (day.workoutActivity?.events ?? [])
+    .filter((event) => event.classification === "traditional-strength-training")
+    .reduce((sum, event) => sum + (event.durationMinutes ?? 0), 0);
+  // Days without explicit workout events still carry a daily strength-minutes total.
+  return fromEvents > 0 ? fromEvents : day.strengthTrainingMinutes;
+}
+
+function otherMinutesOf(day: ForecastBehaviorDay): number {
+  return (day.workoutActivity?.events ?? [])
+    .filter((event) => event.classification !== "traditional-strength-training")
+    .reduce((sum, event) => sum + (event.durationMinutes ?? 0), 0);
+}
+
+/**
+ * Turns the complete donor days of the last window into the planning form
+ * values. Medians for amounts that are continuous (food, steps, minutes), the
+ * weekly rate for counts (training and work days). Pure and deterministic.
+ */
+export function summarizeRecentHabits(
+  days: readonly ForecastBehaviorDay[],
+  windowDays: number = RECENT_HABITS_WINDOW_DAYS,
+): RecentHabitsSummary {
+  const eligibleDays = days.length;
+  if (eligibleDays < RECENT_HABITS_MIN_DAYS) return { status: "insufficient", eligibleDays, windowDays };
+
+  const perWeek = (count: number) => Math.min(7, Math.round((count / eligibleDays) * 7));
+  const strengthDays = days.map(strengthMinutesOf).filter((minutes) => minutes > 0);
+  const otherDays = days.map(otherMinutesOf).filter((minutes) => minutes > 0);
+  const workDays = days.filter((day) => day.occupation.length > 0);
+  const workIntervals = workDays.flatMap((day) => day.occupation);
+  const knownCategories = workIntervals
+    .map((interval) => interval.category)
+    .filter((category): category is PlanValues["workCategory"] => WORK_CATEGORIES.has(category as PlanValues["workCategory"]));
+
+  const firstCategory = knownCategories[0];
+
+  const plan: PlanValues = {
+    ...DEFAULT_PLAN,
+    caloriesKcal: roundTo(median(days.map((day) => day.nutrition.caloriesKcal))),
+    proteinG: roundTo(median(days.map((day) => day.nutrition.proteinG))),
+    fatG: roundTo(median(days.map((day) => day.nutrition.fatG))),
+    carbsG: roundTo(median(days.map((day) => day.nutrition.carbsG))),
+    averageStepsPerDay: roundTo(median(days.map((day) => day.outsideWorkWalkingDistanceKm / PLANNING_ADAPTER_KM_PER_STEP)), -2),
+    strengthDaysPerWeek: perWeek(strengthDays.length),
+    strengthTrainingMinutes: strengthDays.length > 0 ? roundTo(median(strengthDays)) : 0,
+    otherTrainingDaysPerWeek: perWeek(otherDays.length),
+    otherTrainingMinutes: otherDays.length > 0 ? roundTo(median(otherDays)) : 0,
+    plannedWork: workDays.length > 0,
+    workDaysPerWeek: workDays.length > 0 ? Math.max(1, perWeek(workDays.length)) : 0,
+    workCategory: firstCategory === undefined ? DEFAULT_PLAN.workCategory : mode([firstCategory, ...knownCategories.slice(1)]),
+    shiftHours: workIntervals.length > 0 ? roundTo(median(workIntervals.map((interval) => interval.durationHours)), 1) : DEFAULT_PLAN.shiftHours,
+    breakHours: workIntervals.length > 0
+      ? roundTo(median(workIntervals.map((interval) => interval.breakDurationHours ?? 0)), 2)
+      : DEFAULT_PLAN.breakHours,
+  };
+  return { status: "ok", plan, eligibleDays, windowDays };
+}

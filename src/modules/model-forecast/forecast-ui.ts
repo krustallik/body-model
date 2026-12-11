@@ -390,3 +390,46 @@ export function forecastReadiness(input: {
     factors,
   };
 }
+
+export type EnergyOverPeriod = {
+  intake: PredictiveSummary;
+  tdee: PredictiveSummary;
+  restingBurn: PredictiveSummary;
+  movementBurn: PredictiveSummary;
+};
+
+const meanSummary = (items: readonly PredictiveSummary[]): PredictiveSummary => {
+  const mean = (pick: (item: PredictiveSummary) => number) => items.reduce((sum, item) => sum + pick(item), 0) / items.length;
+  return {
+    mean: mean((item) => item.mean),
+    p05: mean((item) => item.p05),
+    p25: mean((item) => item.p25),
+    median: mean((item) => item.median),
+    p75: mean((item) => item.p75),
+    p95: mean((item) => item.p95),
+  };
+};
+
+/**
+ * Daily energy averaged over the whole forecast period (each field is the mean
+ * of the per-day values), instead of the single last day, which says nothing
+ * about the period and hides that a drift plan has a wider range than an exact one.
+ */
+export function summarizeEnergyOverPeriod(result: Pick<ForecastResult, "dates">): EnergyOverPeriod | null {
+  if (result.dates.length === 0) return null;
+  return {
+    intake: meanSummary(result.dates.map((day) => day.energyIntakeKcal)),
+    tdee: meanSummary(result.dates.map((day) => day.tdeeKcalPerDay)),
+    restingBurn: meanSummary(result.dates.map((day) => day.dynamicRmrKcalPerDay)),
+    movementBurn: meanSummary(result.dates.map((day) => day.netActivityKcalPerDay)),
+  };
+}
+
+/**
+ * "As lately" is no longer a separate engine mode on the page: the form holds
+ * the last days' values and the run uses them as a plan with small day-to-day
+ * drift, whose spread still comes from the observed history.
+ */
+export function engineScenarioMode(mode: ScenarioMode): Exclude<ScenarioMode, "recent-behavior"> {
+  return mode === "recent-behavior" ? "target-centered" : mode;
+}

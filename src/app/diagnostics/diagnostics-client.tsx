@@ -19,6 +19,7 @@ import {
   forecastAccuracyEvidence,
   type RecalculationPublicationStatus,
 } from "@/modules/model-forecast/forecast-ui";
+import { RecentHabitsCard } from "./recent-habits-card";
 import styles from "./diagnostics.module.css";
 
 const EMPTY_DIAGNOSTICS: DiagnosticsDto = {
@@ -783,6 +784,8 @@ export function DiagnosticsClient() {
           <p className={styles.note}>{data.episode.id === 0 ? (uk ? "Після першого розрахунку тут з’явиться розподіл записів." : "The record breakdown will appear here after the first calculation.") : (uk ? "Якщо робочий інтервал не записаний, модель вважає, що додаткової активності на роботі не було. Інші записи цього дня не вважаються втраченими." : "If no work interval is logged, the model assumes no additional occupational activity. Other records for that day are not treated as missing.")}</p>
         </article>
       </section>
+
+      <RecentHabitsCard uk={uk} />
 
       <section className={`${styles.panel} ${styles.personalizationPanel}`} data-kind="personalization" data-level={data.personalization.level} aria-labelledby="diagnostics-personalization-heading">
         <p>{personalization?.detail}</p>

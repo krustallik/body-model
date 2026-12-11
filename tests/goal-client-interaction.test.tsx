@@ -309,7 +309,9 @@ describe("GoalClient interaction", () => {
     expect(screen.queryByLabelText(/Starting calories/)).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Calculate scenario" }));
     await waitFor(() => expect(posted).toBeTruthy());
-    expect(await screen.findByText("Forecast accuracy is not yet sufficiently validated")).toBeTruthy();
+    expect(await screen.findByText("Recommended nutrition")).toBeTruthy();
+    expect(screen.queryByText("Forecast accuracy is not yet sufficiently validated")).toBeNull();
+    expect(screen.queryByText("Submitted assumptions")).toBeNull();
     const request = posted as unknown as { goal: { targetValueKg: number; goalDate: string }; constraints: { minCaloriesKcal: number; maxCaloriesKcal: number }; scenarioTemplate: { mode: string; schedule: { defaultDay: { nutrition: { caloriesKcal: number } }; byDate: Record<string, { occupation?: Array<{ category: string }> }> } } };
     expect(request.goal).toMatchObject({ targetValueKg: 77.4, goalDate: "2026-11-22" });
     expect(request.constraints).toMatchObject({ minCaloriesKcal: 1650, maxCaloriesKcal: 2550 });
@@ -570,7 +572,14 @@ describe("GoalClient interaction", () => {
     expect(screen.getByText(/not account for body composition or clinical context/i)).toBeTruthy();
     expect(screen.getByText("2,100")).toBeTruthy();
     expect(screen.getByText("128")).toBeTruthy();
-    expect(screen.getAllByText("Flexible scenario")).toHaveLength(2);
+    expect(screen.getAllByText("Flexible scenario")).toHaveLength(1);
+    expect(screen.queryByText("Quality and limitations")).toBeNull();
+    expect(screen.queryByText("Target attainment")).toBeNull();
+    expect(screen.queryByText("Estimate precision")).toBeNull();
+    expect(screen.queryByText("Planning result")).toBeNull();
+    expect(screen.queryByText("Median trajectory is near the target")).toBeNull();
+    expect(screen.queryByLabelText(/Minimum protein/)).toBeNull();
+    expect(screen.queryByText("Optional macronutrient bounds")).toBeNull();
     expect(screen.queryByText("target-centered")).toBeNull();
   });
 
@@ -661,7 +670,7 @@ describe("GoalClient interaction", () => {
 
     expect(await screen.findByText("Current state is not reliable enough")).toBeTruthy();
     expect(screen.getByText(/BodyCast does not show forecast values when the current model state is not reliable enough/i)).toBeTruthy();
-    expect(screen.getByText(/The current model state is not reliable enough for forecasting\./i)).toBeTruthy();
+    expect(screen.queryByText(/The current model state is not reliable enough for forecasting\./i)).toBeNull();
     expect(screen.queryByText("current-state-uncertainty-exceeds-supported-limit")).toBeNull();
     expect(screen.queryByText("initial-state-unreliable")).toBeNull();
     expect(screen.queryByText("target-centered")).toBeNull();
@@ -716,16 +725,10 @@ describe("GoalClient interaction", () => {
     expect(chart.getAttribute("data-history-window")).toBe("21");
     expect(goalPosts()).toBe(1);
 
-    const explanations = screen.getAllByText("How to read");
-    expect(explanations).toHaveLength(4);
-    await user.click(explanations[0]);
-    expect(explanations[0].parentElement).toHaveProperty("open", true);
-    expect(screen.getByText(/not a guarantee or the probability that the model itself is correct/i)).toBeTruthy();
-
-    const probabilityExplanation = screen.getByText("Why there is an interval");
-    await user.click(probabilityExplanation);
-    expect(probabilityExplanation.parentElement).toHaveProperty("open", true);
-    expect(screen.getByText(/describes this sampling error in the estimated share, not weight/i)).toBeTruthy();
+    expect(screen.queryByText("How to read")).toBeNull();
+    expect(screen.getByText(/midpoint of modeled outcomes on the goal date/i)).toBeTruthy();
+    expect(screen.getByText(/some simulations can fall outside it/i)).toBeTruthy();
+    expect(screen.getByText(/not medical advice or a guarantee/i)).toBeTruthy();
   });
 
   it("keeps reference nutrition internal and refreshes it from current context and activity inputs", async () => {

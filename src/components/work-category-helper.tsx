@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
-import { recommendWorkCategory, type WorkCategoryAnswers } from "@/modules/work-intervals/work-category-recommendation";
+import { recommendWorkCategoryDetailed, type WorkCategoryAnswers } from "@/modules/work-intervals/work-category-recommendation";
 import styles from "./work-category-helper.module.css";
 
 type QuestionKey = keyof WorkCategoryAnswers;
@@ -99,9 +99,10 @@ export function WorkCategoryHelper({
     return () => window.cancelAnimationFrame(frame);
   }, [open, step]);
 
-  const category = Object.keys(answers).length === QUESTION_KEYS.length
-    ? recommendWorkCategory(answers as WorkCategoryAnswers)
+  const recommendation = Object.keys(answers).length === QUESTION_KEYS.length
+    ? recommendWorkCategoryDetailed(answers as WorkCategoryAnswers)
     : null;
+  const category = recommendation?.category ?? null;
 
   function next() {
     if (step < QUESTION_KEYS.length) setStep((current) => current + 1);
@@ -139,8 +140,8 @@ export function WorkCategoryHelper({
           <button type="button" className={styles.close} aria-label={uk ? "Закрити" : "Close"} onClick={close}>×</button>
         </header>
         <p className={styles.intro}>{uk
-          ? "Відповідайте про більшу частину зміни. Помічник запропонує лише одну з чотирьох наявних категорій; години, перерви й робочі дні залишаються окремими."
-          : "Answer for most of the shift. The helper suggests only one of the four existing categories; hours, breaks, and work days stay separate."}</p>
+          ? "Відповідайте про більшу частину зміни. Якщо не впевнені, оберіть «не впевнений» — рівень все одно буде запропоновано. Години, перерви й робочі дні задаються окремо."
+          : "Answer for most of the shift. If you are not sure, pick \"not sure\" and a level is still suggested. Hours, breaks, and work days are set separately."}</p>
         {step < QUESTION_KEYS.length ? (() => {
           const key = QUESTION_KEYS[step];
           const question = questions[key];
@@ -168,16 +169,14 @@ export function WorkCategoryHelper({
             </div>
           </div>;
         })() : <section className={styles.result} aria-live="polite">
-          {category ? <>
+          {category && <>
             <p className={styles.eyebrow}>{uk ? "Рекомендований рівень" : "Recommended level"}</p>
             <h3 ref={resultHeadingRef} tabIndex={-1}>{occupationalCategoryCopy(category, uk ? "uk" : "en").label}</h3>
             <p>{occupationalCategoryCopy(category, uk ? "uk" : "en").description}</p>
+            {recommendation && !recommendation.complete && <p>{uk
+              ? "Частину відповідей ви позначили як «не впевнений», тому рівень орієнтовний. Його можна змінити вручну."
+              : "Some answers were marked as unsure, so this level is an estimate. You can change it manually."}</p>}
             <button type="button" className={styles.primary} onClick={acceptRecommendation}>{uk ? "Використати рекомендацію" : "Use recommendation"}</button>
-          </> : <>
-            <h3 ref={resultHeadingRef} tabIndex={-1}>{uk ? "Однозначної рекомендації немає" : "No clear recommendation"}</h3>
-            <p>{uk
-              ? "Відповіді різні або невизначені. Виберіть найближчий опис типової зміни вручну серед чотирьох категорій. Проміжного рівня немає."
-              : "The answers are mixed or uncertain. Choose the closest typical-shift description manually from the four existing categories. There is no in-between level."}</p>
           </>}
           <div className={styles.actions}>
             <button type="button" className={styles.secondary} onClick={() => setStep(0)}>{uk ? "Змінити відповіді" : "Change answers"}</button>

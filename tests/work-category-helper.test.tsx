@@ -56,7 +56,7 @@ describe("WorkCategoryHelper", () => {
     expect(onRecommend.mock.calls[0]).toHaveLength(1);
   });
 
-  it("does not recommend a level for an uncertain shift", async () => {
+  it("still recommends the closest level when some answers are unsure", async () => {
     const onRecommend = vi.fn();
     const user = userEvent.setup();
     render(<WorkCategoryHelper onRecommend={onRecommend} />);
@@ -72,8 +72,10 @@ describe("WorkCategoryHelper", () => {
       await user.click(screen.getByRole("button", { name: "Next" }));
     }
 
-    expect(screen.getByRole("heading", { name: "No clear recommendation" })).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "No clear recommendation" })));
-    expect(onRecommend).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Very light / mostly waiting" })).toBeTruthy();
+    expect(screen.getByText(/this level is an estimate/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Very light / mostly waiting" })));
+    await user.click(screen.getByRole("button", { name: "Use recommendation" }));
+    expect(onRecommend).toHaveBeenCalledExactlyOnceWith("standingLight");
   });
 });

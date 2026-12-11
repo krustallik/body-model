@@ -17,12 +17,6 @@ export type GoalFormValues = {
   goalDate: string;
   minCaloriesKcal: string;
   maxCaloriesKcal: string;
-  minProteinG: string;
-  maxProteinG: string;
-  minFatG: string;
-  maxFatG: string;
-  minCarbsG: string;
-  maxCarbsG: string;
   mode: "fixed" | "target-centered";
   plan: PlanValues;
 };
@@ -43,12 +37,6 @@ export function defaultGoalForm(
     goalDate: goalDateBase ? addCalendarDays(goalDateBase, 90) : "",
     minCaloriesKcal: "1500",
     maxCaloriesKcal: "3300",
-    minProteinG: "",
-    maxProteinG: "",
-    minFatG: "",
-    maxFatG: "",
-    minCarbsG: "",
-    maxCarbsG: "",
     mode: "target-centered",
     plan: { ...DEFAULT_PLAN },
   };
@@ -157,13 +145,6 @@ function requiredNumber(value: string, label: string, errors: GoalFormErrors, ke
   return parsed;
 }
 
-function optionalNumber(value: string, label: string, errors: GoalFormErrors, key: keyof GoalFormErrors): number | undefined {
-  if (value.trim() === "") return undefined;
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) { errors[key] = `${label} must be a finite number`; return undefined; }
-  return parsed;
-}
-
 export function buildGoalPlanningRequest(
   values: GoalFormValues,
   latestModeledDate: string,
@@ -188,21 +169,6 @@ export function buildGoalPlanningRequest(
   if (minCaloriesKcal !== null && maxCaloriesKcal !== null && minCaloriesKcal >= maxCaloriesKcal) {
     errors.minCaloriesKcal = "Minimum calories must be lower than maximum calories";
   }
-  const optional = {
-    minProteinG: optionalNumber(values.minProteinG, "Minimum protein", errors, "minProteinG"),
-    maxProteinG: optionalNumber(values.maxProteinG, "Maximum protein", errors, "maxProteinG"),
-    minFatG: optionalNumber(values.minFatG, "Minimum fat", errors, "minFatG"),
-    maxFatG: optionalNumber(values.maxFatG, "Maximum fat", errors, "maxFatG"),
-    minCarbsG: optionalNumber(values.minCarbsG, "Minimum carbohydrate", errors, "minCarbsG"),
-    maxCarbsG: optionalNumber(values.maxCarbsG, "Maximum carbohydrate", errors, "maxCarbsG"),
-  };
-  for (const [minimumKey, maximumKey] of [["minProteinG", "maxProteinG"], ["minFatG", "maxFatG"], ["minCarbsG", "maxCarbsG"]] as const) {
-    const minimum = optional[minimumKey];
-    const maximum = optional[maximumKey];
-    if (minimum !== undefined && minimum < 0) errors[minimumKey] = "Minimum cannot be negative";
-    if (maximum !== undefined && maximum < 0) errors[maximumKey] = "Maximum cannot be negative";
-    if (minimum !== undefined && maximum !== undefined && minimum > maximum) errors[minimumKey] = "Minimum must not exceed maximum";
-  }
   if (!Object.values(values.plan).every((value) => typeof value === "boolean" || typeof value === "string" || Number.isFinite(value))) {
     errors.plan = "Planning assumptions must contain finite values";
   }
@@ -219,7 +185,7 @@ export function buildGoalPlanningRequest(
   return {
     request: {
       goal: { metric: "weightKg", targetValueKg, goalDate: values.goalDate },
-      constraints: { minCaloriesKcal, maxCaloriesKcal, ...optional },
+      constraints: { minCaloriesKcal, maxCaloriesKcal },
       scenarioTemplate: scenario,
       seed: 20_260_824,
     },

@@ -71,16 +71,13 @@ describe("goal planning application support", () => {
     expect(defaultGoalForm("2026-10-19", 82, "2026-10-19")).toMatchObject({ targetWeightKg: "79", goalDate: "2027-01-17" });
   });
 
-  it("builds an explicit solver scenario and preserves zero separately from missing", () => {
+  it("builds an explicit solver scenario that bounds only calories", () => {
     const values = defaultGoalForm("2026-10-19", 82, "2026-10-19");
-    values.minProteinG = "0";
-    values.maxProteinG = "";
     values.plan.strengthDaysPerWeek = 0;
     values.plan.strengthTrainingMinutes = 0;
     const built = buildGoalPlanningRequest(values, "2026-10-19", "2026-10-19");
     expect(built.errors).toEqual({});
-    expect(built.request?.constraints).toMatchObject({ minProteinG: 0 });
-    expect(built.request?.constraints.maxProteinG).toBeUndefined();
+    expect(built.request?.constraints).toEqual({ minCaloriesKcal: 1500, maxCaloriesKcal: 3300 });
     expect(built.request?.scenarioTemplate.schedule.strengthByWeekday).toEqual({ "0": 0, "1": 0, "2": 0, "3": 0, "4": 0, "5": 0, "6": 0 });
   });
 
@@ -151,8 +148,7 @@ describe("goal planning application support", () => {
       .toBe("Enter a valid calendar date");
     const reversed = defaultGoalForm("2026-10-19", 82, "2026-10-19");
     reversed.minCaloriesKcal = "3300"; reversed.maxCaloriesKcal = "1500";
-    reversed.minFatG = "100"; reversed.maxFatG = "50";
-    expect(buildGoalPlanningRequest(reversed, "2026-10-19", "2026-10-19").errors).toMatchObject({ minCaloriesKcal: expect.any(String), minFatG: expect.any(String) });
+    expect(buildGoalPlanningRequest(reversed, "2026-10-19", "2026-10-19").errors).toMatchObject({ minCaloriesKcal: expect.any(String) });
     const equalBounds = defaultGoalForm("2026-10-19", 82, "2026-10-19");
     equalBounds.minCaloriesKcal = "2000";
     equalBounds.maxCaloriesKcal = "2000";

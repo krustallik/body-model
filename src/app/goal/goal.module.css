@@ -311,3 +311,7 @@
   }
 }
 .cachedNote{margin:1rem 0 0;color:var(--muted);font-size:.72rem}
+.metricLabel { display: inline-flex; align-items: center; gap: .35rem; }
+.summaryGrid > article:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.summaryGrid article .metricLabel { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; min-height: 0; }
+.summaryGrid article .metricLabel span { display: inline-flex; min-height: 0; }

@@ -612,6 +612,9 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
                               {display}
                             </button>
                           ) : display}
+                          {key === "caloriesKcal" && day.nutritionSource === "diary" && (
+                            <small className={styles.provenanceHint}>{uk ? "щоденник" : "diary"}</small>
+                          )}
                           {isWorkout && day.workoutSource === "workouts"
                             && day.workouts.some((workout) => workout.activeEnergyKcal === null) && (
                             <small className={styles.provenanceHint} data-tone="unavailable">

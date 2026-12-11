@@ -23,6 +23,8 @@ export async function selectNutritionForDaysV1<T extends NutritionDayV1>(input: 
   fromDate: string;
   toDate: string;
   days: readonly T[];
+  /** Builds an empty day for a diary-only date (no phone row). Without it such dates are left out. */
+  makeMissingDay?: (date: string) => T;
 }): Promise<Array<T & { nutritionSource: "phone" | "diary"; nutritionSourceRevision: "nutrition-source-selection-v1" }>> {
   const client = input.client as NutritionReaderClient;
   const [profile, diaryRows] = await Promise.all([
@@ -36,7 +38,12 @@ export async function selectNutritionForDaysV1<T extends NutritionDayV1>(input: 
   ]);
   const diaryByDate = aggregateDiaryNutritionV1(diaryRows);
   const priority = profile?.calorieSourcePriority === "diary" ? "diary" : "phone";
-  return input.days.map((day) => {
+  const known = new Set(input.days.map(({ date }) => date));
+  const diaryOnlyDays = input.makeMissingDay === undefined ? [] : [...diaryByDate]
+    .filter(([date, values]) => !known.has(date) && values.caloriesKcal !== null && values.caloriesKcal > 0)
+    .map(([date]) => input.makeMissingDay!(date));
+  const allDays = diaryOnlyDays.length === 0 ? input.days : [...input.days, ...diaryOnlyDays].sort((a, b) => a.date.localeCompare(b.date));
+  return allDays.map((day) => {
     const selection = selectNutritionSourceV1({
       phone: {
         caloriesKcal: day.caloriesKcal, proteinG: day.proteinG, fatG: day.fatG, carbsG: day.carbsG,

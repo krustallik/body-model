@@ -7,6 +7,7 @@ import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local
 import { getLocalDemoDataset } from "@/modules/demo/local-demo-data";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { maskDayForPreferences } from "@/modules/days/health-preferences-mask";
+import { applyNutritionSourceToDays } from "@/modules/nutrition-source/nutrition-source.service";
 import { loadDistanceEstimateContext, withWalkingDistanceEstimate } from "@/modules/days/walking-distance-estimate";
 import { profileRepository } from "@/modules/profile/profile.repository";
 
@@ -49,7 +50,8 @@ export async function GET(request: Request): Promise<Response> {
     ]);
     const estimate = await loadDistanceEstimateContext(dailyMetrics, settings, days.map(({ date }) => date));
     return Response.json({
-      days: days.map((day) => withWalkingDistanceEstimate(maskDayForPreferences(day, settings.preferences), estimate)),
+      days: await applyNutritionSourceToDays(principal.profileId,
+        days.map((day) => withWalkingDistanceEstimate(maskDayForPreferences(day, settings.preferences), estimate))),
       trainingDays,
       limit: query.data.limit,
       offset: query.data.offset,

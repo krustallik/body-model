@@ -9,6 +9,7 @@ import { isLocalDemoMode } from "@/modules/demo/local-demo-mode";
 import { localDemoDashboard } from "@/modules/demo/local-demo-data";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { maskDashboardForPreferences } from "@/modules/days/health-preferences-mask";
+import { applyNutritionSourceToDays } from "@/modules/nutrition-source/nutrition-source.service";
 import { loadDistanceEstimateContext, withWalkingDistanceEstimate } from "@/modules/days/walking-distance-estimate";
 import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { profileRepository } from "@/modules/profile/profile.repository";
@@ -58,10 +59,12 @@ export async function GET(request: Request): Promise<Response> {
     };
     const masked = maskDashboardForPreferences(dashboard, healthSyncPreferences);
     const estimate = await loadDistanceEstimateContext(dailyMetricRepository, settings, masked.recentDays.map(({ date }) => date));
+    const selectedRecentDays = await applyNutritionSourceToDays(principal.profileId,
+      masked.recentDays.map((day) => withWalkingDistanceEstimate(day, estimate)));
     return Response.json({
       ...masked,
-      today: masked.today ? withWalkingDistanceEstimate(masked.today, estimate) : null,
-      recentDays: masked.recentDays.map((day) => withWalkingDistanceEstimate(day, estimate)),
+      today: selectedRecentDays.find((day) => day.date === date) ?? null,
+      recentDays: selectedRecentDays,
       healthSyncPreferences,
     });
   } catch {

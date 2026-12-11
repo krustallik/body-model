@@ -99,6 +99,8 @@ export type DailyMetricDto = {
   restingHeartRate?: HeartRateDayDto;
   /** True when walkingDistanceKm is an estimate from steps and step length, not a measurement. */
   walkingDistanceEstimated?: boolean;
+  /** Which source the shown calories and macros come from; absent means the phone sync. */
+  nutritionSource?: "phone" | "diary";
   /** Convenience scalar for tables: latest resting BPM for this calendar day. */
   restingHeartRateBpm?: number | null;
   /** Convenience scalar for tables: total sleep minutes for sleepDate = date. */

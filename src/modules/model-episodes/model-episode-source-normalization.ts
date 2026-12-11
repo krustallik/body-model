@@ -51,3 +51,21 @@ export function normalizeModelEpisodeSourceMeasurementsV1<
     })),
   };
 }
+
+/** An empty health day for a date that only has diary entries (no phone row): every phone field unknown. */
+export function blankModelDaySource<T>(date: string): T {
+  return {
+    date,
+    weightKg: null,
+    bodyFatPercent: null,
+    caloriesKcal: null,
+    proteinG: null,
+    fatG: null,
+    carbsG: null,
+    averageWalkingSpeedKmh: null,
+    walkingDistanceKm: null,
+    strengthTrainingMinutes: null,
+    workoutFeedObserved: null,
+    rawPayload: null,
+  } as unknown as T;
+}

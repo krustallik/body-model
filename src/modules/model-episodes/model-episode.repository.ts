@@ -4,7 +4,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
 import { addCalendarDays } from "./model-calendar";
-import { normalizeModelEpisodeSourceMeasurementsV1 } from "./model-episode-source-normalization";
+import { blankModelDaySource, normalizeModelEpisodeSourceMeasurementsV1 } from "./model-episode-source-normalization";
 import { readModelWalkingDistanceSettings } from "./health-sync-model-inputs";
 import { withWalkingDistanceSettings } from "./walking-distance-model-inputs";
 import { createGlycogenParameters } from "@/model/body-composition/glycogen";
@@ -769,7 +769,7 @@ export class ModelEpisodeRepository {
       normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals }), distanceSettings, workoutRows);
     return {
       ...measurements,
-      days: await selectNutritionForDaysV1({ client: this.client, profileId: this.profileId, fromDate: from, toDate: to, days: measurements.days }),
+      days: await selectNutritionForDaysV1({ client: this.client, profileId: this.profileId, fromDate: from, toDate: to, days: measurements.days, makeMissingDay: (date) => blankModelDaySource<(typeof measurements.days)[number]>(date) }),
       workIntervals,
       workouts: workoutRows.map((workout) => {
         const session = workout.matchedDiarySession;

@@ -358,7 +358,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                         <strong>{key === "walkingDistanceKm" && dashboard.today?.walkingDistanceEstimated ? "≈ " : ""}{formatMetric(value, intlLocale)}</strong>
                         <span>{key === "totalWorkoutMinutes"
                           ? dashboardTrainingMetricCaption(dashboard.todayTrainingDay, uk)
-                          : value === null ? (key === "bodyFatPercent" ? (uk ? "Немає InBody" : "No InBody") : (uk ? "Немає даних" : "No data")) : key === "walkingDistanceKm" && dashboard.today?.walkingDistanceEstimated ? (uk ? "км · оцінка за кроками" : "km · estimated from steps") : unit ?? (uk ? "сьогодні" : "today")}</span>
+                          : value === null ? (key === "bodyFatPercent" ? (uk ? "Немає InBody" : "No InBody") : (uk ? "Немає даних" : "No data")) : key === "walkingDistanceKm" && dashboard.today?.walkingDistanceEstimated ? (uk ? "км · оцінка за кроками" : "km · estimated from steps") : key === "caloriesKcal" && dashboard.today?.nutritionSource === "diary" ? (uk ? "kcal · щоденник" : "kcal · diary") : unit ?? (uk ? "сьогодні" : "today")}</span>
                       </dd>
                     </div>
                   );

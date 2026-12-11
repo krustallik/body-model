@@ -6,6 +6,7 @@ import { HistoryPageQuerySchema } from "@/modules/days/history-page.schema";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { maskChartDayForPreferences } from "@/modules/days/health-preferences-mask";
+import { applyNutritionSourceToDays } from "@/modules/nutrition-source/nutrition-source.service";
 import { loadDistanceEstimateContext, withWalkingDistanceEstimate } from "@/modules/days/walking-distance-estimate";
 import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { profileRepository } from "@/modules/profile/profile.repository";
@@ -59,7 +60,8 @@ export async function GET(request: Request): Promise<Response> {
     ]);
     const estimate = await loadDistanceEstimateContext(dailyMetrics, settings, days.map(({ date }) => date));
     return Response.json({
-      days: days.map((day) => withWalkingDistanceEstimate(maskChartDayForPreferences(day, settings.preferences), estimate)),
+      days: await applyNutritionSourceToDays(principal.profileId,
+        days.map((day) => withWalkingDistanceEstimate(maskChartDayForPreferences(day, settings.preferences), estimate))),
       healthSyncPreferences: settings.preferences,
     }, { headers: { "cache-control": "no-store" } });
   } catch {

@@ -14,3 +14,8 @@ export const mockProfileRepositoryModule = {
     getWalkingDistanceSettings: async () => ({ preferences: { ...ALL_PREFERENCES_ON }, stepLengthCm: null }),
   },
 };
+
+/** Pass-through double for the nutrition-source presentation step (route tests that do not exercise it). */
+export const mockNutritionSourceModule = {
+  applyNutritionSourceToDays: async <T,>(_profileId: number, days: readonly T[]) => [...days],
+};

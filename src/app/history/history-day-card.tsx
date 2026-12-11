@@ -66,7 +66,7 @@ export function HistoryDayCard({
 
       <dl className={styles.daySummary}>
         <Metric label={uk ? "Вага" : "Weight"} value={display(day.weightKg, localizedUnit("kg", uk), intlLocale)} />
-        <Metric label={uk ? "Калорії" : "Calories"} value={display(day.caloriesKcal, localizedUnit("kcal", uk), intlLocale)} />
+        <Metric label={uk ? "Калорії" : "Calories"} value={display(day.caloriesKcal, localizedUnit("kcal", uk), intlLocale) + (day.nutritionSource === "diary" ? (uk ? " · щоденник" : " · diary") : "")} />
         <Metric label={uk ? "Кроки" : "Steps"} value={display(day.steps, "", intlLocale)} />
         <Metric label={uk ? "Тренування" : "Training"} value={historyWorkoutSummary(day, uk)} />
       </dl>

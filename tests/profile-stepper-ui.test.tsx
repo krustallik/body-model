@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -26,7 +26,9 @@ describe("ProfileClient stepper equipment", () => {
     expect(await screen.findByRole("heading", { name: "Your profile." })).toBeTruthy();
     expect(await screen.findByRole("heading", { name: "Body-composition measurements" })).toBeTruthy();
     expect(screen.queryByText(/MS100/i)).toBeNull();
-    // profile, api keys, body-composition measurements and the calorie-source preference
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    // The profile tab loads the profile and the body-composition references; each other tab loads its own data when opened.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/v1/profile/api-keys"))).toBe(true));
   });
 });

@@ -9,6 +9,7 @@ vi.mock("@/modules/auth/access", () => ({
   getSessionPrincipal: vi.fn(async () => state.profileId === null ? null : { profileId: state.profileId }),
 }));
 vi.mock("@/modules/demo/local-demo-mode", () => ({ isLocalDemoMode: () => false }));
+vi.mock("@/modules/profile/profile.repository", async () => (await import("./helpers/mock-profile-preferences")).mockProfileRepositoryModule);
 vi.mock("@/modules/days/day.repository", () => ({
   DailyMetricRepository: class {
     constructor(readonly profileId: number) {}

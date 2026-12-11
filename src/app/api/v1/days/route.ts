@@ -6,6 +6,8 @@ import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calenda
 import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local-demo-mode";
 import { getLocalDemoDataset } from "@/modules/demo/local-demo-data";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
+import { maskDayForPreferences } from "@/modules/days/health-preferences-mask";
+import { profileRepository } from "@/modules/profile/profile.repository";
 
 export const dynamic = "force-dynamic";
 
@@ -39,8 +41,16 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
 
   try {
-    const { days, trainingDays } = await new DailyMetricRepository(principal.profileId).listWithTrainingFacts(query.data);
-    return Response.json({ days, trainingDays, limit: query.data.limit, offset: query.data.offset });
+    const [{ days, trainingDays }, healthSyncPreferences] = await Promise.all([
+      new DailyMetricRepository(principal.profileId).listWithTrainingFacts(query.data),
+      profileRepository.getHealthSyncPreferences(principal.profileId),
+    ]);
+    return Response.json({
+      days: days.map((day) => maskDayForPreferences(day, healthSyncPreferences)),
+      trainingDays,
+      limit: query.data.limit,
+      offset: query.data.offset,
+    });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

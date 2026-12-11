@@ -6,6 +6,9 @@ import { HistoryPageQuerySchema } from "@/modules/days/history-page.schema";
 import { historyDateKeyPage } from "@/modules/days/history-pagination";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
+import { maskDayForPreferences } from "@/modules/days/health-preferences-mask";
+import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
+import { profileRepository } from "@/modules/profile/profile.repository";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +34,7 @@ export async function GET(request: Request): Promise<Response> {
     const dateKeys = new Set(page.dateKeys);
     return Response.json({
       days: dataset.days.filter(({ date }) => dateKeys.has(date)),
+      healthSyncPreferences: resolveHealthSyncPreferences(undefined),
       trainingDays: trainingDays.filter(({ date }) => dateKeys.has(date)),
       page: page.page,
       pageCount: page.pageCount,
@@ -44,8 +48,15 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
 
   try {
-    const result = await new DailyMetricRepository(principal.profileId).historyPage(query.data);
-    return Response.json(result, { headers: { "cache-control": "no-store" } });
+    const [result, healthSyncPreferences] = await Promise.all([
+      new DailyMetricRepository(principal.profileId).historyPage(query.data),
+      profileRepository.getHealthSyncPreferences(principal.profileId),
+    ]);
+    return Response.json({
+      ...result,
+      days: result.days.map((day) => maskDayForPreferences(day, healthSyncPreferences)),
+      healthSyncPreferences,
+    }, { headers: { "cache-control": "no-store" } });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

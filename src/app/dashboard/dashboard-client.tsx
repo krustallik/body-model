@@ -167,6 +167,9 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
   const workRequestSequence = useRef(0);
   const restingHeartRate = dashboard.restingHeartRate;
   const sleep = dashboard.sleep;
+  const showSleep = dashboard.healthSyncPreferences?.sleepDuration ?? true;
+  const showSleepPhases = dashboard.healthSyncPreferences?.sleepPhases ?? true;
+  const showRestingHeartRate = dashboard.healthSyncPreferences?.restingHeartRate ?? true;
   const sleepLocale = uk ? "uk" : "en";
   const recentRows = dashboardRecentRows(dashboard);
   const hasRecentHealthOrTraining = dashboard.recentDays.length > 0
@@ -392,7 +395,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
               )}
             </section>
           ))}
-          <article className={styles.sleepCard} aria-label={uk ? "Сон" : "Sleep"}>
+          {showSleep && <article className={styles.sleepCard} aria-label={uk ? "Сон" : "Sleep"}>
             {sleep ? (
               <>
                 <div className={styles.sleepPrimary}>
@@ -405,7 +408,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                     <strong>{formatDurationMinutes(sleep.timeInBedMinutes, sleepLocale)}</strong>
                   </div>
                 </div>
-                <dl className={styles.sleepStages}>
+                {showSleepPhases && <dl className={styles.sleepStages}>
                   <div>
                     <dt>{uk ? "Глибокий" : "Deep"}</dt>
                     <dd>{formatDurationMinutes(sleep.deepMinutes, sleepLocale)}</dd>
@@ -418,7 +421,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                     <dt>{uk ? "Без сну" : "Awake"}</dt>
                     <dd>{formatDurationMinutes(sleep.awakeMinutes, sleepLocale)}</dd>
                   </div>
-                </dl>
+                </dl>}
                 <span className={styles.sleepMeta}>
                   {uk ? `Ніч · ${sleep.sleepDate}` : `Night · ${sleep.sleepDate}`}
                 </span>
@@ -429,11 +432,11 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                 <strong>{uk ? "Немає даних про сон" : "No sleep data"}</strong>
               </div>
             )}
-          </article>
-          <article className={styles.heartRateCard} aria-label={uk ? "Пульс у спокої" : "Resting Heart Rate"}>
+          </article>}
+          {showRestingHeartRate && <article className={styles.heartRateCard} aria-label={uk ? "Пульс у спокої" : "Resting Heart Rate"}>
             <div><p>{uk ? "Пульс у спокої" : "Resting Heart Rate"}</p><strong>{formatMetric(restingHeartRate.latestBpm, intlLocale)}{restingHeartRate.latestBpm === null ? "" : " bpm"}</strong></div>
             <span>{restingHeartRate.timestamp ? (instantToLocalDateTime(new Date(restingHeartRate.timestamp), DEFAULT_TIME_ZONE).date === localToday() ? (uk ? "Сьогодні" : "Today") : (uk ? "Останнє значення" : "Latest")) : (uk ? "Немає даних" : "No data")}</span>
-          </article>
+          </article>}
         </div>
       </section>
 

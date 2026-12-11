@@ -1,6 +1,7 @@
 import type { DailyMetricDto } from "@/modules/days/day.types";
 import { formatDurationClock, formatMetric } from "@/modules/days/metric-format";
 import { historyWorkoutSummary } from "@/modules/days/history-card-presentation";
+import { HEALTH_SYNC_PREFERENCE_DEFAULTS, type HealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import styles from "./history.module.css";
 
 type Props = {
@@ -8,6 +9,8 @@ type Props = {
   intlLocale: string;
   uk: boolean;
   workActivityPresent: boolean | null;
+  /** Switched-off HealthSync fields are not listed. Everything is shown when omitted. */
+  preferences?: Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration">;
   onDetails: () => void;
   onWork: () => void;
   onEdit: () => void;
@@ -42,6 +45,7 @@ export function HistoryDayCard({
   intlLocale,
   uk,
   workActivityPresent,
+  preferences = HEALTH_SYNC_PREFERENCE_DEFAULTS,
   onDetails,
   onWork,
   onEdit,
@@ -77,8 +81,12 @@ export function HistoryDayCard({
           <Metric label={uk ? "Активна енергія" : "Active energy"} value={display(day.activeEnergyKcal, localizedUnit("kcal", uk), intlLocale)} />
           <Metric label={uk ? "Дистанція ходьби" : "Walking distance"} value={display(day.walkingDistanceKm, localizedUnit("km", uk), intlLocale)} />
           <Metric label={uk ? "Швидкість ходьби" : "Walking speed"} value={display(day.averageWalkingSpeedKmh, localizedUnit("km/h", uk), intlLocale)} />
-          <Metric label={uk ? "Тривалість сну" : "Sleep duration"} value={formatDurationClock(day.sleepMinutes)} />
-          <Metric label={uk ? "Пульс у спокої" : "Resting heart rate"} value={display(day.restingHeartRateBpm, localizedUnit("bpm", uk), intlLocale)} />
+          {preferences.sleepDuration && (
+            <Metric label={uk ? "Тривалість сну" : "Sleep duration"} value={formatDurationClock(day.sleepMinutes)} />
+          )}
+          {preferences.restingHeartRate && (
+            <Metric label={uk ? "Пульс у спокої" : "Resting heart rate"} value={display(day.restingHeartRateBpm, localizedUnit("bpm", uk), intlLocale)} />
+          )}
         </dl>
       </details>
 

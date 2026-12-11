@@ -5,6 +5,9 @@ import { DailyMetricRepository } from "@/modules/days/day.repository";
 import { HistoryPageQuerySchema } from "@/modules/days/history-page.schema";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
+import { maskChartDayForPreferences } from "@/modules/days/health-preferences-mask";
+import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
+import { profileRepository } from "@/modules/profile/profile.repository";
 
 export const dynamic = "force-dynamic";
 
@@ -42,14 +45,20 @@ export async function GET(request: Request): Promise<Response> {
         totalWorkoutMinutes: training?.durationMinutes ?? (day ? 0 : null),
         workoutEventCount: training?.eventCount ?? 0,
       };
-    }) }, { headers: { "cache-control": "no-store" } });
+    }), healthSyncPreferences: resolveHealthSyncPreferences(undefined) }, { headers: { "cache-control": "no-store" } });
   }
 
   const principal = await getSessionPrincipal(request);
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
   try {
-    const days = await new DailyMetricRepository(principal.profileId).historyChart(query.data);
-    return Response.json({ days }, { headers: { "cache-control": "no-store" } });
+    const [days, healthSyncPreferences] = await Promise.all([
+      new DailyMetricRepository(principal.profileId).historyChart(query.data),
+      profileRepository.getHealthSyncPreferences(principal.profileId),
+    ]);
+    return Response.json({
+      days: days.map((day) => maskChartDayForPreferences(day, healthSyncPreferences)),
+      healthSyncPreferences,
+    }, { headers: { "cache-control": "no-store" } });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

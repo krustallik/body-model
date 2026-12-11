@@ -62,7 +62,7 @@ export type DiagnosticsDto = {
     modeledDayCount: number;
     completeDayCount: number;
     incompleteDayCount: number;
-    nutrition: { observedDayCount: number; imputedDayCount: number; unresolvedDayCount: number };
+    nutrition: { observedDayCount: number; recordedDayCount: number; imputedDayCount: number; unresolvedDayCount: number };
     weightObservationCount: number;
     unknownIntervalCount: number;
     unresolvedDayCount: number;
@@ -142,6 +142,7 @@ export type DiagnosticsEvidence = {
   completeDayCount: number;
   incompleteDayCount: number;
   observedNutritionDayCount: number;
+  recordedNutritionDayCount: number;
   imputedNutritionDayCount: number;
   unresolvedNutritionDayCount: number;
   weightObservationCount: number;

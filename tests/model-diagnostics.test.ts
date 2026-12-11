@@ -89,7 +89,7 @@ function status(recoveryRequired: boolean): ModelStatusDto {
   };
 }
 
-const evidence = { modeledDayCount: 28, completeDayCount: 27, incompleteDayCount: 1, observedNutritionDayCount: 20, imputedNutritionDayCount: 7, unresolvedNutritionDayCount: 1, weightObservationCount: 0, fullHistoryWeightObservationCount: 53 };
+const evidence = { modeledDayCount: 28, completeDayCount: 27, incompleteDayCount: 1, recordedNutritionDayCount: 0, observedNutritionDayCount: 20, imputedNutritionDayCount: 7, unresolvedNutritionDayCount: 1, weightObservationCount: 0, fullHistoryWeightObservationCount: 53 };
 
 describe("multidimensional diagnostic composition", () => {
   it("reports full episode coverage separately from the rolling 28-day window across DST", () => {
@@ -182,8 +182,9 @@ describe("multidimensional diagnostic composition", () => {
   });
 
   it("reports observed, imputed, and unresolved nutrition independently", () => {
-    const result = buildDiagnosticsDto({ episode: episode(), status: status(false), evidence, windowStartDate: "2026-07-29", recovery: null });
-    expect(result.dataContinuity.nutrition).toEqual({ observedDayCount: 20, imputedDayCount: 7, unresolvedDayCount: 1 });
+    // Recorded days come from source rows (23 logged), independent of 20 modeled observed states.
+    const result = buildDiagnosticsDto({ episode: episode(), status: status(false), evidence: { ...evidence, recordedNutritionDayCount: 23 }, windowStartDate: "2026-07-29", recovery: null });
+    expect(result.dataContinuity.nutrition).toEqual({ observedDayCount: 20, recordedDayCount: 23, imputedDayCount: 7, unresolvedDayCount: 1 });
     expect(result).not.toHaveProperty("confidenceScore");
   });
 
@@ -266,7 +267,7 @@ describe("multidimensional diagnostic composition", () => {
       },
       evidence: {
         modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0,
-        observedNutritionDayCount: 0, imputedNutritionDayCount: 0,
+        recordedNutritionDayCount: 0, observedNutritionDayCount: 0, imputedNutritionDayCount: 0,
         unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0,
       },
       windowStartDate: null,

@@ -109,6 +109,35 @@ describe("Stage 10 forecast workout scenarios", () => {
     expect(days[1]!.sourceQuality.status).toBe("complete");
   });
 
+  it("keeps a logged day after an estimated nutrition gap as a forecast donor", () => {
+    const days = buildSimulationDays({
+      from: "2026-08-18",
+      to: "2026-08-22",
+      modelVersion: "bodycast-physiology-v6",
+      sources: {
+        days: [
+          sourceDay("2026-08-18"),
+          sourceDay("2026-08-19"),
+          sourceDay("2026-08-20", { caloriesKcal: null, proteinG: null, fatG: null, carbsG: null }),
+          sourceDay("2026-08-21"),
+          sourceDay("2026-08-22"),
+        ],
+        snapshots: [],
+        workIntervals: [],
+        workouts: [],
+      },
+    });
+    const gapDay = days.find((day) => day.input.date === "2026-08-20")!;
+    const afterGap = days.find((day) => day.input.date === "2026-08-21")!;
+    expect(gapDay.sourceQuality.nutrition.source).not.toBe("observed");
+    expect(afterGap.sourceQuality.nutrition.source).toBe("observed");
+    expect(afterGap.sourceQuality.nutrition.dependency).toBe("imputed-downstream");
+    // The day's own calories and macros are logged, so it is a valid donor.
+    expect(projectReliableForecastBehaviorDay(afterGap)).not.toBeNull();
+    // Estimated days themselves are never donors.
+    expect(projectReliableForecastBehaviorDay(gapDay)).toBeNull();
+  });
+
   it("distinguishes three vs four strength sessions without changing nutrition", () => {
     const three = buildForecastWorkoutSchedule({
       strengthWeekdays: [1, 3, 5],

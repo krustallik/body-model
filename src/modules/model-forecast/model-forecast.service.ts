@@ -175,10 +175,13 @@ function robustLogSpread(values: readonly number[], fallback: number): number {
   return Math.min(1, Math.max(0.03, 1.4826 * deviations[Math.floor(deviations.length / 2)]));
 }
 
-/** Projects a complete historical simulation day into a forecast donor behavior day. */
+/**
+ * Projects a complete historical simulation day into a forecast donor behavior day.
+ * A donor needs its own logged nutrition. A day after an estimated gap is still a donor:
+ * its nutrition is observed, and the forecast donor uses behavior inputs only, not carried state.
+ */
 export function projectReliableForecastBehaviorDay(day: BuiltSimulationDay): ForecastBehaviorDay | null {
   if (day.sourceQuality.nutrition.source !== "observed"
-      || day.sourceQuality.nutrition.dependency !== "observed"
       || day.sourceQuality.status !== "complete"
       || missingPhysiologicalTransitionFields(day.input, "hold-ecf").length > 0) return null;
   // Partial workout-energy coverage must not seed forecast as if energy were complete.

@@ -205,7 +205,7 @@ export function buildDiagnosticsDto(input: {
         ? "limited" : "good",
       recentWindowDays: MODEL_DIAGNOSTICS_RECENT_WINDOW_DAYS, windowStartDate: input.windowStartDate, windowEndDate: status.latestModeledDate,
       modeledDayCount: evidence.modeledDayCount, completeDayCount: evidence.completeDayCount, incompleteDayCount: evidence.incompleteDayCount,
-      nutrition: { observedDayCount: evidence.observedNutritionDayCount, imputedDayCount: evidence.imputedNutritionDayCount, unresolvedDayCount: evidence.unresolvedNutritionDayCount },
+      nutrition: { observedDayCount: evidence.observedNutritionDayCount, recordedDayCount: evidence.recordedNutritionDayCount, imputedDayCount: evidence.imputedNutritionDayCount, unresolvedDayCount: evidence.unresolvedNutritionDayCount },
       weightObservationCount: evidence.weightObservationCount,
       unknownIntervalCount: status.unknownIntervalCount, unresolvedDayCount: status.unresolvedDayCount,
       noWorkIntervalSemantics: "zero-occupational-work-not-missing",

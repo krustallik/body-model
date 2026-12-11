@@ -91,7 +91,7 @@ function diagnosticsDto(): DiagnosticsDto {
       modeledDayCount: 28,
       completeDayCount: 28,
       incompleteDayCount: 0,
-      nutrition: { observedDayCount: 28, imputedDayCount: 0, unresolvedDayCount: 0 },
+      nutrition: { observedDayCount: 28, recordedDayCount: 28, imputedDayCount: 0, unresolvedDayCount: 0 },
       weightObservationCount: 20,
       fullHistory: {
         startDate: "2026-07-23", endDate: "2026-09-18", calendarDayCount: 58,

@@ -52,7 +52,7 @@ const EMPTY_DIAGNOSTICS: DiagnosticsDto = {
     modeledDayCount: 0,
     completeDayCount: 0,
     incompleteDayCount: 0,
-    nutrition: { observedDayCount: 0, imputedDayCount: 0, unresolvedDayCount: 0 },
+    nutrition: { observedDayCount: 0, recordedDayCount: 0, imputedDayCount: 0, unresolvedDayCount: 0 },
     weightObservationCount: 0,
     fullHistory: {
       startDate: "1970-01-01", endDate: null, calendarDayCount: 0,
@@ -752,7 +752,7 @@ export function DiagnosticsClient() {
         <article className={`${styles.panel} ${styles.coveragePanel}`} data-kind="coverage" data-level={data.dataContinuity.level}>
           <div className={styles.sectionHead}><div><h2>{uk ? "Харчування · останні 28 днів" : "Nutrition · last 28 days"}</h2></div><span className={styles.statusPill} data-level={data.dataContinuity.level}>{levelLabel(data.dataContinuity.level, uk)}</span></div>
           <div className={styles.provenance} aria-label={uk ? "Походження даних про калорії" : "Nutrition data provenance"}>
-            <span><i data-kind="observed" /><em>{uk ? "Дні з записаним харчуванням" : "Days with logged nutrition"}<HelpTip>{uk ? "Дні, за які ви самі внесли калорії та БЖВ." : "Days for which you logged calories and macros yourself."}</HelpTip></em><b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.observedDayCount}</b></span>
+            <span><i data-kind="observed" /><em>{uk ? "Дні з записаним харчуванням" : "Days with logged nutrition"}<HelpTip>{uk ? "Дні, за які ви самі внесли калорії та БЖВ." : "Days for which you logged calories and macros yourself."}</HelpTip></em><b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.recordedDayCount}</b></span>
             <span><i data-kind="imputed" /><em>{uk ? "Заповнено із сусідніх днів" : "Filled from nearby days"}<HelpTip>{uk ? "Якщо за день калорії не записані (наприклад, один день пропущено), модель підставляє значення сусідніх днів, щоб не обривати розрахунок. Такий день менш надійний." : "When a day has no logged calories (for example one skipped day), the model fills it from neighboring days so the calculation is not cut off. Such a day is less reliable."}</HelpTip></em><b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.imputedDayCount}</b></span>
             <span><i data-kind="missing" /><em>{uk ? "Без даних про калорії" : "Missing calories"}<HelpTip>{uk ? "Дні, для яких калорій немає і безпечно підставити їх не вдалося." : "Days without calories that could not be filled safely."}</HelpTip></em><b>{data.episode.id === 0 ? "—" : data.dataContinuity.nutrition.unresolvedDayCount}</b></span>
           </div>

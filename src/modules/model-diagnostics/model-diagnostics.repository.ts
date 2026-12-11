@@ -25,6 +25,19 @@ export class ModelDiagnosticsRepository {
       this.client.dailyHealthData.count({ where: { profileId, date: { gte: recentFromDate, lte: recentToDate }, weightKg: { gt: 0 } } }),
       this.client.dailyHealthData.count({ where: { profileId, date: { gte: historyStartDate, lte: recentToDate }, weightKg: { gt: 0 } } }),
     ]);
+    // Days the user actually logged, read from source rows (not from modeled states, which skip gaps).
+    const diaryClient = this.client as unknown as { calorieDiaryEntry?: { findMany: (args: unknown) => Promise<Array<{ date: string }>> } };
+    const [phoneLoggedRows, diaryLoggedRows] = await Promise.all([
+      this.client.dailyHealthData.findMany({
+        where: { profileId, date: { gte: recentFromDate, lte: recentToDate }, caloriesKcal: { not: null } },
+        select: { date: true },
+      }),
+      diaryClient.calorieDiaryEntry?.findMany({
+        where: { profileId, date: { gte: recentFromDate, lte: recentToDate }, caloriesKcalPer100: { not: null } },
+        select: { date: true },
+      }) ?? Promise.resolve([]),
+    ]);
+    const recordedNutritionDayCount = new Set([...phoneLoggedRows, ...diaryLoggedRows].map((row) => row.date)).size;
     const unified = (this.client as unknown as { unifiedExperimentalPhysiologyState?: { findMany: (args: unknown) => Promise<unknown[]> } }).unifiedExperimentalPhysiologyState;
     const [energyRows, latestModeledDay, previousCalendarRows] = await Promise.all([
       this.client.dailyModelState.findMany({ where: { episodeId, date: { gte: recentFromDate, lte: recentToDate } }, orderBy: { date: "asc" }, select: { date: true, status: true, energyExpenditureKcal: true, dynamicRmrKcalPerDay: true } }),
@@ -102,6 +115,7 @@ export class ModelDiagnosticsRepository {
       completeDayCount,
       incompleteDayCount: modeledDayCount - completeDayCount,
       observedNutritionDayCount,
+      recordedNutritionDayCount,
       imputedNutritionDayCount,
       unresolvedNutritionDayCount,
       weightObservationCount,

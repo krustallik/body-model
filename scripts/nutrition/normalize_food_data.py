@@ -64,7 +64,7 @@ def normalize_text(value: str) -> str:
 
 
 def valid_gtin(value: str | None) -> bool:
-    if not value or not re.fullmatch(r"\d{8}|\d{12,14}", value):
+    if not value or not re.fullmatch(r"\d{8}|\d{12,14}", value) or not value.strip("0"):
         return False
     body, check = value[:-1], int(value[-1])
     total = sum(int(digit) * (3 if offset % 2 == 0 else 1) for offset, digit in enumerate(reversed(body)))
@@ -135,10 +135,84 @@ def flags_for(product: dict[str, Any]) -> list[str]:
     return flags
 
 
+MACRO_KCAL_TOLERANCE = 0.25
 PORTION_LIMIT = 30
 # Measure suffix -> (unit family, factor to that family's base unit).
 MEASURE_TO_UNIT = {"ml": ("ml", 1.0), "cl": ("ml", 10.0), "l": ("ml", 1000.0), "g": ("g", 1.0), "kg": ("g", 1000.0)}
 SERVING_MEASURE_RE = re.compile(r"(?i)(\d+(?:[.,]\d+)?)\s*(ml|cl|l|g|kg)\b")
+
+
+def tidy_name(name: str) -> str:
+    """Drop repeated comma segments ("Granola, raisin, raisin") and turn ALL-CAPS labels into sentence case."""
+    seen: set[str] = set()
+    kept: list[str] = []
+    for segment in (part.strip() for part in name.split(",")):
+        key = segment.casefold()
+        if segment and key not in seen:
+            seen.add(key)
+            kept.append(segment)
+    text = ", ".join(kept) or name
+    letters = [char for char in text if char.isalpha()]
+    if len(letters) >= 4 and not any(char.islower() for char in letters):
+        text = text.lower()
+        text = text[:1].upper() + text[1:]
+    return text
+
+
+def clip(value: Any, limit: int) -> str | None:
+    """Single-line text capped at `limit` characters; blank becomes None."""
+    text = " ".join(str(value or "").replace("\x00", " ").split())
+    return text[:limit].rstrip() or None
+
+
+def off_descriptors(row: dict[str, Any], name: str) -> dict[str, Any]:
+    """Facts that tell similar Open Food Facts products apart: category, generic name, package size, labels."""
+    categories = [item.strip() for item in (row.get("categories_en") or "").split(",")
+                  if item.strip() and not re.match(r"^[a-z]{2,3}:", item.strip())]
+    main = (row.get("main_category_en") or "").strip()
+    category = main if main and ":" not in main else (categories[-1] if categories else None)
+    group = (row.get("pnns_groups_1") or "").strip()
+    group2 = (row.get("pnns_groups_2") or "").strip()
+    if category is None and group2.casefold() not in ("", "unknown"):
+        category = group2
+    description = clip(row.get("generic_name"), 200)
+    if description and description.casefold() == name.strip().casefold():
+        description = None
+    labels: list[str] = []
+    for label in (row.get("labels_en") or "").split(","):
+        label = clip(label, 40)
+        if label and label not in labels and not re.match(r"^[a-z]{2,3}:", label):
+            labels.append(label)
+    nutriscore = (row.get("nutriscore_grade") or "").strip().lower()
+    nova = number(row.get("nova_group"))
+    popularity = number(row.get("unique_scans_n"))
+    return {
+        "category": clip(category, 80),
+        "foodGroup": clip(group, 60) if group.casefold() not in ("", "unknown") else None,
+        "description": description,
+        "packageQuantity": clip(row.get("quantity"), 40),
+        "labels": labels[:6],
+        "ingredients": clip(row.get("ingredients_text"), 240),
+        "nutriscore": nutriscore if nutriscore in ("a", "b", "c", "d", "e") else None,
+        "novaGroup": int(nova) if nova is not None and int(nova) in (1, 2, 3, 4) else None,
+        "popularity": int(popularity) if popularity is not None and popularity > 0 else 0,
+    }
+
+
+def usda_descriptors(item: dict[str, Any]) -> dict[str, Any]:
+    food_category = item.get("foodCategory")
+    category = item.get("brandedFoodCategory") or (food_category.get("description") if isinstance(food_category, dict) else food_category)
+    return {
+        "category": clip(category, 80),
+        "foodGroup": None,
+        "description": None,
+        "packageQuantity": clip(item.get("packageWeight"), 40),
+        "labels": [],
+        "ingredients": clip(item.get("ingredients"), 240),
+        "nutriscore": None,
+        "novaGroup": None,
+        "popularity": 0,
+    }
 
 
 def format_amount(value: float) -> str:
@@ -207,8 +281,9 @@ def usda_portions(item: dict[str, Any], source: str) -> list[dict[str, Any]]:
 def envelope(source: str, record_id: Any, version: str, updated_at: str,
              name: str, brand: str | None, barcode: str | None, unit: str,
              energy_kcal: Any = None, energy_kj: Any = None, protein: Any = None,
-             fat: Any = None, carbs: Any = None, countries: str | None = None, portions: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
-    name = name.strip()
+             fat: Any = None, carbs: Any = None, countries: str | None = None, portions: list[dict[str, Any]] | None = None,
+             alcohol: Any = None, fibre: Any = None, descriptors: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    name = tidy_name(name.strip())
     if not name or record_id is None:
         return None
     raw_barcode = barcode.strip() if barcode and barcode.strip() else None
@@ -240,6 +315,18 @@ def envelope(source: str, record_id: Any, version: str, updated_at: str,
     # A record without all three macros is incomplete for the catalog and is dropped, not stored.
     if any(product[key] is None for key in ("proteinG", "fatG", "carbsG")):
         return None
+    # Calories must be positive and agree with the macros, within MACRO_KCAL_TOLERANCE of the stated calories.
+    # Atwater 4/4/9 kcal per gram, plus alcohol at 7 kcal/g, minus fibre at 2 kcal/g: carbohydrate by difference
+    # already counts fibre at 4 kcal/g, so fibre is corrected here. Missing alcohol or fibre counts as zero.
+    kcal = product["caloriesKcal"]
+    if kcal is None or kcal <= 0:
+        return None
+    alcohol_g = number(alcohol) or 0.0
+    fibre_g = number(fibre) or 0.0
+    macro_kcal = max(0.0, 4 * product["proteinG"] + 4 * product["carbsG"] + 9 * product["fatG"]
+                     + 7 * max(alcohol_g, 0.0) - 2 * max(fibre_g, 0.0))
+    if abs(kcal - macro_kcal) > MACRO_KCAL_TOLERANCE * kcal:
+        return None
     country_list, source_country_tags, country_flags = country_metadata(countries)
     search_text = normalize_text(" ".join(part for part in (name, product["brand"] or "") if part))
     flags = flags_for(product) + country_flags + negative_flags
@@ -259,6 +346,8 @@ def envelope(source: str, record_id: Any, version: str, updated_at: str,
         "qualityFlags": flags,
         "searchText": search_text,
         "portions": clean_portions(portions or [], unit),
+        **{**{"category": None, "foodGroup": None, "description": None, "packageQuantity": None, "labels": [],
+              "ingredients": None, "nutriscore": None, "novaGroup": None, "popularity": 0}, **(descriptors or {})},
     }
 
 
@@ -297,6 +386,8 @@ def off_rows(path: Path, version: str, country_filter: str | None = None) -> Ite
                 protein=nutr.get("proteins_100g"), fat=nutr.get("fat_100g"),
                 carbs=nutr.get("carbohydrates_100g"), countries=row.get("countries_tags"),
                 portions=off_serving_portion(row.get("serving_size"), unit),
+                alcohol=nutr.get("alcohol_100g"), fibre=nutr.get("fiber_100g"),
+                descriptors=off_descriptors(row, name),
             )  # type: ignore[misc]
 
 
@@ -401,6 +492,10 @@ def usda_rows(path: Path, source: str, version: str) -> Iterator[dict[str, Any]]
                 mapped["fat"] = value
             elif name in ("carbohydrate, by difference", "carbohydrate") and mapped.get("carbs") is None:
                 mapped["carbs"] = value
+            elif name == "alcohol, ethyl" and mapped.get("alcohol") is None:
+                mapped["alcohol"] = value
+            elif name == "fiber, total dietary" and mapped.get("fibre") is None:
+                mapped["fibre"] = value
         record_id = item.get("fdcId") or item.get("fdc_id") or item.get("id")
         unit = "g"
         if source == "usda-branded":
@@ -422,6 +517,8 @@ def usda_rows(path: Path, source: str, version: str) -> Iterator[dict[str, Any]]
             protein=mapped.get("protein"), fat=mapped.get("fat"), carbs=mapped.get("carbs"),
             countries=item.get("marketCountry"),
             portions=usda_portions(item, source),
+            alcohol=mapped.get("alcohol"), fibre=mapped.get("fibre"),
+            descriptors=usda_descriptors(item),
         )  # type: ignore[misc]
 
 
@@ -479,7 +576,7 @@ def cofid_rows(path: Path, source: str, version: str) -> Iterator[dict[str, Any]
                     source, code, version, f"{version}-01-01T00:00:00+00:00", name,
                     None, None, unit, energy_kcal=values.get("M"), energy_kj=values.get("N"),
                     protein=values.get("J"), fat=values.get("K"), carbs=values.get("L"),
-                    countries="GB",
+                    countries="GB", alcohol=values.get("X"), fibre=values.get("Z"),
                 )
                 if record:
                     if unit == "ml":
@@ -519,7 +616,7 @@ def main() -> int:
     counts = {"inputPath": str(args.input.resolve()), "source": args.source, "version": args.version,
               "sourceBytes": args.input.stat().st_size, "sha256": sha256(args.input),
               "written": 0, "skipped": 0, "withBarcode": 0, "withKcal": 0,
-              "withProtein": 0, "withFat": 0, "withCarbs": 0, "withPortions": 0, "portionCount": 0, "qualityFlags": {},
+              "withProtein": 0, "withFat": 0, "withCarbs": 0, "withPortions": 0, "withCategory": 0, "withDescription": 0, "withIngredients": 0, "withNova": 0, "portionCount": 0, "qualityFlags": {},
               "createdAt": datetime.now(timezone.utc).isoformat()}
     if args.country:
         counts["countryFilter"] = args.country.upper()
@@ -534,6 +631,10 @@ def main() -> int:
             counts["written"] += 1
             counts["withBarcode"] += row["barcode"] is not None
             counts["withPortions"] += 1 if row["portions"] else 0
+            counts["withCategory"] += row["category"] is not None
+            counts["withDescription"] += row["description"] is not None
+            counts["withIngredients"] += row["ingredients"] is not None
+            counts["withNova"] += row["novaGroup"] is not None
             counts["portionCount"] += len(row["portions"])
             for key in ("caloriesKcal", "proteinG", "fatG", "carbsG"):
                 counts[{"caloriesKcal": "withKcal", "proteinG": "withProtein", "fatG": "withFat", "carbsG": "withCarbs"}[key]] += row[key] is not None

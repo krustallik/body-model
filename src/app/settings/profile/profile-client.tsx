@@ -17,12 +17,12 @@ import { ProfileBodyCompositionReference } from "./profile-body-composition-refe
 import { ProfileCalorieSource } from "./profile-calorie-source";
 import { ProfileNutritionGoals } from "./profile-nutrition-goals";
 import styles from "./profile.module.css";
-import tabStyles from "./profile-tabs.module.css";
+import { ProfileTabs } from "./profile-tabs";
 
 type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "stepLengthCm" | "autoAdvanceExercises";
 type FormValues = Record<ProfileField, string>;
 type FieldErrors = Partial<Record<ProfileField, string>>;
-type ProfileTab = "profile" | "nutrition" | "sync" | "account";
+type ProfileTab = "profile" | "nutrition" | "inbody" | "sync" | "account";
 
 const emptyForm: FormValues = {
   locale: "uk",
@@ -230,6 +230,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
   const tabs: Array<{ key: ProfileTab; label: readonly [string, string] }> = [
     { key: "profile", label: ["Профіль", "Profile"] },
     { key: "nutrition", label: ["Харчування", "Nutrition"] },
+    { key: "inbody", label: ["InBody", "InBody"] },
     { key: "sync", label: ["Синхронізація", "Sync"] },
     ...(accountEmail ? [{ key: "account" as const, label: ["Акаунт", "Account"] as const }] : []),
   ];
@@ -251,19 +252,13 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
       </section>
 
       {!onboarding && (
-        <nav className={tabStyles.tabs} aria-label={uk ? "Розділи налаштувань" : "Settings sections"}>
-          {tabs.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              className={item.key === tab ? tabStyles.tabActive : tabStyles.tab}
-              aria-pressed={item.key === tab}
-              onClick={() => setTab(item.key)}
-            >
-              {item.label[uk ? 0 : 1]}
-            </button>
-          ))}
-        </nav>
+        <ProfileTabs
+          items={tabs.map((item) => ({ key: item.key, label: item.label[uk ? 0 : 1] }))}
+          active={tab}
+          onSelect={(key) => setTab(key as ProfileTab)}
+          label={uk ? "Розділи налаштувань" : "Settings sections"}
+          moreLabel={uk ? { before: "Попередні розділи", after: "Інші розділи" } : { before: "Previous sections", after: "More sections" }}
+        />
       )}
 
       {!onboarding && tab === "account" && accountEmail && (
@@ -375,9 +370,6 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
                     />
                     <span>cm</span>
                   </div>
-                  <small>{uk
-                    ? "Необов’язково. Якщо Apple не дає відстань або ви вимкнули її, ми оцінимо її за кроками. Довжину кроку показує iPhone."
-                    : "Optional. When Apple gives no distance, or you switched it off, we estimate it from steps. Your iPhone shows your step length."}</small>
                   {fieldErrors.stepLengthCm && <small role="alert">{fieldErrors.stepLengthCm}</small>}
                 </label>
 
@@ -447,7 +439,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
           </div>
         </section>
       )}
-      {!onboarding && tab === "profile" && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
+      {!onboarding && tab === "inbody" && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
       {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileNutritionGoals locale={locale} />}
       {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileCalorieSource locale={locale} />}
       {!onboarding && tab === "sync" && <ProfileApiKeys />}

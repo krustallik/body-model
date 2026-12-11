@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { DiaryCreateSchema, DiaryDateSchema, DiaryQuickCreateSchema } from "@/modules/calorie-diary/calorie-diary.schema";
+import { DiaryActivityQuerySchema, DiaryCreateSchema, DiaryDateSchema, DiaryPatchSchema, DiaryQuickCreateSchema } from "@/modules/calorie-diary/calorie-diary.schema";
 import { CalorieDiaryRepository } from "@/modules/calorie-diary/calorie-diary.repository";
+import { currentStreak } from "@/modules/calorie-diary/calorie-diary.streak";
 
 const validInput = {
   date: "2026-12-11", name: "Oats", brand: null, barcode: null, amount: 50, unit: "g" as const,
@@ -114,6 +115,81 @@ describe("calorie diary repository", () => {
     await expect(new CalorieDiaryRepository(client as never).update(17, 20, { amount: 50 }))
       .rejects.toMatchObject({ name: "DiaryQuickEntryAmountError" });
     expect(tx.calorieDiaryEntry.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("calorie diary recent foods", () => {
+  it("lists each logged food once, newest first, and reuses a catalog product only when its values match exactly", async () => {
+    const apple = { name: "Apple", brand: null, barcode: null, unit: "g", caloriesKcalPer100: 52, proteinGPer100: 0.3, fatGPer100: 0.2, carbsGPer100: 14 };
+    const oats = { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcalPer100: 380, proteinGPer100: 13, fatGPer100: 7, carbsGPer100: 68 };
+    const client = {
+      calorieDiaryEntry: { findMany: vi.fn().mockResolvedValue([
+        { ...apple, id: 30 }, { ...oats, id: 29 }, { ...apple, id: 28 }, { ...oats, id: 27, caloriesKcalPer100: 999 },
+      ]) },
+      $queryRaw: vi.fn()
+        .mockResolvedValueOnce([{ id: "usda-sr-legacy:9003", sourceId: "usda-sr-legacy", name: "Apple", brand: null, barcode: null, unit: "g", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14 }])
+        .mockResolvedValueOnce([{ productId: "usda-sr-legacy:9003", sortOrder: 0, label: "1 medium", amount: 182 }]),
+    };
+    const recent = await new CalorieDiaryRepository(client as never).recent(17);
+    expect(client.calorieDiaryEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 17 }, orderBy: { id: "desc" } }));
+    expect(recent).toEqual([
+      { id: "usda-sr-legacy:9003", name: "Apple", brand: null, barcode: null, unit: "g", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, verified: true, portions: [{ sortOrder: 0, label: "1 medium", amount: 182 }] },
+      { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcal: 380, proteinG: 13, fatG: 7, carbsG: 68 },
+      { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcal: 999, proteinG: 13, fatG: 7, carbsG: 68 },
+    ]);
+  });
+});
+
+describe("calorie diary catalog source and activity", () => {
+  const oatsRow = {
+    id: 8, date: validInput.date, name: "Oats", brand: null, barcode: null, amount: 50, unit: "g", basisAmount: 100,
+    caloriesKcalPer100: 380, proteinGPer100: 13, fatGPer100: 7, carbsGPer100: 68, mealSlot: "breakfast", source: "manual",
+    portionLabel: null, portionCount: null, portionAmount: null,
+  };
+
+  it("counts the streak from today, or from yesterday while today has no entry yet", () => {
+    const logged = ["2026-12-07", "2026-12-09", "2026-12-10", "2026-12-11"];
+    expect(currentStreak(logged, "2026-12-11")).toBe(3);
+    expect(currentStreak(logged, "2026-12-12")).toBe(3);
+    expect(currentStreak(logged, "2026-12-13")).toBe(0);
+    expect(currentStreak([], "2026-12-11")).toBe(0);
+  });
+
+  it("validates the activity range and the catalog source switch on a patch", () => {
+    expect(DiaryActivityQuerySchema.safeParse({ today: "2026-12-11", from: "2026-12-01", to: "2026-12-31" }).success).toBe(true);
+    expect(DiaryActivityQuerySchema.safeParse({ today: "2026-12-11", from: "2026-12-31", to: "2026-12-01" }).success).toBe(false);
+    expect(DiaryPatchSchema.safeParse({}).success).toBe(false);
+    expect(DiaryPatchSchema.safeParse({ catalogProductId: "openfoodfacts:1" }).success).toBe(true);
+  });
+
+  it("switches a grams entry to another catalog source of the same unit and keeps its amount", async () => {
+    const tx = {
+      calorieDiaryEntry: {
+        findUnique: vi.fn().mockResolvedValue({ source: "manual", unit: "g", portionAmount: null }),
+        update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...oatsRow, ...data })),
+      },
+      $queryRaw: vi.fn().mockResolvedValue([{ sourceId: "openfoodfacts", name: "Oats", brand: "Silpo", barcode: null, unit: "g", caloriesKcal: 360, proteinG: 12, fatG: 6, carbsG: 60 }]),
+    };
+    const client = { $transaction: (action: (transaction: typeof tx) => unknown) => action(tx) };
+    const entry = await new CalorieDiaryRepository(client as never).update(17, 8, { catalogProductId: "openfoodfacts:1" });
+    expect(tx.calorieDiaryEntry.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ brand: "Silpo", source: "openfoodfacts", caloriesKcalPer100: 360 }),
+    }));
+    expect(entry).toMatchObject({ amount: 50, brand: "Silpo", per100: { caloriesKcal: 360, proteinG: 12, fatG: 6, carbsG: 60 } });
+  });
+
+  it("refuses a source switch on a quick entry, a portion, or a product measured in another unit", async () => {
+    const make = (current: Record<string, unknown>, product: Record<string, unknown> | null) => {
+      const tx = {
+        calorieDiaryEntry: { findUnique: vi.fn().mockResolvedValue(current), update: vi.fn() },
+        $queryRaw: vi.fn().mockResolvedValue(product ? [product] : []),
+      };
+      return new CalorieDiaryRepository({ $transaction: (action: (transaction: typeof tx) => unknown) => action(tx) } as never);
+    };
+    const millilitres = { sourceId: "x", name: "Milk", brand: null, barcode: null, unit: "ml", caloriesKcal: 40, proteinG: 3, fatG: 1, carbsG: 5 };
+    await expect(make({ source: "quick", unit: "g", portionAmount: null }, null).update(17, 8, { catalogProductId: "x" })).rejects.toMatchObject({ name: "DiaryVariantEntryError" });
+    await expect(make({ source: "manual", unit: "g", portionAmount: 69 }, null).update(17, 8, { catalogProductId: "x" })).rejects.toMatchObject({ name: "DiaryVariantEntryError" });
+    await expect(make({ source: "manual", unit: "g", portionAmount: null }, millilitres).update(17, 8, { catalogProductId: "x" })).rejects.toMatchObject({ name: "DiaryVariantUnitError" });
   });
 });
 

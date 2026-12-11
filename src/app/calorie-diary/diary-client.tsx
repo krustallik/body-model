@@ -1,110 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
-import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { MEAL_SLOTS, MEAL_SLOT_LABELS, type MealSlot } from "@/modules/calorie-diary/meal-slots";
-import { BarcodeScanner } from "./scanner";
+import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
+import { DayCalendar } from "./diary-calendar";
+import { EntryRow } from "./diary-entry-row";
+import { AgentKeysPanel } from "./diary-agent-keys";
+import { FoodSearchDialog, type SearchMemory } from "./diary-food-search";
+import { NewProductDialog } from "./diary-new-product";
+import { type ActivityResponse, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
+import { StreakBadge } from "./diary-streak";
 import styles from "./diary.module.css";
-
-type Nutrients = { caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
-type Unit = "g" | "ml";
-type Portion = { sortOrder: number; label: string; amount: number };
-type Product = Nutrients & { id?: string; name: string; brand: string | null; barcode: string | null; unit: Unit; portions?: Portion[] };
-type Entry = Nutrients & { id: string | number; date: string; name: string; brand: string | null; barcode: string | null; amount: number; unit: Unit; mealSlot: MealSlot; quick: boolean; portionLabel: string | null; portionCount: number | null };
-type DiaryResponse = { entries: Entry[]; totals: Nutrients };
-type ProductsResponse = { products: Product[] };
-// portion: the chosen catalog portion (its sortOrder), or null to log by grams or millilitres.
-type Editor = { product: Product; amount: string; mode: "add" | "edit"; entryId?: string | number; mealSlot: MealSlot; portion: number | null; portionLabel?: string | null };
-
-const emptyNutrients: Nutrients = { caloriesKcal: null, proteinG: null, fatG: null, carbsG: null };
-const round = (value: number) => Math.round(value * 10) / 10;
-
-// Macro colors match the History chart series, so the same nutrient reads the same everywhere.
-type MacroKey = "proteinG" | "fatG" | "carbsG";
-const macroColorKey: Record<MacroKey, string> = { proteinG: "protein", fatG: "fat", carbsG: "carbs" };
-
-async function responseJson<T>(response: Response): Promise<T> {
-  if (response.status === 204) return undefined as T;
-  const body = await response.json().catch(() => null) as (T & { error?: string; message?: string }) | null;
-  if (!response.ok) throw new Error(body?.message ?? body?.error ?? `Request failed (${response.status})`);
-  if (body === null) throw new Error("The server returned an empty response.");
-  return body;
-}
-
-function DisplayValue({ value, digits = 0, locale, unavailableLabel }: { value: number | null; digits?: number; locale: string; unavailableLabel: string }) {
-  if (value === null || !Number.isFinite(value)) return <span aria-label={unavailableLabel}>—</span>;
-  return <>{new Intl.NumberFormat(locale, { maximumFractionDigits: digits }).format(value)}</>;
-}
-
-// A subtotal is unknown when any entry in the group is unknown; it is never shown as zero.
-function sumOrNull(values: Array<number | null>): number | null {
-  return values.some((value) => value === null) ? null : values.reduce<number>((sum, value) => sum + (value ?? 0), 0);
-}
-
-function ukPlural(count: number): string {
-  const lastTwo = count % 100;
-  const last = count % 10;
-  if (lastTwo >= 11 && lastTwo <= 14) return "продуктів";
-  if (last === 1) return "продукт";
-  if (last >= 2 && last <= 4) return "продукти";
-  return "продуктів";
-}
-
-function parseNutrient(raw: FormDataEntryValue | null): number | null {
-  const text = String(raw ?? "").trim().replace(",", ".");
-  if (text === "") return null;
-  const value = Number(text);
-  return Number.isFinite(value) && value >= 0 && value <= 100_000 ? round(value) : null;
-}
-
-function localizedError(error: unknown, uk: boolean): string {
-  const message = error instanceof Error ? error.message : "";
-  if (/fetch|network/i.test(message)) return uk ? "Не вдалося з’єднатися із сервером. Перевірте мережу й повторіть." : "Could not reach the server. Check your connection and try again.";
-  if (message === "unauthorized") return uk ? "Увійдіть в обліковий запис, щоб переглянути щоденник." : "Sign in to view your diary.";
-  if (message === "catalog_product_unavailable") return uk ? "Продукт з каталогу більше недоступний. Знайдіть його ще раз." : "That catalog product is no longer available. Search for it again.";
-  if (message === "quick_entry_amount_locked") return uk ? "Швидкий запис змінити не можна. Видаліть його й додайте знову." : "A quick entry cannot be resized. Remove it and add it again.";
-  return message || (uk ? "Не вдалося виконати запит." : "The request could not be completed.");
-}
-
-function BarcodeIcon() {
-  return (
-    <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
-      <path d="M3 4h2v16H3zM6.5 4h1v16h-1zM9.5 4h2v16h-2zM13.5 4h1v16h-1zM16.5 4h1v16h-1zM19 4h2v16h-2z" fill="currentColor" />
-    </svg>
-  );
-}
-
-// Shared dialog shell: closes on Escape and backdrop click, keeps Tab inside the dialog.
-function DiaryDialog({ titleId, title, description, closeLabel, busy, onClose, children }: {
-  titleId: string; title: string; description: string; closeLabel: string; busy: boolean; onClose: () => void; children: ReactNode;
-}) {
-  const dialogRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    dialogRef.current?.querySelector<HTMLElement>("button, input, select")?.focus();
-  }, []);
-  return (
-    <div className={styles.backdrop} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <section ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={(event) => {
-        if (event.key === "Escape" && !busy) onClose();
-        if (event.key === "Tab") {
-          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), select:not(:disabled)"));
-          const first = controls[0];
-          const last = controls.at(-1);
-          if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-          else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-        }
-      }}>
-        <div className={styles.dialogHeader}>
-          <div><h2 id={titleId}>{title}</h2><p>{description}</p></div>
-          <button type="button" className={styles.closeButton} onClick={onClose} disabled={busy} aria-label={closeLabel}>×</button>
-        </div>
-        {children}
-      </section>
-    </div>
-  );
-}
 
 export function CalorieDiaryClient() {
   const { locale, intlLocale } = useI18n();
@@ -112,25 +20,31 @@ export function CalorieDiaryClient() {
   const [date, setDate] = useState(() => todayInCalendarTimeZone());
   const [entries, setEntries] = useState<Entry[]>([]);
   const [totals, setTotals] = useState<Nutrients>(emptyNutrients);
+  const [targets, setTargets] = useState<Targets | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
-  const [query, setQuery] = useState("");
-  const [barcode, setBarcode] = useState("");
-  const [catalogMiss, setCatalogMiss] = useState(false);
-  const [products, setProducts] = useState<Product[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState("");
   const [mealSlot, setMealSlot] = useState<MealSlot>("breakfast");
+  const [search, setSearch] = useState<{ startScanning: boolean } | null>(null);
+  // The last search of this visit; kept while a picked food is being logged, so going back needs no new search.
+  const [searchMemory, setSearchMemory] = useState<SearchMemory | null>(null);
+  const rememberSearch = useCallback((state: SearchMemory) => setSearchMemory(state), []);
+  const [newProduct, setNewProduct] = useState<{ name: string; barcode: string | null } | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickError, setQuickError] = useState("");
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
-  const [scannerOpen, setScannerOpen] = useState(false);
+  const [openSwipeId, setOpenSwipeId] = useState<string | number | null>(null);
+  const [streak, setStreak] = useState(0);
+  const [loggedDays, setLoggedDays] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const [calendarMonth, setCalendarMonth] = useState(() => todayInCalendarTimeZone().slice(0, 7));
+  const [calendarLoading, setCalendarLoading] = useState(false);
   const loadSequence = useRef(0);
-  const searchSequence = useRef(0);
-  const barcodeSequence = useRef(0);
-  const barcodeController = useRef<AbortController | null>(null);
+  const activitySequence = useRef(0);
+  const calendarMonthRef = useRef(calendarMonth);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const dateButtonRef = useRef<HTMLButtonElement>(null);
   const actionKeys = useRef(new Map<string, { signature: string; key: string }>());
   const hasMissing = useMemo(() => entries.some((entry) => [entry.caloriesKcal, entry.proteinG, entry.fatG, entry.carbsG].some((value) => value === null)), [entries]);
 
@@ -157,79 +71,144 @@ export function CalorieDiaryClient() {
     return () => window.clearTimeout(timer);
   }, [loadDiary]);
 
-  useEffect(() => {
-    const sequence = ++searchSequence.current;
-    const term = query.trim();
-    if (term.length < 2) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const body = await responseJson<ProductsResponse>(await fetch(`/api/v1/food-catalog?q=${encodeURIComponent(term)}`, { cache: "no-store", signal: controller.signal }));
-        if (sequence === searchSequence.current) setProducts(Array.isArray(body.products) ? body.products : []);
-      } catch (error) {
-        if (!controller.signal.aborted && sequence === searchSequence.current) setSearchError(localizedError(error, uk));
-      } finally {
-        if (sequence === searchSequence.current) setSearching(false);
-      }
-    }, 250);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [query, uk]);
-
-  const startAdd = useCallback((product: Product) => {
-    setActionError("");
-    setEditor({ product, amount: "100", mode: "add", mealSlot, portion: null });
-  }, [mealSlot]);
-
-  const lookupBarcode = useCallback(async (value: string) => {
-    const code = value.trim();
-    if (!/^\d{8,14}$/.test(code)) {
-      setSearchError(uk ? "Не вдалося прочитати штрихкод. Скануйте ще раз." : "Could not read the barcode. Scan it again.");
-      return;
-    }
-    setBarcode(code);
-    setQuery("");
-    setSearchError("");
-    setCatalogMiss(false);
-    setProducts([]);
-    setSearching(true);
-    searchSequence.current += 1;
-    barcodeController.current?.abort();
-    const sequence = ++barcodeSequence.current;
-    const controller = new AbortController();
-    barcodeController.current = controller;
+  // Streak and the days with entries in the shown calendar month. A failed refresh keeps the last values.
+  const loadActivity = useCallback(async (month: string) => {
+    const sequence = ++activitySequence.current;
+    setCalendarLoading(true);
+    const [year, monthNumber] = month.split("-").map(Number) as [number, number];
+    const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
     try {
-      const body = await responseJson<ProductsResponse>(await fetch(`/api/v1/food-catalog?barcode=${encodeURIComponent(code)}`, { cache: "no-store", signal: controller.signal }));
-      if (sequence !== barcodeSequence.current) return;
-      setProducts(Array.isArray(body.products) ? body.products : []);
-      if (!body.products?.length) {
-        setCatalogMiss(true);
-        setSearchError(uk ? "Продукт не знайдений. Додайте його вручну." : "No product found. Add it manually.");
-      }
-    } catch (error) {
-      if (!controller.signal.aborted && sequence === barcodeSequence.current) setSearchError(localizedError(error, uk));
+      const body = await responseJson<ActivityResponse>(await fetch(`/api/v1/calorie-diary/activity?today=${todayInCalendarTimeZone()}&from=${month}-01&to=${month}-${String(lastDay).padStart(2, "0")}`, { cache: "no-store" }));
+      if (sequence !== activitySequence.current) return;
+      setStreak(body.streak);
+      setLoggedDays(new Set(body.days));
+    } catch {
+      // The streak and the calendar marks are extras: the diary itself does not depend on them.
     } finally {
-      if (sequence === barcodeSequence.current) {
-        setSearching(false);
-        barcodeController.current = null;
+      if (sequence === activitySequence.current) setCalendarLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void loadActivity(calendarMonth), 0);
+    return () => window.clearTimeout(timer);
+  }, [calendarMonth, loadActivity]);
+
+  // Daily goal from the profile. Without it the totals still show, just without "of goal".
+  useEffect(() => {
+    const controller = new AbortController();
+    async function loadTargets() {
+      try {
+        const body = await responseJson<{ targets?: Targets }>(await fetch("/api/v1/profile/nutrition-goals", { cache: "no-store", signal: controller.signal }));
+        if (!controller.signal.aborted) setTargets(body.targets ?? null);
+      } catch {
+        if (!controller.signal.aborted) setTargets(null);
       }
     }
-  }, [uk]);
+    void loadTargets();
+    return () => controller.abort();
+  }, []);
 
-  function cancelBarcodeLookup() {
-    barcodeSequence.current += 1;
-    barcodeController.current?.abort();
-    barcodeController.current = null;
+  // Close the calendar on an outside click or Escape.
+  useEffect(() => {
+    if (!calendarOpen) return;
+    function onPointerDown(event: MouseEvent) {
+      if (pickerRef.current && !pickerRef.current.contains(event.target as Node)) setCalendarOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setCalendarOpen(false);
+        dateButtonRef.current?.focus();
+      }
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [calendarOpen]);
+
+  // After a change the day and the calendar marks are reloaded together.
+  async function refreshDay() {
+    await loadDiary();
+    void loadActivity(calendarMonthRef.current);
   }
 
-  function createManualProduct() {
-    const name = query.trim();
+  function showCalendarMonth(month: string) {
+    calendarMonthRef.current = month;
+    setCalendarMonth(month);
+  }
+
+  function toggleCalendar() {
+    if (calendarOpen) {
+      setCalendarOpen(false);
+      return;
+    }
+    showCalendarMonth(date.slice(0, 7));
+    setCalendarOpen(true);
+  }
+
+  function pickDate(iso: string) {
+    setDate(iso);
+    setCalendarOpen(false);
+    dateButtonRef.current?.focus();
+  }
+
+  function openSearch(meal: MealSlot, startScanning = false) {
     setActionError("");
-    setEditor({ product: { name, brand: null, barcode: barcode || null, unit: "g", ...emptyNutrients }, amount: "100", mode: "add", mealSlot, portion: null });
+    setSearchMemory(null);
+    setOpenSwipeId(null);
+    setMealSlot(meal);
+    setSearch({ startScanning });
+  }
+
+  function startAdd(product: Product, fromSearch = false) {
+    setSearch(null);
+    setNewProduct(null);
+    setActionError("");
+    setEditor({ mode: "add", product, mealSlot, portion: null, amount: "100", per100: nutrientTextOf(product), fromSearch });
+  }
+
+  function backToSearch() {
+    setEditor(null);
+    setActionError("");
+    setSearch({ startScanning: false });
+  }
+
+  // One barcode, one product: a product with a barcode is corrected in place (the fix is visible to everyone who scans it).
+  // A product without a barcode is copied into an editable product of the user's own.
+  function startCustom() {
+    setEditor((previous) => {
+      if (!previous) return previous;
+      const { id, name, brand, barcode, unit, caloriesKcal, proteinG, fatG, carbsG } = previous.product;
+      const correct = Boolean(id && barcode);
+      const product = correct
+        ? { id, name, brand, barcode, unit, caloriesKcal, proteinG, fatG, carbsG }
+        : { name, brand, barcode: null, unit, caloriesKcal, proteinG, fatG, carbsG };
+      return { ...previous, custom: true, correct, original: previous.product, portion: null, amount: previous.portion === null ? previous.amount : "100", product };
+    });
+  }
+
+  function cancelCustom() {
+    setEditor((previous) => previous && previous.original ? { ...previous, custom: false, correct: false, product: previous.original, per100: nutrientTextOf(previous.original), original: undefined } : previous);
   }
 
   function editEntry(entry: Entry) {
     setActionError("");
-    setEditor({ product: { name: entry.name, brand: entry.brand, barcode: entry.barcode, unit: entry.unit, ...emptyNutrients }, amount: String(entry.portionCount ?? entry.amount), mode: "edit", entryId: entry.id, mealSlot: entry.mealSlot, portion: null, portionLabel: entry.portionLabel });
+    setOpenSwipeId(null);
+    setEditor({
+      mode: "edit",
+      entryId: entry.id,
+      mealSlot: entry.mealSlot,
+      quick: entry.quick,
+      portion: null,
+      portionLabel: entry.portionLabel,
+      portionGrams: entry.portionCount ? entry.amount / entry.portionCount : undefined,
+      product: { name: entry.name, brand: entry.brand, barcode: entry.barcode, unit: entry.unit, ...entry.per100 },
+      amount: entry.quick ? "100" : String(entry.portionCount ?? entry.amount),
+      per100: nutrientTextOf(entry.per100),
+    });
   }
 
   async function saveEditor(event: FormEvent<HTMLFormElement>) {
@@ -241,55 +220,83 @@ export function CalorieDiaryClient() {
       setActionError(uk ? "Оберіть прийом їжі." : "Choose a meal.");
       return;
     }
-    if (editor.mode === "edit" && editor.entryId) {
+    const typed = numberOf(editor.amount);
+    if (editor.mode === "edit" && editor.entryId !== undefined && editor.quick) {
+      const quickName = String(data.get("name") ?? "").trim();
+      const quick = {
+        caloriesKcal: readNutrient(editor.per100.caloriesKcal),
+        proteinG: readNutrient(editor.per100.proteinG),
+        fatG: readNutrient(editor.per100.fatG),
+        carbsG: readNutrient(editor.per100.carbsG),
+      };
+      const quickValid = Object.values(quick).every((read) => read.ok && read.value !== null);
+      if (!quickName || !quickValid) {
+        setActionError(uk ? "Введіть назву і всі чотири значення (від 0)." : "Enter a name and all four values (0 or more).");
+        return;
+      }
+      setSaving(true); setActionError("");
+      try {
+        await responseJson(await fetch(`/api/v1/calorie-diary/${encodeURIComponent(editor.entryId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: quickName, caloriesKcal: quick.caloriesKcal.value, proteinG: quick.proteinG.value, fatG: quick.fatG.value, carbsG: quick.carbsG.value, mealSlot: selectedMeal }) }));
+        setEditor(null);
+        await refreshDay();
+      } catch (error) { setActionError(localizedError(error, uk)); }
+      finally { setSaving(false); }
+      return;
+    }
+    if (editor.mode === "edit" && editor.entryId !== undefined) {
       const portionEntry = Boolean(editor.portionLabel);
-      const value = Number(String(data.get(portionEntry ? "count" : "amount") ?? "").replace(",", "."));
-      if (!Number.isFinite(value) || value <= 0 || value > (portionEntry ? 1000 : 1_000_000)) {
+      if (typed === null || typed <= 0 || typed > (portionEntry ? 1000 : 1_000_000)) {
         setActionError(portionEntry
           ? (uk ? "Кількість порцій має бути більшою за нуль." : "Portion count must be greater than zero.")
           : (uk ? "Кількість має бути більшою за нуль." : "Amount must be greater than zero."));
         return;
       }
+      const change = portionEntry ? { portionCount: typed } : { amount: typed };
       setSaving(true); setActionError("");
       try {
-        const change = portionEntry ? { portionCount: value } : { amount: value };
         await responseJson(await fetch(`/api/v1/calorie-diary/${encodeURIComponent(editor.entryId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...change, mealSlot: selectedMeal }) }));
         setEditor(null);
-        await loadDiary();
+        await refreshDay();
       } catch (error) { setActionError(localizedError(error, uk)); }
       finally { setSaving(false); }
       return;
     }
     const selectedPortion = editor.portion === null ? null : editor.product.portions?.find((portion) => portion.sortOrder === editor.portion) ?? null;
-    const amount = Number(String(data.get("amount") ?? "").replace(",", "."));
-    const count = Number(String(data.get("count") ?? "").replace(",", "."));
-    const name = String(data.get("name") ?? "").trim();
-    const brand = String(data.get("brand") ?? "").trim() || null;
-    const code = String(data.get("barcode") ?? "").trim() || null;
-    // A portion is measured in the product's own unit, so the unit select is not shown for it.
-    const unit = (selectedPortion ? editor.product.unit : String(data.get("unit"))) as Unit;
-    // Nutrition is sent as typed, so a catalog value with two decimals still matches its product.
-    const readNutrient = (key: string) => {
-      const raw = String(data.get(key) ?? "").trim();
-      if (raw === "") return null;
-      const value = Number(raw.replace(",", "."));
-      return Number.isFinite(value) && value >= 0 && value <= 100_000 ? value : NaN;
+    // A picked database food is only logged: its name, brand, barcode and unit stay as they are. A personal copy edits them.
+    const name = editor.custom ? String(data.get("name") ?? "").trim() : editor.product.name;
+    const brand = editor.custom ? String(data.get("brand") ?? "").trim() || null : editor.product.brand;
+    const code = editor.custom && !editor.correct ? null : editor.product.barcode;
+    const unit = editor.product.unit as Unit;
+    const reads = {
+      caloriesKcal: readNutrient(editor.per100.caloriesKcal),
+      proteinG: readNutrient(editor.per100.proteinG),
+      fatG: readNutrient(editor.per100.fatG),
+      carbsG: readNutrient(editor.per100.carbsG),
     };
-    const nutrients = { caloriesKcal: readNutrient("caloriesKcal"), proteinG: readNutrient("proteinG"), fatG: readNutrient("fatG"), carbsG: readNutrient("carbsG") };
-    const sized = selectedPortion ? Number.isFinite(count) && count > 0 && count <= 1000 : Number.isFinite(amount) && amount > 0 && amount <= 1_000_000;
-    if (!name || !["g", "ml"].includes(unit) || !sized || Object.values(nutrients).some((value) => typeof value === "number" && !Number.isFinite(value)) || (code !== null && !/^\d{8,14}$/.test(code))) {
+    const nutrients: Nutrients = { caloriesKcal: reads.caloriesKcal.value, proteinG: reads.proteinG.value, fatG: reads.fatG.value, carbsG: reads.carbsG.value };
+    const nutrientsValid = Object.values(reads).every((read) => read.ok);
+    const sized = typed !== null && typed > 0 && typed <= (selectedPortion ? 1000 : 1_000_000);
+    if (typed === null || !name || !["g", "ml"].includes(unit) || !sized || !nutrientsValid || (code !== null && !/^\d{8,14}$/.test(code))) {
       setActionError(uk ? "Перевірте назву, штрихкод і числові значення. Кількість має бути більшою за нуль." : "Check the name, barcode, and numeric values. Amount must be greater than zero.");
       return;
     }
     const unchanged = name === editor.product.name && brand === editor.product.brand && code === editor.product.barcode && unit === editor.product.unit && statKeys.every((key) => nutrients[key] === editor.product[key]);
-    const catalogProductId = editor.product.id && unchanged ? editor.product.id : null;
+    const catalogProductId = editor.correct ? editor.product.id ?? null : !editor.custom && editor.product.id && unchanged ? editor.product.id : null;
     if (selectedPortion && !catalogProductId) {
       setActionError(uk ? "Щоб записати порцію, не змінюйте назву, марку, штрихкод і показники продукту." : "To log a portion, keep the product name, brand, barcode and nutrition as they are.");
       return;
     }
+    if (editor.correct && editor.product.id) {
+      const values = { name, brand, ...(nutrients as Record<(typeof statKeys)[number], number>) };
+      setSaving(true); setActionError("");
+      try {
+        await responseJson(await fetch(`/api/v1/food-catalog/${encodeURIComponent(editor.product.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(values) }));
+      } catch (error) { setActionError(localizedError(error, uk)); setSaving(false); return; }
+      setSaving(false);
+    }
     const base = { date, name, brand, barcode: code, unit, basisAmount: 100 as const, mealSlot: selectedMeal as MealSlot, catalogProductId, ...nutrients };
     // A portion entry sends its position and count only; the server takes the amount from the catalog.
-    const entryBody = selectedPortion ? { ...base, portion: { position: selectedPortion.sortOrder, count } } : { ...base, amount };
+    const entryBody = selectedPortion ? { ...base, portion: { position: selectedPortion.sortOrder, count: typed } } : { ...base, amount: typed };
     const signature = JSON.stringify(entryBody);
     const previousKey = actionKeys.current.get("entry-create");
     const key = previousKey?.signature === signature ? previousKey.key : crypto.randomUUID();
@@ -299,7 +306,7 @@ export function CalorieDiaryClient() {
       await responseJson(await fetch("/api/v1/calorie-diary", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(entryBody) }));
       actionKeys.current.delete("entry-create");
       setEditor(null);
-      await loadDiary();
+      await refreshDay();
     } catch (error) { setActionError(localizedError(error, uk)); }
     finally { setSaving(false); }
   }
@@ -324,7 +331,7 @@ export function CalorieDiaryClient() {
       await responseJson(await fetch("/api/v1/calorie-diary/quick", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(body) }));
       actionKeys.current.delete("quick-create");
       setQuickOpen(false);
-      await loadDiary();
+      await refreshDay();
     } catch (error) { setQuickError(localizedError(error, uk)); }
     finally { setSaving(false); }
   }
@@ -333,22 +340,32 @@ export function CalorieDiaryClient() {
     const confirmed = window.confirm(uk ? `Видалити «${entry.name}» з цього дня?` : `Remove “${entry.name}” from this day?`);
     if (!confirmed) return;
     setActionError("");
+    setOpenSwipeId(null);
     try {
       await responseJson(await fetch(`/api/v1/calorie-diary/${encodeURIComponent(entry.id)}`, { method: "DELETE" }));
-      await loadDiary();
+      await refreshDay();
     } catch (error) { setActionError(localizedError(error, uk)); }
   }
 
   const statLabels = uk ? ["Калорії", "Білки", "Жири", "Вуглеводи"] : ["Calories", "Protein", "Fat", "Carbs"];
-  const statKeys: Array<keyof Nutrients> = ["caloriesKcal", "proteinG", "fatG", "carbsG"];
   const statUnits = uk ? ["ккал", "г", "г", "г"] : ["kcal", "g", "g", "g"];
   const unavailableLabel = uk ? "Немає даних" : "Not available";
   const mealLabel = (slot: MealSlot) => MEAL_SLOT_LABELS[slot][uk ? 0 : 1];
-  const mealSelect = (name: string, value: MealSlot, id?: string) => (
-    <select id={id} name={name} value={value} onChange={(event) => setMealSlot(event.target.value as MealSlot)}>
-      {MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}
-    </select>
-  );
+  const format = (value: number, digits: number) => new Intl.NumberFormat(intlLocale, { maximumFractionDigits: digits }).format(value);
+  const goalNote = (value: number | null, target: number, digits: number) => {
+    if (value === null) return unavailableLabel;
+    const remaining = target - value;
+    if (remaining >= 0) return uk ? `Залишилось ${format(remaining, digits)}` : `${format(remaining, digits)} left`;
+    return uk ? `Понад ціль на ${format(-remaining, digits)}` : `${format(-remaining, digits)} over goal`;
+  };
+  const goalSet = targets?.calorieKcal !== null && targets?.calorieKcal !== undefined;
+  const dateText = new Intl.DateTimeFormat(intlLocale, { dateStyle: "medium", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
+
+  // Live preview: the nutrition the editor would save for the amount typed right now.
+  const editorGrams = editor ? gramsFor(editor) : null;
+  const editorPer100 = editor ? nutrientsOf(editor.per100) : null;
+  const editorTotals = editor && editorPer100 ? scaleNutrients(editorPer100, editorGrams) : null;
+  const editorUnit = editor ? (editor.product.unit === "g" ? (uk ? "г" : "g") : (uk ? "мл" : "ml")) : "";
 
   return (
     <main className={styles.page}>
@@ -360,11 +377,30 @@ export function CalorieDiaryClient() {
           <h1>{uk ? "Щоденник калорій" : "Calorie diary"}</h1>
           <p className={styles.intro}>{uk ? "Записуйте продукти й порції. Невідомі дані залишаються невідомими." : "Log foods and portions. Missing nutrition stays unknown."}</p>
         </div>
+        <StreakBadge streak={streak} uk={uk} />
       </header>
 
       <section className={styles.dayBar} aria-label={uk ? "Обрана дата" : "Selected date"}>
         <button type="button" className={styles.stepButton} onClick={() => setDate((current) => addCalendarDays(current, -1))} aria-label={uk ? "Попередній день" : "Previous day"}>‹</button>
-        <label className={styles.dateLabel}><span>{uk ? "День запису" : "Diary date"}</span><input type="date" value={date} onChange={(event) => setDate(event.target.value)} /></label>
+        <div className={styles.datePicker} ref={pickerRef}>
+          <span className={styles.dateCaption}>{uk ? "День запису" : "Diary date"}</span>
+          <button type="button" ref={dateButtonRef} className={styles.dateButton} aria-haspopup="dialog" aria-expanded={calendarOpen} onClick={toggleCalendar}>
+            <span>{dateText}</span>
+            <Icon path={ICON_CALENDAR} />
+          </button>
+          {calendarOpen && (
+            <DayCalendar
+              value={date}
+              month={calendarMonth}
+              logged={loggedDays}
+              loading={calendarLoading}
+              uk={uk}
+              intlLocale={intlLocale}
+              onMonthChange={showCalendarMonth}
+              onPick={pickDate}
+            />
+          )}
+        </div>
         <button type="button" className={styles.stepButton} onClick={() => setDate((current) => addCalendarDays(current, 1))} aria-label={uk ? "Наступний день" : "Next day"}>›</button>
         <button type="button" className={styles.todayButton} onClick={() => setDate(todayInCalendarTimeZone())}>{uk ? "Сьогодні" : "Today"}</button>
       </section>
@@ -372,32 +408,47 @@ export function CalorieDiaryClient() {
       <section className={styles.summary} aria-label={uk ? "Підсумок за день" : "Daily totals"} aria-busy={loading}>
         <div className={styles.summaryHeading}><h2>{uk ? "За день" : "Day total"}</h2><span>{new Intl.DateTimeFormat(intlLocale, { dateStyle: "full", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`))}</span></div>
         <div className={styles.metrics}>
-          {statKeys.map((key, index) => <div className={styles.metric} data-primary={index === 0 || undefined} data-macro={index === 0 ? undefined : macroColorKey[key as MacroKey]} key={key}><span>{statLabels[index]}</span><strong><DisplayValue value={totals[key]} digits={key === "caloriesKcal" ? 0 : 1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong><small>{statUnits[index]}</small></div>)}
+          {statKeys.map((key, index) => {
+            const value = totals[key];
+            const target = targets?.[targetKeyFor[key]] ?? null;
+            const digits = key === "caloriesKcal" ? 0 : 1;
+            const hasGoal = target !== null && target > 0;
+            const share = hasGoal && value !== null ? Math.min(value / target, 1) : 0;
+            return (
+              <div className={styles.metric} data-primary={index === 0 || undefined} data-macro={index === 0 ? undefined : macroColorKey[key as MacroKey]} data-over={hasGoal && value !== null && value > target ? true : undefined} key={key}>
+                <span className={styles.metricLabel}>{statLabels[index]}</span>
+                <strong className={styles.metricValue}>
+                  <DisplayValue value={value} digits={digits} locale={intlLocale} unavailableLabel={unavailableLabel} />
+                  {hasGoal && <span className={styles.metricOf}> / {format(target, digits)}</span>}
+                </strong>
+                <small>{statUnits[index]}</small>
+                {hasGoal && <span className={styles.meter} aria-hidden="true"><span style={{ width: `${share * 100}%` }} /></span>}
+                {hasGoal && <span className={styles.goalNote}>{goalNote(value, target, digits)}</span>}
+              </div>
+            );
+          })}
         </div>
         {hasMissing && <p className={styles.partialNote} role="status">{uk ? "Підсумок неповний: принаймні для одного продукту немає всіх показників." : "Partial total: one or more products have missing nutrition values."}</p>}
+        {!goalSet && <p className={styles.goalHint}>{uk ? "Задайте денну ціль, щоб бачити, скільки ще залишилось." : "Set a daily goal to see what is left."} <a href="/settings/profile">{uk ? "Відкрити профіль" : "Open profile"}</a></p>}
+      </section>
+
+      <section className={styles.actionBar} aria-label={uk ? "Додати в щоденник" : "Add to diary"}>
+        <div className={styles.searchField}>
+          <button type="button" className={styles.searchTrigger} onClick={() => openSearch(mealSlot)} aria-haspopup="dialog">
+            <Icon path={ICON_SEARCH} />
+            <span>{uk ? "Знайти продукт…" : "Find a food…"}</span>
+          </button>
+          <button className={styles.scanButton} type="button" onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"} title={uk ? "Сканувати штрихкод" : "Scan barcode"}>
+            <BarcodeIcon />
+          </button>
+        </div>
+        <button type="button" className={styles.quickMacroButton} onClick={() => { setQuickError(""); setQuickOpen(true); }}>
+          <Icon path={ICON_BOLT} />
+          {uk ? "Швидке додавання КБЖУ" : "Quick macros"}
+        </button>
       </section>
 
       <div className={styles.content} id="diary-content">
-        <section className={styles.searchPanel} aria-labelledby="food-search-title">
-          <div className={styles.sectionHeading}><div><h2 id="food-search-title">{uk ? "Додати продукт" : "Add food"}</h2><p>{uk ? "Знайдіть за назвою або скануйте штрихкод." : "Search by name or scan a barcode."}</p></div></div>
-          <div className={styles.mealRow}>
-            <label htmlFor="meal-slot">{uk ? "Прийом їжі" : "Meal"}</label>
-            {mealSelect("mealSlot", mealSlot, "meal-slot")}
-          </div>
-          <label className={styles.fieldLabel} htmlFor="food-search">{uk ? "Назва продукту" : "Food name"}</label>
-          <div className={styles.searchField}>
-            <input id="food-search" type="search" value={query} onChange={(event) => { const next = event.target.value; cancelBarcodeLookup(); setQuery(next); setBarcode(""); setCatalogMiss(false); setSearchError(""); setProducts([]); setSearching(next.trim().length >= 2); }} placeholder={uk ? "Наприклад, вівсяне молоко" : "For example, oat milk"} autoComplete="off" />
-            <button className={styles.scanButton} type="button" onClick={() => setScannerOpen(true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"} title={uk ? "Сканувати штрихкод" : "Scan barcode"}><BarcodeIcon /></button>
-          </div>
-          <div className={styles.quickRow}>
-            <button className={styles.secondaryButton} type="button" onClick={() => { setQuickError(""); setQuickOpen(true); }}>{uk ? "Додати КБЖУ" : "Add macros"}</button>
-          </div>
-          {searching && <p className={styles.status} role="status">{uk ? "Шукаємо…" : "Searching…"}</p>}
-          {searchError && <p className={styles.error} role="alert">{searchError}</p>}
-          {products.length > 0 && <ul className={styles.productList}>{products.map((product, index) => <li key={product.id ?? `${product.name}-${product.barcode ?? index}`}><div className={styles.productText}><strong>{product.name}</strong>{product.brand && <span>{product.brand}</span>}<small>{product.caloriesKcal === null ? (uk ? "Калорійність не вказана" : "Calories unavailable") : `${product.caloriesKcal} ${uk ? "ккал" : "kcal"} / 100 ${product.unit}`}</small></div><button className={styles.addButton} type="button" onClick={() => startAdd(product)}>{uk ? "Додати" : "Add"}</button></li>)}</ul>}
-          {!searching && (query.trim().length >= 2 || catalogMiss) && products.length === 0 && <div className={styles.noResults}><p>{uk ? "Не знайшли потрібного продукту?" : "Couldn’t find the food?"}</p><button className={styles.textButton} type="button" onClick={createManualProduct}>{uk ? "Внести вручну" : "Enter it manually"}</button></div>}
-        </section>
-
         <section className={styles.entriesPanel} aria-labelledby="entries-title" aria-busy={loading}>
           <div className={styles.sectionHeading}><div><h2 id="entries-title">{uk ? "Записи дня" : "Day entries"}</h2><p>{uk ? `${entries.length} ${ukPlural(entries.length)}` : `${entries.length} ${entries.length === 1 ? "item" : "items"}`}</p></div></div>
           {loadError && <p className={styles.error} role="alert">{loadError}<button className={styles.textButton} type="button" onClick={() => void loadDiary()}>{uk ? "Повторити" : "Retry"}</button></p>}
@@ -406,28 +457,34 @@ export function CalorieDiaryClient() {
             const items = entries.filter((entry) => entry.mealSlot === slot);
             const subtotal = sumOrNull(items.map((entry) => entry.caloriesKcal));
             return (
-              <section className={styles.mealGroup} key={slot} aria-labelledby={`meal-${slot}`}>
+              <section className={styles.mealGroup} data-meal={slot} key={slot} aria-labelledby={`meal-${slot}`}>
                 <header className={styles.mealHeading}>
-                  <h3 id={`meal-${slot}`}>{mealLabel(slot)}</h3>
-                  <span>{items.length === 0 ? (uk ? "Немає записів" : "No entries") : <><DisplayValue value={subtotal} locale={intlLocale} unavailableLabel={unavailableLabel} /> {uk ? "ккал" : "kcal"}</>}</span>
+                  <div className={styles.mealTitle}>
+                    <h3 id={`meal-${slot}`}>{mealLabel(slot)}</h3>
+                    <span className={styles.mealSubtotal}>{items.length === 0 ? (uk ? "Немає записів" : "No entries") : <><strong><DisplayValue value={subtotal} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "ккал" : "kcal"}</>}</span>
+                  </div>
+                  <button type="button" className={styles.logButton} onClick={() => openSearch(slot)} aria-label={uk ? `Записати в ${mealLabel(slot)}` : `Log to ${mealLabel(slot)}`}>
+                    <Icon path={ICON_PLUS} />
+                    {uk ? "Записати" : "Log"}
+                  </button>
                 </header>
-                {items.length > 0 && <div className={styles.entryList}>{items.map((entry) => (
-                  <article className={styles.entry} key={entry.id}>
-                    <div className={styles.entryMain}>
-                      <strong>{entry.name}</strong>
-                      {entry.quick ? <span className={styles.quickTag}>{uk ? "Швидке додавання" : "Quick entry"}</span> : entry.brand && <span>{entry.brand}</span>}
-                      {!entry.quick && <small>{entry.portionLabel ? `${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(entry.portionCount ?? 0)} × ${entry.portionLabel} · ` : ""}{new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(entry.amount)} {entry.unit}</small>}
-                    </div>
-                    <div className={styles.entryEnergy}>
-                      <strong><DisplayValue value={entry.caloriesKcal} locale={intlLocale} unavailableLabel={unavailableLabel} /> <small>{uk ? "ккал" : "kcal"}</small></strong>
-                      <span>Б <DisplayValue value={entry.proteinG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · Ж <DisplayValue value={entry.fatG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · В <DisplayValue value={entry.carbsG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></span>
-                    </div>
-                    <div className={styles.entryActions}>
-                      {!entry.quick && <button type="button" onClick={() => editEntry(entry)} aria-label={uk ? `Редагувати ${entry.name}` : `Edit ${entry.name}`}>{uk ? "Змінити" : "Edit"}</button>}
-                      <button type="button" className={styles.deleteButton} onClick={() => void deleteEntry(entry)} aria-label={uk ? `Видалити ${entry.name}` : `Delete ${entry.name}`}>{uk ? "Видалити" : "Remove"}</button>
-                    </div>
-                  </article>
-                ))}</div>}
+                {items.length > 0 && (
+                  <div className={styles.entryList}>
+                    {items.map((entry) => (
+                      <EntryRow
+                        key={entry.id}
+                        entry={entry}
+                        uk={uk}
+                        intlLocale={intlLocale}
+                        unavailableLabel={unavailableLabel}
+                        open={openSwipeId === entry.id}
+                        onOpenChange={(next) => setOpenSwipeId(next ? entry.id : null)}
+                        onEdit={() => editEntry(entry)}
+                        onDelete={() => void deleteEntry(entry)}
+                      />
+                    ))}
+                  </div>
+                )}
               </section>
             );
           })}
@@ -435,37 +492,101 @@ export function CalorieDiaryClient() {
         </section>
       </div>
 
-      {actionError && !editor && !quickOpen && <p className={styles.error} role="alert">{actionError}</p>}
+      <AgentKeysPanel uk={uk} />
+
+      {actionError && !editor && !quickOpen && !search && <p className={styles.error} role="alert">{actionError}</p>}
+
+      <button type="button" className={styles.fab} onClick={() => openSearch(mealSlot)} aria-label={uk ? "Додати продукт" : "Add food"}>
+        <Icon path={ICON_PLUS} />
+      </button>
+
+      {search && (
+        <FoodSearchDialog
+          memory={searchMemory}
+          onRemember={rememberSearch}
+          locale={locale}
+          uk={uk}
+          intlLocale={intlLocale}
+          mealLabel={mealLabel(mealSlot)}
+          startScanning={search.startScanning}
+          onClose={() => setSearch(null)}
+          onPick={(product) => startAdd(product, true)}
+          onNewProduct={(name, barcode) => { setSearch(null); setNewProduct({ name, barcode }); }}
+        />
+      )}
+
+      {newProduct && (
+        <NewProductDialog
+          uk={uk}
+          intlLocale={intlLocale}
+          initialName={newProduct.name}
+          initialBarcode={newProduct.barcode}
+          onClose={() => setNewProduct(null)}
+          onCreated={startAdd}
+          onExisting={startAdd}
+        />
+      )}
 
       {editor && (
         <DiaryDialog
           titleId="editor-title"
-          title={editor.mode === "edit" ? (uk ? "Редагувати порцію" : "Edit portion") : (uk ? "Продукт і порція" : "Food and portion")}
-          description={editor.mode === "edit" ? (uk ? "Змініть кількість, щоб перерахувати показники для цієї порції." : "Change the amount to recalculate this portion’s nutrition.") : (uk ? "Харчова цінність указана на 100 г або 100 мл." : "Nutrition values are per 100 g or 100 ml.")}
+          title={editor.mode === "edit" ? (editor.portionLabel ? (uk ? "Редагувати порцію" : "Edit portion") : (uk ? "Редагувати запис" : "Edit entry")) : (uk ? "Продукт і порція" : "Food and portion")}
+          description={editor.mode === "edit" ? (editor.quick ? (uk ? "Змініть назву або значення на 100 г. Нижче видно, що вийде в підсумку." : "Change the name or the values per 100 g. The total below is what the entry will hold.") : uk ? "Змініть кількість. Нижче видно, що вийде в підсумку." : "Change the amount. The total below is what the entry will hold.") : (editor.custom ? (editor.correct ? (uk ? "Виправте назву, марку чи харчову цінність цього штрихкоду. Виправлення побачать усі." : "Correct the name, brand or nutrition for this barcode. Everyone will see the fix.") : (uk ? "Змініть назву, марку чи харчову цінність. Збережеться як ваш новий продукт." : "Change the name, brand or nutrition. It is saved as your own new food.")) : (uk ? "Оберіть кількість. Нижче видно, що вийде в підсумку." : "Pick the amount. The total below is what you will log."))}
           closeLabel={uk ? "Закрити" : "Close"}
           busy={saving}
           onClose={() => setEditor(null)}
         >
           <form className={styles.editorForm} onSubmit={saveEditor}>
-            {editor.mode === "edit" ? <div className={styles.editingProduct}><strong>{editor.product.name}</strong>{editor.product.brand && <span>{editor.product.brand}</span>}</div> : <>
+            {editor.mode === "add" && editor.fromSearch && (
+              <button type="button" className={styles.backLink} onClick={backToSearch}>{uk ? "‹ До результатів пошуку" : "‹ Back to search results"}</button>
+            )}
+            {editor.quick ? <label>{uk ? "Назва" : "Name"}<input name="name" required maxLength={200} defaultValue={editor.product.name} /></label> : editor.mode === "add" && editor.custom ? <>
             <label>{uk ? "Назва" : "Name"}<input name="name" required maxLength={200} defaultValue={editor.product.name} /></label>
             <label>{uk ? "Марка" : "Brand"}<input name="brand" maxLength={120} defaultValue={editor.product.brand ?? ""} /></label>
-            <label>{uk ? "Штрихкод" : "Barcode"}<input name="barcode" inputMode="numeric" defaultValue={editor.product.barcode ?? ""} pattern="\d{8,14}" /></label>
-            </>}
+            </> : <div className={styles.editingProduct}><strong>{editor.product.name}{editor.product.verified && <VerifiedMark uk={uk} />}</strong>{editor.product.brand && <span>{editor.product.brand}</span>}<ProductFacts product={editor.product} uk={uk} /></div>}
+            {editor.mode === "add" && !editor.custom && <ProductDetails product={editor.product} uk={uk} />}
             <label>{uk ? "Прийом їжі" : "Meal"}<select name="mealSlot" defaultValue={editor.mealSlot}>{MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}</select></label>
-            {editor.mode === "add" && editor.product.portions && editor.product.portions.length > 0 && (
-              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value) })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${portion.label} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editor.product.unit === "g" ? (uk ? "г" : "g") : (uk ? "мл" : "ml")}`}</option>)}</select></label>
+            {editor.mode === "add" && !editor.custom && editor.product.portions && editor.product.portions.length > 0 && (
+              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? "100" : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${portion.label} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
             )}
-            {editor.mode === "edit" && editor.portionLabel ? (
+            {editor.quick ? null : (editor.mode === "edit" && editor.portionLabel) || (editor.mode === "add" && !editor.custom && editor.portion !== null) ? (
               <label>{uk ? "Кількість порцій" : "Portions"}<input name="count" type="number" min="0.1" max="1000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} /></label>
-            ) : editor.mode === "add" && editor.portion !== null ? (
-              <label>{uk ? "Кількість порцій" : "Portions"}<input key={`count-${editor.portion}`} name="count" type="number" min="0.1" max="1000" step="0.1" required defaultValue="1" /></label>
             ) : (
-            <label>{uk ? "Кількість" : "Amount"}<div className={styles.amountInput}><input name="amount" type="number" min="0.1" max="1000000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} />{editor.mode === "edit" ? <span className={styles.unitReadOnly}>{editor.product.unit === "g" ? (uk ? "грамів" : "grams") : (uk ? "мілілітрів" : "milliliters")}</span> : <select name="unit" defaultValue={editor.product.unit} aria-label={uk ? "Одиниця" : "Unit"}><option value="g">{uk ? "грамів" : "grams"}</option><option value="ml">{uk ? "мілілітрів" : "milliliters"}</option></select>}</div></label>
+              <label>{uk ? "Кількість" : "Amount"}<div className={styles.amountInput}><input name="amount" type="number" min="0.1" max="1000000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} />{!(editor.mode === "add" && editor.custom && !editor.correct) ? <span className={styles.unitReadOnly}>{editor.product.unit === "g" ? (uk ? "грамів" : "grams") : (uk ? "мілілітрів" : "milliliters")}</span> : <select name="unit" value={editor.product.unit} onChange={(event) => setEditor((previous) => previous && ({ ...previous, product: { ...previous.product, unit: event.target.value as Unit } }))} aria-label={uk ? "Одиниця" : "Unit"}><option value="g">{uk ? "грамів" : "grams"}</option><option value="ml">{uk ? "мілілітрів" : "milliliters"}</option></select>}</div></label>
             )}
-            {editor.mode === "add" && <fieldset className={styles.nutrientFields}><legend>{uk ? "На 100 одиниць" : "Per 100 units"}</legend>{statKeys.map((key, index) => <label key={key}>{statLabels[index]} <small>({statUnits[index]})</small><input name={key} type="number" min="0" max="100000" step="any" placeholder="—" defaultValue={editor.product[key] ?? ""} /></label>)}</fieldset>}
+            <section className={styles.preview} aria-live="polite" aria-label={uk ? "Підсумок порції" : "Portion total"}>
+              <p className={styles.previewCaption}>{editorGrams === null
+                ? (uk ? "Введіть кількість, щоб побачити БЖУ." : "Enter an amount to see the macros.")
+                : (uk ? `Разом за ${format(editorGrams, 1)} ${editorUnit}` : `Total for ${format(editorGrams, 1)} ${editorUnit}`)}</p>
+              <div className={styles.previewValues}>
+                <span><strong><DisplayValue value={editorTotals?.caloriesKcal ?? null} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "ккал" : "kcal"}</span>
+                <span data-macro="protein">Б <strong><DisplayValue value={editorTotals?.proteinG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
+                <span data-macro="fat">Ж <strong><DisplayValue value={editorTotals?.fatG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
+                <span data-macro="carbs">В <strong><DisplayValue value={editorTotals?.carbsG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
+              </div>
+            </section>
+            {editor.mode === "add" && !editor.custom && (
+              <div className={styles.customizeRow}>
+                {editor.product.id && editor.product.barcode ? <>
+                  <button type="button" className={styles.secondaryButton} onClick={startCustom}>{uk ? "Виправити продукт" : "Correct this food"}</button>
+                  <small>{uk ? "Неправильні назва чи КБЖУ? Один штрихкод — один продукт, тому виправлення побачать усі. Попередні значення ми збережемо." : "Wrong name or nutrition? One barcode is one food, so the fix is shared. We keep the previous values."}</small>
+                </> : <>
+                  <button type="button" className={styles.secondaryButton} onClick={startCustom}>{uk ? "Змінити для себе" : "Edit for myself"}</button>
+                  <small>{uk ? "Створить ваш власний продукт на основі цього. Оригінал у базі не зміниться." : "Creates your own food based on this one. The original in the database stays as it is."}</small>
+                </>}
+              </div>
+            )}
+            {editor.mode === "add" && editor.custom && (
+              <div className={styles.customizeRow}>
+                <small>{editor.correct
+                  ? (uk ? "Виправлення збережеться в базі для всіх. Продукт втратить зелену галочку, доки його не перевірять." : "The fix is saved in the database for everyone. The food loses its green tick until it is verified.")
+                  : (uk ? "Запишеться як новий продукт, що його додали ви. Оригінал у базі не зміниться." : "This is saved as a new food that you added. The original in the database stays as it is.")}</small>
+                <button type="button" className={styles.textButton} onClick={cancelCustom}>{uk ? "Повернутися до продукту з бази" : "Back to the database food"}</button>
+              </div>
+            )}
+            {(editor.quick || (editor.mode === "add" && editor.custom)) && <fieldset className={styles.nutrientFields}><legend>{editor.quick ? (uk ? "Харчова цінність запису" : "Nutrition of this entry") : uk ? `Харчова цінність на 100 ${editorUnit}` : `Nutrition per 100 ${editorUnit}`}</legend>{statKeys.map((key, index) => <label key={key}>{statLabels[index]} <small>({statUnits[index]})</small><input name={key} type="number" min="0" max="100000" step="any" placeholder="—" value={editor.per100[key]} onChange={(event) => setEditor((previous) => previous && ({ ...previous, per100: { ...previous.per100, [key]: event.target.value } }))} /></label>)}</fieldset>}
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
-            <div className={styles.dialogActions}><button type="button" className={styles.secondaryButton} onClick={() => setEditor(null)} disabled={saving}>{uk ? "Скасувати" : "Cancel"}</button><button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? (uk ? "Зберігаємо…" : "Saving…") : (editor.mode === "edit" ? (uk ? "Зберегти порцію" : "Save portion") : (uk ? "Зберегти запис" : "Save entry"))}</button></div>
+            <div className={styles.dialogActions}><button type="button" className={styles.secondaryButton} onClick={() => setEditor(null)} disabled={saving}>{uk ? "Скасувати" : "Cancel"}</button><button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? (uk ? "Зберігаємо…" : "Saving…") : (editor.mode === "edit" ? (editor.portionLabel ? (uk ? "Зберегти порцію" : "Save portion") : (uk ? "Зберегти запис" : "Save entry")) : (uk ? "Зберегти запис" : "Save entry"))}</button></div>
           </form>
         </DiaryDialog>
       )}
@@ -473,7 +594,7 @@ export function CalorieDiaryClient() {
       {quickOpen && (
         <DiaryDialog
           titleId="quick-title"
-          title={uk ? "Додати КБЖУ" : "Add macros"}
+          title={uk ? "Швидке додавання КБЖУ" : "Quick macros"}
           description={uk ? "Разове додавання в цей день. Не зберігається як продукт або страва." : "A one-off entry for this day. It is not saved as a food or a dish."}
           closeLabel={uk ? "Закрити" : "Close"}
           busy={saving}
@@ -491,8 +612,6 @@ export function CalorieDiaryClient() {
           </form>
         </DiaryDialog>
       )}
-
-      {scannerOpen && <BarcodeScanner locale={locale} onClose={() => setScannerOpen(false)} onCode={(code) => { setScannerOpen(false); setBarcode(code); void lookupBarcode(code); }} />}
     </main>
   );
 }

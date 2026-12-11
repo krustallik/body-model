@@ -381,7 +381,6 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
           <p className={styles.eyebrow}>{uk ? "Лише фактичні дані" : "Actual data only"}</p>
           <h2 id="charts-heading">{uk ? "Графіки" : "Charts"}</h2>
         </div>
-      <p>{uk ? "Нуль подій тренування означає день без події; відсутні вимірювання залишаються порожніми." : "Zero training events means no event that day; missing measurements remain blank."}</p>
       </div>
       <div className={styles.chartsGrid}>
         <HistoryLineChart

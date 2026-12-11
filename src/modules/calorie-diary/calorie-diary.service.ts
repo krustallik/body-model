@@ -1,14 +1,23 @@
 import { calorieDiaryRepository } from "./calorie-diary.repository";
-import type { DiaryCreateInput, DiaryPatchInput, DiaryQuickCreateInput } from "./calorie-diary.schema";
+import type { DiaryActivityQuery, DiaryCreateInput, DiaryPatchInput, DiaryQuickCreateInput } from "./calorie-diary.schema";
+import { currentStreak } from "./calorie-diary.streak";
 
 export class CalorieDiaryService {
   constructor(private readonly repository = calorieDiaryRepository) {}
   list(profileId: number, date: string) { return this.repository.list(profileId, date); }
+  recent(profileId: number) { return this.repository.recent(profileId); }
+  async activity(profileId: number, query: DiaryActivityQuery) {
+    const [recentDates, days] = await Promise.all([
+      this.repository.recentLoggedDates(profileId),
+      this.repository.loggedDatesBetween(profileId, query.from, query.to),
+    ]);
+    return { streak: currentStreak(recentDates, query.today), days };
+  }
   create(profileId: number, input: DiaryCreateInput, idempotencyKey: string) {
     return this.repository.create(profileId, input, idempotencyKey);
   }
-  createQuick(profileId: number, input: DiaryQuickCreateInput, idempotencyKey: string) {
-    return this.repository.createQuick(profileId, input, idempotencyKey);
+  createQuick(profileId: number, input: DiaryQuickCreateInput, idempotencyKey: string, options: { aiAssisted?: boolean } = {}) {
+    return this.repository.createQuick(profileId, input, idempotencyKey, options);
   }
   update(profileId: number, id: number, patch: DiaryPatchInput) {
     return this.repository.update(profileId, id, patch);

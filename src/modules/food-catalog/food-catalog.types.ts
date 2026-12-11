@@ -19,6 +19,19 @@ export type FoodCatalogProduct = {
   fatG: number | null;
   carbsG: number | null;
   portions?: FoodCatalogPortion[];
+  /** True for products from the imported reference datasets; false for products entered by users. */
+  verified?: boolean;
+  /** Facts that tell similar products apart; all optional, filled from the source datasets. */
+  category?: string | null;
+  foodGroup?: string | null;
+  description?: string | null;
+  packageQuantity?: string | null;
+  labels?: string[];
+  ingredients?: string | null;
+  nutriscore?: 'a' | 'b' | 'c' | 'd' | 'e' | null;
+  novaGroup?: 1 | 2 | 3 | 4 | null;
+  /** Import files only: how often the source's users scanned the product, used to rank identical names. */
+  popularity?: number;
 };
 
 /** Provenance carried by import files; it is deliberately not part of the API DTO. */

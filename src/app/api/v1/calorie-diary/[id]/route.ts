@@ -23,11 +23,23 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (error instanceof Error && error.name === "DiaryQuickEntryAmountError") {
       return Response.json({ error: "quick_entry_amount_locked" }, { status: 422 });
     }
+    if (error instanceof Error && error.name === "DiaryQuickEntryOnlyError") {
+      return Response.json({ error: "quick_entry_only" }, { status: 422 });
+    }
     if (error instanceof Error && error.name === "DiaryPortionAmountError") {
       return Response.json({ error: "portion_entry_amount_locked" }, { status: 422 });
     }
     if (error instanceof Error && error.name === "DiaryPortionEntryError") {
       return Response.json({ error: "not_a_portion_entry" }, { status: 422 });
+    }
+    if (error instanceof Error && error.name === "DiaryVariantEntryError") {
+      return Response.json({ error: "entry_variant_locked" }, { status: 422 });
+    }
+    if (error instanceof Error && error.name === "DiaryVariantUnitError") {
+      return Response.json({ error: "catalog_unit_mismatch" }, { status: 422 });
+    }
+    if (error instanceof Error && error.name === "DiaryCatalogProductUnavailableError") {
+      return Response.json({ error: "catalog_product_unavailable" }, { status: 404 });
     }
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

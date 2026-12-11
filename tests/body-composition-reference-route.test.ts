@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const repository = vi.hoisted(() => ({ list: vi.fn(), create: vi.fn() }));
+const repository = vi.hoisted(() => ({ list: vi.fn(), listPage: vi.fn(), create: vi.fn() }));
 const authAccess = vi.hoisted(() => ({
   getSessionPrincipal: vi.fn().mockResolvedValue({ profileId: 42, userId: "user-42", method: "session" }),
   isTrustedOrigin: vi.fn().mockReturnValue(true),
@@ -58,6 +58,24 @@ describe("/api/v1/profile/body-composition-reference-measurements", () => {
       measuredOnThrough: "2026-12-01",
       enteredBefore: "2026-12-02T00:00:00.000Z",
     });
+  });
+
+  it("returns one page, newest first, for the authenticated profile only", async () => {
+    repository.listPage.mockResolvedValue({ measurements: [{ id: 3 }], total: 23 });
+    const response = await GET(new Request(`${url}?page=2&pageSize=10`));
+    expect(response.status).toBe(200);
+    expect(repository.listPage).toHaveBeenCalledWith(42, { page: 2, pageSize: 10 });
+    expect(await response.json()).toEqual({ measurements: [{ id: 3 }], total: 23, page: 2, pageSize: 10 });
+    expect(repository.list).not.toHaveBeenCalled();
+  });
+
+  it("defaults the page size and rejects bad paging or paging mixed with as-of parameters", async () => {
+    repository.listPage.mockResolvedValue({ measurements: [], total: 0 });
+    await GET(new Request(`${url}?page=1`));
+    expect(repository.listPage).toHaveBeenCalledWith(42, { page: 1, pageSize: 10 });
+    for (const query of ["page=0", "page=1&pageSize=51", "page=abc", "pageSize=5", "page=1&measuredOnThrough=2026-12-01&enteredBefore=2026-12-02T00%3A00%3A00.000Z"]) {
+      expect((await GET(new Request(`${url}?${query}`))).status).toBe(400);
+    }
   });
 
   it("creates a reference under the principal profile and ignores no client profile identity", async () => {

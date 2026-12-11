@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db/prisma";
-import { PrismaFoodCatalogRepository } from "./food-catalog.postgres";
+import { type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-catalog.postgres";
 import { searchFoodCatalog } from "./food-catalog-search";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
@@ -16,6 +16,10 @@ export class FoodCatalogService {
   async createProfileProduct(profileId: number, input: CreateProfileFoodProduct): Promise<FoodCatalogProduct> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
     return repository.createProfileProduct(profileId, input);
+  }
+
+  async correctProduct(profileId: number, id: string, correction: FoodProductCorrection) {
+    return new PrismaFoodCatalogRepository(prisma, profileId).correctProduct(profileId, id, correction);
   }
 }
 

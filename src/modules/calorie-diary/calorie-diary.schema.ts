@@ -53,19 +53,45 @@ export const DiaryQuickCreateSchema = z.object({
   carbsG: requiredNutrient,
 }).strict();
 
+// What an AI agent sends: the same one-off intake as a quick entry, optionally for another day or meal.
+export const AgentQuickEntrySchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  date: DiaryDateSchema.optional(),
+  mealSlot: MealSlotSchema.default("snack"),
+  caloriesKcal: requiredNutrient,
+  proteinG: requiredNutrient,
+  fatG: requiredNutrient,
+  carbsG: requiredNutrient,
+}).strict();
+
 export const DiaryListQuerySchema = z.object({ date: DiaryDateSchema }).strict();
+// catalogProductId switches a plain grams or millilitres entry to another catalog source of the same unit.
+// A quick entry (a one-off intake) is edited by its name and nutrition only: its amount is always one whole intake.
 export const DiaryPatchSchema = z.object({
   amount: z.number().finite().positive().max(1_000_000).optional(),
   portionCount: z.number().finite().positive().max(1000).optional(),
   mealSlot: MealSlotSchema.optional(),
+  catalogProductId: z.string().trim().min(1).max(240).optional(),
+  name: z.string().trim().min(1).max(200).optional(),
+  caloriesKcal: requiredNutrient.optional(),
+  proteinG: requiredNutrient.optional(),
+  fatG: requiredNutrient.optional(),
+  carbsG: requiredNutrient.optional(),
 }).strict().refine(
-  (value) => value.amount !== undefined || value.portionCount !== undefined || value.mealSlot !== undefined,
+  (value) => Object.values(value).some((item) => item !== undefined),
   "Nothing to update",
 );
+
+export const DiaryActivityQuerySchema = z.object({
+  today: DiaryDateSchema,
+  from: DiaryDateSchema,
+  to: DiaryDateSchema,
+}).strict().refine((value) => value.from <= value.to, "from must not be after to");
 
 export type DiaryCreateInput = z.infer<typeof DiaryCreateSchema>;
 export type DiaryQuickCreateInput = z.infer<typeof DiaryQuickCreateSchema>;
 export type DiaryPatchInput = z.infer<typeof DiaryPatchSchema>;
+export type DiaryActivityQuery = z.infer<typeof DiaryActivityQuerySchema>;
 export type DiaryEntryDto = {
   id: number;
   date: string;
@@ -78,11 +104,15 @@ export type DiaryEntryDto = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  // Nutrition per 100 units as snapshotted, so the editor can preview any amount before saving.
+  per100: { caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
   mealSlot: MealSlot;
   // Quick entries have no portion: their nutrition is the whole intake, so the UI shows no amount for them.
   quick: boolean;
   // Set only for a portion entry: the portion's label and how many of it were logged.
   portionLabel: string | null;
   portionCount: number | null;
+  // True when an AI agent wrote the entry through the agent endpoint.
+  aiAssisted: boolean;
 };
 export type DiaryTotals = Pick<DiaryEntryDto, "caloriesKcal" | "proteinG" | "fatG" | "carbsG">;

@@ -10,8 +10,10 @@ vi.mock("@/modules/health/health.service", () => ({ syncHealthData }));
 vi.mock("@/modules/health/health-sync-audit", () => ({ recordHealthSyncAudit }));
 vi.mock("@/modules/auth/access", () => ({ getProfilePrincipal, enforceAuthRequestLimit }));
 vi.mock("@/modules/health/health.repository", () => ({
-  healthSyncRepositoryForProfile: (profileId: number) => ({ profileId }),
+  healthSyncRepositoryForProfile: (profileId: number, _client?: unknown, fieldSelection?: unknown) => ({ profileId, fieldSelection }),
 }));
+const profilePreferences = vi.hoisted(() => ({ getHealthSyncPreferences: vi.fn() }));
+vi.mock("@/modules/profile/profile.repository", () => ({ profileRepository: profilePreferences }));
 
 import { POST } from "@/app/api/v1/health/sync/route";
 
@@ -34,6 +36,11 @@ describe("POST /api/v1/health/sync", () => {
         : null
     ));
     enforceAuthRequestLimit.mockResolvedValue(null);
+    profilePreferences.getHealthSyncPreferences.mockReset();
+    profilePreferences.getHealthSyncPreferences.mockResolvedValue({
+      watchForStrengthTraining: true, stepperSync: true, restingHeartRate: true,
+      sleepDuration: true, sleepPhases: true, walkingDistance: true,
+    });
     syncHealthData.mockReset();
     recordHealthSyncAudit.mockReset();
     recordHealthSyncAudit.mockResolvedValue(undefined);
@@ -117,6 +124,21 @@ describe("POST /api/v1/health/sync", () => {
       { deferDependentRefresh: true },
     );
     expect(recordHealthSyncAudit).toHaveBeenCalledWith(expect.objectContaining({ outcome: "success", httpStatus: 200 }));
+  });
+
+  it("passes the profile's switched-off fields to the health repository", async () => {
+    syncHealthData.mockResolvedValue({ status: "ok", received: 1, created: 1, updated: 0, dates: [] });
+    profilePreferences.getHealthSyncPreferences.mockResolvedValue({
+      watchForStrengthTraining: true, stepperSync: false, restingHeartRate: false,
+      sleepDuration: false, sleepPhases: false, walkingDistance: false,
+    });
+    const response = await POST(request({ days: [{ date: "2026-08-21", steps: 1000 }] }));
+    expect(response.status).toBe(200);
+    expect(profilePreferences.getHealthSyncPreferences).toHaveBeenCalledWith(1);
+    expect(syncHealthData.mock.calls[0]?.[1]).toEqual({
+      profileId: 1,
+      fieldSelection: { restingHeartRate: false, sleepDuration: false, walkingDistance: false, stepperSync: false },
+    });
   });
 
   it("accepts the current iPhone serialized HR fields and sends only canonical arrays to the service", async () => {

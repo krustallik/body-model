@@ -92,8 +92,8 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
     }
   }, 30_000);
 
-  it("backfills existing profiles, round-trips all 13 keys, merges partial updates, and isolates profiles", async () => {
-    expect(HEALTH_SYNC_PREFERENCE_KEYS).toHaveLength(13);
+  it("backfills existing profiles, round-trips every switch, merges partial updates, and isolates profiles", async () => {
+    expect(HEALTH_SYNC_PREFERENCE_KEYS).toHaveLength(6);
     expect(await repository.get(EXISTING_PROFILE_ID)).toMatchObject({
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,
     });
@@ -108,8 +108,8 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
       healthSyncPreferences: allPreferences,
     });
 
-    const partialUpdate = { ...allPreferences, steps: !allPreferences.steps };
-    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { steps: partialUpdate.steps }))
+    const partialUpdate = { ...allPreferences, restingHeartRate: !allPreferences.restingHeartRate };
+    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { restingHeartRate: partialUpdate.restingHeartRate }))
       .toMatchObject({ healthSyncPreferences: partialUpdate });
     expect(await repository.get(SECOND_PROFILE_ID)).toMatchObject({
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,

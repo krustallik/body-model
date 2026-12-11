@@ -8,19 +8,12 @@ export const SexSchema = z.enum(["male", "female"]);
 export const LocaleSchema = z.enum(["uk", "en"]);
 
 export const HealthSyncPreferencesSchema = z.object({
-  weight: z.boolean(),
-  bodyFatPercent: z.boolean(),
-  calories: z.boolean(),
-  protein: z.boolean(),
-  fat: z.boolean(),
-  carbs: z.boolean(),
-  steps: z.boolean(),
-  walkingSpeed: z.boolean(),
-  walkingDistance: z.boolean(),
-  trainingMinutes: z.boolean(),
-  sleepDuration: z.boolean(),
-  restingHeartRate: z.boolean(),
   watchForStrengthTraining: z.boolean(),
+  stepperSync: z.boolean(),
+  restingHeartRate: z.boolean(),
+  sleepDuration: z.boolean(),
+  sleepPhases: z.boolean(),
+  walkingDistance: z.boolean(),
 }).strict();
 
 export const HealthSyncPreferencesPatchSchema = z.object({

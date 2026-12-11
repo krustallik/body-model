@@ -129,9 +129,8 @@ describe("ProfileClient goal ownership", () => {
 
   it("shows inert HealthSync preferences and saves one profile-scoped toggle", async () => {
     const preferences = {
-      weight: true, bodyFatPercent: true, calories: true, protein: true, fat: true, carbs: true,
-      steps: true, walkingSpeed: true, walkingDistance: true, trainingMinutes: true, sleepDuration: true,
-      restingHeartRate: true, watchForStrengthTraining: true,
+      watchForStrengthTraining: true, stepperSync: true, restingHeartRate: true,
+      sleepDuration: true, sleepPhases: true, walkingDistance: true,
     };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/v1/profile" && init?.method === "PATCH") {
@@ -147,17 +146,47 @@ describe("ProfileClient goal ownership", () => {
 
     const user = userEvent.setup();
     render(<ProfileClient />);
-    expect(await screen.findByText(/do not yet change data imports or display/i)).toBeTruthy();
-    expect(screen.getAllByRole("switch")).toHaveLength(13);
-    const steps = screen.getByRole("switch", { name: "Steps" });
-    expect((steps as HTMLInputElement).checked).toBe(true);
-    await user.click(steps);
+    expect(await screen.findByText(/always synced/i)).toBeTruthy();
+    expect(screen.getAllByRole("switch")).toHaveLength(6);
+    expect(screen.queryByRole("switch", { name: "Steps" })).toBeNull();
+    const heartRate = screen.getByRole("switch", { name: "Resting heart rate" });
+    expect((heartRate as HTMLInputElement).checked).toBe(true);
+    await user.click(heartRate);
 
     expect(await screen.findByText("Preference saved.")).toBeTruthy();
-    expect((steps as HTMLInputElement).checked).toBe(false);
+    expect((heartRate as HTMLInputElement).checked).toBe(false);
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/profile", expect.objectContaining({
       method: "PATCH",
-      body: JSON.stringify({ healthSyncPreferences: { steps: false } }),
+      body: JSON.stringify({ healthSyncPreferences: { restingHeartRate: false } }),
     }));
+  });
+
+  it("locks the sleep phases switch while sleep duration is off", async () => {
+    const preferences = {
+      watchForStrengthTraining: true, stepperSync: true, restingHeartRate: true,
+      sleepDuration: true, sleepPhases: true, walkingDistance: true,
+    };
+    let current = { ...preferences };
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/profile" && init?.method === "PATCH") {
+        const patch = JSON.parse(String(init.body)) as { healthSyncPreferences: Partial<typeof preferences> };
+        current = { ...current, ...patch.healthSyncPreferences };
+        if (!current.sleepDuration) current.sleepPhases = false;
+        return Response.json({ profile: { ...legacyProfile, healthSyncPreferences: current } });
+      }
+      if (url === "/api/v1/profile") return Response.json({ profile: { ...legacyProfile, healthSyncPreferences: current } });
+      if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      if (url === "/api/v1/profile/body-composition-reference-measurements") return Response.json({ measurements: [] });
+      throw new Error(`unexpected ${url}`);
+    }));
+    const user = userEvent.setup();
+    render(<ProfileClient />);
+    const duration = await screen.findByRole("switch", { name: "Sleep duration" });
+    const phases = screen.getByRole("switch", { name: "Sleep phases" }) as HTMLInputElement;
+    expect(phases.disabled).toBe(false);
+    await user.click(duration);
+    await screen.findByText("Preference saved.");
+    expect(phases.checked).toBe(false);
+    expect(phases.disabled).toBe(true);
   });
 });

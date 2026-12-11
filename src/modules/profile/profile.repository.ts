@@ -1,11 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import {
-  HealthSyncPreferencesSchema,
   type HealthSyncPreferencesPatch,
   type ProfileInput,
 } from "./profile.schema";
-import { HEALTH_SYNC_PREFERENCE_DEFAULTS } from "./profile.preferences";
+import { resolveHealthSyncPreferences, type HealthSyncPreferences } from "./profile.preferences";
 import type { ProfileDto } from "./profile.types";
 
 const profileSelect = {
@@ -30,7 +29,6 @@ function calendarDate(value: Date | null): string | null {
 }
 
 function toDto(record: ProfileRecord): ProfileDto {
-  const parsedPreferences = HealthSyncPreferencesSchema.safeParse(record.healthSyncPreferences);
   return {
     id: record.id,
     locale: record.locale as ProfileDto["locale"],
@@ -40,9 +38,7 @@ function toDto(record: ProfileRecord): ProfileDto {
     targetWeightKg: record.targetWeightKg?.toNumber() ?? null,
     targetDate: record.targetDate ? calendarDate(record.targetDate) : null,
     autoAdvanceExercises: record.autoAdvanceExercises ?? false,
-    healthSyncPreferences: parsedPreferences.success
-      ? parsedPreferences.data
-      : { ...HEALTH_SYNC_PREFERENCE_DEFAULTS },
+    healthSyncPreferences: resolveHealthSyncPreferences(record.healthSyncPreferences),
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };
@@ -61,6 +57,15 @@ export class ProfileRepository {
       select: profileSelect,
     });
     return record ? toDto(record) : null;
+  }
+
+  /** Effective preferences for server-side filtering; every switch is on when the profile is unknown. */
+  async getHealthSyncPreferences(profileId: number): Promise<HealthSyncPreferences> {
+    const record = await this.client.profile.findUnique({
+      where: { id: profileId },
+      select: { healthSyncPreferences: true },
+    });
+    return resolveHealthSyncPreferences(record?.healthSyncPreferences);
   }
 
   async update(profileId: number, input: ProfileInput): Promise<ProfileDto> {

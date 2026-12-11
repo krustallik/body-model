@@ -47,6 +47,16 @@ export async function PATCH(request: Request): Promise<Response> {
   if (!parsed.success) return validationResponse(parsed.error);
 
   try {
+    const patch = parsed.data.healthSyncPreferences;
+    if (patch.sleepPhases === true) {
+      const current = await profileRepository.getHealthSyncPreferences(principal.profileId);
+      if (!(patch.sleepDuration ?? current.sleepDuration)) {
+        return Response.json({
+          error: "validation_error",
+          details: [{ path: ["healthSyncPreferences", "sleepPhases"], message: "Sleep phases need sleep duration to be on" }],
+        }, { status: 400 });
+      }
+    }
     const profile = await profileRepository.patchHealthSyncPreferences(
       principal.profileId,
       parsed.data.healthSyncPreferences,

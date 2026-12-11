@@ -4,6 +4,7 @@ const profileRepository = vi.hoisted(() => ({
   get: vi.fn(),
   update: vi.fn(),
   patchHealthSyncPreferences: vi.fn(),
+  getHealthSyncPreferences: vi.fn(),
 }));
 const authAccess = vi.hoisted(() => ({
   getSessionPrincipal: vi.fn().mockResolvedValue({ profileId: 42, userId: "user-42", method: "session" }),
@@ -73,26 +74,43 @@ describe("/api/v1/profile", () => {
 
   it("patches one preference for the authenticated profile without accepting a profile id", async () => {
     profileRepository.patchHealthSyncPreferences.mockResolvedValue(profile);
-    const response = await PATCH(patchRequest({ healthSyncPreferences: { steps: false } }));
+    const response = await PATCH(patchRequest({ healthSyncPreferences: { restingHeartRate: false } }));
 
     expect(response.status).toBe(200);
-    expect(profileRepository.patchHealthSyncPreferences).toHaveBeenCalledWith(42, { steps: false });
+    expect(profileRepository.patchHealthSyncPreferences).toHaveBeenCalledWith(42, { restingHeartRate: false });
     expect(await response.json()).toMatchObject({ profile });
   });
 
   it.each([
-    ["profile id spoof", { profileId: 99, healthSyncPreferences: { steps: false } }],
-    ["unknown preference", { healthSyncPreferences: { steps: false, hideBloodPressure: true } }],
-    ["unknown top-level field", { healthSyncPreferences: { steps: false }, userId: "another-user" }],
+    ["profile id spoof", { profileId: 99, healthSyncPreferences: { restingHeartRate: false } }],
+    ["unknown preference", { healthSyncPreferences: { restingHeartRate: false, hideBloodPressure: true } }],
+    ["removed always-on preference", { healthSyncPreferences: { steps: false } }],
+    ["unknown top-level field", { healthSyncPreferences: { restingHeartRate: false }, userId: "another-user" }],
   ])("rejects %s", async (_label, body) => {
     const response = await PATCH(patchRequest(body));
     expect(response.status).toBe(400);
     expect(profileRepository.patchHealthSyncPreferences).not.toHaveBeenCalled();
   });
 
+  it("refuses sleep phases while sleep duration is off, and accepts them when duration is on or sent along", async () => {
+    profileRepository.getHealthSyncPreferences.mockResolvedValue({ sleepDuration: false });
+    const refused = await PATCH(patchRequest({ healthSyncPreferences: { sleepPhases: true } }));
+    expect(refused.status).toBe(400);
+    expect(profileRepository.patchHealthSyncPreferences).not.toHaveBeenCalled();
+
+    profileRepository.patchHealthSyncPreferences.mockResolvedValue(profile);
+    const together = await PATCH(patchRequest({ healthSyncPreferences: { sleepDuration: true, sleepPhases: true } }));
+    expect(together.status).toBe(200);
+
+    profileRepository.getHealthSyncPreferences.mockResolvedValue({ sleepDuration: true });
+    const allowed = await PATCH(patchRequest({ healthSyncPreferences: { sleepPhases: true } }));
+    expect(allowed.status).toBe(200);
+    expect(profileRepository.patchHealthSyncPreferences).toHaveBeenLastCalledWith(42, { sleepPhases: true });
+  });
+
   it("uses the authenticated profile and rejects unauthenticated preference writes", async () => {
     authAccess.getSessionPrincipal.mockResolvedValueOnce(null);
-    const response = await PATCH(patchRequest({ healthSyncPreferences: { steps: false } }));
+    const response = await PATCH(patchRequest({ healthSyncPreferences: { restingHeartRate: false } }));
     expect(response.status).toBe(401);
     expect(profileRepository.patchHealthSyncPreferences).not.toHaveBeenCalled();
   });

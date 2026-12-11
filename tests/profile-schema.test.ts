@@ -84,21 +84,21 @@ describe("ProfileInputSchema", () => {
 
 describe("HealthSyncPreferencesPatchSchema", () => {
   it("accepts one known preference so other values can remain unchanged", () => {
-    expect(HealthSyncPreferencesPatchSchema.parse({ healthSyncPreferences: { steps: false } }))
-      .toEqual({ healthSyncPreferences: { steps: false } });
+    expect(HealthSyncPreferencesPatchSchema.parse({ healthSyncPreferences: { restingHeartRate: false } }))
+      .toEqual({ healthSyncPreferences: { restingHeartRate: false } });
   });
 
   it("rejects unknown preference and top-level keys", () => {
     expect(HealthSyncPreferencesPatchSchema.safeParse({
-      healthSyncPreferences: { steps: false, hideBloodPressure: true },
+      healthSyncPreferences: { restingHeartRate: false, hideBloodPressure: true },
     }).success).toBe(false);
     expect(HealthSyncPreferencesPatchSchema.safeParse({
-      healthSyncPreferences: { steps: false }, profileId: 99,
+      healthSyncPreferences: { restingHeartRate: false }, profileId: 99,
     }).success).toBe(false);
   });
 
-  it("defines exactly thirteen inert preferences with include-all defaults", () => {
-    expect(Object.keys(HEALTH_SYNC_PREFERENCE_DEFAULTS)).toHaveLength(13);
+  it("defines exactly six switches with include-all defaults", () => {
+    expect(Object.keys(HEALTH_SYNC_PREFERENCE_DEFAULTS)).toHaveLength(6);
     expect(Object.values(HEALTH_SYNC_PREFERENCE_DEFAULTS).every(Boolean)).toBe(true);
   });
 });

@@ -130,6 +130,16 @@ type DiagnosticsRequestError = Error & { code?: string; prerequisites?: { missin
 
 const number = (value: number | null, digits = 0) => value === null ? "—" : value.toFixed(digits);
 
+/** Ukrainian plural for a workout count: 1 тренування, 2 тренування, 5 тренувань. */
+function workoutCountLabel(count: number, uk: boolean): string {
+  if (!uk) return count === 1 ? "workout" : "workouts";
+  const last = count % 10;
+  const lastTwo = count % 100;
+  return last === 1 && lastTwo !== 11 ? "тренування"
+    : last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14) ? "тренування"
+      : "тренувань";
+}
+
 /** Local date and time of the next daily model slot, in the model timezone. */
 function formatScheduledSlot(iso: string, timeZone: string, locale: string): string {
   try {
@@ -710,6 +720,9 @@ export function DiagnosticsClient() {
         <div><strong>{uk ? "Перераховуємо модель" : "Recalculating the model"}</strong><span>{uk ? "Розрахунок триває на сервері й завершиться, навіть якщо закрити цю сторінку." : "The calculation continues on the server if you leave this page."}{refreshStageLabel(refreshStage, uk) ? ` · ${refreshStageLabel(refreshStage, uk)}` : ""}</span></div>
       </section>
     ) : null}
+    {hasCurrentDiagnostics && data && data.unsavedWorkouts && data.unsavedWorkouts.count > 0 && <p className={styles.scheduledNote} role="status">{uk
+      ? `Після збереженої моделі записано ${data.unsavedWorkouts.count} ${workoutCountLabel(data.unsavedWorkouts.count, true)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `: ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} активних ккал з запису`}. Це попередня цифра; у модель вона потрапить після перерахунку.`
+      : `Recorded after the saved model: ${data.unsavedWorkouts.count} ${workoutCountLabel(data.unsavedWorkouts.count, false)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `, ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} active kcal from the record`}. This is a provisional figure; the model includes it after recalculation.`}</p>}
     {hasCurrentDiagnostics && data && data.refreshScheduledFor && <p className={styles.scheduledNote} role="status">{uk
       ? `Показано збережену модель до ${data.episode.latestModeledDate ?? "—"}. Перерахунок заплановано на ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; нові дані з’являться тоді.`
       : `Showing the saved model through ${data.episode.latestModeledDate ?? "—"}. Recalculation is scheduled for ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; new data appears then.`}</p>}

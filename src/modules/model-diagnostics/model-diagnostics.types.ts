@@ -13,6 +13,8 @@ export type DiagnosticGate = {
 export type DiagnosticsDto = {
   refreshPending?: boolean;
   refreshScheduledFor?: string | null;
+  /** Workouts after the saved model's last day; activeEnergyKcal comes from the workout record, not the model. */
+  unsavedWorkouts?: { count: number; activeEnergyKcal: number | null; fromDate: string } | null;
   episode: { id: number; modelVersion: string; timezone: string; startDate: string; latestModeledDate: string | null; updatedAt: string };
   currentState: {
     level: DiagnosticLevel;

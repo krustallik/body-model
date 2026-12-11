@@ -10,7 +10,7 @@ import {
   trainingRefreshWorkerOwnsGeneration,
 } from "@/modules/training/training-refresh-queue";
 import { buildDiagnosticsDto, MODEL_DIAGNOSTICS_RECENT_WINDOW_DAYS } from "./model-diagnostics";
-import { ModelDiagnosticsRepository } from "./model-diagnostics.repository";
+import { loadUnsavedWorkoutsSummary, ModelDiagnosticsRepository } from "./model-diagnostics.repository";
 
 export class TrainingRefreshPendingDiagnosticsError extends Error {
   constructor() {
@@ -66,6 +66,9 @@ export async function getModelDiagnostics(profileId: number, client: ModelEpisod
       : Promise.resolve(emptyEvidence),
     new ModelRecoveryRepository(client).latestStatus(episode.id),
   ]);
+  const unsavedWorkouts = episode.latestModeledDate
+    ? await loadUnsavedWorkoutsSummary(client, { profileId, afterDate: episode.latestModeledDate })
+    : null;
   const workerOwnsGeneration = await trainingRefreshWorkerOwnsGeneration(
     client,
     profileId,
@@ -78,5 +81,5 @@ export async function getModelDiagnostics(profileId: number, client: ModelEpisod
     // posterior or calibration as current, so fail closed for the whole read.
     throw new TrainingRefreshPendingDiagnosticsError();
   }
-  return buildDiagnosticsDto({ episode, status, evidence, windowStartDate, recovery });
+  return buildDiagnosticsDto({ episode, status, evidence, windowStartDate, recovery, unsavedWorkouts });
 }

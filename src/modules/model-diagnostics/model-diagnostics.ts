@@ -134,6 +134,7 @@ export function buildDiagnosticsDto(input: {
   evidence: DiagnosticsEvidence;
   windowStartDate: string | null;
   recovery: RecoverySnapshot;
+  unsavedWorkouts?: { count: number; activeEnergyKcal: number | null; fromDate: string } | null;
 }): DiagnosticsDto {
   const { episode, status, evidence } = input;
   const needsRecovery = status.recoveryRequired;
@@ -185,6 +186,7 @@ export function buildDiagnosticsDto(input: {
     // and the saved model stays readable meanwhile, so it is reported as scheduled instead.
     refreshPending: status.refreshRunning === true,
     refreshScheduledFor: status.refreshScheduledFor ?? null,
+    unsavedWorkouts: input.unsavedWorkouts ?? null,
     ...(evidence.experimentalEnergySummary !== undefined ? { experimentalEnergySummary: evidence.experimentalEnergySummary } : {}),
     ...(evidence.energyWindows !== undefined ? { energyWindows: evidence.energyWindows } : {}),
     energyHistory: evidence.energyHistory ?? { latestModeledDay: null, previousCompletedDays: [] },

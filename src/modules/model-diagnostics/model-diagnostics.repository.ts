@@ -132,4 +132,31 @@ export class ModelDiagnosticsRepository {
   }
 }
 
+export type UnsavedWorkoutsSummary = { count: number; activeEnergyKcal: number | null; fromDate: string };
+
+/** Workouts recorded after the saved model's last day; their energy is not in the model yet. */
+export async function loadUnsavedWorkoutsSummary(
+  client: ModelDatabaseClient,
+  input: { profileId: number; afterDate: string },
+): Promise<UnsavedWorkoutsSummary | null> {
+  const rows = await client.workout.findMany({
+    where: {
+      profileId: input.profileId,
+      hiddenFromHistory: false,
+      supersededByWorkoutId: null,
+      dailyHealthData: { date: { gt: input.afterDate } },
+    },
+    select: { activeEnergyKcal: true, manualActiveEnergyKcal: true, dailyHealthData: { select: { date: true } } },
+  });
+  if (rows.length === 0) return null;
+  const known = rows.map((row) => row.activeEnergyKcal ?? row.manualActiveEnergyKcal).filter((value): value is number => value !== null);
+  const fromDate = rows.map((row) => row.dailyHealthData.date).sort()[0]!;
+  return {
+    count: rows.length,
+    // Null when no workout carries energy; a partial sum is not presented as a total.
+    activeEnergyKcal: known.length === rows.length ? Math.round(known.reduce((sum, value) => sum + value, 0)) : null,
+    fromDate,
+  };
+}
+
 export const modelDiagnosticsRepository = new ModelDiagnosticsRepository();

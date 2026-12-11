@@ -2755,6 +2755,8 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
   it("synchronizes multiple gaps through partial backfill and complete healing", async () => {
     const firstGap = ["2041-03-23", "2041-03-24", "2041-03-25"];
     const secondGap = ["2041-03-27", "2041-03-28", "2041-03-29"];
+    // These gaps exceed the legacy two-day bridge that older episodes keep.
+    await prisma.modelEpisode.update({ where: { id: episodeId }, data: { nutritionMaxBridgeDays: 2 } });
     await prisma.dailyHealthData.updateMany({
       where: { date: { in: [...firstGap, ...secondGap] } },
       data: { caloriesKcal: null, proteinG: null, fatG: null, carbsG: null },

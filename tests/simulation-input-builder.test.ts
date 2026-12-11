@@ -346,24 +346,24 @@ describe("historical simulation input builder", () => {
 
   it("keeps a gap beyond policy explicit and does not manufacture zeros", () => {
     const start = "2026-08-15";
-    const days = Array.from({ length: 9 }, (_, index) => sourceDay(
+    const days = Array.from({ length: 10 }, (_, index) => sourceDay(
       addCalendarDays(start, index),
-      index > 0 && index < 8
+      index > 0 && index < 9
         ? { caloriesKcal: null, proteinG: null, fatG: null, carbsG: null }
         : {},
     ));
     const result = buildSimulationDays({
       from: start,
-      to: addCalendarDays(start, 8),
+      to: addCalendarDays(start, 9),
       sources: { days, snapshots: [], workIntervals: [] },
       baselineNutritionFallback: {
         caloriesKcal: 2_500, proteinG: 150, fatG: 75, carbsG: 250,
       },
     });
-    expect(result.slice(1, 8).every(({ sourceQuality }) => (
+    expect(result.slice(1, 9).every(({ sourceQuality }) => (
       sourceQuality.status === "missing-nutrition"
       && sourceQuality.nutrition.source === "missing"
     ))).toBe(true);
-    expect(result.slice(1, 8).every(({ input }) => input.caloriesKcal === null)).toBe(true);
+    expect(result.slice(1, 9).every(({ input }) => input.caloriesKcal === null)).toBe(true);
   });
 });

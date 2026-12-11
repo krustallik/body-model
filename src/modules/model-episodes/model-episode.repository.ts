@@ -11,6 +11,7 @@ import type { ModelHistoryQuery } from "./model-episode.schema";
 import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
 import type { HistoricalModelSources, ModelProfileSource, ModelStatusDto, NutritionVector, PersistedEpisode, PreparedEpisodeInitialization, UnknownIntervalDto } from "./model-episode.types";
 import { unknownIntervalDurationDays } from "./unknown-intervals";
+import { selectNutritionForDaysV1 } from "@/modules/nutrition-source/nutrition-source-reader-v1";
 
 import {
   strengthEstimateFreshV1,
@@ -759,8 +760,10 @@ export class ModelEpisodeRepository {
       resolutionRevision: alias.event.resolutionRevision,
       isStale: alias.event.isStale,
     }]));
+    const normalizedSources = normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals });
     return {
-      ...normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals }),
+      ...normalizedSources,
+      days: await selectNutritionForDaysV1({ client: this.client, profileId: this.profileId, fromDate: from, toDate: to, days: normalizedSources.days }),
       workIntervals,
       workouts: workoutRows.map((workout) => {
         const session = workout.matchedDiarySession;

@@ -42,7 +42,7 @@
     box-shadow var(--ease);
 }
 
-@media (min-width: 621px) and (max-width: 720px) {
+@media (min-width: 621px) and (max-width: 860px) {
   .nav {
     flex-wrap: wrap;
   }

@@ -21,6 +21,8 @@ export type ModelHealthDaySource = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  nutritionSource?: "phone" | "diary";
+  nutritionSourceRevision?: "nutrition-source-selection-v1";
   averageWalkingSpeedKmh: number | null;
   walkingDistanceKm: number | null;
   strengthTrainingMinutes: number | null;

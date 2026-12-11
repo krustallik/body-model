@@ -14,6 +14,7 @@ import {
 } from "@/modules/profile/profile.preferences";
 import { ProfileApiKeys } from "./profile-api-keys";
 import { ProfileBodyCompositionReference } from "./profile-body-composition-reference";
+import { ProfileCalorieSource } from "./profile-calorie-source";
 import styles from "./profile.module.css";
 
 type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "autoAdvanceExercises";
@@ -372,6 +373,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
         </section>
       )}
       {!onboarding && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
+      {!onboarding && !loading && profileReady && <ProfileCalorieSource locale={locale} />}
       {!onboarding && <ProfileApiKeys />}
     </main>
   );

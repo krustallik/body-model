@@ -1,0 +1,43 @@
+import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
+import { readJson, validationResponse } from "@/modules/days/day.http";
+import { z } from "zod";
+import {
+  CalorieSourcePrioritySchema,
+  calorieSourcePreferenceRepository,
+} from "@/modules/calorie-diary/calorie-source-preference";
+
+export const dynamic = "force-dynamic";
+const PatchSchema = z.object({ calorieSourcePriority: CalorieSourcePrioritySchema }).strict();
+
+export async function GET(request: Request): Promise<Response> {
+  const principal = await getSessionPrincipal(request);
+  if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  try {
+    const preference = await calorieSourcePreferenceRepository.get(principal.profileId);
+    return preference ? Response.json(preference, { headers: { "cache-control": "no-store" } })
+      : Response.json({ error: "profile_not_found" }, { status: 404 });
+  } catch {
+    return Response.json({ error: "internal_error" }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request): Promise<Response> {
+  const principal = await getSessionPrincipal(request);
+  if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (!isTrustedOrigin(request)) return originRejected();
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
+  const parsed = PatchSchema.safeParse(body);
+  if (!parsed.success) return validationResponse(parsed.error);
+  try {
+    const preference = await calorieSourcePreferenceRepository.update(principal.profileId, parsed.data.calorieSourcePriority);
+    return preference ? Response.json(preference, { headers: { "cache-control": "no-store" } })
+      : Response.json({ error: "profile_not_found" }, { status: 404 });
+  } catch {
+    return Response.json({ error: "internal_error" }, { status: 500 });
+  }
+}
+
+export async function PUT(request: Request): Promise<Response> {
+  return PATCH(request);
+}

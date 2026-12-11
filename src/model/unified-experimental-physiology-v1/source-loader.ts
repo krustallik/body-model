@@ -11,6 +11,8 @@ import { EXPERIMENTAL_STEPPER_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physio
 import { EXPERIMENTAL_STRENGTH_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physiology-v7/experimental-strength-glycogen-demand-v1";
 import { EXPERIMENTAL_TRANSIENT_EXERCISE_WATER_V2_REVISION } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
+import { aggregateDiaryNutritionV1, selectNutritionSourceV1 } from "@/modules/nutrition-source/source-selection-v1";
+import { NUTRITION_SOURCE_SELECTION_V1 } from "@/modules/nutrition-source/source-selection-v1";
 import {
   buildTransientEpisodePartitionsV2,
   indexTransientModelDayBoundariesV2,
@@ -75,6 +77,11 @@ export type UnifiedDurableDayEvidenceV1 = {
     walkingDistanceKm: number | null;
     workoutFeedObserved: boolean | null;
   } | null;
+  nutritionSelection: {
+    source: "phone" | "diary";
+    revision: typeof NUTRITION_SOURCE_SELECTION_V1;
+    values: { caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
+  };
   workouts: UnifiedDurableWorkoutV1[];
   diarySessions: UnifiedDurableDiarySessionV1[];
   activity: {
@@ -186,6 +193,17 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
         walkingDistanceKm: true, workoutFeedObserved: true,
       },
     });
+    const [nutritionProfile, diaryNutritionRows] = await Promise.all([
+      (this.client as unknown as { profile?: { findUnique?: (args: unknown) => Promise<{ calorieSourcePriority: string } | null> } }).profile?.findUnique?.({
+        where: { id: profileId }, select: { calorieSourcePriority: true },
+      }) ?? Promise.resolve(null),
+      (this.client as unknown as { calorieDiaryEntry?: { findMany?: (args: unknown) => Promise<Array<{ date: string; amount: number; caloriesKcalPer100: number | null; proteinGPer100: number | null; fatGPer100: number | null; carbsGPer100: number | null }>> } }).calorieDiaryEntry?.findMany?.({
+        where: { profileId, date: { gte: fromDate, lte: toDate } },
+        select: { date: true, amount: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true },
+      }) ?? Promise.resolve([]),
+    ]);
+    const diaryNutritionByDate = aggregateDiaryNutritionV1(diaryNutritionRows);
+    const nutritionPriority = nutritionProfile?.calorieSourcePriority === "diary" ? "diary" : "phone";
     const diaryFrom = new Date(`${addCalendarDays(fromDate, -2)}T00:00:00.000Z`);
     const diaryTo = new Date(`${addCalendarDays(toDate, 3)}T00:00:00.000Z`);
     const diaryDateRange = { gte: diaryFrom, lt: diaryTo };
@@ -350,6 +368,11 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
         const date = boundary.modelDate;
           const identity = transientModelDayIdentityV2(boundary.episodeId, date);
         const daily = dailyByDate.get(date);
+        const nutritionSelection = selectNutritionSourceV1({
+          phone: { caloriesKcal: daily?.caloriesKcal ?? null, proteinG: daily?.proteinG ?? null, fatG: daily?.fatG ?? null, carbsG: daily?.carbsG ?? null },
+          diary: diaryNutritionByDate.get(date) ?? null,
+          priority: nutritionPriority,
+        });
         const productionRow = productionByEpisodeDate.get(identity);
         const dayWorkouts = workoutsByEpisodeDate.get(identity) ?? [];
         return {
@@ -364,6 +387,7 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
             proteinG: daily.proteinG, fatG: daily.fatG, carbsG: daily.carbsG, steps: daily.steps,
             walkingDistanceKm: decimal(daily.walkingDistanceKm), workoutFeedObserved: daily.workoutFeedObserved,
           } : null,
+          nutritionSelection: { source: nutritionSelection.source, revision: nutritionSelection.revision, values: nutritionSelection.values },
           workouts: dayWorkouts.map((row) => ({
             id: row.id, date, type: row.type, startAt: row.startAt.toISOString(), endAt: row.endAt.toISOString(),
             durationMinutes: row.durationMinutes, activeEnergyKcal: row.activeEnergyKcal,

@@ -1,0 +1,36 @@
+import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
+import { readJson, validationResponse } from "@/modules/days/day.http";
+import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
+import { CreateFoodProductSchema } from "@/modules/food-catalog/food-catalog.schema";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(request: Request): Promise<Response> {
+  const principal = await getSessionPrincipal(request);
+  if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const url = new URL(request.url);
+  const query = url.searchParams.get("q") ?? url.searchParams.get("query") ?? url.searchParams.get("barcode") ?? "";
+  if (query.length > 120) return Response.json({ error: "query_too_long" }, { status: 400 });
+  try {
+    const products = await foodCatalogService.search(principal.profileId, query, 20);
+    return Response.json({ products }, { headers: { "cache-control": "no-store" } });
+  } catch {
+    return Response.json({ error: "internal_error" }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request): Promise<Response> {
+  const principal = await getSessionPrincipal(request);
+  if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (!isTrustedOrigin(request)) return originRejected();
+  const body = await readJson(request);
+  if (body instanceof Response) return body;
+  const parsed = CreateFoodProductSchema.safeParse(body);
+  if (!parsed.success) return validationResponse(parsed.error);
+  try {
+    const product = await foodCatalogService.createProfileProduct(principal.profileId, parsed.data);
+    return Response.json({ product }, { status: 201, headers: { "cache-control": "no-store" } });
+  } catch {
+    return Response.json({ error: "internal_error" }, { status: 500 });
+  }
+}

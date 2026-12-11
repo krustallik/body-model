@@ -75,6 +75,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       : pathname.startsWith("/forecast") ? (uk ? "Прогноз" : "Forecast")
       : pathname.startsWith("/diagnostics") ? (uk ? "Стан моделі" : "Model status")
       : pathname.startsWith("/training") ? (uk ? "Тренування" : "Training")
+      : pathname.startsWith("/calorie-diary") ? (uk ? "Щоденник калорій" : "Calorie diary")
         : pathname.startsWith("/history") ? (uk ? "Історія" : "History")
           : pathname.startsWith("/settings/profile") ? (uk ? "Профіль" : "Profile")
             : (uk ? "Огляд" : "Dashboard");

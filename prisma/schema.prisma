@@ -23,6 +23,7 @@ model Profile {
   targetDate                                        DateTime?                                    @db.Date
   autoAdvanceExercises                              Boolean                                      @default(false)
   healthSyncPreferences                            Json                                         @default("{\"weight\":true,\"bodyFatPercent\":true,\"calories\":true,\"protein\":true,\"fat\":true,\"carbs\":true,\"steps\":true,\"walkingSpeed\":true,\"walkingDistance\":true,\"trainingMinutes\":true,\"sleepDuration\":true,\"restingHeartRate\":true,\"watchForStrengthTraining\":true}")
+  calorieSourcePriority                            String                                       @default("phone") @db.VarChar(16)
   createdAt                                         DateTime                                     @default(now())
   updatedAt                                         DateTime                                     @updatedAt
   modelEpisodes                                     ModelEpisode[]
@@ -38,6 +39,8 @@ model Profile {
   stepperCreateOperations                           StepperCreateOperation[]
   bodyCompositionReferenceMeasurements              BodyCompositionReferenceMeasurement[]
   dailyHealthDataRecords                            DailyHealthData[]
+  calorieDiaryEntries                              CalorieDiaryEntry[]
+  calorieDiaryOperations                           CalorieDiaryOperation[]
   healthMetricSampleRecords                         HealthMetricSample[]
   heartRateSampleRecords                            HeartRateSample[]
   restingHeartRateSampleRecords                     RestingHeartRateSample[]
@@ -80,6 +83,43 @@ model Profile {
   exerciseLoadConfigurationRecords ExerciseLoadConfiguration[]
   trainingProgramVersionRecords    TrainingProgramVersion[]
   programExerciseRecords           ProgramExercise[]
+}
+
+/// Profile-owned diary entry with immutable product and nutrient snapshots.
+model CalorieDiaryEntry {
+  id                 Int      @id @default(autoincrement())
+  profileId          Int
+  date               String   @db.VarChar(10)
+  name               String   @db.VarChar(200)
+  brand              String?  @db.VarChar(120)
+  barcode            String?  @db.VarChar(32)
+  amount             Float
+  unit               String   @db.VarChar(2)
+  basisAmount        Float    @default(100)
+  caloriesKcalPer100 Float?
+  proteinGPer100     Float?
+  fatGPer100         Float?
+  carbsGPer100       Float?
+  source             String   @default("manual") @db.VarChar(24)
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+  profile            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, id])
+  @@index([profileId, date, id])
+}
+
+/// Idempotent create evidence scoped to its profile.
+model CalorieDiaryOperation {
+  id             Int      @id @default(autoincrement())
+  profileId      Int
+  idempotencyKey String   @db.VarChar(36)
+  requestDigest  String   @db.VarChar(64)
+  response       Json
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  profile        Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, idempotencyKey])
 }
 
 /// Durable source-refresh work that must finish before Unified can be published current.

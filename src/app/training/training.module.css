@@ -131,7 +131,7 @@
 .header h1 {
   margin: 0;
   font-size: clamp(1.65rem, 5.5vw, 2.6rem);
-  letter-spacing: -0.035em;
+  letter-spacing: -0.015em;
   line-height: 1.05;
   color: var(--training-text);
 }
@@ -139,9 +139,9 @@
 .eyebrow {
   margin: 0 0 0.4rem;
   color: var(--training-text-muted);
-  font-size: 0.7rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 
@@ -150,7 +150,7 @@
   margin: 0.45rem 0 0;
   color: var(--training-text-secondary);
   line-height: 1.45;
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -173,43 +173,17 @@
     box-shadow var(--training-ease);
 }
 
-/* Quieter section rails + soft tints */
-.panelActive {
-  border-color: color-mix(in srgb, var(--training-primary) 22%, var(--training-border));
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--training-primary) 42%, transparent) 0 2px, transparent 2px),
-    linear-gradient(165deg, var(--training-primary-soft), transparent 42%),
-    var(--training-surface);
-}
-
-.panelPrograms {
-  border-color: var(--training-border);
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--training-text-muted) 28%, transparent) 0 2px, transparent 2px),
-    var(--training-surface);
-}
-
-.panelRecent {
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--training-border-strong) 55%, transparent) 0 2px, transparent 2px),
-    var(--training-surface);
-}
-
-.panelAttention {
-  border-color: color-mix(in srgb, var(--training-warning) 26%, var(--training-border));
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--training-warning) 48%, transparent) 0 2px, transparent 2px),
-    linear-gradient(165deg, var(--training-warning-soft), transparent 44%),
-    var(--training-surface);
-}
-
+/* Neutral section panels: one surface, no per-section colour wash */
+.panelActive,
+.panelPrograms,
+.panelRecent,
+.panelAttention,
 .panelInfo {
-  border-color: color-mix(in srgb, var(--training-info) 24%, var(--training-border));
-  background:
-    linear-gradient(90deg, color-mix(in srgb, var(--training-info) 45%, transparent) 0 2px, transparent 2px),
-    linear-gradient(165deg, var(--training-info-soft), transparent 44%),
-    var(--training-surface);
+  border-color: var(--training-border);
+  background: var(--training-surface);
 }
+
+.panelAttention { border-inline-start: 3px solid var(--training-warning); }
 
 .panelHeader {
   display: flex;
@@ -217,20 +191,8 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.8rem 0.95rem;
-  border-bottom: 1px solid color-mix(in srgb, var(--training-border) 88%, transparent);
-  background: color-mix(in srgb, var(--training-elevated) 40%, transparent);
-}
-
-.panelActive .panelHeader {
-  background: color-mix(in srgb, var(--training-primary) 4%, var(--training-elevated));
-}
-
-.panelAttention .panelHeader {
-  background: color-mix(in srgb, var(--training-warning) 4%, var(--training-elevated));
-}
-
-.panelInfo .panelHeader {
-  background: color-mix(in srgb, var(--training-info) 4%, var(--training-elevated));
+  border-bottom: 1px solid var(--training-border);
+  background: var(--training-surface-2);
 }
 
 .panelHeader h2 {
@@ -243,7 +205,7 @@
 .panelHeader p {
   margin: 0.2rem 0 0;
   color: var(--training-text-muted);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
 }
 
 .panelBody { padding: 0.75rem 0.95rem 0.9rem; }
@@ -292,7 +254,7 @@
   border: 0;
   border-radius: 0.7rem;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   text-decoration: none;
   display: inline-flex;
@@ -410,7 +372,7 @@
   padding: 0.55rem 0.8rem;
   color: var(--training-info-strong);
   background: var(--training-info-soft);
-  border: 1px solid color-mix(in srgb, var(--training-info) 28%, var(--training-border));
+  border: 1px solid var(--training-border);
 }
 
 .infoButton:hover {
@@ -445,7 +407,7 @@
   color: var(--training-text-muted);
   background: transparent;
   font-weight: 600;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .textButton:hover {
@@ -509,7 +471,7 @@
 .cardMeta {
   margin: 0;
   color: var(--training-text-muted);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   line-height: 1.35;
   display: flex;
   flex-wrap: wrap;
@@ -522,8 +484,8 @@
   align-items: center;
   padding: 0.12rem 0.5rem;
   border-radius: 999px;
-  font-size: 0.7rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
+  font-weight: 700;
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
   line-height: 1.25;
@@ -569,8 +531,8 @@
   padding: 0.16rem 0.48rem;
   border-radius: 999px;
   border: 1px solid transparent;
-  font-size: 0.66rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   letter-spacing: 0.015em;
   white-space: nowrap;
   line-height: 1.2;
@@ -631,13 +593,13 @@
   border: 1px dashed color-mix(in srgb, var(--training-border-strong) 75%, transparent);
   border-radius: 0.75rem;
   padding: 0.9rem 0.95rem;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   background: color-mix(in srgb, var(--training-inset) 72%, transparent);
 }
 
 .empty strong {
   color: var(--training-text);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .emptyCompact {
@@ -648,7 +610,7 @@
   text-align: left;
   place-items: start;
   color: var(--training-text-muted);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .errorBanner {
@@ -656,7 +618,7 @@
   margin-bottom: 1rem;
   color: var(--training-danger-strong);
   background: var(--training-danger-soft);
-  border: 1px solid color-mix(in srgb, var(--training-danger) 28%, var(--training-border));
+  border: 1px solid var(--training-border);
   border-radius: 0.75rem;
 }
 
@@ -667,8 +629,8 @@
 
 .field span {
   color: var(--training-text-muted);
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .field input,
@@ -854,8 +816,8 @@
 
 .liveBack {
   color: var(--training-text-secondary);
-  font-size: 0.92rem;
-  font-weight: 700;
+  font-size: 0.9375rem;
+  font-weight: 600;
   text-decoration: none;
   width: fit-content;
   border-bottom: 1px solid color-mix(in srgb, var(--training-text-muted) 35%, transparent);
@@ -880,14 +842,14 @@
   margin: 0.15rem 0 0;
   color: var(--muted);
   font-size: 0.95rem;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .liveProgress {
   margin: 0;
   color: var(--muted);
-  font-size: 0.88rem;
+  font-size: 0.9375rem;
 }
 
 .liveExercise {
@@ -898,7 +860,7 @@
   margin: 0 0 0.4rem;
   font-size: clamp(1.35rem, 5.2vw, 1.7rem);
   line-height: 1.15;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.015em;
 }
 
 .liveExerciseMeta {
@@ -908,7 +870,7 @@
   gap: 0.45rem 0.65rem;
   margin: 0;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
 }
 
 .liveBadge {
@@ -919,14 +881,14 @@
   background: var(--training-accent-soft);
   color: var(--training-accent-strong);
   border: 1px solid color-mix(in srgb, var(--training-accent) 28%, transparent);
-  font-size: 0.78rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
+  font-weight: 700;
 }
 
 .liveSectionTitle {
   margin: 0 0 0.35rem;
   font-size: 0.95rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: -0.01em;
 }
 
@@ -937,7 +899,7 @@
 .liveEmptySets {
   margin: 0 0 0.15rem;
   color: var(--muted);
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
 }
 
 .liveSetTable {
@@ -973,13 +935,13 @@
 }
 
 .liveSetNum {
-  font-weight: 800;
+  font-weight: 700;
   color: var(--muted);
 }
 
 .liveSetLoad,
 .liveSetReps {
-  font-weight: 700;
+  font-weight: 600;
   color: var(--ink);
 }
 
@@ -1006,8 +968,8 @@
 
 .liveField span {
   color: var(--muted);
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .liveField input {
@@ -1021,7 +983,7 @@
   border-radius: 0.65rem;
   font: inherit;
   font-size: 1.15rem;
-  font-weight: 700;
+  font-weight: 600;
   cursor: text;
   transition:
     border-color var(--training-ease),
@@ -1042,7 +1004,7 @@
   border-radius: 0.65rem;
   font: inherit;
   font-size: 1rem;
-  font-weight: 700;
+  font-weight: 600;
   accent-color: var(--training-primary);
   cursor: pointer;
   transition:
@@ -1101,7 +1063,7 @@
   color: var(--live-save-text);
   font: inherit;
   font-size: 1.05rem;
-  font-weight: 800;
+  font-weight: 700;
   cursor: pointer;
   box-shadow: 0 1px 0 color-mix(in srgb, #fff 8%, transparent) inset;
 }
@@ -1133,7 +1095,7 @@
   background: var(--training-elevated);
   color: var(--training-text);
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1166,7 +1128,7 @@
   min-height: 2.85rem;
   border-radius: 0.7rem;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1187,7 +1149,7 @@
 .liveNavBtnNext {
   background: var(--training-info-soft);
   color: var(--training-info-strong);
-  border: 1px solid color-mix(in srgb, var(--training-info) 28%, var(--training-border));
+  border: 1px solid var(--training-border);
 }
 
 .liveNavBtnNext:hover:not(:disabled) {
@@ -1293,7 +1255,7 @@
   transform: translateX(-50%);
   font-variant-numeric: tabular-nums;
   font-size: 0.98rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.04em;
 }
 
@@ -1311,14 +1273,14 @@
 
 .workoutHero .liveProgram {
   margin: 0;
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
   color: var(--muted);
 }
 
 .workoutHero .liveProgress {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
@@ -1326,9 +1288,9 @@
   margin: 0.2rem 0 0;
   max-width: 42rem;
   font-size: clamp(1.15rem, 3.8vw, 1.65rem);
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.15;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.015em;
   text-align: center;
 }
 
@@ -1356,23 +1318,23 @@
   align-items: center;
   padding: 0.15rem 0.55rem;
   border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--training-primary) 26%, var(--training-border));
+  border: 1px solid var(--training-border);
   background: var(--training-primary-soft);
   color: var(--training-primary-strong);
-  font-size: 0.78rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
+  font-weight: 700;
 }
 
 .workoutProgressBadgeComplete {
-  border-color: color-mix(in srgb, var(--training-success) 28%, var(--training-border));
+  border-color: var(--training-border);
   background: var(--training-success-soft);
   color: var(--training-success-strong);
 }
 
 .workoutExtraBadge {
   color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .workoutDesktopActions {
@@ -1396,8 +1358,8 @@
   background: transparent;
   color: var(--training-text);
   font: inherit;
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   text-decoration: none;
   cursor: pointer;
   white-space: nowrap;
@@ -1420,8 +1382,8 @@
   background: var(--training-danger-soft);
   color: var(--training-danger-strong);
   font: inherit;
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -1444,7 +1406,7 @@
   color: var(--training-text);
   font: inherit;
   font-size: 1.1rem;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1;
   cursor: pointer;
 }
@@ -1500,7 +1462,7 @@
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   text-align: left;
   text-decoration: none;
   cursor: pointer;
@@ -1526,7 +1488,7 @@
 .editMenuItem + .editMenuDanger,
 a.editMenuItem + .editMenuDanger {
   margin-top: 0.3rem;
-  border-top: 1px solid color-mix(in srgb, var(--training-danger) 25%, var(--training-border));
+  border-top: 1px solid var(--training-border);
   padding-top: 0.55rem;
   border-radius: 0;
 }
@@ -1612,12 +1574,12 @@ a.editMenuItem + .editMenuDanger {
 
 .workoutCarouselPeekName {
   font-size: 0.95rem;
-  font-weight: 750;
+  font-weight: 600;
 }
 
 .workoutCarouselPeekMeta {
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
 }
 
 .workoutSideNav {
@@ -1693,7 +1655,7 @@ a.editMenuItem + .editMenuDanger {
   color: #edf4f0;
   font: inherit;
   font-size: 1.25rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   cursor: pointer;
   opacity: 0.55;
@@ -1724,7 +1686,7 @@ a.editMenuItem + .editMenuDanger {
   display: grid;
   gap: 0.3rem;
   padding: 0.5rem 0.6rem;
-  border: 1px solid color-mix(in srgb, var(--training-info) 22%, var(--training-border));
+  border: 1px solid var(--training-border);
   border-radius: 0.65rem;
   background:
     linear-gradient(165deg, var(--training-info-soft), transparent 60%),
@@ -1741,8 +1703,8 @@ a.editMenuItem + .editMenuDanger {
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 0.86rem;
-  font-weight: 800;
+  font-size: 0.875rem;
+  font-weight: 700;
   cursor: pointer;
   transition: color var(--training-ease), opacity var(--training-ease);
 }
@@ -1784,20 +1746,20 @@ a.editMenuItem + .editMenuDanger {
 .workoutInfoLine {
   margin: 0;
   color: var(--muted);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   line-height: 1.35;
 }
 
 .workoutInfoLine strong {
   color: var(--ink);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .workoutCueList {
   margin: 0.15rem 0 0;
   padding-left: 1.05rem;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   line-height: 1.35;
 }
 
@@ -1808,8 +1770,8 @@ a.editMenuItem + .editMenuDanger {
   background: transparent;
   color: var(--accent);
   font: inherit;
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1824,18 +1786,18 @@ a.editMenuItem + .editMenuDanger {
   justify-content: space-between;
   gap: 0.5rem;
   margin: 0;
-  font-size: 0.88rem;
+  font-size: 0.9375rem;
 }
 
 .workoutSetsCount {
   color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 
 .workoutShell .liveEmptySets {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: 0.875rem;
 }
 
 .workoutShell .liveSetTable {
@@ -1861,7 +1823,7 @@ a.editMenuItem + .editMenuDanger {
     "comment comment comment comment";
   gap: 0.2rem 0.45rem;
   padding: 0.4rem 0.45rem;
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
   min-height: 0;
   align-items: baseline;
 }
@@ -1906,8 +1868,8 @@ a.editMenuItem + .editMenuDanger {
 .workoutShell .liveSetRir {
   grid-area: rir;
   color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 750;
+  font-size: 0.875rem;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -1918,7 +1880,7 @@ a.editMenuItem + .editMenuDanger {
   overflow-wrap: anywhere;
   margin: 0;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   font-style: italic;
   line-height: 1.3;
 }
@@ -1933,7 +1895,7 @@ a.editMenuItem + .editMenuDanger {
   color: var(--muted);
   font: inherit;
   font-size: 0.95rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   cursor: pointer;
 }
@@ -1985,7 +1947,7 @@ a.editMenuItem + .editMenuDanger {
   justify-content: space-between;
   gap: 0.25rem 0.6rem;
   margin-bottom: 0.3rem;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .workoutHistoryHead span {
@@ -2004,13 +1966,13 @@ a.editMenuItem + .editMenuDanger {
 .workoutHistoryCopied {
   margin: 0;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.8125rem;
   line-height: 1.35;
 }
 
 .workoutHistoryCopied {
   color: var(--training-success-strong);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .workoutHistorySets li:not(.workoutHistorySetRow) {
@@ -2019,8 +1981,8 @@ a.editMenuItem + .editMenuDanger {
   grid-template-columns: minmax(0, 1fr);
   gap: 0.15rem;
   align-items: baseline;
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .workoutHistorySetRow {
@@ -2065,7 +2027,7 @@ a.editMenuItem + .editMenuDanger {
   background: var(--training-surface);
   color: var(--training-text);
   font: inherit;
-  font-size: 0.76rem;
+  font-size: 0.8125rem;
   cursor: pointer;
 }
 
@@ -2095,7 +2057,7 @@ a.editMenuItem + .editMenuDanger {
   display: grid;
   gap: 0.25rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
@@ -2110,7 +2072,7 @@ a.editMenuItem + .editMenuDanger {
   background: var(--training-surface-2);
   color: var(--training-text);
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
 }
 
 .workoutHistoryEditForm textarea {
@@ -2126,7 +2088,7 @@ a.editMenuItem + .editMenuDanger {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   line-height: 1.4;
 }
 
@@ -2142,7 +2104,7 @@ a.editMenuItem + .editMenuDanger {
   background: transparent;
   color: inherit;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   text-align: left;
   cursor: pointer;
 }
@@ -2170,7 +2132,7 @@ a.editMenuItem + .editMenuDanger {
   white-space: pre-wrap;
   display: block;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.8125rem;
   font-style: italic;
   font-weight: 500;
 }
@@ -2178,7 +2140,7 @@ a.editMenuItem + .editMenuDanger {
 .liveSetClock {
   grid-column: 1 / -1;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2197,7 +2159,7 @@ a.editMenuItem + .editMenuDanger {
   justify-content: space-between;
   gap: 0.75rem;
   color: var(--training-text-secondary);
-  font-size: 0.86rem;
+  font-size: 0.875rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2227,8 +2189,8 @@ a.editMenuItem + .editMenuDanger {
 .energyLine {
   margin: 0.35rem 0 0;
   color: var(--training-text-secondary);
-  font-size: 0.82rem;
-  font-weight: 650;
+  font-size: 0.875rem;
+  font-weight: 600;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
 }
@@ -2237,11 +2199,11 @@ a.editMenuItem + .editMenuDanger {
   margin: 0.4rem 0 0;
   padding: 0.35rem 0.55rem;
   border-radius: 0.55rem;
-  border: 1px solid color-mix(in srgb, var(--training-warning) 28%, var(--training-border));
+  border: 1px solid var(--training-border);
   background: var(--training-warning-soft);
   color: var(--training-warning-strong);
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   line-height: 1.35;
 }
 
@@ -2313,7 +2275,7 @@ a.editMenuItem + .editMenuDanger {
 .workoutFinishCard li {
   margin: 0;
   color: var(--muted);
-  font-size: 0.86rem;
+  font-size: 0.875rem;
   line-height: 1.4;
 }
 
@@ -2340,7 +2302,7 @@ a.editMenuItem + .editMenuDanger {
 
 @media (hover: hover) and (pointer: fine) {
   .panel:hover {
-    border-color: color-mix(in srgb, var(--training-primary) 24%, var(--training-border));
+    border-color: var(--training-border);
     box-shadow:
       0 0.45rem 1.1rem color-mix(in srgb, var(--training-shadow) 82%, transparent),
       inset 0 1px 0 color-mix(in srgb, #fff 3%, transparent);
@@ -2367,8 +2329,8 @@ a.editMenuItem + .editMenuDanger {
   background: var(--training-danger-soft);
   color: var(--training-danger-strong);
   font: inherit;
-  font-size: 0.86rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -2432,7 +2394,7 @@ a.editMenuItem + .editMenuDanger {
     color: var(--training-text);
     font: inherit;
     font-size: 1.1rem;
-    font-weight: 800;
+    font-weight: 700;
     cursor: pointer;
     align-self: center;
   }
@@ -2620,11 +2582,11 @@ a.editMenuItem + .editMenuDanger {
   background: var(--soft);
   border: 1px solid var(--line);
   border-radius: 0.55rem;
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
 }
 
 .setNum {
-  font-weight: 800;
+  font-weight: 700;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -2633,7 +2595,7 @@ a.editMenuItem + .editMenuDanger {
   display: flex;
   flex-wrap: wrap;
   gap: 0.35rem 0.65rem;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2646,7 +2608,7 @@ a.editMenuItem + .editMenuDanger {
 .setRowActions .textButton {
   min-height: 2rem;
   padding: 0.2rem 0.35rem;
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
 }
 
 .setCard {
@@ -2697,8 +2659,8 @@ a.editMenuItem + .editMenuDanger {
   background: var(--training-elevated);
   color: var(--training-text-muted);
   font: inherit;
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -2742,8 +2704,8 @@ a.editMenuItem + .editMenuDanger {
 .bulkStepLabel {
   margin: 0;
   color: var(--muted);
-  font-size: 0.75rem;
-  font-weight: 800;
+  font-size: 0.8125rem;
+  font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
@@ -2777,7 +2739,7 @@ a.editMenuItem + .editMenuDanger {
 .selectHint {
   margin: 0.15rem 0 0;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
 }
 
 .denseCardActions {
@@ -2794,7 +2756,7 @@ a.editMenuItem + .editMenuDanger {
 .denseCardActions .archiveButton {
   min-height: 2.35rem;
   padding: 0.45rem 0.75rem;
-  font-size: 0.86rem;
+  font-size: 0.875rem;
 }
 
 .sectionSplit {
@@ -2824,21 +2786,21 @@ a.editMenuItem + .editMenuDanger {
 .metaGrid > div { display: grid; gap: 0.15rem; }
 .metaGrid dt {
   color: var(--muted);
-  font-size: 0.68rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
 .metaGrid dd {
   margin: 0;
-  font-size: 0.9rem;
-  font-weight: 700;
+  font-size: 0.9375rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
 .sessionPaceMeta { grid-column: 1 / -1; }
 .sessionPaceValues { display: grid; gap: 0.2rem; }
-.sessionPaceNote { display: block; margin-top: 0.25rem; color: var(--muted); font-size: 0.72rem; font-weight: 500; line-height: 1.4; }
+.sessionPaceNote { display: block; margin-top: 0.25rem; color: var(--muted); font-size: 0.8125rem; font-weight: 500; line-height: 1.4; }
 
 .sessionMatchPanel {
   min-width: 0;
@@ -2875,7 +2837,7 @@ a.editMenuItem + .editMenuDanger {
   border-bottom: 1px solid color-mix(in srgb, var(--training-text-muted) 40%, transparent);
   border-radius: 0;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   line-height: inherit;
   text-decoration: none;
   cursor: pointer;
@@ -2909,8 +2871,8 @@ a.editMenuItem + .editMenuDanger {
   justify-self: start;
   width: fit-content;
   color: var(--training-info-strong);
-  font-size: 0.84rem;
-  font-weight: 700;
+  font-size: 0.875rem;
+  font-weight: 600;
   text-underline-offset: 0.18em;
 }
 
@@ -2925,8 +2887,8 @@ a.editMenuItem + .editMenuDanger {
   border: 1px solid var(--training-border);
   border-radius: 0.6rem;
   font: inherit;
-  font-size: 0.78rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   cursor: pointer;
   transition:
     background var(--training-ease),
@@ -2988,7 +2950,7 @@ a.editMenuItem + .editMenuDanger {
     min-height: 2.5rem;
     place-items: center;
     padding: 0.45rem 0.58rem;
-    font-size: 0.8rem;
+    font-size: 0.8125rem;
   }
 }
 
@@ -3016,7 +2978,7 @@ a.editMenuItem + .editMenuDanger {
     min-height: 2.5rem;
     place-items: center;
     padding: 0.35rem 0.08rem;
-    font-size: 0.7rem;
+    font-size: 0.8125rem;
     line-height: 1.15;
   }
 }
@@ -3096,7 +3058,7 @@ a.editMenuItem + .editMenuDanger {
   align-items: stretch;
 }
 .liveSetRowEditing .liveSetSurface { grid-template-columns: minmax(0, 1fr); }
-.liveSetRowEditing .liveSetNum { font-size: 0.82rem; }
+.liveSetRowEditing .liveSetNum { font-size: 0.875rem; }
 .liveSetRowEditing .liveSetInlineEditor { grid-column: 1 / -1; margin: 0; }
 .liveSetInlineEditor .liveFields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
 .liveSetInlineEditor .liveField input { min-height: 2.6rem; padding: 0.55rem 0.65rem; font-size: 1rem; }
@@ -3162,12 +3124,12 @@ a.editMenuItem + .editMenuDanger {
 
 .trainingHubPage .header h1 {
   font-size: clamp(2.25rem, 4vw, 3.15rem);
-  letter-spacing: -0.045em;
+  letter-spacing: -0.015em;
 }
 
 .trainingHubPage .eyebrow {
   color: var(--training-primary-strong);
-  letter-spacing: 0.12em;
+  letter-spacing: 0.05em;
 }
 
 .trainingHubPage .intro {
@@ -3201,10 +3163,10 @@ a.editMenuItem + .editMenuDanger {
 
 .trainingHubPage .panelHeader h2 {
   font-size: 1.08rem;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.015em;
 }
 
-.trainingHubPage .panelHeader p { font-size: 0.82rem; }
+.trainingHubPage .panelHeader p { font-size: 0.875rem; }
 .trainingHubPage .panelBody { padding: 0.95rem 1.15rem 1.1rem; }
 .trainingHubPage .panelAttention .panelBody { min-height: 7.7rem; box-sizing: border-box; }
 
@@ -3231,7 +3193,7 @@ a.editMenuItem + .editMenuDanger {
 }
 
 .trainingHubPage .panelPrograms {
-  border-color: color-mix(in srgb, var(--training-warning) 22%, var(--training-border));
+  border-color: var(--training-border);
   background:
     linear-gradient(145deg, color-mix(in srgb, var(--training-warning) 5%, transparent), transparent 58%),
     var(--training-surface);
@@ -3242,7 +3204,7 @@ a.editMenuItem + .editMenuDanger {
 }
 
 .trainingHubPage .panelRecent {
-  border-color: color-mix(in srgb, var(--training-success) 26%, var(--training-border));
+  border-color: var(--training-border);
   background:
     linear-gradient(145deg, color-mix(in srgb, var(--training-success) 5%, transparent), transparent 58%),
     var(--training-surface);
@@ -3291,7 +3253,7 @@ a.editMenuItem + .editMenuDanger {
   border-left: 2px solid color-mix(in srgb, var(--training-success) 55%, var(--training-border));
 }
 
-.trainingHubPage .cardMeta { font-size: 0.81rem; }
+.trainingHubPage .cardMeta { font-size: 0.8125rem; }
 .trainingHubPage .energyLine { color: var(--training-info-strong); }
 .trainingHubPage .panelPrograms .primaryButton { min-height: 2.7rem; }
 .trainingHubPage .stepperCardActions { padding-top: 0.35rem; border-top: 1px solid color-mix(in srgb, var(--training-border) 72%, transparent); }
@@ -3305,7 +3267,7 @@ a.editMenuItem + .editMenuDanger {
   padding-top: 0.75rem;
   border-top: 1px solid color-mix(in srgb, var(--training-border) 82%, transparent);
   color: var(--training-text-secondary);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3318,7 +3280,7 @@ a.editMenuItem + .editMenuDanger {
   background: var(--training-elevated);
   color: var(--training-text);
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
   transition: background var(--training-ease), border-color var(--training-ease), color var(--training-ease), transform var(--training-ease);
 }
@@ -3343,8 +3305,8 @@ a.editMenuItem + .editMenuDanger {
 
 .workoutHistorySetBtn time {
   color: var(--training-info-strong);
-  font-size: 0.74rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -3365,7 +3327,7 @@ a.editMenuItem + .editMenuDanger {
 
 @media (max-width: 620px) {
   .trainingHubPage .header { gap: 0.85rem; padding-bottom: 1rem; }
-  .trainingHubPage .header h1 { font-size: clamp(2rem, 9vw, 2.65rem); }
+  .trainingHubPage .header h1 { font-size: clamp(1.9rem, 8vw, 2.4rem); }
   .trainingHubPage .header .rowActions > * { flex: 1 1 9rem; }
   .trainingHubPage .panelHeader { align-items: flex-start; padding: 0.85rem 0.9rem; }
   .trainingHubPage .panelBody { padding: 0.8rem 0.9rem 0.95rem; }
@@ -3411,8 +3373,8 @@ a.editMenuItem + .editMenuDanger {
 }
 .paginationSummary {
   color: var(--training-text-muted);
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 .paginationControls {
   display: flex;
@@ -3492,8 +3454,8 @@ a.editMenuItem + .editMenuDanger {
   padding: 0.35rem 0.65rem;
   color: var(--training-text-muted);
   background: var(--training-elevated);
-  font-size: 0.76rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 .accountingState[data-state="current"] { color: #9de5cd; border-color: color-mix(in srgb, #6dc8a9 40%, var(--training-border)); }
 .accountingState[data-state="stale"] { color: #ffca88; border-color: color-mix(in srgb, #e7a34e 45%, var(--training-border)); }
@@ -3526,59 +3488,59 @@ a.editMenuItem + .editMenuDanger {
 .accountingMetric:hover { background: color-mix(in srgb, var(--accounting-tone) 8%, transparent); }
 .accountingMetricHead { display: flex; align-items: center; gap: 0.45rem; min-width: 0; }
 .accountingMetricMark { width: 0.5rem; height: 0.5rem; flex: 0 0 auto; border-radius: 50%; background: var(--accounting-tone); }
-.accountingMetricHead h3 { margin: 0; color: var(--training-text-secondary); font-size: 0.8rem; font-weight: 650; line-height: 1.35; }
-.accountingAvailability { margin-left: auto; flex: 0 0 auto; color: var(--training-text-muted); font-size: 0.66rem; font-weight: 700; }
+.accountingMetricHead h3 { margin: 0; color: var(--training-text-secondary); font-size: 0.8125rem; font-weight: 600; line-height: 1.35; }
+.accountingAvailability { margin-left: auto; flex: 0 0 auto; color: var(--training-text-muted); font-size: 0.8125rem; font-weight: 600; }
 .accountingAvailability[data-state="partial"] { color: var(--training-warning-strong); }
 .accountingAvailability[data-state="unavailable"] { color: var(--training-text-muted); }
 .accountingMetricValue { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.55rem; margin: 0.48rem 0 0; }
-.accountingMetricValue strong { color: var(--training-text); font-size: clamp(1.3rem, 2.1vw, 1.72rem); font-weight: 720; letter-spacing: -0.035em; line-height: 1.05; overflow-wrap: anywhere; }
-.accountingMetricValue span { color: var(--training-text-muted); font-size: 0.72rem; }
-.accountingMetricCoverage { margin: 0.36rem 0 0; color: var(--training-text-muted); font-size: 0.69rem; line-height: 1.35; }
-.accountingBodyweightNote { margin-top: 0.65rem; border-left: 2px solid #d4a07a; padding: 0.35rem 0.65rem; color: var(--training-text-secondary); background: color-mix(in srgb, #d4a07a 5%, transparent); font-size: 0.75rem; line-height: 1.4; overflow-wrap: anywhere; }
+.accountingMetricValue strong { color: var(--training-text); font-size: clamp(1.3rem, 2.1vw, 1.72rem); font-weight: 600; letter-spacing: -0.015em; line-height: 1.05; overflow-wrap: anywhere; }
+.accountingMetricValue span { color: var(--training-text-muted); font-size: 0.8125rem; }
+.accountingMetricCoverage { margin: 0.36rem 0 0; color: var(--training-text-muted); font-size: 0.8125rem; line-height: 1.35; }
+.accountingBodyweightNote { margin-top: 0.65rem; border-left: 2px solid #d4a07a; padding: 0.35rem 0.65rem; color: var(--training-text-secondary); background: color-mix(in srgb, #d4a07a 5%, transparent); font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; }
 .accountingBreakdown { margin-top: 0.8rem; min-width: 0; }
 .accountingBreakdown details { border-top: 1px solid var(--training-border); padding-top: 0.55rem; }
-.accountingBreakdown summary { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; min-height: 2.65rem; cursor: pointer; color: var(--training-text); font-size: 0.86rem; font-weight: 680; transition: color var(--training-ease); }
+.accountingBreakdown summary { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; min-height: 2.65rem; cursor: pointer; color: var(--training-text); font-size: 0.875rem; font-weight: 600; transition: color var(--training-ease); }
 .accountingBreakdown summary:hover { color: var(--training-primary-strong); }
 .accountingBreakdown summary:focus-visible { outline: 2px solid var(--training-focus); outline-offset: 3px; border-radius: 0.25rem; }
-.accountingBreakdownCount { display: grid; place-items: center; min-width: 1.55rem; height: 1.55rem; padding: 0 0.25rem; border-radius: 999px; color: var(--training-text-secondary); background: var(--training-elevated); font-size: 0.7rem; }
+.accountingBreakdownCount { display: grid; place-items: center; min-width: 1.55rem; height: 1.55rem; padding: 0 0.25rem; border-radius: 999px; color: var(--training-text-secondary); background: var(--training-elevated); font-size: 0.8125rem; }
 .accountingBreakdownList { display: grid; gap: 0.72rem; margin-top: 0.45rem; }
 .accountingBreakdownExercise { min-width: 0; }
-.accountingBreakdownExercise h3 { margin: 0 0 0.28rem; color: var(--training-text-secondary); font-size: 0.78rem; font-weight: 680; overflow-wrap: anywhere; }
+.accountingBreakdownExercise h3 { margin: 0 0 0.28rem; color: var(--training-text-secondary); font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
 .accountingBreakdownSetGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 0.38rem; }
 .accountingBreakdownRow { min-width: 0; border: 1px solid var(--training-border); border-radius: 0.58rem; padding: 0.42rem 0.5rem; background: color-mix(in srgb, var(--training-elevated) 72%, transparent); transition: border-color var(--training-ease), background var(--training-ease), transform var(--training-ease); }
 .accountingBreakdownRow:hover { border-color: var(--training-border-strong); background: var(--training-elevated); }
-.accountingBreakdownSetLine { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.08rem 0.4rem; margin: 0; color: var(--training-text-muted); font-size: 0.66rem; line-height: 1.3; }
-.accountingBreakdownSetLine strong { color: var(--training-text); font-size: 0.75rem; font-weight: 680; overflow-wrap: anywhere; }
+.accountingBreakdownSetLine { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.08rem 0.4rem; margin: 0; color: var(--training-text-muted); font-size: 0.8125rem; line-height: 1.3; }
+.accountingBreakdownSetLine strong { color: var(--training-text); font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
 .accountingContributionList { list-style: none; display: grid; gap: 0.32rem; margin: 0; padding: 0; }
 .accountingBreakdownContribution { min-width: 0; padding-top: 0.22rem; border-top: 1px solid var(--training-border); }
-.accountingBreakdownContributionLine { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 0.12rem 0.35rem; font-size: 0.68rem; }
-.accountingBreakdownContributionLine > strong { color: var(--training-text-secondary); font-size: 0.66rem; font-weight: 650; }
-.accountingBreakdownContributionLine .accountingContributionValue { min-width: 0; color: var(--training-text); font-size: 0.69rem; text-align: right; overflow-wrap: anywhere; }
-.accountingBreakdownContributionLine .accountingAvailability { margin-left: 0; font-size: 0.58rem; }
-.accountingBreakdownUnavailableReason { display: block; margin-top: 0.1rem; color: var(--training-warning-strong); font-size: 0.62rem; line-height: 1.25; overflow-wrap: anywhere; }
-.accountingBreakdownMeta { margin-top: 0.13rem; color: var(--training-text-muted); font-size: 0.61rem; line-height: 1.3; }
+.accountingBreakdownContributionLine { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 0.12rem 0.35rem; font-size: 0.8125rem; }
+.accountingBreakdownContributionLine > strong { color: var(--training-text-secondary); font-size: 0.8125rem; font-weight: 600; }
+.accountingBreakdownContributionLine .accountingContributionValue { min-width: 0; color: var(--training-text); font-size: 0.8125rem; text-align: right; overflow-wrap: anywhere; }
+.accountingBreakdownContributionLine .accountingAvailability { margin-left: 0; font-size: 0.8125rem; }
+.accountingBreakdownUnavailableReason { display: block; margin-top: 0.1rem; color: var(--training-warning-strong); font-size: 0.8125rem; line-height: 1.25; overflow-wrap: anywhere; }
+.accountingBreakdownMeta { margin-top: 0.13rem; color: var(--training-text-muted); font-size: 0.8125rem; line-height: 1.3; }
 .accountingBreakdownMeta summary { width: max-content; max-width: 100%; min-height: 0; justify-content: flex-start; gap: 0.2rem; font-size: inherit; font-weight: 520; color: var(--training-text-muted); }
 .accountingBreakdownMeta summary:hover { color: var(--training-text-secondary); }
 .accountingBreakdownMeta summary:focus-visible { outline: 2px solid var(--training-focus); outline-offset: 2px; border-radius: 0.2rem; }
 .accountingBreakdownMeta > div { display: grid; gap: 0.1rem; padding: 0.2rem 0 0 0.6rem; overflow-wrap: anywhere; }
 .accountingRefreshRow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.85rem; margin-top: 0.85rem; }
-.accountingRefreshRow > span { color: var(--training-text-muted); font-size: 0.72rem; line-height: 1.4; }
+.accountingRefreshRow > span { color: var(--training-text-muted); font-size: 0.8125rem; line-height: 1.4; }
 .asymmetricEntry { grid-column: 1 / -1; min-width: 0; }
-.asymmetricEntry summary { min-height: 2.5rem; display: flex; align-items: center; cursor: pointer; color: var(--training-text-muted); font-size: 0.82rem; }
+.asymmetricEntry summary { min-height: 2.5rem; display: flex; align-items: center; cursor: pointer; color: var(--training-text-muted); font-size: 0.875rem; }
 .asymmetricFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
 .loadConfigEditor { min-width: 0; border-top: 1px solid var(--training-border); padding-top: 0.65rem; }
-.loadConfigToggle { min-height: 2.65rem; padding: 0.4rem 0; border: 0; background: transparent; color: var(--training-primary); text-align: left; font: inherit; font-size: 0.82rem; font-weight: 700; cursor: pointer; }
+.loadConfigToggle { min-height: 2.65rem; padding: 0.4rem 0; border: 0; background: transparent; color: var(--training-primary); text-align: left; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
 .loadConfigToggle:hover { color: var(--training-primary-strong); }
 .loadConfigToggle:focus-visible { outline: 2px solid var(--training-focus); outline-offset: 3px; border-radius: 0.25rem; }
 .loadConfigBody { display: grid; gap: 0.75rem; min-width: 0; padding: 0.15rem 0 0.5rem; }
 .loadConfigFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
 .loadConfigNote,
-.loadConfigCurrent { margin: 0; color: var(--training-text-muted); font-size: 0.75rem; line-height: 1.45; overflow-wrap: anywhere; }
+.loadConfigCurrent { margin: 0; color: var(--training-text-muted); font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; }
 .loadConfigPercentField { display: flex; align-items: center; gap: 0.55rem; max-width: 12rem; }
 .loadConfigPercentField input { flex: 1; min-width: 0; }
-.loadConfigPercentField > span { color: var(--training-text-muted); font-size: 0.85rem; }
-.loadConfigExplanation { margin: 0; color: var(--training-text-secondary); font-size: 0.78rem; line-height: 1.45; }
-.loadConfigPreview { margin: 0; padding: 0.6rem 0.7rem; border: 1px solid var(--training-border); border-radius: 0.55rem; background: var(--training-surface); color: var(--training-text); font-size: 0.82rem; line-height: 1.45; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.loadConfigPercentField > span { color: var(--training-text-muted); font-size: 0.875rem; }
+.loadConfigExplanation { margin: 0; color: var(--training-text-secondary); font-size: 0.8125rem; line-height: 1.45; }
+.loadConfigPreview { margin: 0; padding: 0.6rem 0.7rem; border: 1px solid var(--training-border); border-radius: 0.55rem; background: var(--training-surface); color: var(--training-text); font-size: 0.875rem; line-height: 1.45; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .loadConfigCurrent { color: #9de5cd; }
 .loadConfigBody select,
 .loadConfigBody input { box-sizing: border-box; max-width: 100%; }
@@ -3623,7 +3585,7 @@ a.editMenuItem + .editMenuDanger {
 }
 
 .programViewMeta dt {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--text-muted, #8a9a93);
 }
 
@@ -3646,7 +3608,7 @@ a.editMenuItem + .editMenuDanger {
 .cardOpenable { position: relative; }
 .cardOpenLink { color: inherit; text-decoration: none; }
 .cardOpenLink::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
-.cardOpenable:hover { border-color: color-mix(in srgb, var(--accent) 30%, var(--line)); }
+.cardOpenable:hover { border-color: var(--line); }
 .cardOpenable .denseCardActions { position: relative; z-index: 1; }
 .cardOpenLink:focus-visible { outline: none; }
 .cardOpenable:has(.cardOpenLink:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }

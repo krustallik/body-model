@@ -126,7 +126,7 @@ const EMPTY_DIAGNOSTICS: DiagnosticsDto = {
   ],
 };
 
-type DiagnosticsRequestError = Error & { code?: string };
+type DiagnosticsRequestError = Error & { code?: string; prerequisites?: { missingProfileFields: string[]; weighInCount: number } };
 
 const number = (value: number | null, digits = 0) => value === null ? "—" : value.toFixed(digits);
 
@@ -316,6 +316,7 @@ export function DiagnosticsClient() {
   const [refreshStage, setRefreshStage] = useState<string | null>(null);
   const [diagnosticsCurrent, setDiagnosticsCurrent] = useState(false);
   const [energyWindowDays, setEnergyWindowDays] = useState<7 | 14 | 28>(28);
+  const [prerequisites, setPrerequisites] = useState<DiagnosticsRequestError["prerequisites"] | null>(null);
 
   const loadDiagnostics = useCallback(async (signal?: AbortSignal) => {
     const response = await fetchCurrentModelRead("/api/diagnostics", {
@@ -325,7 +326,11 @@ export function DiagnosticsClient() {
       const failure = new Error(response.status === 404
         ? (uk ? "Немає активної моделі." : "No active model.")
         : (uk ? "Не вдалося завантажити діагностику." : "Could not load diagnostics."));
-      if (response.status === 404) failure.name = "NoActiveModelDiagnosticsError";
+      if (response.status === 404) {
+        failure.name = "NoActiveModelDiagnosticsError";
+        const body = await response.json().catch(() => null) as { prerequisites?: DiagnosticsRequestError["prerequisites"] } | null;
+        (failure as DiagnosticsRequestError).prerequisites = body?.prerequisites;
+      }
       throw failure;
     }
     return response.json() as Promise<DiagnosticsDto>;
@@ -354,6 +359,7 @@ export function DiagnosticsClient() {
           setData(EMPTY_DIAGNOSTICS);
           setDiagnosticsCurrent(true);
           setNoActiveModel(true);
+          setPrerequisites(failure.prerequisites ?? null);
         }
         setError(cause instanceof ModelRefreshPendingError
           ? (uk ? "Розрахунок ще триває. Можна повторити перевірку." : "The calculation is still updating. You can check again.")
@@ -673,6 +679,7 @@ export function DiagnosticsClient() {
     : false;
   const modelStatus = data ? summarizeModelStatus({
     data, needsRecalculation, uk, formatDate: (value) => formatDiagnosticDate(value, intlLocale),
+    noModel: noActiveModel ? (prerequisites ?? { missingProfileFields: [], weighInCount: 1 }) : null,
   }) : null;
   const energy = energyForWindow(data, energyWindowDays);
   const actionLabel = noActiveModel ? noActiveCopy.primaryAction : recalculateCopy.action;
@@ -685,7 +692,7 @@ export function DiagnosticsClient() {
       <div><p className={styles.eyebrow}>{uk ? "Діагностика · не оцінка здоров’я" : "Diagnostics · not a health score"}</p><h1>{uk ? "Що модель знає — і чого не знає." : "What the model knows—and what it does not."}</h1></div>
     </header>
     {!hasCurrentDiagnostics && !error && !refreshPending && !recalculating && <section className={styles.loading} role="status" aria-live="polite">{uk ? "Завантажуємо стан моделі…" : "Loading model status…"}</section>}
-    {error && <section className={styles.error} role="status"><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : noActiveModel ? (uk ? "Модель ще не створена" : "Model not created yet") : (uk ? "Діагностика недоступна" : "Diagnostics unavailable")}</strong><span>{error}</span><div className={styles.actions}>
+    {error && !(noActiveModel && hasCurrentDiagnostics) && <section className={styles.error} role="status"><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : noActiveModel ? (uk ? "Модель ще не створена" : "Model not created yet") : (uk ? "Діагностика недоступна" : "Diagnostics unavailable")}</strong><span>{error}</span><div className={styles.actions}>
       {!noActiveModel && <button type="button" disabled={recalculating} onClick={() => { setError(null); setReadAttempt((value) => value + 1); }}>{uk ? "Повторити перевірку" : "Check again"}</button>}
       <button type="button" disabled={recalculating} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button><Link href="/dashboard">{uk ? "Перейти до огляду" : "Go to dashboard"}</Link><Link href="/history">{uk ? "Додати дані" : "Add data"}</Link></div></section>}
     {recalculating || (refreshPending && !error) ? (
@@ -707,7 +714,7 @@ export function DiagnosticsClient() {
         <div className={styles.actions}><Link href="/forecast">{uk ? "Відкрити прогноз" : "Open forecast"}</Link><Link href="/history">{uk ? "Перевірити історію" : "Review history"}</Link></div>
       </section>}
       <section className={styles.recalculateBanner} aria-label={actionLabel}>
-        <div><strong>{diagnosticsRecalculateTitle({ noActiveModel, needsRecalculation, daysModeled: data.dataContinuity.modeledDayCount }, locale)}<HelpTip>{uk ? "Кнопка бере записи з таблиці «Історія», заново рахує фізіологічну модель, зберігає результат і за потреби сама оцінює стан після пропуску для Діагностики, Прогнозу та Цілі. Самі записи здоров’я вона не змінює." : "This reads Health History, recalculates the physiology model, saves results, and when needed estimates state after a data gap for Diagnostics, Forecast, and Goal. It does not edit health records."}</HelpTip></strong><span>{noActiveModel ? noActiveCopy.detail : recalculateCopy.hint}</span>{error && noActiveModel && <span>{error}</span>}</div>
+        <div><strong>{diagnosticsRecalculateTitle({ noActiveModel, needsRecalculation, daysModeled: data.dataContinuity.modeledDayCount }, locale)}<HelpTip>{uk ? "Кнопка бере записи з таблиці «Історія», заново рахує фізіологічну модель, зберігає результат і за потреби сама оцінює стан після пропуску для Діагностики, Прогнозу та Цілі. Самі записи здоров’я вона не змінює." : "This reads Health History, recalculates the physiology model, saves results, and when needed estimates state after a data gap for Diagnostics, Forecast, and Goal. It does not edit health records."}</HelpTip></strong><span>{noActiveModel ? noActiveCopy.detail : recalculateCopy.hint}</span>{error && noActiveModel && error !== (uk ? "Немає активної моделі." : "No active model.") && <span>{error}</span>}</div>
         <button type="button" className={styles.recalculatePrimary} disabled={recalculating || refreshPending} aria-busy={recalculating} onClick={() => void runRecalculate()}>{recalculating ? actionLoadingLabel : actionLabel}</button>
       </section>
       {actionComplete ? (

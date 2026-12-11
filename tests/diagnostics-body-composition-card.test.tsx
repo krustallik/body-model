@@ -673,6 +673,22 @@ describe("DiagnosticsClient body-composition card", () => {
     expect(screen.getAllByRole("button", { name: "Перерахувати модель" }).length).toBeGreaterThan(0);
   }, 7000);
 
+  it("tells a person without a model what the first model still needs", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === "/api/diagnostics") {
+        return Response.json({ error: "no_active_episode", prerequisites: { missingProfileFields: ["heightCm"], weighInCount: 0 } }, { status: 404 });
+      }
+      throw new Error(`Unexpected diagnostics request: ${String(input)}`);
+    }));
+    render(<DiagnosticsClient />);
+    expect(await screen.findByText("Модель ще не створена")).toBeTruthy();
+    expect(screen.getByText("Прогноз недоступний")).toBeTruthy();
+    expect(screen.getByText("У профілі бракує: зріст.")).toBeTruthy();
+    expect(screen.getByText("Немає жодного зважування.")).toBeTruthy();
+    expect(screen.getByText(/загальними формулами/)).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Запустити модель" })).toHaveLength(1);
+  });
+
   it("shows maintenance and resting energy for a chosen 7, 14 or 28 day period", async () => {
     const dto = diagnosticsDto();
     dto.energyWindows = [

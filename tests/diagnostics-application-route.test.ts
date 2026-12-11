@@ -9,6 +9,10 @@ const authAccess = vi.hoisted(() => ({
 }));
 vi.mock("@/modules/model-diagnostics/model-diagnostics.service", () => services);
 vi.mock("@/modules/auth/access", () => authAccess);
+const prerequisites = vi.hoisted(() => ({
+  getModelPrerequisites: vi.fn(),
+}));
+vi.mock("@/modules/model-episodes/model-prerequisites", () => prerequisites);
 
 import { GET } from "@/app/api/diagnostics/route";
 import { NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
@@ -18,6 +22,7 @@ describe("diagnostics application route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     authAccess.getSessionPrincipal.mockResolvedValue({ profileId: 42, userId: "user-42", method: "session" });
+    prerequisites.getModelPrerequisites.mockResolvedValue({ missingProfileFields: ["heightCm"], weighInCount: 0 });
   });
 
   it("returns the compact diagnostic projection", async () => {
@@ -29,7 +34,18 @@ describe("diagnostics application route", () => {
 
   it("maps missing model and hides unexpected errors", async () => {
     services.getModelDiagnostics.mockRejectedValueOnce(new NoActiveModelEpisodeError());
-    expect((await GET(new Request("http://localhost/api/diagnostics"))).status).toBe(404);
+    const missing = await GET(new Request("http://localhost/api/diagnostics"));
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toEqual({
+      error: "no_active_episode",
+      prerequisites: { missingProfileFields: ["heightCm"], weighInCount: 0 },
+    });
+    expect(prerequisites.getModelPrerequisites).toHaveBeenCalledWith(42);
+    services.getModelDiagnostics.mockRejectedValueOnce(new NoActiveModelEpisodeError());
+    prerequisites.getModelPrerequisites.mockRejectedValueOnce(new Error("db down"));
+    const degraded = await GET(new Request("http://localhost/api/diagnostics"));
+    expect(degraded.status).toBe(404);
+    expect(await degraded.json()).toEqual({ error: "no_active_episode" });
     services.getModelDiagnostics.mockRejectedValueOnce(new Error("database secret"));
     const response = await GET(new Request("http://localhost/api/diagnostics"));
     expect(response.status).toBe(500);

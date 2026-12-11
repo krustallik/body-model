@@ -74,6 +74,26 @@ describe("model readiness summary", () => {
       .toBe("Поточну оцінку не оновлено після останніх записів.");
   });
 
+  it("says exactly what a first model still needs when there is no model", () => {
+    const missing = summarizeModelStatus({
+      data: dto({ allowed: false, reasons: ["current-state-unavailable"], modeledDayCount: 0 }),
+      needsRecalculation: false, uk: true, formatDate: (value) => value,
+      noModel: { missingProfileFields: ["sex", "heightCm"], weighInCount: 0 },
+    });
+    expect(missing).toMatchObject({ level: "blocked", title: "Модель ще не створена", forecast: "Прогноз недоступний" });
+    expect(missing.problems).toEqual(["У профілі бракує: стать, зріст.", "Немає жодного зважування."]);
+    expect(missing.fixes[0]).toContain("Запустити модель");
+    expect(missing.note).toContain("загальними формулами");
+
+    const ready = summarizeModelStatus({
+      data: dto({ allowed: false, reasons: ["current-state-unavailable"], modeledDayCount: 0 }),
+      needsRecalculation: false, uk: true, formatDate: (value) => value,
+      noModel: { missingProfileFields: [], weighInCount: 1 },
+    });
+    expect(ready.problems).toEqual(["Модель ще не створена."]);
+    expect(ready.fixes).toEqual(["Натисніть «Запустити модель»."]);
+  });
+
   it("keeps English copy", () => {
     expect(run(dto({ allowed: false, reasons: ["recovery-degenerate"] }), false, false))
       .toMatchObject({ title: "The model is not ready", forecast: "Forecast unavailable" });

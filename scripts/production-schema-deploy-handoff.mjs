@@ -73,7 +73,7 @@ const CONTENT_BOUND_PATHS = Object.freeze({
 const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
   "prisma/schema.prisma": Object.freeze({
     migrationOriginBlob: "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
-    deployBlob: "2d0a67c2563c382a228c2c4ca67e938c7d68f973",
+    deployBlob: "23a066f6f29d621e3cfeb4141703357fef2c67fd",
   }),
   "src/app/training/exercise-images.ts": Object.freeze({
     migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",

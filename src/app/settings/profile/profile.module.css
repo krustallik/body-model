@@ -1305,3 +1305,15 @@
     width: 100%;
   }
 }
+
+.referenceCount { color: var(--muted); font-weight: 500; }
+.referencePager { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 1rem; }
+.referencePager span { color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; text-align: center; }
+.referencePager button { min-height: 2.75rem; padding: 0.5rem 0.9rem; color: var(--ink); font: inherit; font-weight: 600; background: var(--surface); border: 1px solid var(--line); border-radius: 0.65rem; cursor: pointer; }
+.referencePager button:disabled { opacity: 0.45; cursor: not-allowed; }
+.referencePager button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* The actions row stacks on phones, so the status keeps its content height instead of an 18rem basis. */
+@media (max-width: 620px) {
+  .referenceStatus { flex: 0 0 auto; }
+}

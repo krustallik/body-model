@@ -1,6 +1,7 @@
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
+import { FoodBarcodeTakenError } from "@/modules/food-catalog/food-catalog.postgres";
 import { CreateFoodProductSchema } from "@/modules/food-catalog/food-catalog.schema";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +31,11 @@ export async function POST(request: Request): Promise<Response> {
   try {
     const product = await foodCatalogService.createProfileProduct(principal.profileId, parsed.data);
     return Response.json({ product }, { status: 201, headers: { "cache-control": "no-store" } });
-  } catch {
+  } catch (error) {
+    // One barcode, one product: the client is told which product already owns the code so it can be corrected instead.
+    if (error instanceof FoodBarcodeTakenError) {
+      return Response.json({ error: "barcode_taken", product: error.existing }, { status: 409, headers: { "cache-control": "no-store" } });
+    }
     return Response.json({ error: "internal_error" }, { status: 500 });
   }
 }

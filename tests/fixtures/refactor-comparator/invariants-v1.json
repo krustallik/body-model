@@ -497,7 +497,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": ["postgres-auth-multiuser", "postgres-health-sync-contracts"],
       "inputFiles": [
-        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "b04b894e4960545cfb6bc7ca7f4d34e23b1c1513eca4de591e2e418775e8a106" },
+        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "df1770446235406387b583db5150780d4ee85f559384f7946e56c5bfcb3d3803" },
         { "path": "tests/helpers/legacy-shortcut-owner.ts", "sha256": "d959e9033d0cc4cc612d515121fef6564277cf07737932c82600480b6af7cc63" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },

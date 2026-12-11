@@ -242,7 +242,7 @@ describe("TrainingDayFact PostgreSQL repository", () => {
     expect(hidden.events[0]?.source).toBe("workout");
   });
 
-  it("recomputes diary energy from refreshed Stage 02 mass but keeps readers fail-closed until replay", async () => {
+  it("recomputes diary energy from refreshed Stage 02 mass, serves it while the replay waits and masks it only while a worker runs", async () => {
     const freshDate = "2046-02-10";
     await clean();
     await prisma.dailyHealthData.create({
@@ -324,11 +324,13 @@ describe("TrainingDayFact PostgreSQL repository", () => {
     const initialKcal = (initialShadow.result as { estimatedActiveKcal: number }).estimatedActiveKcal;
     expect(initialKcal).toBeGreaterThan(0);
 
+    // The new accounting snapshot queued a Training generation, but no worker is
+    // rewriting the saved rows yet. The saved estimate stays visible until then.
     const fresh = await facts.forDate(freshDate);
     expect(fresh.events[0]).toMatchObject({
       diaryOnly: true,
-      activeEnergyKcal: null,
-      energySource: "unavailable",
+      activeEnergyKcal: initialKcal,
+      energySource: "bodycast-strength-estimate",
     });
 
     await prisma.dailyHealthData.update({
@@ -350,11 +352,21 @@ describe("TrainingDayFact PostgreSQL repository", () => {
     expect(refreshedKcal).not.toBe(initialKcal);
     const pending = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
     expect(pending.requestedGeneration).toBeGreaterThan(pending.completedGeneration);
-    const stale = await facts.forDate(freshDate);
-    // A newly committed accounting snapshot has a durable pending generation;
-    // readers must not expose the recalculated shadow until that generation
-    // finishes its full publication chain.
-    expect(stale.events[0]).toMatchObject({
+    // A generation that only waits for its slot does not rewrite saved rows, so
+    // the reader keeps serving the saved estimate.
+    const waiting = await facts.forDate(freshDate);
+    expect(waiting.events[0]).toMatchObject({
+      energySource: "bodycast-strength-estimate",
+      activeEnergyKcal: refreshedKcal,
+    });
+    // While a worker holds a live lease on the replay, derived energy is masked
+    // until that generation finishes its full publication chain.
+    await prisma.trainingRefreshJob.update({
+      where: { profileId: 1 },
+      data: { leaseToken: "day-fact-live-lease", leaseUntil: new Date(Date.now() + 10 * 60_000) },
+    });
+    const running = await facts.forDate(freshDate);
+    expect(running.events[0]).toMatchObject({
       energySource: "unavailable",
       activeEnergyKcal: null,
     });

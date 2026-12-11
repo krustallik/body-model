@@ -2485,17 +2485,19 @@ describe("Apple Health sync with PostgreSQL", () => {
     });
     expect(persistedSnapshot.rawPayload).toEqual(sourceDay);
 
+    // A live worker lease means the Training replay is rewriting the saved rows now.
+    const liveLease = { leaseToken: "health-sync-live-lease", leaseUntil: new Date(Date.now() + 10 * 60_000) };
     await prisma.trainingRefreshJob.upsert({
       where: { profileId: 1 },
-      create: { profileId: 1, requestedGeneration: 1, completedGeneration: 0, dirtyFromDate: date, dirtyToDate: date },
-      update: { requestedGeneration: { increment: 1 }, dirtyFromDate: date, dirtyToDate: date },
+      create: { profileId: 1, requestedGeneration: 1, completedGeneration: 0, dirtyFromDate: date, dirtyToDate: date, ...liveLease },
+      update: { requestedGeneration: { increment: 1 }, dirtyFromDate: date, dirtyToDate: date, ...liveLease },
     });
     const edited = await repository.update(date, {
       workouts: [{ id: persistedManual.id, type: "Strength training", startAt, durationMinutes: 45, activeEnergyKcal: 220 }],
     });
     expect(edited?.workouts).toHaveLength(1);
-    // The just-written value is durable, but Health/Training publication is
-    // still pending so the UI's currentness gate must keep derived energy masked.
+    // The just-written value is durable, but the Training replay is still running
+    // so the UI's currentness gate must keep derived energy masked.
     expect(edited?.workouts[0]).toMatchObject({ id: persistedManual.id, activeEnergyKcal: null, manualEditable: true, energySource: "unavailable" });
     expect(await prisma.workout.findUniqueOrThrow({ where: { id: persistedManual.id }, select: { activeEnergyKcal: true } }))
       .toEqual({ activeEnergyKcal: 220 });
@@ -2639,7 +2641,8 @@ describe("Apple Health sync with PostgreSQL", () => {
         dirtyFromDate: oldDate,
         affectedSessionIds: [durableSession.id],
       });
-      await expect(getModelStatus(1, modelFixture.episodeId)).resolves.toMatchObject({ productionCurrent: false });
+      // The recovery generation only waits for its slot, so the saved model keeps serving.
+      await expect(getModelStatus(1, modelFixture.episodeId)).resolves.toMatchObject({ productionCurrent: true });
       expect(await prisma.unifiedPublicationBlock.findUnique({
         where: { profileId_source_sourceKey: { profileId: 1, source: "stepper", sourceKey } },
       })).not.toBeNull();

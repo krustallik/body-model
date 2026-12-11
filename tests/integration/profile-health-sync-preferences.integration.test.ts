@@ -101,15 +101,16 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,
     });
 
+    // Every switch off (sleep phases follow sleep duration, so the set is consistent).
     const allPreferences = Object.fromEntries(
-      HEALTH_SYNC_PREFERENCE_KEYS.map((key, index) => [key, index % 2 === 0]),
+      HEALTH_SYNC_PREFERENCE_KEYS.map((key) => [key, false]),
     ) as HealthSyncPreferences;
     expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, allPreferences)).toMatchObject({
       healthSyncPreferences: allPreferences,
     });
 
-    const partialUpdate = { ...allPreferences, restingHeartRate: !allPreferences.restingHeartRate };
-    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { restingHeartRate: partialUpdate.restingHeartRate }))
+    const partialUpdate = { ...allPreferences, restingHeartRate: true, sleepDuration: true };
+    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { restingHeartRate: true, sleepDuration: true }))
       .toMatchObject({ healthSyncPreferences: partialUpdate });
     expect(await repository.get(SECOND_PROFILE_ID)).toMatchObject({
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,

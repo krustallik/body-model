@@ -188,7 +188,7 @@ fingerprint_digest="$(
     printf 'allowed-catalog-additions:Profile1 canonical knee-friendly exercise identities only\n'
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthDiarySession.trainingLocalDate,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
-    printf 'excluded-operational-columns:Profile.healthSyncPreferences,TrainingRefreshJob.manualRecalculationGeneration\n'
+    printf 'excluded-operational-columns:Profile.healthSyncPreferences,Profile.stepLengthCm,TrainingRefreshJob.manualRecalculationGeneration,Workout.manualDeviceWorn\n'
   elif [[ "$fingerprint_mode" == "inbody-schema-expansion-data" ]]; then
     printf 'bodycast-inbody-schema-expansion-data-v1\n'
     printf 'excluded-schema-bookkeeping-table:_prisma_migrations\n'
@@ -237,7 +237,8 @@ fingerprint_digest="$(
         ProgramExercise|StrengthSessionExercise) projection="(to_jsonb(row_value) - 'plannedRepsMin' - 'plannedRepsMax' - 'plannedRir')" ;;
         StrengthDiarySession) projection="(to_jsonb(row_value) - 'sessionIntent' - 'trainingBlockLabel' - 'trainingWeekNumber' - 'sessionLoadAssessment' - 'trainingLocalDate')" ;;
         StrengthSet) projection="(to_jsonb(row_value) - 'restBeforeSeconds')" ;;
-        Profile) projection="(to_jsonb(row_value) - 'healthSyncPreferences')" ;;
+        Profile) projection="(to_jsonb(row_value) - 'healthSyncPreferences' - 'stepLengthCm')" ;;
+        Workout) projection="(to_jsonb(row_value) - 'manualDeviceWorn')" ;;
         TrainingRefreshJob) projection="(to_jsonb(row_value) - 'manualRecalculationGeneration')" ;;
         *) projection="to_jsonb(row_value)" ;;
       esac

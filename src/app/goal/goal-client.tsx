@@ -9,10 +9,11 @@ import { HelpTip } from "@/components/help-tip";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
 import { ForecastChart } from "@/app/forecast/forecast-chart";
 import { attachObservedBodyFatPercent } from "@/app/forecast/forecast-chart-measurements";
-import { beginForecastRequest, formatDate, formatValue, isCurrentForecastRequest, type PlanValues } from "@/modules/model-forecast/forecast-ui";
+import { beginForecastRequest, formatDate, formatValue, isCurrentForecastRequest, summarizeEnergyOverPeriod, type PlanValues } from "@/modules/model-forecast/forecast-ui";
 import { forecastChartLabels } from "@/modules/model-forecast/forecast-chart-data";
 import type { ModelStatusDto } from "@/modules/model-episodes/model-episode.types";
 import type { ProfileDto } from "@/modules/profile/profile.types";
+import type { NutritionRecommendationDetail } from "@/modules/nutrition-recommender/nutrition-recommender";
 import {
   buildGoalPlanningRequest,
   canOpenGoalPlanner,
@@ -88,12 +89,31 @@ function nutritionLimitationText(code: string, uk: boolean): string {
     "target-rate-review": { uk: "Заданий темп перевищує довідковий орієнтир продукту; це не медична межа й не блокує сценарій.", en: "The requested pace exceeds a product review guideline; this is not a medical limit and does not block the scenario." },
     "adult-guidance-only": { uk: "Загальна макрорекомендація не адаптована для віку до 18 років.", en: "This general macro guidance is not tailored for people under 18." },
     "older-adult-guidance-not-modeled": { uk: "Спеціальні рекомендації для людей 65+ не моделюються.", en: "Specific guidance for people 65+ is not modeled." },
-    "body-composition-and-clinical-context-not-modeled": { uk: "Рекомендація не враховує склад тіла або клінічний контекст.", en: "The recommendation does not account for body composition or clinical context." },
+    "body-composition-unavailable": { uk: "Складу тіла немає, тому білок розраховано за загальною вагою.", en: "Body composition is unavailable, so protein was calculated from total body weight." },
+    "energy-balance-from-goal-direction": { uk: "Очікувану витрату не вдалося визначити, тому дефіцит чи профіцит оцінено за напрямом цілі.", en: "Expected expenditure was unavailable, so deficit or surplus was inferred from the goal direction." },
     "protein-energy-bound": { uk: "Білок обмежено діапазоном 10–35% енергії; персональна ціль у грамах вийшла за нього.", en: "Protein was kept within 10–35% of energy; the weight-based target in grams fell outside that range." },
     "invalid-input": { uk: "Частина профільних даних невалідна, тому рекомендація має обмеження.", en: "Some profile inputs are invalid, which limits this recommendation." },
   };
   const value = text[code];
   return value ? (uk ? value.uk : value.en) : code;
+}
+
+function nutritionExplanation(detail: NutritionRecommendationDetail, uk: boolean, locale: string): string {
+  const per = (value: number | null) => (value === null ? "—" : value.toLocaleString(locale, { maximumFractionDigits: 1 }));
+  const basis = detail.proteinBasis === "fat-free-mass"
+    ? (uk ? `Білок — від нежирної маси тіла ${per(detail.fatFreeMassKg)} кг (${per(detail.proteinPerKgFatFreeMass)} г/кг), з урахуванням тренувань.`
+        : `Protein is based on fat-free mass of ${per(detail.fatFreeMassKg)} kg (${per(detail.proteinPerKgFatFreeMass)} g/kg) and your training.`)
+    : (uk ? `Білок — від загальної ваги (${per(detail.proteinPerKgBodyWeight)} г/кг), з урахуванням тренувань.`
+        : `Protein is based on total body weight (${per(detail.proteinPerKgBodyWeight)} g/kg) and your training.`);
+  const balance = detail.energyBalance === "deficit"
+    ? (uk ? "Дефіцит: білок підвищено, щоб зберегти м'язи, жири близькі до мінімуму, решту займають вуглеводи."
+        : "Deficit: protein is raised to protect muscle, fat sits near its minimum, carbohydrate takes the rest.")
+    : detail.energyBalance === "surplus"
+      ? (uk ? "Профіцит: білок і жири стабільні, додаткова енергія йде у вуглеводи."
+          : "Surplus: protein and fat stay steady, the extra energy goes to carbohydrate.")
+      : (uk ? "Підтримка: білок і жири стабільні, решту займають вуглеводи."
+          : "Maintenance: protein and fat stay steady, carbohydrate takes the rest.");
+  return `${balance} ${basis} ${uk ? "Це не медичний припис і не враховує клінічний контекст." : "This is not a medical prescription and ignores clinical context."}`;
 }
 
 type CachedGoal = { result: GoalPlanningResponse; form: GoalFormValues };
@@ -336,8 +356,10 @@ export function GoalClient() {
   const showPlanCenter = Boolean(result && ["solved", "solved-at-boundary", "numerically-limited"].includes(result.status) && displayCalories !== null);
   const latestModeledDate = context?.status.latestModeledDate ?? null;
   const canPlan = canOpenGoalPlanner(latestModeledDate);
+  const expectedExpenditure = result?.forecast && Array.isArray(result.forecast.dates)
+    ? summarizeEnergyOverPeriod(result.forecast)?.tdee.mean ?? null : null;
   const nutritionRecommendation = context && displayCalories !== null && showPlanCenter
-    ? recommendGoalNutritionAtCalories(form, displayCalories, latestModeledDate, context.status, context.profile ?? null)
+    ? recommendGoalNutritionAtCalories(form, displayCalories, latestModeledDate, context.status, context.profile ?? null, expectedExpenditure)
     : null;
   const nutritionLimitations = nutritionRecommendation?.limitations ?? [];
   const chartLabels = result?.forecast
@@ -469,9 +491,7 @@ export function GoalClient() {
           <article><span>{uk ? "Жири" : "Fat"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.fatG, locale)}</strong><small>{uk ? "г/день" : "g/day"}</small></article>
           <article><span>{uk ? "Вуглеводи" : "Carbs"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.carbsG, locale)}</strong><small>{uk ? "г/день" : "g/day"}</small></article>
         </div>
-        <p className={styles.recommendationNote}>{uk
-          ? "Білок розраховано за поточною вагою та типом тренувань; жири й вуглеводи розподіляють решту енергії в межах загальних дорослих орієнтирів. Це не медичний припис."
-          : "Protein uses current weight and planned training; fat and carbohydrate split the remaining energy within general adult reference ranges. This is not a medical prescription."}</p>
+        <p className={styles.recommendationNote}>{nutritionExplanation(nutritionRecommendation.detail, uk, locale)}</p>
         {nutritionLimitations.length > 0 && <ul className={styles.nutritionLimitations}>{nutritionLimitations.map((code) => <li key={code}>{nutritionLimitationText(code, uk)}</li>)}</ul>}
       </section>}
     </>}

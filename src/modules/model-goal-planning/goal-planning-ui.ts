@@ -74,9 +74,10 @@ export function recommendGoalNutritionAtCalories(
   latestModeledDate: string | null,
   status: ModelStatusDto,
   profile: Pick<ProfileDto, "sex" | "dateOfBirth" | "heightCm"> | null = null,
+  expectedExpenditureKcalPerDay: number | null = null,
 ): NutritionRecommendation {
   return recommendNutritionAtCalories(
-    goalNutritionInput(values, latestModeledDate, status, profile),
+    { ...goalNutritionInput(values, latestModeledDate, status, profile), expectedExpenditureKcalPerDay },
     caloriesKcal,
   );
 }
@@ -102,7 +103,9 @@ function goalNutritionInput(
     targetDate: values.goalDate || null,
     latestModeledDate,
     ageYears: profile?.dateOfBirth && latestModeledDate ? ageOnDate(profile.dateOfBirth, latestModeledDate) : null,
-    bodyCompositionAvailable: Number.isFinite(status.currentFatMassKg) || Number.isFinite(status.currentLeanTissueKg),
+    fatFreeMassKg: typeof status.currentFatMassKg === "number" && Number.isFinite(status.currentFatMassKg)
+      && typeof currentWeightKg === "number" && Number.isFinite(currentWeightKg)
+      ? currentWeightKg - status.currentFatMassKg : null,
     sex: profile?.sex ?? null,
     heightCm: profile?.heightCm ?? null,
   };

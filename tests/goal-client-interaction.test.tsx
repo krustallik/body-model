@@ -569,9 +569,12 @@ describe("GoalClient interaction", () => {
       expect(screen.getByText("Recommended nutrition")).toBeTruthy();
     });
     expect(screen.getByText(/Calories selected by the solver/)).toBeTruthy();
-    expect(screen.getByText(/not account for body composition or clinical context/i)).toBeTruthy();
+    expect(screen.getByText(/Protein is based on fat-free mass of 64 kg/i)).toBeTruthy();
+    expect(screen.queryByText(/not account for body composition/i)).toBeNull();
     expect(screen.getByText("2,100")).toBeTruthy();
-    expect(screen.getByText("128")).toBeTruthy();
+    // 2,100 kcal against ~2,400 kcal expenditure is a deficit, so protein is raised above the maintenance 131 g.
+    expect(screen.getByText("160")).toBeTruthy();
+    expect(screen.getByText(/Deficit: protein is raised to protect muscle/i)).toBeTruthy();
     expect(screen.getAllByText("Flexible scenario")).toHaveLength(1);
     expect(screen.queryByText("Quality and limitations")).toBeNull();
     expect(screen.queryByText("Target attainment")).toBeNull();
@@ -765,7 +768,9 @@ describe("GoalClient interaction", () => {
       scenarioTemplate: { schedule: { defaultDay: { nutrition: { caloriesKcal: number; proteinG: number } } } };
     };
     const scenarioTemplate = request.scenarioTemplate;
-    expect(scenarioTemplate.schedule.defaultDay.nutrition).toMatchObject({ caloriesKcal: 2400, proteinG: 128 });
+    expect(scenarioTemplate.schedule.defaultDay.nutrition.caloriesKcal).toBe(2400);
+    // Fat-free mass 64 kg of 80 kg (80%) is leaner than the 78% reference, so protein rises slightly above 1.6 g/kg.
+    expect(scenarioTemplate.schedule.defaultDay.nutrition.proteinG).toBeCloseTo(131.28, 1);
     expect(request.goal).toEqual({ metric: "weightKg", targetValueKg: 74.5, goalDate: "2026-12-10" });
   });
 

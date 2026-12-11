@@ -79,7 +79,7 @@ export function HistoryDayCard({
           <Metric label={uk ? "Жири" : "Fat"} value={display(day.fatG, localizedUnit("g", uk), intlLocale)} />
           <Metric label={uk ? "Вуглеводи" : "Carbs"} value={display(day.carbsG, localizedUnit("g", uk), intlLocale)} />
           <Metric label={uk ? "Активна енергія" : "Active energy"} value={display(day.activeEnergyKcal, localizedUnit("kcal", uk), intlLocale)} />
-          <Metric label={uk ? "Дистанція ходьби" : "Walking distance"} value={display(day.walkingDistanceKm, localizedUnit("km", uk), intlLocale)} />
+          <Metric label={uk ? "Дистанція ходьби" : "Walking distance"} value={(day.walkingDistanceEstimated ? "≈ " : "") + display(day.walkingDistanceKm, localizedUnit("km", uk), intlLocale)} />
           <Metric label={uk ? "Швидкість ходьби" : "Walking speed"} value={display(day.averageWalkingSpeedKmh, localizedUnit("km/h", uk), intlLocale)} />
           {preferences.sleepDuration && (
             <Metric label={uk ? "Тривалість сну" : "Sleep duration"} value={formatDurationClock(day.sleepMinutes)} />

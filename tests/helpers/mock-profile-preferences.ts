@@ -11,5 +11,6 @@ export const ALL_PREFERENCES_ON = {
 export const mockProfileRepositoryModule = {
   profileRepository: {
     getHealthSyncPreferences: async () => ({ ...ALL_PREFERENCES_ON }),
+    getWalkingDistanceSettings: async () => ({ preferences: { ...ALL_PREFERENCES_ON }, stepLengthCm: null }),
   },
 };

@@ -19,6 +19,8 @@ import { TrainingRepository } from "@/modules/training/training.repository";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
 import { BodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
+import { readModelWalkingDistanceSettings } from "./health-sync-model-inputs";
+import { deviceWornStepperStepsByDate, modelWalkingDistanceKm } from "./walking-distance-model-inputs";
 
 export type LoadPhysiologyV7SourcesInput = {
   profileId: number;
@@ -49,6 +51,8 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
     const historyDates = enumerateCalendarDates(input.historyFromDate, input.toDate);
     const rangeStart = localDateTimeToInstant(input.historyFromDate, "00:00", input.timeZone);
     const rangeEnd = localDateTimeToInstant(addCalendarDays(input.toDate, 1), "00:00", input.timeZone);
+    const distanceSettings = await readModelWalkingDistanceSettings(this.client, input.profileId);
+    const syncPreferences = distanceSettings.preferences;
     const [dailyRows, snapshotRows, activityIntervalRows, workoutRows, heartRateRows, restingRows, sleepRows, sessionIds,
       bodyCompositionReferenceRows] = await Promise.all([
       this.client.dailyHealthData.findMany({
@@ -94,6 +98,8 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
           endAt: true,
           durationMinutes: true,
           activeEnergyKcal: true,
+          manualStepCount: true,
+          manualDeviceWorn: true,
           dailyHealthData: { select: { date: true } },
           matchedDiarySession: { select: { id: true } },
         },
@@ -103,16 +109,16 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
         orderBy: [{ timestamp: "asc" }, { id: "asc" }],
         select: { date: true, timestamp: true, bpm: true, source: true },
       }),
-      this.client.restingHeartRateSample.findMany({
+      syncPreferences.restingHeartRate ? this.client.restingHeartRateSample.findMany({
         where: { profileId: input.profileId, timestamp: { gte: rangeStart, lt: rangeEnd } },
         orderBy: [{ timestamp: "asc" }, { id: "asc" }],
         select: { date: true },
-      }),
-      this.client.sleepSegment.findMany({
+      }) : Promise.resolve([] as Array<{ date: string }>),
+      syncPreferences.sleepDuration ? this.client.sleepSegment.findMany({
         where: { profileId: input.profileId, endAt: { gt: rangeStart, lte: rangeEnd } },
         orderBy: [{ endAt: "asc" }, { id: "asc" }],
         select: { endAt: true },
-      }),
+      }) : Promise.resolve([] as Array<{ endAt: Date }>),
       this.client.strengthDiarySession.findMany({
         where: {
           profileId: input.profileId,
@@ -135,6 +141,7 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
     ]);
 
     const dailyByDate = new Map(dailyRows.map((row) => [row.date, row] as const));
+    const wornStepperSteps = deviceWornStepperStepsByDate(workoutRows);
     const weightSnapshotInputs = snapshotRows.map((row) => ({
       id: row.id,
       date: row.date,
@@ -290,7 +297,12 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
         },
         workoutFeedObserved: daily?.workoutFeedObserved ?? null,
         steps: daily?.steps ?? null,
-        walkingRunningDistanceKm: decimal(daily?.walkingDistanceKm ?? null),
+        walkingRunningDistanceKm: modelWalkingDistanceKm({
+          measuredKm: decimal(daily?.walkingDistanceKm ?? null),
+          steps: daily?.steps ?? null,
+          deviceWornStepperSteps: wornStepperSteps.get(date) ?? 0,
+          settings: distanceSettings,
+        }),
         workouts: canonicalWorkouts.map(({ raw }) => ({
           workoutId: raw.id,
           type: raw.type,

@@ -594,7 +594,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
                     {tableFields.map(({ key }) => {
                       const value = tableMetricValue(day, key);
                       const label = localizedMetricLabel(key, uk);
-                      const display = formatMetric(value, intlLocale);
+                      const display = (key === "walkingDistanceKm" && day.walkingDistanceEstimated ? "≈ " : "") + formatMetric(value, intlLocale);
                       const isWorkout = key === "strengthTrainingMinutes";
                       const clickable = isWorkout && dayHasWorkoutDetail(day);
                       return (

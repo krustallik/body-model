@@ -484,7 +484,7 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
           tone="movement"
           loading={loading}
           title={uk ? "Рух і тренування" : "Movement & training"}
-          description={uk ? "Дистанція ходьби та сумарна тривалість тренувань" : "Walking distance and total workout duration"}
+          description={uk ? "Дистанція ходьби (де немає вимірювання — оцінка за кроками) та сумарна тривалість тренувань" : "Walking distance (estimated from steps where not measured) and total workout duration"}
           days={movementTraining}
           dualAxis
           locale={locale}

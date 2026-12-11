@@ -11,6 +11,8 @@ import { EXPERIMENTAL_STEPPER_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physio
 import { EXPERIMENTAL_STRENGTH_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physiology-v7/experimental-strength-glycogen-demand-v1";
 import { EXPERIMENTAL_TRANSIENT_EXERCISE_WATER_V2_REVISION } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
+import { readModelWalkingDistanceSettings } from "@/modules/model-episodes/health-sync-model-inputs";
+import { modelWalkingDistanceKm } from "@/modules/model-episodes/walking-distance-model-inputs";
 import {
   buildTransientEpisodePartitionsV2,
   indexTransientModelDayBoundariesV2,
@@ -151,6 +153,8 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
       throw new RangeError("Unified absolute replay interval is invalid");
     }
     const profileId = requireProfileId(input.profileId);
+    const distanceSettings = await readModelWalkingDistanceSettings(this.client, profileId);
+    const { restingHeartRate: useRestingHr, sleepDuration: useSleep } = distanceSettings.preferences;
     const episodeRows = await this.client.modelEpisode.findMany({
       where: { profileId },
       orderBy: [{ startDate: "asc" }, { id: "asc" }],
@@ -195,7 +199,7 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
         orderBy: [{ dailyHealthData: { date: "asc" } }, { startAt: "asc" }, { id: "asc" }],
         select: {
           id: true, type: true, startAt: true, endAt: true, durationMinutes: true,
-          activeEnergyKcal: true, manualActiveEnergyKcal: true, updatedAt: true, sourceIdentity: true,
+          activeEnergyKcal: true, manualActiveEnergyKcal: true, manualStepCount: true, manualDeviceWorn: true, updatedAt: true, sourceIdentity: true,
           activeEnergyAliases: {
             where: { profileId, sourceType: "workout" },
             select: {
@@ -362,7 +366,13 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
             id: daily.id, updatedAt: daily.updatedAt.toISOString(), weightKg: daily.weightKg,
             bodyFatPercent: decimal(daily.bodyFatPercent), caloriesKcal: daily.caloriesKcal,
             proteinG: daily.proteinG, fatG: daily.fatG, carbsG: daily.carbsG, steps: daily.steps,
-            walkingDistanceKm: decimal(daily.walkingDistanceKm), workoutFeedObserved: daily.workoutFeedObserved,
+            walkingDistanceKm: modelWalkingDistanceKm({
+              measuredKm: decimal(daily.walkingDistanceKm),
+              steps: daily.steps,
+              deviceWornStepperSteps: dayWorkouts.reduce((total, row) => total + (row.manualDeviceWorn === true ? row.manualStepCount ?? 0 : 0), 0),
+              settings: distanceSettings,
+            }),
+            workoutFeedObserved: daily.workoutFeedObserved,
           } : null,
           workouts: dayWorkouts.map((row) => ({
             id: row.id, date, type: row.type, startAt: row.startAt.toISOString(), endAt: row.endAt.toISOString(),
@@ -383,7 +393,7 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
           })),
           diarySessions: (diaryByEpisodeDate.get(identity) ?? []).map((row) => ({ id: row.id, date, status: row.status, entryMode: row.entryMode, revision: row.revision, webStartedAt: row.webStartedAt?.toISOString() ?? null, webEndedAt: row.webEndedAt?.toISOString() ?? null, matchedWorkoutId: row.matchedWorkoutId, updatedAt: row.updatedAt.toISOString() })),
           activity: { stepIntervals: activityRows.filter((row) => row.date === date).map((row) => ({ id: row.id, startAt: row.startAt.toISOString(), endAt: row.endAt.toISOString(), value: row.value.toNumber() })), snapshotIds: snapshots.filter((row) => row.date === date).map((row) => row.id) },
-          context: { heartRateSampleCount: hr.filter((row) => row.date === date).length, restingHeartRateSampleCount: restingHr.filter((row) => row.date === date).length, sleepSegmentCount: sleep.filter((row) => row.endAt.toISOString().slice(0, 10) === date).length },
+          context: { heartRateSampleCount: hr.filter((row) => row.date === date).length, restingHeartRateSampleCount: useRestingHr ? restingHr.filter((row) => row.date === date).length : 0, sleepSegmentCount: useSleep ? sleep.filter((row) => row.endAt.toISOString().slice(0, 10) === date).length : 0 },
           productionDailyState: productionRow ? { id: productionRow.id, updatedAt: productionRow.updatedAt.toISOString(), status: productionRow.status, modelVersion: productionRow.modelVersion, glycogenKg: productionRow.glycogenKg, deltaGlycogenKg: productionRow.deltaGlycogenKg, energyExpenditureKcal: productionRow.energyExpenditureKcal, energyBalanceKcal: productionRow.energyBalanceKcal, dynamicRmrKcalPerDay: productionRow.dynamicRmrKcalPerDay, tefKcalPerDay: productionRow.tefKcalPerDay, activityKcalPerDay: productionRow.activityKcalPerDay, adaptiveThermogenesisKcalPerDay: productionRow.adaptiveThermogenesisKcalPerDay, sourceQuality: productionRow.sourceQuality } : null,
           childOutputs: {
             slowTissue: (() => { const row = slowTissueByDate.get(date); return row ? { id: row.id, updatedAt: row.updatedAt.toISOString(), sourceFingerprint: row.sourceFingerprint, result: row.result } : null; })(),

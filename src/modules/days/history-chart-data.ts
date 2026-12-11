@@ -10,6 +10,7 @@ export type HistoryChartDay = Pick<DailyMetricDto,
   | "steps" | "walkingDistanceKm" | "sleepMinutes"
 > & {
   restingHeartRateLatest: number | null;
+  walkingDistanceEstimated?: boolean;
   totalWorkoutMinutes: number | null;
   workoutEventCount: number;
 };

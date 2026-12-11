@@ -7,6 +7,7 @@ import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local
 import { getLocalDemoDataset } from "@/modules/demo/local-demo-data";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { maskDayForPreferences } from "@/modules/days/health-preferences-mask";
+import { loadDistanceEstimateContext, withWalkingDistanceEstimate } from "@/modules/days/walking-distance-estimate";
 import { profileRepository } from "@/modules/profile/profile.repository";
 
 export const dynamic = "force-dynamic";
@@ -41,12 +42,14 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
 
   try {
-    const [{ days, trainingDays }, healthSyncPreferences] = await Promise.all([
-      new DailyMetricRepository(principal.profileId).listWithTrainingFacts(query.data),
-      profileRepository.getHealthSyncPreferences(principal.profileId),
+    const dailyMetrics = new DailyMetricRepository(principal.profileId);
+    const [{ days, trainingDays }, settings] = await Promise.all([
+      dailyMetrics.listWithTrainingFacts(query.data),
+      profileRepository.getWalkingDistanceSettings(principal.profileId),
     ]);
+    const estimate = await loadDistanceEstimateContext(dailyMetrics, settings, days.map(({ date }) => date));
     return Response.json({
-      days: days.map((day) => maskDayForPreferences(day, healthSyncPreferences)),
+      days: days.map((day) => withWalkingDistanceEstimate(maskDayForPreferences(day, settings.preferences), estimate)),
       trainingDays,
       limit: query.data.limit,
       offset: query.data.offset,

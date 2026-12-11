@@ -6,6 +6,7 @@ export type ProfileDto = {
   sex: "male" | "female" | null;
   dateOfBirth: string | null;
   heightCm: number | null;
+  stepLengthCm: number | null;
   targetWeightKg: number | null;
   targetDate: string | null;
   autoAdvanceExercises: boolean;

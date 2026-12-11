@@ -19,6 +19,10 @@ model Profile {
   sex                                               String?                                      @db.VarChar(6)
   dateOfBirth                                       DateTime?                                    @db.Date
   heightCm                                          Decimal?                                     @db.Decimal(6, 2)
+  /**
+   * Manually entered step length, used to estimate walking distance from steps.
+   */
+  stepLengthCm                                      Decimal?                                     @db.Decimal(5, 1)
   targetWeightKg                                    Decimal?                                     @db.Decimal(6, 2)
   targetDate                                        DateTime?                                    @db.Date
   autoAdvanceExercises                              Boolean                                      @default(false)
@@ -511,6 +515,11 @@ model Workout {
    * Declared MS100 active kcal. Absent is distinct from zero.
    */
   manualActiveEnergyKcal                  Float?
+  /**
+   * Manual stepper workouts: whether a calorie-counting device was worn.
+   * Null means the question was not asked (older rows); it never subtracts steps.
+   */
+  manualDeviceWorn                        Boolean?
   supersededByWorkoutId                   Int?
   supersededAt                            DateTime?                                @db.Timestamptz(3)
   supersessionReason                      String?                                  @db.VarChar(80)

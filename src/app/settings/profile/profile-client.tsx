@@ -16,7 +16,7 @@ import { ProfileApiKeys } from "./profile-api-keys";
 import { ProfileBodyCompositionReference } from "./profile-body-composition-reference";
 import styles from "./profile.module.css";
 
-type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "autoAdvanceExercises";
+type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "stepLengthCm" | "autoAdvanceExercises";
 type FormValues = Record<ProfileField, string>;
 type FieldErrors = Partial<Record<ProfileField, string>>;
 
@@ -25,6 +25,7 @@ const emptyForm: FormValues = {
   sex: "",
   dateOfBirth: "",
   heightCm: "",
+  stepLengthCm: "",
   autoAdvanceExercises: "false",
 };
 
@@ -70,6 +71,7 @@ function formFromProfile(profile: ProfileDto): FormValues {
     sex: profile.sex ?? "",
     dateOfBirth: profile.dateOfBirth ?? "",
     heightCm: profile.heightCm === null ? "" : String(profile.heightCm),
+    stepLengthCm: profile.stepLengthCm === null || profile.stepLengthCm === undefined ? "" : String(profile.stepLengthCm),
     autoAdvanceExercises: String(profile.autoAdvanceExercises),
   };
 }
@@ -329,6 +331,25 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
                   <span>cm</span>
                 </div>
                 {fieldErrors.heightCm && <small role="alert">{fieldErrors.heightCm}</small>}
+              </label>
+
+              <label className={styles.field}>
+                <span>{uk ? "Довжина кроку" : "Step length"}</span>
+                <div className={styles.unitInput}>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={values.stepLengthCm}
+                    onChange={(event) => updateField("stepLengthCm", event.target.value)}
+                    placeholder="80"
+                    aria-invalid={Boolean(fieldErrors.stepLengthCm)}
+                  />
+                  <span>cm</span>
+                </div>
+                <small>{uk
+                  ? "Необов’язково. Якщо Apple не дає відстань або ви вимкнули її, ми оцінимо її за кроками. Довжину кроку показує iPhone."
+                  : "Optional. When Apple gives no distance, or you switched it off, we estimate it from steps. Your iPhone shows your step length."}</small>
+                {fieldErrors.stepLengthCm && <small role="alert">{fieldErrors.stepLengthCm}</small>}
               </label>
 
               <label className={styles.field}>

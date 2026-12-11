@@ -42,6 +42,8 @@ export const ProfileInputSchema = z.object({
     "dateOfBirth must not be in the future",
   ),
   heightCm: requiredNumeric(z.number().positive().max(300)),
+  /** Typical step length in cm; used to estimate walking distance from steps. Empty clears it. */
+  stepLengthCm: optionalNumeric(z.number().min(20).max(200)),
   targetWeightKg: optionalNumeric(z.number().positive().max(500)),
   targetDate: optionalDate,
   autoAdvanceExercises: z.boolean().optional(),

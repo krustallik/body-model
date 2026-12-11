@@ -59,7 +59,6 @@ import { invalidateActiveEnergySourcesInTransactionV1 } from "@/modules/activity
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { evaluateSessionInactivity, latestRecordedSetAt, TRAINING_INACTIVITY_TIMEOUT_MS } from "./session-inactivity";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
-import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { resolveTransientWaterV2CanonicalEventInstant } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
 import {
   assertTrainingRefreshWorkerLeaseInTransaction,
@@ -1202,13 +1201,6 @@ export class TrainingRepository {
       select: { profileId: true },
     });
     return rows.map(({ profileId }) => profileId);
-  }
-
-  /** The "strength training from watch" switch; on unless the person turned it off. */
-  async isWatchMatchingEnabled(profileId: number): Promise<boolean> {
-    profileId = requireProfileId(profileId);
-    const row = await this.db.profile.findUnique({ where: { id: profileId }, select: { healthSyncPreferences: true } });
-    return resolveHealthSyncPreferences(row?.healthSyncPreferences).watchForStrengthTraining;
   }
 
   async listExpiredPendingMatchSessionIds(profileId: number, before: Date): Promise<number[]> {

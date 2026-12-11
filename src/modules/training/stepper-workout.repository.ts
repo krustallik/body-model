@@ -52,6 +52,10 @@ function stepperCreatePayloadDigest(input: StepperWorkoutInput): string {
     durationMinutes: input.durationMinutes,
     manualStepCount: input.manualStepCount ?? null,
     manualActiveEnergyKcal: input.manualActiveEnergyKcal ?? null,
+    // Only present once the question was answered, so digests of older queued payloads stay valid.
+    ...(input.manualDeviceWorn === null || input.manualDeviceWorn === undefined
+      ? {}
+      : { manualDeviceWorn: input.manualDeviceWorn }),
   });
 }
 
@@ -69,6 +73,7 @@ const stepperSelect = {
   activeEnergyKcal: true,
   manualStepCount: true,
   manualActiveEnergyKcal: true,
+  manualDeviceWorn: true,
   sourceIdentity: true,
   syncProtected: true,
   hiddenFromHistory: true,
@@ -88,6 +93,7 @@ function toDto(row: {
   activeEnergyKcal: number | null;
   manualStepCount: number | null;
   manualActiveEnergyKcal: number | null;
+  manualDeviceWorn: boolean | null;
   sourceIdentity: string;
   syncProtected: boolean;
   matchedDiarySession: { id: number } | null;
@@ -122,6 +128,7 @@ function toDto(row: {
     activeEnergyKcal: row.activeEnergyKcal,
     manualStepCount: row.manualStepCount,
     manualActiveEnergyKcal: row.manualActiveEnergyKcal,
+    manualDeviceWorn: row.manualDeviceWorn,
     selectedActiveEnergyKcal,
     selectedActiveEnergySource,
     selectedActiveEnergyStatus: selectedActiveEnergyKcal === null ? "unavailable" : "current",
@@ -294,6 +301,7 @@ export class StepperWorkoutRepository {
           activeEnergyKcal: null,
           manualStepCount: input.manualStepCount ?? null,
           manualActiveEnergyKcal: input.manualActiveEnergyKcal ?? null,
+          manualDeviceWorn: input.manualDeviceWorn ?? null,
         },
         select: stepperSelect,
       });
@@ -377,7 +385,7 @@ export class StepperWorkoutRepository {
           dailyHealthData: { select: { date: true } },
           type: true, startAt: true, endAt: true, durationMinutes: true,
           energyKcal: true, activeEnergyKcal: true,
-          manualStepCount: true, manualActiveEnergyKcal: true, syncProtected: true,
+          manualStepCount: true, manualActiveEnergyKcal: true, manualDeviceWorn: true, syncProtected: true,
           matchedDiarySession: { select: { id: true } },
         },
       });
@@ -390,6 +398,7 @@ export class StepperWorkoutRepository {
           && existing.durationMinutes === input.durationMinutes
           && existing.manualStepCount === (input.manualStepCount ?? null)
           && existing.manualActiveEnergyKcal === (input.manualActiveEnergyKcal ?? null)
+          && existing.manualDeviceWorn === (input.manualDeviceWorn ?? existing.manualDeviceWorn)
           && (isManual || existing.syncProtected)) {
         return { id, changed: false as const };
       }
@@ -439,6 +448,7 @@ export class StepperWorkoutRepository {
           durationMinutes: input.durationMinutes,
           manualStepCount: input.manualStepCount ?? null,
           manualActiveEnergyKcal: input.manualActiveEnergyKcal ?? null,
+          manualDeviceWorn: input.manualDeviceWorn ?? existing.manualDeviceWorn,
           ...(isManual ? {} : { syncProtected: true }),
         },
         select: stepperSelect,

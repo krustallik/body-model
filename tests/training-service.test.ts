@@ -1738,11 +1738,11 @@ describe("TrainingService matching cases", () => {
     const repository = {
       findPendingCompletedSessionsOverlapping: vi.fn().mockResolvedValue([pending]),
       getSession: vi.fn().mockResolvedValue(pending),
-      isWatchMatchingEnabled: vi.fn().mockResolvedValue(false),
       findWorkoutsNearInterval: vi.fn(),
       applyMatchResult: vi.fn().mockResolvedValue(undefined),
     };
-    const offService = new TrainingService(prisma, repository as never);
+    const offDb = { profile: { findUnique: vi.fn().mockResolvedValue({ healthSyncPreferences: { watchForStrengthTraining: false } }) } };
+    const offService = new TrainingService(offDb as never, repository as never);
 
     await offService.afterHealthSyncMatch("2026-09-17", { profileId: 1 });
 

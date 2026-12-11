@@ -78,6 +78,7 @@ import {
   type LoadConfigV1,
 } from "./load-accounting-v1";
 import { noteTrainingSourceChange } from "./training.source-revision";
+import { settledWithoutWatch } from "./watch-match-wait";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 import {
   listExperimentalStrengthEnergySessionsForWeightDate,
@@ -101,7 +102,6 @@ import {
   invalidateUnifiedRelativeMuscleSuffixV1,
   rebuildUnifiedExperimentalPhysiologyStateV1,
 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
-
 import { isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
 import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { strengthSessionSourceFingerprintV1 } from "./strength-publication-v1";
@@ -1518,11 +1518,7 @@ export class TrainingService {
   }
 
   /** Finalize old Garmin waits through the same fenced write path as a manual no-match. */
-  async expirePendingMatchWaits(
-    profileId: number,
-    now = new Date(),
-    timeoutMs: number = MATCH_THRESHOLDS.pendingMatchTimeoutMs,
-  ): Promise<number> {
+  async expirePendingMatchWaits(profileId: number, now = new Date(), timeoutMs: number = MATCH_THRESHOLDS.pendingMatchTimeoutMs): Promise<number> {
     profileId = requireProfileId(profileId);
     const before = new Date(now.getTime() - timeoutMs);
     const sessionIds = await this.repo.listExpiredPendingMatchSessionIds(profileId, before);
@@ -1552,20 +1548,6 @@ export class TrainingService {
       }
     }
     return expired;
-  }
-
-  /**
-   * The watch switch was turned off: stop waiting for a device on every finished
-   * session that is still waiting, exactly like the 24-hour timeout does.
-   */
-  async settleAllPendingMatchWaits(profileId: number): Promise<number> {
-    let settled = 0;
-    for (let round = 0; round < 20; round += 1) {
-      const count = await this.expirePendingMatchWaits(profileId, new Date(), 0);
-      settled += count;
-      if (count === 0) break;
-    }
-    return settled;
   }
 
   async listMatchCandidates(
@@ -1704,27 +1686,7 @@ export class TrainingService {
   ): Promise<void> {
     const session = await this.repo.getSession(sessionId, profileId);
     if (!session) return;
-    if (autoMatchExclusionReason(session) !== null) return;
-    if (!await this.repo.isWatchMatchingEnabled(profileId)) {
-      // Watch matching is switched off: nothing to wait for, the diary stands alone.
-      if (session.matchStatus === MATCH_STATUS.PENDING && session.matchedWorkoutId == null && session.matchMethod === null) {
-        try {
-          await this.repo.applyMatchResult({
-            profileId,
-            sessionId,
-            matchStatus: MATCH_STATUS.UNMATCHED,
-            matchMethod: MATCH_METHOD.AUTO,
-            matchedWorkoutId: null,
-            matchedAt: new Date(),
-            expectedCurrentMatch: { matchStatus: MATCH_STATUS.PENDING, matchMethod: null, matchedWorkoutId: null },
-            deadlineMode,
-          });
-        } catch (error) {
-          if (!(error instanceof TrainingConcurrentMutationError)) throw error;
-        }
-      }
-      return;
-    }
+    if (autoMatchExclusionReason(session) !== null || await settledWithoutWatch(this.db, this.repo, session, profileId, deadlineMode)) return;
     // The eligibility rule above excludes a missing live start; this narrows the type for the interval.
     if (session.webStartedAt === null) return;
 

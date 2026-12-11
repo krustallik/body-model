@@ -12,7 +12,7 @@ const authAccess = vi.hoisted(() => ({
   originRejected: vi.fn(() => Response.json({ error: "origin_rejected" }, { status: 403 })),
 }));
 
-const trainingService = vi.hoisted(() => ({ settleAllPendingMatchWaits: vi.fn() }));
+const trainingService = vi.hoisted(() => ({ expirePendingMatchWaits: vi.fn() }));
 
 vi.mock("@/modules/profile/profile.repository", () => ({ profileRepository }));
 vi.mock("@/modules/training/training.service", () => ({ trainingService }));
@@ -97,16 +97,18 @@ describe("/api/v1/profile", () => {
 
   it("stops waiting for the watch on finished sessions when the watch switch is turned off", async () => {
     profileRepository.patchHealthSyncPreferences.mockResolvedValue(profile);
-    trainingService.settleAllPendingMatchWaits.mockResolvedValue(2);
+    trainingService.expirePendingMatchWaits.mockResolvedValueOnce(2).mockResolvedValue(0);
     const off = await PATCH(patchRequest({ healthSyncPreferences: { watchForStrengthTraining: false } }));
     expect(off.status).toBe(200);
-    expect(trainingService.settleAllPendingMatchWaits).toHaveBeenCalledWith(42);
+    // No timeout: every waiting session is settled, until none is left.
+    expect(trainingService.expirePendingMatchWaits).toHaveBeenCalledTimes(2);
+    expect(trainingService.expirePendingMatchWaits).toHaveBeenCalledWith(42, expect.any(Date), 0);
 
-    trainingService.settleAllPendingMatchWaits.mockClear();
+    trainingService.expirePendingMatchWaits.mockClear();
     await PATCH(patchRequest({ healthSyncPreferences: { watchForStrengthTraining: true } }));
-    expect(trainingService.settleAllPendingMatchWaits).not.toHaveBeenCalled();
+    expect(trainingService.expirePendingMatchWaits).not.toHaveBeenCalled();
 
-    trainingService.settleAllPendingMatchWaits.mockRejectedValue(new Error("boom"));
+    trainingService.expirePendingMatchWaits.mockRejectedValue(new Error("boom"));
     const failing = await PATCH(patchRequest({ healthSyncPreferences: { watchForStrengthTraining: false } }));
     expect(failing.status).toBe(200);
   });

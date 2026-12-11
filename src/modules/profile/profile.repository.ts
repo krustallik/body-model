@@ -13,6 +13,7 @@ const profileSelect = {
   sex: true,
   dateOfBirth: true,
   heightCm: true,
+  stepLengthCm: true,
   targetWeightKg: true,
   targetDate: true,
   autoAdvanceExercises: true,
@@ -35,6 +36,7 @@ function toDto(record: ProfileRecord): ProfileDto {
     sex: record.sex as ProfileDto["sex"],
     dateOfBirth: calendarDate(record.dateOfBirth),
     heightCm: record.heightCm?.toNumber() ?? null,
+    stepLengthCm: record.stepLengthCm?.toNumber() ?? null,
     targetWeightKg: record.targetWeightKg?.toNumber() ?? null,
     targetDate: record.targetDate ? calendarDate(record.targetDate) : null,
     autoAdvanceExercises: record.autoAdvanceExercises ?? false,
@@ -68,12 +70,25 @@ export class ProfileRepository {
     return resolveHealthSyncPreferences(record?.healthSyncPreferences);
   }
 
+  /** What presentation and the model need to show or estimate walking distance. */
+  async getWalkingDistanceSettings(profileId: number): Promise<{ preferences: HealthSyncPreferences; stepLengthCm: number | null }> {
+    const record = await this.client.profile.findUnique({
+      where: { id: profileId },
+      select: { healthSyncPreferences: true, stepLengthCm: true },
+    });
+    return {
+      preferences: resolveHealthSyncPreferences(record?.healthSyncPreferences),
+      stepLengthCm: record?.stepLengthCm?.toNumber() ?? null,
+    };
+  }
+
   async update(profileId: number, input: ProfileInput): Promise<ProfileDto> {
     const profileData = {
       locale: input.locale,
       sex: input.sex,
       dateOfBirth: asDatabaseDate(input.dateOfBirth),
       heightCm: input.heightCm,
+      ...(input.stepLengthCm !== undefined ? { stepLengthCm: input.stepLengthCm } : {}),
       autoAdvanceExercises: input.autoAdvanceExercises ?? false,
     };
     // Goal fields remain in the profile DTO for legacy API clients. New profile writes

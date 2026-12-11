@@ -40,6 +40,9 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof Error && error.name === "DiaryCatalogProductUnavailableError") {
       return Response.json({ error: "catalog_product_unavailable" }, { status: 404 });
     }
+    if (error instanceof Error && error.name === "DiaryCatalogPortionUnavailableError") {
+      return Response.json({ error: "catalog_portion_unavailable" }, { status: 422 });
+    }
     return Response.json({ error: "internal_error" }, { status: 500 });
   }
 }

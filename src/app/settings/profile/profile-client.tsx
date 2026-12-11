@@ -15,11 +15,14 @@ import {
 import { ProfileApiKeys } from "./profile-api-keys";
 import { ProfileBodyCompositionReference } from "./profile-body-composition-reference";
 import { ProfileCalorieSource } from "./profile-calorie-source";
+import { ProfileNutritionGoals } from "./profile-nutrition-goals";
 import styles from "./profile.module.css";
+import tabStyles from "./profile-tabs.module.css";
 
 type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "stepLengthCm" | "autoAdvanceExercises";
 type FormValues = Record<ProfileField, string>;
 type FieldErrors = Partial<Record<ProfileField, string>>;
+type ProfileTab = "profile" | "nutrition" | "sync" | "account";
 
 const emptyForm: FormValues = {
   locale: "uk",
@@ -114,6 +117,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [preferenceSaved, setPreferenceSaved] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
+  const [tab, setTab] = useState<ProfileTab>("profile");
 
   async function signOut() {
     setSigningOut(true);
@@ -223,6 +227,13 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
     }
   }
 
+  const tabs: Array<{ key: ProfileTab; label: readonly [string, string] }> = [
+    { key: "profile", label: ["Профіль", "Profile"] },
+    { key: "nutrition", label: ["Харчування", "Nutrition"] },
+    { key: "sync", label: ["Синхронізація", "Sync"] },
+    ...(accountEmail ? [{ key: "account" as const, label: ["Акаунт", "Account"] as const }] : []),
+  ];
+
   return (
     <main className={styles.page}>
       <header className={styles.topbar}>
@@ -239,7 +250,23 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
         <p>{onboarding ? (uk ? "Вкажіть власні дані, щоб розрахунки працювали для вас." : "Add your own details so calculations are personalized to you.") : (uk ? "Збережіть основні персональні дані та мову інтерфейсу." : "Keep your basic personal details and interface language.")}</p>
       </section>
 
-      {!onboarding && accountEmail && (
+      {!onboarding && (
+        <nav className={tabStyles.tabs} aria-label={uk ? "Розділи налаштувань" : "Settings sections"}>
+          {tabs.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={item.key === tab ? tabStyles.tabActive : tabStyles.tab}
+              aria-pressed={item.key === tab}
+              onClick={() => setTab(item.key)}
+            >
+              {item.label[uk ? 0 : 1]}
+            </button>
+          ))}
+        </nav>
+      )}
+
+      {!onboarding && tab === "account" && accountEmail && (
         <section className={styles.securityCard} aria-labelledby="account-security-title">
           <div className={styles.securityIntro}>
             <div>
@@ -272,109 +299,111 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
         </section>
       )}
 
-      <section className={styles.card} aria-labelledby="profile-form-title">
-        <div className={styles.cardHeading}>
-          <div>
-            <p className={styles.eyebrow}>{uk ? "Персональні дані" : "Personal inputs"}</p>
-            <h2 id="profile-form-title">{uk ? "Профіль" : "Profile"}</h2>
+      {(onboarding || tab === "profile") && (
+        <section className={styles.card} aria-labelledby="profile-form-title">
+          <div className={styles.cardHeading}>
+            <div>
+              <p className={styles.eyebrow}>{uk ? "Персональні дані" : "Personal inputs"}</p>
+              <h2 id="profile-form-title">{uk ? "Профіль" : "Profile"}</h2>
+            </div>
+            <p>{uk ? "Обов’язкові поля позначені *" : "Required fields are marked with *"}</p>
           </div>
-          <p>{uk ? "Обов’язкові поля позначені *" : "Required fields are marked with *"}</p>
-        </div>
 
-        {loading ? (
-          <div className={styles.loading}>{uk ? "Завантаження профілю…" : "Loading profile…"}</div>
-        ) : (
-          <form onSubmit={handleSubmit} noValidate>
-            <div className={styles.formGrid}>
-              <label className={styles.field}>
-                <span>{uk ? "Мова інтерфейсу *" : "Interface language *"}</span>
-                <select value={values.locale} onChange={(event) => updateField("locale", event.target.value)}>
-                  <option value="uk">Українська</option>
-                  <option value="en">English</option>
-                </select>
-              </label>
-              <label className={styles.field}>
-                <span>{uk ? "Стать *" : "Sex *"}</span>
-                <select
-                  value={values.sex}
-                  onChange={(event) => updateField("sex", event.target.value)}
-                  aria-invalid={Boolean(fieldErrors.sex)}
-                >
-                  <option value="">{uk ? "Оберіть" : "Select"}</option>
-                  <option value="male">{uk ? "Чоловіча" : "Male"}</option>
-                  <option value="female">{uk ? "Жіноча" : "Female"}</option>
-                </select>
-                {fieldErrors.sex && <small role="alert">{fieldErrors.sex}</small>}
-              </label>
+          {loading ? (
+            <div className={styles.loading}>{uk ? "Завантаження профілю…" : "Loading profile…"}</div>
+          ) : (
+            <form onSubmit={handleSubmit} noValidate>
+              <div className={styles.formGrid}>
+                <label className={styles.field}>
+                  <span>{uk ? "Мова інтерфейсу *" : "Interface language *"}</span>
+                  <select value={values.locale} onChange={(event) => updateField("locale", event.target.value)}>
+                    <option value="uk">Українська</option>
+                    <option value="en">English</option>
+                  </select>
+                </label>
+                <label className={styles.field}>
+                  <span>{uk ? "Стать *" : "Sex *"}</span>
+                  <select
+                    value={values.sex}
+                    onChange={(event) => updateField("sex", event.target.value)}
+                    aria-invalid={Boolean(fieldErrors.sex)}
+                  >
+                    <option value="">{uk ? "Оберіть" : "Select"}</option>
+                    <option value="male">{uk ? "Чоловіча" : "Male"}</option>
+                    <option value="female">{uk ? "Жіноча" : "Female"}</option>
+                  </select>
+                  {fieldErrors.sex && <small role="alert">{fieldErrors.sex}</small>}
+                </label>
 
-              <label className={styles.field}>
-                <span>{uk ? "Дата народження *" : "Date of birth *"}</span>
-                <input
-                  type="date"
-                  value={values.dateOfBirth}
-                  onChange={(event) => updateField("dateOfBirth", event.target.value)}
-                  aria-invalid={Boolean(fieldErrors.dateOfBirth)}
-                />
-                {fieldErrors.dateOfBirth && <small role="alert">{fieldErrors.dateOfBirth}</small>}
-              </label>
-
-              <label className={styles.field}>
-                <span>{uk ? "Зріст *" : "Height *"}</span>
-                <div className={styles.unitInput}>
+                <label className={styles.field}>
+                  <span>{uk ? "Дата народження *" : "Date of birth *"}</span>
                   <input
-                    type="text"
-                    inputMode="decimal"
-                    value={values.heightCm}
-                    onChange={(event) => updateField("heightCm", event.target.value)}
-                    placeholder="180"
-                    aria-invalid={Boolean(fieldErrors.heightCm)}
+                    type="date"
+                    value={values.dateOfBirth}
+                    onChange={(event) => updateField("dateOfBirth", event.target.value)}
+                    aria-invalid={Boolean(fieldErrors.dateOfBirth)}
                   />
-                  <span>cm</span>
-                </div>
-                {fieldErrors.heightCm && <small role="alert">{fieldErrors.heightCm}</small>}
-              </label>
+                  {fieldErrors.dateOfBirth && <small role="alert">{fieldErrors.dateOfBirth}</small>}
+                </label>
 
-              <label className={styles.field}>
-                <span>{uk ? "Довжина кроку" : "Step length"}</span>
-                <div className={styles.unitInput}>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={values.stepLengthCm}
-                    onChange={(event) => updateField("stepLengthCm", event.target.value)}
-                    placeholder="80"
-                    aria-invalid={Boolean(fieldErrors.stepLengthCm)}
-                  />
-                  <span>cm</span>
-                </div>
-                <small>{uk
-                  ? "Необов’язково. Якщо Apple не дає відстань або ви вимкнули її, ми оцінимо її за кроками. Довжину кроку показує iPhone."
-                  : "Optional. When Apple gives no distance, or you switched it off, we estimate it from steps. Your iPhone shows your step length."}</small>
-                {fieldErrors.stepLengthCm && <small role="alert">{fieldErrors.stepLengthCm}</small>}
-              </label>
+                <label className={styles.field}>
+                  <span>{uk ? "Зріст *" : "Height *"}</span>
+                  <div className={styles.unitInput}>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={values.heightCm}
+                      onChange={(event) => updateField("heightCm", event.target.value)}
+                      placeholder="180"
+                      aria-invalid={Boolean(fieldErrors.heightCm)}
+                    />
+                    <span>cm</span>
+                  </div>
+                  {fieldErrors.heightCm && <small role="alert">{fieldErrors.heightCm}</small>}
+                </label>
 
-              <label className={styles.field}>
-                <span>{uk ? "Тренування" : "Training"}</span>
-                <span className={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    checked={values.autoAdvanceExercises === "true"}
-                    onChange={(event) => updateField("autoAdvanceExercises", String(event.target.checked))}
-                  />
-                  <span>{uk ? "Автоматично переходити до наступної вправи" : "Automatically go to the next exercise"}</span>
-                </span>
-              </label>
-            </div>
+                <label className={styles.field}>
+                  <span>{uk ? "Довжина кроку" : "Step length"}</span>
+                  <div className={styles.unitInput}>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={values.stepLengthCm}
+                      onChange={(event) => updateField("stepLengthCm", event.target.value)}
+                      placeholder="80"
+                      aria-invalid={Boolean(fieldErrors.stepLengthCm)}
+                    />
+                    <span>cm</span>
+                  </div>
+                  <small>{uk
+                    ? "Необов’язково. Якщо Apple не дає відстань або ви вимкнули її, ми оцінимо її за кроками. Довжину кроку показує iPhone."
+                    : "Optional. When Apple gives no distance, or you switched it off, we estimate it from steps. Your iPhone shows your step length."}</small>
+                  {fieldErrors.stepLengthCm && <small role="alert">{fieldErrors.stepLengthCm}</small>}
+                </label>
 
-            <div className={styles.actions}>
-              <button type="submit" disabled={saving}>{saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти" : "Save")}</button>
-              {saved && <p className={styles.success} role="status">{uk ? "Профіль збережено." : "Profile saved."}</p>}
-              {error && <p className={styles.error} role="alert">{error}</p>}
-            </div>
-          </form>
-        )}
-      </section>
-      {!onboarding && !loading && profileReady && (
+                <label className={styles.field}>
+                  <span>{uk ? "Тренування" : "Training"}</span>
+                  <span className={styles.checkboxRow}>
+                    <input
+                      type="checkbox"
+                      checked={values.autoAdvanceExercises === "true"}
+                      onChange={(event) => updateField("autoAdvanceExercises", String(event.target.checked))}
+                    />
+                    <span>{uk ? "Автоматично переходити до наступної вправи" : "Automatically go to the next exercise"}</span>
+                  </span>
+                </label>
+              </div>
+
+              <div className={styles.actions}>
+                <button type="submit" disabled={saving}>{saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти" : "Save")}</button>
+                {saved && <p className={styles.success} role="status">{uk ? "Профіль збережено." : "Profile saved."}</p>}
+                {error && <p className={styles.error} role="alert">{error}</p>}
+              </div>
+            </form>
+          )}
+        </section>
+      )}
+      {!onboarding && tab === "sync" && !loading && profileReady && (
         <section className={`${styles.card} ${styles.preferencesCard}`} aria-labelledby="health-sync-preferences-title">
           <div className={styles.cardHeading}>
             <div>
@@ -418,9 +447,10 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
           </div>
         </section>
       )}
-      {!onboarding && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
-      {!onboarding && !loading && profileReady && <ProfileCalorieSource locale={locale} />}
-      {!onboarding && <ProfileApiKeys />}
+      {!onboarding && tab === "profile" && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
+      {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileNutritionGoals locale={locale} />}
+      {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileCalorieSource locale={locale} />}
+      {!onboarding && tab === "sync" && <ProfileApiKeys />}
     </main>
   );
 }

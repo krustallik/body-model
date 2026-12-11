@@ -110,6 +110,7 @@ describe("ProfileClient goal ownership", () => {
 
     const user = userEvent.setup();
     render(<ProfileClient accountEmail="account@example.invalid" />);
+    await user.click(screen.getByRole("button", { name: "Account" }));
     expect(await screen.findByRole("heading", { name: "Account and security" })).toBeTruthy();
     expect(screen.getByText("account@example.invalid")).toBeTruthy();
     expect(screen.getByText("Verified")).toBeTruthy();
@@ -146,6 +147,7 @@ describe("ProfileClient goal ownership", () => {
 
     const user = userEvent.setup();
     render(<ProfileClient />);
+    await user.click(screen.getByRole("button", { name: "Sync" }));
     expect(await screen.findByText(/always synced/i)).toBeTruthy();
     expect(screen.getAllByRole("switch")).toHaveLength(6);
     expect(screen.queryByRole("switch", { name: "Steps" })).toBeNull();
@@ -181,6 +183,7 @@ describe("ProfileClient goal ownership", () => {
     }));
     const user = userEvent.setup();
     render(<ProfileClient />);
+    await user.click(screen.getByRole("button", { name: "Sync" }));
     const duration = await screen.findByRole("switch", { name: "Sleep duration" });
     const phases = screen.getByRole("switch", { name: "Sleep phases" }) as HTMLInputElement;
     expect(phases.disabled).toBe(false);
@@ -188,5 +191,44 @@ describe("ProfileClient goal ownership", () => {
     await screen.findByText("Preference saved.");
     expect(phases.checked).toBe(false);
     expect(phases.disabled).toBe(true);
+  });
+
+  it("keeps nutrition goals on the nutrition tab and blocks percentages that do not total 100", async () => {
+    const empty = { mode: null, calorieGoalKcal: null, proteinPercent: null, fatPercent: null, carbsPercent: null, proteinG: null, fatG: null, carbsG: null };
+    const saves: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/v1/profile") return Response.json({ profile: legacyProfile });
+      if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      if (url === "/api/v1/profile/body-composition-reference-measurements") return Response.json({ measurements: [] });
+      if (url === "/api/v1/profile/nutrition-goals" && init?.method === "PUT") {
+        saves.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return Response.json({ goals: { ...empty, mode: "percent", calorieGoalKcal: 2000, proteinPercent: 30, fatPercent: 30, carbsPercent: 40 }, targets: { calorieKcal: 2000, proteinG: 150, fatG: 66.7, carbsG: 200 } });
+      }
+      if (url === "/api/v1/profile/nutrition-goals") return Response.json({ goals: empty, targets: { calorieKcal: null, proteinG: null, fatG: null, carbsG: null } });
+      if (url === "/api/v1/profile/calorie-source") return Response.json({});
+      throw new Error(`unexpected ${url}`);
+    }));
+
+    const user = userEvent.setup();
+    render(<ProfileClient />);
+    await user.click(screen.getByRole("button", { name: "Nutrition" }));
+    expect(await screen.findByRole("heading", { name: "Nutrition goals" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Profile" })).toBeNull();
+
+    await user.click(screen.getByRole("radio", { name: "Calories and percentages" }));
+    await user.type(screen.getByLabelText(/Calorie goal/), "2000");
+    await user.type(screen.getByLabelText("Protein"), "30");
+    await user.type(screen.getByLabelText("Fat"), "30");
+    await user.type(screen.getByLabelText("Carbs"), "35");
+    expect(screen.getByText(/Total: 95%/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save goals" }));
+    expect(await screen.findByText(/add up to 100%/)).toBeTruthy();
+    expect(saves).toHaveLength(0);
+
+    await user.clear(screen.getByLabelText("Carbs"));
+    await user.type(screen.getByLabelText("Carbs"), "40");
+    await user.click(screen.getByRole("button", { name: "Save goals" }));
+    expect(await screen.findByText("Goals saved.")).toBeTruthy();
+    expect(saves).toEqual([{ mode: "percent", calorieGoalKcal: 2000, proteinPercent: 30, fatPercent: 30, carbsPercent: 40 }]);
   });
 });

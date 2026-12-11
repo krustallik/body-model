@@ -17,9 +17,18 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const parsed = DiaryPatchSchema.safeParse(body);
   if (!parsed.success) return validationResponse(parsed.error);
   try {
-    const entry = await calorieDiaryService.updateAmount(principal.profileId, id, parsed.data.amount);
+    const entry = await calorieDiaryService.update(principal.profileId, id, parsed.data);
     return entry ? Response.json({ entry }, { headers: { "cache-control": "no-store" } }) : Response.json({ error: "not_found" }, { status: 404 });
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.name === "DiaryQuickEntryAmountError") {
+      return Response.json({ error: "quick_entry_amount_locked" }, { status: 422 });
+    }
+    if (error instanceof Error && error.name === "DiaryPortionAmountError") {
+      return Response.json({ error: "portion_entry_amount_locked" }, { status: 422 });
+    }
+    if (error instanceof Error && error.name === "DiaryPortionEntryError") {
+      return Response.json({ error: "not_a_portion_entry" }, { status: 422 });
+    }
     return Response.json({ error: "internal_error" }, { status: 500 });
   }
 }

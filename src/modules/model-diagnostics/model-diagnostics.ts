@@ -181,7 +181,10 @@ export function buildDiagnosticsDto(input: {
   const fullHistoryModeledDayCount = fullHistoryEndDate ? status.daysModeled + status.incompleteDays : 0;
   return {
     episode: { id: episode.id, modelVersion: episode.modelVersion, timezone: episode.timezone, startDate: episode.startDate, latestModeledDate: status.latestModeledDate, updatedAt: episode.updatedAt },
-    refreshPending: status.productionCurrent === false && status.productionDirtyFromDate != null,
+    // Only a live worker is a refresh in progress. A queued recalculation waits for its daily slot
+    // and the saved model stays readable meanwhile, so it is reported as scheduled instead.
+    refreshPending: status.refreshRunning === true,
+    refreshScheduledFor: status.refreshScheduledFor ?? null,
     ...(evidence.experimentalEnergySummary !== undefined ? { experimentalEnergySummary: evidence.experimentalEnergySummary } : {}),
     ...(evidence.energyWindows !== undefined ? { energyWindows: evidence.energyWindows } : {}),
     energyHistory: evidence.energyHistory ?? { latestModeledDay: null, previousCompletedDays: [] },

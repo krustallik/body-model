@@ -385,6 +385,10 @@ export type ModelStatusDto = {
   currentLeanTissueKg: number | null;
   currentDynamicRmrKcalPerDay: number | null;
   currentModeledTdeeKcalPerDay: number | null;
+  /** A live worker is recalculating right now. Queued writes do not set this. */
+  refreshRunning?: boolean;
+  /** Next daily slot for a queued recalculation; null when nothing is waiting for a future slot. */
+  refreshScheduledFor?: string | null;
   continuityStatus: "resolved" | "awaiting-recovery";
   lastResolvedDate: string | null;
   recoveryRequired: boolean;

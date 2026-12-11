@@ -19,13 +19,14 @@ describe("ModelDiagnosticsRepository", () => {
         { date: "2026-08-24", status: "complete", energyExpenditureKcal: 2400 },
       ]);
     const latestDay = vi.fn().mockResolvedValue({ date: "2026-08-25", status: "incomplete", energyExpenditureKcal: null });
-    const client = { dailyModelState: { count: dailyCount, findMany: dailyFindMany, findFirst: latestDay }, dailyHealthData: { count: weightCount } } as unknown as ModelDatabaseClient;
+    const client = { dailyModelState: { count: dailyCount, findMany: dailyFindMany, findFirst: latestDay }, dailyHealthData: { count: weightCount, findMany: vi.fn().mockResolvedValue([{ date: "2026-08-24" }, { date: "2026-08-25" }]) } } as unknown as ModelDatabaseClient;
     const result = await new ModelDiagnosticsRepository(client).loadEvidence({ episodeId: 7, profileId: 11, historyStartDate: "2026-01-01", recentFromDate: "2026-07-29", recentToDate: "2026-08-25", latestModeledDate: "2026-08-25" });
     expect(result).toEqual({
       modeledDayCount: 28, completeDayCount: 25, incompleteDayCount: 3,
       observedNutritionDayCount: 18, imputedNutritionDayCount: 6,
       unresolvedNutritionDayCount: 1, weightObservationCount: 9,
       fullHistoryWeightObservationCount: 9,
+      recordedNutritionDayCount: 2,
       // Two eligible days are fewer than half of any window, so no period average is claimed.
       energyWindows: [
         { days: 7, maintenanceKcalPerDay: null, restingKcalPerDay: null, eligibleDays: 2 },
@@ -78,7 +79,7 @@ describe("ModelDiagnosticsRepository", () => {
     const latestDay = vi.fn().mockResolvedValue(storedRows[8]);
     const client = {
       dailyModelState: { count: dailyCount, findMany: dailyFindMany, findFirst: latestDay },
-      dailyHealthData: { count: weightCount },
+      dailyHealthData: { count: weightCount, findMany: vi.fn().mockResolvedValue([]) },
       unifiedExperimentalPhysiologyState: { findMany: vi.fn() },
     } as unknown as ModelDatabaseClient;
 
@@ -133,7 +134,7 @@ describe("ModelDiagnosticsRepository", () => {
     });
     const client = {
       dailyModelState: { count: dailyCount, findMany: dailyFindMany, findFirst: latestDay },
-      dailyHealthData: { count: weightCount },
+      dailyHealthData: { count: weightCount, findMany: vi.fn().mockResolvedValue([]) },
       unifiedExperimentalPhysiologyState: { findMany: vi.fn() },
     } as unknown as ModelDatabaseClient;
 
@@ -167,7 +168,7 @@ describe("ModelDiagnosticsRepository", () => {
     const latestDay = vi.fn().mockResolvedValue(dates[27]);
     const client = {
       dailyModelState: { count: dailyCount, findMany: dailyFindMany, findFirst: latestDay },
-      dailyHealthData: { count: weightCount },
+      dailyHealthData: { count: weightCount, findMany: vi.fn().mockResolvedValue([]) },
       unifiedExperimentalPhysiologyState: { findMany: vi.fn() },
     } as unknown as ModelDatabaseClient;
 
@@ -203,7 +204,7 @@ describe("ModelDiagnosticsRepository", () => {
         findMany: dailyFindMany,
         findFirst: vi.fn().mockResolvedValue(rows[27]),
       },
-      dailyHealthData: { count: vi.fn().mockResolvedValue(10) },
+      dailyHealthData: { count: vi.fn().mockResolvedValue(10), findMany: vi.fn().mockResolvedValue([]) },
       unifiedExperimentalPhysiologyState: { findMany: vi.fn() },
     } as unknown as ModelDatabaseClient;
 

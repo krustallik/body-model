@@ -130,6 +130,15 @@ type DiagnosticsRequestError = Error & { code?: string; prerequisites?: { missin
 
 const number = (value: number | null, digits = 0) => value === null ? "—" : value.toFixed(digits);
 
+/** Local date and time of the next daily model slot, in the model timezone. */
+function formatScheduledSlot(iso: string, timeZone: string, locale: string): string {
+  try {
+    return new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone }).format(new Date(iso));
+  } catch {
+    return new Date(iso).toISOString();
+  }
+}
+
 function levelLabel(level: DiagnosticLevel, uk: boolean) {
   return ({ good: uk ? "Готово" : "Ready", limited: uk ? "З обмеженнями" : "Limited", blocked: uk ? "Потрібна увага" : "Needs attention", informational: uk ? "Довідково" : "Information" })[level];
 }
@@ -701,6 +710,9 @@ export function DiagnosticsClient() {
         <div><strong>{uk ? "Перераховуємо модель" : "Recalculating the model"}</strong><span>{uk ? "Розрахунок триває на сервері й завершиться, навіть якщо закрити цю сторінку." : "The calculation continues on the server if you leave this page."}{refreshStageLabel(refreshStage, uk) ? ` · ${refreshStageLabel(refreshStage, uk)}` : ""}</span></div>
       </section>
     ) : null}
+    {hasCurrentDiagnostics && data && data.refreshScheduledFor && <p className={styles.scheduledNote} role="status">{uk
+      ? `Показано збережену модель до ${data.episode.latestModeledDate ?? "—"}. Перерахунок заплановано на ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; нові дані з’являться тоді.`
+      : `Showing the saved model through ${data.episode.latestModeledDate ?? "—"}. Recalculation is scheduled for ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; new data appears then.`}</p>}
     {hasCurrentDiagnostics && data && <>
       {modelStatus && <section className={styles.statusBanner} data-level={modelStatus.level} aria-labelledby="diagnostics-model-status-heading">
         <div className={styles.statusHead}>

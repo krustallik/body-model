@@ -331,6 +331,20 @@ export function isTrainingRefreshPending(fence: TrainingRefreshVisibilityFence |
  * Only a live worker lease rewrites the saved model. A pending generation that
  * is still waiting does not, so readers may keep serving the last saved state.
  */
+/** Queued job counters and its due instant; null when no job exists. Read-only. */
+export async function readTrainingRefreshDueSlot(
+  client: TrainingRefreshDatabaseClient,
+  profileId: number,
+): Promise<{ requestedGeneration: number; completedGeneration: number; dueAt: Date | null } | null> {
+  const delegate = (client as unknown as { trainingRefreshJob?: { findUnique?: unknown } }).trainingRefreshJob;
+  if (typeof delegate?.findUnique !== "function") return null;
+  const job = await client.trainingRefreshJob.findUnique({
+    where: { profileId },
+    select: { requestedGeneration: true, completedGeneration: true, dueAt: true },
+  });
+  return job ? { requestedGeneration: job.requestedGeneration, completedGeneration: job.completedGeneration, dueAt: job.dueAt ?? null } : null;
+}
+
 export function isTrainingRefreshRunning(fence: TrainingRefreshVisibilityFence | null): boolean {
   return fence?.workerRunning === true;
 }

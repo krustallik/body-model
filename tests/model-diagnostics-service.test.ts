@@ -76,7 +76,7 @@ describe("getModelDiagnostics", () => {
     expect(dependencies.evidence).not.toHaveBeenCalled();
     expect(dependencies.build).toHaveBeenCalledWith(expect.objectContaining({
       windowStartDate: null,
-      evidence: { modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0, observedNutritionDayCount: 0, imputedNutritionDayCount: 0, unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0 },
+      evidence: { modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0, observedNutritionDayCount: 0, recordedNutritionDayCount: 0, imputedNutritionDayCount: 0, unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0 },
     }));
   });
 
@@ -140,7 +140,7 @@ describe("getModelDiagnostics", () => {
       windowStartDate: null,
       evidence: {
         modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0,
-        observedNutritionDayCount: 0, imputedNutritionDayCount: 0,
+        observedNutritionDayCount: 0, recordedNutritionDayCount: 0, imputedNutritionDayCount: 0,
         unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0,
       },
     }));

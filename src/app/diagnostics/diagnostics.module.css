@@ -307,6 +307,7 @@
 @media (max-width: 390px) { .composition { grid-template-columns: minmax(0, 1fr); } }
 
 .overview { grid-template-columns: minmax(0, 1fr); }
+.scheduledNote { margin: 0 0 .8rem; padding: .7rem .9rem; color: var(--text-secondary); background: var(--surface); border: 1px solid var(--border); border-radius: .7rem; font-size: .92rem; }
 .statusBanner { margin-bottom: .8rem; display: grid; gap: .8rem; padding: 1.2rem 1.3rem; background: var(--surface); border: 1px solid var(--line); border-inline-start: 5px solid var(--success); border-radius: 1rem; }
 .statusBanner[data-level="limited"] { border-inline-start-color: var(--warning); }
 .statusBanner[data-level="blocked"] { border-inline-start-color: var(--danger); }

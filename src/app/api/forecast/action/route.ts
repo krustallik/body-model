@@ -27,15 +27,18 @@ export async function GET(request: Request): Promise<Response> {
     where: { profileId: principal.profileId },
     select: {
       requestedGeneration: true, completedGeneration: true, lastProgressStage: true,
-      manualRecalculationGeneration: true, lastProgressAt: true, lastErrorType: true, nextAttemptAt: true,
+      manualRecalculationGeneration: true, lastProgressAt: true, lastErrorType: true, nextAttemptAt: true, dueAt: true,
     },
   });
   if (!job) return Response.json({ state: "idle", generation: 0, completedGeneration: 0, manualRecalculationGeneration: 0 });
   const pending = job.requestedGeneration > job.completedGeneration;
   const awaitingModelData = pending && job.lastProgressStage === "awaiting-model-data";
+  // A write waits for the profile's daily slot; until then the saved model is the current one.
+  const scheduled = pending && job.lastProgressStage === "queued" && job.dueAt !== null && job.dueAt.getTime() > Date.now();
   const state = !pending ? "complete"
     : awaitingModelData ? "awaiting-model-data"
       : job.lastProgressStage === "retry-wait" ? "retry-wait"
+      : scheduled ? "scheduled"
       : job.lastProgressStage === "claimed" || job.lastProgressStage?.includes("-") ? "running" : "queued";
   return Response.json({
     state,
@@ -50,6 +53,7 @@ export async function GET(request: Request): Promise<Response> {
       message: "Для розрахунку моделі поки недостатньо даних. Додайте дані й повторіть розрахунок або дочекайтеся наступної запланованої спроби.",
     } : {}),
     retryAt: state === "retry-wait" ? job.nextAttemptAt.toISOString() : null,
+    scheduledFor: state === "scheduled" && job.dueAt ? job.dueAt.toISOString() : null,
   });
 }
 

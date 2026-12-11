@@ -29,6 +29,7 @@ import {
   activeEnergyConvergenceFenceChanged,
   isTrainingRefreshRunning,
   readActiveEnergyConvergenceVisibilityFence,
+  readTrainingRefreshDueSlot,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
   trainingRefreshWorkerOwnsGeneration,
@@ -1173,6 +1174,10 @@ export class ModelEpisodeRepository {
         select: unknownIntervalSelect,
       }),
     ]);
+    // A queued write does not replace the saved model: the last complete saved day stays readable
+    // as the current state until the daily slot publishes the recalculation.
+    const savedLatest = productionCurrent ? latest : await this.client.dailyModelState.findFirst({ where: { episodeId: episode.id, status: "complete" }, orderBy: { date: "desc" }, select: { date: true, endWeightKg: true, filteredWeightKg: true, fatMassKg: true, leanTissueKg: true, dynamicRmrKcalPerDay: true, energyExpenditureKcal: true } });
+    const refreshJob = await readTrainingRefreshDueSlot(this.client, episode.profileId);
     const trainingFenceChanged = await trainingRefreshFenceChanged(this.client, episode.profileId, trainingFence);
     const workerStillOwnsGeneration = await trainingRefreshWorkerOwnsGeneration(
       this.client, episode.profileId, trainingFence?.requestedGeneration,
@@ -1198,12 +1203,16 @@ export class ModelEpisodeRepository {
       observedNutritionDays: fenceUnstable ? 0 : observedNutritionDays,
       imputedNutritionDays: fenceUnstable ? 0 : imputedNutritionDays,
       unbridgeableNutritionDays: fenceUnstable ? 0 : unbridgeableNutritionDays,
-      currentPredictedWeightKg: productionCurrent && !fenceUnstable ? latest?.endWeightKg ?? null : null,
-      currentFilteredWeightKg: productionCurrent && !fenceUnstable ? latest?.filteredWeightKg ?? null : null,
-      currentFatMassKg: productionCurrent && !fenceUnstable ? latest?.fatMassKg ?? null : null,
-      currentLeanTissueKg: productionCurrent && !fenceUnstable ? latest?.leanTissueKg ?? null : null,
-      currentDynamicRmrKcalPerDay: productionCurrent && !fenceUnstable ? latest?.dynamicRmrKcalPerDay ?? null : null,
-      currentModeledTdeeKcalPerDay: productionCurrent && !fenceUnstable ? latest?.energyExpenditureKcal ?? null : null,
+      currentPredictedWeightKg: !fenceUnstable ? savedLatest?.endWeightKg ?? null : null,
+      currentFilteredWeightKg: !fenceUnstable ? savedLatest?.filteredWeightKg ?? null : null,
+      currentFatMassKg: !fenceUnstable ? savedLatest?.fatMassKg ?? null : null,
+      currentLeanTissueKg: !fenceUnstable ? savedLatest?.leanTissueKg ?? null : null,
+      currentDynamicRmrKcalPerDay: !fenceUnstable ? savedLatest?.dynamicRmrKcalPerDay ?? null : null,
+      currentModeledTdeeKcalPerDay: !fenceUnstable ? savedLatest?.energyExpenditureKcal ?? null : null,
+      refreshRunning: isTrainingRefreshRunning(trainingFence),
+      refreshScheduledFor: refreshJob && refreshJob.requestedGeneration > refreshJob.completedGeneration
+        && !isTrainingRefreshRunning(trainingFence) && refreshJob.dueAt !== null && refreshJob.dueAt.getTime() > Date.now()
+        ? refreshJob.dueAt.toISOString() : null,
       continuityStatus: fenceUnstable || intervalDtos.some((interval) => interval.recoveryRequired) ? "awaiting-recovery" : "resolved",
       lastResolvedDate: fenceUnstable ? null : episode.latestModeledDate,
       recoveryRequired: fenceUnstable || intervalDtos.some((interval) => interval.recoveryRequired),

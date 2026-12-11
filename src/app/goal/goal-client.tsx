@@ -113,7 +113,7 @@ function nutritionExplanation(detail: NutritionRecommendationDetail, uk: boolean
           : "Surplus: protein and fat stay steady, the extra energy goes to carbohydrate.")
       : (uk ? "Підтримка: білок і жири стабільні, решту займають вуглеводи."
           : "Maintenance: protein and fat stay steady, carbohydrate takes the rest.");
-  return `${balance} ${basis} ${uk ? "Це не медичний припис і не враховує клінічний контекст." : "This is not a medical prescription and ignores clinical context."}`;
+  return `${balance} ${basis}`;
 }
 
 type CachedGoal = { result: GoalPlanningResponse; form: GoalFormValues };

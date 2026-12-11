@@ -237,7 +237,8 @@ describe("two-pass episode calculation", () => {
       episode, count: 32, varied: true,
       personalOffsetKcalPerDay: 0, activityCalibration: 1,
     });
-    // Global calibration intentionally stops at this first dependent day.
+    // A bridged day no longer ends the calibration history, so any later edit
+    // changes the calibration fingerprint and correctly forces a full replay.
     days[5]!.sourceQuality = {
       ...days[5]!.sourceQuality,
       nutrition: { ...days[5]!.sourceQuality.nutrition, source: "imputed-local", dependency: "imputed-direct" },
@@ -247,7 +248,6 @@ describe("two-pass episode calculation", () => {
     const predecessorDate = days[19]!.input.date;
     const predecessor = original.dailyStates[19]!;
     const changedDays = structuredClone(days);
-    changedDays[20]!.input.outsideWorkWalkingDistanceKm! += 3;
     const fullReplay = calculateEpisodeHistory({ episode, days: changedDays });
     const suffixReplay = calculateEpisodeHistory({
       episode,
@@ -319,7 +319,7 @@ describe("two-pass episode calculation", () => {
     }).replayMode).toBe("full");
   });
 
-  it("advances across an imputed gap but excludes the dependent suffix from calibration", () => {
+  it("advances across an imputed gap and keeps the days on both sides in calibration", () => {
     const episode = persistedEpisodeFixture("2026-01-01");
     const sources = Array.from({ length: 35 }, (_, index) => sourceDay(
       addCalendarDays(episode.startDate, index),
@@ -346,11 +346,11 @@ describe("two-pass episode calculation", () => {
     });
     expect(result.calibrationNutritionDiagnostics).toMatchObject({
       imputedNutritionDays: 1,
-      calibrationEligibleObservedDays: 12,
-      calibrationExcludedDependentDays: 23,
+      calibrationEligibleObservedDays: 35,
+      calibrationExcludedDependentDays: 0,
       firstImputedNutritionDate: addCalendarDays(episode.startDate, 12),
     });
-    expect(result.calibration.diagnostics.historyDays).toBe(12);
+    expect(result.calibration.diagnostics.historyDays).toBe(35);
   });
 
   it("replaces an imputed trajectory when the real nutrition later arrives", () => {

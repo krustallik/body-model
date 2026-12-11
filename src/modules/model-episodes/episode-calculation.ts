@@ -288,19 +288,15 @@ function calculateEpisodeHistoryOnce(input: {
     input.episode.ecfPolicy,
     new Set(inBodyAnchors.map((anchor) => anchor.measuredOn)),
   );
-  const firstDependentIndex = continuity.resolvedDays.findIndex(({ sourceQuality }) => (
-    sourceQuality.nutrition.source !== "observed"
-    || sourceQuality.nutrition.dependency !== "observed"
-  ));
   // Calibration simulates from the episode start without anchors, so it must
   // never cross a bridged gap: only the contiguous calendar prefix is eligible.
   const firstBridgeIndex = continuity.resolvedDays.findIndex((day, index) => (
     index > 0 && day.input.date !== addCalendarDays(continuity.resolvedDays[index - 1].input.date, 1)
   ));
-  const eligibleLength = Math.min(
-    firstDependentIndex === -1 ? continuity.resolvedDays.length : firstDependentIndex,
-    firstBridgeIndex === -1 ? continuity.resolvedDays.length : firstBridgeIndex,
-  );
+  // Days with bridged (imputed) nutrition stay eligible: a short gap bridged
+  // from its neighbours is simulated like any other day, so evidence on both
+  // sides of it still counts. Only an unbridged calendar break ends the prefix.
+  const eligibleLength = firstBridgeIndex === -1 ? continuity.resolvedDays.length : firstBridgeIndex;
   const calibrationEligibleDays = continuity.resolvedDays.slice(0, eligibleLength);
   const history = calibrationHistory(calibrationEligibleDays);
   // The initialization estimate may be intentionally unapplied (for example,

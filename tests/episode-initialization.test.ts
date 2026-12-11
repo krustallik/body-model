@@ -23,7 +23,7 @@ describe("model episode initialization", () => {
       modelVersion: "bodycast-physiology-v7",
       ecfPolicy: "hold-ecf",
       bodyFatObservationCount: 7,
-      nutritionMaxBridgeDays: 2,
+      nutritionMaxBridgeDays: 7,
       baseline: {
         baselineEnergyIntakeKcalPerDay: 2_450,
         baselineCarbIntakeG: 240,

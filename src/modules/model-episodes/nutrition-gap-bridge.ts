@@ -6,7 +6,7 @@ import type {
 } from "./model-episode.types";
 
 export const NUTRITION_GAP_POLICY_DEFAULTS = {
-  maxBridgeDays: 2,
+  maxBridgeDays: 7,
   localWindowDays: 7,
   minimumLocalReferenceDays: 2,
   maximumReferenceDaysPerSide: 3,

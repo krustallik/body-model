@@ -12,10 +12,11 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [status, setStatus] = useState(uk ? "Підключаємо камеру…" : "Starting camera…");
   const [error, setError] = useState("");
+  const [manualCode, setManualCode] = useState("");
   const onCodeRef = useRef(onCode);
   const dialogRef = useRef<HTMLElement>(null);
 
-  useEffect(() => { dialogRef.current?.querySelector<HTMLElement>("button")?.focus(); }, []);
+  useEffect(() => { dialogRef.current?.querySelector<HTMLElement>("button, input")?.focus(); }, []);
   useEffect(() => { onCodeRef.current = onCode; }, [onCode]);
 
   useEffect(() => {
@@ -67,9 +68,9 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
       } catch (cause) {
         if (!active) return;
         const name = cause instanceof Error ? cause.name : "";
-        if (name === "NotAllowedError" || name === "PermissionDeniedError") setError(uk ? "Дозвольте доступ до камери, щоб сканувати штрихкод." : "Allow camera access to scan a barcode.");
-        else if (name === "NotFoundError" || name === "NotReadableError") setError(uk ? "Камера недоступна. Перевірте, чи її не використовує інший застосунок." : "Camera unavailable. Check that another app is not using it.");
-        else setError(cause instanceof Error ? cause.message : (uk ? "Сканер недоступний." : "Scanner unavailable."));
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") setError(uk ? "Дозвольте доступ до камери або введіть штрихкод вручну." : "Allow camera access or enter the barcode manually.");
+        else if (name === "NotFoundError" || name === "NotReadableError") setError(uk ? "Камера недоступна. Введіть штрихкод вручну." : "Camera unavailable. Enter the barcode manually.");
+        else setError(cause instanceof Error ? cause.message : (uk ? "Сканер недоступний. Введіть штрихкод вручну." : "Scanner unavailable. Enter the barcode manually."));
       }
     })();
 
@@ -82,6 +83,12 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
     };
   }, [uk]);
 
+  function submitManual(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (/^\d{8,14}$/.test(manualCode)) onCodeRef.current(manualCode);
+    else setError(uk ? "Введіть 8–14 цифр штрихкоду." : "Enter an 8–14 digit barcode.");
+  }
+
   return (
     <div className={styles.backdrop} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="scanner-title" onKeyDown={(event) => { if (event.key === "Escape") onClose(); if (event.key === "Tab") { const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")); const first = controls[0]; const last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } } }}>
@@ -89,6 +96,7 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
         <div className={styles.cameraFrame}><video ref={videoRef} autoPlay muted playsInline aria-label={uk ? "Зображення з камери для сканування штрихкоду" : "Camera view for scanning a barcode"} /><span className={styles.scanGuide} aria-hidden="true" /></div>
         <p className={styles.status} role="status">{status}</p>
         {error && <p className={styles.error} role="alert">{error}</p>}
+        <form className={styles.scannerManual} onSubmit={submitManual}><label htmlFor="scanner-manual-code">{uk ? "Введіть штрихкод вручну" : "Enter barcode manually"}</label><div><input id="scanner-manual-code" inputMode="numeric" autoComplete="off" value={manualCode} onChange={(event) => setManualCode(event.target.value.replace(/\D/g, "").slice(0, 14))} placeholder="EAN / UPC" /><button className={styles.primaryButton} type="submit">{uk ? "Знайти" : "Look up"}</button></div></form>
       </section>
     </div>
   );

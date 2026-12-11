@@ -7,8 +7,6 @@ import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import type { BodyCompositionReferenceMeasurementDto } from "@/modules/body-composition/reference-measurement.schema";
 import styles from "./profile.module.css";
 
-const PAGE_SIZE = 4;
-
 type MeasurementForm = {
   measuredOn: string;
   deviceModel: string;
@@ -100,13 +98,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
   const uk = locale === "uk";
   const [form, setForm] = useState<MeasurementForm>(emptyForm);
   const [measurements, setMeasurements] = useState<BodyCompositionReferenceMeasurementDto[]>([]);
-  const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-  const [reloadKey, setReloadKey] = useState(0);
-  // Only the saved-measurements list waits for the server; the form stays usable while pages load.
   const [loading, setLoading] = useState(true);
-  // The form stays locked until the first load ends, so a draft is never typed against a list that is still arriving. Paging does not lock it.
-  const [loadedOnce, setLoadedOnce] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -122,41 +114,25 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`/api/v1/profile/body-composition-reference-measurements?page=${page}&pageSize=${PAGE_SIZE}`, {
+    fetch("/api/v1/profile/body-composition-reference-measurements", {
       cache: "no-store",
       signal: controller.signal,
     })
       .then(async (response) => {
         if (!response.ok) throw new Error(uk ? "Не вдалося завантажити записи InBody." : "Could not load InBody references.");
-        return response.json() as Promise<{ measurements: BodyCompositionReferenceMeasurementDto[]; total: number }>;
+        return response.json() as Promise<{ measurements: BodyCompositionReferenceMeasurementDto[] }>;
       })
-      .then((body) => {
-        setLoadError(null);
-        setMeasurements(body.measurements);
-        setTotal(body.total);
-        // The last page can disappear (fewer records than before): fall back to the new last page.
-        if (body.measurements.length === 0 && body.total > 0 && page > 1) {
-          setPage(Math.ceil(body.total / PAGE_SIZE));
-          return;
-        }
-        setLoading(false);
-      })
+      .then((body) => setMeasurements(body.measurements))
       .catch((caught: unknown) => {
         if (!controller.signal.aborted) {
           setLoadError(caught instanceof Error ? caught.message : (uk ? "Помилка завантаження." : "Loading failed."));
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) { setLoading(false); setLoadedOnce(true); }
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [uk, page, reloadKey]);
-
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
-  function goToPage(next: number) {
-    setLoading(true);
-    setPage(Math.min(Math.max(next, 1), pageCount));
-  }
+  }, [uk]);
 
   function updateField<K extends keyof MeasurementForm>(field: K, value: MeasurementForm[K]) {
     setForm((current) => ({ ...current, [field]: value }));
@@ -177,7 +153,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
           type={options.type ?? "text"}
           required={options.required}
           maxLength={options.maxLength}
-          disabled={options.disabled ?? (saving || !loadedOnce)}
+          disabled={options.disabled ?? (loading || saving)}
           value={value}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -203,7 +179,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
             max={options.max}
             step={options.wholeNumber ? "1" : options.step ?? "0.001"}
             required={options.required}
-            disabled={saving || !loadedOnce}
+            disabled={loading || saving}
             value={value}
             onChange={(event) => onChange(event.target.value)}
           />
@@ -215,7 +191,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving || !loadedOnce) return;
+    if (saving || loading) return;
     const weightKg = numberFromField(form.weightKg);
     const bodyFat = numberFromField(form.bodyFatPercent);
     if (!form.measuredOn || form.measuredOn > todayInCalendarTimeZone()) {
@@ -263,10 +239,10 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
         details?: Array<{ path?: Array<string | number>; message?: string }>;
       };
       if (!response.ok || !body.measurement) throw new Error(measurementError(response.status, body, uk));
-      // The list is newest first, so the new report may land on any page: reload from the first page.
-      setLoading(true);
-      setPage(1);
-      setReloadKey((key) => key + 1);
+      setMeasurements((current) => [...current.filter((item) => item.id !== body.measurement!.id), body.measurement!]
+        .sort((left, right) => left.measuredOn.localeCompare(right.measuredOn)
+          || left.enteredAt.localeCompare(right.enteredAt)
+          || left.id - right.id));
       setForm(emptyForm());
       setSaved(true);
     } catch (caught) {
@@ -317,7 +293,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
           </div>}
 
           <div className={`${styles.actions} ${styles.referenceActions}`}>
-            <button type="submit" disabled={saving || !loadedOnce}>{saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти звіт InBody" : "Save InBody report")}</button>
+            <button type="submit" disabled={loading || saving}>{saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти звіт InBody" : "Save InBody report")}</button>
             <div className={styles.referenceStatus} aria-live="polite">
               {saved && <p className={styles.success} role="status">{uk ? "Звіт InBody збережено." : "InBody report saved."}</p>}
               {error && <p className={styles.error} role="alert">{error}</p>}
@@ -326,7 +302,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
         </form>
 
         <section className={styles.referenceHistory} aria-labelledby="inbody-history-title">
-          <h3 id="inbody-history-title">{uk ? "Збережені вимірювання" : "Saved measurements"}{total > 0 && <span className={styles.referenceCount}> · {total}</span>}</h3>
+          <h3 id="inbody-history-title">{uk ? "Збережені вимірювання" : "Saved measurements"}</h3>
           {loading ? <p className={styles.referenceEmpty} role="status">{uk ? "Завантаження вимірювань…" : "Loading measurements…"}</p>
             : loadError ? <p className={styles.error} role="alert">{loadError}</p>
               : measurements.length === 0 ? <p className={styles.referenceEmpty}>{uk ? "Поки немає збережених вимірювань." : "No saved measurements yet."}</p>
@@ -342,13 +318,6 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
                     <small>{uk ? `Джерело: ${measurement.deviceModel}` : `Source: ${measurement.deviceModel}`}</small>
                   </li>;
                 })}</ul>}
-          {total > PAGE_SIZE && (
-            <nav className={styles.referencePager} aria-label={uk ? "Сторінки вимірювань" : "Measurement pages"}>
-              <button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1 || loading}>{uk ? "‹ Новіші" : "‹ Newer"}</button>
-              <span aria-live="polite">{uk ? `Сторінка ${page} з ${pageCount}` : `Page ${page} of ${pageCount}`}</span>
-              <button type="button" onClick={() => goToPage(page + 1)} disabled={page >= pageCount || loading}>{uk ? "Старіші ›" : "Older ›"}</button>
-            </nav>
-          )}
         </section>
       </div>
     </section>

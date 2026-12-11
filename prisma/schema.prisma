@@ -28,14 +28,6 @@ model Profile {
   autoAdvanceExercises                              Boolean                                      @default(false)
   healthSyncPreferences                            Json                                         @default("{\"weight\":true,\"bodyFatPercent\":true,\"calories\":true,\"protein\":true,\"fat\":true,\"carbs\":true,\"steps\":true,\"walkingSpeed\":true,\"walkingDistance\":true,\"trainingMinutes\":true,\"sleepDuration\":true,\"restingHeartRate\":true,\"watchForStrengthTraining\":true}")
   calorieSourcePriority                            String                                       @default("phone") @db.VarChar(16)
-  nutritionGoalMode                                String?                                      @db.VarChar(16)
-  calorieGoalKcal                                  Float?
-  proteinGoalPercent                               Float?
-  fatGoalPercent                                   Float?
-  carbsGoalPercent                                 Float?
-  proteinGoalG                                     Float?
-  fatGoalG                                         Float?
-  carbsGoalG                                       Float?
   createdAt                                         DateTime                                     @default(now())
   updatedAt                                         DateTime                                     @updatedAt
   modelEpisodes                                     ModelEpisode[]
@@ -113,10 +105,6 @@ model CalorieDiaryEntry {
   fatGPer100         Float?
   carbsGPer100       Float?
   source             String   @default("manual") @db.VarChar(24)
-  mealSlot           String   @default("snack") @db.VarChar(16)
-  portionLabel       String?  @db.VarChar(120)
-  portionAmount      Float?
-  portionCount       Float?
   createdAt          DateTime @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
   profile            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)

@@ -76,18 +76,6 @@ export async function searchFoodCatalog<Product>(
   if (plan.textMode === 'exact') {
     return repository.findByBarcodes(plan.barcodeCandidates, plan.limit);
   }
-  // Names that start with the query come from a btree index in milliseconds and already fill a page for most queries.
-  // Similarity search (typos, words inside a name) scans far more rows, so it runs only when the prefix page is short.
-  // Both paths order name matches first, so the result is the same for a query that fills the page from prefixes.
-  if (plan.textMode === 'fuzzy') {
-    const prefix = await repository.searchText({
-      normalizedQuery: plan.normalizedQuery,
-      tokens: plan.tokens,
-      mode: 'prefix',
-      limit: plan.limit,
-    });
-    if (prefix.length >= plan.limit) return prefix;
-  }
   return repository.searchText({
     normalizedQuery: plan.normalizedQuery,
     tokens: plan.tokens,

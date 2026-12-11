@@ -468,11 +468,11 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                     return (
                     <tr key={day.date}>
                       <td>{day.date}</td>
-                      <td data-label={uk ? "вага" : "weight"}>{formatMetric(day.weightKg, intlLocale)}</td>
-                      <td data-label={uk ? "калорії" : "calories"}>{formatMetric(day.caloriesKcal, intlLocale)}</td>
-                      <td data-label={uk ? "білки" : "protein"}>{formatMetric(day.proteinG, intlLocale)}</td>
-                      <td data-label={uk ? "кроки" : "steps"}>{formatMetric(day.steps, intlLocale)}</td>
-                      <td data-label={uk ? "тренування" : "training"}>{durationText}{eventText}</td>
+                      <td>{formatMetric(day.weightKg, intlLocale)}</td>
+                      <td>{formatMetric(day.caloriesKcal, intlLocale)}</td>
+                      <td>{formatMetric(day.proteinG, intlLocale)}</td>
+                      <td>{formatMetric(day.steps, intlLocale)}</td>
+                      <td>{durationText}{eventText}</td>
                     </tr>
                   );})}
                 </tbody>

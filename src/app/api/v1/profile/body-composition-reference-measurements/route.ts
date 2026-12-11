@@ -23,27 +23,11 @@ const AsOfQuerySchema = z.object({
   message: "measuredOnThrough and enteredBefore must be provided together",
 });
 
-const PageQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).max(100_000),
-  pageSize: z.coerce.number().int().min(1).max(50).default(10),
-}).strict();
-
 export async function GET(request: Request): Promise<Response> {
-  if (isLocalDemoMode()) return Response.json({ measurements: [], total: 0 }, { headers: { "cache-control": "no-store" } });
+  if (isLocalDemoMode()) return Response.json({ measurements: [] }, { headers: { "cache-control": "no-store" } });
   const principal = await getSessionPrincipal(request);
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
   const params = Object.fromEntries(new URL(request.url).searchParams.entries());
-  // `page` asks for one page, newest first; without it the whole list is returned, oldest first, as before.
-  if ("page" in params || "pageSize" in params) {
-    const parsedPage = PageQuerySchema.safeParse(params);
-    if (!parsedPage.success) return validationResponse(parsedPage.error);
-    try {
-      const result = await bodyCompositionReferenceMeasurementRepository.listPage(principal.profileId, parsedPage.data);
-      return Response.json({ ...result, page: parsedPage.data.page, pageSize: parsedPage.data.pageSize }, { headers: { "cache-control": "no-store" } });
-    } catch {
-      return Response.json({ error: "internal_error" }, { status: 500 });
-    }
-  }
   const parsedQuery = AsOfQuerySchema.safeParse(params);
   if (!parsedQuery.success) return validationResponse(parsedQuery.error);
   try {

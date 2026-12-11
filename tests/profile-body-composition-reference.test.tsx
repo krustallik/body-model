@@ -39,14 +39,9 @@ describe("ProfileBodyCompositionReference", () => {
   });
 
   it("saves the report header and legacy core values with an empty report payload", async () => {
-    let stored: typeof measurement[] = [];
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        const created = { ...measurement, measuredOn: "2026-12-03", weightKg: 80, bodyFatPercent: 20 };
-        stored = [created];
-        return Response.json({ measurement: created }, { status: 201 });
-      }
-      return Response.json({ measurements: stored, total: stored.length });
+      if (init?.method === "POST") return Response.json({ measurement: { ...measurement, measuredOn: "2026-12-03", weightKg: 80, bodyFatPercent: 20 } }, { status: 201 });
+      return Response.json({ measurements: [] });
     });
     vi.stubGlobal("fetch", fetchMock);
     const user = userEvent.setup();

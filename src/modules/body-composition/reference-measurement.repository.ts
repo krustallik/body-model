@@ -147,24 +147,6 @@ export class BodyCompositionReferenceMeasurementRepository {
     return records.map(toDto);
   }
 
-  /** One page of a profile's references, newest first, with the total so a list can show page numbers. */
-  async listPage(
-    profileId: number,
-    page: { page: number; pageSize: number },
-  ): Promise<{ measurements: BodyCompositionReferenceMeasurementDto[]; total: number }> {
-    const [total, records] = await Promise.all([
-      this.client.bodyCompositionReferenceMeasurement.count({ where: { profileId } }),
-      this.client.bodyCompositionReferenceMeasurement.findMany({
-        where: { profileId },
-        orderBy: [{ measuredOn: "desc" }, { enteredAt: "desc" }, { id: "desc" }],
-        skip: (page.page - 1) * page.pageSize,
-        take: page.pageSize,
-        select: measurementSelect,
-      }),
-    ]);
-    return { measurements: records.map(toDto), total };
-  }
-
   async create(
     profileId: number,
     input: BodyCompositionReferenceMeasurementInput,

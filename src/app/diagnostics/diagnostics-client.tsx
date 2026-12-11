@@ -269,20 +269,6 @@ function personalizationCopy(personalization: DiagnosticsDto["personalization"],
   };
 }
 
-function forecastReasonLabel(reason: string, uk: boolean) {
-  const labels: Record<string, string> = uk ? {
-    "current-state-unavailable": "Немає поточної оцінки ваги моделі",
-    "degraded-recovery": "Оцінка після пропуску даних слабка",
-  } : {
-    "current-state-unavailable": "No current model weight estimate",
-    "degraded-recovery": "Estimate after a data gap is weak",
-  };
-  if (reason.startsWith("recovery-")) {
-    return uk ? "Спочатку потрібно закрити пропуск у даних" : "A data gap must be closed first";
-  }
-  return labels[reason] ?? reason;
-}
-
 function refreshStageLabel(stage: string | null, uk: boolean): string | null {
   if (!stage) return null;
   const labels: Record<string, readonly [string, string]> = {

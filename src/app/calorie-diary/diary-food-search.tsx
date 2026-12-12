@@ -27,10 +27,7 @@ export function ProductList({ products, uk, intlLocale, onPick }: { products: Pr
             <ProductFacts product={product} uk={uk} />
             <small>{product.caloriesKcal === null
               ? (uk ? "Калорійність не вказана" : "Calories unavailable")
-              : `${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} ${uk ? "ккал" : "kcal"} / 100 ${unitLabel(product.unit, uk)}`}</small>
-            <small title={uk ? "Білки, жири, вуглеводи на 100 " + unitLabel(product.unit, uk) : "Protein, fat, carbs per 100 " + product.unit}>
-              {macroLine(product, uk, intlLocale)}
-            </small>
+              : `${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} ${uk ? "ккал" : "kcal"} / 100 ${unitLabel(product.unit, uk)}`} · {macroLine(product, uk, intlLocale)}</small>
           </div>
           <button className={styles.iconButton} type="button" onClick={() => onPick(product)} aria-label={uk ? `Додати ${product.name}` : `Add ${product.name}`} title={uk ? "Додати" : "Add"}>
             <Icon path={ICON_PLUS} />

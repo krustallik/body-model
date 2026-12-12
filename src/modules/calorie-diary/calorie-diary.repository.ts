@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 import { PrismaFoodCatalogRepository } from "@/modules/food-catalog/food-catalog.postgres";
 import { isMealSlot } from "./meal-slots";
 import type { DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
+import { unitBasis, type Unit } from "./units";
 
 const nutrients = ["caloriesKcal", "proteinG", "fatG", "carbsG"] as const;
 
@@ -48,7 +49,7 @@ export type DiaryRecentProduct = {
   name: string;
   brand: string | null;
   barcode: string | null;
-  unit: "g" | "ml";
+  unit: Unit;
   caloriesKcal: number | null;
   proteinG: number | null;
   fatG: number | null;
@@ -65,8 +66,8 @@ function roundAmount(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
-function amountValue(per100: number | null, amount: number): number | null {
-  return per100 === null ? null : per100 * amount / 100;
+function amountValue(per: number | null, amount: number, basis: number): number | null {
+  return per === null ? null : per * amount / basis;
 }
 
 function toEntry(row: {
@@ -75,12 +76,13 @@ function toEntry(row: {
   fatGPer100: number | null; carbsGPer100: number | null; mealSlot: string; source: string;
   portionLabel: string | null; portionCount: number | null;
 }): DiaryEntryDto {
+  const basis = unitBasis(row.unit as Unit);
   return {
     id: row.id, date: row.date, name: row.name, brand: row.brand, barcode: row.barcode,
-    amount: row.amount, unit: row.unit as "g" | "ml",
-    caloriesKcal: amountValue(row.caloriesKcalPer100, row.amount),
-    proteinG: amountValue(row.proteinGPer100, row.amount), fatG: amountValue(row.fatGPer100, row.amount),
-    carbsG: amountValue(row.carbsGPer100, row.amount),
+    amount: row.amount, unit: row.unit as Unit,
+    caloriesKcal: amountValue(row.caloriesKcalPer100, row.amount, basis),
+    proteinG: amountValue(row.proteinGPer100, row.amount, basis), fatG: amountValue(row.fatGPer100, row.amount, basis),
+    carbsG: amountValue(row.carbsGPer100, row.amount, basis),
     per100: { caloriesKcal: row.caloriesKcalPer100, proteinG: row.proteinGPer100, fatG: row.fatGPer100, carbsG: row.carbsGPer100 },
     mealSlot: isMealSlot(row.mealSlot) ? row.mealSlot : "snack",
     quick: isQuickSource(row.source),
@@ -156,7 +158,7 @@ export class CalorieDiaryRepository {
       name: row.name,
       brand: row.brand,
       barcode: row.barcode,
-      unit: row.unit as "g" | "ml",
+      unit: row.unit as Unit,
       caloriesKcal: row.caloriesKcalPer100,
       proteinG: row.proteinGPer100,
       fatG: row.fatGPer100,
@@ -212,7 +214,7 @@ export class CalorieDiaryRepository {
       if (amount === undefined) throw new Error("amount is required without a portion");
       const row = await tx.calorieDiaryEntry.create({ data: {
         profileId, date: input.date, name: input.name, brand: input.brand, barcode: input.barcode,
-        amount, unit, basisAmount: 100,
+        amount, unit, basisAmount: unitBasis(unit),
         caloriesKcalPer100: input.caloriesKcal, proteinGPer100: input.proteinG,
         fatGPer100: input.fatG, carbsGPer100: input.carbsG, source, mealSlot: input.mealSlot,
         portionLabel, portionAmount, portionCount,

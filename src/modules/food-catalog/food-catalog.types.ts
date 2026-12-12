@@ -1,4 +1,5 @@
-export type FoodCatalogUnit = 'g' | 'ml';
+import type { Unit } from "../calorie-diary/units";
+export type FoodCatalogUnit = Unit;
 
 /** A named household or piece portion; its amount is in the product's own unit. */
 export type FoodCatalogPortion = {

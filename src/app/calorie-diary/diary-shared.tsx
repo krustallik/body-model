@@ -9,7 +9,9 @@ export type NutrientText = Record<keyof Nutrients, string>;
 
 export type Targets = { calorieKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
 
-export type Unit = "g" | "ml";
+import type { Unit } from "@/modules/calorie-diary/units";
+export type { Unit };
+export { isUnit, scaleNutrients, UNITS, unitBasis, unitLabel, unitName } from "@/modules/calorie-diary/units";
 
 export type Portion = { sortOrder: number; label: string; amount: number };
 
@@ -167,11 +169,6 @@ export function nutrientsOf(text: NutrientText): Nutrients {
   return { caloriesKcal: value(text.caloriesKcal), proteinG: value(text.proteinG), fatG: value(text.fatG), carbsG: value(text.carbsG) };
 }
 
-// Nutrition for the grams the entry would hold. Unknown per-100 values stay unknown.
-export function scaleNutrients(per100: Nutrients, grams: number | null): Nutrients {
-  const scale = (value: number | null) => value === null || grams === null ? null : value * grams / 100;
-  return { caloriesKcal: scale(per100.caloriesKcal), proteinG: scale(per100.proteinG), fatG: scale(per100.fatG), carbsG: scale(per100.carbsG) };
-}
 
 // Grams (or millilitres) the editor would log right now, from the amount field and the chosen portion.
 export function gramsFor(editor: Editor): number | null {

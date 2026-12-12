@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { DiaryDialog, emptyNutrientText, localizedError, type NutrientText, type Product, readNutrient, responseJson, statKeys, type Unit } from "./diary-shared";
 import styles from "./diary.module.css";
+import { unitBasis, unitLabel, unitName, UNITS } from "./diary-shared";
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -19,13 +20,18 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
   const [taken, setTaken] = useState<Product | null>(null);
   const labels = uk ? ["Калорії", "Білки", "Жири", "Вуглеводи"] : ["Calories", "Protein", "Fat", "Carbs"];
   const units = uk ? ["ккал", "г", "г", "г"] : ["kcal", "g", "g", "g"];
-  const unitWord = unit === "g" ? (uk ? "г" : "g") : (uk ? "мл" : "ml");
+  const unitWord = unitLabel(unit, uk);
+  // Switching the measure moves the amount to its natural base (100 for grams or millilitres, 1 for a piece or a serving).
+  function changeUnit(next: Unit) {
+    setUnit(next);
+    setBasis((previous) => (unitBasis(next) === 1 ? (previous === "100" ? "1" : previous) : (previous === "1" ? "100" : previous)));
+  }
 
   const basisNumber = Number(basis.replace(",", "."));
   const basisOk = Number.isFinite(basisNumber) && basisNumber > 0 && basisNumber <= 10_000;
   const reads = statKeys.map((key) => readNutrient(values[key]));
   const complete = reads.every((read) => read.ok && read.value !== null);
-  const per100 = basisOk && complete ? statKeys.map((_, index) => round2((reads[index].value as number) * 100 / basisNumber)) : null;
+  const per100 = basisOk && complete ? statKeys.map((_, index) => round2((reads[index].value as number) * unitBasis(unit) / basisNumber)) : null;
   const format = (value: number) => new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(value);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -82,9 +88,8 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
             <span>{uk ? "Кількість і міра" : "Amount and unit"}</span>
             <div className={styles.amountInput}>
               <input type="number" inputMode="decimal" min="0.1" max="10000" step="any" required value={basis} onChange={(event) => setBasis(event.target.value)} aria-label={uk ? "Кількість, на яку вказана харчова цінність" : "Amount the nutrition is given for"} />
-              <select value={unit} onChange={(event) => setUnit(event.target.value as Unit)} aria-label={uk ? "Міра" : "Unit"}>
-                <option value="g">{uk ? "грамів" : "grams"}</option>
-                <option value="ml">{uk ? "мілілітрів" : "milliliters"}</option>
+              <select value={unit} onChange={(event) => changeUnit(event.target.value as Unit)} aria-label={uk ? "Міра" : "Unit"}>
+                {UNITS.map((item) => <option key={item} value={item}>{unitName(item, uk)}</option>)}
               </select>
             </div>
           </label>
@@ -94,8 +99,8 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
             </label>
           ))}
         </fieldset>
-        {per100 !== null && basisNumber !== 100 && (
-          <p className={styles.hint} aria-live="polite">{uk ? `У базі збережемо на 100 ${unitWord}: ` : `Stored per 100 ${unitWord}: `}{format(per100[0])} {uk ? "ккал" : "kcal"} · {uk ? "Б" : "P"} {format(per100[1])} · {uk ? "Ж" : "F"} {format(per100[2])} · {uk ? "В" : "C"} {format(per100[3])}</p>
+        {per100 !== null && basisNumber !== unitBasis(unit) && (
+          <p className={styles.hint} aria-live="polite">{uk ? `У базі збережемо на ${unitBasis(unit)} ${unitWord}: ` : `Stored per ${unitBasis(unit)} ${unitWord}: `}{format(per100[0])} {uk ? "ккал" : "kcal"} · {uk ? "Б" : "P"} {format(per100[1])} · {uk ? "Ж" : "F"} {format(per100[2])} · {uk ? "В" : "C"} {format(per100[3])}</p>
         )}
         {taken && (
           <div className={`${styles.error} ${styles.barcodeTaken}`} role="alert">

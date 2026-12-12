@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MEAL_SLOTS, type MealSlot } from "./meal-slots";
+import { UNITS, unitBasis, type Unit } from "./units";
 
 export const DiaryDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -24,8 +25,8 @@ export const DiaryCreateSchema = z.object({
   brand: z.string().trim().max(120).nullable(),
   barcode: z.string().trim().max(32).nullable(),
   amount: z.number().finite().positive().max(1_000_000).optional(),
-  unit: z.enum(["g", "ml"]),
-  basisAmount: z.literal(100),
+  unit: z.enum(UNITS),
+  basisAmount: z.union([z.literal(100), z.literal(1)]),
   catalogProductId: z.string().trim().min(1).max(240).nullable().optional(),
   mealSlot: MealSlotSchema.default("snack"),
   caloriesKcal: nullableNutrient,
@@ -34,6 +35,7 @@ export const DiaryCreateSchema = z.object({
   carbsG: nullableNutrient,
   portion: DiaryPortionSchema.optional(),
 }).strict().superRefine((entry, context) => {
+  if (entry.basisAmount !== unitBasis(entry.unit)) context.addIssue({ code: "custom", path: ["basisAmount"], message: "Basis does not match the unit" });
   if (entry.portion) {
     if (entry.amount !== undefined) context.addIssue({ code: "custom", path: ["amount"], message: "A portion entry takes its amount from the portion" });
     if (!entry.catalogProductId) context.addIssue({ code: "custom", path: ["catalogProductId"], message: "A portion needs a catalog product" });
@@ -99,7 +101,7 @@ export type DiaryEntryDto = {
   brand: string | null;
   barcode: string | null;
   amount: number;
-  unit: "g" | "ml";
+  unit: Unit;
   caloriesKcal: number | null;
   proteinG: number | null;
   fatG: number | null;

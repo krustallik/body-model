@@ -12,6 +12,7 @@ import { NewProductDialog } from "./diary-new-product";
 import { type ActivityResponse, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
 import { StreakBadge } from "./diary-streak";
 import styles from "./diary.module.css";
+import { isUnit, UNITS, unitBasis, unitLabel, unitName } from "./diary-shared";
 
 export function CalorieDiaryClient() {
   const { locale, intlLocale } = useI18n();
@@ -166,7 +167,7 @@ export function CalorieDiaryClient() {
     setSearch(null);
     setNewProduct(null);
     setActionError("");
-    setEditor({ mode: "add", product, mealSlot, portion: null, amount: "100", per100: nutrientTextOf(product), fromSearch });
+    setEditor({ mode: "add", product, mealSlot, portion: null, amount: String(unitBasis(product.unit)), per100: nutrientTextOf(product), fromSearch });
   }
 
   function backToSearch() {
@@ -275,7 +276,7 @@ export function CalorieDiaryClient() {
     const nutrients: Nutrients = { caloriesKcal: reads.caloriesKcal.value, proteinG: reads.proteinG.value, fatG: reads.fatG.value, carbsG: reads.carbsG.value };
     const nutrientsValid = Object.values(reads).every((read) => read.ok);
     const sized = typed !== null && typed > 0 && typed <= (selectedPortion ? 1000 : 1_000_000);
-    if (typed === null || !name || !["g", "ml"].includes(unit) || !sized || !nutrientsValid || (code !== null && !/^\d{8,14}$/.test(code))) {
+    if (typed === null || !name || !isUnit(unit) || !sized || !nutrientsValid || (code !== null && !/^\d{8,14}$/.test(code))) {
       setActionError(uk ? "Перевірте назву, штрихкод і числові значення. Кількість має бути більшою за нуль." : "Check the name, barcode, and numeric values. Amount must be greater than zero.");
       return;
     }
@@ -293,7 +294,7 @@ export function CalorieDiaryClient() {
       } catch (error) { setActionError(localizedError(error, uk)); setSaving(false); return; }
       setSaving(false);
     }
-    const base = { date, name, brand, barcode: code, unit, basisAmount: 100 as const, mealSlot: selectedMeal as MealSlot, catalogProductId, ...nutrients };
+    const base = { date, name, brand, barcode: code, unit, basisAmount: unitBasis(unit), mealSlot: selectedMeal as MealSlot, catalogProductId, ...nutrients };
     // A portion entry sends its position and count only; the server takes the amount from the catalog.
     const entryBody = selectedPortion ? { ...base, portion: { position: selectedPortion.sortOrder, count: typed } } : { ...base, amount: typed };
     const signature = JSON.stringify(entryBody);
@@ -363,8 +364,8 @@ export function CalorieDiaryClient() {
   // Live preview: the nutrition the editor would save for the amount typed right now.
   const editorGrams = editor ? gramsFor(editor) : null;
   const editorPer100 = editor ? nutrientsOf(editor.per100) : null;
-  const editorTotals = editor && editorPer100 ? scaleNutrients(editorPer100, editorGrams) : null;
-  const editorUnit = editor ? (editor.product.unit === "g" ? (uk ? "г" : "g") : (uk ? "мл" : "ml")) : "";
+  const editorTotals = editor && editorPer100 ? scaleNutrients(editorPer100, editorGrams, unitBasis(editor.product.unit)) : null;
+  const editorUnit = editor ? unitLabel(editor.product.unit, uk) : "";
 
   return (
     <main className={styles.page}>
@@ -549,7 +550,7 @@ export function CalorieDiaryClient() {
             {editor.quick ? null : (editor.mode === "edit" && editor.portionLabel) || (editor.mode === "add" && !editor.custom && editor.portion !== null) ? (
               <label>{uk ? "Кількість порцій" : "Portions"}<input name="count" type="number" min="0.1" max="1000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} /></label>
             ) : (
-              <label>{uk ? "Кількість" : "Amount"}<div className={styles.amountInput}><input name="amount" type="number" min="0.1" max="1000000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} />{!(editor.mode === "add" && editor.custom && !editor.correct) ? <span className={styles.unitReadOnly}>{editor.product.unit === "g" ? (uk ? "грамів" : "grams") : (uk ? "мілілітрів" : "milliliters")}</span> : <select name="unit" value={editor.product.unit} onChange={(event) => setEditor((previous) => previous && ({ ...previous, product: { ...previous.product, unit: event.target.value as Unit } }))} aria-label={uk ? "Одиниця" : "Unit"}><option value="g">{uk ? "грамів" : "grams"}</option><option value="ml">{uk ? "мілілітрів" : "milliliters"}</option></select>}</div></label>
+              <label>{uk ? "Кількість" : "Amount"}<div className={styles.amountInput}><input name="amount" type="number" min="0.1" max="1000000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} />{!(editor.mode === "add" && editor.custom && !editor.correct) ? <span className={styles.unitReadOnly}>{unitName(editor.product.unit, uk)}</span> : <select name="unit" value={editor.product.unit} onChange={(event) => setEditor((previous) => previous && ({ ...previous, product: { ...previous.product, unit: event.target.value as Unit } }))} aria-label={uk ? "Одиниця" : "Unit"}>{UNITS.map((item) => <option key={item} value={item}>{unitName(item, uk)}</option>)}</select>}</div></label>
             )}
             <section className={styles.preview} aria-live="polite" aria-label={uk ? "Підсумок порції" : "Portion total"}>
               <p className={styles.previewCaption}>{editorGrams === null

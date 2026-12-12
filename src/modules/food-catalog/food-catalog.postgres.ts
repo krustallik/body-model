@@ -4,6 +4,7 @@ import type { FoodCatalogPortion, FoodCatalogProduct } from './food-catalog.type
 import { normalizeText } from './food-catalog-normalization';
 import type { FoodCatalogSearchRepository } from './food-catalog-search';
 import { chooseCorrection, type CorrectionCandidate } from './food-catalog-correction';
+import { UNITS } from "../calorie-diary/units";
 
 type Queryable = Pick<PrismaClient, '$queryRaw'>;
 
@@ -174,7 +175,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     if (!Number.isSafeInteger(profileId) || profileId <= 0) {
       throw new Error('profileId must be a positive integer');
     }
-    if (!input.name.trim() || (input.unit !== 'g' && input.unit !== 'ml')) {
+    if (!input.name.trim() || !UNITS.includes(input.unit)) {
       throw new Error('A product name and supported unit are required');
     }
     const id = `user:${profileId}:${randomUUID()}`;

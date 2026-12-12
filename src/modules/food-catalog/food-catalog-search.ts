@@ -97,6 +97,8 @@ export async function searchFoodCatalog<Product>(
       limit: plan.limit,
     });
     if (prefix.length >= plan.limit) return prefix;
+    // A corrected query answers with its prefix matches even when they fill less than a page: the similarity stages are slow.
+    if (alreadyCorrected && prefix.length > 0) return prefix;
     // Typos: names and brands first. Tag matches rank below every name match, so they are only needed when names run short.
     const byName = await repository.searchText({
       normalizedQuery: plan.normalizedQuery,

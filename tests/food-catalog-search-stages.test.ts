@@ -60,6 +60,18 @@ describe("food catalog spelling correction", () => {
     expect(searchText.mock.calls.map(([input]) => `${input.mode}:${input.normalizedQuery}`)).toEqual(["prefix:apple"]);
   });
 
+  it("returns a corrected query's short prefix page without the similarity stages", async () => {
+    const searchText = byQuery({ "prefix:miss vickie": rows(3, "mv") });
+    const repository = {
+      findByBarcodes: vi.fn(async () => []),
+      searchText,
+      correctTokens: vi.fn(async (tokens: string[]) => tokens.map((token) => (token === "vickies" ? "vickie" : token))),
+    };
+    const result = await searchFoodCatalog(repository, "miss vickies", 20);
+    expect(result.map((row) => (row as { id: string }).id)).toEqual(["mv-0", "mv-1", "mv-2"]);
+    expect(searchText.mock.calls.map(([input]) => input.mode)).toEqual(["prefix"]);
+  });
+
   it("keeps the typed query and runs the original stages when no word is corrected", async () => {
     const repository = {
       findByBarcodes: vi.fn(async () => []),

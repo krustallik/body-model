@@ -310,7 +310,18 @@
 .backLink:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: .3rem; }
 
 .aiMark { margin-left: .4rem; padding: 0 .3rem; color: var(--text-muted); font-size: .68rem; font-weight: 600; letter-spacing: .02em; border: 1px solid var(--border); border-radius: .3rem; vertical-align: middle; }
-.agentPanel { margin-top: 1.2rem; padding: .8rem 1rem; background: var(--surface-1); border: 1px solid var(--border); border-radius: .75rem; }
+.agentPanel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 64rem;
+  margin: 1.25rem auto 0;
+  padding: clamp(1.1rem, 3vw, 1.6rem);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  box-shadow: 0 0.5rem 1.7rem var(--shadow);
+}
 .agentPanel > summary { cursor: pointer; font-weight: 600; }
 .agentForm { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin-top: .8rem; }
 .agentForm label { display: grid; gap: .3rem; flex: 1 1 14rem; color: var(--text-secondary); font-size: .88rem; font-weight: 600; }

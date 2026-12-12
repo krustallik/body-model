@@ -95,6 +95,9 @@ model Profile {
   exerciseLoadConfigurationRecords ExerciseLoadConfiguration[]
   trainingProgramVersionRecords    TrainingProgramVersion[]
   programExerciseRecords           ProgramExercise[]
+  CalorieAgentKey                                   CalorieAgentKey[]
+  food_catalog_corrections                          food_catalog_corrections[]
+  food_catalog_products                             food_catalog_products[]
 }
 
 /// Profile-owned diary entry with immutable product and nutrient snapshots.
@@ -1776,4 +1779,100 @@ model AuthRateLimitBucket {
   windowStart BigInt
 
   @@index([windowStart])
+}
+
+model CalorieAgentKey {
+  id         String    @id @db.VarChar(36)
+  profileId  Int
+  lookupId   String    @unique @db.VarChar(24)
+  secretHash String    @db.VarChar(64)
+  name       String    @db.VarChar(80)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  lastUsedAt DateTime? @db.Timestamptz(3)
+  revokedAt  DateTime? @db.Timestamptz(3)
+  Profile    Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, revokedAt])
+}
+
+model food_catalog_corrections {
+  id                    BigInt                @id @default(autoincrement())
+  product_id            String
+  profile_id            Int?
+  previous              Json
+  changed               Json
+  created_at            DateTime              @default(now()) @db.Timestamptz(6)
+  food_catalog_products food_catalog_products @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  Profile               Profile?              @relation(fields: [profile_id], references: [id], onUpdate: NoAction)
+
+  @@index([product_id, created_at(sort: Desc)], map: "food_catalog_corrections_product_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
+model food_catalog_portions {
+  product_id            String
+  sort_order            Int
+  label                 String
+  amount                Float
+  food_catalog_products food_catalog_products @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([product_id, sort_order])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
+model food_catalog_products {
+  id                          String                     @id
+  name                        String
+  brand                       String?
+  barcode                     String?
+  unit                        String
+  calories_kcal               Float?
+  protein_g                   Float?
+  fat_g                       Float?
+  carbs_g                     Float?
+  source_id                   String
+  source_record_id            String
+  source_version              String
+  source_updated_at           DateTime                   @db.Timestamptz(6)
+  countries                   String[]                   @default([])
+  source_country_tags         String[]                   @default([])
+  source_barcode              String?
+  quality_flags               String[]                   @default([])
+  search_text                 String
+  profile_id                  Int?
+  created_at                  DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at                  DateTime                   @default(now()) @db.Timestamptz(6)
+  category                    String?
+  food_group                  String?
+  description                 String?
+  package_quantity            String?
+  labels                      String[]                   @default([])
+  ingredients                 String?
+  nutriscore                  String?                    @db.Char(1)
+  nova_group                  Int?                       @db.SmallInt
+  popularity                  Int                        @default(0)
+  duplicate_of                String?
+  search_tags                 String?
+  food_catalog_corrections    food_catalog_corrections[]
+  food_catalog_portions       food_catalog_portions[]
+  food_catalog_products       food_catalog_products?     @relation("food_catalog_productsTofood_catalog_products", fields: [duplicate_of], references: [id], onUpdate: NoAction)
+  other_food_catalog_products food_catalog_products[]    @relation("food_catalog_productsTofood_catalog_products")
+  Profile                     Profile?                   @relation(fields: [profile_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([source_id, source_record_id], map: "food_catalog_source_record_unique")
+  @@index([search_text], map: "food_catalog_name_prefix_idx")
+  @@index([search_text(ops: raw("gist_trgm_ops"))], map: "food_catalog_search_gist_idx", type: Gist)
+  @@index([search_tags(ops: raw("gist_trgm_ops"))], map: "food_catalog_search_tags_gist_idx", type: Gist)
+  @@index([source_id, source_version], map: "food_catalog_source_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
+model food_catalog_word_vocabulary {
+  word String @id
+  freq Int
+
+  @@index([word(ops: raw("gist_trgm_ops"))], map: "food_catalog_word_vocabulary_gist_idx", type: Gist)
 }

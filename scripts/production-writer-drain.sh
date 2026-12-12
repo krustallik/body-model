@@ -4,6 +4,9 @@
 set -uo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+# The release tooling archive ships this script without docker-compose.prod.yml; the
+# caller passes the deployed compose file explicitly (same contract as production-db-target.sh).
+COMPOSE_FILE="${BODYCAST_PRODUCTION_COMPOSE_FILE:-$ROOT_DIR/docker-compose.prod.yml}"
 readonly CONTRACT="bodycast-compose-internal-db-single-writer-v1"
 readonly PRE_MAINTENANCE_CONTRACT="bodycast-compose-internal-db-pre-maintenance-v1"
 export PRE_MAINTENANCE_CONTRACT
@@ -124,7 +127,7 @@ assert_preserved_app_isolated() {
   [[ "$wait_seconds" =~ ^[1-9][0-9]?$ ]] && (( wait_seconds <= 60 )) \
     || blockers+=("The isolated-app backend drain timeout is malformed.")
   if (( ${#blockers[@]} == 0 )); then
-    psql_url="$(docker compose -f "$ROOT_DIR/docker-compose.prod.yml" --profile tools config --format json 2>/dev/null \
+    psql_url="$(docker compose -f "$COMPOSE_FILE" --profile tools config --format json 2>/dev/null \
       | node "$ROOT_DIR/scripts/production-db-target-url.mjs" --compose-json 2>/dev/null)" \
       || blockers+=("The fixed production PostgreSQL target could not be resolved.")
     [[ "$psql_url" == postgresql://* || "$psql_url" == postgres://* ]] \
@@ -189,7 +192,7 @@ capture_idle_captured_app_sessions() {
     echo "The captured app PostgreSQL client address is unavailable; migration remains blocked." >&2
     return 1
   }
-  psql_url="$(docker compose -f "$ROOT_DIR/docker-compose.prod.yml" --profile tools config --format json 2>/dev/null \
+  psql_url="$(docker compose -f "$COMPOSE_FILE" --profile tools config --format json 2>/dev/null \
     | node "$ROOT_DIR/scripts/production-db-target-url.mjs" --compose-json 2>/dev/null)" || {
     echo "The fixed production PostgreSQL target could not be resolved for captured-app session cleanup." >&2
     return 1
@@ -244,7 +247,7 @@ terminate_captured_app_sessions() {
     done
   fi
 
-  psql_url="$(docker compose -f "$ROOT_DIR/docker-compose.prod.yml" --profile tools config --format json 2>/dev/null \
+  psql_url="$(docker compose -f "$COMPOSE_FILE" --profile tools config --format json 2>/dev/null \
     | node "$ROOT_DIR/scripts/production-db-target-url.mjs" --compose-json 2>/dev/null)" || {
     echo "The fixed production PostgreSQL target could not be resolved for captured-app cleanup." >&2
     return 1
@@ -292,7 +295,7 @@ wait_for_quiet_postgres_transactions() {
     echo "The bounded pre-isolation transaction drain timeout is malformed." >&2
     return 1
   }
-  psql_url="$(docker compose -f "$ROOT_DIR/docker-compose.prod.yml" --profile tools config --format json 2>/dev/null \
+  psql_url="$(docker compose -f "$COMPOSE_FILE" --profile tools config --format json 2>/dev/null \
     | node "$ROOT_DIR/scripts/production-db-target-url.mjs" --compose-json 2>/dev/null)" || {
     echo "The fixed production PostgreSQL target could not be resolved before app isolation." >&2
     return 1

@@ -3,6 +3,19 @@ import { BarcodeScanner } from "./scanner";
 import { BarcodeIcon, DiaryDialog, Icon, ICON_PLUS, ICON_SEARCH, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, writeRecentFoodsCache } from "./diary-shared";
 import styles from "./diary.module.css";
 
+// Units as the user reads them: grams and millilitres (the nutrition values are per 100 of these).
+function unitLabel(unit: Product["unit"], uk: boolean): string {
+  if (uk) return unit === "ml" ? "мл" : "г";
+  return unit;
+}
+
+// Protein, fat and carbs per 100 g or ml, in the same compact form on every width.
+function macroLine(product: Product, uk: boolean, intlLocale: string): string {
+  const format = (value: number | null) => (value === null ? "—" : new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(value));
+  const letters = uk ? ["Б", "Ж", "В"] : ["P", "F", "C"];
+  return `${letters[0]} ${format(product.proteinG)} · ${letters[1]} ${format(product.fatG)} · ${letters[2]} ${format(product.carbsG)} ${uk ? "г" : "g"}`;
+}
+
 export function ProductList({ products, uk, intlLocale, onPick }: { products: Product[]; uk: boolean; intlLocale: string; onPick: (product: Product) => void }) {
   return (
     <ul className={styles.productList}>
@@ -14,7 +27,10 @@ export function ProductList({ products, uk, intlLocale, onPick }: { products: Pr
             <ProductFacts product={product} uk={uk} />
             <small>{product.caloriesKcal === null
               ? (uk ? "Калорійність не вказана" : "Calories unavailable")
-              : `${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} ${uk ? "ккал" : "kcal"} / 100 ${product.unit}`}</small>
+              : `${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} ${uk ? "ккал" : "kcal"} / 100 ${unitLabel(product.unit, uk)}`}</small>
+            <small title={uk ? "Білки, жири, вуглеводи на 100 " + unitLabel(product.unit, uk) : "Protein, fat, carbs per 100 " + product.unit}>
+              {macroLine(product, uk, intlLocale)}
+            </small>
           </div>
           <button className={styles.iconButton} type="button" onClick={() => onPick(product)} aria-label={uk ? `Додати ${product.name}` : `Add ${product.name}`} title={uk ? "Додати" : "Add"}>
             <Icon path={ICON_PLUS} />

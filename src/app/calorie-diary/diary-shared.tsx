@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { type MealSlot } from "@/modules/calorie-diary/meal-slots";
 import styles from "./diary.module.css";
+import { metricPackageQuantity } from "./package-quantity";
 
 export type Nutrients = { caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
 
@@ -265,7 +266,7 @@ const NOVA_LABELS: Record<number, [string, string]> = { 1: ["необробле�
 
 /** A compact line that helps tell similar products apart: package size, category, description. */
 export function ProductFacts({ product, uk }: { product: Product; uk: boolean }) {
-  const parts = [product.packageQuantity, product.category, product.description].filter((part): part is string => Boolean(part));
+  const parts = [product.packageQuantity ? metricPackageQuantity(product.packageQuantity, uk) : null, product.category, product.description].filter((part): part is string => Boolean(part));
   const unique = parts.filter((part, index) => parts.findIndex((other) => other.toLowerCase() === part.toLowerCase()) === index);
   const badges: Array<{ key: string; text: string; title: string }> = [];
   if (product.novaGroup) badges.push({ key: "nova", text: `NOVA ${product.novaGroup}`, title: NOVA_LABELS[product.novaGroup]?.[uk ? 0 : 1] ?? "" });
@@ -285,7 +286,7 @@ export function ProductDetails({ product, uk }: { product: Product; uk: boolean 
   if (product.description) rows.push([uk ? "Опис" : "Description", product.description]);
   if (product.category) rows.push([uk ? "Категорія" : "Category", product.category]);
   if (product.foodGroup && product.foodGroup !== product.category) rows.push([uk ? "Група" : "Group", product.foodGroup]);
-  if (product.packageQuantity) rows.push([uk ? "Упаковка" : "Package", product.packageQuantity]);
+  if (product.packageQuantity) rows.push([uk ? "Упаковка" : "Package", metricPackageQuantity(product.packageQuantity, uk)]);
   if (product.labels && product.labels.length > 0) rows.push([uk ? "Позначки" : "Labels", product.labels.join(", ")]);
   if (product.novaGroup) rows.push([uk ? "Обробка (NOVA)" : "Processing (NOVA)", `${product.novaGroup} · ${NOVA_LABELS[product.novaGroup]?.[uk ? 0 : 1] ?? ""}`]);
   if (product.nutriscore) rows.push(["Nutri-Score", product.nutriscore.toUpperCase()]);

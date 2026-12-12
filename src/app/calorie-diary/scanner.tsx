@@ -7,6 +7,21 @@ import styles from "./diary.module.css";
 
 type Props = { locale: Locale; onClose: () => void; onCode: (code: string) => void };
 
+// The back camera at a resolution where a barcode is sharp. Without these the browser picks any camera (on phones often the wide one, which cannot focus close up).
+const BACK_CAMERA: MediaStreamConstraints = {
+  audio: false,
+  video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+};
+const BACK_CAMERA_SIMPLE: MediaStreamConstraints = { audio: false, video: { facingMode: { ideal: "environment" } } };
+
+// Asks the camera to keep focusing where the browser allows it (Chrome on Android does; iPhone Safari does not expose it).
+function keepFocusing(video: HTMLVideoElement): void {
+  const track = (video.srcObject as MediaStream | null)?.getVideoTracks()[0];
+  const capabilities = track?.getCapabilities?.() as (MediaTrackCapabilities & { focusMode?: string[] }) | undefined;
+  if (!track || !capabilities?.focusMode?.includes("continuous")) return;
+  void track.applyConstraints({ advanced: [{ focusMode: "continuous" } as MediaTrackConstraintSet] }).catch(() => undefined);
+}
+
 export function BarcodeScanner({ locale, onClose, onCode }: Props) {
   const uk = locale === "uk";
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -36,7 +51,7 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
         const hints = new Map();
         hints.set(DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.UPC_E, BarcodeFormat.QR_CODE]);
         const reader = new BrowserMultiFormatReader(hints, { delayBetweenScanAttempts: 180, delayBetweenScanSuccess: 800 });
-        controls = await reader.decodeFromVideoDevice(undefined, videoElement, (result, scanError) => {
+        const handle: Parameters<typeof reader.decodeFromVideoDevice>[2] = (result, scanError) => {
           if (!active || scanned) return;
           if (result) {
             if (result.getBarcodeFormat() === BarcodeFormat.QR_CODE) {
@@ -61,7 +76,15 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
           } else if (scanError && scanError.name !== "NotFoundException" && scanError.name !== "ChecksumException" && scanError.name !== "FormatException") {
             setError(uk ? "Не вдалося прочитати код із камери." : "Could not read a code from the camera.");
           }
-        });
+        };
+        try {
+          controls = await reader.decodeFromConstraints(BACK_CAMERA, videoElement, handle);
+        } catch (cause) {
+          // A phone that cannot give that resolution still gets its back camera.
+          if (!(cause instanceof Error) || cause.name !== "OverconstrainedError") throw cause;
+          controls = await reader.decodeFromConstraints(BACK_CAMERA_SIMPLE, videoElement, handle);
+        }
+        keepFocusing(videoElement);
         if (active) setStatus(uk ? "Наведіть камеру на EAN або UPC на упаковці." : "Point the camera at the EAN or UPC on the package.");
         else controls.stop();
       } catch (cause) {

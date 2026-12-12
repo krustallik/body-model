@@ -135,6 +135,16 @@ For BodyMap iPhone QA, use the test-only `/qa/body-map-iphone` route guarded by 
   release state. Do not start by rediscovering operational procedures or execute a path the runbook
   marks unavailable or unsupported.
 
+### Zero-downtime priority (governs every release and migration)
+
+- The primary goal is that the public site keeps serving during every production migration and deploy. Plan every change so the currently running app and the new app both work against the schema at each step.
+- Maintenance or non-serving mode is a last resort. Use it only after showing, in the release plan, that zero-downtime is impossible or unsafe for the specific change. Keep the window as short as possible and state the reason in the release evidence.
+- Make schema changes expand-only first: new tables, nullable or defaulted columns, new indexes, and new constraints added as `NOT VALID` followed by a separate `VALIDATE`. The old app must keep working. Drops, renames, type changes, and `NOT NULL` on existing data belong in a later contract release, after the old app is gone.
+- Ship the schema in one release and the app that reads it in the next, or deploy the app via `blue-green-serving` once the schema is compatible with both versions.
+- Keep DDL lock-friendly: set a short `lock_timeout`, avoid long `ACCESS EXCLUSIVE` locks on large hot tables, and run backfills in batches outside the DDL transaction.
+- Do not switch a run to maintenance to make a preflight, backfill, or deploy easier or faster. If a run has already entered maintenance and then fails, restore public serving first (route back to the healthy app, app and worker reattached to their networks, worker restart policy back to the compose value), verify public readiness, and only then report.
+- The current gate allows the online path only for the exact InBody `reportData` set. Extending online execution to other additive migrations changes the release gates and needs an explicit user order; propose it, do not implement it on your own.
+
 The following require an explicit user order beyond ordinary code changes:
 
 - production Prisma migrations;

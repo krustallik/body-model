@@ -474,9 +474,7 @@ describe("production schema signature normalization", () => {
       expect(baselineBody, `${functionName} historical baseline body`).toBeTruthy();
       expect(preflightBody, `${functionName} exact preflight baseline`).toBeTruthy();
       expect(postflightSignature, `${functionName} exact postflight signature`).toBeTruthy();
-      // Production already has the scoped migration applied, so the pre-training state is its forward body.
-      expect(normalizeObjectSignature(preflightBody)).toBe(normalizeObjectSignature(body));
-      expect(normalizeObjectSignature(preflightBody)).not.toBe(normalizeObjectSignature(baselineBody));
+      expect(normalizeObjectSignature(preflightBody)).toBe(normalizeObjectSignature(baselineBody));
       expect(normalizeObjectSignature(postflightSignature)).toBe(normalizeObjectSignature(body));
       expect(body).toContain('NEW."profileId"');
       expect(body).toContain('OLD."profileId"');
@@ -506,9 +504,8 @@ describe("production schema signature normalization", () => {
       const currentDefinition = triggerDefinition(migration, trigger) ?? baselineDefinition;
       expect(baselineDefinition, `${trigger} historical trigger`).toBeTruthy();
       expect(currentDefinition, `${trigger} current trigger`).toBeTruthy();
-      const preDefinition = trigger.endsWith("_invalidate_update") ? currentDefinition : baselineDefinition;
       expect(normalizeObjectSignature(signatureDefinition(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[name])))
-        .toBe(normalizeObjectSignature(preDefinition));
+        .toBe(normalizeObjectSignature(baselineDefinition));
       expect(normalizeObjectSignature(signatureDefinition(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name])))
         .toBe(normalizeObjectSignature(currentDefinition));
     }
@@ -520,11 +517,11 @@ describe("production schema signature normalization", () => {
     const dailyUpdateName = dailyTriggerNames[1];
     const snapshotUpdateName = dailyTriggerNames[3];
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[dailyUpdateName])
-      .toContain('"workoutFeedObserved", "profileId"');
+      .not.toContain('"profileId"');
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[dailyUpdateName])
       .toContain('"workoutFeedObserved", "profileId"');
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[snapshotUpdateName])
-      .toContain('steps, "profileId"');
+      .not.toContain('"profileId"');
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[snapshotUpdateName])
       .toContain('steps, "profileId"');
 
@@ -532,7 +529,7 @@ describe("production schema signature normalization", () => {
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[workoutUpdateName])
       .toContain('"durationMinutes", "profileId"');
     expect(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureIncludes[workoutUpdateName])
-      .toContain('"durationMinutes", "profileId"');
+      .not.toContain('"durationMinutes", "profileId"');
 
     const preflightTemplate = await readFile(new URL("../scripts/production-db-preflight.sql", import.meta.url), "utf8");
     const renderedPreflight = renderProductionDbPreflightSql(

@@ -2040,18 +2040,6 @@ const V7_DAILY_SOURCE_BASELINE_SIGNATURES = Object.freeze({
   "function:physiology_v7_daily_source_trigger()": V7_DAILY_SOURCE_TRIGGER_BASELINE_SIGNATURE,
   ...V7_DAILY_SOURCE_TRIGGER_SIGNATURES,
 });
-// Migration 20261128120000 scopes these triggers by profile. Production applied it in the 2026-12-06 batch,
-// so the state before the training-session-context migrations is the profile-scoped one.
-// Insert/delete triggers call the replaced function but keep their own definitions.
-const V7_PROFILE_SCOPED_DAILY_SOURCE_BASELINE_SIGNATURES = Object.freeze({
-  "function:physiology_v7_daily_source_trigger()": V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE,
-  ...V7_DAILY_SOURCE_TRIGGER_SIGNATURES,
-  ...V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES,
-});
-const V7_PROFILE_SCOPED_WORKOUT_BASELINE_SIGNATURES = Object.freeze({
-  "function:physiology_v7_workout_source_trigger()": V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE,
-  "trigger:Workout.Workout_v7_invalidate_update": V7_PROFILE_SCOPED_WORKOUT_UPDATE_TRIGGER_SIGNATURE,
-});
 const TRAINING_SESSION_CONTEXT_BASELINE_ABSENT = new Set(AUTH_MULTIUSER_MANIFEST.postflightAbsentObjects);
 const TRAINING_SESSION_CONTEXT_BASELINE_OBJECTS = Object.freeze(
   [...AUTH_MULTIUSER_MANIFEST.postflightObjects.filter((name) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)), ...V7_DAILY_SOURCE_OBJECTS, ...TRAINING_SESSION_CONTEXT_OBJECTS].sort(),
@@ -2060,7 +2048,6 @@ const TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_INCLUDES = Object.freeze(Objec
   [
     ...Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureIncludes)
       .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
-    ...Object.entries(V7_PROFILE_SCOPED_WORKOUT_BASELINE_SIGNATURES),
     ...Object.entries(TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES),
   ],
 ));
@@ -2069,7 +2056,7 @@ const TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_EQUALS = Object.freeze(Object.
     ...Object.entries(AUTH_MULTIUSER_MANIFEST.postflightSignatureEquals)
       .filter(([name]) => !TRAINING_SESSION_CONTEXT_BASELINE_ABSENT.has(name)),
     ...Object.entries(TRAINING_SESSION_CONTEXT_OBJECT_SIGNATURES),
-    ...Object.entries(V7_PROFILE_SCOPED_DAILY_SOURCE_BASELINE_SIGNATURES),
+    ...Object.entries(V7_DAILY_SOURCE_BASELINE_SIGNATURES),
   ],
 ));
 

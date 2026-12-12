@@ -57,7 +57,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
   async searchText(input: {
     normalizedQuery: string;
     tokens: string[];
-    mode: 'prefix' | 'fuzzy';
+    mode: 'prefix' | 'fuzzy-name' | 'fuzzy';
     limit: number;
   }): Promise<FoodCatalogProduct[]> {
     const projection = Prisma.sql`id, name, brand, barcode, unit,
@@ -89,11 +89,13 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     // words (search_tags) bring in a product that no name or brand matches; they always rank below name matches.
     const q = input.normalizedQuery;
     const tier = Prisma.sql`CASE WHEN search_text = ${q} THEN 0 WHEN search_text LIKE ${`${q}%`} THEN 1 WHEN search_text % ${q} THEN 2 ELSE 3 END`;
+    // 'fuzzy-name' matches only names and brands, so a typo query that fills a page never scans the tag index too.
+    const nameOnly = input.mode === 'fuzzy-name';
     if (input.tokens.length === 1) {
       return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
         SELECT ${projection}
         FROM food_catalog_products
-        WHERE duplicate_of IS NULL AND (search_text % ${q} OR search_tags % ${q})
+        WHERE duplicate_of IS NULL AND ${nameOnly ? Prisma.sql`search_text % ${q}` : Prisma.sql`(search_text % ${q} OR search_tags % ${q})`}
         ORDER BY ${tier}, search_text <-> ${q}, popularity DESC, name, source_id
         LIMIT ${input.limit}
       `);
@@ -101,7 +103,9 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     const tokenFilter = input.tokens.length > 1
       ? Prisma.join(input.tokens.map((token) => Prisma.sql`${token} <% search_text`), ' AND ')
       : Prisma.sql`FALSE`;
-    const matching = Prisma.sql`(${input.normalizedQuery} <% search_text OR (${tokenFilter}) OR ${input.normalizedQuery} <% search_tags)`;
+    const matching = nameOnly
+      ? Prisma.sql`(${input.normalizedQuery} <% search_text OR (${tokenFilter}))`
+      : Prisma.sql`(${input.normalizedQuery} <% search_text OR (${tokenFilter}) OR ${input.normalizedQuery} <% search_tags)`;
     return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
       WITH trigram_threshold AS MATERIALIZED (
         SELECT set_config('pg_trgm.word_similarity_threshold', '0.55', true) AS word_configured,

@@ -92,3 +92,38 @@ describe("calorie diary routes", () => {
     expect(await patch.json()).toEqual({ error: "portion_entry_amount_locked" });
   });
 });
+
+describe("quick entry editing route", () => {
+  beforeEach(() => {
+    mocks.principal.mockReset().mockResolvedValue({ profileId: 31, userId: "u31", method: "session" });
+    mocks.update.mockReset();
+  });
+
+  it("passes a name and per-100 nutrition change of a quick entry to the service", async () => {
+    const patch = { name: "Кава з молоком", caloriesKcal: 40, proteinG: 2, fatG: 1.5, carbsG: 4 };
+    mocks.update.mockResolvedValueOnce({ id: 9, name: patch.name, quick: true, caloriesKcal: 40 });
+    const response = await PATCH(new Request("https://bodycast.test/api/v1/calorie-diary/9", {
+      method: "PATCH", headers: { origin: "https://bodycast.test", "content-type": "application/json" }, body: JSON.stringify(patch),
+    }), { params: Promise.resolve({ id: "9" }) });
+    expect(response.status).toBe(200);
+    expect(mocks.update).toHaveBeenCalledWith(31, 9, expect.objectContaining(patch));
+    expect((await response.json()).entry).toMatchObject({ name: patch.name, quick: true });
+  });
+
+  it("maps editing a non-quick entry's nutrition or name to 422 quick_entry_only", async () => {
+    mocks.update.mockRejectedValueOnce(Object.assign(new Error("not quick"), { name: "DiaryQuickEntryOnlyError" }));
+    const response = await PATCH(new Request("https://bodycast.test/api/v1/calorie-diary/4", {
+      method: "PATCH", headers: { origin: "https://bodycast.test", "content-type": "application/json" }, body: JSON.stringify({ name: "Renamed" }),
+    }), { params: Promise.resolve({ id: "4" }) });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "quick_entry_only" });
+  });
+
+  it("refuses an empty patch before it reaches the service", async () => {
+    const response = await PATCH(new Request("https://bodycast.test/api/v1/calorie-diary/4", {
+      method: "PATCH", headers: { origin: "https://bodycast.test", "content-type": "application/json" }, body: JSON.stringify({}),
+    }), { params: Promise.resolve({ id: "4" }) });
+    expect(response.status).toBe(400);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+});

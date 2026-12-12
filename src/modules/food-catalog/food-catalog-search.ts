@@ -57,7 +57,7 @@ export type FoodCatalogSearchRepository<Product> = {
   searchText(input: {
     normalizedQuery: string;
     tokens: string[];
-    mode: 'prefix' | 'fuzzy';
+    mode: 'prefix' | 'fuzzy-name' | 'fuzzy';
     limit: number;
   }): Promise<Product[]>;
 };
@@ -87,6 +87,14 @@ export async function searchFoodCatalog<Product>(
       limit: plan.limit,
     });
     if (prefix.length >= plan.limit) return prefix;
+    // Typos: names and brands first. Tag matches rank below every name match, so they are only needed when names run short.
+    const byName = await repository.searchText({
+      normalizedQuery: plan.normalizedQuery,
+      tokens: plan.tokens,
+      mode: 'fuzzy-name',
+      limit: plan.limit,
+    });
+    if (byName.length >= plan.limit) return byName;
   }
   return repository.searchText({
     normalizedQuery: plan.normalizedQuery,

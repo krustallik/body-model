@@ -29,19 +29,8 @@ export async function getModelDiagnostics(profileId: number, client: ModelEpisod
   if (!episode) throw new NoActiveModelEpisodeError();
   const status = await episodes.status(episode.id);
   if (!status) throw new NoActiveModelEpisodeError();
-  const currentPrefixEndDate = status.productionCurrent
-    ? episode.latestModeledDate
-    : status.productionDirtyFromDate
-      ? addCalendarDays(status.productionDirtyFromDate, -1)
-      : null;
-  const boundedCurrentPrefixEndDate = currentPrefixEndDate && currentPrefixEndDate >= episode.startDate
-    ? currentPrefixEndDate
-    : null;
-  const latestCurrentModeledDate = status.latestModeledDate
-    && boundedCurrentPrefixEndDate
-    && status.latestModeledDate <= boundedCurrentPrefixEndDate
-    ? status.latestModeledDate
-    : null;
+  // The saved model is read through its latest saved day. productionCurrent says whether that day is still pending recalculation.
+  const latestCurrentModeledDate = status.latestModeledDate;
   const candidateWindowStart = latestCurrentModeledDate
     ? addCalendarDays(latestCurrentModeledDate, -(MODEL_DIAGNOSTICS_RECENT_WINDOW_DAYS - 1))
     : null;

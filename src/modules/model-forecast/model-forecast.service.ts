@@ -410,10 +410,11 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   });
   // Staleness and failed-refresh blockers are warnings on the model status, not
   // reasons to withhold the forecast. Only the structural rollout contract gates.
+  // A saved recalculation that is waiting for its slot does not stop the forecast: the anchor row below
+  // carries the exact V4 revision, which is the structural check. Publication lag is shown as stale, not blocked.
   const v4IsCurrent = lifecycle !== null
     && lifecycle.unifiedTargetRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION
-    && lifecycle.unifiedRolloutEpoch > 0
-    && lifecycle.unifiedPublishedRolloutEpoch === lifecycle.unifiedRolloutEpoch;
+    && lifecycle.unifiedRolloutEpoch > 0;
   if (!v4IsCurrent) return blockedV2({
     episode,
     reasonCode: "unified-v4-not-current",

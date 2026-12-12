@@ -315,6 +315,21 @@ describe("ForecastClient interaction", () => {
     expect(screen.getByText("Values from your recent days (12 complete of 14).")).toBeTruthy();
   });
 
+  it("clicking As lately again recalculates from the recent days and overwrites manual edits", async () => {
+    const { counts } = stubApi({ habits: habitsOk() });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
+    render(<ForecastClient />);
+    await settle();
+    expect(counts.habits).toBe(1);
+    fireEvent.change(screen.getByRole("spinbutton", { name: /^Energy/ }), { target: { value: "2500" } });
+    expect(screen.getByText(/Values edited by hand/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /As lately/ }));
+    await settle();
+    expect(counts.habits).toBe(2);
+    expect((screen.getByRole("spinbutton", { name: /^Energy/ }) as HTMLInputElement).value).toBe("1900");
+    expect(screen.getByText("Values from your recent days (12 complete of 14).")).toBeTruthy();
+  });
+
   it("asks for manual values when there are too few complete days", async () => {
     stubApi({ habits: { status: "insufficient", eligibleDays: 4, windowDays: 14 } });
     render(<ForecastClient />);

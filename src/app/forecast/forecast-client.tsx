@@ -339,14 +339,14 @@ export function ForecastClient() {
     }
   }, []);
 
-  // Fills the form with the last days' values. It never builds a forecast.
+  // Fills the form with the last days' averages, replacing any manual edits. It never builds a forecast.
+  // Without enough complete days there is nothing to average, so the form falls back to the defaults.
   const applyRecentHabits = useCallback(async () => {
     const summary = await loadRecentHabits();
+    if (summary === null) return;
     setPlanSource("recent");
-    if (summary?.status === "ok") {
-      setPlan(summary.plan);
-      setSettingsDirty(true);
-    }
+    setPlan(summary.status === "ok" ? summary.plan : { ...DEFAULT_PLAN });
+    setSettingsDirty(true);
   }, [loadRecentHabits]);
 
   useEffect(() => {
@@ -408,7 +408,8 @@ export function ForecastClient() {
   function selectMode(next: ScenarioMode) {
     setMode(next);
     invalidateDisplayedForecast();
-    if (next === "recent-behavior" && planSource === "recent") void applyRecentHabits();
+    // Every return to "As lately" recalculates from the latest days and overwrites manual edits.
+    if (next === "recent-behavior") void applyRecentHabits();
   }
   function updatePlan<K extends keyof PlanValues>(key: K, value: PlanValues[K]) {
     setPlan({ ...plan, [key]: value });

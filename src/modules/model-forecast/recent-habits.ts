@@ -3,10 +3,33 @@ import { DEFAULT_PLAN } from "@/modules/planning-scenario/planning-scenario";
 import { PLANNING_ADAPTER_KM_PER_STEP } from "@/modules/planning-activity/planning-activity-adapter";
 import type { ForecastBehaviorDay } from "./forecast.types";
 
-/** The "As lately" plan looks at this many completed calendar days. */
+/** The "As lately" plan averages this many complete days (incomplete days are skipped, not counted). */
 export const RECENT_HABITS_WINDOW_DAYS = 14;
+/**
+ * How far back the window may extend to find enough complete days. Skipped
+ * incomplete days push the window back instead of shrinking the average.
+ */
+export const RECENT_HABITS_MAX_LOOKBACK_DAYS = 60;
 /** Fewer complete donor days than this and no plan is suggested. */
 export const RECENT_HABITS_MIN_DAYS = 7;
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The newest `count` complete days, newest first. Incomplete days must already be
+ * removed by the caller; they are never counted, so the window extends past them.
+ */
+export function newestCompleteDays<T extends { date: string }>(
+  donors: readonly T[],
+  count: number = RECENT_HABITS_WINDOW_DAYS,
+): T[] {
+  return [...donors].sort((left, right) => right.date.localeCompare(left.date)).slice(0, count);
+}
+
+/** Calendar days covered from the oldest used day through the latest completed day, inclusive. */
+export function recentWindowSpanDays(oldestUsedDate: string, latestCompletedDate: string): number {
+  return Math.round((Date.parse(`${latestCompletedDate}T00:00:00Z`) - Date.parse(`${oldestUsedDate}T00:00:00Z`)) / DAY_MS) + 1;
+}
 
 export type RecentHabitsSummary =
   | { status: "ok"; plan: PlanValues; eligibleDays: number; windowDays: number }
@@ -16,10 +39,8 @@ const WORK_CATEGORIES: ReadonlySet<PlanValues["workCategory"]> = new Set([
   "standingLight", "manualLight", "standingLightModerate", "manualModerate",
 ]);
 
-function median(values: readonly number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+function mean(values: readonly number[]): number {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
 function mode<T>(values: readonly [T, ...T[]]): T {
@@ -54,7 +75,7 @@ function otherMinutesOf(day: ForecastBehaviorDay): number {
 
 /**
  * Turns the complete donor days of the last window into the planning form
- * values. Medians for amounts that are continuous (food, steps, minutes), the
+ * values. Averages for amounts that are continuous (food, steps, minutes), the
  * weekly rate for counts (training and work days). Pure and deterministic.
  */
 export function summarizeRecentHabits(
@@ -77,21 +98,21 @@ export function summarizeRecentHabits(
 
   const plan: PlanValues = {
     ...DEFAULT_PLAN,
-    caloriesKcal: roundTo(median(days.map((day) => day.nutrition.caloriesKcal))),
-    proteinG: roundTo(median(days.map((day) => day.nutrition.proteinG))),
-    fatG: roundTo(median(days.map((day) => day.nutrition.fatG))),
-    carbsG: roundTo(median(days.map((day) => day.nutrition.carbsG))),
-    averageStepsPerDay: roundTo(median(days.map((day) => day.outsideWorkWalkingDistanceKm / PLANNING_ADAPTER_KM_PER_STEP)), -2),
+    caloriesKcal: roundTo(mean(days.map((day) => day.nutrition.caloriesKcal))),
+    proteinG: roundTo(mean(days.map((day) => day.nutrition.proteinG))),
+    fatG: roundTo(mean(days.map((day) => day.nutrition.fatG))),
+    carbsG: roundTo(mean(days.map((day) => day.nutrition.carbsG))),
+    averageStepsPerDay: roundTo(mean(days.map((day) => day.outsideWorkWalkingDistanceKm / PLANNING_ADAPTER_KM_PER_STEP)), -2),
     strengthDaysPerWeek: perWeek(strengthDays.length),
-    strengthTrainingMinutes: strengthDays.length > 0 ? roundTo(median(strengthDays)) : 0,
+    strengthTrainingMinutes: strengthDays.length > 0 ? roundTo(mean(strengthDays)) : 0,
     otherTrainingDaysPerWeek: perWeek(otherDays.length),
-    otherTrainingMinutes: otherDays.length > 0 ? roundTo(median(otherDays)) : 0,
+    otherTrainingMinutes: otherDays.length > 0 ? roundTo(mean(otherDays)) : 0,
     plannedWork: workDays.length > 0,
     workDaysPerWeek: workDays.length > 0 ? Math.max(1, perWeek(workDays.length)) : 0,
     workCategory: firstCategory === undefined ? DEFAULT_PLAN.workCategory : mode([firstCategory, ...knownCategories.slice(1)]),
-    shiftHours: workIntervals.length > 0 ? roundTo(median(workIntervals.map((interval) => interval.durationHours)), 1) : DEFAULT_PLAN.shiftHours,
+    shiftHours: workIntervals.length > 0 ? roundTo(mean(workIntervals.map((interval) => interval.durationHours)), 1) : DEFAULT_PLAN.shiftHours,
     breakHours: workIntervals.length > 0
-      ? roundTo(median(workIntervals.map((interval) => interval.breakDurationHours ?? 0)), 2)
+      ? roundTo(mean(workIntervals.map((interval) => interval.breakDurationHours ?? 0)), 2)
       : DEFAULT_PLAN.breakHours,
   };
   return { status: "ok", plan, eligibleDays, windowDays };

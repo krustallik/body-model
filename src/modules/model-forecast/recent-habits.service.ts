@@ -6,12 +6,22 @@ import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episo
 import { buildSimulationDays, eligibleHistoricalDonors } from "@/modules/model-episodes/simulation-input-builder";
 import type { ForecastBehaviorDay } from "./forecast.types";
 import { projectReliableForecastBehaviorDay } from "./model-forecast.service";
-import { RECENT_HABITS_WINDOW_DAYS, summarizeRecentHabits, type RecentHabitsSummary } from "./recent-habits";
+import {
+  newestCompleteDays,
+  RECENT_HABITS_MAX_LOOKBACK_DAYS,
+  recentWindowSpanDays,
+  summarizeRecentHabits,
+  type RecentHabitsSummary,
+} from "./recent-habits";
 
 /**
  * Read-only: the planning-form values implied by the person's last complete
  * days. It reuses the exact donor eligibility of the forecast engine, so a day
  * that could not seed a forecast never shapes the suggested plan either.
+ *
+ * It averages the newest complete days. Incomplete days are skipped and the
+ * window reaches further back to make up the count, so a gap never shrinks the
+ * average and never reduces it below the usual 14 complete days.
  */
 export async function getRecentHabits(
   input: { profileId: number; now?: Date },
@@ -21,7 +31,7 @@ export async function getRecentHabits(
   const episode = await episodes.getActive();
   if (!episode) throw new NoActiveModelEpisodeError();
   const latestCompletedDate = latestCompletedLocalDate(input.now ?? new Date(), episode.timezone);
-  const from = addCalendarDays(latestCompletedDate, -(RECENT_HABITS_WINDOW_DAYS - 1));
+  const from = addCalendarDays(latestCompletedDate, -(RECENT_HABITS_MAX_LOOKBACK_DAYS - 1));
   const days = buildSimulationDays({
     from,
     to: latestCompletedDate,
@@ -30,8 +40,12 @@ export async function getRecentHabits(
     nutritionGapPolicy: { maxBridgeDays: episode.nutritionMaxBridgeDays },
     modelVersion: episode.modelVersion,
   });
-  const donors = eligibleHistoricalDonors(episode.modelVersion, days)
-    .map(projectReliableForecastBehaviorDay)
-    .filter((day): day is ForecastBehaviorDay => day !== null);
-  return summarizeRecentHabits(donors);
+  const donors = newestCompleteDays(
+    eligibleHistoricalDonors(episode.modelVersion, days)
+      .map((day) => ({ date: day.input.date, behavior: projectReliableForecastBehaviorDay(day) }))
+      .filter((entry): entry is { date: string; behavior: ForecastBehaviorDay } => entry.behavior !== null),
+  );
+  const oldestUsed = donors[donors.length - 1]?.date ?? latestCompletedDate;
+  const windowDays = recentWindowSpanDays(oldestUsed, latestCompletedDate);
+  return summarizeRecentHabits(donors.map((entry) => entry.behavior), windowDays);
 }

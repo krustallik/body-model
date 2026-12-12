@@ -60,6 +60,8 @@ export type FoodCatalogSearchRepository<Product> = {
     mode: 'prefix' | 'fuzzy-name' | 'fuzzy';
     limit: number;
   }): Promise<Product[]>;
+  /** Optional spelling correction of each typed word against the catalog vocabulary. */
+  correctTokens?(tokens: string[]): Promise<string[]>;
 };
 
 /**
@@ -70,6 +72,7 @@ export async function searchFoodCatalog<Product>(
   repository: FoodCatalogSearchRepository<Product>,
   query: string,
   limit = 20,
+  alreadyCorrected = false,
 ): Promise<Product[]> {
   const plan = buildFoodCatalogSearchPlan(query, limit);
   if (plan.textMode === 'empty' || plan.textMode === 'too-short') return [];
@@ -80,6 +83,13 @@ export async function searchFoodCatalog<Product>(
   // Similarity search (typos, words inside a name) scans far more rows, so it runs only when the prefix page is short.
   // Both paths order name matches first, so the result is the same for a query that fills the page from prefixes.
   if (plan.textMode === 'fuzzy') {
+    // A typed word the catalog hardly uses is corrected first: its prefix can match unrelated names ("aple" -> "Aplenty").
+    if (!alreadyCorrected && repository.correctTokens) {
+      const corrected = await repository.correctTokens(plan.tokens);
+      if (corrected.join(' ') !== plan.tokens.join(' ')) {
+        return searchFoodCatalog(repository, corrected.join(' '), plan.limit, true);
+      }
+    }
     const prefix = await repository.searchText({
       normalizedQuery: plan.normalizedQuery,
       tokens: plan.tokens,

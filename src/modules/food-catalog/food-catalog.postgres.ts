@@ -6,6 +6,12 @@ import type { FoodCatalogSearchRepository } from './food-catalog-search';
 
 type Queryable = Pick<PrismaClient, '$queryRaw'>;
 
+// Spelling correction thresholds: a word used by at least COMMON_WORD products is never corrected, and a correction
+// must be a word used by at least MIN_CORRECTION_FREQ products and similar enough to the typed word.
+const COMMON_WORD = 50;
+const MIN_CORRECTION_FREQ = 100;
+const MIN_SIMILARITY = 0.45;
+
 // A product counts as verified while it comes from a reference dataset and nobody has corrected it.
 const VERIFIED = Prisma.sql`(source_id <> 'user' AND NOT ('user-corrected' = ANY(quality_flags)))`;
 const PRODUCT_COLUMNS = Prisma.sql`id, name, brand, barcode, unit,
@@ -52,6 +58,38 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
                popularity DESC, source_id, name
       LIMIT ${limit}
     `);
+  }
+
+  /**
+   * Spelling correction against the catalog vocabulary. A typed word of 4+ letters that is not common itself
+   * (fewer than COMMON_WORD products) becomes the most similar word that appears in at least MIN_CORRECTION_FREQ
+   * products. Common words are never changed, so "kefir" or "milk" stay as typed.
+   */
+  async correctTokens(tokens: string[]): Promise<string[]> {
+    if (tokens.length === 0) return tokens;
+    const rows = await this.prisma.$queryRaw<Array<{ ord: number; corrected: string }>>(Prisma.sql`
+      WITH typed AS (
+        SELECT token, ord FROM unnest(ARRAY[${Prisma.join(tokens)}]::text[]) WITH ORDINALITY AS u(token, ord)
+      )
+      SELECT typed.ord,
+             CASE
+               WHEN length(typed.token) < 4 OR COALESCE(own.freq, 0) >= ${COMMON_WORD} THEN typed.token
+               ELSE COALESCE(near.word, typed.token)
+             END AS corrected
+      FROM typed
+      LEFT JOIN food_catalog_word_vocabulary AS own ON own.word = typed.token
+      LEFT JOIN LATERAL (
+        SELECT v.word
+        FROM (SELECT word, freq FROM food_catalog_word_vocabulary ORDER BY word <-> typed.token LIMIT 60) AS v
+        WHERE similarity(v.word, typed.token) >= ${MIN_SIMILARITY}
+          AND v.freq >= ${MIN_CORRECTION_FREQ}
+          AND v.freq > COALESCE(own.freq, 0)
+        ORDER BY similarity(v.word, typed.token) + 0.05 * ln(v.freq) DESC
+        LIMIT 1
+      ) AS near ON TRUE
+      ORDER BY typed.ord
+    `);
+    return rows.map((row) => row.corrected);
   }
 
   async searchText(input: {

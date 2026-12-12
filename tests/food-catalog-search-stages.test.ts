@@ -42,3 +42,42 @@ describe("food catalog search stages", () => {
     expect(modes(repository)).toEqual(["prefix"]);
   });
 });
+
+describe("food catalog spelling correction", () => {
+  type Mode = "prefix" | "fuzzy-name" | "fuzzy";
+  const byQuery = (table: Record<string, Row[]>) => vi.fn(async (input: { normalizedQuery: string; mode: Mode }) => table[`${input.mode}:${input.normalizedQuery}`] ?? []);
+
+  it("answers a typo from the corrected query's fast name search, without similarity search", async () => {
+    const searchText = byQuery({ "prefix:apple": rows(20, "apple") });
+    const repository = {
+      findByBarcodes: vi.fn(async () => []),
+      searchText,
+      correctTokens: vi.fn(async (tokens: string[]) => tokens.map((token) => (token === "aple" ? "apple" : token))),
+    };
+    const result = await searchFoodCatalog(repository, "aple", 20);
+    expect(result[0]?.id).toBe("apple-0");
+    expect(repository.correctTokens).toHaveBeenCalledWith(["aple"]);
+    expect(searchText.mock.calls.map(([input]) => `${input.mode}:${input.normalizedQuery}`)).toEqual(["prefix:apple"]);
+  });
+
+  it("keeps the typed query and runs the original stages when no word is corrected", async () => {
+    const repository = {
+      findByBarcodes: vi.fn(async () => []),
+      searchText: vi.fn(async (input: { mode: Mode }) => (input.mode === "fuzzy-name" ? rows(20, "n") : [])),
+      correctTokens: vi.fn(async (tokens: string[]) => tokens),
+    };
+    const result = await searchFoodCatalog(repository, "aple", 20);
+    expect(result[0]?.id).toBe("n-0");
+    expect(repository.searchText.mock.calls.map(([input]) => input.mode)).toEqual(["prefix", "fuzzy-name"]);
+  });
+
+  it("does not correct a repeated correction (no loop)", async () => {
+    const repository = {
+      findByBarcodes: vi.fn(async () => []),
+      searchText: vi.fn(async () => []),
+      correctTokens: vi.fn(async (tokens: string[]) => tokens.map((token) => `${token}x`)),
+    };
+    await searchFoodCatalog(repository, "aple", 20);
+    expect(repository.correctTokens).toHaveBeenCalledTimes(1);
+  });
+});

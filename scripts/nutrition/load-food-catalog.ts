@@ -169,10 +169,27 @@ async function markDuplicates(): Promise<number> {
   return Number(hidden[0]?.count ?? 0);
 }
 
+// Rebuilds the spelling-correction vocabulary from the visible catalog names (see the word_vocabulary migration).
+async function rebuildVocabulary(): Promise<number> {
+  await prisma.$transaction([
+    prisma.$executeRaw(Prisma.sql`TRUNCATE food_catalog_word_vocabulary`),
+    prisma.$executeRaw(Prisma.sql`
+      INSERT INTO food_catalog_word_vocabulary (word, freq)
+      SELECT word, count(*)::integer
+      FROM food_catalog_products, regexp_split_to_table(search_text, '[^a-z0-9]+') AS word
+      WHERE duplicate_of IS NULL AND length(word) >= 3
+      GROUP BY word
+    `),
+  ]);
+  const count = await prisma.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`SELECT count(*) AS count FROM food_catalog_word_vocabulary`);
+  return Number(count[0]?.count ?? 0);
+}
+
 async function main(): Promise<void> {
   if (markOnly) {
     try {
-      console.log(JSON.stringify({ hiddenDuplicates: await markDuplicates() }));
+      const hiddenDuplicates = await markDuplicates();
+      console.log(JSON.stringify({ hiddenDuplicates, vocabulary: await rebuildVocabulary() }));
     } finally {
       await prisma.$disconnect();
     }
@@ -198,7 +215,8 @@ async function main(): Promise<void> {
     await writeBatch(batch);
     loaded += batch.length;
     const hiddenDuplicates = portionsOnly || descriptorsOnly ? undefined : await markDuplicates();
-    console.log(JSON.stringify({ files: inputs, lines, loaded, hiddenDuplicates, idempotentKey: 'source_id + source_record_id' }));
+    const vocabulary = portionsOnly || descriptorsOnly ? undefined : await rebuildVocabulary();
+    console.log(JSON.stringify({ files: inputs, lines, loaded, hiddenDuplicates, vocabulary, idempotentKey: 'source_id + source_record_id' }));
   } finally {
     await prisma.$disconnect();
   }

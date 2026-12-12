@@ -184,7 +184,7 @@ fingerprint_digest="$(
     printf 'excluded-owned-sequences:profile_id_seq\n'
   elif [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
     printf 'bodycast-training-session-context-source-fingerprint-v4\n'
-    printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,CalorieAgentKey,CalorieDiaryEntry,CalorieDiaryOperation,PhysiologyV7Lifecycle,food_catalog_corrections,food_catalog_portions,food_catalog_products\n'
+    printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,CalorieAgentKey,CalorieDiaryEntry,CalorieDiaryOperation,PhysiologyV7Lifecycle,food_catalog_corrections,food_catalog_portions,food_catalog_products,food_catalog_word_vocabulary\n'
     printf 'allowed-catalog-additions:Profile1 canonical knee-friendly exercise identities only\n'
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthDiarySession.trainingLocalDate,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
@@ -208,7 +208,7 @@ fingerprint_digest="$(
       || ( "$fingerprint_mode" == "training-session-context-source-inputs" && ( "$table" == "_prisma_migrations" \
       || "$table" == "PhysiologyV7Lifecycle" || "$table" == "BodyCompositionReferenceMeasurement" \
       || "$table" == "CalorieAgentKey" || "$table" == "CalorieDiaryEntry" || "$table" == "CalorieDiaryOperation" \
-      || "$table" == "food_catalog_corrections" || "$table" == "food_catalog_portions" || "$table" == "food_catalog_products" ) ) \
+      || "$table" == "food_catalog_corrections" || "$table" == "food_catalog_portions" || "$table" == "food_catalog_products" || "$table" == "food_catalog_word_vocabulary" ) ) \
       || ( "$fingerprint_mode" == "inbody-schema-expansion-data" && "$table" == "_prisma_migrations" ) \
       || ( "$fingerprint_mode" == "auth-multiuser-source-inputs" && ( "$table" == "User" || "$table" == "Session" \
       || "$table" == "Account" || "$table" == "Verification" || "$table" == "ProfileApiKey" \

@@ -1956,7 +1956,8 @@ const TRAINING_SESSION_CONTEXT_OBJECTS = Object.freeze(Object.keys(TRAINING_SESS
 // already part of the authenticated production baseline; treating all of
 // them as pending outputs rejects a database whose migration history is
 // correct.
-const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS = Object.freeze([
+// Outputs of the training-context migrations listed below. Production has applied all of them.
+export const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS = Object.freeze([
   "TrainingRefreshJob.dailyRecalculationLocalDate",
   "TrainingRefreshJob.manualRecalculationGeneration",
   "Profile.healthSyncPreferences",
@@ -1994,7 +1995,7 @@ const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS = Object.freeze([
   "BodyCompositionReferenceMeasurement_profileId_measuredOn_deviceModelKey_key",
   "BodyCompositionReferenceMeasurement_profileId_enteredAt_idx",
 ].sort());
-const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES = Object.freeze({
+export const TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES = Object.freeze({
   "TrainingRefreshJob.dailyRecalculationLocalDate": "character varying(10)|nullable=true|default=",
   "TrainingRefreshJob.manualRecalculationGeneration": "integer|nullable=false|default=0",
   "Profile.healthSyncPreferences": "jsonb|nullable=false|default='{\"fat\": true, \"carbs\": true, \"steps\": true, \"weight\": true, \"protein\": true, \"calories\": true, \"walkingSpeed\": true, \"sleepDuration\": true, \"bodyFatPercent\": true, \"trainingMinutes\": true, \"walkingDistance\": true, \"restingHeartRate\": true, \"watchForStrengthTraining\": true}'::jsonb",
@@ -2072,6 +2073,23 @@ const TRAINING_SESSION_CONTEXT_BASELINE_SIGNATURE_EQUALS = Object.freeze(Object.
     ...Object.entries(V7_PROFILE_SCOPED_DAILY_SOURCE_BASELINE_SIGNATURES),
   ],
 ));
+
+// Training-context migrations that production has already applied (read-only check of
+// production _prisma_migrations on the release host). The preflight treats their outputs as
+// pre-release state when all of them are applied.
+export const TRAINING_SESSION_CONTEXT_APPLIED_OUTPUT_MIGRATIONS = Object.freeze([
+  "20261128120000_scope_v7_source_invalidation_by_profile",
+  "20261129120000_backfill_v7_profile_invalidation",
+  "20261202120000_manual_model_recalculation_generation",
+  "20261202130000_health_sync_preferences",
+  "20261203120000_manual_retrospective_training_date",
+  "20261203140000_body_composition_reference_measurement",
+  "20261204100000_allow_unquantified_body_composition_reference",
+  "20261205120000_add_knee_friendly_training_exercises",
+  "20261206120000_store_inbody_report_data",
+  "20261209120000_allow_inbody_bridged_unknown_intervals",
+  "20261209130000_training_refresh_daily_recalculation_date",
+]);
 
 export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
   id: "training-session-context-v1",

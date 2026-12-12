@@ -884,7 +884,7 @@ export async function getModelStatus(
 }
 
 export async function getModelHistory(
-  query: ModelHistoryQuery & { profileId: number },
+  query: ModelHistoryQuery & { profileId: number; includePending?: boolean },
   client: PrismaClient = prisma,
 ) {
   const result = await createModelEpisodeRepository(query.profileId, client).history(query);

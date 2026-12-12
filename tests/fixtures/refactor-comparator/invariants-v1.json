@@ -332,7 +332,7 @@
       "observationIds": ["FORECAST-01/resolved-history", "CALENDAR-01/spring-dst-range"],
       "databaseStateSuiteIds": ["postgres-model-episode-history-forecast"],
       "inputFiles": [
-        { "path": "tests/model-forecast-service.test.ts", "sha256": "7321edd0c80059519d1468d3bf8413792709d47cfd2c3bf2c89da80298ef1304" },
+        { "path": "tests/model-forecast-service.test.ts", "sha256": "34370c4983101cb4e1a2fad80bdfd5247d9d6aefaa6ccde94c661bb309774a38" },
         { "path": "tests/calendar-range.test.ts", "sha256": "dd68375caf224bcc3a69b8af928c51ab75fc4bf541398b1624a0d33db2a6bc9e" },
         { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "760f0aaf4f3197dd78893af03e274ca81f48995b88e33e72c5d24a60cdd75bb0" }
       ]

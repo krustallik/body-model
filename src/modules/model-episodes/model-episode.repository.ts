@@ -1131,9 +1131,10 @@ export class ModelEpisodeRepository {
       convergenceFence?.active ? convergenceFence.fromDate : null,
     ].filter((date): date is string => date !== null).sort();
     const productionDirtyFromDate = dirtyFromCandidates[0] ?? null;
-    // Saved days stay readable while a recalculation is pending: productionCurrent and
-    // productionDirtyFromDate mark them as pending instead of hiding them from the status.
-    const modeledWhere = { episodeId: episode.id };
+    const currentPrefixWhere = !productionCurrent
+      ? { date: { lt: productionDirtyFromDate ?? episode.startDate } }
+      : {};
+    const modeledWhere = { episodeId: episode.id, ...currentPrefixWhere };
     const [
       daysModeled,
       incompleteDays,
@@ -1192,7 +1193,7 @@ export class ModelEpisodeRepository {
       timezone: episode.timezone,
       productionCurrent: productionCurrent && !fenceUnstable,
       productionDirtyFromDate,
-      latestModeledDate: productionCurrent && !fenceUnstable ? episode.latestModeledDate : fenceUnstable ? null : latest?.date ?? null,
+      latestModeledDate: productionCurrent && !fenceUnstable ? episode.latestModeledDate : fenceUnstable ? null : latest?.date ?? null, savedLatestModeledDate: fenceUnstable ? null : savedLatest?.date ?? null,
       modelVersion: episode.modelVersion,
       calibrationStatus: fenceUnstable ? null : episode.calibrationStatus,
       personalOffsetKcalPerDay: fenceUnstable ? null : episode.personalOffsetKcalPerDay,
@@ -1225,9 +1226,8 @@ export class ModelEpisodeRepository {
     };
   }
 
-  async history(query: ModelHistoryQuery): Promise<{
+  async history(query: ModelHistoryQuery & { includePending?: boolean }): Promise<{
     episodeId: number;
-    pendingFromDate: string | null;
     days: unknown[];
     unknownIntervals: UnknownIntervalDto[];
     observationsAwaitingRecovery: Array<{
@@ -1258,7 +1258,7 @@ export class ModelEpisodeRepository {
       ...(query.from ? { gte: query.from } : {}),
       ...(query.to ? { lte: query.to } : {}),
     };
-    // Saved days are always returned. While a recalculation is pending, pendingFromDate tells the UI which days are awaiting it.
+    if (!productionCurrent && !query.includePending) dateFilter.lt = productionDirtyFromDate ?? episode.startDate; // history chart opts in with includePending
     const [rows, intervals] = await Promise.all([
       this.client.dailyModelState.findMany({
       where: {
@@ -1323,7 +1323,6 @@ export class ModelEpisodeRepository {
       .sort();
     return {
       episodeId: episode.id,
-      pendingFromDate: productionCurrent ? null : productionDirtyFromDate,
       days: historyFenceUnstable
         ? []
         : rows.map((row) => ({ ...row, updatedAt: row.updatedAt.toISOString() })),

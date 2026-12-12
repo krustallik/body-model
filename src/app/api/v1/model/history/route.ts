@@ -17,7 +17,8 @@ export async function GET(request: Request): Promise<Response> {
   );
   if (!parsed.success) return validationResponse(parsed.error);
   try {
-    return Response.json(await getModelHistory({ ...parsed.data, profileId: principal.profileId }));
+    const includePending = new URL(request.url).searchParams.get("includePending") === "true";
+    return Response.json(await getModelHistory({ ...parsed.data, profileId: principal.profileId, includePending }));
   } catch (error) {
     if (error instanceof NoActiveModelEpisodeError) {
       return Response.json({ error: "no_active_episode" }, { status: 404 });

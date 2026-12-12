@@ -370,6 +370,8 @@ export type ModelStatusDto = {
   productionCurrent: boolean;
   productionDirtyFromDate: string | null;
   latestModeledDate: string | null;
+  /** Display only: the latest saved complete day, even while it waits for a recalculation. */
+  savedLatestModeledDate?: string | null;
   modelVersion: string;
   calibrationStatus: PersonalizationCalibrationStatus | null;
   personalOffsetKcalPerDay: number | null;

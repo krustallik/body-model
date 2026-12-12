@@ -63,7 +63,8 @@ async function forecastModelFreshnessFor(profileId: number, now?: Date): Promise
     // while the last saved model stays valid, so its staleness band must still show.
     if (isTrainingRefreshRunning(await readTrainingRefreshVisibilityFence(prisma, profileId))) return null;
     const status = await getModelStatus(profileId);
-    return modelFreshness(status, now ?? new Date());
+    // The freshness note shows the latest saved day; a pending recalculation is shown separately by productionCurrent.
+    return modelFreshness({ ...status, latestModeledDate: status.savedLatestModeledDate ?? status.latestModeledDate }, now ?? new Date());
   } catch (error) {
     if (error instanceof NoActiveModelEpisodeError) return null;
     throw error;

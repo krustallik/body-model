@@ -280,7 +280,7 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
   useEffect(() => {
     const controller = new AbortController();
     const modelToday = todayInCalendarTimeZone();
-    const query = new URLSearchParams({ to: modelToday });
+    const query = new URLSearchParams({ to: modelToday, includePending: "true" });
     if (range !== "all") query.set("from", rangeStartDate(range, modelToday));
     fetch(`/api/v1/model/history?${query}`, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {

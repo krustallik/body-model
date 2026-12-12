@@ -83,13 +83,6 @@ export async function searchFoodCatalog<Product>(
   // Similarity search (typos, words inside a name) scans far more rows, so it runs only when the prefix page is short.
   // Both paths order name matches first, so the result is the same for a query that fills the page from prefixes.
   if (plan.textMode === 'fuzzy') {
-    // A typed word the catalog hardly uses is corrected first: its prefix can match unrelated names ("aple" -> "Aplenty").
-    if (!alreadyCorrected && repository.correctTokens) {
-      const corrected = await repository.correctTokens(plan.tokens);
-      if (corrected.join(' ') !== plan.tokens.join(' ')) {
-        return searchFoodCatalog(repository, corrected.join(' '), plan.limit, true);
-      }
-    }
     const prefix = await repository.searchText({
       normalizedQuery: plan.normalizedQuery,
       tokens: plan.tokens,
@@ -99,7 +92,7 @@ export async function searchFoodCatalog<Product>(
     if (prefix.length >= plan.limit) return prefix;
     // A corrected query answers with its prefix matches even when they fill less than a page: the similarity stages are slow.
     if (alreadyCorrected && prefix.length > 0) return prefix;
-    // Typos: names and brands first. Tag matches rank below every name match, so they are only needed when names run short.
+    // Names and brands similar to the typed word, before the slower tag search.
     const byName = await repository.searchText({
       normalizedQuery: plan.normalizedQuery,
       tokens: plan.tokens,
@@ -107,6 +100,13 @@ export async function searchFoodCatalog<Product>(
       limit: plan.limit,
     });
     if (byName.length >= plan.limit) return byName;
+    // Spelling correction only when the typed words find nothing at all: a real rare word is never replaced.
+    if (prefix.length === 0 && byName.length === 0 && !alreadyCorrected && repository.correctTokens) {
+      const corrected = await repository.correctTokens(plan.tokens);
+      if (corrected.join(' ') !== plan.tokens.join(' ')) {
+        return searchFoodCatalog(repository, corrected.join(' '), plan.limit, true);
+      }
+    }
   }
   return repository.searchText({
     normalizedQuery: plan.normalizedQuery,

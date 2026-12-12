@@ -57,7 +57,7 @@ describe("food catalog spelling correction", () => {
     const result = await searchFoodCatalog(repository, "aple", 20);
     expect(result[0]?.id).toBe("apple-0");
     expect(repository.correctTokens).toHaveBeenCalledWith(["aple"]);
-    expect(searchText.mock.calls.map(([input]) => `${input.mode}:${input.normalizedQuery}`)).toEqual(["prefix:apple"]);
+    expect(searchText.mock.calls.map(([input]) => `${input.mode}:${input.normalizedQuery}`)).toEqual(["prefix:aple", "fuzzy-name:aple", "prefix:apple"]);
   });
 
   it("returns a corrected query's short prefix page without the similarity stages", async () => {
@@ -69,7 +69,7 @@ describe("food catalog spelling correction", () => {
     };
     const result = await searchFoodCatalog(repository, "miss vickies", 20);
     expect(result.map((row) => (row as { id: string }).id)).toEqual(["mv-0", "mv-1", "mv-2"]);
-    expect(searchText.mock.calls.map(([input]) => input.mode)).toEqual(["prefix"]);
+    expect(searchText.mock.calls.map(([input]) => input.mode)).toEqual(["prefix", "fuzzy-name", "prefix"]);
   });
 
   it("keeps the typed query and runs the original stages when no word is corrected", async () => {

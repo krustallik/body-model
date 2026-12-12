@@ -3,14 +3,11 @@ import { randomUUID } from 'node:crypto';
 import type { FoodCatalogPortion, FoodCatalogProduct } from './food-catalog.types';
 import { normalizeText } from './food-catalog-normalization';
 import type { FoodCatalogSearchRepository } from './food-catalog-search';
+import { chooseCorrection, type CorrectionCandidate } from './food-catalog-correction';
 
 type Queryable = Pick<PrismaClient, '$queryRaw'>;
 
-// Spelling correction thresholds: a word used by at least COMMON_WORD products is never corrected, and a correction
-// must be a word used by at least MIN_CORRECTION_FREQ products and similar enough to the typed word.
-const COMMON_WORD = 50;
-const MIN_CORRECTION_FREQ = 100;
-const MIN_SIMILARITY = 0.45;
+
 
 // A product counts as verified while it comes from a reference dataset and nobody has corrected it.
 const VERIFIED = Prisma.sql`(source_id <> 'user' AND NOT ('user-corrected' = ANY(quality_flags)))`;
@@ -61,35 +58,25 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
   }
 
   /**
-   * Spelling correction against the catalog vocabulary. A typed word of 4+ letters that is not common itself
-   * (fewer than COMMON_WORD products) becomes the most similar word that appears in at least MIN_CORRECTION_FREQ
-   * products. Common words are never changed, so "kefir" or "milk" stay as typed.
+   * Spelling correction against the catalog vocabulary (rules in food-catalog-correction.ts). The query returns each
+   * typed word's nearest vocabulary words with their counts; the rule picks the correction.
    */
   async correctTokens(tokens: string[]): Promise<string[]> {
     if (tokens.length === 0) return tokens;
-    const rows = await this.prisma.$queryRaw<Array<{ ord: number; corrected: string }>>(Prisma.sql`
+    const rows = await this.prisma.$queryRaw<Array<{ ord: number; typed: string; ownFreq: number; candidates: CorrectionCandidate[] }>>(Prisma.sql`
       WITH typed AS (
         SELECT token, ord FROM unnest(ARRAY[${Prisma.join(tokens)}]::text[]) WITH ORDINALITY AS u(token, ord)
       )
-      SELECT typed.ord,
-             CASE
-               WHEN length(typed.token) < 4 OR COALESCE(own.freq, 0) >= ${COMMON_WORD} THEN typed.token
-               ELSE COALESCE(near.word, typed.token)
-             END AS corrected
+      SELECT typed.ord, typed.token AS typed, COALESCE(own.freq, 0) AS "ownFreq",
+             COALESCE((
+               SELECT json_agg(json_build_object('word', v.word, 'freq', v.freq, 'sim', similarity(v.word, typed.token)))
+               FROM (SELECT word, freq FROM food_catalog_word_vocabulary ORDER BY word <-> typed.token LIMIT 60) AS v
+             ), '[]'::json) AS candidates
       FROM typed
       LEFT JOIN food_catalog_word_vocabulary AS own ON own.word = typed.token
-      LEFT JOIN LATERAL (
-        SELECT v.word
-        FROM (SELECT word, freq FROM food_catalog_word_vocabulary ORDER BY word <-> typed.token LIMIT 60) AS v
-        WHERE similarity(v.word, typed.token) >= ${MIN_SIMILARITY}
-          AND v.freq >= ${MIN_CORRECTION_FREQ}
-          AND v.freq > COALESCE(own.freq, 0)
-        ORDER BY similarity(v.word, typed.token) + 0.05 * ln(v.freq) DESC
-        LIMIT 1
-      ) AS near ON TRUE
       ORDER BY typed.ord
     `);
-    return rows.map((row) => row.corrected);
+    return rows.map((row) => chooseCorrection(row.typed, Number(row.ownFreq), row.candidates ?? []));
   }
 
   async searchText(input: {

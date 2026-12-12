@@ -534,7 +534,7 @@ jobs:
           fi
           # Production advances from the 77-migration Auth release through the
           # two already-reviewed training-context migrations before the current
-          # 8-migration release. Build that exact 79-migration predecessor so
+          # release. Build that exact 79-migration predecessor so
           # the Training preflight checks the same baseline as production.
           training_baseline_root="$RUNNER_TEMP/bodycast-training-79-baseline"
           mkdir -p "$training_baseline_root"
@@ -551,6 +551,35 @@ jobs:
           training_applied_count="$(psql "$DATABASE_URL" --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 \
             --command='SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')"
           test "$training_applied_count" = 79
+
+          # Production has already applied these eleven training-context migrations
+          # on top of the 79-migration predecessor (production _prisma_migrations, read-only).
+          # Rehearse that exact production state before the training preflight, so the
+          # contract checks the same v7 trigger functions and triggers production runs.
+          training_production_root="$RUNNER_TEMP/bodycast-training-90-production-state"
+          mkdir -p "$training_production_root"
+          cp -a "$training_baseline_root/." "$training_production_root/"
+          for migration in \
+            20261128120000_scope_v7_source_invalidation_by_profile \
+            20261129120000_backfill_v7_profile_invalidation \
+            20261202120000_manual_model_recalculation_generation \
+            20261202130000_health_sync_preferences \
+            20261203120000_manual_retrospective_training_date \
+            20261203140000_body_composition_reference_measurement \
+            20261204100000_allow_unquantified_body_composition_reference \
+            20261205120000_add_knee_friendly_training_exercises \
+            20261206120000_store_inbody_report_data \
+            20261209120000_allow_inbody_bridged_unknown_intervals \
+            20261209130000_training_refresh_daily_recalculation_date; do
+            cp -a "$GITHUB_WORKSPACE/prisma/migrations/$migration" \
+              "$training_production_root/prisma/migrations/"
+          done
+          training_production_count="$(find "$training_production_root/prisma/migrations" -mindepth 2 -maxdepth 2 -name migration.sql -type f | wc -l | tr -d ' ')"
+          test "$training_production_count" = 90
+          DATABASE_URL="$DATABASE_URL" npx prisma migrate deploy --schema "$training_production_root/prisma/schema.prisma"
+          training_production_applied_count="$(psql "$DATABASE_URL" --no-psqlrc --tuples-only --no-align --set=ON_ERROR_STOP=1 \
+            --command='SELECT count(*) FROM public."_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL')"
+          test "$training_production_applied_count" = 90
 
           # Rehearse the later 79-to-current schema as a separate exact manifest.
           export BODYCAST_TEST_DATABASE_URL=postgresql://bodycast:bodycast_ci_only@127.0.0.1:5432/bodycast

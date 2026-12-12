@@ -12,12 +12,13 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request): Promise<Response> {
   const principal = await modelPrincipal(request);
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
-  const parsed = ModelHistoryQuerySchema.safeParse(
-    Object.fromEntries(new URL(request.url).searchParams),
-  );
+  // includePending is a route-level flag, not a schema field: strip it before the strict schema check.
+  const params = new URL(request.url).searchParams;
+  const includePending = params.get("includePending") === "true";
+  params.delete("includePending");
+  const parsed = ModelHistoryQuerySchema.safeParse(Object.fromEntries(params));
   if (!parsed.success) return validationResponse(parsed.error);
   try {
-    const includePending = new URL(request.url).searchParams.get("includePending") === "true";
     return Response.json(await getModelHistory({ ...parsed.data, profileId: principal.profileId, includePending }));
   } catch (error) {
     if (error instanceof NoActiveModelEpisodeError) {

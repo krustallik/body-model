@@ -71,9 +71,18 @@ const CONTENT_BOUND_PATHS = Object.freeze({
 // still required by deploy preflight; this binding only permits that reviewed
 // schema declaration to cross the release marker.
 const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
+  // Origin e3aefc is the pre-training schema; origin 23a066 is the schema of the
+  // migrated release e06e62a6 whose V2 marker is live. Both are reviewed origins
+  // for the reviewed schema declarations below.
   "prisma/schema.prisma": Object.freeze({
-    migrationOriginBlob: "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
-    deployBlob: "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
+    migrationOriginBlob: Object.freeze([
+      "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
+      "23a066f6f29d621e3cfeb4141703357fef2c67fd",
+    ]),
+    deployBlob: Object.freeze([
+      "23a066f6f29d621e3cfeb4141703357fef2c67fd",
+      "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
+    ]),
   }),
   "src/app/training/exercise-images.ts": Object.freeze({
     migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",
@@ -460,6 +469,9 @@ function assertCompatibleChangedPaths(changedPaths, changedPathObjects, contentB
       const allowedDeployBlobs = Array.isArray(reviewedBlobs.deployBlob)
         ? reviewedBlobs.deployBlob
         : [reviewedBlobs.deployBlob];
+      const allowedOriginBlobs = Array.isArray(reviewedBlobs.migrationOriginBlob)
+        ? reviewedBlobs.migrationOriginBlob
+        : [reviewedBlobs.migrationOriginBlob];
       if (!proof || typeof proof !== "object" || Array.isArray(proof)
         || Object.keys(proof).sort().join(",") !== "deployBlob,migrationOriginBlob"
         || allowedDeployBlobs.length === 0
@@ -468,7 +480,7 @@ function assertCompatibleChangedPaths(changedPaths, changedPathObjects, contentB
           ? proof.migrationOriginBlob !== null
           : typeof proof.migrationOriginBlob !== "string" || !/^[a-f0-9]{40}$/.test(proof.migrationOriginBlob))
         || typeof proof.deployBlob !== "string" || !/^[a-f0-9]{40}$/.test(proof.deployBlob)
-        || proof.migrationOriginBlob !== reviewedBlobs.migrationOriginBlob
+        || !allowedOriginBlobs.includes(proof.migrationOriginBlob)
         || !allowedDeployBlobs.includes(proof.deployBlob)) {
         reject(`path ${changed} does not match its exact reviewed content binding`);
       }

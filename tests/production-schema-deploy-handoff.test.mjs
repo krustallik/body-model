@@ -1243,6 +1243,43 @@ describe("schema deploy compatibility handoff", () => {
     })).toThrow(/exact reviewed content binding/);
   }, 30_000);
 
+  it("admits the exact reviewed schema declaration from the migrated V2 origin e06e62a6", async () => {
+    const migratedOrigin = "e06e62a6f87ca8b2c385f4a2f71162ac11f038d9";
+    const schema = await readFile(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    const aligned = await createTrainingSessionContextHandoffRepository({
+      file: "prisma/schema.prisma",
+      contents: schema,
+      baseSha: migratedOrigin,
+    });
+    const compatibility = readGitCompatibility(aligned.repository, aligned.candidateSha,
+      aligned.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(aligned.originSha).toBe(migratedOrigin);
+    expect(compatibility.changedPathObjects).toMatchObject({
+      "prisma/schema.prisma": {
+        migrationOriginBlob: "23a066f6f29d621e3cfeb4141703357fef2c67fd",
+        deployBlob: "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
+      },
+    });
+    expect(evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: aligned.originSha }),
+      deploySha: aligned.candidateSha,
+      ...compatibility,
+    }).action).toBe("write");
+
+    const altered = await createTrainingSessionContextHandoffRepository({
+      file: "prisma/schema.prisma",
+      contents: schema.replace("trainingLocalDate_idx", "trainingLocalDate_bad"),
+      baseSha: migratedOrigin,
+    });
+    const alteredCompatibility = readGitCompatibility(altered.repository, altered.candidateSha,
+      altered.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id);
+    expect(() => evaluateSchemaDeployHandoff({
+      markerText: trainingSessionContextMarkerText({ releaseSha: altered.originSha }),
+      deploySha: altered.candidateSha,
+      ...alteredCompatibility,
+    })).toThrow(/exact reviewed content binding/);
+  }, 30_000);
+
   it("admits only the exact blob-pinned wrist-curl and band-assisted pull-up image refresh", async () => {
     const baseSha = "cf0c1f34914b8300c0df3d882476f56146078e0a";
     const changes = {

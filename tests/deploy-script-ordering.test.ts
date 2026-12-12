@@ -716,6 +716,12 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(deploySh).toContain('BODYCAST_MIGRATION_FREE_MARKER_MODE="$migration_free_marker_mode"');
     expect(deploySh).not.toContain("auth_multiuser_migration_free");
     expect(markerCheck).toBeGreaterThan(-1);
+    expect(deploySh).toContain('elif [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" ]]; then');
+    expect(deploySh).toContain('cannot use its own migration origin as the candidate');
+    expect(deploySh).toContain("Migration-free Training handoff check did not admit the exact candidate.");
+    expect(deploySh.indexOf("Migration-free Training handoff check did not admit")).toBeLessThan(
+      deploySh.indexOf('docker image tag "$CI_IMAGE" "$candidate_image"'),
+    );
     expect(candidateImageTag).toBeGreaterThan(markerCheck);
     expect(candidateHealthy).toBeGreaterThan(candidateImageTag);
     expect(markerApply).toBeGreaterThan(candidateHealthy);

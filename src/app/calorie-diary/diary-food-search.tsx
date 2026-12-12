@@ -110,7 +110,8 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
     setSearching(false);
   }
 
-  async function runSearch(url: string, title: string) {
+  /** Runs a search and returns its products, or null when it was replaced or failed. */
+  async function runSearch(url: string, title: string): Promise<Product[] | null> {
     cancelPending();
     const current = sequence.current;
     const controller = new AbortController();
@@ -123,11 +124,14 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
     setHasMore(false);
     try {
       const body = await responseJson<ProductsResponse>(await fetch(url, { cache: "no-store", signal: controller.signal }));
-      if (current !== sequence.current) return;
-      setResults(Array.isArray(body.products) ? body.products : []);
+      if (current !== sequence.current) return null;
+      const products = Array.isArray(body.products) ? body.products : [];
+      setResults(products);
       setHasMore(Boolean(body.hasMore));
+      return products;
     } catch (error) {
       if (current === sequence.current) setSearchError(localizedError(error, uk));
+      return null;
     } finally {
       if (current === sequence.current) {
         setSearching(false);
@@ -192,14 +196,16 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
     void runSearch(`/api/v1/food-catalog?q=${encodeURIComponent(term)}`, uk ? "Результати з усієї бази" : "Results from the whole database");
   }
 
-  function lookupBarcode(code: string) {
+  async function lookupBarcode(code: string) {
     if (!/^\d{8,14}$/.test(code)) {
       setSearchError(uk ? "Не вдалося прочитати штрихкод. Скануйте ще раз." : "Could not read the barcode. Scan it again.");
       return;
     }
     setQuery("");
     setScannedCode(code);
-    void runSearch(`/api/v1/food-catalog?barcode=${encodeURIComponent(code)}`, uk ? `Штрихкод ${code}` : `Barcode ${code}`);
+    const products = await runSearch(`/api/v1/food-catalog?barcode=${encodeURIComponent(code)}`, uk ? `Штрихкод ${code}` : `Barcode ${code}`);
+    // One barcode is one product: a single match goes straight to choosing the amount and meal.
+    if (products?.length === 1) onPick(products[0]);
   }
 
   const needle = normalizeSearch(query.trim());
@@ -328,7 +334,7 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
         )}
         </div>
       </DiaryDialog>
-      {scannerOpen && <BarcodeScanner locale={locale} onClose={() => setScannerOpen(false)} onCode={(code) => { setScannerOpen(false); lookupBarcode(code); }} />}
+      {scannerOpen && <BarcodeScanner locale={locale} onClose={() => setScannerOpen(false)} onCode={(code) => { setScannerOpen(false); void lookupBarcode(code); }} />}
     </>
   );
 }

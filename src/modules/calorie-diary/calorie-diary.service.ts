@@ -5,7 +5,7 @@ import { currentStreak } from "./calorie-diary.streak";
 export class CalorieDiaryService {
   constructor(private readonly repository = calorieDiaryRepository) {}
   list(profileId: number, date: string) { return this.repository.list(profileId, date); }
-  recent(profileId: number) { return this.repository.recent(profileId); }
+  recent(profileId: number, limit = 30) { return this.repository.recent(profileId, limit); }
   async activity(profileId: number, query: DiaryActivityQuery) {
     const [recentDates, days] = await Promise.all([
       this.repository.recentLoggedDates(profileId),

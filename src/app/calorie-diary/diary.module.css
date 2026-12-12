@@ -172,7 +172,15 @@
 
 .backdrop { position: fixed; z-index: 50; inset: 0; display: grid; place-items: center; overflow-y: auto; padding: 1rem; background: rgb(0 0 0 / 72%); }
 .dialog { width: min(100%, 38rem); max-height: min(92dvh, 60rem); overflow-y: auto; padding: 1.2rem; background: var(--surface-1); border: 1px solid var(--border-strong); border-radius: .9rem; box-shadow: 0 1rem 3rem rgb(0 0 0 / 50%); }
-.searchDialog { width: min(100%, 40rem); }
+.searchDialog { width: min(100%, 40rem); display: flex; flex-direction: column; overflow: hidden; }
+/* Search field and header stay put; only this region scrolls, so the recent foods list scrolls under them. */
+.searchScroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: .4rem; }
+.recentPager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .4rem; margin-top: .8rem; }
+.recentPager button { min-width: 2.75rem; min-height: 2.75rem; padding: 0 .6rem; color: var(--text); background: var(--elevated); border: 1px solid var(--border-strong); border-radius: .55rem; font: inherit; font-weight: 600; }
+.recentPager button:hover:not(:disabled) { background: var(--surface-2); }
+.recentPager button:disabled { opacity: .45; cursor: default; }
+.recentPager button[aria-current="page"] { color: var(--primary-ink); background: var(--primary); border-color: transparent; }
+.recentPager button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .dialogHeader { display: flex; align-items: start; justify-content: space-between; gap: .8rem; margin-bottom: 1rem; }
 .dialogHeader h2 { margin: 0; font-size: 1.25rem; }
 .dialogHeader p { margin: .25rem 0 0; color: var(--text-secondary); font-size: .88rem; }

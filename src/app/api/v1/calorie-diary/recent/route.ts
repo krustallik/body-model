@@ -6,8 +6,10 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request): Promise<Response> {
   const principal = await getSessionPrincipal(request);
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  const limitParam = Number(new URL(request.url).searchParams.get("limit"));
+  const limit = Number.isInteger(limitParam) && limitParam >= 1 ? Math.min(limitParam, 100) : 30;
   try {
-    return Response.json({ products: await calorieDiaryService.recent(principal.profileId) }, { headers: { "cache-control": "no-store" } });
+    return Response.json({ products: await calorieDiaryService.recent(principal.profileId, limit) }, { headers: { "cache-control": "no-store" } });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

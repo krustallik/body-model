@@ -16,6 +16,8 @@ import { ProfileApiKeys } from "./profile-api-keys";
 import { ProfileBodyCompositionReference } from "./profile-body-composition-reference";
 import { ProfileCalorieSource } from "./profile-calorie-source";
 import { ProfileNutritionGoals } from "./profile-nutrition-goals";
+import { AgentKeysPanel } from "@/app/calorie-diary/diary-agent-keys";
+import { clearRecentFoodsCache } from "@/app/calorie-diary/diary-shared";
 import styles from "./profile.module.css";
 import { ProfileTabs } from "./profile-tabs";
 
@@ -131,6 +133,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
         cache: "no-store",
       });
       if (!response.ok) throw new Error(uk ? "Не вдалося завершити сеанс. Спробуйте ще раз." : "Could not sign out. Please try again.");
+      clearRecentFoodsCache();
       router.replace("/login");
       router.refresh();
     } catch (caught) {
@@ -442,6 +445,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
       {!onboarding && tab === "inbody" && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
       {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileNutritionGoals locale={locale} />}
       {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileCalorieSource locale={locale} />}
+      {!onboarding && tab === "nutrition" && <AgentKeysPanel uk={uk} />}
       {!onboarding && tab === "sync" && <ProfileApiKeys />}
     </main>
   );

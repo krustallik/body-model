@@ -98,15 +98,17 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
           (SELECT ${projection}, 0 AS rank
            FROM food_catalog_products
            WHERE search_text = ${input.normalizedQuery} AND duplicate_of IS NULL
+           ORDER BY popularity DESC, name, source_id, id
            LIMIT ${input.limit})
           UNION ALL
           (SELECT ${projection}, 1 AS rank
            FROM food_catalog_products
            WHERE search_text LIKE ${`${input.normalizedQuery}%`}
              AND search_text <> ${input.normalizedQuery} AND duplicate_of IS NULL
+           ORDER BY popularity DESC, name, source_id, id
            LIMIT ${input.limit})
         ) AS matches
-        ORDER BY rank, popularity DESC
+        ORDER BY rank, popularity DESC, name, id
         LIMIT ${input.limit}
       `);
     }
@@ -121,7 +123,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
         SELECT ${projection}
         FROM food_catalog_products
         WHERE duplicate_of IS NULL AND ${nameOnly ? Prisma.sql`search_text % ${q}` : Prisma.sql`(search_text % ${q} OR search_tags % ${q})`}
-        ORDER BY ${tier}, search_text <-> ${q}, popularity DESC, name, source_id
+        ORDER BY ${tier}, search_text <-> ${q}, popularity DESC, name, source_id, id
         LIMIT ${input.limit}
       `);
     }
@@ -142,7 +144,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       WHERE trigram_threshold.word_configured = '0.55'
         AND trigram_threshold.similarity_configured = '0.3'
         AND duplicate_of IS NULL AND ${matching}
-      ORDER BY ${tier}, ${input.normalizedQuery} <<-> search_text, popularity DESC, name, source_id
+      ORDER BY ${tier}, ${input.normalizedQuery} <<-> search_text, popularity DESC, name, source_id, id
       LIMIT ${input.limit}
     `);
   }

@@ -34,10 +34,13 @@ export function barcodeCandidates(input: string): string[] {
   return [...candidates];
 }
 
+/** The longest result list one search can produce; pages are cut from it. */
+export const MAX_SEARCH_WINDOW = 200;
+
 export function buildFoodCatalogSearchPlan(query: string, requestedLimit = 20): FoodCatalogSearchPlan {
   const normalizedQuery = normalizeText(query);
   const tokens = normalizedQuery ? normalizedQuery.split(' ') : [];
-  const limit = Math.max(1, Math.min(50, Math.trunc(requestedLimit) || 20));
+  const limit = Math.max(1, Math.min(MAX_SEARCH_WINDOW, Math.trunc(requestedLimit) || 20));
   const barcodeCandidatesList = barcodeCandidates(query);
   if (barcodeCandidatesList.length && /^\d[\d\s-]*$/.test(query.trim())) {
     return { normalizedQuery, tokens, limit, barcodeCandidates: barcodeCandidatesList, textMode: 'exact' };
@@ -68,6 +71,20 @@ export type FoodCatalogSearchRepository<Product> = {
  * API routes call this service with a PostgreSQL-backed repository. That keeps
  * ranking/storage in the module boundary and permits test repositories without a DB.
  */
+/**
+ * One page of results: `offset` skips the earlier pages of the same ranking. `hasMore` tells the client whether
+ * another page exists (one extra product is fetched to know it).
+ */
+export async function searchFoodCatalogPage<Product>(
+  repository: FoodCatalogSearchRepository<Product>,
+  query: string,
+  offset: number,
+  limit = 20,
+): Promise<{ products: Product[]; hasMore: boolean }> {
+  const window = await searchFoodCatalog(repository, query, Math.min(MAX_SEARCH_WINDOW, offset + limit + 1));
+  return { products: window.slice(offset, offset + limit), hasMore: window.length > offset + limit };
+}
+
 export async function searchFoodCatalog<Product>(
   repository: FoodCatalogSearchRepository<Product>,
   query: string,

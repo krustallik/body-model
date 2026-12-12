@@ -12,9 +12,12 @@ export async function GET(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const query = url.searchParams.get("q") ?? url.searchParams.get("query") ?? url.searchParams.get("barcode") ?? "";
   if (query.length > 120) return Response.json({ error: "query_too_long" }, { status: 400 });
+  const offsetParam = url.searchParams.get("offset") ?? "0";
+  const offset = /^\d{1,4}$/.test(offsetParam) ? Number(offsetParam) : -1;
+  if (offset < 0 || offset > 180) return Response.json({ error: "invalid_offset" }, { status: 400 });
   try {
-    const products = await foodCatalogService.search(principal.profileId, query, 20);
-    return Response.json({ products }, { headers: { "cache-control": "no-store" } });
+    const page = await foodCatalogService.search(principal.profileId, query, 20, offset);
+    return Response.json({ products: page.products, hasMore: page.hasMore }, { headers: { "cache-control": "no-store" } });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

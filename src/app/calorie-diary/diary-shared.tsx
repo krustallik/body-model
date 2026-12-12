@@ -21,7 +21,36 @@ export type Entry = Nutrients & { id: string | number; date: string; name: strin
 
 export type DiaryResponse = { entries: Entry[]; totals: Nutrients };
 
-export type ProductsResponse = { products: Product[] };
+export type ProductsResponse = { products: Product[]; hasMore?: boolean };
+
+// Recent foods are kept on this device so the search opens with them at once; the server copy refreshes it.
+// Cleared on sign-out, because the browser has no other way to know whose foods these are.
+const RECENT_FOODS_KEY = "bodycast.recentFoods.v1";
+
+export function readRecentFoodsCache(): Product[] | null {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_FOODS_KEY) ?? "null");
+    return Array.isArray(parsed) ? (parsed as Product[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeRecentFoodsCache(products: Product[]): void {
+  try {
+    window.localStorage.setItem(RECENT_FOODS_KEY, JSON.stringify(products));
+  } catch {
+    // Storage full or blocked: the list still loads from the server.
+  }
+}
+
+export function clearRecentFoodsCache(): void {
+  try {
+    window.localStorage.removeItem(RECENT_FOODS_KEY);
+  } catch {
+    // Nothing to clear.
+  }
+}
 
 export type ActivityResponse = { streak: number; days: string[] };
 

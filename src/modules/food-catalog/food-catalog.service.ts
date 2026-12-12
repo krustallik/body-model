@@ -1,16 +1,19 @@
 import { prisma } from "@/lib/db/prisma";
 import { type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-catalog.postgres";
-import { searchFoodCatalog } from "./food-catalog-search";
+import { searchFoodCatalogPage } from "./food-catalog-search";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
 export type CreateProfileFoodProduct = Omit<FoodCatalogProduct, "id">;
 
 export class FoodCatalogService {
-  async search(profileId: number, query: string, limit = 20): Promise<FoodCatalogProduct[]> {
+  async search(profileId: number, query: string, limit = 20, offset = 0): Promise<{ products: FoodCatalogProduct[]; hasMore: boolean }> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
-    const products = await searchFoodCatalog(repository, query, limit);
-    const portions = await repository.portionsFor(products.map((product) => product.id));
-    return products.map((product) => ({ ...product, portions: portions.get(product.id) ?? [] }));
+    const page = await searchFoodCatalogPage(repository, query, offset, limit);
+    const portions = await repository.portionsFor(page.products.map((product) => product.id));
+    return {
+      products: page.products.map((product) => ({ ...product, portions: portions.get(product.id) ?? [] })),
+      hasMore: page.hasMore,
+    };
   }
 
   async createProfileProduct(profileId: number, input: CreateProfileFoodProduct): Promise<FoodCatalogProduct> {

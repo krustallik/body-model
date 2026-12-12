@@ -7,7 +7,6 @@ import { MEAL_SLOTS, MEAL_SLOT_LABELS, type MealSlot } from "@/modules/calorie-d
 import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { DayCalendar } from "./diary-calendar";
 import { EntryRow } from "./diary-entry-row";
-import { AgentKeysPanel } from "./diary-agent-keys";
 import { FoodSearchDialog, type SearchMemory } from "./diary-food-search";
 import { NewProductDialog } from "./diary-new-product";
 import { type ActivityResponse, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
@@ -491,8 +490,6 @@ export function CalorieDiaryClient() {
           {!loadError && !loading && hasMissing && <p className={styles.partialNote}>{uk ? "— означає, що показник невідомий; він не входить у повний підсумок." : "— means the value is unknown and isn’t treated as zero."}</p>}
         </section>
       </div>
-
-      <AgentKeysPanel uk={uk} />
 
       {actionError && !editor && !quickOpen && !search && <p className={styles.error} role="alert">{actionError}</p>}
 

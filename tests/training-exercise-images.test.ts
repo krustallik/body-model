@@ -45,7 +45,7 @@ describe("exercise image catalog mapping", () => {
   });
 
   it("covers every canonical catalog exercise and resolves the supplied images", () => {
-    expect(knownExerciseImageCatalogNames()).toHaveLength(56);
+    expect(knownExerciseImageCatalogNames()).toHaveLength(58);
     const expected = [
       ["Болгарські присідання з упором задньої ноги на лаву", "bulgarian-split-squat.png"],
       ["Випади вперед", "forward-dumbbell-lunge.png"],

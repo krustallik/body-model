@@ -43,6 +43,8 @@ export const ADDITIONAL_CANONICAL_EXERCISE_IDENTITIES = [
   { stableKey: "side_lying_hip_abduction_short_loop_band", displayName: "Відведення стегна лежачи на боці з короткою еластичною петлею" },
   { stableKey: "supported_shallow_reverse_lunge", displayName: "Неглибокий зворотний випад з опорою" },
   { stableKey: "seated_knee_extension_self_resisted_loop_band", displayName: "Розгинання коліна сидячи з опором короткої петлі іншою ногою" },
+  { stableKey: "overhead_single_arm_cable_triceps_extension_seated_90", displayName: "Французький жим однією рукою з-за голови на блоці сидячи, спинка 90°" },
+  { stableKey: "one_arm_cable_lateral_raise", displayName: "Махи однією рукою вбік на нижньому блоці" },
   { stableKey: "supported_standing_calf_raise", displayName: "Підйом на носки стоячи з опорою" },
 ] as const;
 
@@ -117,6 +119,8 @@ export const ADDITIONAL_CANONICAL_EXERCISES_WITHOUT_V7_MAPPING = [
   "supported_shallow_reverse_lunge",
   "seated_knee_extension_self_resisted_loop_band",
   "supported_standing_calf_raise",
+  "overhead_single_arm_cable_triceps_extension_seated_90",
+  "one_arm_cable_lateral_raise",
 ] as const;
 
 /** V1's richer anatomy evidence registry has explicit no-map dispositions for new V7 mappings. */

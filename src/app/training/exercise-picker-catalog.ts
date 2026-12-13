@@ -81,6 +81,8 @@ export const EXERCISE_PICKER_METADATA_BY_STABLE_KEY: Readonly<Record<string, Exe
   barbell_upright_row: metadata("shoulders", ["barbell"], { aliases: ["barbell upright row", "upright row", "straight bar high pull"] }),
 
   one_arm_cable_triceps_extension: metadata("arms", ["cable"], { subcategory: "triceps", aliases: ["cable triceps extension", "pushdown"], execution: "unilateral", repsPerSide: true }),
+  overhead_single_arm_cable_triceps_extension_seated_90: metadata("arms", ["cable", "bench"], { subcategory: "triceps", aliases: ["single arm seated overhead cable triceps extension 90", "french press cable"], execution: "unilateral", repsPerSide: true, noteUk: "З-за голови; спинка 90°. Лікоть не розводьте, опускайте плавно без різкого розгинання", noteEn: "Overhead; backrest at 90°. Keep the elbow in, lower smoothly without a hard lockout" }),
+  one_arm_cable_lateral_raise: metadata("shoulders", ["cable"], { aliases: ["single arm cable lateral raise", "cable lateral raise"], execution: "unilateral", repsPerSide: true, noteUk: "Нижній блок; підйом до рівня плеча", noteEn: "Low pulley; raise to shoulder height" }),
   bent_over_one_arm_dumbbell_triceps_extension: metadata("arms", ["dumbbells"], { subcategory: "triceps", aliases: ["dumbbell triceps kickback", "triceps kickback"], execution: "unilateral", repsPerSide: true }),
   one_arm_concentration_curl: metadata("arms", ["dumbbells", "bench"], { subcategory: "biceps", aliases: ["concentration curl", "single arm curl"], execution: "unilateral", repsPerSide: true }),
   incline_seated_rotating_dumbbell_curl: metadata("arms", ["dumbbells", "bench"], { subcategory: "biceps", aliases: ["incline dumbbell curl", "supinating curl"], execution: "alternating", repsPerSide: true }),

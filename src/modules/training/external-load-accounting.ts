@@ -74,6 +74,8 @@ const REGISTRY_ENTRIES: readonly RegistryEntry[] = [
   { stableKey: "seated_dumbbell_press", accounting: bilateralPerImplement },
   { stableKey: "one_arm_lateral_raise", accounting: unilateralBothSides },
   { stableKey: "one_arm_cable_triceps_extension", accounting: unilateralBothSides },
+  { stableKey: "overhead_single_arm_cable_triceps_extension_seated_90", accounting: unilateralBothSides },
+  { stableKey: "one_arm_cable_lateral_raise", accounting: unilateralBothSides },
   { stableKey: "bent_over_one_arm_dumbbell_triceps_extension", accounting: unilateralBothSides },
   { stableKey: "one_arm_seated_cable_row", accounting: unilateralBothSides },
   { stableKey: "pull_up", accounting: notApplicable },

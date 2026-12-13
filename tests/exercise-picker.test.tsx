@@ -114,7 +114,7 @@ describe("ExercisePicker", () => {
     await user.click(screen.getByRole("button", { name: "Open picker" }));
     expect(screen.getByRole("dialog", { name: "Каталог вправ" })).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Руки/ }));
-    await user.click(screen.getByRole("button", { name: /^Трицепс\s*12$/ }));
+    await user.click(screen.getByRole("button", { name: /^Трицепс\s*13$/ }));
     const exerciseButton = screen.getByRole("button", { name: /Французький жим однією рукою з-за голови сидячи/ });
     await user.click(exerciseButton);
     expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ stableKey: "overhead_single_arm_dumbbell_triceps_extension_seated_90" }));

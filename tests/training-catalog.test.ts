@@ -4,7 +4,7 @@ import { bandResistanceMayBeUnspecified, recommendedResistanceTypeForCatalogStab
 
 describe("SEEDED_EXERCISE_NAMES", () => {
   it("matches the supported Ukrainian names in the canonical catalog", () => {
-    expect(SEEDED_EXERCISE_NAMES).toHaveLength(58);
+    expect(SEEDED_EXERCISE_NAMES).toHaveLength(60);
     expect([...SEEDED_EXERCISE_NAMES]).toEqual([
       "Жим гантелей на похилій лаві вгору (30°)",
       "Розведення гантелей на горизонтальній лаві",
@@ -63,17 +63,19 @@ describe("SEEDED_EXERCISE_NAMES", () => {
       "Відведення стегна лежачи на боці з короткою еластичною петлею",
       "Неглибокий зворотний випад з опорою",
       "Розгинання коліна сидячи з опором короткої петлі іншою ногою",
+      "Французький жим однією рукою з-за голови на блоці сидячи, спинка 90°",
+      "Махи однією рукою вбік на нижньому блоці",
       "Підйом на носки стоячи з опорою",
     ]);
   });
 
   it("assigns every supported exercise an explicit immutable ASCII stable key", () => {
-    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(58);
+    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(60);
     expect(CANONICAL_EXERCISE_IDENTITIES.map((exercise) => exercise.displayName))
       .toEqual([...SEEDED_EXERCISE_NAMES]);
 
     const stableKeys = CANONICAL_EXERCISE_IDENTITIES.map((exercise) => exercise.stableKey);
-    expect(new Set(stableKeys)).toHaveLength(58);
+    expect(new Set(stableKeys)).toHaveLength(60);
     expect(stableKeys.every((stableKey) => /^[a-z0-9_]+$/.test(stableKey))).toBe(true);
   });
 

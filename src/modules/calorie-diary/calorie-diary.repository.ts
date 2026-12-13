@@ -162,17 +162,26 @@ export class CalorieDiaryRepository {
       WHERE product_id IN (${Prisma.join(ids)})
       ORDER BY product_id, sort_order
     `);
-    // The newest entry of each food, by diary day, then the moment it was logged. Dates are the diary days (Europe/Bratislava).
+    // The newest entry of each food: diary day, then the moment it was logged, then id. Dates are the diary days (Europe/Bratislava).
+    // One row per (name, brand, barcode) is enough, since the newest entry of a food is the newest of its own combination.
+    // The row order is not relied on: each food keeps the entry that ranks highest.
     const lastRows = await this.client.calorieDiaryEntry.findMany({
       where: { profileId, name: { in: names } },
+      distinct: ["name", "brand", "barcode"],
       orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
-      select: { name: true, brand: true, barcode: true, unit: true, amount: true, portionLabel: true, portionCount: true },
+      select: { id: true, date: true, createdAt: true, name: true, brand: true, barcode: true, unit: true, amount: true, portionLabel: true, portionCount: true },
     });
-    const lastByFood = new Map<string, DiaryLastEntry>();
-    for (const last of lastRows) {
-      const key = foodIdentity(last);
-      if (!lastByFood.has(key)) lastByFood.set(key, { amount: last.amount, unit: last.unit as Unit, portionLabel: last.portionLabel, portionCount: last.portionCount });
+    const ranksAfter = (a: [string, number, number], b: [string, number, number]) => (a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]);
+    const newest = new Map<string, { rank: [string, number, number]; last: DiaryLastEntry }>();
+    for (const row of lastRows) {
+      const key = foodIdentity(row);
+      const rank: [string, number, number] = [row.date, row.createdAt.getTime(), row.id];
+      const current = newest.get(key);
+      if (!current || ranksAfter(rank, current.rank)) {
+        newest.set(key, { rank, last: { amount: row.amount, unit: row.unit as Unit, portionLabel: row.portionLabel, portionCount: row.portionCount } });
+      }
     }
+    const lastByFood = new Map([...newest].map(([key, value]) => [key, value.last]));
     return matched.map(({ row, id, verified }) => {
       const lastEntry = lastByFood.get(foodIdentity(row));
       return {

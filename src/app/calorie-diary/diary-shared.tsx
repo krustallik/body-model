@@ -69,10 +69,16 @@ export type ProductsResponse = { products: Product[]; hasMore?: boolean };
 // Cleared on sign-out, because the browser has no other way to know whose foods these are.
 const RECENT_FOODS_KEY = "bodycast.recentFoods.v1";
 
+// The last amount is a snapshot of the diary taken when the list was fetched. The device cache must not keep it, or a cached
+// snapshot could prefill an amount the diary has since changed. Prefill waits for the server's list.
+function withoutLastEntry(product: Product): Product {
+  return { ...product, lastEntry: undefined };
+}
+
 export function readRecentFoodsCache(): Product[] | null {
   try {
     const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_FOODS_KEY) ?? "null");
-    return Array.isArray(parsed) ? (parsed as Product[]) : null;
+    return Array.isArray(parsed) ? (parsed as Product[]).map(withoutLastEntry) : null;
   } catch {
     return null;
   }
@@ -80,7 +86,7 @@ export function readRecentFoodsCache(): Product[] | null {
 
 export function writeRecentFoodsCache(products: Product[]): void {
   try {
-    window.localStorage.setItem(RECENT_FOODS_KEY, JSON.stringify(products));
+    window.localStorage.setItem(RECENT_FOODS_KEY, JSON.stringify(products.map(withoutLastEntry)));
   } catch {
     // Storage full or blocked: the list still loads from the server.
   }

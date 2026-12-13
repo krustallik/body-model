@@ -163,10 +163,23 @@ describe("calorie diary recent foods", () => {
     const recent = await new CalorieDiaryRepository(client as never).recent(17);
     expect(client.calorieDiaryEntry.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
       where: { profileId: 17, name: { in: ["Yogurt", "Oats"] } },
+      distinct: ["name", "brand", "barcode"],
       orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     }));
     expect(recent[0]).toMatchObject({ name: "Yogurt", lastEntry: { amount: 150, unit: "g", portionLabel: "1 cup", portionCount: 1.5 } });
     expect(recent[1]).toMatchObject({ name: "Oats", lastEntry: { amount: 45, unit: "g", portionLabel: null, portionCount: null } });
+  });
+
+  it("keeps the newest entry of each food whatever order the rows arrive in", async () => {
+    const oats = { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcalPer100: 380, proteinGPer100: 13, fatGPer100: 7, carbsGPer100: 68 };
+    const older = { name: "Oats", brand: "Brand", barcode: null, unit: "g", amount: 90, portionLabel: null, portionCount: null, date: "2026-12-13", createdAt: new Date("2026-12-13T06:00:00Z"), id: 51 };
+    const newest = { name: "Oats", brand: "Brand", barcode: null, unit: "g", amount: 45, portionLabel: null, portionCount: null, date: "2026-12-13", createdAt: new Date("2026-12-13T19:30:00Z"), id: 52 };
+    const client = {
+      calorieDiaryEntry: { findMany: vi.fn().mockResolvedValueOnce([{ ...oats, id: 39 }]).mockResolvedValueOnce([older, newest]) },
+      $queryRaw: vi.fn().mockResolvedValueOnce([]),
+    };
+    const recent = await new CalorieDiaryRepository(client as never).recent(17);
+    expect(recent[0]).toMatchObject({ name: "Oats", lastEntry: { amount: 45 } });
   });
 
   it("leaves a recent food without a previous entry unprefilled", async () => {

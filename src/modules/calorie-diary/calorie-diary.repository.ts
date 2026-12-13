@@ -6,7 +6,7 @@ import { isMealSlot } from "./meal-slots";
 import type { DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
 import { unitBasis, type Unit } from "./units";
 
-const nutrients = ["caloriesKcal", "proteinG", "fatG", "carbsG"] as const;
+import { diaryTotals as totals } from "./calorie-diary.totals";
 
 export class DiaryIdempotencyConflictError extends Error {
   constructor() { super("idempotency key was already used with a different request"); this.name = "DiaryIdempotencyConflictError"; }
@@ -106,11 +106,6 @@ function toEntry(row: {
   };
 }
 
-function totals(entries: DiaryEntryDto[]): DiaryTotals {
-  return Object.fromEntries(nutrients.map((key) => [key,
-    entries.some((entry) => entry[key] === null) ? null : entries.reduce((sum, entry) => sum + (entry[key] ?? 0), 0),
-  ])) as DiaryTotals;
-}
 
 function digest(input: unknown): string {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -329,6 +324,12 @@ export class CalorieDiaryRepository {
   async recentLoggedDates(profileId: number, limit = 1000): Promise<string[]> {
     const rows = await this.client.calorieDiaryEntry.findMany({ where: { profileId }, distinct: ["date"], orderBy: { date: "desc" }, select: { date: true }, take: limit });
     return rows.map((row) => row.date);
+  }
+
+  // Every entry of this profile on the days from `from` to `to`, both inclusive, in diary order (day, then logging order).
+  async entriesBetween(profileId: number, from: string, to: string): Promise<DiaryEntryDto[]> {
+    const rows = await this.client.calorieDiaryEntry.findMany({ where: { profileId, date: { gte: from, lte: to } }, orderBy: [{ date: "asc" }, { id: "asc" }] });
+    return rows.map(toEntry);
   }
 
   async loggedDatesBetween(profileId: number, from: string, to: string): Promise<string[]> {

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AGENT_DIARY_MAX_DAYS, inclusiveDayCount } from "./calorie-diary.range";
 import { MEAL_SLOTS, type MealSlot } from "./meal-slots";
 import { UNITS, unitBasis, type Unit } from "./units";
 
@@ -90,10 +91,23 @@ export const DiaryActivityQuerySchema = z.object({
   to: DiaryDateSchema,
 }).strict().refine((value) => value.from <= value.to, "from must not be after to");
 
+// The agent reads its diary for a period it chooses: both days inclusive, at most 366 days, no other parameters.
+export const AgentDiaryRangeQuerySchema = z.object({
+  from: DiaryDateSchema,
+  to: DiaryDateSchema,
+}).strict().superRefine((value, context) => {
+  if (value.from > value.to) {
+    context.addIssue({ code: "custom", path: ["to"], message: "to must not be before from" });
+  } else if (inclusiveDayCount(value.from, value.to) > AGENT_DIARY_MAX_DAYS) {
+    context.addIssue({ code: "custom", path: ["to"], message: `the range is longer than ${AGENT_DIARY_MAX_DAYS} days` });
+  }
+});
+
 export type DiaryCreateInput = z.infer<typeof DiaryCreateSchema>;
 export type DiaryQuickCreateInput = z.infer<typeof DiaryQuickCreateSchema>;
 export type DiaryPatchInput = z.infer<typeof DiaryPatchSchema>;
 export type DiaryActivityQuery = z.infer<typeof DiaryActivityQuerySchema>;
+export type AgentDiaryRangeQuery = z.infer<typeof AgentDiaryRangeQuerySchema>;
 export type DiaryEntryDto = {
   id: number;
   date: string;

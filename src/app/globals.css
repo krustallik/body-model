@@ -128,3 +128,13 @@ select,
 textarea {
   font: inherit;
 }
+
+/* iOS Safari zooms the whole page when a field whose font is under 16px gets focus, and that zoom often stays
+   after the screen changes. Touch screens keep fields at 16px. Pinch zoom stays enabled for everyone. */
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

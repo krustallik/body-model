@@ -47,12 +47,13 @@ export async function GET(request: Request): Promise<Response> {
   const auth = await authorize(request);
   if (auth instanceof Response) return auth;
   const url = new URL(request.url);
-  const query: Record<string, string> = {};
-  for (const name of new Set(url.searchParams.keys())) {
-    const values = url.searchParams.getAll(name);
-    if (values.length !== 1) return json({ error: "validation_error" }, 400);
-    query[name] = values[0];
+  // A parameter may appear once only.
+  if ([...new Set(url.searchParams.keys())].some((name) => url.searchParams.getAll(name).length !== 1)) {
+    return json({ error: "validation_error" }, 400);
   }
+  // Object.fromEntries defines each name as an own property. A plain assignment would treat "__proto__" as the prototype,
+  // and the strict schema would then accept the request.
+  const query = Object.fromEntries(url.searchParams.entries());
   const parsed = AgentDiaryRangeQuerySchema.safeParse(query);
   if (!parsed.success) {
     return json({ error: "validation_error", details: parsed.error.issues.map(({ path, message, code }) => ({ path, message, code })) }, 400);

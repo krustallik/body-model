@@ -20,11 +20,6 @@ export function calendarDays(from: string, to: string): string[] {
   return days;
 }
 
-/** Number of calendar days from `from` to `to`, both inclusive. */
-export function inclusiveDayCount(from: string, to: string): number {
-  return Math.round((Date.parse(`${to}T00:00:00.000Z`) - Date.parse(`${from}T00:00:00.000Z`)) / DAY_MS) + 1;
-}
-
 // The entry fields an agent reads. Per-100 nutrition, barcodes and internal identifiers stay in the app.
 export type AgentDiaryEntry = {
   id: number;

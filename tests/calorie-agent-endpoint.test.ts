@@ -132,6 +132,7 @@ describe("agent calorie-diary read endpoint", () => {
       `${url}?from=2026-12-10`,
       `${url}?from=2026-12-10&to=2026-12-10&limit=5`,
       `${url}?from=2026-12-10&from=2026-12-09&to=2026-12-10`,
+      `${url}?from=2026-12-10&to=2026-12-10&__proto__=x`,
     ];
     for (const target of bad) {
       expect((await GET(new Request(target, { headers: auth }))).status, target).toBe(400);

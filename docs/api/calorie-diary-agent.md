@@ -21,7 +21,7 @@ Adds one quick entry (a one-off intake) and marks it as AI-written. Requires an
 
 `GET /api/v1/agent/calorie-diary?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-Read-only. It reads only the key owner's diary and never changes it.
+Read-only for the diary: it reads only the key owner's entries and never changes them. Like every call, it updates the key's last-used time.
 
 - `from` and `to` are calendar days in the diary time zone (`Europe/Bratislava`), both
   inclusive. `from` must not be after `to`. The range is at most 366 days.

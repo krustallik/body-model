@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildDiaryRange, calendarDays, inclusiveDayCount } from "@/modules/calorie-diary/calorie-diary.range";
+import { buildDiaryRange, calendarDays } from "@/modules/calorie-diary/calorie-diary.range";
+import { inclusiveCalendarDayCount } from "@/modules/days/calendar-range";
 import { AgentDiaryRangeQuerySchema, type DiaryEntryDto } from "@/modules/calorie-diary/calorie-diary.schema";
 import { CalorieDiaryRepository } from "@/modules/calorie-diary/calorie-diary.repository";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
@@ -18,8 +19,8 @@ describe("agent diary range: days", () => {
   it("lists every calendar day of the range, both ends inclusive, across month and leap-year boundaries", () => {
     expect(calendarDays("2026-12-30", "2027-01-02")).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
     expect(calendarDays("2028-02-28", "2028-03-01")).toEqual(["2028-02-28", "2028-02-29", "2028-03-01"]);
-    expect(inclusiveDayCount("2028-02-28", "2028-03-01")).toBe(3);
-    expect(inclusiveDayCount("2026-12-10", "2026-12-10")).toBe(1);
+    expect(inclusiveCalendarDayCount("2028-02-28", "2028-03-01")).toBe(3);
+    expect(inclusiveCalendarDayCount("2026-12-10", "2026-12-10")).toBe(1);
   });
 });
 

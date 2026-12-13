@@ -233,9 +233,15 @@
 .nutrientFields label small { color: var(--text-muted); }
 .dialogActions { display: flex; justify-content: end; gap: .6rem; padding-top: .2rem; }
 .primaryButton:disabled,.secondaryButton:disabled,.closeButton:disabled { opacity: .5; cursor: not-allowed; }
-.cameraFrame { position: relative; overflow: hidden; display: grid; place-items: center; min-height: 15rem; background: #07090a; border: 1px solid var(--border-strong); border-radius: .7rem; }
-.cameraFrame video { display: block; width: 100%; max-height: min(55dvh, 28rem); object-fit: cover; }
-.scanGuide { position: absolute; left: 9%; right: 9%; top: 38%; height: 24%; border: 2px solid var(--primary-strong); border-radius: .45rem; box-shadow: 0 0 0 999px rgb(0 0 0 / 22%); pointer-events: none; }
+/* Square and fixed in size from the first paint, so nothing resizes when the camera stream arrives. */
+.cameraFrame { position: relative; overflow: hidden; width: min(100%, 24rem, 55dvh); aspect-ratio: 1 / 1; margin-inline: auto; background: #07090a; border: 1px solid var(--border-strong); border-radius: .7rem; }
+/* The video only feeds the barcode reader and is never shown: iOS Safari draws a playing video letterboxed first, then switches to
+   cover. The picture people see is the canvas, which the scanner reveals once the zoom is reached and the view has settled. */
+.cameraFrame video { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.cameraFrame canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .15s ease; }
+.cameraFrame canvas[data-ready="true"] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .cameraFrame canvas { transition: none; } }
+.scanGuide { position: absolute; inset: 12%; border: 2px solid var(--primary-strong); border-radius: .45rem; box-shadow: 0 0 0 999px rgb(0 0 0 / 22%); pointer-events: none; }
 .page :where(button,input,select,a):focus-visible { outline: none; box-shadow: var(--focus-ring); }
 
 @media (max-width: 620px) {

@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { DiaryDialog, emptyNutrientText, localizedError, type NutrientText, type Product, readNutrient, responseJson, statKeys, type Unit } from "./diary-shared";
 import styles from "./diary.module.css";
-import { unitBasis, unitLabel, unitName, UNITS } from "./diary-shared";
+import { placeCaretAtEnd, sanitizeAmountText, unitBasis, unitLabel, unitName, UNITS } from "./diary-shared";
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -87,7 +87,7 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
           <label className={styles.basisRow}>
             <span>{uk ? "Кількість і міра" : "Amount and unit"}</span>
             <div className={styles.amountInput}>
-              <input type="number" inputMode="decimal" min="0.1" max="10000" step="any" required value={basis} onChange={(event) => setBasis(event.target.value)} aria-label={uk ? "Кількість, на яку вказана харчова цінність" : "Amount the nutrition is given for"} />
+              <input type="text" inputMode="decimal" autoComplete="off" required value={basis} onFocus={(event) => placeCaretAtEnd(event.currentTarget)} onChange={(event) => setBasis(sanitizeAmountText(event.target.value))} aria-label={uk ? "Кількість, на яку вказана харчова цінність" : "Amount the nutrition is given for"} />
               <select value={unit} onChange={(event) => changeUnit(event.target.value as Unit)} aria-label={uk ? "Міра" : "Unit"}>
                 {UNITS.map((item) => <option key={item} value={item}>{unitName(item, uk)}</option>)}
               </select>

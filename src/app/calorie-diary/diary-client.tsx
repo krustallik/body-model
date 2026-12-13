@@ -9,7 +9,7 @@ import { DayCalendar } from "./diary-calendar";
 import { EntryRow } from "./diary-entry-row";
 import { FoodSearchDialog, type SearchMemory } from "./diary-food-search";
 import { NewProductDialog } from "./diary-new-product";
-import { type ActivityResponse, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
+import { type ActivityResponse, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, placeCaretAtEnd, prefillFromLastEntry, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, sanitizeAmountText, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
 import { StreakBadge } from "./diary-streak";
 import styles from "./diary.module.css";
 import { isUnit, UNITS, unitBasis, unitLabel, unitName } from "./diary-shared";
@@ -167,7 +167,9 @@ export function CalorieDiaryClient() {
     setSearch(null);
     setNewProduct(null);
     setActionError("");
-    setEditor({ mode: "add", product, mealSlot, portion: null, amount: String(unitBasis(product.unit)), per100: nutrientTextOf(product), fromSearch });
+    // Only a recent food carries its last entry; a food from a search starts at the default amount.
+    const prefill = prefillFromLastEntry(product);
+    setEditor({ mode: "add", product, mealSlot, portion: prefill?.portion ?? null, amount: prefill?.amount ?? String(unitBasis(product.unit)), per100: nutrientTextOf(product), fromSearch });
   }
 
   function backToSearch() {
@@ -548,9 +550,9 @@ export function CalorieDiaryClient() {
               <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? "100" : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${portion.label} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
             )}
             {editor.quick ? null : (editor.mode === "edit" && editor.portionLabel) || (editor.mode === "add" && !editor.custom && editor.portion !== null) ? (
-              <label>{uk ? "Кількість порцій" : "Portions"}<input name="count" type="number" min="0.1" max="1000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} /></label>
+              <label>{uk ? "Кількість порцій" : "Portions"}<input name="count" type="text" inputMode="decimal" autoComplete="off" required value={editor.amount} onFocus={(event) => placeCaretAtEnd(event.currentTarget)} onChange={(event) => setEditor({ ...editor, amount: sanitizeAmountText(event.target.value) })} /></label>
             ) : (
-              <label>{uk ? "Кількість" : "Amount"}<div className={styles.amountInput}><input name="amount" type="number" min="0.1" max="1000000" step="0.1" required value={editor.amount} onChange={(event) => setEditor({ ...editor, amount: event.target.value })} />{!(editor.mode === "add" && editor.custom && !editor.correct) ? <span className={styles.unitReadOnly}>{unitName(editor.product.unit, uk)}</span> : <select name="unit" value={editor.product.unit} onChange={(event) => setEditor((previous) => previous && ({ ...previous, product: { ...previous.product, unit: event.target.value as Unit } }))} aria-label={uk ? "Одиниця" : "Unit"}>{UNITS.map((item) => <option key={item} value={item}>{unitName(item, uk)}</option>)}</select>}</div></label>
+              <label>{uk ? "Кількість" : "Amount"}<div className={styles.amountInput}><input name="amount" type="text" inputMode="decimal" autoComplete="off" required value={editor.amount} onFocus={(event) => placeCaretAtEnd(event.currentTarget)} onChange={(event) => setEditor({ ...editor, amount: sanitizeAmountText(event.target.value) })} />{!(editor.mode === "add" && editor.custom && !editor.correct) ? <span className={styles.unitReadOnly}>{unitName(editor.product.unit, uk)}</span> : <select name="unit" value={editor.product.unit} onChange={(event) => setEditor((previous) => previous && ({ ...previous, product: { ...previous.product, unit: event.target.value as Unit } }))} aria-label={uk ? "Одиниця" : "Unit"}>{UNITS.map((item) => <option key={item} value={item}>{unitName(item, uk)}</option>)}</select>}</div></label>
             )}
             <section className={styles.preview} aria-live="polite" aria-label={uk ? "Підсумок порції" : "Portion total"}>
               <p className={styles.previewCaption}>{editorGrams === null

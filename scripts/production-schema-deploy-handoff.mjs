@@ -82,6 +82,8 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
     deployBlob: Object.freeze([
       "23a066f6f29d621e3cfeb4141703357fef2c67fd",
       "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
+      // Reviewed: adds the GIN trigram search indexes to the Prisma model (migrations 20261212200000-20261212200300).
+      "44e9ba1fa080867cb9baebce036f80717a635b72",
     ]),
   }),
   "src/app/training/exercise-images.ts": Object.freeze({

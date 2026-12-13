@@ -76,6 +76,20 @@ const EXERCISE_INFO_BY_CATALOG_NAME: Record<string, ExerciseInfoCopy> = {
       "don’t arch the lower back",
     ],
   },
+  "Махи однією рукою вбік на нижньому блоці": {
+    primaryMusclesUk: "середні дельти",
+    primaryMusclesEn: "side delts",
+    cuesUk: [
+      "станьте боком до блока та візьміть ручку рукою, далекою від блока",
+      "піднімайте руку вбік до рівня плеча з легким згинанням ліктя",
+      "опускайте контрольовано, без розгойдування корпусу",
+    ],
+    cuesEn: [
+      "stand side-on to the pulley and hold the handle with the hand farther from it",
+      "raise the arm out to shoulder height with a slight elbow bend",
+      "lower under control without swinging the torso",
+    ],
+  },
   "Махи гантеллю однією рукою вбік": {
     primaryMusclesUk: "середні дельти",
     primaryMusclesEn: "side delts",
@@ -363,6 +377,7 @@ const ADDITIONAL_EXERCISE_INFO_BY_CATALOG_NAME: Record<string, ExerciseInfoCopy>
   "Французький жим однією гантеллю двома руками лежачи на горизонтальній лаві (0°)": copy("трицепс", "triceps", ["лежачи утримуйте одну гантель двома руками", "згинайте лікті, опускаючи гантель контрольовано", "розгинайте руки без розведення ліктів"], ["lie down and hold one dumbbell with both hands", "bend your elbows to lower the dumbbell under control", "extend without flaring your elbows"]),
   "Французький жим однією рукою з-за голови на похилій лаві (30°)": copy("трицепс", "triceps", ["спинка лави встановлена на 30°", "тримайте плече над головою та згинайте лікоть", "виконуйте рух однією рукою без повороту корпуса"], ["set the bench backrest to 30°", "keep the upper arm overhead and bend at the elbow", "work one arm without rotating your torso"]),
   "Французький жим однією гантеллю двома руками з-за голови на похилій лаві (30°)": copy("трицепс", "triceps", ["спинка лави встановлена на 30°", "утримуйте одну гантель двома руками за головою", "розгинайте лікті без прогину в попереку"], ["set the bench backrest to 30°", "hold one dumbbell with both hands behind your head", "extend your elbows without arching your lower back"]),
+  "Французький жим однією рукою з-за голови на блоці сидячи, спинка 90°": copy("трицепс", "triceps", ["сядьте зі спинкою 90° і стабілізуйте корпус", "тримайте плече вертикально біля голови, рухається лише передпліччя", "опускайте лікоть плавно, без різкого розгинання, щоб не навантажувати лікоть"], ["sit against a 90° backrest and stabilize the torso", "keep the upper arm vertical and close to the head; move only the forearm", "lower smoothly and avoid a hard lockout to keep the elbow comfortable"]),
   "Французький жим однією рукою з-за голови сидячи, спинка 90°": copy("трицепс", "triceps", ["сядьте зі спинкою 90° і стабілізуйте корпус", "тримайте плече над головою", "розгинайте лікоть однієї руки без розгойдування"], ["sit against a 90° backrest and stabilize your torso", "keep the upper arm overhead", "extend one elbow without swinging"]),
   "Французький жим однією гантеллю двома руками з-за голови сидячи, спинка 90°": copy("трицепс", "triceps", ["сядьте зі спинкою 90° та тримайте одну гантель двома руками", "опускайте її за головою згинанням ліктів", "зберігайте корпус стабільним"], ["sit against a 90° backrest and hold one dumbbell with both hands", "lower it behind your head by bending the elbows", "keep your torso steady"]),
   "Французький жим з EZ-грифом лежачи на горизонтальній лаві (0°)": copy("трицепс", "triceps", ["ляжте на горизонтальну лаву та візьміть EZ-гриф зручним хватом", "згинайте лікті, опускаючи гриф контрольовано", "не перетворюйте рух на жим"], ["lie on a flat bench and take a comfortable EZ-bar grip", "bend your elbows to lower the bar under control", "keep the movement an extension, not a press"]),

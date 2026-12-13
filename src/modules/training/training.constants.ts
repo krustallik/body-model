@@ -40,6 +40,8 @@ export function recommendedResistanceTypeForCatalogStableKey(
     .includes(stableKey ?? "")) return RESISTANCE.BODYWEIGHT;
   if ([
     "one_arm_cable_triceps_extension",
+    "overhead_single_arm_cable_triceps_extension_seated_90",
+    "one_arm_cable_lateral_raise",
     "one_arm_seated_cable_row",
     "cable_leg_curl",
     "cable_glute_kickback",

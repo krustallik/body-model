@@ -14,8 +14,8 @@ const expected = [
 
 describe("five supported Training exercises", () => {
   it("keeps the canonical catalog identities unique without renaming existing entries", () => {
-    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(58);
-    expect(new Set(CANONICAL_EXERCISE_IDENTITIES.map(({ stableKey }) => stableKey)).size).toBe(58);
+    expect(CANONICAL_EXERCISE_IDENTITIES).toHaveLength(60);
+    expect(new Set(CANONICAL_EXERCISE_IDENTITIES.map(({ stableKey }) => stableKey)).size).toBe(60);
     for (const exercise of expected) {
       expect(CANONICAL_EXERCISE_IDENTITIES).toContainEqual({ stableKey: exercise.key, displayName: exercise.name });
     }

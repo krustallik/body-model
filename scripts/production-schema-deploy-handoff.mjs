@@ -95,6 +95,10 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
     deployBlob: Object.freeze([
       "ab1122833e13918e5172d11996a40c7fc4b291f4",
       "42bf751bd755e57426a8ca1fe7225cc1edfee5d9",
+      // Reviewed: adds the two cable exercise images and their catalog and stable-key entries (PR #176).
+      // Normalized (LF) and checked-in (CRLF) blobs of the same reviewed content.
+      "3faf61531086861905fadf8ccf2aaae33f9b2e92",
+      "81c318101cfd81fd825be2334cbc8169633c1409",
     ]),
   }),
   "public/training/exercises/barbell-wrist-curl.svg": Object.freeze({

@@ -111,6 +111,8 @@ export const LEGACY_LOAD_CONFIGS_V1: Readonly<Partial<Record<
   seated_dumbbell_press: immutableConfig(legacyDumbbellPair()),
   one_arm_lateral_raise: immutableConfig(legacyPerSide()),
   one_arm_cable_triceps_extension: immutableConfig(legacyBand("one-arm-cable-extension")),
+  overhead_single_arm_cable_triceps_extension_seated_90: immutableConfig(legacyBand("one-arm-overhead-cable-extension")),
+  one_arm_cable_lateral_raise: immutableConfig(legacyBand("one-arm-cable-lateral-raise")),
   bent_over_one_arm_dumbbell_triceps_extension: immutableConfig(legacyPerSide()),
   one_arm_seated_cable_row: immutableConfig(legacyBand("one-arm-seated-cable-row")),
   pull_up: immutableConfig(legacyBodyweight("pull-up-bar", "bodyweight", 1)),

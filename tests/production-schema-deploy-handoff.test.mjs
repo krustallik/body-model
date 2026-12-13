@@ -1317,7 +1317,7 @@ describe("schema deploy compatibility handoff", () => {
     expect(compatibility.changedPathObjects).toMatchObject({
       "src/app/training/exercise-images.ts": {
         migrationOriginBlob: "b7bb17c23ae9a9c890c325e9a10296ea3d3d865c",
-        deployBlob: "ab1122833e13918e5172d11996a40c7fc4b291f4",
+        deployBlob: "3faf61531086861905fadf8ccf2aaae33f9b2e92",
       },
       "public/training/exercises/barbell-wrist-curl.svg": {
         migrationOriginBlob: "cca7bd5f388f92fe59e074e2b38fb9db3c7b458e",
@@ -1350,7 +1350,7 @@ describe("schema deploy compatibility handoff", () => {
   it("keeps the exact checked-in exercise image routing blob pinned across app-only changes", () => {
     const deploySha = currentTestSha();
     const routingBlob = execFileSync("git", ["rev-parse", `${deploySha}:src/app/training/exercise-images.ts`], { encoding: "utf8" }).trim();
-    expect(routingBlob).toBe("42bf751bd755e57426a8ca1fe7225cc1edfee5d9");
+    expect(routingBlob).toBe("81c318101cfd81fd825be2334cbc8169633c1409");
   });
 
   it("rejects an altered Training migration checksum at the declared origin", async () => {

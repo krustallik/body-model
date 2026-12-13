@@ -78,6 +78,8 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
     migrationOriginBlob: Object.freeze([
       "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
       "23a066f6f29d621e3cfeb4141703357fef2c67fd",
+      // The live schema-applied marker names origin 03f6450b, whose schema is this blob. The GIN migrations were applied from it.
+      "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
     ]),
     deployBlob: Object.freeze([
       "23a066f6f29d621e3cfeb4141703357fef2c67fd",

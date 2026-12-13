@@ -6,7 +6,7 @@ import { isMealSlot } from "./meal-slots";
 import type { DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
 import { unitBasis, type Unit } from "./units";
 
-const nutrients = ["caloriesKcal", "proteinG", "fatG", "carbsG"] as const;
+import { diaryTotals as totals } from "./calorie-diary.totals";
 
 export class DiaryIdempotencyConflictError extends Error {
   constructor() { super("idempotency key was already used with a different request"); this.name = "DiaryIdempotencyConflictError"; }
@@ -44,6 +44,14 @@ export class DiaryPortionEntryError extends Error {
   constructor() { super("only a portion entry has a portion count"); this.name = "DiaryPortionEntryError"; }
 }
 
+// The newest entry of one food: what it was logged as. amount is grams (or millilitres) in total, portionCount is set for a portion.
+export type DiaryLastEntry = {
+  amount: number;
+  unit: Unit;
+  portionLabel: string | null;
+  portionCount: number | null;
+};
+
 export type DiaryRecentProduct = {
   id?: string;
   name: string;
@@ -56,7 +64,13 @@ export type DiaryRecentProduct = {
   carbsG: number | null;
   verified?: boolean;
   portions?: Array<{ sortOrder: number; label: string; amount: number }>;
+  lastEntry?: DiaryLastEntry;
 };
+
+// Entries do not store the catalog id, so a logged food is identified by its barcode, else by its name and brand.
+function foodIdentity(row: { name: string; brand: string | null; barcode: string | null }): string {
+  return row.barcode ? `barcode:${row.barcode}` : `name:${row.name}\u0000${row.brand ?? ""}`;
+}
 
 // A quick entry's source; an entry an AI agent wrote is a quick entry too, marked with its own source value.
 const AI_QUICK_SOURCE = "ai-quick";
@@ -92,11 +106,6 @@ function toEntry(row: {
   };
 }
 
-function totals(entries: DiaryEntryDto[]): DiaryTotals {
-  return Object.fromEntries(nutrients.map((key) => [key,
-    entries.some((entry) => entry[key] === null) ? null : entries.reduce((sum, entry) => sum + (entry[key] ?? 0), 0),
-  ])) as DiaryTotals;
-}
 
 function digest(input: unknown): string {
   return createHash("sha256").update(JSON.stringify(input)).digest("hex");
@@ -153,18 +162,42 @@ export class CalorieDiaryRepository {
       WHERE product_id IN (${Prisma.join(ids)})
       ORDER BY product_id, sort_order
     `);
-    return matched.map(({ row, id, verified }) => ({
-      ...(id ? { id, verified } : {}),
-      name: row.name,
-      brand: row.brand,
-      barcode: row.barcode,
-      unit: row.unit as Unit,
-      caloriesKcal: row.caloriesKcalPer100,
-      proteinG: row.proteinGPer100,
-      fatG: row.fatGPer100,
-      carbsG: row.carbsGPer100,
-      ...(id ? { portions: portions.filter((portion) => portion.productId === id).map(({ sortOrder, label, amount }) => ({ sortOrder, label, amount })) } : {}),
-    }));
+    // The newest entry of each food: diary day, then the moment it was logged, then id. Dates are the diary days (Europe/Bratislava).
+    // One row per (name, brand, barcode) is enough, since the newest entry of a food is the newest of its own combination.
+    // The row order is not relied on: each food keeps the entry that ranks highest.
+    const lastRows = await this.client.calorieDiaryEntry.findMany({
+      where: { profileId, name: { in: names } },
+      distinct: ["name", "brand", "barcode"],
+      orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+      select: { id: true, date: true, createdAt: true, name: true, brand: true, barcode: true, unit: true, amount: true, portionLabel: true, portionCount: true },
+    });
+    const ranksAfter = (a: [string, number, number], b: [string, number, number]) => (a[0] !== b[0] ? a[0] > b[0] : a[1] !== b[1] ? a[1] > b[1] : a[2] > b[2]);
+    const newest = new Map<string, { rank: [string, number, number]; last: DiaryLastEntry }>();
+    for (const row of lastRows) {
+      const key = foodIdentity(row);
+      const rank: [string, number, number] = [row.date, row.createdAt.getTime(), row.id];
+      const current = newest.get(key);
+      if (!current || ranksAfter(rank, current.rank)) {
+        newest.set(key, { rank, last: { amount: row.amount, unit: row.unit as Unit, portionLabel: row.portionLabel, portionCount: row.portionCount } });
+      }
+    }
+    const lastByFood = new Map([...newest].map(([key, value]) => [key, value.last]));
+    return matched.map(({ row, id, verified }) => {
+      const lastEntry = lastByFood.get(foodIdentity(row));
+      return {
+        ...(id ? { id, verified } : {}),
+        name: row.name,
+        brand: row.brand,
+        barcode: row.barcode,
+        unit: row.unit as Unit,
+        caloriesKcal: row.caloriesKcalPer100,
+        proteinG: row.proteinGPer100,
+        fatG: row.fatGPer100,
+        carbsG: row.carbsGPer100,
+        ...(id ? { portions: portions.filter((portion) => portion.productId === id).map(({ sortOrder, label, amount }) => ({ sortOrder, label, amount })) } : {}),
+        ...(lastEntry ? { lastEntry } : {}),
+      };
+    });
   }
 
   async create(profileId: number, input: DiaryCreateInput, idempotencyKey: string): Promise<DiaryEntryDto> {
@@ -300,6 +333,12 @@ export class CalorieDiaryRepository {
   async recentLoggedDates(profileId: number, limit = 1000): Promise<string[]> {
     const rows = await this.client.calorieDiaryEntry.findMany({ where: { profileId }, distinct: ["date"], orderBy: { date: "desc" }, select: { date: true }, take: limit });
     return rows.map((row) => row.date);
+  }
+
+  // Every entry of this profile on the days from `from` to `to`, both inclusive, in diary order (day, then logging order).
+  async entriesBetween(profileId: number, from: string, to: string): Promise<DiaryEntryDto[]> {
+    const rows = await this.client.calorieDiaryEntry.findMany({ where: { profileId, date: { gte: from, lte: to } }, orderBy: [{ date: "asc" }, { id: "asc" }] });
+    return rows.map(toEntry);
   }
 
   async loggedDatesBetween(profileId: number, from: string, to: string): Promise<string[]> {

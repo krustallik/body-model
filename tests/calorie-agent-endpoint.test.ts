@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const agent = vi.hoisted(() => ({ resolveCalorieAgentKey: vi.fn() }));
-const service = vi.hoisted(() => ({ createQuick: vi.fn() }));
+const service = vi.hoisted(() => ({ createQuick: vi.fn(), range: vi.fn() }));
 const limit = vi.hoisted(() => ({ consumeApplicationAuthLimit: vi.fn() }));
 
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => agent);
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({ calorieDiaryService: service }));
 vi.mock("@/modules/auth/rate-limit", () => limit);
 
-import { OPTIONS, POST } from "@/app/api/v1/agent/calorie-diary/route";
+import { GET, OPTIONS, POST } from "@/app/api/v1/agent/calorie-diary/route";
 import { AgentQuickEntrySchema, DiaryPatchSchema } from "@/modules/calorie-diary/calorie-diary.schema";
 
 const url = "http://localhost/api/v1/agent/calorie-diary";
@@ -72,6 +72,85 @@ describe("agent calorie-diary endpoint", () => {
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("30");
     expect(limit.consumeApplicationAuthLimit).toHaveBeenCalledWith(expect.stringContaining("key-1"), 60, 60);
+  });
+});
+
+describe("agent calorie-diary read endpoint", () => {
+  const range = `${url}?from=2026-12-10&to=2026-12-11`;
+  const auth = { authorization: `Bearer ${key}` };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    agent.resolveCalorieAgentKey.mockResolvedValue({ profileId: 42, keyId: "key-1" });
+    limit.consumeApplicationAuthLimit.mockResolvedValue({ allowed: true, retryAfter: null });
+    service.createQuick.mockResolvedValue({ id: 7, name: intake.name, quick: true, aiAssisted: true });
+    service.range.mockResolvedValue({ from: "2026-12-10", to: "2026-12-11", timezone: "Europe/Bratislava", days: [], summary: {} });
+  });
+
+  it("refuses a missing, malformed or revoked key without reading the diary", async () => {
+    const missing = await GET(new Request(range));
+    expect(missing.status).toBe(401);
+    expect(missing.headers.get("www-authenticate")).toBe("Bearer");
+    agent.resolveCalorieAgentKey.mockResolvedValueOnce(null);
+    expect((await GET(new Request(range, { headers: { authorization: "Bearer bc_agent_nope" } }))).status).toBe(401);
+    agent.resolveCalorieAgentKey.mockResolvedValueOnce(null);
+    expect((await GET(new Request(range, { headers: auth }))).status).toBe(401);
+    expect(service.range).not.toHaveBeenCalled();
+  });
+
+  it("reads with the same key that writes: one key, POST and GET", async () => {
+    const write = await POST(post(intake));
+    expect(write.status).toBe(201);
+    const read = await GET(new Request(range, { headers: auth }));
+    expect(read.status).toBe(200);
+    expect(agent.resolveCalorieAgentKey).toHaveBeenCalledWith(key);
+    expect(agent.resolveCalorieAgentKey).toHaveBeenCalledTimes(2);
+    expect(service.range).toHaveBeenCalledWith(42, { from: "2026-12-10", to: "2026-12-11" });
+  });
+
+  it("returns the diary of the key's profile with its time zone and no internal fields", async () => {
+    service.range.mockResolvedValueOnce({ from: "2026-12-10", to: "2026-12-10", timezone: "Europe/Bratislava", days: [{ date: "2026-12-10", hasData: false, entries: [], totals: null, bySlot: {} }], summary: { daysWithData: 0, daysWithoutData: 1, averagePerLoggedDay: { caloriesKcal: null, proteinG: null, fatG: null, carbsG: null } } });
+    const response = await GET(new Request(`${url}?from=2026-12-10&to=2026-12-10`, { headers: auth }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(service.range).toHaveBeenCalledWith(42, { from: "2026-12-10", to: "2026-12-10" });
+    const body = await response.json();
+    expect(body.timezone).toBe("Europe/Bratislava");
+    expect(body.days[0]).toEqual({ date: "2026-12-10", hasData: false, entries: [], totals: null, bySlot: {} });
+  });
+
+  it("accepts a range of exactly 366 days and refuses the 367th", async () => {
+    expect((await GET(new Request(`${url}?from=2026-01-01&to=2027-01-01`, { headers: auth }))).status).toBe(200);
+    expect((await GET(new Request(`${url}?from=2026-01-01&to=2027-01-02`, { headers: auth }))).status).toBe(400);
+  });
+
+  it("refuses a reversed range, a bad or impossible date, a missing bound, unknown and repeated parameters", async () => {
+    const bad = [
+      `${url}?from=2026-12-11&to=2026-12-10`,
+      `${url}?from=2026-12-10&to=2026-02-30`,
+      `${url}?from=2026-12-1&to=2026-12-10`,
+      `${url}?from=2026-12-10`,
+      `${url}?from=2026-12-10&to=2026-12-10&limit=5`,
+      `${url}?from=2026-12-10&from=2026-12-09&to=2026-12-10`,
+      `${url}?from=2026-12-10&to=2026-12-10&__proto__=x`,
+    ];
+    for (const target of bad) {
+      expect((await GET(new Request(target, { headers: auth }))).status, target).toBe(400);
+    }
+    expect(service.range).not.toHaveBeenCalled();
+  });
+
+  it("shares the per-key limit with writes and answers 429 with retry-after", async () => {
+    limit.consumeApplicationAuthLimit.mockResolvedValueOnce({ allowed: false, retryAfter: 17 });
+    const response = await GET(new Request(range, { headers: auth }));
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("17");
+    expect(limit.consumeApplicationAuthLimit).toHaveBeenCalledWith("bodycast:agent-calorie:key-1", 60, 60);
+    expect(service.range).not.toHaveBeenCalled();
+  });
+
+  it("answers the browser preflight for GET as well as POST", () => {
+    expect(OPTIONS().headers.get("access-control-allow-methods")).toContain("GET");
   });
 });
 

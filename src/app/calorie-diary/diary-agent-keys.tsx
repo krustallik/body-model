@@ -67,8 +67,8 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     <details className={styles.agentPanel}>
       <summary>{uk ? "Ключ для ШІ-агента" : "AI agent key"}</summary>
       <p className={styles.hint}>{uk
-        ? "Агент із цим ключем може лише додавати швидкі записи в ваш щоденник. Записи позначаються як від ШІ. Ключ можна відкликати в будь-який час."
-        : "An agent with this key can only add quick entries to your diary. Those entries are marked as AI-written. You can revoke the key at any time."}</p>
+        ? "Агент із цим ключем може додавати швидкі записи в ваш щоденник і читати щоденник за обраний період. Записи позначаються як від ШІ. Ключ можна відкликати в будь-який час."
+        : "An agent with this key can add quick entries to your diary and read your diary for a chosen period. Entries are marked as AI-written. You can revoke the key at any time."}</p>
       <form className={styles.agentForm} onSubmit={(event) => void create(event)}>
         <label>{uk ? "Назва ключа" : "Key name"}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
         <button type="submit" className={styles.primaryButton} disabled={busy || !name.trim()}>{uk ? "Згенерувати ключ" : "Generate key"}</button>

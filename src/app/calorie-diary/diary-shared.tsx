@@ -18,7 +18,46 @@ export type Portion = { sortOrder: number; label: string; amount: number };
 export type Product = Nutrients & { id?: string; name: string; brand: string | null; barcode: string | null; unit: Unit; portions?: Portion[]; verified?: boolean;
   // Facts that tell similar products apart (from the source datasets); every one is optional.
   category?: string | null; foodGroup?: string | null; description?: string | null; packageQuantity?: string | null;
-  labels?: string[]; ingredients?: string | null; nutriscore?: string | null; novaGroup?: number | null };
+  labels?: string[]; ingredients?: string | null; nutriscore?: string | null; novaGroup?: number | null;
+  // Set only on a recent food: how it was logged last. The add editor starts from it.
+  lastEntry?: LastEntry };
+
+export type LastEntry = { amount: number; unit: Unit; portionLabel: string | null; portionCount: number | null };
+
+// The amount the add editor starts with for a recent food: its last entry's portion and count, or its grams.
+// Null when there is no usable previous entry, so the editor keeps the default (100 units, or the product's default portion).
+export function prefillFromLastEntry(product: Product): { portion: number | null; amount: string } | null {
+  const last = product.lastEntry;
+  if (!last || last.unit !== product.unit) return null;
+  if (last.portionLabel !== null && last.portionCount !== null) {
+    const portion = product.portions?.find((item) => item.label === last.portionLabel);
+    if (portion) return { portion: portion.sortOrder, amount: String(last.portionCount) };
+  }
+  // A portion that the product no longer has falls back to the grams the entry held.
+  return { portion: null, amount: String(last.amount) };
+}
+
+// An amount as the user types it: digits with a decimal separator (dot or comma). Anything else is dropped.
+export function sanitizeAmountText(raw: string): string {
+  return raw.replace(/[^0-9.,]/g, "");
+}
+
+// Puts the caret at the right end of an amount field on focus. Browsers place their own caret after focus, so this
+// runs again on the next frame and on the next task. Amount fields are text inputs: number inputs cannot hold a selection.
+export function placeCaretAtEnd(input: HTMLInputElement): void {
+  const place = () => {
+    if (document.activeElement !== input) return;
+    const end = input.value.length;
+    try {
+      input.setSelectionRange(end, end);
+    } catch {
+      // A field without a selection API keeps the browser's caret.
+    }
+  };
+  place();
+  window.requestAnimationFrame(place);
+  window.setTimeout(place, 0);
+}
 
 export type Entry = Nutrients & { id: string | number; date: string; name: string; brand: string | null; barcode: string | null; amount: number; unit: Unit; mealSlot: MealSlot; quick: boolean; portionLabel: string | null; portionCount: number | null; per100: Nutrients; aiAssisted?: boolean };
 
@@ -30,10 +69,16 @@ export type ProductsResponse = { products: Product[]; hasMore?: boolean };
 // Cleared on sign-out, because the browser has no other way to know whose foods these are.
 const RECENT_FOODS_KEY = "bodycast.recentFoods.v1";
 
+// The last amount is a snapshot of the diary taken when the list was fetched. The device cache must not keep it, or a cached
+// snapshot could prefill an amount the diary has since changed. Prefill waits for the server's list.
+function withoutLastEntry(product: Product): Product {
+  return { ...product, lastEntry: undefined };
+}
+
 export function readRecentFoodsCache(): Product[] | null {
   try {
     const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_FOODS_KEY) ?? "null");
-    return Array.isArray(parsed) ? (parsed as Product[]) : null;
+    return Array.isArray(parsed) ? (parsed as Product[]).map(withoutLastEntry) : null;
   } catch {
     return null;
   }
@@ -41,7 +86,7 @@ export function readRecentFoodsCache(): Product[] | null {
 
 export function writeRecentFoodsCache(products: Product[]): void {
   try {
-    window.localStorage.setItem(RECENT_FOODS_KEY, JSON.stringify(products));
+    window.localStorage.setItem(RECENT_FOODS_KEY, JSON.stringify(products.map(withoutLastEntry)));
   } catch {
     // Storage full or blocked: the list still loads from the server.
   }

@@ -124,7 +124,7 @@ const RECORDED_LINE_COUNTS: Record<string, number> = {
   "src/modules/model-episodes/model-episode.repository.ts": 1336,
   "src/modules/training/body-map-training-analytics-v1.ts": 1144,
   "src/modules/training/exercise-anatomy-mapping-v1.ts": 1031,
-  "src/modules/training/load-accounting-v1.ts": 1516,
+  "src/modules/training/load-accounting-v1.ts": 1285,
   "src/modules/training/training-refresh-worker.ts": 1114,
   "src/modules/training/training.repository.ts": 3879,
   "src/modules/training/training.service.ts": 1865,

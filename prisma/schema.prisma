@@ -1863,8 +1863,8 @@ model food_catalog_products {
 
   @@unique([source_id, source_record_id], map: "food_catalog_source_record_unique")
   @@index([search_text], map: "food_catalog_name_prefix_idx")
-  @@index([search_text(ops: raw("gist_trgm_ops"))], map: "food_catalog_search_gist_idx", type: Gist)
-  @@index([search_tags(ops: raw("gist_trgm_ops"))], map: "food_catalog_search_tags_gist_idx", type: Gist)
+  @@index([search_text(ops: raw("gin_trgm_ops"))], map: "food_catalog_search_gin_idx", type: Gin)
+  @@index([search_tags(ops: raw("gin_trgm_ops"))], map: "food_catalog_search_tags_gin_idx", type: Gin)
   @@index([source_id, source_version], map: "food_catalog_source_idx")
 }
 

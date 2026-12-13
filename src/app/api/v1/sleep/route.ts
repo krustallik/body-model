@@ -11,10 +11,14 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
   const date = CalendarDateSchema.safeParse(new URL(request.url).searchParams.get("date"));
-  if (!date.success) return validationResponse(date.error);
-  if (isLocalDemoMode()) return Response.json({ date: date.data, sleep: localDemoSleepForDate(date.data) });
+  if (isLocalDemoMode()) {
+    if (!date.success) return validationResponse(date.error);
+    return Response.json({ date: date.data, sleep: localDemoSleepForDate(date.data) });
+  }
+  // Authenticate before validating input so a visitor without a session learns nothing about the route.
   const principal = await getSessionPrincipal(request);
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (!date.success) return validationResponse(date.error);
 
   try {
     const [summary, healthSyncPreferences] = await Promise.all([

@@ -25,11 +25,19 @@ function isPublicBodyMapManifest(request: NextRequest): boolean {
 }
 
 /**
+ * The only pages a visitor may open without a session: sign in, register and
+ * recover a password. Every other page is redirected to /login, so a new page is
+ * protected by default and has to be added here on purpose to become public.
+ */
+const PUBLIC_AUTH_PAGES: ReadonlySet<string> = new Set(["/login", "/register", "/forgot-password"]);
+
+/**
  * This is an optimistic UI redirect only. Every data API independently
  * authenticates and resolves its Profile; the presence of a cookie is never
  * treated as authorization.
  */
 export function proxy(request: NextRequest) {
+  if (PUBLIC_AUTH_PAGES.has(request.nextUrl.pathname)) return NextResponse.next();
   // Exercise/category illustrations are public static files. The image optimizer
   // fetches them without the browser session cookie, so they must bypass the
   // optimistic page redirect. Training APIs still authenticate independently.
@@ -50,18 +58,10 @@ export function proxy(request: NextRequest) {
   return response;
 }
 
+// Deny by default: every path runs through the proxy except the ones that cannot
+// carry a page. /api routes authenticate themselves (session, API key or agent
+// key) and Next's own assets and the site icon are served before any session
+// exists. A new top-level page is therefore protected without being listed here.
 export const config = {
-  matcher: [
-    "/dashboard/:path*",
-    "/history/:path*",
-    "/training/:path*",
-    "/body-map/:path*",
-    "/qa/body-map-iphone/:path*",
-    "/forecast/:path*",
-    "/goal/:path*",
-    "/diagnostics/:path*",
-    "/settings/:path*",
-    "/onboarding",
-    "/password-setup",
-  ],
+  matcher: ["/((?!api/|_next/|favicon\\.ico|icon\\.svg).*)"],
 };

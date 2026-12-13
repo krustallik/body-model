@@ -46,13 +46,43 @@ describe("page proxy", () => {
     expectNext(pathname);
   });
 
+  it.each(["/login", "/register", "/forgot-password"])("lets the sign-in and registration page %s through without a session", (pathname) => {
+    expectNext(pathname);
+  });
+
+  it.each([
+    "/",
+    "/dashboard",
+    "/calorie-diary",
+    "/dev/body-map",
+    "/login/extra",
+    "/register/step",
+    "/forgot-password/x",
+    "/settings/profile",
+    "/onboarding",
+    "/password-setup",
+    "/a-page-that-does-not-exist-yet",
+  ])("redirects %s to /login without a session", (pathname) => {
+    expectLoginRedirect(pathname);
+  });
+
+  it.each(["/", "/calorie-diary", "/dev/body-map", "/dashboard"])("lets %s through when a session cookie is present", (pathname) => {
+    getSessionCookie.mockReturnValue("cookie");
+    expectNext(pathname);
+  });
+
+  it("does not run for API routes or Next assets, which authenticate on their own", () => {
+    const matcher = String(config.matcher[0]);
+    expect(matcher).toContain("api/");
+    expect(matcher).toContain("_next/");
+  });
+
   it("still redirects protected Training pages without a session", () => {
     expectLoginRedirect("/training/programs/new");
   });
 
   it("allows only the exact B2 QA page without a session when explicitly enabled", () => {
     vi.stubEnv("BODYCAST_B2_IPHONE_QA_ENABLED", "1");
-    expect(config.matcher).toContain("/qa/body-map-iphone/:path*");
     expectNext("/qa/body-map-iphone");
     expectLoginRedirect("/qa/body-map-iphone/nested");
     expectLoginRedirect("/qa/body-map-iphone/other/file");

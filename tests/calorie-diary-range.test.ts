@@ -135,6 +135,12 @@ describe("agent diary range: query", () => {
     expect(AgentDiaryRangeQuerySchema.safeParse({ from: "2026-01-01", to: "2027-01-01" }).success).toBe(true);
   });
 
+  it("reports an impossible date as a bad date, not as a range that is too long", () => {
+    const result = AgentDiaryRangeQuerySchema.safeParse({ from: "2026-02-30", to: "2026-03-01" });
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.issues ?? [])).not.toContain("longer than");
+  });
+
   it("refuses a reversed range, a range over 366 days, impossible dates, and unknown parameters", () => {
     expect(AgentDiaryRangeQuerySchema.safeParse({ from: "2026-12-11", to: "2026-12-10" }).success).toBe(false);
     expect(AgentDiaryRangeQuerySchema.safeParse({ from: "2026-01-01", to: "2027-01-02" }).success).toBe(false);

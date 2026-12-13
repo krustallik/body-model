@@ -99,7 +99,7 @@ export const AgentDiaryRangeQuerySchema = z.object({
 }).strict().superRefine((value, context) => {
   if (value.from > value.to) {
     context.addIssue({ code: "custom", path: ["to"], message: "to must not be before from" });
-  } else if ((inclusiveCalendarDayCount(value.from, value.to) ?? Number.POSITIVE_INFINITY) > AGENT_DIARY_MAX_DAYS) {
+  } else if ((inclusiveCalendarDayCount(value.from, value.to) ?? 0) > AGENT_DIARY_MAX_DAYS) {
     context.addIssue({ code: "custom", path: ["to"], message: `the range is longer than ${AGENT_DIARY_MAX_DAYS} days` });
   }
 });

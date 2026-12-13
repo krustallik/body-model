@@ -23,7 +23,7 @@
   padding: 0.55rem 0.85rem;
   border-radius: 0.65rem;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 .actions button:focus-visible { outline: none; box-shadow: var(--focus-ring); }

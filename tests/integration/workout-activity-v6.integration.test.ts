@@ -1,7 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { POST } from "@/app/api/v1/health/sync/route";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { buildSimulationDays } from "@/modules/model-episodes/simulation-input-builder";
 import {
   CURRENT_MODEL_VERSION,
@@ -117,7 +117,7 @@ describe("v6 workout activity PostgreSQL integration", () => {
   });
 
   it("loads workouts for fresh v6 sources and ignores them on legacy v5 path", async () => {
-    const repository = new ModelEpisodeRepository(1, prisma);
+    const repository = createModelEpisodeRepository(1, prisma);
     const sources = await repository.loadSources(date, date);
     expect(sources.workouts).toHaveLength(3);
     expect(sources.workouts?.every((workout) => workout.activeEnergyKcal !== null)).toBe(true);
@@ -193,7 +193,7 @@ describe("v6 workout activity PostgreSQL integration", () => {
       ],
     });
 
-    const repository = new ModelEpisodeRepository(1, prisma);
+    const repository = createModelEpisodeRepository(1, prisma);
     const sources = await repository.loadSources(date, date);
     const withOverlap = buildSimulationDays({
       from: date,
@@ -278,7 +278,7 @@ describe("v6 workout activity PostgreSQL integration", () => {
       activeEnergyKcal: null,
     });
 
-    const sources = await new ModelEpisodeRepository(1, prisma).loadSources(date, date);
+    const sources = await createModelEpisodeRepository(1, prisma).loadSources(date, date);
     expect(sources.workouts).toEqual([expect.objectContaining({
       type: "legacy-spin",
       energyKcal: 220,
@@ -343,7 +343,7 @@ describe("v6 workout activity PostgreSQL integration", () => {
         })),
       });
 
-      const sources = await new ModelEpisodeRepository(1, prisma).loadSources(stepperV7Date, stepperV7Date);
+      const sources = await createModelEpisodeRepository(1, prisma).loadSources(stepperV7Date, stepperV7Date);
       const [built] = buildSimulationDays({
         from: stepperV7Date,
         to: stepperV7Date,
@@ -435,7 +435,7 @@ describe("v6 workout activity PostgreSQL integration", () => {
         ],
       });
 
-      const sources = await new ModelEpisodeRepository(1, prisma).loadSources(crossMidnightStartDate, crossMidnightEndDate);
+      const sources = await createModelEpisodeRepository(1, prisma).loadSources(crossMidnightStartDate, crossMidnightEndDate);
       const builtDays = buildSimulationDays({
         from: crossMidnightStartDate,
         to: crossMidnightEndDate,

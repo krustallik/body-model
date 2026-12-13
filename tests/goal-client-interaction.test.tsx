@@ -204,6 +204,7 @@ describe("GoalClient interaction", () => {
   beforeEach(() => {
     mockI18n.locale = "en";
     localStorage.clear();
+    sessionStorage.clear();
     Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function showModal(this: HTMLDialogElement) {
       this.setAttribute("open", "");
     } });
@@ -216,8 +217,26 @@ describe("GoalClient interaction", () => {
     Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
     Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
     localStorage.clear();
+    sessionStorage.clear();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("lists what a first model still needs instead of asking for history", async () => {
+    mockI18n.locale = "uk";
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/forecast/context")) {
+        return Promise.resolve(jsonResponse({ error: "no_active_episode", prerequisites: { missingProfileFields: ["dateOfBirth"], weighInCount: 0 } }, 404));
+      }
+      return Promise.resolve(jsonResponse({ profile: null }));
+    }));
+    render(<GoalClient />);
+    expect(await screen.findByText("Активної моделі ще немає")).toBeTruthy();
+    expect(screen.getByText("У профілі бракує: дата народження.")).toBeTruthy();
+    expect(screen.getByText("Немає жодного зважування.")).toBeTruthy();
+    expect(screen.getByText(/загальними формулами/)).toBeTruthy();
+    expect(screen.queryByText(/додайте історичні дані/i)).toBeNull();
   });
 
   it("does not apply an old context when its profile request resolves after a locale change", async () => {
@@ -307,7 +326,9 @@ describe("GoalClient interaction", () => {
     expect(screen.queryByLabelText(/Starting calories/)).toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Calculate scenario" }));
     await waitFor(() => expect(posted).toBeTruthy());
-    expect(await screen.findByText("Forecast accuracy is not yet sufficiently validated")).toBeTruthy();
+    expect(await screen.findByText("Recommended nutrition")).toBeTruthy();
+    expect(screen.queryByText("Forecast accuracy is not yet sufficiently validated")).toBeNull();
+    expect(screen.queryByText("Submitted assumptions")).toBeNull();
     const request = posted as unknown as { goal: { targetValueKg: number; goalDate: string }; constraints: { minCaloriesKcal: number; maxCaloriesKcal: number }; scenarioTemplate: { mode: string; schedule: { defaultDay: { nutrition: { caloriesKcal: number } }; byDate: Record<string, { occupation?: Array<{ category: string }> }> } } };
     expect(request.goal).toMatchObject({ targetValueKg: 77.4, goalDate: "2026-11-22" });
     expect(request.constraints).toMatchObject({ minCaloriesKcal: 1650, maxCaloriesKcal: 2550 });
@@ -565,10 +586,20 @@ describe("GoalClient interaction", () => {
       expect(screen.getByText("Recommended nutrition")).toBeTruthy();
     });
     expect(screen.getByText(/Calories selected by the solver/)).toBeTruthy();
-    expect(screen.getByText(/not account for body composition or clinical context/i)).toBeTruthy();
+    expect(screen.getByText(/Protein is based on fat-free mass of 64 kg/i)).toBeTruthy();
+    expect(screen.queryByText(/not account for body composition/i)).toBeNull();
     expect(screen.getByText("2,100")).toBeTruthy();
-    expect(screen.getByText("128")).toBeTruthy();
-    expect(screen.getAllByText("Flexible scenario")).toHaveLength(2);
+    // 2,100 kcal against ~2,400 kcal expenditure is a deficit, so protein is raised above the maintenance 131 g.
+    expect(screen.getByText("160")).toBeTruthy();
+    expect(screen.getByText(/Deficit: protein is raised to protect muscle/i)).toBeTruthy();
+    expect(screen.getAllByText("Flexible scenario")).toHaveLength(1);
+    expect(screen.queryByText("Quality and limitations")).toBeNull();
+    expect(screen.queryByText("Target attainment")).toBeNull();
+    expect(screen.queryByText("Estimate precision")).toBeNull();
+    expect(screen.queryByText("Planning result")).toBeNull();
+    expect(screen.queryByText("Median trajectory is near the target")).toBeNull();
+    expect(screen.queryByLabelText(/Minimum protein/)).toBeNull();
+    expect(screen.queryByText("Optional macronutrient bounds")).toBeNull();
     expect(screen.queryByText("target-centered")).toBeNull();
   });
 
@@ -659,7 +690,7 @@ describe("GoalClient interaction", () => {
 
     expect(await screen.findByText("Current state is not reliable enough")).toBeTruthy();
     expect(screen.getByText(/BodyCast does not show forecast values when the current model state is not reliable enough/i)).toBeTruthy();
-    expect(screen.getByText(/The current model state is not reliable enough for forecasting\./i)).toBeTruthy();
+    expect(screen.queryByText(/The current model state is not reliable enough for forecasting\./i)).toBeNull();
     expect(screen.queryByText("current-state-uncertainty-exceeds-supported-limit")).toBeNull();
     expect(screen.queryByText("initial-state-unreliable")).toBeNull();
     expect(screen.queryByText("target-centered")).toBeNull();
@@ -714,16 +745,10 @@ describe("GoalClient interaction", () => {
     expect(chart.getAttribute("data-history-window")).toBe("21");
     expect(goalPosts()).toBe(1);
 
-    const explanations = screen.getAllByText("How to read");
-    expect(explanations).toHaveLength(4);
-    await user.click(explanations[0]);
-    expect(explanations[0].parentElement).toHaveProperty("open", true);
-    expect(screen.getByText(/not a guarantee or the probability that the model itself is correct/i)).toBeTruthy();
-
-    const probabilityExplanation = screen.getByText("Why there is an interval");
-    await user.click(probabilityExplanation);
-    expect(probabilityExplanation.parentElement).toHaveProperty("open", true);
-    expect(screen.getByText(/describes this sampling error in the estimated share, not weight/i)).toBeTruthy();
+    expect(screen.queryByText("How to read")).toBeNull();
+    expect(screen.getByText(/midpoint of modeled outcomes on the goal date/i)).toBeTruthy();
+    expect(screen.getByText(/some simulations can fall outside it/i)).toBeTruthy();
+    expect(screen.getByText(/not medical advice or a guarantee/i)).toBeTruthy();
   });
 
   it("keeps reference nutrition internal and refreshes it from current context and activity inputs", async () => {
@@ -760,7 +785,9 @@ describe("GoalClient interaction", () => {
       scenarioTemplate: { schedule: { defaultDay: { nutrition: { caloriesKcal: number; proteinG: number } } } };
     };
     const scenarioTemplate = request.scenarioTemplate;
-    expect(scenarioTemplate.schedule.defaultDay.nutrition).toMatchObject({ caloriesKcal: 2400, proteinG: 128 });
+    expect(scenarioTemplate.schedule.defaultDay.nutrition.caloriesKcal).toBe(2400);
+    // Fat-free mass 64 kg of 80 kg (80%) is leaner than the 78% reference, so protein rises slightly above 1.6 g/kg.
+    expect(scenarioTemplate.schedule.defaultDay.nutrition.proteinG).toBeCloseTo(131.28, 1);
     expect(request.goal).toEqual({ metric: "weightKg", targetValueKg: 74.5, goalDate: "2026-12-10" });
   });
 
@@ -924,5 +951,31 @@ describe("GoalClient interaction", () => {
     const userInputs = Array.from(document.querySelectorAll("input, select"));
     expect(userInputs.map((input) => input.getAttribute("aria-label") ?? input.id).join(" "))
       .not.toMatch(/walking distance|walking speed|km/i);
+  });
+
+  it("keeps the calculated plan after leaving the page and drops it when an input changes", async () => {
+    let posts = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/forecast/context")) return jsonResponse({ status: modelStatus(), latestCompletedLocalDate: "2026-08-24", history: [] });
+      if (url.includes("/api/goal") && init?.method === "POST") { posts += 1; return jsonResponse(solvedGoal()); }
+      return jsonResponse({ error: "unexpected" }, 500);
+    }));
+    const user = userEvent.setup();
+    const first = render(<GoalClient />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Calculate scenario" })).toBeTruthy());
+    await user.click(screen.getByRole("button", { name: "Calculate scenario" }));
+    await waitFor(() => expect(screen.getByText("Recommended nutrition")).toBeTruthy());
+    expect(posts).toBe(1);
+    first.unmount();
+
+    render(<GoalClient />);
+    await waitFor(() => expect(screen.getByText("Recommended nutrition")).toBeTruthy());
+    expect(screen.getByText(/Calculated earlier/)).toBeTruthy();
+    expect(posts).toBe(1);
+
+    fireEvent.change(screen.getByLabelText(/Target weight/i), { target: { value: "75" } });
+    expect(screen.queryByText("Recommended nutrition")).toBeNull();
+    expect(sessionStorage.getItem("bodycast.goal.result.v1")).toBeNull();
   });
 });

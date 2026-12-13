@@ -1,5 +1,6 @@
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
+import { getModelPrerequisitesOrNull } from "@/modules/model-episodes/model-prerequisites";
 import {
   ForecastContextTrainingRefreshPendingError,
 } from "@/modules/model-forecast/model-forecast.errors";
@@ -14,7 +15,10 @@ export async function GET(request: Request): Promise<Response> {
   try {
     return Response.json(await getForecastContext({ profileId: principal.profileId, locale }));
   } catch (error) {
-    if (error instanceof NoActiveModelEpisodeError) return Response.json({ error: "no_active_episode" }, { status: 404 });
+    if (error instanceof NoActiveModelEpisodeError) {
+      const prerequisites = await getModelPrerequisitesOrNull(principal.profileId);
+      return Response.json({ error: "no_active_episode", ...(prerequisites ? { prerequisites } : {}) }, { status: 404 });
+    }
     if (error instanceof ForecastContextTrainingRefreshPendingError) {
       return Response.json({ error: "training_refresh_pending" }, { status: 503 });
     }

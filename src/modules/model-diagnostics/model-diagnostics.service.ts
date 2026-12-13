@@ -1,17 +1,16 @@
 import { prisma } from "@/lib/db/prisma";
-import type { ModelDatabaseClient } from "@/modules/model-episodes/model-episode.repository";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import { ModelRecoveryRepository } from "@/modules/model-recovery/model-recovery.repository";
 import {
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
   trainingRefreshWorkerOwnsGeneration,
 } from "@/modules/training/training-refresh-queue";
 import { buildDiagnosticsDto, MODEL_DIAGNOSTICS_RECENT_WINDOW_DAYS } from "./model-diagnostics";
-import { ModelDiagnosticsRepository } from "./model-diagnostics.repository";
+import { loadUnsavedWorkoutsSummary, ModelDiagnosticsRepository } from "./model-diagnostics.repository";
 
 export class TrainingRefreshPendingDiagnosticsError extends Error {
   constructor() {
@@ -20,27 +19,18 @@ export class TrainingRefreshPendingDiagnosticsError extends Error {
   }
 }
 
-export async function getModelDiagnostics(profileId: number, client: ModelDatabaseClient = prisma) {
+type ModelEpisodeClient = NonNullable<Parameters<typeof createModelEpisodeRepository>[1]>;
+
+export async function getModelDiagnostics(profileId: number, client: ModelEpisodeClient = prisma) {
   if (!Number.isInteger(profileId) || profileId <= 0) throw new Error("profileId must be a positive integer");
   const trainingFence = await readTrainingRefreshVisibilityFence(client, profileId);
-  const episodes = new ModelEpisodeRepository(profileId, client);
+  const episodes = createModelEpisodeRepository(profileId, client);
   const episode = await episodes.getActive();
   if (!episode) throw new NoActiveModelEpisodeError();
   const status = await episodes.status(episode.id);
   if (!status) throw new NoActiveModelEpisodeError();
-  const currentPrefixEndDate = status.productionCurrent
-    ? episode.latestModeledDate
-    : status.productionDirtyFromDate
-      ? addCalendarDays(status.productionDirtyFromDate, -1)
-      : null;
-  const boundedCurrentPrefixEndDate = currentPrefixEndDate && currentPrefixEndDate >= episode.startDate
-    ? currentPrefixEndDate
-    : null;
-  const latestCurrentModeledDate = status.latestModeledDate
-    && boundedCurrentPrefixEndDate
-    && status.latestModeledDate <= boundedCurrentPrefixEndDate
-    ? status.latestModeledDate
-    : null;
+  // The saved model is read through its latest saved day. productionCurrent says whether that day is still pending recalculation.
+  const latestCurrentModeledDate = status.latestModeledDate;
   const candidateWindowStart = latestCurrentModeledDate
     ? addCalendarDays(latestCurrentModeledDate, -(MODEL_DIAGNOSTICS_RECENT_WINDOW_DAYS - 1))
     : null;
@@ -49,7 +39,7 @@ export async function getModelDiagnostics(profileId: number, client: ModelDataba
     : null;
   const emptyEvidence = {
     modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0,
-    observedNutritionDayCount: 0, imputedNutritionDayCount: 0,
+    observedNutritionDayCount: 0, recordedNutritionDayCount: 0, imputedNutritionDayCount: 0,
     unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0,
   };
   const [evidence, recovery] = await Promise.all([
@@ -65,17 +55,20 @@ export async function getModelDiagnostics(profileId: number, client: ModelDataba
       : Promise.resolve(emptyEvidence),
     new ModelRecoveryRepository(client).latestStatus(episode.id),
   ]);
+  const unsavedWorkouts = episode.latestModeledDate
+    ? await loadUnsavedWorkoutsSummary(client, { profileId, afterDate: episode.latestModeledDate })
+    : null;
   const workerOwnsGeneration = await trainingRefreshWorkerOwnsGeneration(
     client,
     profileId,
     trainingFence?.requestedGeneration,
   );
-  if ((isTrainingRefreshPending(trainingFence) && !workerOwnsGeneration)
+  if ((isTrainingRefreshRunning(trainingFence) && !workerOwnsGeneration)
       || await trainingRefreshFenceChanged(client, profileId, trainingFence)) {
     // Deterministic and recovery snapshots form one composed current-state
     // response. A partial fallback could still expose the previous generation's
     // posterior or calibration as current, so fail closed for the whole read.
     throw new TrainingRefreshPendingDiagnosticsError();
   }
-  return buildDiagnosticsDto({ episode, status, evidence, windowStartDate, recovery });
+  return buildDiagnosticsDto({ episode, status, evidence, windowStartDate, recovery, unsavedWorkouts });
 }

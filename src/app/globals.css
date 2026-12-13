@@ -12,21 +12,21 @@
   --press: translateY(1px);
 
   /* Background & surfaces */
-  --bg: #07090a;
-  --surface-1: #111516;
-  --surface-2: #171d1b;
-  --elevated: #1c2421;
-  --inset: #0b0e0f;
-  --selected: color-mix(in srgb, #4db890 7%, #171d1b);
+  --bg: #0f1213;
+  --surface-1: #151a1b;
+  --surface-2: #1b2122;
+  --elevated: #222a2b;
+  --inset: #121617;
+  --selected: color-mix(in srgb, #4db890 9%, #1b2122);
 
   /* Borders */
-  --border: #2a3531;
-  --border-strong: #384640;
+  --border: #2d3835;
+  --border-strong: #3d4a46;
 
   /* Text */
-  --text: #eef2f0;
-  --text-secondary: #97a49d;
-  --text-muted: #6f7d76;
+  --text: #dde3e0;
+  --text-secondary: #aeb9b3;
+  --text-muted: #909d96;
 
   /* Primary */
   --primary: #4db890;
@@ -64,9 +64,9 @@
   --app-page-gutter: clamp(1rem, 1.8vw, 1.75rem);
 
   /* Chart chrome (series colors stay local where meaningful) */
-  --chart-grid: #2a3531;
-  --chart-axis: #6f7d76;
-  --chart-history: #97a49d;
+  --chart-grid: #2d3835;
+  --chart-axis: #909d96;
+  --chart-history: #aeb9b3;
   --chart-forecast: #4db890;
   --chart-band-inner: color-mix(in srgb, #4db890 27%, transparent);
   --chart-band-outer: color-mix(in srgb, #4db890 10%, transparent);
@@ -101,11 +101,14 @@ body {
   margin: 0;
   min-height: 100dvh;
   background:
-    radial-gradient(ellipse 70% 42% at 80% -12%, color-mix(in srgb, var(--info) 3.5%, transparent), transparent 55%),
-    radial-gradient(ellipse 55% 36% at 12% -8%, color-mix(in srgb, var(--primary) 3%, transparent), transparent 50%),
+    radial-gradient(ellipse 70% 42% at 80% -12%, color-mix(in srgb, var(--info) 2%, transparent), transparent 55%),
+    radial-gradient(ellipse 55% 36% at 12% -8%, color-mix(in srgb, var(--primary) 2%, transparent), transparent 50%),
     var(--bg);
   color: var(--text);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
 }
 
 /* Route shells override width; keep global main minimal */

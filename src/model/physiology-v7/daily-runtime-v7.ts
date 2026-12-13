@@ -60,7 +60,7 @@ import {
 import { TRANSIENT_EXERCISE_WATER_ECF_TRANSITION_V7_VERSION } from "./transient-exercise-water-ecf-transition-v7";
 
 export const PHYSIOLOGY_DAILY_RUNTIME_V7_VERSION =
-  "bodycast-physiology-daily-runtime-v7-8" as const;
+  "bodycast-physiology-daily-runtime-v7-9" as const;
 
 export type PhysiologyV7CompartmentKey =
   | "fatMassKg"
@@ -124,6 +124,7 @@ export type PhysiologyDaySourceV7 = {
     fatG: number | null;
     carbsG: number | null;
     provenance: NutritionProvenance;
+    sourceSelection?: { source: "phone" | "diary"; revision: "nutrition-source-selection-v1" };
   };
   workoutFeedObserved: boolean | null;
   steps: number | null;

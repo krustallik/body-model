@@ -78,6 +78,16 @@ afterEach(() => {
   stepperOperationStore.remove.mockClear().mockResolvedValue(undefined);
 });
 
+type StepperUser = ReturnType<typeof userEvent.setup>;
+
+/** The form asks whether a calorie-counting device was worn; answer "no" unless already answered. */
+async function saveStepper(user: StepperUser) {
+  const yes = screen.getByRole("radio", { name: "Так" }) as HTMLInputElement;
+  const no = screen.getByRole("radio", { name: "Ні" }) as HTMLInputElement;
+  if (!yes.checked && !no.checked) await user.click(no);
+  await user.click(screen.getByRole("button", { name: "Зберегти" }));
+}
+
 describe("StepperDiagnosticClient", () => {
   it("automatically recovers from a publication 503 without reload or mutations", async () => {
     const fetch = vi.fn().mockResolvedValueOnce(response({ error: "model_refresh_pending" }, 503))
@@ -244,7 +254,7 @@ describe("stepper section in Training", () => {
     await user.click(screen.getByRole("button", { name: "Редагувати" }));
     await user.clear(screen.getByRole("spinbutton", { name: "Тривалість степера" }));
     await user.type(screen.getByRole("spinbutton", { name: "Тривалість степера" }), "25");
-    await user.click(screen.getByRole("button", { name: "Зберегти" }));
+    await saveStepper(user);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/stepper-workouts/70"), expect.objectContaining({ method: "PUT" })));
     await user.click(screen.getByRole("button", { name: "Редагувати" }));
     await user.click(screen.getAllByRole("button", { name: "Видалити" })[0]!);
@@ -300,7 +310,7 @@ describe("stepper section in Training", () => {
     await user.type(screen.getByLabelText("Дата й час степера"), "2042-03-15T10:00");
     await user.clear(screen.getByRole("spinbutton", { name: "Тривалість степера" }));
     await user.type(screen.getByRole("spinbutton", { name: "Тривалість степера" }), "30");
-    await user.click(screen.getByRole("button", { name: "Зберегти" }));
+    await saveStepper(user);
     await waitFor(() => expect(rows).toHaveLength(3));
     await waitFor(() => expect(screen.getAllByText("Степер")).toHaveLength(3));
     const storedOperation = stepperOperationStore.store.mock.calls[0]?.[0] as { operationId: string; payload: unknown } | undefined;
@@ -311,6 +321,7 @@ describe("stepper section in Training", () => {
     );
     const createRequest = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith("/stepper-workouts") && init?.method === "POST");
     expect(new Headers(createRequest?.[1]?.headers).get("Idempotency-Key")).toBe(storedOperation?.operationId);
+    expect(JSON.parse(String(createRequest?.[1]?.body))).toMatchObject({ manualDeviceWorn: false, manualActiveEnergyKcal: null });
     expect(fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith("/stepper-workouts") && init?.method === "POST")).toHaveLength(1);
     expect(operationStatusReads).toBe(2);
     expect(stepperOperationStore.remove).toHaveBeenCalledWith(storedOperation?.operationId);
@@ -319,7 +330,7 @@ describe("stepper section in Training", () => {
     const duration = screen.getByRole("spinbutton", { name: "Тривалість степера" });
     await user.clear(duration);
     await user.type(duration, "35");
-    await user.click(screen.getByRole("button", { name: "Зберегти" }));
+    await saveStepper(user);
     await waitFor(() => expect(rows.find((row) => row.id === 51)?.durationMinutes).toBe(35));
 
     await user.click(screen.getAllByRole("button", { name: "Редагувати" })[0]!);
@@ -359,7 +370,7 @@ describe("stepper section in Training", () => {
 
     const add = await screen.findByRole("button", { name: "Додати степер" });
     await user.click(add);
-    await user.click(screen.getByRole("button", { name: "Зберегти" }));
+    await saveStepper(user);
     await waitFor(() => expect(screen.getByText(/Результат запису не підтверджений/)).toBeTruthy(), { timeout: 20_000 });
     const retry = screen.getByRole("button", { name: "Перевірити / повторити запис" });
     expect(retry).toHaveProperty("disabled", false);
@@ -400,7 +411,7 @@ describe("stepper section in Training", () => {
     render(<TrainingClient />);
 
     await user.click(await screen.findByRole("button", { name: "Додати степер" }));
-    await user.click(screen.getByRole("button", { name: "Зберегти" }));
+    await saveStepper(user);
     expect(await screen.findByText(/Сервер відхилив запит до запису/)).toBeTruthy();
     expect(stepperOperationStore.markRejected).toHaveBeenCalledWith(expect.objectContaining({ operationId: rejectedId }));
     expect(screen.getByRole("spinbutton", { name: "Тривалість степера" }).hasAttribute("disabled")).toBe(false);
@@ -606,7 +617,7 @@ describe("stepper section in Training", () => {
     await user.click(screen.getByRole("button", { name: "Повторити відновлення" }));
     await waitFor(() => expect(add).toHaveProperty("disabled", false));
     await user.click(add);
-    await user.click(screen.getByRole("button", { name: "Зберегти" }));
+    await saveStepper(user);
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith("/stepper-workouts") && init?.method === "POST")).toHaveLength(1));
     expect(stepperOperationStore.store).toHaveBeenCalledTimes(1);
   });

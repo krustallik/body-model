@@ -16,7 +16,7 @@ import {
   ModelEpisodeNotFoundError,
   NoActiveModelEpisodeError,
 } from "@/modules/model-episodes/model-episode.errors";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import type { BuiltSimulationDay, ModelDaySourceQuality, PersistedEpisode } from "@/modules/model-episodes/model-episode.types";
 import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
@@ -175,10 +175,13 @@ function robustLogSpread(values: readonly number[], fallback: number): number {
   return Math.min(1, Math.max(0.03, 1.4826 * deviations[Math.floor(deviations.length / 2)]));
 }
 
-/** Projects a complete historical simulation day into a forecast donor behavior day. */
+/**
+ * Projects a complete historical simulation day into a forecast donor behavior day.
+ * A donor needs its own logged nutrition. A day after an estimated gap is still a donor:
+ * its nutrition is observed, and the forecast donor uses behavior inputs only, not carried state.
+ */
 export function projectReliableForecastBehaviorDay(day: BuiltSimulationDay): ForecastBehaviorDay | null {
   if (day.sourceQuality.nutrition.source !== "observed"
-      || day.sourceQuality.nutrition.dependency !== "observed"
       || day.sourceQuality.status !== "complete"
       || missingPhysiologicalTransitionFields(day.input, "hold-ecf").length > 0) return null;
   // Partial workout-energy coverage must not seed forecast as if energy were complete.
@@ -375,7 +378,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   request: ForecastModelRequest & { profileId: number; now?: Date },
   client: PrismaClient = prisma,
 ): Promise<ForecastModelEpisodeInternalResult> {
-  const episodes = new ModelEpisodeRepository(request.profileId, client);
+  const episodes = createModelEpisodeRepository(request.profileId, client);
   const recoveryRepository = new ModelRecoveryRepository(client);
   const episode = request.episodeId === undefined
     ? await episodes.getActive() : await episodes.getById(request.episodeId);
@@ -407,10 +410,11 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   });
   // Staleness and failed-refresh blockers are warnings on the model status, not
   // reasons to withhold the forecast. Only the structural rollout contract gates.
+  // A saved recalculation that is waiting for its slot does not stop the forecast: the anchor row below
+  // carries the exact V4 revision, which is the structural check. Publication lag is shown as stale, not blocked.
   const v4IsCurrent = lifecycle !== null
     && lifecycle.unifiedTargetRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION
-    && lifecycle.unifiedRolloutEpoch > 0
-    && lifecycle.unifiedPublishedRolloutEpoch === lifecycle.unifiedRolloutEpoch;
+    && lifecycle.unifiedRolloutEpoch > 0;
   if (!v4IsCurrent) return blockedV2({
     episode,
     reasonCode: "unified-v4-not-current",

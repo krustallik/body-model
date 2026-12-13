@@ -6,7 +6,10 @@ const StepperWorkoutInputSchema = z.object({
   // Persisted as PostgreSQL Int; reject out-of-range declarations before a
   // durable idempotency intent can become permanently unreplayable.
   manualStepCount: z.number().int().min(0).max(2_147_483_647).nullable().optional(),
+  /** Legacy field: no longer asked; BodyCast always computes stepper energy from steps. */
   manualActiveEnergyKcal: z.number().nonnegative().nullable().optional(),
+  /** Whether a calorie-counting device was worn; null/absent = not asked. */
+  manualDeviceWorn: z.boolean().nullable().optional(),
 }).strict();
 
 export const CreateStepperWorkoutSchema = StepperWorkoutInputSchema;

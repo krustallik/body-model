@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useI18n } from "@/i18n/i18n-provider";
+import { useHealthSyncPreferences } from "@/app/use-health-sync-preferences";
 import type { DailyMetricDto } from "@/modules/days/day.types";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { displayWorkoutType } from "@/modules/days/day-workout-presentation";
@@ -40,6 +41,8 @@ export function WorkoutDetailsDialog({
 }) {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
+  const { preferences: syncPreferences, loaded: preferencesLoaded } = useHealthSyncPreferences();
+  const watchEnabled = !preferencesLoaded || syncPreferences.watchForStrengthTraining;
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -110,7 +113,9 @@ export function WorkoutDetailsDialog({
                 <p className={styles.provenanceChip} data-tone="info">
                   <span>{workout.dateOnly
                     ? (uk ? "Внесено заднім числом" : "Entered retrospectively")
-                    : (uk ? "Без синхронізації Garmin" : "No Garmin sync")}</span>
+                    : watchEnabled
+                      ? (uk ? "Без синхронізації Garmin" : "No Garmin sync")
+                      : (uk ? "Запис щоденника" : "Diary entry")}</span>
                   <small>{workout.dateOnly
                     ? (uk ? "Збережено вибрану дату; час і тривалість невідомі." : "Selected date only; time and duration unavailable.")
                     : (uk ? "Час узято зі щоденника тренування." : "Time comes from the training diary.")}</small>

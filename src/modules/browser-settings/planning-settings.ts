@@ -11,10 +11,7 @@ export type GoalBrowserSettings = {
 export type ForecastBrowserSettings = { horizon: ForecastHorizon; mode: ScenarioMode; plan: PlanValues };
 
 const WORK_CATEGORIES = ["standingLight", "manualLight", "standingLightModerate", "manualModerate"] as const;
-const GOAL_TEXT_FIELDS = [
-  "targetWeightKg", "minCaloriesKcal", "maxCaloriesKcal", "minProteinG", "maxProteinG",
-  "minFatG", "maxFatG", "minCarbsG", "maxCarbsG",
-] as const;
+const GOAL_TEXT_FIELDS = ["targetWeightKg", "minCaloriesKcal", "maxCaloriesKcal"] as const;
 
 function validGoalText(value: unknown, field: (typeof GOAL_TEXT_FIELDS)[number]): value is string {
   if (typeof value !== "string" || value.trim() === "") return typeof value === "string";
@@ -22,7 +19,7 @@ function validGoalText(value: unknown, field: (typeof GOAL_TEXT_FIELDS)[number])
   if (!Number.isFinite(number)) return false;
   if (field === "targetWeightKg") return number > 0 && number <= 1000;
   if (field === "minCaloriesKcal" || field === "maxCaloriesKcal") return number > 0 && number <= 20_000;
-  return number >= 0 && number <= 10_000;
+  return false;
 }
 
 function isActivityPlan(value: unknown): value is GoalBrowserSettings["form"]["plan"] {
@@ -75,12 +72,6 @@ export function goalSettingsFromForm(form: GoalFormValues, manualNutrition: Goal
       goalDate: form.goalDate,
       minCaloriesKcal: form.minCaloriesKcal,
       maxCaloriesKcal: form.maxCaloriesKcal,
-      minProteinG: form.minProteinG,
-      maxProteinG: form.maxProteinG,
-      minFatG: form.minFatG,
-      maxFatG: form.maxFatG,
-      minCarbsG: form.minCarbsG,
-      maxCarbsG: form.maxCarbsG,
       mode: form.mode,
       plan: {
         averageStepsPerDay: form.plan.averageStepsPerDay,

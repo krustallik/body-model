@@ -4,6 +4,11 @@ import {
   resolveWorkoutFeedObserved,
 } from "@/modules/health/workout-feed-coverage";
 import { planDayWorkoutReconciliation } from "@/modules/health/reconcile-day-workouts";
+import {
+  applyHealthSyncFieldSelection,
+  isStairClimbingWorkoutType,
+  type HealthSyncFieldSelection,
+} from "@/modules/health/health-sync-field-selection";
 import { offsetMinutesFromIso } from "@/modules/health/sleep-summary";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { MANUAL_HISTORY_SOURCE_PREFIX, MANUAL_STEPPER_SOURCE_PREFIX, workoutFingerprint } from "@/modules/health/workout-source-identity";
@@ -270,8 +275,9 @@ async function reconcileDayWorkouts(
   profileId: number,
   dailyHealthDataId: number,
   incoming: readonly WorkoutInput[],
+  options: { leaveStairClimbingAlone?: boolean } = {},
 ): Promise<number[]> {
-  const existing = await transaction.workout.findMany({
+  const allExisting = await transaction.workout.findMany({
     where: { profileId, dailyHealthDataId },
     select: {
       id: true,
@@ -289,6 +295,11 @@ async function reconcileDayWorkouts(
     },
   });
 
+  // With stepper sync off, synced stair workouts are neither refreshed nor deleted:
+  // what was already stored stays exactly as it is.
+  const existing = options.leaveStairClimbingAlone
+    ? allExisting.filter((row) => !isStairClimbingWorkoutType(row.type))
+    : allExisting;
   const historyFingerprints = new Set(existing
     .filter((row) => row.sourceIdentity?.startsWith(MANUAL_HISTORY_SOURCE_PREFIX))
     .map((row) => workoutFingerprint({ type: row.type, startAt: row.startAt, endAt: row.endAt })));
@@ -531,7 +542,11 @@ async function reconcileDayWorkouts(
 }
 
 export class PrismaHealthSyncRepository implements HealthSyncRepository {
-  constructor(readonly profileId: number, private readonly client: PrismaClient = prisma) {
+  constructor(
+    readonly profileId: number,
+    private readonly client: PrismaClient = prisma,
+    private readonly fieldSelection?: HealthSyncFieldSelection,
+  ) {
     if (!Number.isSafeInteger(profileId) || profileId < 1) throw new Error("A trusted Profile ID is required for Health sync");
   }
 
@@ -545,7 +560,7 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
     },
     metricSamples: readonly HealthMetricSampleInput[] = [],
   ): Promise<SyncDateResult> {
-    day = prepareDailyMeasurementsForWrite(day);
+    day = applyHealthSyncFieldSelection(prepareDailyMeasurementsForWrite(day), this.fieldSelection);
     // Coverage is decided from the raw sync observation for THIS calendar day only.
     const workoutFeedObserved = resolveWorkoutFeedObserved(rawDay, metadata.timezone);
     const workoutFeedPresent = hasWorkoutFeedPayload(rawDay);
@@ -724,7 +739,9 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
           day.date,
           metadata.timezone,
         );
-        affectedWorkoutIds = await reconcileDayWorkouts(transaction, this.profileId, daily.id, workouts);
+        affectedWorkoutIds = await reconcileDayWorkouts(transaction, this.profileId, daily.id, workouts, {
+          leaveStairClimbingAlone: this.fieldSelection?.stepperSync === false,
+        });
       }
       affectedWorkoutIds = [...new Set([
         ...affectedWorkoutIds,
@@ -906,6 +923,10 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
   }
 }
 
-export function healthSyncRepositoryForProfile(profileId: number, client: PrismaClient = prisma): HealthSyncRepository {
-  return new PrismaHealthSyncRepository(profileId, client);
+export function healthSyncRepositoryForProfile(
+  profileId: number,
+  client: PrismaClient = prisma,
+  fieldSelection?: HealthSyncFieldSelection,
+): HealthSyncRepository {
+  return new PrismaHealthSyncRepository(profileId, client, fieldSelection);
 }

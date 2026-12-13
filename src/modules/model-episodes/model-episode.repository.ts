@@ -1,17 +1,19 @@
-import { resolveStrengthEnergyMassReferenceV1 } from "@/modules/training/session-mass-reference";
 import type { StrengthSessionDto } from "@/modules/training/training.types";
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
 import { addCalendarDays } from "./model-calendar";
-import { normalizeModelEpisodeSourceMeasurementsV1 } from "./model-episode-source-normalization";
+import { blankModelDaySource, normalizeModelEpisodeSourceMeasurementsV1 } from "./model-episode-source-normalization";
+import { readModelWalkingDistanceSettings } from "./health-sync-model-inputs";
+import { withWalkingDistanceSettings } from "./walking-distance-model-inputs";
 import { createGlycogenParameters } from "@/model/body-composition/glycogen";
 import type { EpisodeCalculation } from "./episode-calculation";
 import type { ModelHistoryQuery } from "./model-episode.schema";
 import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
 import type { HistoricalModelSources, ModelProfileSource, ModelStatusDto, NutritionVector, PersistedEpisode, PreparedEpisodeInitialization, UnknownIntervalDto } from "./model-episode.types";
 import { unknownIntervalDurationDays } from "./unknown-intervals";
+import { selectNutritionForDaysV1 } from "@/modules/nutrition-source/nutrition-source-reader-v1";
 
 import {
   strengthEstimateFreshV1,
@@ -25,14 +27,25 @@ import { persistedPayloadFromUnknown } from "@/modules/training/persisted-load-a
 import { episodeTimeContextForInstantV1 } from "./episode-time-context-v1";
 import {
   activeEnergyConvergenceFenceChanged,
-  isTrainingRefreshPending,
+  isTrainingRefreshRunning,
   readActiveEnergyConvergenceVisibilityFence,
+  readTrainingRefreshDueSlot,
   readTrainingRefreshVisibilityFence,
   trainingRefreshFenceChanged,
   trainingRefreshWorkerOwnsGeneration,
 } from "@/modules/training/training-refresh-queue";
 
 export type ModelDatabaseClient = PrismaClient | Prisma.TransactionClient;
+
+export type StrengthEnergyMassResolver = (
+  db: ModelDatabaseClient,
+  input: {
+    profileId: number;
+    stage02Mass: NonNullable<StrengthSessionDto["activeEnergyMassReference"]> | null;
+    localDate: string;
+    timeZone: string;
+  },
+) => Promise<NonNullable<StrengthSessionDto["activeEnergyMassReference"]> | null>;
 
 function strengthShadowSessionRevision(result: unknown): number | null {
   if (result === null || typeof result !== "object" || Array.isArray(result)) return null;
@@ -424,7 +437,11 @@ function toUnknownInterval(record: UnknownIntervalRecord): UnknownIntervalDto {
 
 export class ModelEpisodeRepository {
   private readonly profileId: number;
-  constructor(profileId: number, private readonly client: ModelDatabaseClient = prisma) {
+  constructor(
+    profileId: number,
+    private readonly client: ModelDatabaseClient = prisma,
+    private readonly resolveEnergyMass?: StrengthEnergyMassResolver,
+  ) {
     this.profileId = requireProfileId(profileId);
   }
 
@@ -477,12 +494,14 @@ export class ModelEpisodeRepository {
     const workoutWindowEnd = localDateTimeToInstant(addCalendarDays(to, 1), "00:00", timeZone);
     const webWindowStart = localDateTimeToInstant(addCalendarDays(from, -2), "00:00", timeZone);
     const webWindowEnd = localDateTimeToInstant(addCalendarDays(to, 3), "00:00", timeZone);
+    const distanceSettings = await readModelWalkingDistanceSettings(this.client, this.profileId);
     const [days, snapshots, activityIntervals, workIntervals, workoutRows, heartRateSamples, webSessions, reconciliationRows] = await Promise.all([
       this.client.dailyHealthData.findMany({
         where: { profileId: this.profileId, date: { gte: from, lte: to } },
         orderBy: { date: "asc" },
         select: {
           date: true,
+          steps: true,
           weightKg: true,
           bodyFatPercent: true,
           caloriesKcal: true,
@@ -553,6 +572,7 @@ export class ModelEpisodeRepository {
           energyKcal: true,
           activeEnergyKcal: true,
           manualStepCount: true,
+          manualDeviceWorn: true,
           manualActiveEnergyKcal: true,
           activeEnergyAliases: {
             where: { profileId: this.profileId, sourceType: "workout" },
@@ -696,13 +716,13 @@ export class ModelEpisodeRepository {
       ...workoutRows.flatMap((workout) => workout.matchedDiarySession ? [workout.matchedDiarySession] : []),
     ];
     const energyMassBySessionId = new Map<number, StrengthSessionDto["activeEnergyMassReference"]>();
-    if (options.resolveEnergyMass !== false) {
+    if (options.resolveEnergyMass !== false && this.resolveEnergyMass) {
       for (const session of strengthSessions) {
         const massTimeZone = session.accountingTimeZone && isValidTimeZone(session.accountingTimeZone)
           ? session.accountingTimeZone : DEFAULT_TIME_ZONE;
         const massInstant = session.effectiveAccountingAt ?? session.webStartedAt ?? session.createdAt;
         const stage02Mass = strengthStage02MassSnapshot(session);
-        energyMassBySessionId.set(session.id, await resolveStrengthEnergyMassReferenceV1(this.client, {
+        energyMassBySessionId.set(session.id, await this.resolveEnergyMass(this.client, {
           profileId: this.profileId,
           stage02Mass,
           localDate: stage02Mass?.reference.localDate ?? instantToLocalDateTime(massInstant, massTimeZone).date,
@@ -746,8 +766,11 @@ export class ModelEpisodeRepository {
       resolutionRevision: alias.event.resolutionRevision,
       isStale: alias.event.isStale,
     }]));
+    const measurements = withWalkingDistanceSettings(
+      normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals }), distanceSettings, workoutRows);
     return {
-      ...normalizeModelEpisodeSourceMeasurementsV1({ days, snapshots, activityIntervals }),
+      ...measurements,
+      days: await selectNutritionForDaysV1({ client: this.client, profileId: this.profileId, fromDate: from, toDate: to, days: measurements.days, makeMissingDay: (date) => blankModelDaySource<(typeof measurements.days)[number]>(date) }),
       workIntervals,
       workouts: workoutRows.map((workout) => {
         const session = workout.matchedDiarySession;
@@ -1090,7 +1113,7 @@ export class ModelEpisodeRepository {
     const episode = id === undefined ? await this.getActive() : await this.getById(id);
     if (!episode) return null;
     const trainingFence = await readTrainingRefreshVisibilityFence(this.client, episode.profileId);
-    const trainingPending = isTrainingRefreshPending(trainingFence)
+    const trainingPending = isTrainingRefreshRunning(trainingFence)
       && !await trainingRefreshWorkerOwnsGeneration(this.client, episode.profileId, trainingFence?.requestedGeneration);
     const lifecycle = await this.client.physiologyV7Lifecycle.findUnique({
       where: { profileId: episode.profileId },
@@ -1151,12 +1174,16 @@ export class ModelEpisodeRepository {
         select: unknownIntervalSelect,
       }),
     ]);
+    // A queued write does not replace the saved model: the last complete saved day stays readable
+    // as the current state until the daily slot publishes the recalculation.
+    const savedLatest = productionCurrent ? latest : await this.client.dailyModelState.findFirst({ where: { episodeId: episode.id, status: "complete" }, orderBy: { date: "desc" }, select: { date: true, endWeightKg: true, filteredWeightKg: true, fatMassKg: true, leanTissueKg: true, dynamicRmrKcalPerDay: true, energyExpenditureKcal: true } });
+    const refreshJob = await readTrainingRefreshDueSlot(this.client, episode.profileId);
     const trainingFenceChanged = await trainingRefreshFenceChanged(this.client, episode.profileId, trainingFence);
     const workerStillOwnsGeneration = await trainingRefreshWorkerOwnsGeneration(
       this.client, episode.profileId, trainingFence?.requestedGeneration,
     );
     const fenceUnstable = trainingFenceChanged
-      || (isTrainingRefreshPending(trainingFence) && !workerStillOwnsGeneration)
+      || (isTrainingRefreshRunning(trainingFence) && !workerStillOwnsGeneration)
       || convergenceFence?.active === true
       || await activeEnergyConvergenceFenceChanged(this.client, episode.profileId, convergenceFence);
     const intervalDtos = fenceUnstable ? [] : unknownIntervals.map(toUnknownInterval);
@@ -1166,7 +1193,7 @@ export class ModelEpisodeRepository {
       timezone: episode.timezone,
       productionCurrent: productionCurrent && !fenceUnstable,
       productionDirtyFromDate,
-      latestModeledDate: productionCurrent && !fenceUnstable ? episode.latestModeledDate : fenceUnstable ? null : latest?.date ?? null,
+      latestModeledDate: productionCurrent && !fenceUnstable ? episode.latestModeledDate : fenceUnstable ? null : latest?.date ?? null, savedLatestModeledDate: fenceUnstable ? null : savedLatest?.date ?? null,
       modelVersion: episode.modelVersion,
       calibrationStatus: fenceUnstable ? null : episode.calibrationStatus,
       personalOffsetKcalPerDay: fenceUnstable ? null : episode.personalOffsetKcalPerDay,
@@ -1176,12 +1203,16 @@ export class ModelEpisodeRepository {
       observedNutritionDays: fenceUnstable ? 0 : observedNutritionDays,
       imputedNutritionDays: fenceUnstable ? 0 : imputedNutritionDays,
       unbridgeableNutritionDays: fenceUnstable ? 0 : unbridgeableNutritionDays,
-      currentPredictedWeightKg: productionCurrent && !fenceUnstable ? latest?.endWeightKg ?? null : null,
-      currentFilteredWeightKg: productionCurrent && !fenceUnstable ? latest?.filteredWeightKg ?? null : null,
-      currentFatMassKg: productionCurrent && !fenceUnstable ? latest?.fatMassKg ?? null : null,
-      currentLeanTissueKg: productionCurrent && !fenceUnstable ? latest?.leanTissueKg ?? null : null,
-      currentDynamicRmrKcalPerDay: productionCurrent && !fenceUnstable ? latest?.dynamicRmrKcalPerDay ?? null : null,
-      currentModeledTdeeKcalPerDay: productionCurrent && !fenceUnstable ? latest?.energyExpenditureKcal ?? null : null,
+      currentPredictedWeightKg: !fenceUnstable ? savedLatest?.endWeightKg ?? null : null,
+      currentFilteredWeightKg: !fenceUnstable ? savedLatest?.filteredWeightKg ?? null : null,
+      currentFatMassKg: !fenceUnstable ? savedLatest?.fatMassKg ?? null : null,
+      currentLeanTissueKg: !fenceUnstable ? savedLatest?.leanTissueKg ?? null : null,
+      currentDynamicRmrKcalPerDay: !fenceUnstable ? savedLatest?.dynamicRmrKcalPerDay ?? null : null,
+      currentModeledTdeeKcalPerDay: !fenceUnstable ? savedLatest?.energyExpenditureKcal ?? null : null,
+      refreshRunning: isTrainingRefreshRunning(trainingFence),
+      refreshScheduledFor: refreshJob && refreshJob.requestedGeneration > refreshJob.completedGeneration
+        && !isTrainingRefreshRunning(trainingFence) && refreshJob.dueAt !== null && refreshJob.dueAt.getTime() > Date.now()
+        ? refreshJob.dueAt.toISOString() : null,
       continuityStatus: fenceUnstable || intervalDtos.some((interval) => interval.recoveryRequired) ? "awaiting-recovery" : "resolved",
       lastResolvedDate: fenceUnstable ? null : episode.latestModeledDate,
       recoveryRequired: fenceUnstable || intervalDtos.some((interval) => interval.recoveryRequired),
@@ -1195,7 +1226,7 @@ export class ModelEpisodeRepository {
     };
   }
 
-  async history(query: ModelHistoryQuery): Promise<{
+  async history(query: ModelHistoryQuery & { includePending?: boolean }): Promise<{
     episodeId: number;
     days: unknown[];
     unknownIntervals: UnknownIntervalDto[];
@@ -1209,7 +1240,7 @@ export class ModelEpisodeRepository {
       : await this.getById(query.episodeId);
     if (!episode) return null;
     const trainingFence = await readTrainingRefreshVisibilityFence(this.client, episode.profileId);
-    const trainingPending = isTrainingRefreshPending(trainingFence)
+    const trainingPending = isTrainingRefreshRunning(trainingFence)
       && !await trainingRefreshWorkerOwnsGeneration(this.client, episode.profileId, trainingFence?.requestedGeneration);
     const lifecycle = await this.client.physiologyV7Lifecycle.findUnique({
       where: { profileId: episode.profileId },
@@ -1227,7 +1258,7 @@ export class ModelEpisodeRepository {
       ...(query.from ? { gte: query.from } : {}),
       ...(query.to ? { lte: query.to } : {}),
     };
-    if (!productionCurrent) dateFilter.lt = productionDirtyFromDate ?? episode.startDate;
+    if (!productionCurrent && !query.includePending) dateFilter.lt = productionDirtyFromDate ?? episode.startDate; // history chart opts in with includePending
     const [rows, intervals] = await Promise.all([
       this.client.dailyModelState.findMany({
       where: {

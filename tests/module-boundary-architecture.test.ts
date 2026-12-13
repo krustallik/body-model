@@ -41,8 +41,6 @@ const KNOWN_CROSS_FEATURE_REPOSITORY_IMPORTS: string[] = [
   "src/modules/health/health.repository.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/health/health.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/model-diagnostics/model-diagnostics.repository.ts -> src/modules/model-episodes/model-episode.repository.ts",
-  "src/modules/model-diagnostics/model-diagnostics.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
-  "src/modules/model-diagnostics/model-diagnostics.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/model-diagnostics/model-diagnostics.service.ts -> src/modules/model-recovery/model-recovery.repository.ts",
   "src/modules/model-episodes/experimental-local-hypertrophy-response-shadow.service.ts -> src/modules/training/training.repository.ts",
   "src/modules/model-episodes/model-episode.service.ts -> src/modules/body-composition/reference-measurement.repository.ts",
@@ -50,18 +48,14 @@ const KNOWN_CROSS_FEATURE_REPOSITORY_IMPORTS: string[] = [
   "src/modules/model-episodes/physiology-v7-runtime.repository.ts -> src/modules/training/training.repository.ts",
   "src/modules/model-episodes/relative-muscle-shadow-core.service.ts -> src/modules/training/training.repository.ts",
   "src/modules/model-forecast/model-forecast.service.ts -> src/modules/body-composition/reference-measurement.repository.ts",
-  "src/modules/model-forecast/model-forecast.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/model-forecast/model-forecast.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/model-forecast/model-forecast.service.ts -> src/modules/model-recovery/model-recovery.repository.ts",
   "src/modules/model-recovery/model-recovery.repository.ts -> src/modules/model-episodes/model-episode.repository.ts",
-  "src/modules/model-recovery/model-recovery.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/model-recovery/model-recovery.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
-  "src/modules/model-target-solver/model-target-solver.service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/profile/experimental-stepper-active-energy-shadow.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/profile/experimental-stepper-active-energy-shadow.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/profile/experimental-stepper-glycogen-demand-shadow.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/training/body-map-training-analytics.repository.ts -> src/modules/health/sleep.repository.ts",
-  "src/modules/training/body-map-training-analytics.repository.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/training/exercise-mapping-snapshot.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/training/experimental-strength-energy-shadow.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/training/experimental-strength-glycogen-demand-shadow.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
@@ -88,7 +82,6 @@ const KNOWN_ROUTES_IMPORTING_PRISMA: string[] = [
   "src/app/api/registration/password-reset/route.ts",
   "src/app/api/registration/resend/route.ts",
   "src/app/api/registration/start/route.ts",
-  "src/app/api/v1/training/stepper-reconciliation/confirm/route.ts",
   "src/app/api/v1/workouts/[id]/stepper-diagnostic/route.ts",
 ];
 
@@ -118,7 +111,6 @@ const KNOWN_ROUTES_IMPORTING_REPOSITORIES: string[] = [
 
 // Runtime import cycles. Type-only imports are excluded.
 const KNOWN_IMPORT_CYCLES: string[] = [
-  "src/modules/model-episodes/model-episode.repository.ts <-> src/modules/training/session-mass-reference.ts",
 ];
 
 // Files at or above LINE_LIMIT lines may not grow beyond their recorded size.
@@ -132,10 +124,10 @@ const RECORDED_LINE_COUNTS: Record<string, number> = {
   "src/modules/model-episodes/model-episode.repository.ts": 1336,
   "src/modules/training/body-map-training-analytics-v1.ts": 1144,
   "src/modules/training/exercise-anatomy-mapping-v1.ts": 1031,
-  "src/modules/training/load-accounting-v1.ts": 1516,
+  "src/modules/training/load-accounting-v1.ts": 1285,
   "src/modules/training/training-refresh-worker.ts": 1114,
-  "src/modules/training/training.repository.ts": 4222,
-  "src/modules/training/training.service.ts": 1875,
+  "src/modules/training/training.repository.ts": 3879,
+  "src/modules/training/training.service.ts": 1865,
 };
 
 interface ImportEdge {

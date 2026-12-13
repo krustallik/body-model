@@ -4,6 +4,8 @@ import { SleepRepository } from "@/modules/health/sleep.repository";
 import { isLocalDemoMode } from "@/modules/demo/local-demo-mode";
 import { localDemoSleepForDate } from "@/modules/demo/local-demo-data";
 import { getSessionPrincipal } from "@/modules/auth/access";
+import { maskSleepSummary } from "@/modules/days/health-preferences-mask";
+import { profileRepository } from "@/modules/profile/profile.repository";
 
 export const dynamic = "force-dynamic";
 
@@ -15,8 +17,11 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
 
   try {
-    const sleep = await new SleepRepository(principal.profileId).summaryForDate(date.data);
-    return Response.json({ date: date.data, sleep });
+    const [summary, healthSyncPreferences] = await Promise.all([
+      new SleepRepository(principal.profileId).summaryForDate(date.data),
+      profileRepository.getHealthSyncPreferences(principal.profileId),
+    ]);
+    return Response.json({ date: date.data, sleep: maskSleepSummary(summary, healthSyncPreferences) });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

@@ -1,11 +1,16 @@
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
+import { shiftUtcCalendarDate } from "@/model/calendar-arithmetic";
 
 /** Largest explicit range for which an API response materializes every local day. */
 export const MAX_MATERIALIZED_TRAINING_DAY_RANGE_DAYS = 366;
 
 export function addCalendarDays(date: string, days: number): string {
   const [year, month, day] = date.split("-").map(Number);
-  const shifted = new Date(Date.UTC(year!, month! - 1, day! + days));
+  // Keep Date.UTC's original combined day+offset normalization for malformed
+  // fractional labels; the domain wrappers intentionally have different policies.
+  const shifted = !Number.isInteger(day) && !Number.isInteger(days)
+    ? new Date(Date.UTC(year!, month! - 1, day! + days))
+    : shiftUtcCalendarDate(new Date(Date.UTC(year!, month! - 1, day!)), days);
   return `${String(shifted.getUTCFullYear()).padStart(4, "0")}-${String(shifted.getUTCMonth() + 1).padStart(2, "0")}-${String(shifted.getUTCDate()).padStart(2, "0")}`;
 }
 

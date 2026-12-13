@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
-import { recommendWorkCategory, type WorkCategoryAnswers } from "@/modules/work-intervals/work-category-recommendation";
+import { randomAnswerOrder } from "@/modules/work-intervals/answer-order";
+import { recommendWorkCategoryDetailed, type WorkCategoryAnswers } from "@/modules/work-intervals/work-category-recommendation";
 import styles from "./work-category-helper.module.css";
 
 type QuestionKey = keyof WorkCategoryAnswers;
@@ -66,6 +67,14 @@ const UK_QUESTIONS: Record<QuestionKey, { title: string; options: Array<{ value:
   ] },
 };
 
+function identityOrder(): Record<QuestionKey, number[]> {
+  return Object.fromEntries(QUESTION_KEYS.map((key) => [key, EN_QUESTIONS[key].options.map((_, index) => index)])) as Record<QuestionKey, number[]>;
+}
+
+function shuffledOrder(): Record<QuestionKey, number[]> {
+  return Object.fromEntries(QUESTION_KEYS.map((key) => [key, randomAnswerOrder(EN_QUESTIONS[key].options.length)])) as Record<QuestionKey, number[]>;
+}
+
 export function WorkCategoryHelper({
   onRecommend,
   triggerClassName,
@@ -82,6 +91,8 @@ export function WorkCategoryHelper({
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Partial<WorkCategoryAnswers>>({});
+  // Option order is fixed per opening of the dialog and never reflects light-to-heavy.
+  const [optionOrder, setOptionOrder] = useState<Record<QuestionKey, number[]>>(() => identityOrder());
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -99,9 +110,10 @@ export function WorkCategoryHelper({
     return () => window.cancelAnimationFrame(frame);
   }, [open, step]);
 
-  const category = Object.keys(answers).length === QUESTION_KEYS.length
-    ? recommendWorkCategory(answers as WorkCategoryAnswers)
+  const recommendation = Object.keys(answers).length === QUESTION_KEYS.length
+    ? recommendWorkCategoryDetailed(answers as WorkCategoryAnswers)
     : null;
+  const category = recommendation?.category ?? null;
 
   function next() {
     if (step < QUESTION_KEYS.length) setStep((current) => current + 1);
@@ -121,7 +133,7 @@ export function WorkCategoryHelper({
     <button
       className={triggerClassName ?? styles.trigger}
       type="button"
-      onClick={() => { setAnswers({}); setStep(0); setOpen(true); }}
+      onClick={() => { setAnswers({}); setStep(0); setOptionOrder(shuffledOrder()); setOpen(true); }}
     >{uk ? "Допомогти визначити рівень" : "Help me choose a level"}</button>
     <dialog
       ref={dialogRef}
@@ -139,8 +151,8 @@ export function WorkCategoryHelper({
           <button type="button" className={styles.close} aria-label={uk ? "Закрити" : "Close"} onClick={close}>×</button>
         </header>
         <p className={styles.intro}>{uk
-          ? "Відповідайте про більшу частину зміни. Помічник запропонує лише одну з чотирьох наявних категорій; години, перерви й робочі дні залишаються окремими."
-          : "Answer for most of the shift. The helper suggests only one of the four existing categories; hours, breaks, and work days stay separate."}</p>
+          ? "Відповідайте про більшу частину зміни. Якщо не впевнені, оберіть «не впевнений» — рівень все одно буде запропоновано. Години, перерви й робочі дні задаються окремо."
+          : "Answer for most of the shift. If you are not sure, pick \"not sure\" and a level is still suggested. Hours, breaks, and work days are set separately."}</p>
         {step < QUESTION_KEYS.length ? (() => {
           const key = QUESTION_KEYS[step];
           const question = questions[key];
@@ -148,7 +160,7 @@ export function WorkCategoryHelper({
             <fieldset className={styles.question}>
               <legend ref={questionRef} tabIndex={-1} aria-live="polite"><span>{String(step + 1).padStart(2, "0")}</span>{question.title}</legend>
               <div className={styles.options}>
-                {question.options.map((option) => (
+                {optionOrder[key].map((index) => question.options[index]).filter((option): option is typeof question.options[number] => option !== undefined).map((option) => (
                   <label className={styles.option} key={option.value}>
                     <input
                       type="radio"
@@ -168,16 +180,14 @@ export function WorkCategoryHelper({
             </div>
           </div>;
         })() : <section className={styles.result} aria-live="polite">
-          {category ? <>
+          {category && <>
             <p className={styles.eyebrow}>{uk ? "Рекомендований рівень" : "Recommended level"}</p>
             <h3 ref={resultHeadingRef} tabIndex={-1}>{occupationalCategoryCopy(category, uk ? "uk" : "en").label}</h3>
             <p>{occupationalCategoryCopy(category, uk ? "uk" : "en").description}</p>
+            {recommendation && !recommendation.complete && <p>{uk
+              ? "Частину відповідей ви позначили як «не впевнений», тому рівень орієнтовний. Його можна змінити вручну."
+              : "Some answers were marked as unsure, so this level is an estimate. You can change it manually."}</p>}
             <button type="button" className={styles.primary} onClick={acceptRecommendation}>{uk ? "Використати рекомендацію" : "Use recommendation"}</button>
-          </> : <>
-            <h3 ref={resultHeadingRef} tabIndex={-1}>{uk ? "Однозначної рекомендації немає" : "No clear recommendation"}</h3>
-            <p>{uk
-              ? "Відповіді різні або невизначені. Виберіть найближчий опис типової зміни вручну серед чотирьох категорій. Проміжного рівня немає."
-              : "The answers are mixed or uncertain. Choose the closest typical-shift description manually from the four existing categories. There is no in-between level."}</p>
           </>}
           <div className={styles.actions}>
             <button type="button" className={styles.secondary} onClick={() => setStep(0)}>{uk ? "Змінити відповіді" : "Change answers"}</button>

@@ -19,6 +19,9 @@ import { TrainingRepository } from "@/modules/training/training.repository";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
 import { BodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
+import { aggregateDiaryNutritionV1, selectNutritionSourceV1 } from "@/modules/nutrition-source/source-selection-v1";
+import { readModelWalkingDistanceSettings } from "./health-sync-model-inputs";
+import { deviceWornStepperStepsByDate, modelWalkingDistanceKm } from "./walking-distance-model-inputs";
 
 export type LoadPhysiologyV7SourcesInput = {
   profileId: number;
@@ -49,8 +52,10 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
     const historyDates = enumerateCalendarDates(input.historyFromDate, input.toDate);
     const rangeStart = localDateTimeToInstant(input.historyFromDate, "00:00", input.timeZone);
     const rangeEnd = localDateTimeToInstant(addCalendarDays(input.toDate, 1), "00:00", input.timeZone);
+    const distanceSettings = await readModelWalkingDistanceSettings(this.client, input.profileId);
+    const syncPreferences = distanceSettings.preferences;
     const [dailyRows, snapshotRows, activityIntervalRows, workoutRows, heartRateRows, restingRows, sleepRows, sessionIds,
-      bodyCompositionReferenceRows] = await Promise.all([
+      bodyCompositionReferenceRows, nutritionProfile, diaryNutritionRows] = await Promise.all([
       this.client.dailyHealthData.findMany({
         where: { profileId: input.profileId, date: { gte: input.historyFromDate, lte: input.toDate } },
         orderBy: { date: "asc" },
@@ -94,6 +99,8 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
           endAt: true,
           durationMinutes: true,
           activeEnergyKcal: true,
+          manualStepCount: true,
+          manualDeviceWorn: true,
           dailyHealthData: { select: { date: true } },
           matchedDiarySession: { select: { id: true } },
         },
@@ -103,16 +110,16 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
         orderBy: [{ timestamp: "asc" }, { id: "asc" }],
         select: { date: true, timestamp: true, bpm: true, source: true },
       }),
-      this.client.restingHeartRateSample.findMany({
+      syncPreferences.restingHeartRate ? this.client.restingHeartRateSample.findMany({
         where: { profileId: input.profileId, timestamp: { gte: rangeStart, lt: rangeEnd } },
         orderBy: [{ timestamp: "asc" }, { id: "asc" }],
         select: { date: true },
-      }),
-      this.client.sleepSegment.findMany({
+      }) : Promise.resolve([] as Array<{ date: string }>),
+      syncPreferences.sleepDuration ? this.client.sleepSegment.findMany({
         where: { profileId: input.profileId, endAt: { gt: rangeStart, lte: rangeEnd } },
         orderBy: [{ endAt: "asc" }, { id: "asc" }],
         select: { endAt: true },
-      }),
+      }) : Promise.resolve([] as Array<{ endAt: Date }>),
       this.client.strengthDiarySession.findMany({
         where: {
           profileId: input.profileId,
@@ -132,9 +139,19 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
         measuredOnThrough: input.toDate,
         enteredBefore: rangeEnd.toISOString(),
       }),
+      (this.client as unknown as { profile?: { findUnique?: (args: unknown) => Promise<{ calorieSourcePriority: string } | null> } }).profile?.findUnique?.({
+        where: { id: input.profileId }, select: { calorieSourcePriority: true },
+      }) ?? Promise.resolve(null),
+      (this.client as unknown as { calorieDiaryEntry?: { findMany?: (args: unknown) => Promise<Array<{ date: string; amount: number; caloriesKcalPer100: number | null; proteinGPer100: number | null; fatGPer100: number | null; carbsGPer100: number | null }>> } }).calorieDiaryEntry?.findMany?.({
+        where: { profileId: input.profileId, date: { gte: input.historyFromDate, lte: input.toDate } },
+        select: { date: true, amount: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true },
+      }) ?? Promise.resolve([]),
     ]);
 
     const dailyByDate = new Map(dailyRows.map((row) => [row.date, row] as const));
+    const diaryNutritionByDate = aggregateDiaryNutritionV1(diaryNutritionRows);
+    const calorieSourcePriority = nutritionProfile?.calorieSourcePriority === "diary" ? "diary" : "phone";
+    const wornStepperSteps = deviceWornStepperStepsByDate(workoutRows);
     const weightSnapshotInputs = snapshotRows.map((row) => ({
       id: row.id,
       date: row.date,
@@ -170,15 +187,23 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
       sleepCount.set(date, (sleepCount.get(date) ?? 0) + 1);
     }
 
+    const selectedNutritionByDate = new Map(dates.map((date) => {
+      const phone = dailyByDate.get(date);
+      return [date, selectNutritionSourceV1({
+        phone: { caloriesKcal: phone?.caloriesKcal ?? null, proteinG: phone?.proteinG ?? null, fatG: phone?.fatG ?? null, carbsG: phone?.carbsG ?? null },
+        diary: diaryNutritionByDate.get(date) ?? null,
+        priority: calorieSourcePriority,
+      })] as const;
+    }));
     const nutrition = bridgeNutritionGaps({
       days: dates.map((date) => {
-        const row = dailyByDate.get(date);
+        const selected = selectedNutritionByDate.get(date)!.values;
         return {
           date,
-          caloriesKcal: row?.caloriesKcal ?? null,
-          proteinG: row?.proteinG ?? null,
-          fatG: row?.fatG ?? null,
-          carbsG: row?.carbsG ?? null,
+          caloriesKcal: selected.caloriesKcal,
+          proteinG: selected.proteinG,
+          fatG: selected.fatG,
+          carbsG: selected.carbsG,
         };
       }),
       policy: input.nutritionGapPolicy,
@@ -287,10 +312,19 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
           fatG: bridged.fatG,
           carbsG: bridged.carbsG,
           provenance: bridged.provenance,
+          sourceSelection: {
+            source: selectedNutritionByDate.get(date)!.source,
+            revision: selectedNutritionByDate.get(date)!.revision,
+          },
         },
         workoutFeedObserved: daily?.workoutFeedObserved ?? null,
         steps: daily?.steps ?? null,
-        walkingRunningDistanceKm: decimal(daily?.walkingDistanceKm ?? null),
+        walkingRunningDistanceKm: modelWalkingDistanceKm({
+          measuredKm: decimal(daily?.walkingDistanceKm ?? null),
+          steps: daily?.steps ?? null,
+          deviceWornStepperSteps: wornStepperSteps.get(date) ?? 0,
+          settings: distanceSettings,
+        }),
         workouts: canonicalWorkouts.map(({ raw }) => ({
           workoutId: raw.id,
           type: raw.type,

@@ -71,7 +71,9 @@ export function persistedEpisodeFixture(startDate = "2026-08-22"): PersistedEpis
       prepared.baseline.baselineEnergyIntakeKcalPerDay,
     baselineCarbIntakeG: prepared.baseline.baselineCarbIntakeG,
     baselineNutritionFallback: prepared.baseline.fallbackNutrition,
-    nutritionMaxBridgeDays: prepared.nutritionMaxBridgeDays,
+    // Episodes created before the 7-day default keep their stored 2-day bridge;
+    // the gap-handling tests below rely on that narrower policy.
+    nutritionMaxBridgeDays: 2,
     baselineWindowStartDate: prepared.baseline.diagnostics.windowStartDate,
     baselineWindowEndDate: prepared.baseline.diagnostics.windowEndDate,
     baselineNutritionDayCount:

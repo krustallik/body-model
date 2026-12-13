@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { requireLoopbackTestDatabaseUrl } from "../helpers/require-loopback-test-database";
 import { clearUnifiedPublicationBlockFixtures } from "../helpers/clear-unified-publication-blocks";
 import { TrainingRepository } from "@/modules/training/training.repository";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { recordExperimentalStrengthEnergyShadow, recordExperimentalStrengthEnergyShadowBySessionId } from "@/modules/training/experimental-strength-energy-shadow.service";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { STRENGTH_ENERGY_MASS_RESOLUTION_V1 } from "@/modules/training/session-mass-reference";
@@ -128,7 +128,7 @@ describe("independent Strength energy mass on isolated PostgreSQL", () => {
     expect(firstShadow.sourceFingerprint).toBe(stableSha256(
       `${stableSha256(estimatorResult)}|${String(persistedResult.inputFingerprint)}`,
     ));
-    const sources = await new ModelEpisodeRepository(1, prisma).loadSources(date, date);
+    const sources = await createModelEpisodeRepository(1, prisma).loadSources(date, date);
     expect(sources.webOnlyStrengthSessions?.find(({ sessionId }) => sessionId === row.id)?.bodyCastEstimateFresh).toBe(true);
     await prisma.experimentalStrengthEnergyShadow.update({
       where: { sessionId: row.id },

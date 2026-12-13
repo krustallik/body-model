@@ -56,7 +56,23 @@ describe("WorkCategoryHelper", () => {
     expect(onRecommend.mock.calls[0]).toHaveLength(1);
   });
 
-  it("does not recommend a level for an uncertain shift", async () => {
+  it("never lists the answers from lightest to heaviest and keeps the order while the dialog is open", async () => {
+    const canonical = ["Mostly in one place", "Walk between tasks from time to time", "Move frequently through most of the shift", "It varies or I am not sure"];
+    const user = userEvent.setup();
+    render(<WorkCategoryHelper onRecommend={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Help me choose a level" }));
+    const shown = () => screen.getAllByRole("radio").map((radio) => canonical.indexOf((radio.closest("label")?.textContent ?? "").trim()));
+    const first = shown();
+    expect(first[3]).toBe(3);
+    const scored = first.slice(0, 3);
+    expect([...scored].sort()).toEqual([0, 1, 2]);
+    expect(scored).not.toEqual([0, 1, 2]);
+    expect(scored).not.toEqual([2, 1, 0]);
+    await user.click(screen.getByRole("radio", { name: canonical[0] }));
+    expect(shown()).toEqual(first);
+  });
+
+  it("still recommends the closest level when some answers are unsure", async () => {
     const onRecommend = vi.fn();
     const user = userEvent.setup();
     render(<WorkCategoryHelper onRecommend={onRecommend} />);
@@ -72,8 +88,10 @@ describe("WorkCategoryHelper", () => {
       await user.click(screen.getByRole("button", { name: "Next" }));
     }
 
-    expect(screen.getByRole("heading", { name: "No clear recommendation" })).toBeTruthy();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "No clear recommendation" })));
-    expect(onRecommend).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Very light / mostly waiting" })).toBeTruthy();
+    expect(screen.getByText(/this level is an estimate/)).toBeTruthy();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Very light / mostly waiting" })));
+    await user.click(screen.getByRole("button", { name: "Use recommendation" }));
+    expect(onRecommend).toHaveBeenCalledExactlyOnceWith("standingLight");
   });
 });

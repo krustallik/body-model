@@ -84,6 +84,9 @@ describe("Training program exercise drag", () => {
     });
     render(<ProgramEditorClient programId={9} />);
     await waitFor(() => expect(exerciseCards()).toHaveLength(3));
+    // Drag listeners attach in a passive effect that runs after the cards render; flush it so a
+    // slow runner cannot dispatch pointer events before the editor is listening.
+    await act(async () => {});
   }
 
   it("keeps the dragged card opaque, moves it with the pointer, and previews the swap", async () => {
@@ -182,6 +185,9 @@ describe("Training program exercise drag with a finger", () => {
     });
     render(<ProgramEditorClient programId={9} />);
     await waitFor(() => expect(exerciseCards()).toHaveLength(3));
+    // Drag listeners attach in a passive effect that runs after the cards render; flush it so a
+    // slow runner cannot dispatch pointer events before the editor is listening.
+    await act(async () => {});
   }
 
   it("lifts the card only after a hold, then follows the finger and swaps on lift", async () => {

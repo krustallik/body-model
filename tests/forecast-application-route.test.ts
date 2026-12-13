@@ -8,7 +8,9 @@ const services = vi.hoisted(() => ({
 const authAccess = vi.hoisted(() => ({ getSessionPrincipal: vi.fn() }));
 const trainingFence = vi.hoisted(() => ({ read: vi.fn(), pending: vi.fn(), running: vi.fn() }));
 const prismaMock = vi.hoisted(() => ({ trainingRefreshJob: { findUnique: vi.fn() } }));
+const prerequisites = vi.hoisted(() => ({ getModelPrerequisitesOrNull: vi.fn() }));
 vi.mock("@/modules/auth/access", () => authAccess);
+vi.mock("@/modules/model-episodes/model-prerequisites", () => prerequisites);
 vi.mock("@/lib/db/prisma", () => ({ prisma: prismaMock }));
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   readTrainingRefreshVisibilityFence: trainingFence.read,
@@ -39,6 +41,7 @@ describe("forecast application route", () => {
     trainingFence.pending.mockReturnValue(false);
     trainingFence.running.mockReturnValue(false);
     prismaMock.trainingRefreshJob.findUnique.mockResolvedValue(null);
+    prerequisites.getModelPrerequisitesOrNull.mockResolvedValue({ missingProfileFields: ["heightCm"], weighInCount: 0 });
   });
 
   it("validates and delegates to the real application service with the stable seed", async () => {
@@ -105,6 +108,24 @@ describe("forecast application route", () => {
     const response = await POST(request(validBody));
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ error: "forecast_unavailable", reason: "missing-weight" });
+  });
+
+  it("tells the client which profile fields and weigh-ins a first model still needs", async () => {
+    services.forecastModelEpisode.mockRejectedValue(new ForecastUnavailableError("missing-weight"));
+    const unavailable = await POST(request(validBody));
+    expect(await unavailable.json()).toMatchObject({
+      error: "forecast_unavailable",
+      prerequisites: { missingProfileFields: ["heightCm"], weighInCount: 0 },
+    });
+    services.forecastModelEpisode.mockRejectedValue(new NoActiveModelEpisodeError());
+    const noModel = await POST(request(validBody));
+    expect(noModel.status).toBe(404);
+    expect(await noModel.json()).toEqual({
+      error: "no_active_episode",
+      prerequisites: { missingProfileFields: ["heightCm"], weighInCount: 0 },
+    });
+    prerequisites.getModelPrerequisitesOrNull.mockResolvedValue(null);
+    expect(await (await POST(request(validBody))).json()).toEqual({ error: "no_active_episode" });
   });
 
   it("does not leak unexpected exceptions", async () => {

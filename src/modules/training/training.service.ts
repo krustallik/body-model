@@ -2,7 +2,6 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 import { requireProfileId } from "@/modules/profile/profile-scope";
-import { canonicalizeWorkoutType } from "@/model/activity/workout-energy";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
 import {
   ENTRY_MODE,
@@ -39,7 +38,11 @@ import {
   WorkoutNotEligibleError,
   WorkoutNotFoundError,
 } from "./training.errors";
-import { matchDiaryToWorkouts } from "./training.matcher";
+import {
+  autoMatchExclusionReason,
+  isMatchableStrengthWorkoutType,
+  matchDiaryToWorkouts,
+} from "./training.matcher";
 import { planProgramExerciseReconcile } from "./training.program-reconcile";
 import { trainingExerciseMappingSnapshotJsonV1 } from "./exercise-mapping-snapshot";
 import {
@@ -75,6 +78,7 @@ import {
   type LoadConfigV1,
 } from "./load-accounting-v1";
 import { noteTrainingSourceChange } from "./training.source-revision";
+import { settledWithoutWatch } from "./watch-match-wait";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 import {
   listExperimentalStrengthEnergySessionsForWeightDate,
@@ -98,7 +102,6 @@ import {
   invalidateUnifiedRelativeMuscleSuffixV1,
   rebuildUnifiedExperimentalPhysiologyStateV1,
 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
-
 import { isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
 import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { strengthSessionSourceFingerprintV1 } from "./strength-publication-v1";
@@ -245,11 +248,6 @@ export async function enqueueHealthStrengthRefreshForTraining(input: {
     }
   });
   return affectedSessionIds;
-}
-
-/** Materialize candidates affected by weight-source changes before one shared Health batch replay. */
-function isStrengthWorkout(type: string): boolean {
-  return canonicalizeWorkoutType(type).classification === "traditional-strength-training";
 }
 
 /** Calendar date of the linked Garmin workout, used only as a rebuild hint. */
@@ -879,7 +877,7 @@ export class TrainingService {
   ): Promise<{ session: StrengthSessionDto; created: boolean }> {
     const workout = await this.repo.findWorkoutById(input.workoutId, profileId);
     if (!workout) throw new WorkoutNotFoundError();
-    if (!isStrengthWorkout(workout.type)) throw new WorkoutNotEligibleError();
+    if (!isMatchableStrengthWorkoutType(workout.type)) throw new WorkoutNotEligibleError();
 
     // A workout links to at most one diary session; re-requesting returns it.
     if (workout.matchedDiarySession) {
@@ -1520,9 +1518,9 @@ export class TrainingService {
   }
 
   /** Finalize old Garmin waits through the same fenced write path as a manual no-match. */
-  async expirePendingMatchWaits(profileId: number, now = new Date()): Promise<number> {
+  async expirePendingMatchWaits(profileId: number, now = new Date(), timeoutMs: number = MATCH_THRESHOLDS.pendingMatchTimeoutMs): Promise<number> {
     profileId = requireProfileId(profileId);
-    const before = new Date(now.getTime() - MATCH_THRESHOLDS.pendingMatchTimeoutMs);
+    const before = new Date(now.getTime() - timeoutMs);
     const sessionIds = await this.repo.listExpiredPendingMatchSessionIds(profileId, before);
     let expired = 0;
     for (const sessionId of sessionIds) {
@@ -1571,9 +1569,7 @@ export class TrainingService {
     });
     return this.repo
       .toMatchCandidateDtos(rows, sessionId)
-      .filter((candidate) =>
-        canonicalizeWorkoutType(candidate.type).classification === "traditional-strength-training"
-      )
+      .filter((candidate) => isMatchableStrengthWorkoutType(candidate.type))
       .filter((candidate) => candidate.id !== session.matchedWorkoutId)
       .filter((candidate) => !candidate.alreadyMatched);
   }
@@ -1621,9 +1617,7 @@ export class TrainingService {
     } else {
       const workout = await this.repo.findWorkoutById(input.workoutId, profileId);
       if (!workout) throw new WorkoutNotEligibleError("workout not found");
-      if (
-        canonicalizeWorkoutType(workout.type).classification !== "traditional-strength-training"
-      ) {
+      if (!isMatchableStrengthWorkoutType(workout.type)) {
         throw new WorkoutNotEligibleError();
       }
       if (workout.matchedDiarySession && workout.matchedDiarySession.id !== sessionId) {
@@ -1692,13 +1686,9 @@ export class TrainingService {
   ): Promise<void> {
     const session = await this.repo.getSession(sessionId, profileId);
     if (!session) return;
-    if (session.status !== SESSION_STATUS.COMPLETED) return;
-    if (session.entryMode === ENTRY_MODE.RETROSPECTIVE) return;
-    if (session.matchMethod === MATCH_METHOD.MANUAL) return;
-    if (session.matchMethod === MATCH_METHOD.DIRECT_BACKFILL) return;
-    if (session.matchStatus === MATCH_STATUS.UNMATCHED && session.matchMethod === MATCH_METHOD.AUTO) return;
+    if (autoMatchExclusionReason(session) !== null || await settledWithoutWatch(this.db, this.repo, session, profileId, deadlineMode)) return;
+    // The eligibility rule above excludes a missing live start; this narrows the type for the interval.
     if (session.webStartedAt === null) return;
-    if (session.matchStatus === MATCH_STATUS.MATCHED && session.matchedWorkoutId != null) return;
 
     const startAt = new Date(session.webStartedAt);
     const endAt = session.webEndedAt ? new Date(session.webEndedAt) : startAt;

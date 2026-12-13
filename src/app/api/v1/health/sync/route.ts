@@ -18,6 +18,7 @@ import {
 } from "@/modules/health/normalize-shortcut-range-payload";
 import { errorKind, logEvent } from "@/lib/logger";
 import { healthSyncRepositoryForProfile } from "@/modules/health/health.repository";
+import { profileRepository } from "@/modules/profile/profile.repository";
 import { enforceAuthRequestLimit } from "@/modules/auth/access";
 import { readBoundedRequestBytes } from "@/lib/http/request-body";
 
@@ -174,11 +175,19 @@ export async function POST(request: Request): Promise<Response> {
 
   try {
     const persistenceStartedAt = performance.now();
+    // Switched-off fields are dropped here, before anything is stored.
+    const preferences = await profileRepository.getHealthSyncPreferences(principal.profileId);
+    const healthRepository = healthSyncRepositoryForProfile(principal.profileId, undefined, {
+      restingHeartRate: preferences.restingHeartRate,
+      sleepDuration: preferences.sleepDuration,
+      walkingDistance: preferences.walkingDistance,
+      stepperSync: preferences.stepperSync,
+    });
     const result = rangeNormalized
-      ? await syncHealthData(parsed.data, healthSyncRepositoryForProfile(principal.profileId), normalized.originalDays, undefined, rangeNormalized.metricSamplesByDate, {
+      ? await syncHealthData(parsed.data, healthRepository, normalized.originalDays, undefined, rangeNormalized.metricSamplesByDate, {
         deferDependentRefresh: true,
       })
-      : await syncHealthData(parsed.data, healthSyncRepositoryForProfile(principal.profileId), normalized.originalDays, undefined, undefined, {
+      : await syncHealthData(parsed.data, healthRepository, normalized.originalDays, undefined, undefined, {
         deferDependentRefresh: true,
       });
     const persistenceMs = Math.round(performance.now() - persistenceStartedAt);

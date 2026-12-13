@@ -21,6 +21,8 @@ export type ModelHealthDaySource = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  nutritionSource?: "phone" | "diary";
+  nutritionSourceRevision?: "nutrition-source-selection-v1";
   averageWalkingSpeedKmh: number | null;
   walkingDistanceKm: number | null;
   strengthTrainingMinutes: number | null;
@@ -368,6 +370,8 @@ export type ModelStatusDto = {
   productionCurrent: boolean;
   productionDirtyFromDate: string | null;
   latestModeledDate: string | null;
+  /** Display only: the latest saved complete day, even while it waits for a recalculation. */
+  savedLatestModeledDate?: string | null;
   modelVersion: string;
   calibrationStatus: PersonalizationCalibrationStatus | null;
   personalOffsetKcalPerDay: number | null;
@@ -383,6 +387,10 @@ export type ModelStatusDto = {
   currentLeanTissueKg: number | null;
   currentDynamicRmrKcalPerDay: number | null;
   currentModeledTdeeKcalPerDay: number | null;
+  /** A live worker is recalculating right now. Queued writes do not set this. */
+  refreshRunning?: boolean;
+  /** Next daily slot for a queued recalculation; null when nothing is waiting for a future slot. */
+  refreshScheduledFor?: string | null;
   continuityStatus: "resolved" | "awaiting-recovery";
   lastResolvedDate: string | null;
   recoveryRequired: boolean;

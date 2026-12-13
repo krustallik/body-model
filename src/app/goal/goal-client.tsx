@@ -6,14 +6,14 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AppNav } from "@/components/app-nav";
 import { HelpTip } from "@/components/help-tip";
-import { ModelStateSource } from "@/components/model-state-source";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
 import { ForecastChart } from "@/app/forecast/forecast-chart";
 import { attachObservedBodyFatPercent } from "@/app/forecast/forecast-chart-measurements";
-import { beginForecastRequest, formatDate, formatValue, forecastAccuracyEvidence, isCurrentForecastRequest, type PlanValues } from "@/modules/model-forecast/forecast-ui";
+import { beginForecastRequest, formatDate, formatValue, isCurrentForecastRequest, summarizeEnergyOverPeriod, type PlanValues } from "@/modules/model-forecast/forecast-ui";
 import { forecastChartLabels } from "@/modules/model-forecast/forecast-chart-data";
 import type { ModelStatusDto } from "@/modules/model-episodes/model-episode.types";
 import type { ProfileDto } from "@/modules/profile/profile.types";
+import type { NutritionRecommendationDetail } from "@/modules/nutrition-recommender/nutrition-recommender";
 import {
   buildGoalPlanningRequest,
   canOpenGoalPlanner,
@@ -22,9 +22,6 @@ import {
   recommendGoalFormNutrition,
   recommendGoalNutritionAtCalories,
   goalStatusPresentation,
-  goalScenarioModeLabel,
-  goalWarningLabel,
-  probabilityDefinition,
   type GoalFormErrors,
   type GoalFormValues,
 } from "@/modules/model-goal-planning/goal-planning-ui";
@@ -33,8 +30,10 @@ import { minimumGoalDate } from "@/modules/model-target-solver/goal-date";
 import styles from "./goal.module.css";
 import { goalSettingsFromForm, isGoalBrowserSettings } from "@/modules/browser-settings/planning-settings";
 import { GOAL_SETTINGS_KEY, readBrowserSettings, resetBrowserSettings, writeBrowserSettings } from "@/modules/browser-settings/versioned-settings";
+import { clearResultCache, GOAL_RESULT_CACHE_KEY, readResultCache, writeResultCache } from "@/modules/browser-settings/result-cache";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { OccupationalCategoryDescriptions, WorkCategoryHelper } from "@/components/work-category-helper";
+import { hasMissingModelPrerequisites, ModelPrerequisitesNotice, type ModelPrerequisitesView } from "@/components/model-prerequisites-notice";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
 
 type HistoricalDay = { date: string; modeledWeightKg: number | null; filteredWeightKg: number | null; fatMassKg: number | null; leanTissueKg: number | null; glycogenAssociatedMassKg: number | null; dataQuality: string };
@@ -59,11 +58,8 @@ function FieldError({ id, message }: { id: string; message?: string }) {
   return message ? <small id={id} className={styles.fieldError}>{message}</small> : null;
 }
 
-function MetricExplanation({ children, locale }: { children: ReactNode; locale: Locale }) {
-  return <details className={styles.metricExplanation}>
-    <summary>{locale === "uk" ? "Як читати" : "How to read"}</summary>
-    <p>{children}</p>
-  </details>;
+function MetricLabel({ children, help, helpLabel }: { children: ReactNode; help: ReactNode; helpLabel: string }) {
+  return <span className={styles.metricLabel}>{children}<HelpTip label={helpLabel}>{help}</HelpTip></span>;
 }
 
 function TextNumberField({ id, label, value, onChange, error, unit, min, max, step = "any", optional = false, help, helpLabel }: {
@@ -80,10 +76,6 @@ function PlanNumberField({ id, label, value, onChange, unit, min = 0, max, step 
   return <label className={styles.field} htmlFor={id}><span>{label}{unit ? ` (${unit})` : ""}{help && <HelpTip label={helpLabel}>{help}</HelpTip>}</span><input id={id} type="number" inputMode="decimal" value={Number.isNaN(value) ? "" : value} min={min} max={max} step={step} required onChange={(event) => onChange(event.currentTarget.valueAsNumber)} /></label>;
 }
 
-function percent(value: number, locale: Locale) {
-  return new Intl.NumberFormat(locale === "uk" ? "uk-UA" : "en-US", { style: "percent", maximumFractionDigits: 0 }).format(value);
-}
-
 function displayPlanValue(value: number, locale: Locale) {
   return Number.isFinite(value)
     ? new Intl.NumberFormat(locale === "uk" ? "uk-UA" : "en-US", { maximumFractionDigits: 1 }).format(value)
@@ -98,12 +90,45 @@ function nutritionLimitationText(code: string, uk: boolean): string {
     "target-rate-review": { uk: "Заданий темп перевищує довідковий орієнтир продукту; це не медична межа й не блокує сценарій.", en: "The requested pace exceeds a product review guideline; this is not a medical limit and does not block the scenario." },
     "adult-guidance-only": { uk: "Загальна макрорекомендація не адаптована для віку до 18 років.", en: "This general macro guidance is not tailored for people under 18." },
     "older-adult-guidance-not-modeled": { uk: "Спеціальні рекомендації для людей 65+ не моделюються.", en: "Specific guidance for people 65+ is not modeled." },
-    "body-composition-and-clinical-context-not-modeled": { uk: "Рекомендація не враховує склад тіла або клінічний контекст.", en: "The recommendation does not account for body composition or clinical context." },
+    "body-composition-unavailable": { uk: "Складу тіла немає, тому білок розраховано за загальною вагою.", en: "Body composition is unavailable, so protein was calculated from total body weight." },
+    "energy-balance-from-goal-direction": { uk: "Очікувану витрату не вдалося визначити, тому дефіцит чи профіцит оцінено за напрямом цілі.", en: "Expected expenditure was unavailable, so deficit or surplus was inferred from the goal direction." },
     "protein-energy-bound": { uk: "Білок обмежено діапазоном 10–35% енергії; персональна ціль у грамах вийшла за нього.", en: "Protein was kept within 10–35% of energy; the weight-based target in grams fell outside that range." },
     "invalid-input": { uk: "Частина профільних даних невалідна, тому рекомендація має обмеження.", en: "Some profile inputs are invalid, which limits this recommendation." },
   };
   const value = text[code];
   return value ? (uk ? value.uk : value.en) : code;
+}
+
+function nutritionExplanation(detail: NutritionRecommendationDetail, uk: boolean, locale: string): string {
+  const per = (value: number | null) => (value === null ? "—" : value.toLocaleString(locale, { maximumFractionDigits: 1 }));
+  const basis = detail.proteinBasis === "fat-free-mass"
+    ? (uk ? `Білок — від нежирної маси тіла ${per(detail.fatFreeMassKg)} кг (${per(detail.proteinPerKgFatFreeMass)} г/кг), з урахуванням тренувань.`
+        : `Protein is based on fat-free mass of ${per(detail.fatFreeMassKg)} kg (${per(detail.proteinPerKgFatFreeMass)} g/kg) and your training.`)
+    : (uk ? `Білок — від загальної ваги (${per(detail.proteinPerKgBodyWeight)} г/кг), з урахуванням тренувань.`
+        : `Protein is based on total body weight (${per(detail.proteinPerKgBodyWeight)} g/kg) and your training.`);
+  const balance = detail.energyBalance === "deficit"
+    ? (uk ? "Дефіцит: білок підвищено, щоб зберегти м'язи, жири близькі до мінімуму, решту займають вуглеводи."
+        : "Deficit: protein is raised to protect muscle, fat sits near its minimum, carbohydrate takes the rest.")
+    : detail.energyBalance === "surplus"
+      ? (uk ? "Профіцит: білок і жири стабільні, додаткова енергія йде у вуглеводи."
+          : "Surplus: protein and fat stay steady, the extra energy goes to carbohydrate.")
+      : (uk ? "Підтримка: білок і жири стабільні, решту займають вуглеводи."
+          : "Maintenance: protein and fat stay steady, carbohydrate takes the rest.");
+  return `${balance} ${basis}`;
+}
+
+type CachedGoal = { result: GoalPlanningResponse; form: GoalFormValues };
+
+function isCachedGoal(value: unknown): value is CachedGoal {
+  if (!value || typeof value !== "object") return false;
+  const { result, form } = value as Partial<CachedGoal>;
+  return Boolean(result && typeof result === "object" && typeof (result as { status?: unknown }).status === "string"
+    && (result as { goal?: unknown }).goal && typeof (result as { goal?: unknown }).goal === "object"
+    && form && typeof form === "object" && (form as { plan?: unknown }).plan && typeof (form as { plan?: unknown }).plan === "object");
+}
+
+function formatCachedAt(iso: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale === "uk" ? "uk-UA" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 }
 
 export function GoalClient() {
@@ -114,12 +139,14 @@ export function GoalClient() {
   const [initialized, setInitialized] = useState(false);
   const [formErrors, setFormErrors] = useState<GoalFormErrors>({});
   const [result, setResult] = useState<GoalPlanningResponse | null>(null);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
   const [chartHistoryRange, setChartHistoryRange] = useState<"recent" | "full">("recent");
   const [chartMetric, setChartMetric] = useState<"physiologicalBodyWeightKg" | "fatMassKg">("physiologicalBodyWeightKg");
   const [contextLoad, setContextLoad] = useState<{
     key: symbol;
     status: "ready" | "no-active-episode" | "error";
     error?: string;
+    prerequisites?: ModelPrerequisitesView;
   } | null>(null);
   const [contextLoadAttempt, setContextLoadAttempt] = useState(0);
   const [refreshPending, setRefreshPending] = useState(false);
@@ -147,10 +174,10 @@ export function GoalClient() {
       if (controller.signal.aborted) return;
       if (!response.ok) {
         if (response.status === 404) {
-          const body = await response.clone().json().catch(() => null) as { error?: string } | null;
+          const body = await response.clone().json().catch(() => null) as { error?: string; prerequisites?: ModelPrerequisitesView } | null;
           if (controller.signal.aborted) return;
           if (body?.error === "no_active_episode") {
-            setContextLoad({ key: requestKey, status: "no-active-episode" });
+            setContextLoad({ key: requestKey, status: "no-active-episode", ...(body.prerequisites ? { prerequisites: body.prerequisites } : {}) });
             return;
           }
         }
@@ -186,7 +213,16 @@ export function GoalClient() {
       } else {
         setForm(initial.form);
       }
-      setResult(null);
+      // The last calculated plan survives leaving the page; edits clear it.
+      const cached = readResultCache(GOAL_RESULT_CACHE_KEY, isCachedGoal);
+      if (cached) {
+        setForm(cached.value.form);
+        setResult(cached.value.result);
+        setCachedAt(cached.savedAt);
+        calculationSubmittedRef.current = true;
+      } else {
+        setResult(null);
+      }
       setError(null);
       setFormErrors({});
       setInitialized(true);
@@ -255,11 +291,13 @@ export function GoalClient() {
   function updateForm<K extends keyof GoalFormValues>(key: K, value: GoalFormValues[K]) {
     inputRevisionRef.current += 1;
     setForm((current) => ({ ...current, [key]: value }));
+    clearResultCache(GOAL_RESULT_CACHE_KEY); setCachedAt(null);
     setResult(null); setError(null); setFormErrors({});
   }
   function updatePlan<K extends keyof PlanValues>(key: K, value: PlanValues[K]) {
     inputRevisionRef.current += 1;
     setForm((current) => ({ ...current, plan: { ...current.plan, [key]: value } }));
+    clearResultCache(GOAL_RESULT_CACHE_KEY); setCachedAt(null);
     setResult(null); setError(null); setFormErrors({});
   }
 
@@ -270,6 +308,7 @@ export function GoalClient() {
     const initial = initialGoalFormWithRecommendation(context.status.latestModeledDate, context.status, context.latestCompletedLocalDate, context.profile ?? null);
     skipSettingsWrite.current = true;
     setForm(initial.form);
+    clearResultCache(GOAL_RESULT_CACHE_KEY); setCachedAt(null);
     setResult(null); setError(null); setFormErrors({});
   }
 
@@ -299,7 +338,11 @@ export function GoalClient() {
       const response = await fetch("/api/goal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(built.request), signal: controller.signal });
       if (!response.ok) throw new Error(await responseError(response, locale));
       const next = await response.json() as GoalPlanningResponse;
-      if (isCurrentForecastRequest(requestRef.current, requestId)) setResult(next);
+      if (isCurrentForecastRequest(requestRef.current, requestId)) {
+        setResult(next);
+        setCachedAt(null);
+        writeResultCache(GOAL_RESULT_CACHE_KEY, { result: next, form: { ...form, plan: { ...form.plan, ...referenceNutrition } } });
+      }
     } catch (reason) {
       if (!controller.signal.aborted && isCurrentForecastRequest(requestRef.current, requestId)) setError(reason instanceof Error ? reason.message : uk ? "Не вдалося розрахувати ціль." : "Could not calculate the goal.");
     } finally {
@@ -309,17 +352,16 @@ export function GoalClient() {
   }
 
   const statusCopy = result ? goalStatusPresentation(result.status, locale) : null;
-  const accuracyEvidence = forecastAccuracyEvidence(locale);
   const displayCalories = typeof result?.control.solvedCaloriesKcal === "number"
     && Number.isFinite(result.control.solvedCaloriesKcal) && result.control.solvedCaloriesKcal > 0
     ? result.control.solvedCaloriesKcal : null;
   const showPlanCenter = Boolean(result && ["solved", "solved-at-boundary", "numerically-limited"].includes(result.status) && displayCalories !== null);
-  const probabilityCopy = result ? probabilityDefinition(result, locale) : null;
-  const interval = result?.terminal?.attainment.probabilityMonteCarloInterval;
   const latestModeledDate = context?.status.latestModeledDate ?? null;
   const canPlan = canOpenGoalPlanner(latestModeledDate);
+  const expectedExpenditure = result?.forecast && Array.isArray(result.forecast.dates)
+    ? summarizeEnergyOverPeriod(result.forecast)?.tdee.mean ?? null : null;
   const nutritionRecommendation = context && displayCalories !== null && showPlanCenter
-    ? recommendGoalNutritionAtCalories(form, displayCalories, latestModeledDate, context.status, context.profile ?? null)
+    ? recommendGoalNutritionAtCalories(form, displayCalories, latestModeledDate, context.status, context.profile ?? null, expectedExpenditure)
     : null;
   const nutritionLimitations = nutritionRecommendation?.limitations ?? [];
   const chartLabels = result?.forecast
@@ -328,10 +370,12 @@ export function GoalClient() {
 
   return <main className={styles.page}>
     <div className={styles.topbar}><Link className={styles.brand} href="/dashboard">BodyCast<span>{uk ? "Планувальник цілі" : "Goal planner"}</span></Link><AppNav active="goal" /></div>
-    <header className={styles.hero}><div><p className={styles.eyebrow}>{uk ? "Сценарій · не припис" : "Scenario · not a prescription"}</p><h1>{uk ? "Перевірте шлях до цілі" : "Explore a path to your goal"}</h1><p>{uk ? "Порівняйте бажану вагу з розрахованою траєкторією, імовірністю та межами прогнозу." : "Compare your target weight with the modeled trajectory, attainment estimate, and forecast limits."}</p></div><div className={styles.statePill}><span className={solving ? styles.pulse : undefined} />{solving ? (uk ? "Розраховуємо…" : "Solving…") : (uk ? "Гіпотетичний план" : "Hypothetical plan")}</div></header>
+    <header className={styles.hero}><div><p className={styles.eyebrow}>{uk ? "Сценарій · не припис" : "Scenario · not a prescription"}</p><h1>{uk ? "Перевірте шлях до цілі" : "Explore a path to your goal"}</h1><p>{uk ? "Порівняйте бажану вагу з розрахованою траєкторією та межами прогнозу." : "Compare your target weight with the modeled trajectory and forecast limits."}</p></div><div className={styles.statePill}><span className={solving ? styles.pulse : undefined} />{solving ? (uk ? "Розраховуємо…" : "Solving…") : (uk ? "Гіпотетичний план" : "Hypothetical plan")}</div></header>
 
     {loadingContext && <section className={styles.loadingCard} aria-live="polite"><div className={styles.spinner} /><strong>{refreshPending ? (uk ? "Модель оновлюється. Перевіряємо готовність…" : "Model updating. Checking readiness…") : (uk ? "Завантажуємо поточний стан моделі" : "Loading current model state")}</strong></section>}
-    {!loadingContext && noActiveEpisode && <section className={styles.errorCard} role="status"><strong>{uk ? "Активної моделі ще немає" : "No active model yet"}</strong><p>{uk ? "Щоб побудувати ціль, спочатку додайте історичні дані та розрахуйте модель." : "Add history and calculate a model before planning a goal."}</p><p><Link href="/history">{uk ? "Відкрити історію" : "Open History"}</Link> · <Link href="/forecast">{uk ? "Відкрити Forecast і розрахувати модель" : "Open Forecast and calculate a model"}</Link></p></section>}
+    {!loadingContext && noActiveEpisode && <section className={styles.errorCard} role="status"><strong>{uk ? "Активної моделі ще немає" : "No active model yet"}</strong>{hasMissingModelPrerequisites(currentContextLoad?.prerequisites)
+      ? <ModelPrerequisitesNotice prerequisites={currentContextLoad.prerequisites} uk={uk} classNames={{ list: styles.needsList }} />
+      : <p>{uk ? "Щоб побудувати ціль, потрібна модель. Для першої моделі історії не потрібно: достатньо профілю й одного зважування. Запустіть її на сторінці «Прогноз»." : "A model is needed to plan a goal. A first model needs no history, only your profile and one weigh-in. Start it on the Forecast page."}</p>}<p><Link href="/history">{uk ? "Відкрити історію" : "Open History"}</Link> · <Link href="/forecast">{uk ? "Відкрити Forecast і розрахувати модель" : "Open Forecast and calculate a model"}</Link></p></section>}
     {!loadingContext && contextLoadError && <section className={styles.errorCard} role={refreshPending ? "status" : "alert"}><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : (uk ? "Стан моделі не завантажено" : "Model state did not load")}</strong><p>{contextLoadError}</p><button type="button" onClick={() => setContextLoadAttempt((attempt) => attempt + 1)}>{uk ? "Спробувати ще раз" : "Try again"}</button></section>}
     {!loadingContext && contextReady && initialized && !canPlan && <section className={styles.errorCard} role="status"><strong>{uk ? "Немає змодельованого стану" : "No modeled state yet"}</strong><p>{uk ? "Активна модель є, але останній змодельований день ще недоступний. Додайте історію й розрахуйте модель, перш ніж будувати ціль." : "There is an active model, but the latest modeled day is not available yet. Add history and calculate the model before planning a goal."}</p><p><Link href="/forecast">{uk ? "Перейти до прогнозу / запуску моделі" : "Go to forecast / start model"}</Link> · <Link href="/history">{uk ? "Історія" : "History"}</Link></p></section>}
     {!loadingContext && contextReady && initialized && canPlan && latestModeledDate && <div className={`${styles.workspace} ${result ? styles.hasResult : ""}`}>
@@ -347,15 +391,7 @@ export function GoalClient() {
       <section className={styles.formSection}><div className={styles.sectionHeading}><div><span>02</span><h2>{uk ? "Межі планування" : "Planning bounds"}<HelpTip label={uk ? "Пояснення меж планування" : "Explain planning bounds"}>{uk ? "Це діапазон, у якому планувальник шукає рішення. Мінімум і максимум — не рекомендація з’їдати саме стільки." : "This is the range the planner searches. The minimum and maximum are not recommendations to eat those amounts."}</HelpTip></h2></div><p>{uk ? "Умови пошуку, не фізіологічні чи медичні межі." : "Search settings, not physiological or medical limits."}</p></div><div className={styles.formGrid}>
         <TextNumberField id="minCaloriesKcal" label={uk ? "Мінімум енергії" : "Minimum calories"} unit={uk ? "ккал" : "kcal"} helpLabel={uk ? "Пояснення мінімуму калорій" : "Explain minimum calories"} help={uk ? "Нижня межа, нижче якої solver не шукатиме. Це не рекомендація з’їдати цей мінімум." : "The lower bound for the solver search. It is not a recommendation to eat this minimum."} value={form.minCaloriesKcal} min={0.1} error={formErrors.minCaloriesKcal} onChange={(value) => updateForm("minCaloriesKcal", value)} />
         <TextNumberField id="maxCaloriesKcal" label={uk ? "Максимум енергії" : "Maximum energy"} unit={uk ? "ккал" : "kcal"} help={uk ? "Верхня межа пошуку. Якщо ціль недосяжна всередині цих меж, результат покаже найближчий край, а не вигадане значення." : "Upper search bound. If the target is unreachable within the bounds, the result shows the nearest edge instead of inventing a value."} value={form.maxCaloriesKcal} min={0.1} error={formErrors.maxCaloriesKcal} onChange={(value) => updateForm("maxCaloriesKcal", value)} />
-      </div><details className={styles.optional}><summary>{uk ? "Додаткові межі макронутрієнтів" : "Optional macronutrient bounds"}</summary><p>{uk ? "Порожнє поле означає «межу не задано». Явний нуль залишається нулем." : "Blank means no bound was supplied. An explicit zero remains zero."}</p><div className={styles.formGrid}>
-        {(["Protein", "Fat", "Carbs"] as const).flatMap((macro) => {
-          const prefix = macro === "Carbs" ? "Carbs" : macro;
-          const minKey = `min${prefix}G` as keyof Pick<GoalFormValues, "minProteinG" | "minFatG" | "minCarbsG">;
-          const maxKey = `max${prefix}G` as keyof Pick<GoalFormValues, "maxProteinG" | "maxFatG" | "maxCarbsG">;
-          const label = macro === "Carbs" ? (uk ? "вуглеводів" : "carbohydrate") : macro === "Protein" ? (uk ? "білків" : "protein") : (uk ? "жирів" : "fat");
-          return [<TextNumberField key={minKey} id={minKey} label={`${uk ? "Мінімум" : "Minimum"} ${label}`} unit={uk ? "г" : "g"} value={form[minKey]} min={0} optional error={formErrors[minKey]} onChange={(value) => updateForm(minKey, value)} />, <TextNumberField key={maxKey} id={maxKey} label={`${uk ? "Максимум" : "Maximum"} ${label}`} unit={uk ? "г" : "g"} value={form[maxKey]} min={0} optional error={formErrors[maxKey]} onChange={(value) => updateForm(maxKey, value)} />];
-        })}
-      </div></details></section>
+      </div></section>
 
       <section className={styles.formSection}><div className={styles.sectionHeading}><div><span>03</span><h2>{uk ? "Майбутня активність" : "Future activity"}</h2></div><p>{uk ? "Активність задається сценарієм і не оптимізується разом із калоріями." : "Activity is set by your scenario and is not optimized with calories."}</p></div><div className={styles.modeGrid}><button type="button" aria-pressed={form.mode === "target-centered"} onClick={() => updateForm("mode", "target-centered")}><strong>{uk ? "Гнучкий сценарій" : "Flexible scenario"}</strong><span>{uk ? "Поведінка змінюється навколо плану." : "Behavior varies around the plan."}</span></button><button type="button" aria-pressed={form.mode === "fixed"} onClick={() => updateForm("mode", "fixed")}><strong>{uk ? "Точний сценарій" : "Exact scenario"}</strong><span>{uk ? "План повторюється без відхилень." : "The plan repeats without variation."}</span></button></div><div className={styles.formGrid}>
         <PlanNumberField id="averageSteps" label={uk ? "Середні кроки" : "Average steps"} unit={uk ? "на день" : "per day"} helpLabel={uk ? "Пояснення кроків" : "Explain steps"} help={uk ? "Середнє очікуване значення за день." : "Your expected average number of steps per day."} value={form.plan.averageStepsPerDay} max={100000} step={100} onChange={(value) => updatePlan("averageStepsPerDay", value)} />
@@ -394,68 +430,13 @@ export function GoalClient() {
       <div className={styles.submitRow}><div><strong>{uk ? "Розрахунок може тривати кілька секунд." : "The solve may take several seconds."}</strong><span>{uk ? "Поки обчислення триває, дочекайтеся результату перед новим запуском." : "Wait for this calculation to finish before starting another."}</span></div><button type="submit" aria-busy={solving} disabled={solving}>{solving ? (uk ? "Рахуємо сценарій…" : "Calculating scenario…") : (uk ? "Розрахувати сценарій" : "Calculate scenario")}</button></div>
     </form>}
     {error && <section className={styles.errorCard} role="alert"><strong>{uk ? "План не розраховано" : "Plan was not calculated"}</strong><p>{error}</p></section>}
-    {solving && <section className={styles.loadingCard} aria-live="polite"><div className={styles.spinner} /><strong>{uk ? "Перевіряємо межі, траєкторії та фінальну числову якість" : "Checking bounds, trajectories, and final numerical quality"}</strong><span>{uk ? "Ми не послаблюємо 128/512 траєкторій заради швидшого інтерфейсу." : "The 128/512 path verification is not weakened for UI speed."}</span></section>}
+    {solving && <section className={styles.loadingCard} aria-live="polite"><div className={styles.spinner} /><strong>{uk ? "Перевіряємо межі, траєкторії та фінальну числову якість" : "Checking bounds, trajectories, and final numerical quality"}</strong></section>}
       </section>
       <section className={styles.resultColumn} aria-label={uk ? "Результат цілі" : "Goal result"}>
         {!result && !solving && <section className={styles.emptyResult}><span>{uk ? "Що покаже розрахунок" : "What the result shows"}</span><strong>{uk ? "Ціль, траєкторія та ймовірність" : "Target, trajectory, and attainment"}</strong><p>{uk ? "Після розрахунку тут з’являться медіанний результат, інтервали невизначеності та графік із цільовою датою." : "After calculation, the median outcome, uncertainty ranges, and target-date chart appear here."}</p></section>}
-    {result && statusCopy && <section className={`${styles.statusCard} ${styles[statusCopy.tone]}`}><p className={styles.eyebrow}>{uk ? "Результат планування" : "Planning result"}</p><h2>{statusCopy.title}</h2><p>{statusCopy.detail}</p></section>}
-    {result && <section className={`${styles.statusCard} ${styles.warning}`} role="note"><p className={styles.eyebrow}>{uk ? "Перевірка прогнозу" : "Forecast evidence"}</p><h2>{accuracyEvidence.title}</h2><p>{accuracyEvidence.detail}</p></section>}
+    {result && cachedAt && <p className={styles.cachedNote} role="status">{uk ? `Розраховано раніше · ${formatCachedAt(cachedAt, locale)}` : `Calculated earlier · ${formatCachedAt(cachedAt, locale)}`}</p>}
+    {result && statusCopy && statusCopy.tone !== "success" && <section className={`${styles.statusCard} ${styles[statusCopy.tone]}`} role="status"><h2>{statusCopy.title}</h2><p>{statusCopy.detail}</p></section>}
     {result && <>
-      <section className={styles.summaryGrid} aria-label={uk ? "Основний результат" : "Goal result summary"}>
-        <article className={styles.attainmentMetric}>
-          <span>{uk ? "Досягнення цілі" : "Target attainment"}</span>
-          <strong>{result.terminal ? percent(result.terminal.attainment.probability, locale) : "—"}</strong>
-          <small>{probabilityCopy ?? (uk ? "Частка фінальних симуляцій, що відповідають вашій цілі." : "Share of final simulations that meet your target.")}</small>
-          <MetricExplanation locale={locale}>{uk
-            ? "Це частка змодельованих фінальних результатів, які відповідають напрямку цілі: для зниження ваги — ціль або нижче, для набору — ціль або вище, для підтримки — у межах заданого допуску. Це результат сценарію, а не гарантія і не шанс того, що сама модель правильна."
-            : "This is the share of modeled final outcomes that meet the target direction: for weight loss, at or below the target; for gain, at or above it; for maintenance, within the set tolerance. It describes this scenario, not a guarantee or the probability that the model itself is correct."}</MetricExplanation>
-        </article>
-        <article className={styles.medianMetric}>
-          <span>{uk ? `Медіана на ${formatDate(result.goal.goalDate, { year: "numeric" }, locale)}` : `Median on ${formatDate(result.goal.goalDate, { year: "numeric" }, locale)}`}</span>
-          <strong>{result.terminal ? formatValue(result.terminal.median, "kg", locale) : "—"}</strong>
-          <small>{result.terminal ? `${uk ? "Відхилення" : "Residual"}: ${result.terminal.targetErrorKg >= 0 ? "+" : ""}${result.terminal.targetErrorKg.toFixed(2)} kg` : (uk ? "Фінальний Forecast недоступний" : "Final Forecast unavailable")}</small>
-          <MetricExplanation locale={locale}>{uk
-            ? "Медіана — середина змодельованих результатів на дату цілі: приблизно половина симуляцій дала нижче значення, половина — вище. Це не середнє арифметичне, не обіцянка точного ранкового зважування і не окрема виміряна вага."
-            : "The median is the midpoint of modeled outcomes on the goal date: about half of the simulations are lower and half are higher. It is not the arithmetic average, a promise about a morning weigh-in, or a measured weight."}</MetricExplanation>
-        </article>
-        <article className={styles.rangeMetric}>
-          <span>{uk ? "Прогнозний діапазон 5–95%" : "Predictive 5–95% range"}</span>
-          <strong>{result.terminal ? `${formatValue(result.terminal.p05, "kg", locale)}–${formatValue(result.terminal.p95, "kg", locale)}` : "—"}</strong>
-          <small>{uk ? "Центральні 90% змодельованих результатів." : "Central 90% of modeled outcomes."}</small>
-          <MetricExplanation locale={locale}>{uk
-            ? "Межі 5-го і 95-го перцентилів показують розкид центральної частини змодельованих фінальних значень. Це не гарантійний коридор: частина симуляцій може бути за його межами. Діапазон не враховує всі можливі похибки моделі чи звичайний шум вагів."
-            : "The 5th and 95th percentile bounds show the spread of the central part of modeled final values. This is not a guaranteed corridor; some simulations can fall outside it. The range does not capture every possible model error or ordinary scale noise."}</MetricExplanation>
-        </article>
-        <article className={styles.caloriesMetric}>
-          <span>{uk ? "Калорійність, яку обрав solver" : "Calories selected by the solver"}</span>
-          <strong>{showPlanCenter ? `${displayPlanValue(displayCalories!, locale)} ${uk ? "ккал/день" : "kcal/day"}` : "—"}</strong>
-          <small>{showPlanCenter ? (uk ? `Центр у заданих межах · крок пошуку ≈${result.numerical.practicalResolutionKcal} ккал` : `Center within your bounds · search step ≈${result.numerical.practicalResolutionKcal} kcal`) : (uk ? "Центр не підтримується цим статусом" : "A plan center is not available for this status")}</small>
-          <MetricExplanation locale={locale}>{uk
-            ? "Це підібране добове значення енергії, за якого медіанна траєкторія наближається до цілі в заданих вами умовах. Пошук має практичний крок, показаний під значенням, а межі задаєте ви. Це не медичний припис і не гарантія результату. Окрема рекомендація білків, жирів і вуглеводів нижче використовує цей центр."
-            : "This is the selected daily energy value at which the median trajectory approaches the target under your assumptions. The search has the practical step shown below, and you set its bounds. This is not medical advice or a guarantee. The separate protein, fat, and carbohydrate recommendation below uses this center."}</MetricExplanation>
-        </article>
-      </section>
-      {result.terminal && interval && <section className={styles.uncertaintyCard} aria-labelledby="goal-probability-uncertainty-heading">
-        <div className={styles.uncertaintyMain}>
-          <p className={styles.eyebrow}>{uk ? "Точність оцінки" : "Estimate precision"}</p>
-          <strong id="goal-probability-uncertainty-heading">{uk ? "Скільки симуляцій досягли цілі" : "How many simulations met the target"}</strong>
-          <span className={styles.simulationCount}>{uk
-            ? `${result.terminal.attainment.successes} із ${result.terminal.attainment.sampleCount} симуляцій · ${percent(result.terminal.attainment.probability, locale)}`
-            : `${result.terminal.attainment.successes} of ${result.terminal.attainment.sampleCount} simulations · ${percent(result.terminal.attainment.probability, locale)}`}</span>
-        </div>
-        <div className={styles.uncertaintyDetail}>
-          <p>{uk
-            ? `Змодельована частка — ${percent(result.terminal.attainment.probability, locale)}. Через скінченну кількість симуляцій оцінка має 95% числовий інтервал: ${percent(interval.lower, locale)}–${percent(interval.upper, locale)}.`
-            : `The modeled share is ${percent(result.terminal.attainment.probability, locale)}. Because the simulation count is finite, its 95% numerical interval is ${percent(interval.lower, locale)}–${percent(interval.upper, locale)}.`}</p>
-          <details className={styles.metricExplanation}>
-            <summary>{uk ? "Чому є інтервал" : "Why there is an interval"}</summary>
-            <p>{uk
-              ? "Якби ми знову виконали скінченну кількість симуляцій, отримана частка могла б трохи відрізнятися. Wilson Monte Carlo interval описує цю похибку оцінювання частки (а не ваги). Він не показує ймовірність правильності моделі й не охоплює всі її припущення та обмеження."
-              : "If we ran a finite set of simulations again, the share could differ slightly. The Wilson Monte Carlo interval describes this sampling error in the estimated share, not weight. It is not the probability that the model is correct and does not cover all model assumptions and limitations."}</p>
-          </details>
-          <span className={styles.intervalValue}>{uk ? "95% інтервал Monte Carlo" : "95% Monte Carlo interval"}: {percent(interval.lower, locale)}–{percent(interval.upper, locale)}</span>
-        </div>
-      </section>}
       {result.forecast && chartLabels && <section className={`${styles.chartPanel} ${styles.goalChart}`} aria-labelledby="goal-trajectory-heading">
         <div className={styles.chartHeading}>
           <div><p className={styles.eyebrow}>{uk ? "Історія → сценарій → ціль" : "History → scenario → target"}</p><h2 id="goal-trajectory-heading">{chartMetric === "physiologicalBodyWeightKg" ? (uk ? "Траєкторія ваги" : "Weight trajectory") : (uk ? "Траєкторія жирової маси" : "Fat-mass trajectory")}</h2></div>
@@ -483,6 +464,29 @@ export function GoalClient() {
           ? (uk ? "Фактична серія жирової маси розрахована з ваги та записаного відсотка жиру; пунктир — модель від InBody, з дати кожного звіту; до першого звіту її немає. Ціль задана для ваги, тому на цьому графіку її немає." : "Observed fat mass is derived from recorded weight and body-fat percentage; the dashed line is the model from InBody, starting at each report, and there is none before the first report. The goal is defined for body weight, so it is not shown on this chart.")
           : (uk ? "Вага з вагів — вимірювання; пунктирна оцінка моделі — історична. Маркер цілі є майбутнім припущенням. Смуги показують невизначеність прогнозу." : "Scale readings are measurements; the dashed model estimate is historical. The goal marker is a future assumption. Shaded bands show forecast uncertainty.")}</p>
       </section>}
+      <section className={styles.summaryGrid} aria-label={uk ? "Основний результат" : "Goal result summary"}>
+        <article className={styles.medianMetric}>
+          <MetricLabel helpLabel={uk ? "Пояснення медіани" : "Explain the median"} help={uk
+            ? "Медіана — середина змодельованих результатів на дату цілі: приблизно половина симуляцій дала нижче значення, половина — вище. Це не середнє арифметичне і не обіцянка точного ранкового зважування."
+            : "The median is the midpoint of modeled outcomes on the goal date: about half of the simulations are lower and half are higher. It is not the arithmetic average or a promise about a morning weigh-in."}>{uk ? `Медіана на ${formatDate(result.goal.goalDate, { year: "numeric" }, locale)}` : `Median on ${formatDate(result.goal.goalDate, { year: "numeric" }, locale)}`}</MetricLabel>
+          <strong>{result.terminal ? formatValue(result.terminal.median, "kg", locale) : "—"}</strong>
+          <small>{result.terminal ? `${uk ? "Відхилення" : "Residual"}: ${result.terminal.targetErrorKg >= 0 ? "+" : ""}${result.terminal.targetErrorKg.toFixed(2)} kg` : (uk ? "Фінальний Forecast недоступний" : "Final Forecast unavailable")}</small>
+        </article>
+        <article className={styles.rangeMetric}>
+          <MetricLabel helpLabel={uk ? "Пояснення діапазону" : "Explain the range"} help={uk
+            ? "Межі 5-го і 95-го перцентилів показують розкид центральної частини змодельованих фінальних значень. Це не гарантійний коридор: частина симуляцій може бути за його межами."
+            : "The 5th and 95th percentile bounds show the spread of the central part of modeled final values. This is not a guaranteed corridor; some simulations can fall outside it."}>{uk ? "Прогнозний діапазон 5–95%" : "Predictive 5–95% range"}</MetricLabel>
+          <strong>{result.terminal ? `${formatValue(result.terminal.p05, "kg", locale)}–${formatValue(result.terminal.p95, "kg", locale)}` : "—"}</strong>
+          <small>{uk ? "Центральні 90% змодельованих результатів." : "Central 90% of modeled outcomes."}</small>
+        </article>
+        <article className={styles.caloriesMetric}>
+          <MetricLabel helpLabel={uk ? "Пояснення калорійності" : "Explain the calories"} help={uk
+            ? "Добове значення енергії, за якого медіанна траєкторія наближається до цілі в заданих вами умовах. Це не медичний припис і не гарантія результату."
+            : "The daily energy value at which the median trajectory approaches the target under your assumptions. This is not medical advice or a guarantee."}>{uk ? "Калорійність, яку обрав solver" : "Calories selected by the solver"}</MetricLabel>
+          <strong>{showPlanCenter ? `${displayPlanValue(displayCalories!, locale)} ${uk ? "ккал/день" : "kcal/day"}` : "—"}</strong>
+          <small>{showPlanCenter ? (uk ? `Центр у заданих межах · крок пошуку ≈${result.numerical.practicalResolutionKcal} ккал` : `Center within your bounds · search step ≈${result.numerical.practicalResolutionKcal} kcal`) : (uk ? "Центр не підтримується цим статусом" : "A plan center is not available for this status")}</small>
+        </article>
+      </section>
       {showPlanCenter && nutritionRecommendation && <section className={`${styles.chartPanel} ${styles.nutritionResult}`} aria-labelledby="goal-nutrition-result-heading">
         <div className={styles.chartHeading}><div><p className={styles.eyebrow}>{uk ? "Результат solver-а" : "Solver result"}</p><h2 id="goal-nutrition-result-heading">{uk ? "Рекомендоване харчування" : "Recommended nutrition"}</h2></div></div>
         <div className={styles.recommendedMacros} aria-label={uk ? "Планова калорійність і рекомендація БЖВ" : "Planned calories and macro recommendation"}>
@@ -491,12 +495,9 @@ export function GoalClient() {
           <article><span>{uk ? "Жири" : "Fat"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.fatG, locale)}</strong><small>{uk ? "г/день" : "g/day"}</small></article>
           <article><span>{uk ? "Вуглеводи" : "Carbs"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.carbsG, locale)}</strong><small>{uk ? "г/день" : "g/day"}</small></article>
         </div>
-        <p className={styles.recommendationNote}>{uk
-          ? "Білок розраховано за поточною вагою та типом тренувань; жири й вуглеводи розподіляють решту енергії в межах загальних дорослих орієнтирів. Додаткові межі Б/Ж/В вище обмежують пошук solver-а, але не змінюють цю окрему рекомендацію. Це не медичний припис."
-          : "Protein uses current weight and planned training; fat and carbohydrate split the remaining energy within general adult reference ranges. The optional gram limits above constrain the solver search but do not change this separate recommendation. This is not a medical prescription."}</p>
+        <p className={styles.recommendationNote}>{nutritionExplanation(nutritionRecommendation.detail, uk, locale)}</p>
         {nutritionLimitations.length > 0 && <ul className={styles.nutritionLimitations}>{nutritionLimitations.map((code) => <li key={code}>{nutritionLimitationText(code, uk)}</li>)}</ul>}
       </section>}
-      <section className={styles.detailGrid}><article><h2>{uk ? "Введені припущення" : "Submitted assumptions"}</h2><dl><div><dt>{uk ? "Ціль" : "Target"}</dt><dd>{result.goal.targetValueKg} kg · {result.goal.goalDate}</dd></div><div><dt>{uk ? "Межі калорій" : "Calorie bounds"}</dt><dd>{result.assumptions.constraints.minCaloriesKcal}–{result.assumptions.constraints.maxCaloriesKcal} kcal</dd></div><div><dt>{uk ? "Сценарій" : "Scenario"}</dt><dd>{goalScenarioModeLabel(result.assumptions.scenarioMode, locale)}</dd></div><div><dt>{uk ? "Середні кроки" : "Average steps"}</dt><dd>{new Intl.NumberFormat(uk ? "uk-UA" : "en-US").format(form.plan.averageStepsPerDay)} / {uk ? "день" : "day"}</dd></div><div><dt>{uk ? "Тренування" : "Training"}</dt><dd>{form.plan.strengthDaysPerWeek} × {form.plan.strengthTrainingMinutes} {uk ? "хв силових" : "min strength"} · {form.plan.otherTrainingDaysPerWeek} × {form.plan.otherTrainingMinutes} {uk ? "хв інших" : "min other"}</dd></div><div><dt>{uk ? "Робочі дні" : "Work days"}</dt><dd>{form.plan.plannedWork ? `${form.plan.workDaysPerWeek} / ${uk ? "тиждень" : "week"}` : "—"}</dd></div></dl></article><article><h2>{uk ? "Якість і обмеження" : "Quality and limitations"}</h2><ul><li>{uk ? "Як модель отримала поточний стан" : "How the model obtained the current state"}: {result.provenance.initialStateQuality ? <ModelStateSource value={result.provenance.initialStateQuality} uk={uk} /> : "—"}</li><li>{uk ? "Якість Forecast" : "Forecast quality"}: {result.numerical.forecastQuality ?? "—"}</li><li>{uk ? "Числова похибка solver-а" : "Solver tolerance"}: {result.numerical.solverToleranceKg} kg</li><li>{uk ? "Смуга ймовірності поблизу цілі" : "Near-target probability band"}: ±{result.numerical.goalToleranceKg} kg ({uk ? "технічне налаштування" : "engineering setting"})</li><li>{uk ? "Локальна чутливість" : "Local sensitivity"}: {result.numerical.localSensitivityKgPer100Kcal === null ? "—" : `${result.numerical.localSensitivityKgPer100Kcal.toFixed(2)} kg / 100 kcal`}</li>{result.warnings.map((warning) => <li key={warning}>{goalWarningLabel(warning, locale)}</li>)}</ul></article></section>
     </>}
       </section>
     </div>}

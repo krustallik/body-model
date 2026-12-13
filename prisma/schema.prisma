@@ -19,10 +19,23 @@ model Profile {
   sex                                               String?                                      @db.VarChar(6)
   dateOfBirth                                       DateTime?                                    @db.Date
   heightCm                                          Decimal?                                     @db.Decimal(6, 2)
+  /**
+   * Manually entered step length, used to estimate walking distance from steps.
+   */
+  stepLengthCm                                      Decimal?                                     @db.Decimal(5, 1)
   targetWeightKg                                    Decimal?                                     @db.Decimal(6, 2)
   targetDate                                        DateTime?                                    @db.Date
   autoAdvanceExercises                              Boolean                                      @default(false)
   healthSyncPreferences                            Json                                         @default("{\"weight\":true,\"bodyFatPercent\":true,\"calories\":true,\"protein\":true,\"fat\":true,\"carbs\":true,\"steps\":true,\"walkingSpeed\":true,\"walkingDistance\":true,\"trainingMinutes\":true,\"sleepDuration\":true,\"restingHeartRate\":true,\"watchForStrengthTraining\":true}")
+  calorieSourcePriority                            String                                       @default("phone") @db.VarChar(16)
+  nutritionGoalMode                                String?                                      @db.VarChar(16)
+  calorieGoalKcal                                  Float?
+  proteinGoalPercent                               Float?
+  fatGoalPercent                                   Float?
+  carbsGoalPercent                                 Float?
+  proteinGoalG                                     Float?
+  fatGoalG                                         Float?
+  carbsGoalG                                       Float?
   createdAt                                         DateTime                                     @default(now())
   updatedAt                                         DateTime                                     @updatedAt
   modelEpisodes                                     ModelEpisode[]
@@ -38,6 +51,8 @@ model Profile {
   stepperCreateOperations                           StepperCreateOperation[]
   bodyCompositionReferenceMeasurements              BodyCompositionReferenceMeasurement[]
   dailyHealthDataRecords                            DailyHealthData[]
+  calorieDiaryEntries                              CalorieDiaryEntry[]
+  calorieDiaryOperations                           CalorieDiaryOperation[]
   healthMetricSampleRecords                         HealthMetricSample[]
   heartRateSampleRecords                            HeartRateSample[]
   restingHeartRateSampleRecords                     RestingHeartRateSample[]
@@ -80,6 +95,50 @@ model Profile {
   exerciseLoadConfigurationRecords ExerciseLoadConfiguration[]
   trainingProgramVersionRecords    TrainingProgramVersion[]
   programExerciseRecords           ProgramExercise[]
+  CalorieAgentKey                                   CalorieAgentKey[]
+  food_catalog_corrections                          food_catalog_corrections[]
+  food_catalog_products                             food_catalog_products[]
+}
+
+/// Profile-owned diary entry with immutable product and nutrient snapshots.
+model CalorieDiaryEntry {
+  id                 Int      @id @default(autoincrement())
+  profileId          Int
+  date               String   @db.VarChar(10)
+  name               String   @db.VarChar(200)
+  brand              String?  @db.VarChar(120)
+  barcode            String?  @db.VarChar(32)
+  amount             Float
+  unit               String   @db.VarChar(2)
+  basisAmount        Float    @default(100)
+  caloriesKcalPer100 Float?
+  proteinGPer100     Float?
+  fatGPer100         Float?
+  carbsGPer100       Float?
+  source             String   @default("manual") @db.VarChar(24)
+  mealSlot           String   @default("snack") @db.VarChar(16)
+  portionLabel       String?  @db.VarChar(120)
+  portionAmount      Float?
+  portionCount       Float?
+  createdAt          DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+  profile            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, id])
+  @@index([profileId, date, id])
+}
+
+/// Idempotent create evidence scoped to its profile.
+model CalorieDiaryOperation {
+  id             Int      @id @default(autoincrement())
+  profileId      Int
+  idempotencyKey String   @db.VarChar(36)
+  requestDigest  String   @db.VarChar(64)
+  response       Json
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  profile        Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, idempotencyKey])
 }
 
 /// Durable source-refresh work that must finish before Unified can be published current.
@@ -511,6 +570,11 @@ model Workout {
    * Declared MS100 active kcal. Absent is distinct from zero.
    */
   manualActiveEnergyKcal                  Float?
+  /**
+   * Manual stepper workouts: whether a calorie-counting device was worn.
+   * Null means the question was not asked (older rows); it never subtracts steps.
+   */
+  manualDeviceWorn                        Boolean?
   supersededByWorkoutId                   Int?
   supersededAt                            DateTime?                                @db.Timestamptz(3)
   supersessionReason                      String?                                  @db.VarChar(80)
@@ -1715,4 +1779,100 @@ model AuthRateLimitBucket {
   windowStart BigInt
 
   @@index([windowStart])
+}
+
+model CalorieAgentKey {
+  id         String    @id @db.VarChar(36)
+  profileId  Int
+  lookupId   String    @unique @db.VarChar(24)
+  secretHash String    @db.VarChar(64)
+  name       String    @db.VarChar(80)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  lastUsedAt DateTime? @db.Timestamptz(3)
+  revokedAt  DateTime? @db.Timestamptz(3)
+  Profile    Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@index([profileId, revokedAt])
+}
+
+model food_catalog_corrections {
+  id                    BigInt                @id @default(autoincrement())
+  product_id            String
+  profile_id            Int?
+  previous              Json
+  changed               Json
+  created_at            DateTime              @default(now()) @db.Timestamptz(6)
+  food_catalog_products food_catalog_products @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  Profile               Profile?              @relation(fields: [profile_id], references: [id], onUpdate: NoAction)
+
+  @@index([product_id, created_at(sort: Desc)], map: "food_catalog_corrections_product_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
+model food_catalog_portions {
+  product_id            String
+  sort_order            Int
+  label                 String
+  amount                Float
+  food_catalog_products food_catalog_products @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([product_id, sort_order])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
+model food_catalog_products {
+  id                          String                     @id
+  name                        String
+  brand                       String?
+  barcode                     String?
+  unit                        String
+  calories_kcal               Float?
+  protein_g                   Float?
+  fat_g                       Float?
+  carbs_g                     Float?
+  source_id                   String
+  source_record_id            String
+  source_version              String
+  source_updated_at           DateTime                   @db.Timestamptz(6)
+  countries                   String[]                   @default([])
+  source_country_tags         String[]                   @default([])
+  source_barcode              String?
+  quality_flags               String[]                   @default([])
+  search_text                 String
+  profile_id                  Int?
+  created_at                  DateTime                   @default(now()) @db.Timestamptz(6)
+  updated_at                  DateTime                   @default(now()) @db.Timestamptz(6)
+  category                    String?
+  food_group                  String?
+  description                 String?
+  package_quantity            String?
+  labels                      String[]                   @default([])
+  ingredients                 String?
+  nutriscore                  String?                    @db.Char(1)
+  nova_group                  Int?                       @db.SmallInt
+  popularity                  Int                        @default(0)
+  duplicate_of                String?
+  search_tags                 String?
+  food_catalog_corrections    food_catalog_corrections[]
+  food_catalog_portions       food_catalog_portions[]
+  food_catalog_products       food_catalog_products?     @relation("food_catalog_productsTofood_catalog_products", fields: [duplicate_of], references: [id], onUpdate: NoAction)
+  other_food_catalog_products food_catalog_products[]    @relation("food_catalog_productsTofood_catalog_products")
+  Profile                     Profile?                   @relation(fields: [profile_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([source_id, source_record_id], map: "food_catalog_source_record_unique")
+  @@index([search_text], map: "food_catalog_name_prefix_idx")
+  @@index([search_text(ops: raw("gin_trgm_ops"))], map: "food_catalog_search_gin_idx", type: Gin)
+  @@index([search_tags(ops: raw("gin_trgm_ops"))], map: "food_catalog_search_tags_gin_idx", type: Gin)
+  @@index([source_id, source_version], map: "food_catalog_source_idx")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+
+model food_catalog_word_vocabulary {
+  word String @id
+  freq Int
+
+  @@index([word(ops: raw("gist_trgm_ops"))], map: "food_catalog_word_vocabulary_gist_idx", type: Gist)
 }

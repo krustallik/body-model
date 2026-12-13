@@ -1728,12 +1728,12 @@ describe("Apple Health sync with PostgreSQL", () => {
       expect(publishedQueue.completedGeneration).toBeLessThan(publishedQueue.requestedGeneration);
       expect(publishedQueue.leaseToken).not.toBeNull();
       // Health never publishes inline: once its dependencies are durable and its
-      // fences are clear it hands the stale shared candidate to the Training queue,
-      // whose worker publishes exactly once.
+      // fences are clear it hands the stale shared candidate to the Training queue
+      // for the profile daily slot, not a manual replay now.
       expect(await prisma.unifiedPublicationBlock.count({ where: { profileId: 1, source: "health" } })).toBe(0);
       const handedOff = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(handedOff.completedGeneration).toBeLessThan(handedOff.requestedGeneration);
-      expect(handedOff.manualRecalculationGeneration).toBeGreaterThan(0);
+      expect(handedOff.dueAt?.getTime()).toBeGreaterThan(Date.now());
       await prisma.$executeRaw`UPDATE "TrainingRefreshJob" SET "dueAt" = clock_timestamp(), "nextAttemptAt" = clock_timestamp() WHERE "profileId" = 1 AND "completedGeneration" < "requestedGeneration"`;
       await expect(processNextTrainingRefreshJob()).resolves.toBe(true);
       const publishedLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
@@ -2485,17 +2485,19 @@ describe("Apple Health sync with PostgreSQL", () => {
     });
     expect(persistedSnapshot.rawPayload).toEqual(sourceDay);
 
+    // A live worker lease means the Training replay is rewriting the saved rows now.
+    const liveLease = { leaseToken: "health-sync-live-lease", leaseUntil: new Date(Date.now() + 10 * 60_000) };
     await prisma.trainingRefreshJob.upsert({
       where: { profileId: 1 },
-      create: { profileId: 1, requestedGeneration: 1, completedGeneration: 0, dirtyFromDate: date, dirtyToDate: date },
-      update: { requestedGeneration: { increment: 1 }, dirtyFromDate: date, dirtyToDate: date },
+      create: { profileId: 1, requestedGeneration: 1, completedGeneration: 0, dirtyFromDate: date, dirtyToDate: date, ...liveLease },
+      update: { requestedGeneration: { increment: 1 }, dirtyFromDate: date, dirtyToDate: date, ...liveLease },
     });
     const edited = await repository.update(date, {
       workouts: [{ id: persistedManual.id, type: "Strength training", startAt, durationMinutes: 45, activeEnergyKcal: 220 }],
     });
     expect(edited?.workouts).toHaveLength(1);
-    // The just-written value is durable, but Health/Training publication is
-    // still pending so the UI's currentness gate must keep derived energy masked.
+    // The just-written value is durable, but the Training replay is still running
+    // so the UI's currentness gate must keep derived energy masked.
     expect(edited?.workouts[0]).toMatchObject({ id: persistedManual.id, activeEnergyKcal: null, manualEditable: true, energySource: "unavailable" });
     expect(await prisma.workout.findUniqueOrThrow({ where: { id: persistedManual.id }, select: { activeEnergyKcal: true } }))
       .toEqual({ activeEnergyKcal: 220 });
@@ -2639,7 +2641,8 @@ describe("Apple Health sync with PostgreSQL", () => {
         dirtyFromDate: oldDate,
         affectedSessionIds: [durableSession.id],
       });
-      await expect(getModelStatus(1, modelFixture.episodeId)).resolves.toMatchObject({ productionCurrent: false });
+      // The recovery generation only waits for its slot, so the saved model keeps serving.
+      await expect(getModelStatus(1, modelFixture.episodeId)).resolves.toMatchObject({ productionCurrent: true });
       expect(await prisma.unifiedPublicationBlock.findUnique({
         where: { profileId_source_sourceKey: { profileId: 1, source: "stepper", sourceKey } },
       })).not.toBeNull();

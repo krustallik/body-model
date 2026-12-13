@@ -24,6 +24,15 @@ afterEach(() => {
 });
 
 describe("AuthFlow", () => {
+  it("submits the sign-in form by POST and never names a field, so credentials cannot reach a URL", () => {
+    render(<AuthFlow mode="login" />);
+    const form = document.querySelector("form");
+    expect(form?.getAttribute("method")).toBe("post");
+    for (const input of document.querySelectorAll("form input")) {
+      expect(input.getAttribute("name")).toBeNull();
+    }
+  });
+
   it("asks before sending a password-change code and presents the expiry after sending", async () => {
     const fetchMock = vi.fn(async () => Response.json({ accepted: true }, { status: 202 }));
     vi.stubGlobal("fetch", fetchMock);

@@ -332,9 +332,9 @@
       "observationIds": ["FORECAST-01/resolved-history", "CALENDAR-01/spring-dst-range"],
       "databaseStateSuiteIds": ["postgres-model-episode-history-forecast"],
       "inputFiles": [
-        { "path": "tests/model-forecast-service.test.ts", "sha256": "7321edd0c80059519d1468d3bf8413792709d47cfd2c3bf2c89da80298ef1304" },
+        { "path": "tests/model-forecast-service.test.ts", "sha256": "34370c4983101cb4e1a2fad80bdfd5247d9d6aefaa6ccde94c661bb309774a38" },
         { "path": "tests/calendar-range.test.ts", "sha256": "dd68375caf224bcc3a69b8af928c51ab75fc4bf541398b1624a0d33db2a6bc9e" },
-        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "ead830b7fdd33ad3c6ecbe9bfcbf7662381fb29fb9a6c8342726e428734aa2c9" }
+        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "760f0aaf4f3197dd78893af03e274ca81f48995b88e33e72c5d24a60cdd75bb0" }
       ]
     },
     {
@@ -497,7 +497,7 @@
       "observationIds": [],
       "databaseStateSuiteIds": ["postgres-auth-multiuser", "postgres-health-sync-contracts"],
       "inputFiles": [
-        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "b04b894e4960545cfb6bc7ca7f4d34e23b1c1513eca4de591e2e418775e8a106" },
+        { "path": "tests/integration/health-sync.integration.test.ts", "sha256": "65a40c4ec0d4f03afa93b4117417e5d48e9631b625669f62b6027759f57b9404" },
         { "path": "tests/helpers/legacy-shortcut-owner.ts", "sha256": "d959e9033d0cc4cc612d515121fef6564277cf07737932c82600480b6af7cc63" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "62289dff873ee6dde74e042540c1a132ae00abb392d60814ace1e47c9360f7d6" },
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },

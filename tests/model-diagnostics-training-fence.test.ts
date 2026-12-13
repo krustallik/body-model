@@ -25,6 +25,7 @@ vi.mock("@/modules/model-diagnostics/model-diagnostics.repository", () => ({
   ModelDiagnosticsRepository: class {
     loadEvidence = repositories.loadEvidence;
   },
+  loadUnsavedWorkoutsSummary: async () => null,
 }));
 vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({
   ModelRecoveryRepository: class {
@@ -37,6 +38,8 @@ vi.mock("@/modules/model-diagnostics/model-diagnostics", () => ({
 }));
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   isTrainingRefreshPending: fence.pending,
+
+  isTrainingRefreshRunning: fence.pending,
   readTrainingRefreshVisibilityFence: fence.read,
   trainingRefreshFenceChanged: fence.changed,
   trainingRefreshWorkerOwnsGeneration: fence.owns,

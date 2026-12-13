@@ -25,6 +25,19 @@ export class ModelDiagnosticsRepository {
       this.client.dailyHealthData.count({ where: { profileId, date: { gte: recentFromDate, lte: recentToDate }, weightKg: { gt: 0 } } }),
       this.client.dailyHealthData.count({ where: { profileId, date: { gte: historyStartDate, lte: recentToDate }, weightKg: { gt: 0 } } }),
     ]);
+    // Days the user actually logged, read from source rows (not from modeled states, which skip gaps).
+    const diaryClient = this.client as unknown as { calorieDiaryEntry?: { findMany: (args: unknown) => Promise<Array<{ date: string }>> } };
+    const [phoneLoggedRows, diaryLoggedRows] = await Promise.all([
+      this.client.dailyHealthData.findMany({
+        where: { profileId, date: { gte: recentFromDate, lte: recentToDate }, caloriesKcal: { not: null } },
+        select: { date: true },
+      }),
+      diaryClient.calorieDiaryEntry?.findMany({
+        where: { profileId, date: { gte: recentFromDate, lte: recentToDate }, caloriesKcalPer100: { not: null } },
+        select: { date: true },
+      }) ?? Promise.resolve([]),
+    ]);
+    const recordedNutritionDayCount = new Set([...phoneLoggedRows, ...diaryLoggedRows].map((row) => row.date)).size;
     const unified = (this.client as unknown as { unifiedExperimentalPhysiologyState?: { findMany: (args: unknown) => Promise<unknown[]> } }).unifiedExperimentalPhysiologyState;
     const [energyRows, latestModeledDay, previousCalendarRows] = await Promise.all([
       this.client.dailyModelState.findMany({ where: { episodeId, date: { gte: recentFromDate, lte: recentToDate } }, orderBy: { date: "asc" }, select: { date: true, status: true, energyExpenditureKcal: true, dynamicRmrKcalPerDay: true } }),
@@ -81,16 +94,34 @@ export class ModelDiagnosticsRepository {
     const experimentalEnergySummary = energySummary
       ? { ...energySummary, recentTypicalMaintenanceKcalPerDay: recentAverageMaintenanceKcalPerDay }
       : null;
+    const energyWindows = ([7, 14, 28] as const).map((days) => {
+      if (latestEnergyDay === null) return { days, maintenanceKcalPerDay: null, restingKcalPerDay: null, eligibleDays: 0 };
+      const from = addCalendarDays(latestEnergyDay.date, -days + 1);
+      const inWindow = energySummaryDays.filter((day) => day.date >= from && day.date <= latestEnergyDay.date);
+      const tdee = inWindow.flatMap((day) => day.productionTdeeKcalPerDay === null ? [] : [day.productionTdeeKcalPerDay]);
+      const rmr = inWindow.flatMap((day) => day.dynamicRmrKcalPerDay === null ? [] : [day.dynamicRmrKcalPerDay]);
+      // Require at least half of the window so a couple of stray days are not shown as a period average.
+      const minimum = Math.ceil(days / 2);
+      const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
+      return {
+        days,
+        maintenanceKcalPerDay: tdee.length >= minimum ? mean(tdee) : null,
+        restingKcalPerDay: rmr.length >= minimum ? mean(rmr) : null,
+        eligibleDays: tdee.length,
+      };
+    });
     return {
       modeledDayCount,
       completeDayCount,
       incompleteDayCount: modeledDayCount - completeDayCount,
       observedNutritionDayCount,
+      recordedNutritionDayCount,
       imputedNutritionDayCount,
       unresolvedNutritionDayCount,
       weightObservationCount,
       fullHistoryWeightObservationCount,
       ...(experimentalEnergySummary === null ? {} : { experimentalEnergySummary }),
+      energyWindows,
       energyHistory: {
         latestModeledDay: latestModeledDay && (latestModeledDay.status === "complete" || latestModeledDay.status === "incomplete")
           ? { date: latestModeledDay.date, status: latestModeledDay.status, expenditureKcalPerDay: latestModeledDay.energyExpenditureKcal }
@@ -99,6 +130,33 @@ export class ModelDiagnosticsRepository {
       },
     };
   }
+}
+
+export type UnsavedWorkoutsSummary = { count: number; activeEnergyKcal: number | null; fromDate: string };
+
+/** Workouts recorded after the saved model's last day; their energy is not in the model yet. */
+export async function loadUnsavedWorkoutsSummary(
+  client: ModelDatabaseClient,
+  input: { profileId: number; afterDate: string },
+): Promise<UnsavedWorkoutsSummary | null> {
+  const rows = await client.workout.findMany({
+    where: {
+      profileId: input.profileId,
+      hiddenFromHistory: false,
+      supersededByWorkoutId: null,
+      dailyHealthData: { date: { gt: input.afterDate } },
+    },
+    select: { activeEnergyKcal: true, manualActiveEnergyKcal: true, dailyHealthData: { select: { date: true } } },
+  });
+  if (rows.length === 0) return null;
+  const known = rows.map((row) => row.activeEnergyKcal ?? row.manualActiveEnergyKcal).filter((value): value is number => value !== null);
+  const fromDate = rows.map((row) => row.dailyHealthData.date).sort()[0]!;
+  return {
+    count: rows.length,
+    // Null when no workout carries energy; a partial sum is not presented as a total.
+    activeEnergyKcal: known.length === rows.length ? Math.round(known.reduce((sum, value) => sum + value, 0)) : null,
+    fromDate,
+  };
 }
 
 export const modelDiagnosticsRepository = new ModelDiagnosticsRepository();

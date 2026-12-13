@@ -14,14 +14,15 @@
 @media (max-width: 620px) {
   .nav {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
     overflow: hidden;
   }
 
   .nav a {
     min-width: 0;
-    padding-inline: 0.7rem;
+    padding-inline: 0.35rem;
+    font-size: 0.875rem;
     text-align: center;
     white-space: nowrap;
   }
@@ -31,8 +32,8 @@
   padding: 0.55rem 0.85rem;
   color: var(--text-secondary);
   border-radius: 0.55rem;
-  font-size: 0.88rem;
-  font-weight: 750;
+  font-size: 0.9375rem;
+  font-weight: 600;
   text-decoration: none;
   cursor: pointer;
   transition:
@@ -42,9 +43,20 @@
     box-shadow var(--ease);
 }
 
-@media (min-width: 621px) and (max-width: 720px) {
+@media (min-width: 621px) and (max-width: 860px) {
   .nav {
     flex-wrap: wrap;
+  }
+}
+
+/* Touch widths (phones and tablets): keep every navigation link at least 44px tall.
+   Page topbars style `.topbar > nav a` with higher specificity, so this rule doubles the class. */
+@media (max-width: 768px) {
+  .nav.nav a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 2.75rem;
   }
 }
 

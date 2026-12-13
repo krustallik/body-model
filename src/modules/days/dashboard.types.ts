@@ -1,3 +1,4 @@
+import type { HealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import type { DailyMetricDto, NightlySleepSummaryDto } from "./day.types";
 import type { TrainingDayFact } from "./training-day-fact";
 
@@ -13,4 +14,6 @@ export interface DashboardDto {
   };
   restingHeartRate: { latestBpm: number | null; timestamp: string | null };
   sleep: NightlySleepSummaryDto | null;
+  /** Which optional HealthSync fields are on; absent means all of them. */
+  healthSyncPreferences?: HealthSyncPreferences;
 }

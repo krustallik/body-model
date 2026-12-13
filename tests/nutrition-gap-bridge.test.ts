@@ -67,7 +67,7 @@ describe("deterministic nutrition gap bridging", () => {
     ))).toBe(true);
   });
 
-  it("bridges two consecutive days and rejects three at the default maximum", () => {
+  it("bridges a week of consecutive days and rejects eight at the default maximum", () => {
     const two = bridgeNutritionGaps({
       days: series([2_000, 2_050, null, null, 1_980, 2_010]),
       fallbackNutrition: fallback,
@@ -76,13 +76,19 @@ describe("deterministic nutrition gap bridging", () => {
       .toEqual(["imputed-local", "imputed-local"]);
     expect(two.slice(2, 4).map(({ provenance }) => provenance.gapLength)).toEqual([2, 2]);
 
-    const three = bridgeNutritionGaps({
-      days: series([2_000, 2_050, null, null, null, 1_980]),
+    const week = bridgeNutritionGaps({
+      days: series([2_000, 2_050, ...Array(7).fill(null), 1_980, 2_010]),
       fallbackNutrition: fallback,
     });
-    expect(three.slice(2, 5).map(({ provenance }) => provenance.source))
-      .toEqual(["missing", "missing", "missing"]);
-    expect(three.slice(2, 5).every(({ caloriesKcal }) => caloriesKcal === null)).toBe(true);
+    expect(week.slice(2, 9).every(({ provenance }) => provenance.source === "imputed-local")).toBe(true);
+    expect(week.slice(2, 9).every(({ provenance }) => provenance.gapLength === 7)).toBe(true);
+
+    const eight = bridgeNutritionGaps({
+      days: series([2_000, 2_050, ...Array(8).fill(null), 1_980, 2_010]),
+      fallbackNutrition: fallback,
+    });
+    expect(eight.slice(2, 10).every(({ provenance }) => provenance.source === "missing")).toBe(true);
+    expect(eight.slice(2, 10).every(({ caloriesKcal }) => caloriesKcal === null)).toBe(true);
   });
 
   it("honors an explicitly configured maximum and never imputes an unlimited run", () => {
@@ -94,11 +100,11 @@ describe("deterministic nutrition gap bridging", () => {
     expect(bridged.slice(1, 4).every(({ provenance }) => (
       provenance.source === "imputed-local"
     ))).toBe(true);
-    const seven = bridgeNutritionGaps({
-      days: series([2_000, ...Array(7).fill(null), 2_050]),
+    const eight = bridgeNutritionGaps({
+      days: series([2_000, ...Array(8).fill(null), 2_050]),
       fallbackNutrition: fallback,
     });
-    expect(seven.filter(({ provenance }) => provenance.source === "missing")).toHaveLength(7);
+    expect(eight.filter(({ provenance }) => provenance.source === "missing")).toHaveLength(8);
   });
 
   it("uses recent one-sided context for a tail gap", () => {
@@ -195,7 +201,7 @@ describe("deterministic nutrition gap bridging", () => {
     expect(days).toEqual(before);
     expect(bridgeNutritionGaps({ days, fallbackNutrition: fallback })[1].date)
       .toBe("2026-03-29");
-    expect(NUTRITION_GAP_POLICY_DEFAULTS.maxBridgeDays).toBe(2);
+    expect(NUTRITION_GAP_POLICY_DEFAULTS.maxBridgeDays).toBe(7);
     expect(() => bridgeNutritionGaps({ days, policy: { maxBridgeDays: 8 } })).toThrow();
     expect(() => bridgeNutritionGaps({
       days,

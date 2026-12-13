@@ -32,18 +32,18 @@
 .dialog h2,
 .panel h2 {
   margin: 0;
-  letter-spacing: -0.035em;
+  letter-spacing: -0.015em;
 }
 
-.header h1 { font-size: clamp(2.4rem, 5vw, 4.6rem); line-height: 0.95; }
+.header h1 { font-size: clamp(2rem, 4.2vw, 2.9rem); line-height: 0.95; }
 .panel h2, .dialog h2 { font-size: 1.35rem; }
 
 .eyebrow {
   margin: 0 0 0.7rem;
   color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.14em;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
   text-transform: uppercase;
 }
 
@@ -61,7 +61,7 @@
   border: 0;
   border-radius: 0.7rem;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -105,7 +105,7 @@
 }
 
 .panelHeader { padding: 1.25rem 1.35rem; border-bottom: 1px solid var(--line); }
-.panelHeader p { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.9rem; }
+.panelHeader p { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.9375rem; }
 .tableWrap { overflow-x: auto; }
 .desktopTable { display: block; min-width: 0; }
 .mobileDayCards { display: none; }
@@ -129,14 +129,14 @@
 .tableWrap td:first-child { padding-left: 1.35rem; text-align: left; }
 .tableWrap th:last-child,
 .tableWrap td:last-child { padding-right: 1.35rem; text-align: left; }
-.tableWrap th { color: var(--muted); background: var(--soft); font-size: 0.72rem; letter-spacing: 0.02em; }
-.tableWrap td { font-size: 0.87rem; }
+.tableWrap th { color: var(--muted); background: var(--soft); font-size: 0.8125rem; letter-spacing: 0.02em; }
+.tableWrap td { font-size: 0.875rem; }
 .tableWrap tbody tr:last-child td { border-bottom: 0; }
 .updatedCell { color: var(--muted); }
 .updatedMeta {
   margin: 0.85rem 1.5rem 0;
   color: var(--muted);
-  font-size: 0.82rem;
+  font-size: 0.875rem;
 }
 
 .compactCol {
@@ -153,10 +153,10 @@
   justify-items: end;
   line-height: 1.2;
 }
-.thMain { font-weight: 700; overflow-wrap: anywhere; }
+.thMain { font-weight: 600; overflow-wrap: anywhere; }
 .thUnit {
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.01em;
   opacity: 0.9;
@@ -169,7 +169,7 @@
   border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   border-radius: 0;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -213,8 +213,8 @@
   position: relative;
   z-index: 1;
 }
-.workoutDetailCard p { margin: 0; color: var(--muted); font-size: 0.86rem; }
-.workoutDetailCard small { color: var(--muted); font-size: 0.75rem; line-height: 1.4; }
+.workoutDetailCard p { margin: 0; color: var(--muted); font-size: 0.875rem; }
+.workoutDetailCard small { color: var(--muted); font-size: 0.8125rem; line-height: 1.4; }
 
 .provenanceChip {
   display: grid;
@@ -225,7 +225,7 @@
   border-radius: 0.45rem;
   border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
   background: color-mix(in srgb, var(--surface) 88%, transparent);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   line-height: 1.35;
   overflow-wrap: anywhere;
   word-break: break-word;
@@ -234,8 +234,8 @@
   margin-left: 1.5rem;
   margin-right: 1.5rem;
 }
-.provenanceChip span { font-weight: 650; }
-.provenanceChip small { color: var(--muted); font-size: 0.72rem; }
+.provenanceChip span { font-weight: 600; }
+.provenanceChip small { color: var(--muted); font-size: 0.8125rem; }
 .provenanceChip[data-tone="observed"] { border-color: color-mix(in srgb, #2f6f4e 35%, var(--border)); }
 .provenanceChip[data-tone="estimated"],
 .provenanceChip[data-tone="carried"],
@@ -246,7 +246,7 @@
   display: block;
   margin-top: 0.2rem;
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.8125rem;
   line-height: 1.25;
 }
 .provenanceHint[data-tone="unavailable"] { color: color-mix(in srgb, #8a3b3b 70%, var(--muted)); }
@@ -257,11 +257,11 @@
   margin: 0.35rem 0 0;
 }
 .workoutDetailMeta > div { display: grid; gap: 0.15rem; }
-.workoutDetailMeta dt { color: var(--muted); font-size: 0.68rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; }
-.workoutDetailMeta dd { margin: 0; font-size: 0.88rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.workoutDetailMeta dt { color: var(--muted); font-size: 0.8125rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; }
+.workoutDetailMeta dd { margin: 0; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .heartRateDetails { display: grid; gap: .75rem; padding: 1rem 1.5rem; }
 .heartRateSummary { padding: .9rem 1rem; background: var(--soft); border: 1px solid var(--line); border-radius: .8rem; }
-.heartRateSummary p, .heartRateEmpty { color: var(--muted); font-size: .8rem; }
+.heartRateSummary p, .heartRateEmpty { color: var(--muted); font-size: 0.8125rem; }
 .heartRateChart { width: 100%; height: 15rem; padding: .7rem; border: 1px solid var(--line); border-radius: .8rem; box-sizing: border-box; }
 .heartRateEmpty { display: grid; min-height: 7rem; place-items: center; border: 1px dashed var(--line); border-radius: .8rem; }
 .dialog > .dialogHeader { padding: 1.5rem 1.5rem 0.75rem; }
@@ -282,7 +282,7 @@
 }
 .dayCardHeader { display: grid; gap: 0.35rem; min-width: 0; }
 .dayCardHeader h3 { margin: 0; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
-.dayWorkStatus { color: var(--muted); font-size: 0.76rem; line-height: 1.4; overflow-wrap: anywhere; }
+.dayWorkStatus { color: var(--muted); font-size: 0.8125rem; line-height: 1.4; overflow-wrap: anywhere; }
 .daySummary,
 .daySecondary > dl {
   display: grid;
@@ -294,11 +294,11 @@
 .daySummary > div,
 .daySecondary > dl > div { display: grid; gap: 0.22rem; min-width: 0; }
 .daySummary dt,
-.daySecondary dt { color: var(--muted); font-size: 0.7rem; font-weight: 700; }
+.daySecondary dt { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
 .daySummary dd,
-.daySecondary dd { margin: 0; font-size: 0.88rem; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.daySecondary dd { margin: 0; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .daySecondary { margin-top: 0.9rem; border-top: 1px solid var(--line); }
-.daySecondary summary { min-height: 2.75rem; display: flex; align-items: center; color: var(--accent); font-size: 0.8rem; font-weight: 750; cursor: pointer; }
+.daySecondary summary { min-height: 2.75rem; display: flex; align-items: center; color: var(--accent); font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .daySecondary > dl { padding: 0.25rem 0 0.8rem; }
 .dayActions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.45rem; margin-top: 0.85rem; }
 .dayActions button { min-width: 0; min-height: 2.75rem; padding: 0.55rem 0.45rem; overflow-wrap: anywhere; }
@@ -308,7 +308,7 @@
   padding: 0.85rem 1rem;
   color: var(--danger-strong);
   background: var(--danger-soft);
-  border: 1px solid color-mix(in srgb, var(--danger) 28%, var(--border));
+  border: 1px solid var(--border);
   border-radius: 0.75rem;
 }
 
@@ -327,10 +327,10 @@
   border-radius: 0.85rem;
 }
 .rangeBar > div:first-child { display: grid; gap: 0.2rem; }
-.rangeBar strong { font-size: 0.85rem; }
-.rangeBar span { color: var(--muted); font-size: 0.72rem; }
+.rangeBar strong { font-size: 0.875rem; }
+.rangeBar span { color: var(--muted); font-size: 0.8125rem; }
 .rangeSwitch { display: inline-flex; gap: 0.25rem; padding: 0.25rem; background: var(--soft); border-radius: 0.65rem; }
-.rangeSwitch button { padding: 0.5rem 0.7rem; color: var(--muted); background: transparent; border: 0; border-radius: 0.48rem; font: inherit; font-size: 0.78rem; font-weight: 750; cursor: pointer; }
+.rangeSwitch button { padding: 0.5rem 0.7rem; color: var(--muted); background: transparent; border: 0; border-radius: 0.48rem; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .rangeSwitch button[aria-pressed="true"] { color: var(--primary-ink); background: var(--accent); }
 
 .heartRateDaySection { margin-bottom: 0.8rem; }
@@ -348,8 +348,8 @@
 }
 .chartDayPicker span {
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -361,7 +361,7 @@
   border: 1px solid var(--field-border);
   border-radius: 0.55rem;
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 0.875rem;
 }
 .heartRateDayMeta {
   display: grid;
@@ -377,21 +377,21 @@
 }
 .heartRateDayMeta dt {
   color: var(--muted);
-  font-size: 0.68rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .heartRateDayMeta dd {
   margin: 0.25rem 0 0;
-  font-size: 0.88rem;
-  font-weight: 750;
+  font-size: 0.9375rem;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 .chartInlineError {
   margin-top: 0.7rem;
   color: #a13d3d;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
 }
 
 .sleepHypnogram {
@@ -405,8 +405,8 @@
   grid-template-rows: repeat(4, 1fr);
   gap: 0.35rem;
   color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 700;
+  font-size: 0.8125rem;
+  font-weight: 600;
 }
 .sleepHypnogramLabels span,
 .sleepHypnogramRow {
@@ -450,27 +450,27 @@
   display: flex;
   justify-content: space-between;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
 .sleepHypnogramNote {
   grid-column: 1 / -1;
   margin: 0;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
 }
 
 .chartsSection { margin-bottom: 1rem; }
 .chartsTitle { display: flex; align-items: flex-end; justify-content: space-between; gap: 1rem; padding: 1.8rem 0 1rem; }
-.chartsTitle h2 { margin: 0; font-size: 1.8rem; letter-spacing: -0.04em; }
-.chartsTitle > p { margin: 0; color: var(--muted); font-size: 0.78rem; }
+.chartsTitle h2 { margin: 0; font-size: 1.8rem; letter-spacing: -0.015em; }
+.chartsTitle > p { margin: 0; color: var(--muted); font-size: 0.8125rem; }
 .chartsGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
 .chartCard { min-width: 0; padding: 1.05rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.9rem; box-shadow: 0 0.8rem 2.5rem rgb(30 53 44 / 5%); }
 .chartCard:nth-child(3) { grid-column: 1 / -1; }
 .chartHeading h3 { margin: 0; font-size: 1rem; letter-spacing: -0.02em; }
-.chartHeading p { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.72rem; }
+.chartHeading p { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.8125rem; }
 .chartCanvas { width: 100%; height: 17rem; margin-top: 0.7rem; }
-.chartEmpty, .chartsLoading { display: grid; min-height: 17rem; place-items: center; color: var(--muted); font-size: 0.84rem; }
+.chartEmpty, .chartsLoading { display: grid; min-height: 17rem; place-items: center; color: var(--muted); font-size: 0.875rem; }
 .chartsLoading { margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: 0.9rem; }
 
 .emptyState {
@@ -509,7 +509,7 @@
 }
 
 .field { display: grid; gap: 0.4rem; }
-.field span { color: var(--muted); font-size: 0.78rem; font-weight: 700; }
+.field span { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
 .field input {
   width: 100%;
   box-sizing: border-box;
@@ -533,26 +533,26 @@
   transition: border-color var(--ease), background var(--ease), box-shadow var(--ease);
 }
 .field select:focus { outline: 3px solid rgb(23 107 77 / 15%); border-color: var(--accent); }
-.field small { color: var(--muted); font-size: 0.75rem; line-height: 1.4; }
+.field small { color: var(--muted); font-size: 0.8125rem; line-height: 1.4; }
 .field input:focus-visible { outline: none; border-color: var(--primary); box-shadow: var(--focus-ring); }
 .field input:disabled { color: var(--muted); background: var(--elevated); cursor: not-allowed; }
-.formHint { margin: 1rem 0 0; color: var(--muted); font-size: 0.82rem; }
+.formHint { margin: 1rem 0 0; color: var(--muted); font-size: 0.875rem; }
 .dialogActions { justify-content: flex-end; margin-top: 1.4rem; }
 .workoutEditor, .legacyWorkoutSection { display: grid; gap: 1rem; margin-top: 1.4rem; padding-top: 1.2rem; border-top: 1px solid var(--line); }
 .workoutEditorHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .workoutEditorHeader strong, .legacyWorkoutSection strong { font-size: 1rem; }
-.workoutEditorHeader p, .legacyWorkoutSection p { max-width: 36rem; margin: 0.25rem 0 0; color: var(--muted); font-size: 0.8rem; line-height: 1.4; }
+.workoutEditorHeader p, .legacyWorkoutSection p { max-width: 36rem; margin: 0.25rem 0 0; color: var(--muted); font-size: 0.8125rem; line-height: 1.4; }
 .legacyWorkoutSection .formGrid { margin-top: 0; }
 .workoutRows { display: grid; gap: 0.75rem; }
 .workoutRow { display: grid; grid-template-columns: 1.3fr 1.35fr .8fr 1fr auto; align-items: end; gap: 0.65rem; padding: 0.85rem; background: var(--soft); border: 1px solid var(--line); border-radius: 0.8rem; }
-.deleteWorkoutButton { min-height: 2.65rem; padding: 0.55rem 0.7rem; color: var(--danger-strong); background: transparent; border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border)); border-radius: 0.6rem; font: inherit; font-size: 0.8rem; font-weight: 700; cursor: pointer; }
+.deleteWorkoutButton { min-height: 2.65rem; padding: 0.55rem 0.7rem; color: var(--danger-strong); background: transparent; border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border)); border-radius: 0.6rem; font: inherit; font-size: 0.8125rem; font-weight: 600; cursor: pointer; }
 .deleteWorkoutButton:hover { background: var(--danger-soft); }
 
 .workDialog { width: min(58rem, calc(100% - 2rem)); }
 .workDialogBody { padding: 1.5rem; }
-.workSubhead { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.85rem; }
+.workSubhead { margin: 0.35rem 0 0; color: var(--muted); font-size: 0.875rem; }
 .workToolbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1.2rem; }
-.workToolbar p { margin: 0; color: var(--muted); font-size: 0.78rem; }
+.workToolbar p { margin: 0; color: var(--muted); font-size: 0.8125rem; }
 .workForm { margin-top: 1rem; padding: 1rem; background: var(--soft); border: 1px solid var(--line); border-radius: 0.85rem; }
 .workForm .formGrid { margin-top: 0; }
 .categoryField { grid-column: 1 / -1; }
@@ -563,20 +563,20 @@
 .workCardHeading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
 .workCardHeading > div:first-child { display: grid; gap: 0.25rem; }
 .workCardHeading > div:first-child strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
-.workCardHeading > div:first-child span { color: var(--muted); font-size: 0.78rem; }
+.workCardHeading > div:first-child span { color: var(--muted); font-size: 0.8125rem; }
 .categorySummary { display: grid; grid-template-columns: 1fr auto; gap: 0.25rem 1rem; margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--line); }
-.categorySummary > span { color: var(--accent); font-size: 0.8rem; font-weight: 800; }
-.categorySummary p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 0.78rem; }
+.categorySummary > span { color: var(--accent); font-size: 0.8125rem; font-weight: 700; }
+.categorySummary p { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 0.8125rem; }
 .shiftFlow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.45rem; margin-top: 0.75rem; }
 .shiftFlow > div { display: grid; gap: 0.25rem; padding: 0.6rem; border: 1px solid var(--line); border-radius: 0.65rem; }
-.shiftFlow span { color: var(--muted); font-size: 0.68rem; }
-.shiftFlow strong { font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+.shiftFlow span { color: var(--muted); font-size: 0.8125rem; }
+.shiftFlow strong { font-size: 0.875rem; font-variant-numeric: tabular-nums; }
 .estimateGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.55rem; margin-top: 0.9rem; }
 .estimateGrid > div { display: grid; gap: 0.3rem; padding: 0.7rem; background: var(--soft); border-radius: 0.65rem; }
-.estimateGrid span { color: var(--muted); font-size: 0.7rem; }
+.estimateGrid span { color: var(--muted); font-size: 0.8125rem; }
 .estimateGrid strong { font-size: 0.95rem; font-variant-numeric: tabular-nums; }
-.quality { display: grid; gap: 0.25rem; margin-top: 0.75rem; padding: 0.7rem 0.8rem; border-radius: 0.65rem; font-size: 0.75rem; }
-.quality strong { font-size: 0.78rem; }
+.quality { display: grid; gap: 0.25rem; margin-top: 0.75rem; padding: 0.7rem 0.8rem; border-radius: 0.65rem; font-size: 0.8125rem; }
+.quality strong { font-size: 0.8125rem; }
 .quality span { opacity: 0.82; }
 .quality.good { color: var(--success-strong); background: var(--success-soft); }
 .quality.info { color: var(--info-strong); background: var(--info-soft); }
@@ -585,14 +585,14 @@
 .workEmpty strong { color: var(--ink); }
 .activitySummary { margin-top: 1rem; padding: 1rem; background: var(--soft); border-radius: 0.9rem; }
 .activitySummary h3 { margin: 0; font-size: 1rem; }
-.activitySummary > div > span, .activitySummary > p { color: var(--muted); font-size: 0.75rem; }
+.activitySummary > div > span, .activitySummary > p { color: var(--muted); font-size: 0.8125rem; }
 .activitySummary > p { margin-bottom: 0; }
 .activitySummary dl { margin: 0.8rem 0 0; }
 .activitySummary dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--line); }
-.activitySummary dt { color: var(--muted); font-size: 0.78rem; }
-.activitySummary dd { margin: 0; font-size: 0.82rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.activitySummary dt { color: var(--muted); font-size: 0.8125rem; }
+.activitySummary dd { margin: 0; font-size: 0.875rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .activitySummary .activityTotal { padding-top: 0.7rem; border-bottom: 0; }
-.activitySummary .activityTotal dt, .activitySummary .activityTotal dd { color: var(--ink); font-size: 0.9rem; }
+.activitySummary .activityTotal dt, .activitySummary .activityTotal dd { color: var(--ink); font-size: 0.9375rem; }
 
 @media (max-width: 820px) {
   .page { padding-block: 1.5rem 2.5rem; }
@@ -642,7 +642,7 @@
   .errorBanner, .formError {
     color: var(--danger-strong);
     background: var(--danger-soft);
-    border-color: color-mix(in srgb, var(--danger) 28%, var(--border));
+    border-color: var(--border);
   }
   .quality.good { color: var(--success-strong); background: var(--success-soft); }
   .quality.info { color: var(--info-strong); background: var(--info-soft); }
@@ -659,8 +659,8 @@
   color: var(--primary-ink);
   background: var(--primary);
   border-radius: 0.5rem;
-  font-size: 0.85rem;
-  font-weight: 750;
+  font-size: 0.875rem;
+  font-weight: 600;
   text-decoration: none;
   transform: translateY(-160%);
 }
@@ -678,11 +678,11 @@
   padding-block: 1.35rem 4rem;
 }
 .navRow { margin-bottom: 1.75rem; padding-bottom: 0.85rem; border-bottom: 1px solid var(--line); }
-.navRow > strong { letter-spacing: -0.03em; }
+.navRow > strong { letter-spacing: -0.015em; }
 .navRow > nav { max-width: 100%; }
 .header { margin-bottom: 1.1rem; }
-.header h1 { font-size: clamp(2.4rem, 4.3vw, 4.15rem); line-height: 1; text-wrap: balance; }
-.eyebrow { margin-bottom: 0.5rem; color: var(--text-secondary); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.02em; text-transform: none; }
+.header h1 { font-size: clamp(2rem, 4.2vw, 2.9rem); line-height: 1; text-wrap: balance; }
+.eyebrow { margin-bottom: 0.5rem; color: var(--text-secondary); font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.02em; text-transform: none; }
 .intro { margin-top: 0.7rem; color: var(--text-secondary); font-size: 0.94rem; line-height: 1.55; }
 .primaryButton,
 .secondaryButton { min-height: 2.75rem; border-radius: 0.55rem; }
@@ -707,8 +707,8 @@
 }
 .rangeBar:focus { outline: none; }
 .rangeBar:focus-visible { box-shadow: var(--focus-ring); }
-.rangeBar strong { font-size: 0.88rem; }
-.rangeBar span { color: var(--text-secondary); font-size: 0.78rem; }
+.rangeBar strong { font-size: 0.9375rem; }
+.rangeBar span { color: var(--text-secondary); font-size: 0.8125rem; }
 .rangeSwitch { gap: 0.2rem; padding: 0; background: transparent; border-radius: 0; }
 .rangeSwitch button {
   min-width: 3.4rem;
@@ -717,22 +717,22 @@
   color: var(--muted);
   border: 1px solid transparent;
   border-radius: 0.45rem;
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   transition: color var(--ease), background var(--ease), border-color var(--ease);
 }
 .rangeSwitch button:hover { color: var(--ink); background: var(--surface-2); }
-.rangeSwitch button[aria-pressed="true"] { color: var(--primary-strong); background: var(--selected); border-color: color-mix(in srgb, var(--primary) 28%, var(--border)); }
+.rangeSwitch button[aria-pressed="true"] { color: var(--primary-strong); background: var(--selected); border-color: var(--border); }
 
 .chartsSection { margin: 0 0 1.5rem; }
 .chartsTitle { align-items: end; padding: 0.9rem 0 0.95rem; }
-.chartsTitle h2 { font-size: clamp(1.55rem, 2.3vw, 1.95rem); letter-spacing: -0.04em; }
-.chartsTitle > p { max-width: 27rem; color: var(--text-secondary); font-size: 0.84rem; line-height: 1.5; text-align: right; }
+.chartsTitle h2 { font-size: clamp(1.55rem, 2.3vw, 1.95rem); letter-spacing: -0.015em; }
+.chartsTitle > p { max-width: 27rem; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.5; text-align: right; }
 .chartsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.8rem; }
 .chartCard {
   min-width: 0;
   padding: 1.05rem 1.1rem 1.15rem;
-  background: color-mix(in srgb, var(--chart-accent) 4%, var(--surface-1));
-  border: 1px solid color-mix(in srgb, var(--chart-accent) 21%, var(--border));
+  background: var(--surface-1);
+  border: 1px solid var(--border);
   border-radius: 0.82rem;
   box-shadow: none;
 }
@@ -744,61 +744,61 @@
 .chartCard[data-tone="movement"] { --chart-accent: #168ca3; }
 .chartCard:nth-child(3) { grid-column: auto; }
 .chartHeading h3 { font-size: 1.04rem; letter-spacing: -0.02em; }
-.chartHeading p { min-height: 1.25rem; margin-top: 0.35rem; color: var(--text-secondary); font-size: 0.8rem; line-height: 1.45; }
-.axisUnits { display: flex; justify-content: space-between; gap: 0.5rem 1rem; margin-top: 0.65rem; color: var(--text-secondary); font-size: 0.74rem; font-variant-numeric: tabular-nums; }
+.chartHeading p { min-height: 1.25rem; margin-top: 0.35rem; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.45; }
+.axisUnits { display: flex; justify-content: space-between; gap: 0.5rem 1rem; margin-top: 0.65rem; color: var(--text-secondary); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .axisUnits span { display: inline-flex; align-items: center; gap: 0.4rem; }
 .axisUnits i { width: 0.45rem; height: 0.45rem; flex: 0 0 auto; border-radius: 50%; background: currentColor; }
 .chartCanvas { height: 16rem; margin-top: 0.75rem; }
 .axisUnitsPlaceholder { min-height: 1.2rem; margin-top: 0.65rem; }
-.chartCanvasPlaceholder { height: 16rem; margin-top: 0.75rem; border: 1px solid color-mix(in srgb, var(--chart-accent) 12%, var(--border)); border-radius: 0.65rem; background: color-mix(in srgb, var(--chart-accent) 2%, var(--inset)); }
-.chartEmpty { min-height: 14rem; margin-top: 0.7rem; background: color-mix(in srgb, var(--chart-accent) 2%, var(--inset)); border: 1px dashed color-mix(in srgb, var(--chart-accent) 28%, var(--border)); border-radius: 0.65rem; color: var(--text-secondary); font-size: 0.9rem; }
+.chartCanvasPlaceholder { height: 16rem; margin-top: 0.75rem; border: 1px solid var(--border); border-radius: 0.65rem; background: var(--inset); }
+.chartEmpty { min-height: 14rem; margin-top: 0.7rem; background: var(--inset); border: 1px dashed var(--border); border-radius: 0.65rem; color: var(--text-secondary); font-size: 0.9375rem; }
 .chartsLoading { display: flex; align-items: center; min-height: 5rem; margin-bottom: 1rem; padding: 0.7rem 0; color: var(--text-secondary); background: transparent; border: 0; border-block: 1px solid var(--line); border-radius: 0; box-shadow: none; }
 .dailySignals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; margin: 1.8rem 0; }
 .heartRateDaySection { min-width: 0; margin: 0; }
-.dailySignals .heartRateDayCard { height: 100%; padding: 1.05rem 1.1rem 1.15rem; background: color-mix(in srgb, var(--signal-accent) 5%, var(--surface-1)); border: 1px solid color-mix(in srgb, var(--signal-accent) 22%, var(--border)); border-radius: 0.82rem; box-shadow: none; }
+.dailySignals .heartRateDayCard { height: 100%; padding: 1.05rem 1.1rem 1.15rem; background: var(--surface-1); border: 1px solid var(--border); border-radius: 0.82rem; box-shadow: none; }
 .dailySignals > .heartRateDaySection:first-child .heartRateDayCard { --signal-accent: var(--health-heart); }
 .dailySignals > .heartRateDaySection:nth-child(2) .heartRateDayCard { --signal-accent: var(--health-sleep); }
-.dailySignals .heartRateDayMeta div { padding: 0.7rem 0.75rem; background: color-mix(in srgb, var(--signal-accent) 5%, var(--surface-2)); border-color: color-mix(in srgb, var(--signal-accent) 16%, var(--border)); border-radius: 0.58rem; }
-.dailySignals .heartRateDayMeta dt { color: var(--text-secondary); font-size: 0.74rem; letter-spacing: 0.02em; text-transform: none; }
+.dailySignals .heartRateDayMeta div { padding: 0.7rem 0.75rem; background: var(--surface-2); border-color: var(--border); border-radius: 0.58rem; }
+.dailySignals .heartRateDayMeta dt { color: var(--text-secondary); font-size: 0.8125rem; letter-spacing: 0.02em; text-transform: none; }
 .dailySignals .heartRateDayMeta dd { color: var(--text); font-size: 1.2rem; }
-.chartDayPicker span { color: var(--text-secondary); font-size: 0.76rem; font-weight: 650; text-transform: none; letter-spacing: 0.01em; }
+.chartDayPicker span { color: var(--text-secondary); font-size: 0.8125rem; font-weight: 600; text-transform: none; letter-spacing: 0.01em; }
 .chartDayPicker input { min-height: 2.75rem; border-radius: 0.45rem; }
 .chartDayPicker input:focus-visible { outline: none; border-color: var(--primary); box-shadow: var(--focus-ring); }
-.sleepHypnogramLabels { color: var(--text-secondary); font-size: 0.76rem; }
-.sleepHypnogramTicks { color: var(--text-secondary); font-size: 0.74rem; }
-.sleepHypnogramNote { color: var(--text-secondary); font-size: 0.76rem; }
-.sleepHypnogramRow { background: color-mix(in srgb, var(--health-sleep) 8%, var(--surface-2)); }
+.sleepHypnogramLabels { color: var(--text-secondary); font-size: 0.8125rem; }
+.sleepHypnogramTicks { color: var(--text-secondary); font-size: 0.8125rem; }
+.sleepHypnogramNote { color: var(--text-secondary); font-size: 0.8125rem; }
+.sleepHypnogramRow { background: var(--surface-2); }
 .sleepInBedBand span { background: var(--health-sleep); }
-.chartInlineError { padding: 0.65rem 0.75rem; color: var(--danger-strong); background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 26%, var(--border)); border-radius: 0.55rem; }
+.chartInlineError { padding: 0.65rem 0.75rem; color: var(--danger-strong); background: var(--danger-soft); border: 1px solid var(--border); border-radius: 0.55rem; }
 
 .panel {
   --panel-accent: var(--health-body);
   overflow: hidden;
-  background: color-mix(in srgb, var(--surface-1) 94%, var(--panel-accent) 6%);
-  border: 1px solid color-mix(in srgb, var(--panel-accent) 20%, var(--border));
+  background: var(--surface-1);
+  border: 1px solid var(--border);
   border-radius: 0.85rem;
   box-shadow: none;
 }
-.panelHeader { padding: 1rem 1.1rem; background: color-mix(in srgb, var(--surface-2) 82%, var(--panel-accent) 18%); border-bottom: 1px solid var(--line); }
-.panelHeader p { font-size: 0.78rem; }
+.panelHeader { padding: 1rem 1.1rem; background: var(--surface-2); border-bottom: 1px solid var(--line); }
+.panelHeader p { font-size: 0.8125rem; }
 .pagination { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.35rem; padding: 0.85rem 1rem; border-bottom: 1px solid var(--line); }
-.pagination button { min-width: 2.5rem; min-height: 2.5rem; padding: 0.45rem 0.65rem; color: var(--text-secondary); background: var(--surface-2); border: 1px solid var(--border); border-radius: 0.55rem; font: inherit; font-size: 0.8rem; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pagination button { min-width: 2.5rem; min-height: 2.5rem; padding: 0.45rem 0.65rem; color: var(--text-secondary); background: var(--surface-2); border: 1px solid var(--border); border-radius: 0.55rem; font: inherit; font-size: 0.8125rem; font-variant-numeric: tabular-nums; cursor: pointer; }
 .pagination button[aria-current="page"] { color: var(--ink); background: color-mix(in srgb, var(--primary) 16%, var(--surface-2)); border-color: color-mix(in srgb, var(--primary) 48%, var(--border)); }
 .pagination button:disabled { opacity: 0.45; cursor: not-allowed; }
 .pagination button:focus-visible { outline: none; box-shadow: var(--focus-ring); }
 .secondaryButton { padding: 0.55rem 0.85rem; background: var(--surface-2); }
 .tableWrap { min-width: 0; overscroll-behavior-inline: contain; scrollbar-color: var(--border-strong) var(--inset); }
-.tableWrap th { color: var(--text-secondary); background: color-mix(in srgb, var(--surface-2) 86%, var(--panel-accent) 14%); font-size: 0.76rem; }
-.tableWrap td { font-size: 0.88rem; }
+.tableWrap th { color: var(--text-secondary); background: var(--surface-2); font-size: 0.8125rem; }
+.tableWrap td { font-size: 0.875rem; }
 .tableWrap tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-2) 38%, var(--surface-1)); }
 .emptyState { min-height: 13rem; }
-.errorBanner { color: var(--danger-strong); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 28%, var(--border)); }
+.errorBanner { color: var(--danger-strong); background: var(--danger-soft); border-color: var(--border); }
 .dayCard { background: var(--surface-1); border-color: var(--line); border-radius: 0.65rem; box-shadow: none; }
 .daySecondary summary { min-height: 2.75rem; }
 
 @media (max-width: 980px) {
   .navRow > nav { flex-wrap: wrap; justify-content: flex-end; gap: 0.15rem; }
-  .navRow > nav a { padding: 0.45rem 0.58rem; font-size: 0.8rem; }
+  .navRow > nav a { padding: 0.45rem 0.58rem; font-size: 0.8125rem; }
 }
 
 @media (max-width: 820px) {
@@ -815,7 +815,7 @@
   .chartsGrid { grid-template-columns: minmax(0, 1fr); }
   .chartCard,
   .chartCard:nth-child(odd),
-  .chartCard:nth-child(even) { padding: 0.95rem 0.9rem 1rem; border: 1px solid color-mix(in srgb, var(--chart-accent) 21%, var(--border)); }
+  .chartCard:nth-child(even) { padding: 0.95rem 0.9rem 1rem; border: 1px solid var(--border); }
   .chartCard:nth-child(3) { grid-column: auto; }
   .chartCanvas { height: 14rem; }
   .axisUnitsPlaceholder { min-height: 2rem; }
@@ -843,27 +843,27 @@
   .page { padding-block: 1rem 2rem; }
   .navRow { margin-bottom: 1rem; }
   .header { align-items: stretch; }
-  .header h1 { font-size: clamp(2.25rem, 9vw, 3rem); }
+  .header h1 { font-size: clamp(1.9rem, 8vw, 2.4rem); }
   .navRow > nav { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.15rem; padding: 0.25rem; }
-  .navRow > nav a { min-height: 2.5rem; display: grid; place-items: center; padding: 0.35rem 0.08rem; font-size: 0.7rem; line-height: 1.15; }
+  .navRow > nav a { min-height: 2.5rem; display: grid; place-items: center; padding: 0.35rem 0.08rem; font-size: 0.8125rem; line-height: 1.15; }
   .header .primaryButton { width: 100%; align-self: stretch; }
   .rangeBar { padding-block: 0.75rem; }
   .rangeBar span { line-height: 1.4; }
   .rangeSwitch { gap: 0.1rem; }
-  .rangeSwitch button { min-width: 0; min-height: 2.75rem; padding-inline: 0.18rem; font-size: 0.74rem; }
+  .rangeSwitch button { min-width: 0; min-height: 2.75rem; padding-inline: 0.18rem; font-size: 0.8125rem; }
   .chartCanvas { height: 13.25rem; }
   .chartCanvasPlaceholder { height: 13.25rem; }
-  .axisUnits { flex-wrap: wrap; font-size: 0.7rem; }
+  .axisUnits { flex-wrap: wrap; font-size: 0.8125rem; }
   .dailySignals { gap: 0.65rem; }
   .heartRateDayHeader { align-items: flex-start; flex-direction: row; gap: 0.5rem; }
   .chartHeading { min-width: 0; }
-  .chartHeading p { font-size: 0.74rem; }
+  .chartHeading p { font-size: 0.8125rem; }
   .chartDayPicker { width: 7.7rem; }
-  .chartDayPicker span { font-size: 0.72rem; }
-  .chartDayPicker input { width: 100%; min-width: 0; padding-inline: 0.4rem; font-size: 0.8rem; }
+  .chartDayPicker span { font-size: 0.8125rem; }
+  .chartDayPicker input { width: 100%; min-width: 0; padding-inline: 0.4rem; font-size: 0.8125rem; }
   .heartRateDayMeta { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; }
   .sleepHypnogram { grid-template-columns: 4.2rem minmax(0, 1fr); gap: 0.5rem; }
-  .sleepHypnogramLabels { font-size: 0.7rem; }
+  .sleepHypnogramLabels { font-size: 0.8125rem; }
   .panelHeader { align-items: flex-start; }
   .panelHeader .secondaryButton { min-height: 2.75rem; }
   .dayCard { padding: 0.9rem; }
@@ -878,14 +878,14 @@
     transition: background-color var(--ease), border-color var(--ease), box-shadow var(--ease);
   }
 
-  .panel:hover { background-color: color-mix(in srgb, var(--panel-accent) 6%, var(--surface-1)); border-color: color-mix(in srgb, var(--panel-accent) 36%, var(--border)); }
+  .panel:hover { background-color: var(--surface-1); border-color: color-mix(in srgb, var(--panel-accent) 36%, var(--border)); }
   .chartCard:hover {
     background-color: color-mix(in srgb, var(--chart-accent, var(--signal-accent, var(--primary))) 7%, var(--surface-1));
     border-color: color-mix(in srgb, var(--chart-accent, var(--signal-accent, var(--primary))) 38%, var(--border));
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--chart-accent, var(--signal-accent, var(--primary))) 12%, transparent);
   }
-  .dayCard:hover { background-color: color-mix(in srgb, var(--primary) 5%, var(--surface-1)); border-color: color-mix(in srgb, var(--primary) 32%, var(--border)); }
-  .tableWrap tbody tr:hover { background-color: color-mix(in srgb, var(--primary) 8%, var(--surface-2)); }
+  .dayCard:hover { background-color: var(--surface-1); border-color: color-mix(in srgb, var(--primary) 32%, var(--border)); }
+  .tableWrap tbody tr:hover { background-color: var(--surface-2); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -900,4 +900,4 @@
   .tableWrap tbody tr { transition: none; }
 }
 
-.chartFooter { margin: 0.55rem 0 0; color: var(--text-secondary); font-size: 0.82rem; line-height: 1.4; }
+.chartFooter { margin: 0.55rem 0 0; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.4; }

@@ -236,6 +236,24 @@ describe("forecast application service", () => {
     expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
   });
 
+  it("keeps forecasting from the saved model while a recalculation waits for its slot", async () => {
+    // The published epoch is cleared by any source change until the next recalculation publishes.
+    // That lag must not block the forecast: the saved V4 anchor row still carries the exact revision.
+    repositories.loadSources.mockResolvedValue(sources([
+      sourceDay("2026-08-22"), sourceDay("2026-08-23"),
+    ]));
+    const result = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, forecastClient({
+      lifecycle: {
+        invalidationGeneration: 9,
+        productionStaleFromDate: episode.startDate,
+        productionPublishedGeneration: 8,
+        unifiedPublishedGeneration: null,
+        unifiedPublishedRolloutEpoch: null,
+      },
+    }));
+    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
+  });
+
   it("anchors on the latest saved V4 row when the latest completed day has none yet", async () => {
     // After local midnight the daily refresh slot may not have written the latest completed
     // day. The forecast must start from the last saved state instead of blocking.

@@ -1,0 +1,288 @@
+import { Prisma, PrismaClient } from '@prisma/client';
+import { randomUUID } from 'node:crypto';
+import type { FoodCatalogPortion, FoodCatalogProduct } from './food-catalog.types';
+import { normalizeText } from './food-catalog-normalization';
+import type { FoodCatalogSearchRepository } from './food-catalog-search';
+import { chooseCorrection, type CorrectionCandidate } from './food-catalog-correction';
+import { UNITS } from "../calorie-diary/units";
+
+type Queryable = Pick<PrismaClient, '$queryRaw'>;
+
+
+
+// A product counts as verified while it comes from a reference dataset and nobody has corrected it.
+const VERIFIED = Prisma.sql`(source_id <> 'user' AND NOT ('user-corrected' = ANY(quality_flags)))`;
+const PRODUCT_COLUMNS = Prisma.sql`id, name, brand, barcode, unit,
+  calories_kcal AS "caloriesKcal", protein_g AS "proteinG", fat_g AS "fatG", carbs_g AS "carbsG"`;
+
+/** A barcode identifies the same product however it is written: UPC-A, EAN-13 with a leading zero, GTIN-14. */
+export function gtinKey(barcode: string): string {
+  return barcode.replace(/^0+/, '');
+}
+
+/** One barcode, one product: raised when a barcode already belongs to a product in the catalog. */
+export class FoodBarcodeTakenError extends Error {
+  constructor(readonly existing: FoodCatalogProduct) {
+    super('barcode already belongs to a catalog product');
+    this.name = 'FoodBarcodeTakenError';
+  }
+}
+
+export type FoodProductCorrection = Pick<FoodCatalogProduct, 'name' | 'brand' | 'caloriesKcal' | 'proteinG' | 'fatG' | 'carbsG'>;
+
+/** PostgreSQL adapter for `food_catalog_products`; all values remain parameterized. */
+export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<FoodCatalogProduct> {
+  constructor(
+    private readonly prisma: Queryable,
+    private readonly profileId: number | null = null,
+  ) {}
+
+  /** True for the calling profile's own products, so they rank ahead of other users' entries. */
+  private ownOrder(): Prisma.Sql {
+    return this.profileId === null ? Prisma.sql`FALSE` : Prisma.sql`profile_id = ${this.profileId}`;
+  }
+
+  async findByBarcodes(barcodes: string[], limit: number): Promise<FoodCatalogProduct[]> {
+    if (barcodes.length === 0) return [];
+    return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+      SELECT id, name, brand, barcode, unit,
+             calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
+             fat_g AS "fatG", carbs_g AS "carbsG", ${VERIFIED} AS verified,
+             category, food_group AS "foodGroup", description, package_quantity AS "packageQuantity", labels, ingredients, nutriscore, nova_group AS "novaGroup"
+      FROM food_catalog_products
+      WHERE barcode IN (${Prisma.join(barcodes)})
+      ORDER BY CASE WHEN barcode = ${barcodes[0]} THEN 0 ELSE 1 END,
+               CASE WHEN ${this.ownOrder()} THEN 0 WHEN profile_id IS NULL THEN 1 ELSE 2 END,
+               popularity DESC, source_id, name
+      LIMIT ${limit}
+    `);
+  }
+
+  /**
+   * Spelling correction against the catalog vocabulary (rules in food-catalog-correction.ts). The query returns each
+   * typed word's nearest vocabulary words with their counts; the rule picks the correction.
+   */
+  async correctTokens(tokens: string[]): Promise<string[]> {
+    if (tokens.length === 0) return tokens;
+    const rows = await this.prisma.$queryRaw<Array<{ ord: number; typed: string; ownFreq: number; candidates: CorrectionCandidate[] }>>(Prisma.sql`
+      WITH typed AS (
+        SELECT token, ord FROM unnest(ARRAY[${Prisma.join(tokens)}]::text[]) WITH ORDINALITY AS u(token, ord)
+      )
+      SELECT typed.ord, typed.token AS typed, COALESCE(own.freq, 0) AS "ownFreq",
+             COALESCE((
+               SELECT json_agg(json_build_object('word', v.word, 'freq', v.freq, 'sim', similarity(v.word, typed.token)))
+               FROM (SELECT word, freq FROM food_catalog_word_vocabulary ORDER BY word <-> typed.token LIMIT 60) AS v
+             ), '[]'::json) AS candidates
+      FROM typed
+      LEFT JOIN food_catalog_word_vocabulary AS own ON own.word = typed.token
+      ORDER BY typed.ord
+    `);
+    return rows.map((row) => chooseCorrection(row.typed, Number(row.ownFreq), row.candidates ?? []));
+  }
+
+  async searchText(input: {
+    normalizedQuery: string;
+    tokens: string[];
+    mode: 'prefix' | 'fuzzy-name' | 'fuzzy';
+    limit: number;
+  }): Promise<FoodCatalogProduct[]> {
+    const projection = Prisma.sql`id, name, brand, barcode, unit,
+      calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
+      fat_g AS "fatG", carbs_g AS "carbsG", ${VERIFIED} AS verified,
+      category, food_group AS "foodGroup", description, package_quantity AS "packageQuantity", labels, ingredients, nutriscore, nova_group AS "novaGroup", popularity`;
+    if (input.mode === 'prefix') {
+      return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+        SELECT id, name, brand, barcode, unit,
+               "caloriesKcal", "proteinG", "fatG", "carbsG", verified,
+               category, "foodGroup", description, "packageQuantity", labels, ingredients, nutriscore, "novaGroup"
+        FROM (
+          (SELECT ${projection}, 0 AS rank
+           FROM food_catalog_products
+           WHERE search_text = ${input.normalizedQuery} AND duplicate_of IS NULL
+           ORDER BY popularity DESC, name, source_id, id
+           LIMIT ${input.limit})
+          UNION ALL
+          (SELECT ${projection}, 1 AS rank
+           FROM food_catalog_products
+           WHERE search_text LIKE ${`${input.normalizedQuery}%`}
+             AND search_text <> ${input.normalizedQuery} AND duplicate_of IS NULL
+           ORDER BY popularity DESC, name, source_id, id
+           LIMIT ${input.limit})
+        ) AS matches
+        ORDER BY rank, popularity DESC, name, id
+        LIMIT ${input.limit}
+      `);
+    }
+    // Name and brand decide the order: exact, then starts with the query, then similar. Only after that the descriptive
+    // words (search_tags) bring in a product that no name or brand matches; they always rank below name matches.
+    const q = input.normalizedQuery;
+    const tier = Prisma.sql`CASE WHEN search_text = ${q} THEN 0 WHEN search_text LIKE ${`${q}%`} THEN 1 WHEN search_text % ${q} THEN 2 ELSE 3 END`;
+    // 'fuzzy-name' matches only names and brands, so a typo query that fills a page never scans the tag index too.
+    const nameOnly = input.mode === 'fuzzy-name';
+    if (input.tokens.length === 1) {
+      return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+        SELECT ${projection}
+        FROM food_catalog_products
+        WHERE duplicate_of IS NULL AND ${nameOnly ? Prisma.sql`search_text % ${q}` : Prisma.sql`(search_text % ${q} OR search_tags % ${q})`}
+        ORDER BY ${tier}, search_text <-> ${q}, popularity DESC, name, source_id, id
+        LIMIT ${input.limit}
+      `);
+    }
+    const tokenFilter = input.tokens.length > 1
+      ? Prisma.join(input.tokens.map((token) => Prisma.sql`${token} <% search_text`), ' AND ')
+      : Prisma.sql`FALSE`;
+    const matching = nameOnly
+      ? Prisma.sql`(${input.normalizedQuery} <% search_text OR (${tokenFilter}))`
+      : Prisma.sql`(${input.normalizedQuery} <% search_text OR (${tokenFilter}) OR ${input.normalizedQuery} <% search_tags)`;
+    return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+      WITH trigram_threshold AS MATERIALIZED (
+        SELECT set_config('pg_trgm.word_similarity_threshold', '0.55', true) AS word_configured,
+               set_config('pg_trgm.similarity_threshold', '0.3', true) AS similarity_configured
+      )
+      SELECT ${projection}
+      FROM food_catalog_products
+      CROSS JOIN trigram_threshold
+      WHERE trigram_threshold.word_configured = '0.55'
+        AND trigram_threshold.similarity_configured = '0.3'
+        AND duplicate_of IS NULL AND ${matching}
+      ORDER BY ${tier}, ${input.normalizedQuery} <<-> search_text, popularity DESC, name, source_id, id
+      LIMIT ${input.limit}
+    `);
+  }
+
+  /** Portions for the given products in sort order; a product without portions is absent from the map. */
+  async portionsFor(productIds: string[]): Promise<Map<string, FoodCatalogPortion[]>> {
+    const byProduct = new Map<string, FoodCatalogPortion[]>();
+    if (productIds.length === 0) return byProduct;
+    const rows = await this.prisma.$queryRaw<Array<FoodCatalogPortion & { productId: string }>>(Prisma.sql`
+      SELECT product_id AS "productId", sort_order AS "sortOrder", label, amount
+      FROM food_catalog_portions
+      WHERE product_id IN (${Prisma.join(productIds)})
+      ORDER BY product_id, sort_order
+    `);
+    for (const { productId, ...portion } of rows) {
+      const list = byProduct.get(productId) ?? [];
+      list.push(portion);
+      byProduct.set(productId, list);
+    }
+    return byProduct;
+  }
+
+  async createProfileProduct(
+    profileId: number,
+    input: Omit<FoodCatalogProduct, 'id'>,
+  ): Promise<FoodCatalogProduct> {
+    if (!Number.isSafeInteger(profileId) || profileId <= 0) {
+      throw new Error('profileId must be a positive integer');
+    }
+    if (!input.name.trim() || !UNITS.includes(input.unit)) {
+      throw new Error('A product name and supported unit are required');
+    }
+    const id = `user:${profileId}:${randomUUID()}`;
+    const sourceRecordId = randomUUID();
+    const searchText = normalizeText(`${input.name} ${input.brand ?? ''}`);
+    // The same user-entered product is stored once, whoever enters it.
+    const existing = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+      SELECT id, name, brand, barcode, unit,
+             calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
+             fat_g AS "fatG", carbs_g AS "carbsG", FALSE AS verified
+      FROM food_catalog_products
+      WHERE source_id = 'user' AND search_text = ${searchText} AND name = ${input.name.trim()}
+        AND brand IS NOT DISTINCT FROM ${input.brand}
+        AND barcode IS NOT DISTINCT FROM ${input.barcode} AND unit = ${input.unit}
+        AND calories_kcal IS NOT DISTINCT FROM ${input.caloriesKcal}
+        AND protein_g IS NOT DISTINCT FROM ${input.proteinG}
+        AND fat_g IS NOT DISTINCT FROM ${input.fatG}
+        AND carbs_g IS NOT DISTINCT FROM ${input.carbsG}
+      ORDER BY (profile_id = ${profileId}) DESC, id
+      LIMIT 1
+    `);
+    if (existing[0]) return existing[0];
+    if (input.barcode) {
+      const taken = await this.productByBarcode(input.barcode);
+      if (taken) throw new FoodBarcodeTakenError(taken);
+    }
+    let rows: FoodCatalogProduct[];
+    try {
+      rows = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+      INSERT INTO food_catalog_products (
+        id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g,
+        source_id, source_record_id, source_version, source_updated_at,
+        countries, source_barcode, quality_flags, search_text, profile_id
+      ) VALUES (
+        ${id}, ${input.name.trim()}, ${input.brand}, ${input.barcode}, ${input.unit},
+        ${input.caloriesKcal}, ${input.proteinG}, ${input.fatG}, ${input.carbsG},
+        'user', ${sourceRecordId}, 'user-entry-v1', NOW(),
+        ARRAY[]::TEXT[], ${input.barcode}, ARRAY['user-entered']::TEXT[], ${searchText}, ${profileId}
+      )
+      RETURNING id, name, brand, barcode, unit,
+                calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
+                fat_g AS "fatG", carbs_g AS "carbsG", FALSE AS verified
+    `);
+    } catch (error) {
+      // Two people adding the same barcode at once: the unique index lets one in, the other gets the stored product.
+      const raced = input.barcode && String((error as { message?: string }).message ?? '').includes('food_catalog_gtin_unique')
+        ? await this.productByBarcode(input.barcode)
+        : null;
+      if (raced) throw new FoodBarcodeTakenError(raced);
+      throw error;
+    }
+    return rows[0];
+  }
+
+  /** The product that owns this barcode, whichever way the code is written. */
+  async productByBarcode(barcode: string): Promise<FoodCatalogProduct | null> {
+    const rows = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+      SELECT ${PRODUCT_COLUMNS}, ${VERIFIED} AS verified
+      FROM food_catalog_products
+      WHERE barcode IS NOT NULL AND ltrim(barcode, '0') = ${gtinKey(barcode)}
+      LIMIT 1
+    `);
+    return rows[0] ?? null;
+  }
+
+  /**
+   * A user's correction of a product's name, brand and nutrition. Allowed for any product that has a barcode (a wrong
+   * scan result can be fixed by whoever notices) and for a profile's own products. The previous values are kept in
+   * food_catalog_corrections, and the product stops counting as verified.
+   */
+  async correctProduct(
+    profileId: number,
+    id: string,
+    correction: FoodProductCorrection,
+  ): Promise<{ status: 'ok'; product: FoodCatalogProduct } | { status: 'not-found' | 'not-allowed'; product?: undefined }> {
+    const searchText = normalizeText(`${correction.name} ${correction.brand ?? ''}`);
+    const rows = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+      WITH old AS (
+        SELECT * FROM food_catalog_products WHERE id = ${id} FOR UPDATE
+      ), updated AS (
+        UPDATE food_catalog_products AS p SET
+          name = ${correction.name.trim()}, brand = ${correction.brand},
+          calories_kcal = ${correction.caloriesKcal}, protein_g = ${correction.proteinG},
+          fat_g = ${correction.fatG}, carbs_g = ${correction.carbsG},
+          search_text = ${searchText}, duplicate_of = NULL,
+          quality_flags = CASE WHEN 'user-corrected' = ANY(p.quality_flags) THEN p.quality_flags
+                               ELSE array_append(p.quality_flags, 'user-corrected') END,
+          updated_at = NOW()
+        FROM old
+        WHERE p.id = old.id AND (old.barcode IS NOT NULL OR old.profile_id = ${profileId})
+        RETURNING p.*
+      ), audit AS (
+        INSERT INTO food_catalog_corrections (product_id, profile_id, previous, changed)
+        SELECT old.id, ${profileId},
+               jsonb_build_object('name', old.name, 'brand', old.brand, 'caloriesKcal', old.calories_kcal,
+                                  'proteinG', old.protein_g, 'fatG', old.fat_g, 'carbsG', old.carbs_g),
+               jsonb_build_object('name', updated.name, 'brand', updated.brand, 'caloriesKcal', updated.calories_kcal,
+                                  'proteinG', updated.protein_g, 'fatG', updated.fat_g, 'carbsG', updated.carbs_g)
+        FROM old JOIN updated ON updated.id = old.id
+        RETURNING 1
+      )
+      SELECT id, name, brand, barcode, unit, calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
+             fat_g AS "fatG", carbs_g AS "carbsG", FALSE AS verified
+      FROM updated
+    `);
+    if (rows[0]) return { status: 'ok', product: rows[0] };
+    const exists = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM food_catalog_products WHERE id = ${id}`);
+    return { status: exists.length === 0 ? 'not-found' : 'not-allowed' };
+  }
+}

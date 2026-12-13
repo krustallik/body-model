@@ -12,6 +12,9 @@ export type DiagnosticGate = {
 
 export type DiagnosticsDto = {
   refreshPending?: boolean;
+  refreshScheduledFor?: string | null;
+  /** Workouts after the saved model's last day; activeEnergyKcal comes from the workout record, not the model. */
+  unsavedWorkouts?: { count: number; activeEnergyKcal: number | null; fromDate: string } | null;
   episode: { id: number; modelVersion: string; timezone: string; startDate: string; latestModeledDate: string | null; updatedAt: string };
   currentState: {
     level: DiagnosticLevel;
@@ -43,6 +46,13 @@ export type DiagnosticsDto = {
     typicalMaintenanceEligibleDays: number;
     typicalMaintenanceWindowDays: 28;
   } | null;
+  /** Mean modeled expenditure over the last 7, 14 and 28 days that end at the latest modeled expenditure day. */
+  energyWindows?: Array<{
+    days: 7 | 14 | 28;
+    maintenanceKcalPerDay: number | null;
+    restingKcalPerDay: number | null;
+    eligibleDays: number;
+  }>;
   energyHistory: {
     latestModeledDay: { date: string; status: "complete" | "incomplete"; expenditureKcalPerDay: number | null } | null;
     previousCompletedDays: Array<{ date: string; expenditureKcalPerDay: number | null }>;
@@ -55,7 +65,7 @@ export type DiagnosticsDto = {
     modeledDayCount: number;
     completeDayCount: number;
     incompleteDayCount: number;
-    nutrition: { observedDayCount: number; imputedDayCount: number; unresolvedDayCount: number };
+    nutrition: { observedDayCount: number; recordedDayCount: number; imputedDayCount: number; unresolvedDayCount: number };
     weightObservationCount: number;
     unknownIntervalCount: number;
     unresolvedDayCount: number;
@@ -135,10 +145,12 @@ export type DiagnosticsEvidence = {
   completeDayCount: number;
   incompleteDayCount: number;
   observedNutritionDayCount: number;
+  recordedNutritionDayCount: number;
   imputedNutritionDayCount: number;
   unresolvedNutritionDayCount: number;
   weightObservationCount: number;
   fullHistoryWeightObservationCount: number;
   experimentalEnergySummary?: DiagnosticsDto["experimentalEnergySummary"];
   energyHistory?: DiagnosticsDto["energyHistory"];
+  energyWindows?: DiagnosticsDto["energyWindows"];
 };

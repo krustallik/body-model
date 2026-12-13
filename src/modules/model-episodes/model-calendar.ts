@@ -1,4 +1,5 @@
 import { instantToLocalDateTime } from "@/model/time-zone";
+import { shiftUtcCalendarDate } from "@/model/calendar-arithmetic";
 
 const DAY_MS = 86_400_000;
 
@@ -12,7 +13,7 @@ export function calendarDayIndex(date: string): number {
 
 export function addCalendarDays(date: string, days: number): string {
   if (!Number.isInteger(days)) throw new TypeError("days must be an integer");
-  return new Date((calendarDayIndex(date) + days) * DAY_MS).toISOString().slice(0, 10);
+  return shiftUtcCalendarDate(new Date(calendarDayIndex(date) * DAY_MS), days).toISOString().slice(0, 10);
 }
 
 export function enumerateCalendarDates(from: string, to: string): string[] {

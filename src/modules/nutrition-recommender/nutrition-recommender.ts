@@ -20,9 +20,33 @@ export const LOSS_PACE_REVIEW_LIMIT_PER_WEEK = 0.01;
 /** Product review heuristic informed by off-season bodybuilding guidance; not a general safe-rate limit. */
 export const GAIN_PACE_REVIEW_LIMIT_PER_WEEK = 0.005;
 
+/**
+ * Fat-free-mass fraction of a typical adult. The literature protein ranges are per kg body weight for a
+ * typical lean-to-average person; dividing by this fraction converts them to per kg fat-free mass so that
+ * two people of equal weight but different body fat get different protein. Deliberately sex-independent.
+ */
+export const TYPICAL_FAT_FREE_MASS_FRACTION = 0.78;
+/** Relative energy deficit at which the deficit adjustments reach their full size. */
+export const FULL_DEFICIT_DEPTH = 0.2;
+/** Planned energy within this fraction of expenditure is labelled maintenance. */
+export const MAINTENANCE_BAND = 0.05;
+/** Protein multiplier at full deficit by training class (retaining lean mass needs more protein when eating less). */
+export const DEFICIT_PROTEIN_MULTIPLIER = Object.freeze({ resistance: 1.35, active: 1.3, sedentary: 1.5 });
+/** Body-weight floor for protein at full deficit; below ~1.0 g/kg muscle loss is more likely in weight-loss trials. */
+export const DEFICIT_MIN_PROTEIN_PER_KG_BODY_G = 1.0;
+/** Guard on the composition-based protein: it may not stray more than this from the body-weight estimate. */
+export const COMPOSITION_PROTEIN_RANGE = Object.freeze({ min: 0.7, max: 1.35 });
+/** Goal-direction fallback balance used only when expenditure is unknown. */
+export const ASSUMED_GOAL_DEFICIT = 0.15;
+export const ASSUMED_GOAL_SURPLUS = 0.1;
+
 export type NutritionRecommendationInput = {
   currentWeightKg?: number | null;
+  /** Fat-free mass (weight minus fat mass). When missing, protein falls back to body weight. */
+  fatFreeMassKg?: number | null;
   modeledTdeeKcalPerDay?: number | null;
+  /** Expected daily expenditure under the planned activity; wins over the last modeled TDEE. */
+  expectedExpenditureKcalPerDay?: number | null;
   modelEnergyStatus?: "available" | "limited";
   calibrationStatus?: "fully-calibrated" | "offset-only" | "insufficient-history" | "invalid-history" | "defaults-retained";
   strengthSessionsPerWeek?: number;
@@ -34,7 +58,6 @@ export type NutritionRecommendationInput = {
   latestModeledDate?: string | null;
   /** Optional profile metadata. Adult macro rules here do not use sex or height. */
   ageYears?: number | null;
-  bodyCompositionAvailable?: boolean;
   sex?: "female" | "male" | "other" | null;
   heightCm?: number | null;
 };
@@ -47,15 +70,31 @@ export type NutritionLimitationCode =
   | "target-rate-review"
   | "adult-guidance-only"
   | "older-adult-guidance-not-modeled"
-  | "body-composition-and-clinical-context-not-modeled"
+  | "body-composition-unavailable"
+  | "energy-balance-from-goal-direction"
   | "invalid-input"
   | "protein-energy-bound";
+
+export type EnergyBalanceLabel = "deficit" | "maintenance" | "surplus";
+export type TrainingClass = "resistance" | "active" | "sedentary";
+
+export type NutritionRecommendationDetail = {
+  trainingClass: TrainingClass;
+  energyBalance: EnergyBalanceLabel;
+  /** (planned − expenditure) / expenditure; null when it could not be derived. */
+  balanceFraction: number | null;
+  proteinBasis: "fat-free-mass" | "body-weight";
+  fatFreeMassKg: number | null;
+  proteinPerKgFatFreeMass: number | null;
+  proteinPerKgBodyWeight: number | null;
+};
 
 export type NutritionRecommendation = {
   nutrition: { caloriesKcal: number; proteinG: number; fatG: number; carbsG: number };
   basis: "model-tdee" | "product-fallback" | "solver-selected-calories";
   confidence: "model-anchored" | "approximate" | "fallback";
   limitations: NutritionLimitationCode[];
+  detail: NutritionRecommendationDetail;
 };
 
 function isPositiveFinite(value: number | null | undefined): value is number {
@@ -91,11 +130,20 @@ function targetRateNeedsReview(input: NutritionRecommendationInput): boolean | "
   return weeklyRelativeChange > GAIN_PACE_REVIEW_LIMIT_PER_WEEK;
 }
 
+function usableFatFreeMass(input: NutritionRecommendationInput): number | null {
+  const mass = input.fatFreeMassKg;
+  if (!isPositiveFinite(mass) || !isPositiveFinite(input.currentWeightKg)) return null;
+  const fraction = mass / input.currentWeightKg;
+  // Reject implausible compositions (below 50% or above 97% fat-free) instead of trusting them.
+  return fraction >= 0.5 && fraction <= 0.97 ? mass : null;
+}
+
 function recommendationLimitations(input: NutritionRecommendationInput, options: {
   modelAvailable: boolean;
   checkModelEnergy: boolean;
 }): NutritionLimitationCode[] {
-  const numericInputs = [input.currentWeightKg, ...(options.checkModelEnergy ? [input.modeledTdeeKcalPerDay] : []),
+  const numericInputs = [input.currentWeightKg, input.fatFreeMassKg,
+    ...(options.checkModelEnergy ? [input.modeledTdeeKcalPerDay] : []),
     input.strengthSessionsPerWeek, input.otherTrainingSessionsPerWeek, input.averageStepsPerDay,
     input.workActivity?.daysPerWeek, input.targetWeightKg, input.ageYears, input.heightCm];
   const invalidInput = numericInputs.some((value) => value != null && !Number.isFinite(value))
@@ -108,9 +156,7 @@ function recommendationLimitations(input: NutritionRecommendationInput, options:
   // Older-adult expert guidance can recommend higher protein than the generic adult RDA;
   // do not silently present the general rule as age-tailored (e.g. PROT-AGE, PMID 23867520).
   if (input.ageYears != null && input.ageYears >= 65) limitations.push("older-adult-guidance-not-modeled");
-  // The generic template does not use body composition or clinical context, even when those
-  // values exist elsewhere in the model. Keep that scope visible instead of implying tailoring.
-  if (input.bodyCompositionAvailable) limitations.push("body-composition-and-clinical-context-not-modeled");
+  if (isPositiveFinite(input.currentWeightKg) && usableFatFreeMass(input) === null) limitations.push("body-composition-unavailable");
 
   const pace = targetRateNeedsReview(input);
   if (pace === true) limitations.push("target-rate-review");
@@ -122,40 +168,104 @@ function recommendationLimitations(input: NutritionRecommendationInput, options:
   return limitations;
 }
 
+function trainingClassOf(input: NutritionRecommendationInput): TrainingClass {
+  if ((input.strengthSessionsPerWeek ?? 0) > 0) return "resistance";
+  if ((input.otherTrainingSessionsPerWeek ?? 0) > 0) return "active";
+  return "sedentary";
+}
+
+function usableExpenditure(input: NutritionRecommendationInput): number | null {
+  if (isPositiveFinite(input.expectedExpenditureKcalPerDay)) return input.expectedExpenditureKcalPerDay;
+  return isPositiveFinite(input.modeledTdeeKcalPerDay)
+    && input.modelEnergyStatus !== "limited"
+    && input.calibrationStatus !== "invalid-history"
+    && input.calibrationStatus !== "insufficient-history"
+    ? input.modeledTdeeKcalPerDay : null;
+}
+
+function energyBalanceOf(
+  input: NutritionRecommendationInput,
+  caloriesKcal: number,
+  expenditureKcal: number | null,
+  limitations: NutritionLimitationCode[],
+): number {
+  if (expenditureKcal !== null) return (caloriesKcal - expenditureKcal) / expenditureKcal;
+  // Without expenditure, only the direction of the goal says whether the plan is a deficit or surplus.
+  if (isPositiveFinite(input.currentWeightKg) && isPositiveFinite(input.targetWeightKg)
+      && input.targetWeightKg !== input.currentWeightKg) {
+    limitations.push("energy-balance-from-goal-direction");
+    return input.targetWeightKg < input.currentWeightKg ? -ASSUMED_GOAL_DEFICIT : ASSUMED_GOAL_SURPLUS;
+  }
+  return 0;
+}
+
 function macroTargetsAtCalories(
   input: NutritionRecommendationInput,
   caloriesKcal: number,
+  expenditureKcal: number | null,
   limitations: NutritionLimitationCode[],
-): { proteinG: number; fatG: number; carbsG: number } {
-  const strengthTraining = (input.strengthSessionsPerWeek ?? 0) > 0;
-  const otherTraining = (input.otherTrainingSessionsPerWeek ?? 0) > 0;
-  const losing = isPositiveFinite(input.currentWeightKg)
-    && isPositiveFinite(input.targetWeightKg)
-    && input.targetWeightKg < input.currentWeightKg;
-  // Resistance training: 1.6 g/kg/day is within the ISSN 1.4–2.0 range (DOI 10.1186/s12970-017-0177-8)
-  // and near the Morton meta-analysis breakpoint (PMID 28698222; 1.62, 95% CI 1.03–2.20).
-  // Other exercise uses the ISSN lower bound. Sedentary loss uses 1.0 g/kg as an explicitly
-  // approximate product choice. 0.8 is rounded from EFSA's 0.83 g/kg PRI, not that exact PRI
+): { proteinG: number; fatG: number; carbsG: number; detail: NutritionRecommendationDetail } {
+  const trainingClass = trainingClassOf(input);
+  // Maintenance protein per kg body weight. Resistance training: 1.6 g/kg/day is within the ISSN 1.4–2.0 range
+  // (DOI 10.1186/s12970-017-0177-8) and near the Morton meta-analysis breakpoint (PMID 28698222; 1.62, 95% CI 1.03–2.20).
+  // Other exercise uses the ISSN lower bound. Sedentary uses 0.8, rounded from EFSA's 0.83 g/kg PRI
   // (EFSA DOI 10.2903/j.efsa.2012.2557).
-  const proteinPerKg = strengthTraining ? 1.6 : otherTraining ? 1.4 : losing ? 1.0 : APPROXIMATE_UNTRAINED_PROTEIN_PER_KG_G;
-  const rawProteinG = isPositiveFinite(input.currentWeightKg)
-    ? input.currentWeightKg * proteinPerKg : DEFAULT_STARTING_PROTEIN_G;
-  const proteinMinG = caloriesKcal * ADULT_MIN_PROTEIN_ENERGY_FRACTION
-    / MACRO_ENERGY_KCAL_PER_GRAM.protein;
-  const proteinMaxG = caloriesKcal * ADULT_MAX_PROTEIN_ENERGY_FRACTION
-    / MACRO_ENERGY_KCAL_PER_GRAM.protein;
+  const baseProteinPerKgBody = trainingClass === "resistance" ? 1.6
+    : trainingClass === "active" ? 1.4 : APPROXIMATE_UNTRAINED_PROTEIN_PER_KG_G;
+
+  const balance = energyBalanceOf(input, caloriesKcal, expenditureKcal, limitations);
+  const deficitStrength = Math.min(1, Math.max(0, -balance) / FULL_DEFICIT_DEPTH);
+
+  const weightKg = isPositiveFinite(input.currentWeightKg) ? input.currentWeightKg : null;
+  const fatFreeMassKg = usableFatFreeMass(input);
+  let maintenanceProteinG: number;
+  if (weightKg === null) maintenanceProteinG = DEFAULT_STARTING_PROTEIN_G;
+  else if (fatFreeMassKg !== null) {
+    const bodyWeightBased = baseProteinPerKgBody * weightKg;
+    const compositionBased = baseProteinPerKgBody / TYPICAL_FAT_FREE_MASS_FRACTION * fatFreeMassKg;
+    maintenanceProteinG = Math.min(bodyWeightBased * COMPOSITION_PROTEIN_RANGE.max,
+      Math.max(bodyWeightBased * COMPOSITION_PROTEIN_RANGE.min, compositionBased));
+  } else maintenanceProteinG = baseProteinPerKgBody * weightKg;
+
+  // Deficit: more protein to defend lean mass (ISSN: 2.3–3.1 g/kg lean mass for lean, resistance-trained people
+  // in hypocaloric phases; weight-loss trials: <1.0 g/kg body weight is associated with muscle loss).
+  // Maintenance and surplus share one protein amount: past the ~1.6 g/kg breakpoint extra intake adds little.
+  let rawProteinG = maintenanceProteinG * (1 + (DEFICIT_PROTEIN_MULTIPLIER[trainingClass] - 1) * deficitStrength);
+  if (weightKg !== null) rawProteinG = Math.max(rawProteinG, DEFICIT_MIN_PROTEIN_PER_KG_BODY_G * weightKg * deficitStrength);
+
+  const proteinMinG = caloriesKcal * ADULT_MIN_PROTEIN_ENERGY_FRACTION / MACRO_ENERGY_KCAL_PER_GRAM.protein;
+  const proteinMaxG = caloriesKcal * ADULT_MAX_PROTEIN_ENERGY_FRACTION / MACRO_ENERGY_KCAL_PER_GRAM.protein;
   const proteinG = roundTo(Math.min(proteinMaxG, Math.max(proteinMinG, rawProteinG)), 6);
   if (proteinG !== roundTo(rawProteinG, 6)) limitations.push("protein-energy-bound");
-  const proteinEnergyFraction = proteinG * MACRO_ENERGY_KCAL_PER_GRAM.protein / caloriesKcal;
-  const fatEnergyFraction = Math.max(
-    MIN_FAT_ENERGY_FRACTION,
-    Math.min(PREFERRED_FAT_ENERGY_FRACTION, 1 - ADULT_MIN_CARBOHYDRATE_ENERGY_FRACTION - proteinEnergyFraction),
-  );
-  const fatG = roundTo(caloriesKcal * fatEnergyFraction / MACRO_ENERGY_KCAL_PER_GRAM.fat, 6);
-  const carbsG = roundTo((caloriesKcal
-    - proteinG * MACRO_ENERGY_KCAL_PER_GRAM.protein
-    - fatG * MACRO_ENERGY_KCAL_PER_GRAM.fat) / MACRO_ENERGY_KCAL_PER_GRAM.carbohydrate, 6);
-  return { proteinG, fatG, carbsG };
+
+  // Fat: a stable amount at maintenance and in surplus (a fixed share of expenditure, so extra calories do not
+  // inflate it); shrinks to the 20% AMDR floor as the deficit deepens. Carbohydrate takes whatever remains,
+  // so a surplus lands in carbohydrate.
+  const proteinKcal = proteinG * MACRO_ENERGY_KCAL_PER_GRAM.protein;
+  const fatMinG = caloriesKcal * MIN_FAT_ENERGY_FRACTION / MACRO_ENERGY_KCAL_PER_GRAM.fat;
+  const stableFatG = PREFERRED_FAT_ENERGY_FRACTION * (expenditureKcal ?? caloriesKcal) / MACRO_ENERGY_KCAL_PER_GRAM.fat;
+  const fatMaxG = Math.max(fatMinG, Math.min(
+    caloriesKcal * 0.35 / MACRO_ENERGY_KCAL_PER_GRAM.fat,
+    (caloriesKcal * (1 - ADULT_MIN_CARBOHYDRATE_ENERGY_FRACTION) - proteinKcal) / MACRO_ENERGY_KCAL_PER_GRAM.fat,
+  ));
+  const fatG = roundTo(Math.min(fatMaxG, Math.max(fatMinG, stableFatG + (fatMinG - stableFatG) * deficitStrength)), 6);
+  const carbsG = roundTo(Math.max(0, (caloriesKcal - proteinKcal - fatG * MACRO_ENERGY_KCAL_PER_GRAM.fat)
+    / MACRO_ENERGY_KCAL_PER_GRAM.carbohydrate), 6);
+
+  const energyBalance: EnergyBalanceLabel = balance <= -MAINTENANCE_BAND ? "deficit"
+    : balance >= MAINTENANCE_BAND ? "surplus" : "maintenance";
+  return {
+    proteinG, fatG, carbsG,
+    detail: {
+      trainingClass,
+      energyBalance,
+      balanceFraction: Number.isFinite(balance) ? roundTo(balance, 4) : null,
+      proteinBasis: fatFreeMassKg !== null ? "fat-free-mass" : "body-weight",
+      fatFreeMassKg,
+      proteinPerKgFatFreeMass: fatFreeMassKg !== null ? roundTo(proteinG / fatFreeMassKg, 2) : null,
+      proteinPerKgBodyWeight: weightKg !== null ? roundTo(proteinG / weightKg, 2) : null,
+    },
+  };
 }
 
 /**
@@ -164,15 +274,11 @@ function macroTargetsAtCalories(
  * Goal target/date only emit a review limitation; the target solver owns calorie search.
  */
 export function recommendNutrition(input: NutritionRecommendationInput): NutritionRecommendation {
-  const usableTdee = isPositiveFinite(input.modeledTdeeKcalPerDay)
-    && input.modelEnergyStatus !== "limited"
-    && input.calibrationStatus !== "invalid-history"
-    && input.calibrationStatus !== "insufficient-history"
-    ? input.modeledTdeeKcalPerDay : null;
+  const usableTdee = usableExpenditure(input);
   const modelAvailable = usableTdee !== null;
   const caloriesKcal = Math.round(usableTdee ?? DEFAULT_STARTING_CALORIES_KCAL);
   const limitations = recommendationLimitations(input, { modelAvailable, checkModelEnergy: true });
-  const macros = macroTargetsAtCalories(input, caloriesKcal, limitations);
+  const { detail, ...macros } = macroTargetsAtCalories(input, caloriesKcal, modelAvailable ? caloriesKcal : null, limitations);
 
   const qualitySignalsUsable = modelAvailable && isPositiveFinite(input.currentWeightKg)
     && input.ageYears !== undefined && input.ageYears !== null && input.ageYears >= 18
@@ -183,13 +289,14 @@ export function recommendNutrition(input: NutritionRecommendationInput): Nutriti
     confidence: !modelAvailable ? "fallback" : qualitySignalsUsable && limitations.length === 0
       ? "model-anchored" : "approximate",
     limitations,
+    detail,
   };
 }
 
 /**
  * Derives the macro recommendation from calories selected by the goal solver.
- * The protein heuristics and adult AMDR bounds are shared with the starter-template recommender;
- * this keeps solver reference macros from being proportionally copied into the user-facing result.
+ * Protein follows the energy balance of those calories against expected expenditure (more in a deficit,
+ * stable at maintenance and surplus); fat is stable except in a deficit; carbohydrate is the remainder.
  */
 export function recommendNutritionAtCalories(
   input: NutritionRecommendationInput,
@@ -199,7 +306,7 @@ export function recommendNutritionAtCalories(
     throw new RangeError("solver-selected calories must be finite and positive");
   }
   const limitations = recommendationLimitations(input, { modelAvailable: true, checkModelEnergy: false });
-  const macros = macroTargetsAtCalories(input, caloriesKcal, limitations);
+  const { detail, ...macros } = macroTargetsAtCalories(input, caloriesKcal, usableExpenditure(input), limitations);
   const qualitySignalsUsable = isPositiveFinite(input.currentWeightKg)
     && input.ageYears !== undefined && input.ageYears !== null && input.ageYears >= 18
     && input.calibrationStatus === "fully-calibrated";
@@ -209,5 +316,6 @@ export function recommendNutritionAtCalories(
     confidence: !isPositiveFinite(input.currentWeightKg) ? "fallback"
       : qualitySignalsUsable && limitations.length === 0 ? "model-anchored" : "approximate",
     limitations,
+    detail,
   };
 }

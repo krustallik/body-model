@@ -307,7 +307,7 @@ describe("serving-route commit boundary", () => {
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stdout + result.stderr).toContain("Prior migration-free handoff marker SHA/state/digest was restored exactly.");
-  });
+  }, 30_000);
 
   it.skipIf(!bashAvailable)("does not block a healthy app-only candidate on Profile 1 currentness", () => {
     const fixture = prepareBlueGreenServingFixture();

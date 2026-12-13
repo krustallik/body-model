@@ -171,8 +171,10 @@ describe("model episode API routes", () => {
     await expect(response.json()).resolves.toEqual(history);
     expect(services.getModelHistory).toHaveBeenCalledWith({
       profileId: 1,
-      from: "2026-08-01", to: "2026-08-22", limit: 10, offset: 0,
+      from: "2026-08-01", to: "2026-08-22", limit: 10, offset: 0, includePending: false,
     });
+    await GET_HISTORY(authorized("http://localhost/api/v1/model/history?includePending=true"));
+    expect(services.getModelHistory).toHaveBeenLastCalledWith(expect.objectContaining({ includePending: true }));
   });
 
   it.each([

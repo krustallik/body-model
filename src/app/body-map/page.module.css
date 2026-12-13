@@ -12,7 +12,7 @@
   flex: 0 0 auto;
   color: var(--text);
   font-size: 1rem;
-  font-weight: 850;
+  font-weight: 700;
   text-decoration: none;
 }
 
@@ -50,8 +50,12 @@
   .topbar :global(nav) a {
     min-height: 44px;
     padding: 3px 2px;
-    font-size: 11px;
+    font-size: 13px;
     line-height: 1.15;
     white-space: normal;
   }
 }
+
+/* Page header is separated from the content, like History and Overview. */
+.topbar { position: relative; padding-bottom: .85rem; }
+.topbar::after { content: ""; position: absolute; right: var(--app-page-gutter); bottom: 0; left: var(--app-page-gutter); height: 1px; background: var(--line); }

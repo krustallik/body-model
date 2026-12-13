@@ -173,8 +173,8 @@ export async function enqueueManualModelRecalculationInTransaction(
   if (pendingJob && isManualModelRecalculationGenerationPending(pendingJob)) {
     await tx.$executeRaw(Prisma.sql`
       UPDATE "TrainingRefreshJob"
-      SET "dueAt" = CASE WHEN "lastProgressStage" IN ('retry-wait', 'awaiting-model-data') THEN clock_timestamp() ELSE "dueAt" END,
-          "nextAttemptAt" = CASE WHEN "lastProgressStage" IN ('retry-wait', 'awaiting-model-data') THEN clock_timestamp() ELSE "nextAttemptAt" END,
+      SET "dueAt" = CASE WHEN "lastProgressStage" IN ('retry-wait', 'awaiting-model-data', 'queued') THEN clock_timestamp() ELSE "dueAt" END,
+          "nextAttemptAt" = CASE WHEN "lastProgressStage" IN ('retry-wait', 'awaiting-model-data', 'queued') THEN clock_timestamp() ELSE "nextAttemptAt" END,
           "attemptCount" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN 0 ELSE "attemptCount" END,
           "lastAttemptAt" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN NULL ELSE "lastAttemptAt" END,
           "lastErrorType" = CASE WHEN "lastProgressStage" = 'retry-wait' THEN NULL ELSE "lastErrorType" END,
@@ -318,7 +318,11 @@ export async function readTrainingRefreshVisibilityFence(
   };
 }
 
-/** A durable generation is waiting for its daily slot, a manual request, or a retry. */
+/**
+ * A durable generation is waiting for its daily slot, a manual request, or a retry.
+ * Writers use this to coalesce work. Readers must not: a waiting generation does not
+ * rewrite saved rows, so they gate on {@link isTrainingRefreshRunning} instead.
+ */
 export function isTrainingRefreshPending(fence: TrainingRefreshVisibilityFence | null): boolean {
   return fence !== null && fence.requestedGeneration > fence.completedGeneration;
 }
@@ -327,6 +331,20 @@ export function isTrainingRefreshPending(fence: TrainingRefreshVisibilityFence |
  * Only a live worker lease rewrites the saved model. A pending generation that
  * is still waiting does not, so readers may keep serving the last saved state.
  */
+/** Queued job counters and its due instant; null when no job exists. Read-only. */
+export async function readTrainingRefreshDueSlot(
+  client: TrainingRefreshDatabaseClient,
+  profileId: number,
+): Promise<{ requestedGeneration: number; completedGeneration: number; dueAt: Date | null } | null> {
+  const delegate = (client as unknown as { trainingRefreshJob?: { findUnique?: unknown } }).trainingRefreshJob;
+  if (typeof delegate?.findUnique !== "function") return null;
+  const job = await client.trainingRefreshJob.findUnique({
+    where: { profileId },
+    select: { requestedGeneration: true, completedGeneration: true, dueAt: true },
+  });
+  return job ? { requestedGeneration: job.requestedGeneration, completedGeneration: job.completedGeneration, dueAt: job.dueAt ?? null } : null;
+}
+
 export function isTrainingRefreshRunning(fence: TrainingRefreshVisibilityFence | null): boolean {
   return fence?.workerRunning === true;
 }

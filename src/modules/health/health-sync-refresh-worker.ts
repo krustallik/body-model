@@ -17,7 +17,7 @@ import {
 import { syncHealthData } from "./health.service";
 import type { TimestampedHealthMetricSample } from "./normalize-shortcut-range-payload";
 import {
-  enqueueManualModelRecalculationInTransaction,
+  enqueueTrainingSourceChangeInTransaction,
   isTrainingRefreshPending,
   readTrainingRefreshVisibilityFence,
 } from "@/modules/training/training-refresh-queue";
@@ -52,6 +52,14 @@ export type HealthSyncRefreshWorkerHooks = {
   /** @internal Deterministic integration coordination after lease renewal and before the first dependent write. */
   beforeDependentRefresh?: (job: Readonly<ClaimedHealthSyncRefreshJob>) => Promise<void>;
 };
+
+/**
+ * Pure: the unique, well-formed ISO dates a Health refresh job covers, in
+ * first-seen order. Malformed entries are dropped, never repaired.
+ */
+export function selectRefreshSourceDates(sourceDates: readonly string[]): string[] {
+  return [...new Set(sourceDates)].filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date));
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -211,8 +219,7 @@ async function refreshPendingHealthSyncWork(
   beforeDependentRefresh?: HealthSyncRefreshWorkerHooks["beforeDependentRefresh"],
 ): Promise<void> {
   if (!job.fromDate || !job.toDate) throw new Error("Health sync refresh job has no date range.");
-  const dates = [...new Set(job.sourceDates)]
-    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date));
+  const dates = selectRefreshSourceDates(job.sourceDates);
   if (dates.length === 0) throw new Error("Health sync refresh job has no valid source dates.");
 
   await assertAndRenewHealthSyncRefreshLease(job);
@@ -332,12 +339,15 @@ async function refreshPendingHealthSyncWork(
     if (healthDependenciesComplete) {
       // Health dependencies are durable and its exact fences are clear, yet the shared
       // candidate is still stale and no Training generation owns it. Health never
-      // publishes inline, so hand publication to the durable Training queue instead of
-      // retrying here until the daily slot.
+      // publishes inline. Hand publication to the Training queue as an ordinary source
+      // write, so it runs at the profile daily slot. A manual recalculation here would
+      // replay the model on every sync and break the once-a-day rule.
       await assertAndRenewHealthSyncRefreshLease(job);
-      await prisma.$transaction((transaction) => enqueueManualModelRecalculationInTransaction(transaction, {
+      await prisma.$transaction((transaction) => enqueueTrainingSourceChangeInTransaction(transaction, {
         profileId: job.profileId,
-        dirtyFromDate: [...dates].sort()[0]!,
+        operationKind: "health-publication-handoff",
+        affectedSessionIds: [],
+        oldModelDates: dates,
       }));
       return;
     }

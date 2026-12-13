@@ -18,15 +18,16 @@ describe("bounded read-only model pending recovery", () => {
     expect(fetch.mock.calls.every(([, init]) => init.method === undefined && init.cache === "no-store")).toBe(true);
   });
 
-  it("also waits for a 200 context whose source generation is pending", async () => {
+  it("serves the saved model while a queued recalculation waits for its daily slot", async () => {
     vi.useFakeTimers();
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.json({ status: { productionCurrent: false, productionDirtyFromDate: "2026-10-23" } }))
-      .mockResolvedValueOnce(Response.json({ status: { productionCurrent: true } }));
+    const body = { status: { productionCurrent: false, productionDirtyFromDate: "2026-10-23", latestModeledDate: "2026-10-22" } };
+    const fetch = vi.fn().mockResolvedValue(Response.json(body));
     vi.stubGlobal("fetch", fetch);
-    const result = fetchCurrentModelRead("/context", { retryDelayMs: 10 });
-    await vi.advanceTimersByTimeAsync(10);
-    expect(await (await result).json()).toEqual({ status: { productionCurrent: true } });
+    const pending = vi.fn();
+    const response = await fetchCurrentModelRead("/context", { onPending: pending, retryDelayMs: 10 });
+    expect(await response.json()).toEqual(body);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(pending).not.toHaveBeenCalled();
   });
 
   it("ends pending recovery after its budget so the view can offer manual retry", async () => {

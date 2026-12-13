@@ -5,11 +5,10 @@ export class ModelRefreshPendingError extends Error {
 
 export function modelReadIsPending(body: unknown): boolean {
   if (!body || typeof body !== "object") return false;
-  const value = body as { error?: string; refreshPending?: boolean;
-    status?: { productionCurrent?: boolean; productionDirtyFromDate?: string | null } };
+  // A queued recalculation is not a pending read: the saved model is served until its daily slot.
+  const value = body as { error?: string; refreshPending?: boolean };
   return value.error === "training_refresh_pending" || value.error === "model_refresh_pending"
-    || value.refreshPending === true
-    || (value.status?.productionCurrent === false && value.status.productionDirtyFromDate != null);
+    || value.refreshPending === true;
 }
 
 function waitForReadRetry(signal: AbortSignal, delayMs: number): Promise<void> {

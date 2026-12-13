@@ -1,7 +1,7 @@
 import { type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { ModelEpisodeNotFoundError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
 import { latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { forecastModelEpisodeWithInternalArtifacts } from "@/modules/model-forecast/model-forecast.service";
 import type { ForecastModelRequest } from "@/modules/model-forecast/model-forecast.schema";
@@ -16,7 +16,7 @@ export async function solveModelEpisodeTarget(
 ) {
   const { now, profileId, ...requestBody } = request;
   const parsed = TargetSolverRequestSchema.parse(requestBody) as TargetSolverRequest;
-  const episodes = new ModelEpisodeRepository(profileId, client);
+  const episodes = createModelEpisodeRepository(profileId, client);
   const episode = parsed.episodeId === undefined
     ? await episodes.getActive() : await episodes.getById(parsed.episodeId);
   if (!episode) {

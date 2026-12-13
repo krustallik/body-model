@@ -1,5 +1,6 @@
 import type { ForecastModelRequest } from "@/modules/model-forecast/model-forecast.schema";
 import { buildPlanningActivityAdapter } from "@/modules/planning-activity/planning-activity-adapter";
+import { shiftUtcCalendarDate } from "@/model/calendar-arithmetic";
 
 export type PlanValues = {
   caloriesKcal: number;
@@ -28,9 +29,7 @@ export const DEFAULT_PLAN: PlanValues = {
 const TRAINING_WEEKDAYS: ReadonlyArray<0 | 1 | 2 | 3 | 4 | 5 | 6> = [1, 3, 5, 2, 4, 6, 0];
 
 export function addCalendarDays(date: string, days: number): string {
-  const next = new Date(`${date}T12:00:00Z`);
-  next.setUTCDate(next.getUTCDate() + days);
-  return next.toISOString().slice(0, 10);
+  return shiftUtcCalendarDate(new Date(`${date}T12:00:00Z`), days).toISOString().slice(0, 10);
 }
 
 function calendarWeekday(date: string): 0 | 1 | 2 | 3 | 4 | 5 | 6 {

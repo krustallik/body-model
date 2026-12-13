@@ -5,7 +5,7 @@ import {
   ModelEpisodeNotFoundError,
   NoActiveModelEpisodeError,
 } from "@/modules/model-episodes/model-episode.errors";
-import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { buildSimulationDays, eligibleHistoricalDonors } from "@/modules/model-episodes/simulation-input-builder";
 import { analyzeStateContinuity } from "@/modules/model-episodes/unknown-intervals";
@@ -54,7 +54,7 @@ export async function recoverModelEpisode(
     const profilePersistence = new PhysiologyV7PersistenceRepository(transaction);
     await profilePersistence.lockProfile(input.profileId);
     await assertTrainingRefreshWorkerLeaseInTransaction(transaction, input.profileId);
-    const episodes = new ModelEpisodeRepository(input.profileId, transaction);
+    const episodes = createModelEpisodeRepository(input.profileId, transaction);
     const recovery = new ModelRecoveryRepository(transaction);
     const episode = input.episodeId === undefined
       ? await episodes.getActive()
@@ -167,7 +167,7 @@ export async function getModelRecoveryStatus(
   now = new Date(),
 ) {
   if (!Number.isInteger(profileId) || profileId <= 0) throw new Error("profileId must be a positive integer");
-  const episodes = new ModelEpisodeRepository(profileId, client);
+    const episodes = createModelEpisodeRepository(profileId, client);
   const recoveryRepository = new ModelRecoveryRepository(client);
   const episode = episodeId === undefined ? await episodes.getActive() : await episodes.getById(episodeId);
   if (!episode) {

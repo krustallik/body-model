@@ -112,6 +112,26 @@ describe("forecast action durable recalculation route", () => {
     }));
   });
 
+  it("exposes parked insufficient model data as a distinct actionable state", async () => {
+    database.refreshJob.mockResolvedValue({
+      requestedGeneration: 8,
+      completedGeneration: 7,
+      manualRecalculationGeneration: 8,
+      lastProgressStage: "awaiting-model-data",
+      lastProgressAt: new Date("2041-03-01T10:00:00Z"),
+      lastErrorType: "EpisodeInitializationError",
+      nextAttemptAt: new Date("2041-03-02T10:00:00Z"),
+    });
+    const response = await GET(new Request("http://localhost/api/forecast/action"));
+    await expect(response.json()).resolves.toMatchObject({
+      state: "awaiting-model-data",
+      error: "insufficient_model_data",
+      message: expect.stringContaining("недостатньо даних"),
+      errorType: "EpisodeInitializationError",
+      retryAt: null,
+    });
+  });
+
   it("returns a zero manual generation when no refresh job exists", async () => {
     database.refreshJob.mockResolvedValue(null);
     const response = await GET(new Request("http://localhost/api/forecast/action"));

@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ALL_PREFERENCES_ON } from "./helpers/mock-profile-preferences";
 
 vi.mock("@/modules/auth/access", async () => (await import("./helpers/mock-verified-profile-auth")).mockProfileAuth);
+vi.mock("@/modules/profile/profile.repository", async () => (await import("./helpers/mock-profile-preferences")).mockProfileRepositoryModule);
+vi.mock("@/modules/nutrition-source/nutrition-source.service", async () => (await import("./helpers/mock-profile-preferences")).mockNutritionSourceModule);
 
 const dailyMetricRepository = vi.hoisted(() => ({
   listWithTrainingFacts: vi.fn(),
@@ -80,6 +83,7 @@ describe("GET /api/v1/dashboard", () => {
       lastSync: { at: null, status: null },
       restingHeartRate: { latestBpm: null, timestamp: null },
       sleep: null,
+      healthSyncPreferences: ALL_PREFERENCES_ON,
     });
   });
 

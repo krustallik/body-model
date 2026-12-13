@@ -17,6 +17,7 @@ import {
 
 const supported: NutritionRecommendationInput = {
   currentWeightKg: 80,
+  fatFreeMassKg: 62.4, // exactly the 78% reference fraction, so protein equals the body-weight rule
   modeledTdeeKcalPerDay: 2500,
   modelEnergyStatus: "available",
   calibrationStatus: "fully-calibrated",
@@ -54,9 +55,12 @@ describe("deterministic nutrition recommender", () => {
     const result = recommendNutritionAtCalories(supported, 2100.5);
     expect(result.basis).toBe("solver-selected-calories");
     expect(result.nutrition.caloriesKcal).toBe(2100.5);
-    expect(result.nutrition.proteinG).toBe(128);
+    // 2100.5 kcal against 2500 kcal expenditure is a ~16% deficit, so protein is above the 128 g maintenance value.
+    expect(result.nutrition.proteinG).toBeGreaterThan(128);
+    expect(result.detail.energyBalance).toBe("deficit");
     expect(Math.abs(energy(result.nutrition) - 2100.5)).toBeLessThan(0.001);
-    expect(result.nutrition.fatG * 9 / 2100.5).toBeCloseTo(0.25, 4);
+    expect(result.nutrition.fatG * 9 / 2100.5).toBeGreaterThanOrEqual(MIN_FAT_ENERGY_FRACTION - 0.001);
+    expect(result.nutrition.fatG * 9 / 2100.5).toBeLessThan(0.25);
     expect(result.nutrition.carbsG * 4 / 2100.5).toBeGreaterThanOrEqual(ADULT_MIN_CARBOHYDRATE_ENERGY_FRACTION - 0.001);
     expect(result.nutrition.carbsG * 4 / 2100.5).toBeLessThanOrEqual(ADULT_MAX_CARBOHYDRATE_ENERGY_FRACTION + 0.001);
   });
@@ -208,11 +212,138 @@ describe("deterministic nutrition recommender", () => {
     expect(metadataChanged.nutrition).toEqual(base.nutrition);
   });
 
-  it("labels 0.8 g/kg as a product-rounded approximation of EFSA 0.83 and states missing context", () => {
+  it("labels 0.8 g/kg as a product-rounded approximation of EFSA 0.83", () => {
     expect(APPROXIMATE_UNTRAINED_PROTEIN_PER_KG_G).toBe(0.8);
-    const result = recommendNutrition({ ...supported, bodyCompositionAvailable: true, strengthSessionsPerWeek: 0, otherTrainingSessionsPerWeek: 0 });
+    const result = recommendNutrition({ ...supported, strengthSessionsPerWeek: 0, otherTrainingSessionsPerWeek: 0 });
     expect(result.nutrition.proteinG).toBe(64);
-    expect(result.limitations).toContain("body-composition-and-clinical-context-not-modeled");
+    expect(result.limitations).not.toContain("body-composition-unavailable");
+  });
+
+  describe("body composition", () => {
+    const base = { ...supported, targetWeightKg: null, targetDate: null };
+
+    it("uses fat-free mass: a leaner person gets more protein than a fatter one of the same weight", () => {
+      const lean = recommendNutrition({ ...base, fatFreeMassKg: 70 });
+      const fat = recommendNutrition({ ...base, fatFreeMassKg: 52 });
+      expect(lean.detail.proteinBasis).toBe("fat-free-mass");
+      expect(lean.nutrition.proteinG).toBeGreaterThan(128);
+      expect(fat.nutrition.proteinG).toBeLessThan(128);
+      expect(lean.nutrition.proteinG).toBeGreaterThan(fat.nutrition.proteinG);
+    });
+
+    it("keeps composition-based protein within a guard band of the body-weight estimate", () => {
+      const veryLean = recommendNutrition({ ...base, fatFreeMassKg: 77 });
+      const veryFat = recommendNutrition({ ...base, fatFreeMassKg: 41 });
+      expect(veryLean.nutrition.proteinG).toBeLessThanOrEqual(128 * 1.35 + 0.001);
+      expect(veryFat.nutrition.proteinG).toBeGreaterThanOrEqual(128 * 0.7 - 0.001);
+    });
+
+    it("falls back to body weight and says so when composition is missing or implausible", () => {
+      for (const fatFreeMassKg of [null, undefined, 20, 79.5]) {
+        const result = recommendNutrition({ ...base, fatFreeMassKg });
+        expect(result.detail.proteinBasis).toBe("body-weight");
+        expect(result.nutrition.proteinG).toBe(128);
+        expect(result.limitations).toContain("body-composition-unavailable");
+        expect(result.confidence).toBe("approximate");
+      }
+    });
+
+    it("does not report the old body-composition limitation when composition is used", () => {
+      const result = recommendNutrition(base);
+      expect(result.limitations).not.toContain("body-composition-unavailable");
+      expect(result.detail.proteinPerKgFatFreeMass).toBeCloseTo(128 / 62.4, 1);
+    });
+  });
+
+  describe("energy balance", () => {
+    const at = (calories: number, extra: Partial<NutritionRecommendationInput> = {}) =>
+      recommendNutritionAtCalories({ ...supported, targetWeightKg: null, targetDate: null, ...extra }, calories);
+
+    it("labels deficit, maintenance and surplus from calories against expected expenditure", () => {
+      expect(at(2000).detail.energyBalance).toBe("deficit");
+      expect(at(2450).detail.energyBalance).toBe("maintenance");
+      expect(at(2550).detail.energyBalance).toBe("maintenance");
+      expect(at(3000).detail.energyBalance).toBe("surplus");
+    });
+
+    it("raises protein in a deficit and keeps it steady at maintenance and in a surplus", () => {
+      const deficit = at(2000);
+      const maintenance = at(2500);
+      const surplus = at(3000);
+      expect(maintenance.nutrition.proteinG).toBeCloseTo(128, 3);
+      expect(surplus.nutrition.proteinG).toBeCloseTo(maintenance.nutrition.proteinG, 3);
+      expect(deficit.nutrition.proteinG).toBeGreaterThan(maintenance.nutrition.proteinG * 1.2);
+    });
+
+    it("grows protein with the depth of the deficit up to a cap", () => {
+      const shallow = at(2375).nutrition.proteinG;
+      const medium = at(2250).nutrition.proteinG;
+      const deep = at(2000).nutrition.proteinG;
+      expect(shallow).toBeLessThan(medium);
+      expect(medium).toBeLessThan(deep);
+      // The adjustment saturates at a 20% deficit: a 33% deficit asks for no more than a 20% one.
+      const atFullDepth = at(2400, { expectedExpenditureKcalPerDay: 3000 }).nutrition.proteinG;
+      const beyond = at(2000, { expectedExpenditureKcalPerDay: 3000 }).nutrition.proteinG;
+      expect(beyond).toBeCloseTo(atFullDepth, 3);
+    });
+
+    it("gives resistance-trained people the most protein and sedentary people the least at the same deficit", () => {
+      const sedentary = at(2000, { strengthSessionsPerWeek: 0, otherTrainingSessionsPerWeek: 0 }).nutrition.proteinG;
+      const active = at(2000, { strengthSessionsPerWeek: 0, otherTrainingSessionsPerWeek: 3 }).nutrition.proteinG;
+      const resistance = at(2000).nutrition.proteinG;
+      expect(resistance).toBeGreaterThan(active);
+      expect(active).toBeGreaterThan(sedentary);
+      // Even sedentary people keep at least ~1 g/kg body weight in a real deficit (<1 g/kg risks muscle loss).
+      expect(sedentary).toBeGreaterThanOrEqual(80 - 0.001);
+    });
+
+    it("keeps fat steady at maintenance and in a surplus and sends extra energy to carbohydrate", () => {
+      const maintenance = at(2500);
+      const surplus = at(3000);
+      expect(surplus.nutrition.fatG).toBeCloseTo(maintenance.nutrition.fatG, 3);
+      expect(surplus.nutrition.carbsG - maintenance.nutrition.carbsG).toBeCloseTo(500 / 4, 1);
+    });
+
+    it("drops fat toward the 20% floor in a deficit so carbohydrate keeps most of the energy", () => {
+      const maintenance = at(2500);
+      const deficit = at(2000);
+      expect(deficit.nutrition.fatG).toBeLessThan(maintenance.nutrition.fatG);
+      expect(deficit.nutrition.fatG * 9 / 2000).toBeGreaterThanOrEqual(MIN_FAT_ENERGY_FRACTION - 0.001);
+      expect(deficit.nutrition.carbsG * 4 / 2000).toBeGreaterThan(0.4);
+    });
+
+    it("prefers the plan's expected expenditure over the last modeled TDEE", () => {
+      const withLastTdee = at(2500);
+      const withPlanned = at(2500, { expectedExpenditureKcalPerDay: 3000 });
+      expect(withLastTdee.detail.energyBalance).toBe("maintenance");
+      expect(withPlanned.detail.energyBalance).toBe("deficit");
+      expect(withPlanned.nutrition.proteinG).toBeGreaterThan(withLastTdee.nutrition.proteinG);
+    });
+
+    it("infers the direction from the goal only when expenditure is unknown, and says so", () => {
+      const unknown = { modeledTdeeKcalPerDay: null, expectedExpenditureKcalPerDay: null };
+      const loss = at(2000, { ...unknown, targetWeightKg: 75 });
+      const gain = at(2000, { ...unknown, targetWeightKg: 85 });
+      const none = at(2000, unknown);
+      expect(loss.detail.energyBalance).toBe("deficit");
+      expect(gain.detail.energyBalance).toBe("surplus");
+      expect(none.detail.energyBalance).toBe("maintenance");
+      expect(loss.limitations).toContain("energy-balance-from-goal-direction");
+      expect(none.limitations).not.toContain("energy-balance-from-goal-direction");
+    });
+
+    it("keeps every macro energy-consistent and inside adult bounds across the balance range", () => {
+      for (const calories of [1200, 1600, 2000, 2400, 2500, 2800, 3500, 4500]) {
+        for (const extra of [{}, { strengthSessionsPerWeek: 0 }, { fatFreeMassKg: 50 }, { fatFreeMassKg: null }]) {
+          const { nutrition } = at(calories, extra);
+          expect(Math.abs(energy(nutrition) - calories)).toBeLessThan(2);
+          expect(nutrition.proteinG * 4 / calories).toBeGreaterThanOrEqual(ADULT_MIN_PROTEIN_ENERGY_FRACTION - 0.001);
+          expect(nutrition.proteinG * 4 / calories).toBeLessThanOrEqual(ADULT_MAX_PROTEIN_ENERGY_FRACTION + 0.001);
+          expect(nutrition.fatG * 9 / calories).toBeGreaterThanOrEqual(MIN_FAT_ENERGY_FRACTION - 0.001);
+          expect(nutrition.carbsG).toBeGreaterThanOrEqual(0);
+        }
+      }
+    });
   });
 
   it("labels under-18 input outside this adult recommendation domain", () => {

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { WatchStrengthGate } from "../../../watch-switched-off-notice";
 import { FromWorkoutClient } from "./from-workout-client";
 
 export const metadata: Metadata = {
@@ -13,5 +14,5 @@ type PageProps = {
 export default async function FromWorkoutPage({ params }: PageProps) {
   const { workoutId } = await params;
   const id = Number(workoutId);
-  return <FromWorkoutClient workoutId={Number.isFinite(id) && id > 0 ? id : 0} />;
+  return <WatchStrengthGate><FromWorkoutClient workoutId={Number.isFinite(id) && id > 0 ? id : 0} /></WatchStrengthGate>;
 }

@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const dependencies = vi.hoisted(() => ({ getActive: vi.fn(), status: vi.fn(), evidence: vi.fn(), recovery: vi.fn(), build: vi.fn() }));
+const dependencies = vi.hoisted(() => ({ repositoryConstructor: vi.fn(), getActive: vi.fn(), status: vi.fn(), evidence: vi.fn(), recovery: vi.fn(), build: vi.fn(), unsaved: vi.fn() }));
 const fence = vi.hoisted(() => ({ read: vi.fn(), pending: vi.fn(), changed: vi.fn(), owns: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
-vi.mock("@/modules/model-episodes/model-episode.repository", () => ({ ModelEpisodeRepository: class { getActive = dependencies.getActive; status = dependencies.status; } }));
-vi.mock("@/modules/model-diagnostics/model-diagnostics.repository", () => ({ ModelDiagnosticsRepository: class { loadEvidence = dependencies.evidence; } }));
+vi.mock("@/modules/model-episodes/model-episode.repository", () => ({ ModelEpisodeRepository: class { constructor(...args: unknown[]) { dependencies.repositoryConstructor(...args); } getActive = dependencies.getActive; status = dependencies.status; } }));
+vi.mock("@/modules/model-diagnostics/model-diagnostics.repository", () => ({
+  ModelDiagnosticsRepository: class { loadEvidence = dependencies.evidence; },
+  loadUnsavedWorkoutsSummary: (...args: unknown[]) => dependencies.unsaved(...args),
+}));
 vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({ ModelRecoveryRepository: class { latestStatus = dependencies.recovery; } }));
 vi.mock("@/modules/model-diagnostics/model-diagnostics", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/modules/model-diagnostics/model-diagnostics")>();
@@ -13,6 +16,8 @@ vi.mock("@/modules/model-diagnostics/model-diagnostics", async (importOriginal) 
 vi.mock("@/modules/training/training-refresh-queue", () => ({
   readTrainingRefreshVisibilityFence: fence.read,
   isTrainingRefreshPending: fence.pending,
+
+  isTrainingRefreshRunning: fence.pending,
   trainingRefreshFenceChanged: fence.changed,
   trainingRefreshWorkerOwnsGeneration: fence.owns,
 }));
@@ -25,10 +30,21 @@ describe("getModelDiagnostics", () => {
     vi.clearAllMocks();
     dependencies.build.mockReturnValue({ ok: true });
     dependencies.recovery.mockResolvedValue(null);
+    dependencies.unsaved.mockResolvedValue(null);
     fence.read.mockResolvedValue(null);
     fence.pending.mockReturnValue(false);
     fence.changed.mockResolvedValue(false);
     fence.owns.mockResolvedValue(false);
+  });
+
+  it("passes the workouts recorded after the saved model's last day to the view", async () => {
+    const summary = { count: 2, activeEnergyKcal: 540, fromDate: "2026-08-26" };
+    dependencies.getActive.mockResolvedValue({ id: 2, profileId: 1, startDate: "2026-08-20", latestModeledDate: "2026-08-25" });
+    dependencies.status.mockResolvedValue({ episodeId: 2, productionCurrent: false, productionDirtyFromDate: "2026-08-26", latestModeledDate: "2026-08-25" });
+    dependencies.unsaved.mockResolvedValue(summary);
+    await getModelDiagnostics(1);
+    expect(dependencies.unsaved).toHaveBeenCalledWith(expect.anything(), { profileId: 1, afterDate: "2026-08-25" });
+    expect(dependencies.build).toHaveBeenCalledWith(expect.objectContaining({ unsavedWorkouts: summary }));
   });
 
   it("throws when no active episode exists", async () => {
@@ -51,8 +67,9 @@ describe("getModelDiagnostics", () => {
     dependencies.evidence.mockResolvedValue(evidence);
     dependencies.recovery.mockResolvedValue({ status: "recovered" });
     expect(await getModelDiagnostics(1)).toEqual({ ok: true });
+    expect(dependencies.repositoryConstructor).toHaveBeenCalledWith(1, {}, expect.any(Function));
     expect(dependencies.evidence).toHaveBeenCalledWith({ episodeId: 2, profileId: 1, historyStartDate: "2026-01-01", recentFromDate: "2026-07-29", recentToDate: "2026-08-25", latestModeledDate: "2026-08-25" });
-    expect(dependencies.build).toHaveBeenCalledWith({ episode, status, evidence, windowStartDate: "2026-07-29", recovery: { status: "recovered" } });
+    expect(dependencies.build).toHaveBeenCalledWith({ episode, status, evidence, windowStartDate: "2026-07-29", recovery: { status: "recovered" }, unsavedWorkouts: null });
   });
 
   it("does not count source evidence from before a short episode", async () => {
@@ -73,7 +90,7 @@ describe("getModelDiagnostics", () => {
     expect(dependencies.evidence).not.toHaveBeenCalled();
     expect(dependencies.build).toHaveBeenCalledWith(expect.objectContaining({
       windowStartDate: null,
-      evidence: { modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0, observedNutritionDayCount: 0, imputedNutritionDayCount: 0, unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0 },
+      evidence: { modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0, observedNutritionDayCount: 0, recordedNutritionDayCount: 0, imputedNutritionDayCount: 0, unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0 },
     }));
   });
 
@@ -137,7 +154,7 @@ describe("getModelDiagnostics", () => {
       windowStartDate: null,
       evidence: {
         modeledDayCount: 0, completeDayCount: 0, incompleteDayCount: 0,
-        observedNutritionDayCount: 0, imputedNutritionDayCount: 0,
+        observedNutritionDayCount: 0, recordedNutritionDayCount: 0, imputedNutritionDayCount: 0,
         unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0,
       },
     }));

@@ -290,7 +290,9 @@ export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
             <Link className={styles.primaryLink} href="/login">{uk ? "Перейти до входу" : "Continue to sign in"}</Link>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className={styles.form}>
+          <form onSubmit={handleSubmit} className={styles.form} method="post">
+            {/* Without JavaScript the form cannot sign in. POST keeps any typed value out of the URL. */}
+            <noscript><p className={styles.description} role="alert">{uk ? "Щоб увійти, увімкніть JavaScript у браузері." : "Enable JavaScript in your browser to sign in."}</p></noscript>
             {(mode === "login" || (mode === "register" && step === "details") || (mode === "forgot" && step === "details")) && (
               <label className={styles.field}>
                 <span>Email</span>

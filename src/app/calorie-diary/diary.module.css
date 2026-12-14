@@ -21,17 +21,13 @@
 .streak { display: flex; align-items: center; gap: .7rem; flex: 0 0 auto; padding: .45rem .9rem .45rem .55rem; background: var(--surface-1); border: 1px solid var(--border); border-radius: .9rem; }
 .flame { position: relative; display: grid; flex: 0 0 auto; align-items: end; justify-items: center; transition: width 200ms ease, height 200ms ease; }
 .flame svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-.flame[data-level="0"] { --flame-outer: #36403c; --flame-inner: #4a5652; }
-.flame[data-level="1"] { --flame-outer: #e8833a; --flame-inner: #ffc857; }
-.flame[data-level="2"] { --flame-outer: #f0622e; --flame-inner: #ffd45c; }
-.flame[data-level="3"] { --flame-outer: #ff4d2e; --flame-inner: #ffe27a; filter: drop-shadow(0 0 .45rem rgb(255 110 40 / 55%)); }
-.flame[data-level="4"] { --flame-outer: #e8335f; --flame-inner: #ffb347; filter: drop-shadow(0 0 .6rem rgb(232 51 95 / 60%)); }
-.flame[data-level="5"] { --flame-outer: #9b4dff; --flame-inner: #ff8fd0; filter: drop-shadow(0 0 .75rem rgb(155 77 255 / 65%)); }
+/* Colors, size and glow come from diary-streak-flame.ts: one tier per 10 days, capped at 100. */
+.flame { filter: drop-shadow(0 0 calc(.15rem + .7rem * var(--flame-glow, 0)) rgb(255 70 40 / calc(var(--flame-glow, 0) * 75%))); }
 .flameOuter { fill: var(--flame-outer); }
 .flameInner { fill: var(--flame-inner); }
 .flameCount { position: relative; padding-bottom: 14%; color: #fff; font-size: .72rem; font-weight: 800; line-height: 1; text-shadow: 0 1px 2px rgb(0 0 0 / 55%); font-variant-numeric: tabular-nums; }
-.flame[data-level="0"] .flameCount { color: var(--text-muted); text-shadow: none; }
-.flame[data-level="3"] svg,.flame[data-level="4"] svg,.flame[data-level="5"] svg { animation: flameFlicker 1.6s ease-in-out infinite; }
+.flame[data-tier="0"] .flameCount { color: var(--text-muted); text-shadow: none; }
+.flame[data-flicker] svg { animation: flameFlicker 1.6s ease-in-out infinite; }
 @keyframes flameFlicker {
   0%,100% { transform: scale(1); }
   50% { transform: scale(1.05) translateY(-3%); }
@@ -139,6 +135,12 @@
 .mealTitle h3 { margin: 0; color: var(--meal); font-size: 1.05rem; font-weight: 750; letter-spacing: .01em; }
 .mealSubtotal { color: var(--text-muted); font-size: .85rem; font-variant-numeric: tabular-nums; }
 .mealSubtotal strong { color: var(--text-secondary); font-weight: 650; }
+.mealMacros { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; color: var(--text-muted); font-size: .82rem; font-variant-numeric: tabular-nums; }
+.mealMacros strong { font-weight: 650; }
+.mealMacrosUnit { margin-inline-start: -.3rem; }
+.mealMacros [data-macro="protein"] strong { color: #d4a017; }
+.mealMacros [data-macro="fat"] strong { color: #b45f9b; }
+.mealMacros [data-macro="carbs"] strong { color: #1aabb8; }
 .logButton { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: .45rem .85rem; color: var(--primary-strong); background: color-mix(in srgb, var(--primary) 12%, transparent); border: 1px solid var(--primary); border-radius: .6rem; font: inherit; font-weight: 650; white-space: nowrap; cursor: pointer; }
 .logButton:hover { background: color-mix(in srgb, var(--primary) 22%, transparent); }
 .entryList { display: block; }
@@ -232,6 +234,10 @@
 .nutrientFields label { display: grid; gap: .25rem; color: var(--text-secondary); font-size: .84rem; }
 .nutrientFields label small { color: var(--text-muted); }
 .dialogActions { display: flex; justify-content: end; gap: .6rem; padding-top: .2rem; }
+/* In the food editor the actions stay reachable: pinned to the bottom edge of the dialog while the form is taller than the screen. */
+.editorForm .dialogActions { position: sticky; bottom: -1.2rem; z-index: 1; margin: 0 -1.2rem; padding: .7rem 1.2rem 1.2rem; background: linear-gradient(transparent, var(--surface-1) .7rem); }
+/* Secondary material (ingredients, correcting the food) sits below the main action, out of the way. */
+.editorMore { display: grid; gap: .6rem; padding-top: .9rem; border-top: 1px solid var(--border); }
 .primaryButton:disabled,.secondaryButton:disabled,.closeButton:disabled { opacity: .5; cursor: not-allowed; }
 /* Square and fixed in size from the first paint, so nothing resizes when the camera stream arrives. */
 .cameraFrame { position: relative; overflow: hidden; width: min(100%, 24rem, 55dvh); aspect-ratio: 1 / 1; margin-inline: auto; background: #07090a; border: 1px solid var(--border-strong); border-radius: .7rem; }
@@ -287,7 +293,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .page * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
-  .flame[data-level="3"] svg,.flame[data-level="4"] svg,.flame[data-level="5"] svg { animation: none; }
+  .flame[data-flicker] svg { animation: none; }
 }
 
 /* Green tick next to products from the verified database. */

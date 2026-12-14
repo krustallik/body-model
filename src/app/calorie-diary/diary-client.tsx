@@ -464,6 +464,14 @@ export function CalorieDiaryClient() {
                   <div className={styles.mealTitle}>
                     <h3 id={`meal-${slot}`}>{mealLabel(slot)}</h3>
                     <span className={styles.mealSubtotal}>{items.length === 0 ? (uk ? "Немає записів" : "No entries") : <><strong><DisplayValue value={subtotal} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "ккал" : "kcal"}</>}</span>
+                    {items.length > 0 && (
+                      <span className={styles.mealMacros} aria-label={uk ? "БЖВ за прийом їжі" : "Macros for this meal"}>
+                        <span data-macro="protein">Б <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.proteinG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
+                        <span data-macro="fat">Ж <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.fatG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
+                        <span data-macro="carbs">В <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.carbsG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
+                        <span className={styles.mealMacrosUnit}>{uk ? "г" : "g"}</span>
+                      </span>
+                    )}
                   </div>
                   <button type="button" className={styles.logButton} onClick={() => openSearch(slot)} aria-label={uk ? `Записати в ${mealLabel(slot)}` : `Log to ${mealLabel(slot)}`}>
                     <Icon path={ICON_PLUS} />
@@ -544,7 +552,6 @@ export function CalorieDiaryClient() {
             <label>{uk ? "Назва" : "Name"}<input name="name" required maxLength={200} defaultValue={editor.product.name} /></label>
             <label>{uk ? "Марка" : "Brand"}<input name="brand" maxLength={120} defaultValue={editor.product.brand ?? ""} /></label>
             </> : <div className={styles.editingProduct}><strong>{editor.product.name}{editor.product.verified && <VerifiedMark uk={uk} />}</strong>{editor.product.brand && <span>{editor.product.brand}</span>}<ProductFacts product={editor.product} uk={uk} /></div>}
-            {editor.mode === "add" && !editor.custom && <ProductDetails product={editor.product} uk={uk} />}
             <label>{uk ? "Прийом їжі" : "Meal"}<select name="mealSlot" defaultValue={editor.mealSlot}>{MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}</select></label>
             {editor.mode === "add" && !editor.custom && editor.product.portions && editor.product.portions.length > 0 && (
               <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? "100" : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${portion.label} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
@@ -565,17 +572,6 @@ export function CalorieDiaryClient() {
                 <span data-macro="carbs">В <strong><DisplayValue value={editorTotals?.carbsG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
               </div>
             </section>
-            {editor.mode === "add" && !editor.custom && (
-              <div className={styles.customizeRow}>
-                {editor.product.id && editor.product.barcode ? <>
-                  <button type="button" className={styles.secondaryButton} onClick={startCustom}>{uk ? "Виправити продукт" : "Correct this food"}</button>
-                  <small>{uk ? "Неправильні назва чи КБЖУ? Один штрихкод — один продукт, тому виправлення побачать усі. Попередні значення ми збережемо." : "Wrong name or nutrition? One barcode is one food, so the fix is shared. We keep the previous values."}</small>
-                </> : <>
-                  <button type="button" className={styles.secondaryButton} onClick={startCustom}>{uk ? "Змінити для себе" : "Edit for myself"}</button>
-                  <small>{uk ? "Створить ваш власний продукт на основі цього. Оригінал у базі не зміниться." : "Creates your own food based on this one. The original in the database stays as it is."}</small>
-                </>}
-              </div>
-            )}
             {editor.mode === "add" && editor.custom && (
               <div className={styles.customizeRow}>
                 <small>{editor.correct
@@ -586,7 +582,21 @@ export function CalorieDiaryClient() {
             )}
             {(editor.quick || (editor.mode === "add" && editor.custom)) && <fieldset className={styles.nutrientFields}><legend>{editor.quick ? (uk ? "Харчова цінність запису" : "Nutrition of this entry") : uk ? `Харчова цінність на 100 ${editorUnit}` : `Nutrition per 100 ${editorUnit}`}</legend>{statKeys.map((key, index) => <label key={key}>{statLabels[index]} <small>({statUnits[index]})</small><input name={key} type="number" min="0" max="100000" step="any" placeholder="—" value={editor.per100[key]} onChange={(event) => setEditor((previous) => previous && ({ ...previous, per100: { ...previous.per100, [key]: event.target.value } }))} /></label>)}</fieldset>}
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
-            <div className={styles.dialogActions}><button type="button" className={styles.secondaryButton} onClick={() => setEditor(null)} disabled={saving}>{uk ? "Скасувати" : "Cancel"}</button><button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? (uk ? "Зберігаємо…" : "Saving…") : (editor.mode === "edit" ? (editor.portionLabel ? (uk ? "Зберегти порцію" : "Save portion") : (uk ? "Зберегти запис" : "Save entry")) : (uk ? "Зберегти запис" : "Save entry"))}</button></div>
+            <div className={styles.dialogActions}><button type="button" className={styles.secondaryButton} onClick={() => setEditor(null)} disabled={saving}>{uk ? "Скасувати" : "Cancel"}</button><button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? (uk ? "Зберігаємо…" : "Saving…") : (editor.mode === "edit" ? (editor.portionLabel ? (uk ? "Зберегти порцію" : "Save portion") : (uk ? "Зберегти запис" : "Save entry")) : (uk ? "Додати" : "Add"))}</button></div>
+            {editor.mode === "add" && !editor.custom && (
+              <div className={styles.editorMore}>
+                <ProductDetails product={editor.product} uk={uk} />
+                <div className={styles.customizeRow}>
+                  {editor.product.id && editor.product.barcode ? <>
+                    <button type="button" className={styles.textButton} onClick={startCustom}>{uk ? "Виправити продукт" : "Correct this food"}</button>
+                    <small>{uk ? "Неправильні назва чи КБЖУ? Один штрихкод — один продукт, тому виправлення побачать усі. Попередні значення ми збережемо." : "Wrong name or nutrition? One barcode is one food, so the fix is shared. We keep the previous values."}</small>
+                  </> : <>
+                    <button type="button" className={styles.textButton} onClick={startCustom}>{uk ? "Змінити для себе" : "Edit for myself"}</button>
+                    <small>{uk ? "Створить ваш власний продукт на основі цього. Оригінал у базі не зміниться." : "Creates your own food based on this one. The original in the database stays as it is."}</small>
+                  </>}
+                </div>
+              </div>
+            )}
           </form>
         </DiaryDialog>
       )}

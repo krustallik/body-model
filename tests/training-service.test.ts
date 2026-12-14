@@ -631,6 +631,31 @@ describe("TrainingService programs", () => {
     }));
   });
 
+  it("creates a program from bodyweight and band catalog exercises without a client category", async () => {
+    const bandCatalog = { ...catalogB, id: 4, name: "Відведення стегна на блоці", stableKey: "cable_hip_abduction" };
+    db.exerciseCatalog.findMany.mockResolvedValue([catalogC, bandCatalog]);
+    db.trainingProgram.create.mockResolvedValue({ id: 11 });
+    db.trainingProgramVersion.create.mockResolvedValue({ id: 111 });
+    db.trainingProgram.update.mockResolvedValue({});
+    db.trainingProgram.findFirst.mockResolvedValue(programRecord(11, [
+      { catalogId: 3, name: catalogC.name, plannedSets: 3, resistanceType: RESISTANCE.BODYWEIGHT, sortOrder: 0 },
+      { catalogId: 4, name: bandCatalog.name, plannedSets: 3, resistanceType: RESISTANCE.RESISTANCE_BAND, sortOrder: 1 },
+    ]));
+
+    await service.createProgram({
+      name: "Без категорії від клієнта",
+      exercises: [
+        { catalogId: 3, plannedSets: 3 },
+        { catalogId: 4, plannedSets: 3 },
+      ],
+    }, 1);
+
+    expect(db.trainingProgramVersion.create.mock.calls[0]?.[0].data.exercises.create.map((exercise: { resistanceType: string }) => exercise.resistanceType)).toEqual([
+      RESISTANCE.BODYWEIGHT,
+      RESISTANCE.RESISTANCE_BAND,
+    ]);
+  });
+
   it("rejects a conflicting category when creating a program", async () => {
     db.exerciseCatalog.findMany.mockResolvedValue([catalogA]);
     await expect(service.createProgram({

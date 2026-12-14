@@ -262,10 +262,18 @@ function assertSessionEditable(status: string): void {
   }
 }
 
-/** Catalog-owned category is resolved when a program snapshot is created. */
+/**
+ * Catalog-owned category is resolved when a program snapshot is created.
+ * A client category is kept only when sent; omitting it must not default to a
+ * category, or a bodyweight/band catalog entry fails its own catalog check.
+ */
+type ProgramExerciseDraft = Omit<OrderedProgramExerciseWrite, "resistanceType"> & {
+  resistanceType?: ResistanceType;
+};
+
 function normalizeProgramExercises(
   exercises: CreateProgramInput["exercises"],
-): OrderedProgramExerciseWrite[] {
+): ProgramExerciseDraft[] {
   return exercises.map((exercise, index) => ({
     exerciseCatalogId: exercise.catalogId,
     sortOrder: exercise.order ?? index,
@@ -273,7 +281,7 @@ function normalizeProgramExercises(
     plannedRepsMin: exercise.plannedRepsMin ?? null,
     plannedRepsMax: exercise.plannedRepsMax ?? null,
     plannedRir: exercise.plannedRir ?? null,
-    resistanceType: exercise.resistanceType ?? RESISTANCE.EXTERNAL_WEIGHT,
+    resistanceType: exercise.resistanceType,
     loadAccountingConfigSnapshot: null,
   }));
 }
@@ -418,8 +426,11 @@ export class TrainingService {
 
     let ordered: OrderedProgramExerciseWrite[] | undefined;
     if (input.exercises) {
-      ordered = normalizeProgramExercises(input.exercises);
-      ordered = await this.snapshotProgramExerciseConfigs(ordered, profileId, { ignoreLegacyResistanceType: true });
+      ordered = await this.snapshotProgramExerciseConfigs(
+        normalizeProgramExercises(input.exercises),
+        profileId,
+        { ignoreLegacyResistanceType: true },
+      );
     }
 
     // Program edits always create a new version; never mutate old version exercises.
@@ -1816,7 +1827,7 @@ export class TrainingService {
    * durable revision for future rebuild fingerprints. Live ACTIVE logging does not.
    */
   private async snapshotProgramExerciseConfigs(
-    exercises: OrderedProgramExerciseWrite[],
+    exercises: ProgramExerciseDraft[],
     profileId: number,
     options: { ignoreLegacyResistanceType?: boolean } = {},
   ): Promise<OrderedProgramExerciseWrite[]> {

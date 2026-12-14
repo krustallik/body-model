@@ -1,4 +1,6 @@
-import { aggregateDiaryNutritionV1, selectNutritionSourceV1 } from "./source-selection-v1";
+import {
+  aggregateDiaryNutritionV1, DIARY_NUTRITION_ROW_SELECT, selectNutritionSourceV1, type DiaryNutritionRowV1,
+} from "./source-selection-v1";
 
 type NutritionDayV1 = {
   date: string;
@@ -10,10 +12,7 @@ type NutritionDayV1 = {
 
 type NutritionReaderClient = {
   profile?: { findUnique?: (args: unknown) => Promise<{ calorieSourcePriority: string } | null> };
-  calorieDiaryEntry?: { findMany?: (args: unknown) => Promise<Array<{
-    date: string; amount: number; caloriesKcalPer100: number | null; proteinGPer100: number | null;
-    fatGPer100: number | null; carbsGPer100: number | null;
-  }>> };
+  calorieDiaryEntry?: { findMany?: (args: unknown) => Promise<DiaryNutritionRowV1[]> };
 };
 
 /** Load profile/date-scoped diary snapshots and arbitrate them against phone values. */
@@ -31,9 +30,7 @@ export async function selectNutritionForDaysV1<T extends NutritionDayV1>(input: 
     client.profile?.findUnique?.({ where: { id: input.profileId }, select: { calorieSourcePriority: true } }) ?? Promise.resolve(null),
     client.calorieDiaryEntry?.findMany?.({
       where: { profileId: input.profileId, date: { gte: input.fromDate, lte: input.toDate } },
-      select: {
-        date: true, amount: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true,
-      },
+      select: DIARY_NUTRITION_ROW_SELECT,
     }) ?? Promise.resolve([]),
   ]);
   const diaryByDate = aggregateDiaryNutritionV1(diaryRows);

@@ -117,6 +117,18 @@ describe("calorie diary source selection and v7 invalidation with PostgreSQL", (
     expect(diaryFirst[2]).toMatchObject({ date: DAYS[2], caloriesKcal: 2000, nutritionSource: "phone" });
   });
 
+  it("counts a piece or a serving as its count times the per-unit value, as the diary page does", async () => {
+    const piece = { profileId: PROFILE_ID, date: DAYS[2], name: "Fixture piece", unit: "pc", basisAmount: 1, source: "manual", caloriesKcalPer100: 80, proteinGPer100: 5, fatGPer100: 2, carbsGPer100: 10 };
+    await prisma.calorieDiaryEntry.create({ data: { ...piece, amount: 3 } });
+    await prisma.calorieDiaryEntry.create({ data: { ...piece, name: "Fixture serving", unit: "sv", amount: 1, caloriesKcalPer100: 160 } });
+    const result = await selectNutritionForDaysV1({
+      client: prisma, profileId: PROFILE_ID, fromDate: DAYS[2], toDate: DAYS[2],
+      days: [{ date: DAYS[2], caloriesKcal: 0, proteinG: 0, fatG: 0, carbsG: 0 }],
+    });
+    // 3 pieces x 80 kcal + 1 serving x 160 kcal; before the basis was read this came out at 4 kcal.
+    expect(result[0]).toMatchObject({ caloriesKcal: 400, proteinG: 20, fatG: 8, carbsG: 40, nutritionSource: "diary" });
+  });
+
   it("uses a lone positive diary day even when the phone priority is selected, and ignores other profiles' rows by scope", async () => {
     await addEntry(DAYS[2], 150, 200); // 300 kcal diary, phone has 0
     const result = await selectNutritionForDaysV1({

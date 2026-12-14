@@ -25,14 +25,38 @@ export function selectNutritionSourceV1(input: {
   };
 }
 
+/**
+ * The columns every reader loads for a diary day. Reading a diary row without `basisAmount` mis-scales a piece or a
+ * serving, so each reader selects this one object instead of listing the columns itself.
+ */
+export const DIARY_NUTRITION_ROW_SELECT = {
+  date: true, amount: true, basisAmount: true,
+  caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true,
+} as const;
+
+/**
+ * One diary entry snapshot. The nutrient columns hold values per `basisAmount` of the entry's unit: 100 for grams and
+ * millilitres, 1 for a piece or a serving. The database column is never null and defaults to 100, so a missing
+ * `basisAmount` only occurs in a test double and is read as 100.
+ */
 export type DiaryNutritionRowV1 = {
   date: string;
   amount: number;
+  basisAmount?: number;
   caloriesKcalPer100: number | null;
   proteinGPer100: number | null;
   fatGPer100: number | null;
   carbsGPer100: number | null;
 };
+
+const DEFAULT_BASIS = 100;
+
+/** Nutrient of the entry's amount, or null when the value or its basis is unusable. Unknown is never zero. */
+function scaledNutrient(entry: DiaryNutritionRowV1, per: number | null): number | null {
+  const basis = entry.basisAmount ?? DEFAULT_BASIS;
+  if (per === null || !Number.isFinite(basis) || basis <= 0) return null;
+  return per * entry.amount / basis;
+}
 
 /** Sum amount-scaled snapshots; an unknown item keeps that day's nutrient unknown. */
 export function aggregateDiaryNutritionV1(rows: readonly DiaryNutritionRowV1[]): Map<string, NutritionValuesV1> {
@@ -40,10 +64,10 @@ export function aggregateDiaryNutritionV1(rows: readonly DiaryNutritionRowV1[]):
   for (const row of rows) grouped.set(row.date, [...(grouped.get(row.date) ?? []), row]);
   const result = new Map<string, NutritionValuesV1>();
   for (const [date, entries] of grouped) {
-    const sum = (field: keyof Omit<DiaryNutritionRowV1, "date" | "amount">): number | null =>
-      entries.some((entry) => entry[field] === null)
-        ? null
-        : entries.reduce((total, entry) => total + (entry[field] as number) * entry.amount / 100, 0);
+    const sum = (field: "caloriesKcalPer100" | "proteinGPer100" | "fatGPer100" | "carbsGPer100"): number | null => {
+      const scaled = entries.map((entry) => scaledNutrient(entry, entry[field]));
+      return scaled.some((value) => value === null) ? null : scaled.reduce<number>((total, value) => total + (value as number), 0);
+    };
     result.set(date, {
       caloriesKcal: sum("caloriesKcalPer100"), proteinG: sum("proteinGPer100"),
       fatG: sum("fatGPer100"), carbsG: sum("carbsGPer100"),

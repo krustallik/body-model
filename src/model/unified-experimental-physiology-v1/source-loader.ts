@@ -11,7 +11,9 @@ import { EXPERIMENTAL_STEPPER_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physio
 import { EXPERIMENTAL_STRENGTH_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physiology-v7/experimental-strength-glycogen-demand-v1";
 import { EXPERIMENTAL_TRANSIENT_EXERCISE_WATER_V2_REVISION } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
-import { aggregateDiaryNutritionV1, selectNutritionSourceV1 } from "@/modules/nutrition-source/source-selection-v1";
+import {
+  aggregateDiaryNutritionV1, DIARY_NUTRITION_ROW_SELECT, selectNutritionSourceV1, type DiaryNutritionRowV1,
+} from "@/modules/nutrition-source/source-selection-v1";
 import { NUTRITION_SOURCE_SELECTION_V1 } from "@/modules/nutrition-source/source-selection-v1";
 import { readModelWalkingDistanceSettings } from "@/modules/model-episodes/health-sync-model-inputs";
 import { modelWalkingDistanceKm } from "@/modules/model-episodes/walking-distance-model-inputs";
@@ -201,9 +203,9 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
       (this.client as unknown as { profile?: { findUnique?: (args: unknown) => Promise<{ calorieSourcePriority: string } | null> } }).profile?.findUnique?.({
         where: { id: profileId }, select: { calorieSourcePriority: true },
       }) ?? Promise.resolve(null),
-      (this.client as unknown as { calorieDiaryEntry?: { findMany?: (args: unknown) => Promise<Array<{ date: string; amount: number; caloriesKcalPer100: number | null; proteinGPer100: number | null; fatGPer100: number | null; carbsGPer100: number | null }>> } }).calorieDiaryEntry?.findMany?.({
+      (this.client as unknown as { calorieDiaryEntry?: { findMany?: (args: unknown) => Promise<DiaryNutritionRowV1[]> } }).calorieDiaryEntry?.findMany?.({
         where: { profileId, date: { gte: fromDate, lte: toDate } },
-        select: { date: true, amount: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true },
+        select: DIARY_NUTRITION_ROW_SELECT,
       }) ?? Promise.resolve([]),
     ]);
     const diaryNutritionByDate = aggregateDiaryNutritionV1(diaryNutritionRows);

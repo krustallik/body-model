@@ -89,3 +89,31 @@ describe("nutrition source reader", () => {
     expect(await applyNutritionSourceToDays(3, [])).toEqual([]);
   });
 });
+
+describe("nutrition source reader with pieces and servings", () => {
+  const days = [day("2026-12-14", null)];
+  const piece = (amount: number, kcal: number) =>
+    ({ date: "2026-12-14", amount, basisAmount: 1, caloriesKcalPer100: kcal, proteinGPer100: 5, fatGPer100: 2, carbsGPer100: 10 });
+  const gram = (amount: number, kcal: number) =>
+    ({ date: "2026-12-14", amount, basisAmount: 100, caloriesKcalPer100: kcal, proteinGPer100: 5, fatGPer100: 2, carbsGPer100: 10 });
+
+  it("counts a piece entry as its count times the per-piece value, as the diary page does", async () => {
+    const fake = client("diary", [piece(3, 80)] as never);
+    const [selected] = await selectNutritionForDaysV1({ client: fake, profileId: 1, fromDate: "2026-12-14", toDate: "2026-12-14", days });
+    expect(selected).toMatchObject({ nutritionSource: "diary", caloriesKcal: 240, proteinG: 15, fatG: 6, carbsG: 30 });
+  });
+
+  it("adds pieces to grams on the same day", async () => {
+    const fake = client("phone", [gram(200, 50), piece(2, 90)] as never);
+    const [selected] = await selectNutritionForDaysV1({ client: fake, profileId: 1, fromDate: "2026-12-14", toDate: "2026-12-14", days });
+    expect(selected).toMatchObject({ nutritionSource: "diary", caloriesKcal: 280 });
+  });
+
+  it("asks the database for the basis of every row", async () => {
+    const fake = client("phone", []);
+    await selectNutritionForDaysV1({ client: fake, profileId: 1, fromDate: "2026-12-14", toDate: "2026-12-14", days });
+    expect(fake.calorieDiaryEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      select: expect.objectContaining({ basisAmount: true, amount: true }),
+    }));
+  });
+});

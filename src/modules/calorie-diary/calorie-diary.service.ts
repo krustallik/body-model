@@ -2,7 +2,7 @@ import { calorieDiaryRepository } from "./calorie-diary.repository";
 import type { AgentDiaryRangeQuery } from "./calorie-diary.schema";
 import type { DiaryActivityQuery, DiaryCreateInput, DiaryPatchInput, DiaryQuickCreateInput } from "./calorie-diary.schema";
 import { buildDiaryRange } from "./calorie-diary.range";
-import { currentStreak } from "./calorie-diary.streak";
+import { streakStatus } from "./calorie-diary.streak";
 
 export class CalorieDiaryService {
   constructor(private readonly repository = calorieDiaryRepository) {}
@@ -18,7 +18,8 @@ export class CalorieDiaryService {
       this.repository.recentLoggedDates(profileId),
       this.repository.loggedDatesBetween(profileId, query.from, query.to),
     ]);
-    return { streak: currentStreak(recentDates, query.today), days };
+    const { streak, state, daysSinceLastEntry } = streakStatus(recentDates, query.today);
+    return { streak, streakState: state, daysSinceLastEntry, days };
   }
   create(profileId: number, input: DiaryCreateInput, idempotencyKey: string) {
     return this.repository.create(profileId, input, idempotencyKey);

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { DiaryActivityQuerySchema, DiaryCreateSchema, DiaryDateSchema, DiaryPatchSchema, DiaryQuickCreateSchema } from "@/modules/calorie-diary/calorie-diary.schema";
 import { CalorieDiaryRepository } from "@/modules/calorie-diary/calorie-diary.repository";
-import { currentStreak } from "@/modules/calorie-diary/calorie-diary.streak";
+import { currentStreak, streakStatus } from "@/modules/calorie-diary/calorie-diary.streak";
 
 const validInput = {
   date: "2026-12-11", name: "Oats", brand: null, barcode: null, amount: 50, unit: "g" as const,
@@ -200,12 +200,19 @@ describe("calorie diary catalog source and activity", () => {
     portionLabel: null, portionCount: null, portionAmount: null,
   };
 
-  it("counts the streak from today, or from yesterday while today has no entry yet", () => {
+  it("keeps a streak alive through one missed day and burns it after two", () => {
     const logged = ["2026-12-07", "2026-12-09", "2026-12-10", "2026-12-11"];
-    expect(currentStreak(logged, "2026-12-11")).toBe(3);
-    expect(currentStreak(logged, "2026-12-12")).toBe(3);
-    expect(currentStreak(logged, "2026-12-13")).toBe(0);
-    expect(currentStreak([], "2026-12-11")).toBe(0);
+    expect(streakStatus(logged, "2026-12-11")).toEqual({ streak: 4, state: "lit", daysSinceLastEntry: 0 });
+    expect(streakStatus(logged, "2026-12-12")).toEqual({ streak: 4, state: "crying", daysSinceLastEntry: 1 });
+    expect(streakStatus(logged, "2026-12-13")).toEqual({ streak: 4, state: "crying", daysSinceLastEntry: 2 });
+    expect(streakStatus(logged, "2026-12-14")).toEqual({ streak: 0, state: "burnt", daysSinceLastEntry: 3 });
+    expect(streakStatus([], "2026-12-11")).toEqual({ streak: 0, state: "none", daysSinceLastEntry: null });
+    expect(currentStreak(logged, "2026-12-11")).toBe(4);
+  });
+
+  it("breaks the run when two days in a row are missing and ignores future days", () => {
+    expect(streakStatus(["2026-12-05", "2026-12-08", "2026-12-09"], "2026-12-09").streak).toBe(2);
+    expect(streakStatus(["2026-12-10", "2026-12-20"], "2026-12-10")).toEqual({ streak: 1, state: "lit", daysSinceLastEntry: 0 });
   });
 
   it("validates the activity range and the catalog source switch on a patch", () => {

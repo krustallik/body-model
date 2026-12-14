@@ -100,7 +100,8 @@ export function clearRecentFoodsCache(): void {
   }
 }
 
-export type ActivityResponse = { streak: number; days: string[] };
+export type StreakState = "none" | "lit" | "crying" | "burnt";
+export type ActivityResponse = { streak: number; streakState: StreakState; daysSinceLastEntry: number | null; days: string[] };
 
 export type Editor = {
   mode: "add" | "edit";

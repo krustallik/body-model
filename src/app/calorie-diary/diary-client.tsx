@@ -9,7 +9,7 @@ import { DayCalendar } from "./diary-calendar";
 import { EntryRow } from "./diary-entry-row";
 import { FoodSearchDialog, type SearchMemory } from "./diary-food-search";
 import { NewProductDialog } from "./diary-new-product";
-import { type ActivityResponse, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, placeCaretAtEnd, prefillFromLastEntry, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, sanitizeAmountText, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
+import { type ActivityResponse, type StreakState, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, placeCaretAtEnd, prefillFromLastEntry, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, sanitizeAmountText, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
 import { StreakBadge } from "./diary-streak";
 import styles from "./diary.module.css";
 import { isUnit, UNITS, unitBasis, unitLabel, unitName } from "./diary-shared";
@@ -36,6 +36,8 @@ export function CalorieDiaryClient() {
   const [actionError, setActionError] = useState("");
   const [openSwipeId, setOpenSwipeId] = useState<string | number | null>(null);
   const [streak, setStreak] = useState(0);
+  const [streakState, setStreakState] = useState<StreakState>("none");
+  const [idleDays, setIdleDays] = useState<number | null>(null);
   const [loggedDays, setLoggedDays] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => todayInCalendarTimeZone().slice(0, 7));
@@ -81,6 +83,8 @@ export function CalorieDiaryClient() {
       const body = await responseJson<ActivityResponse>(await fetch(`/api/v1/calorie-diary/activity?today=${todayInCalendarTimeZone()}&from=${month}-01&to=${month}-${String(lastDay).padStart(2, "0")}`, { cache: "no-store" }));
       if (sequence !== activitySequence.current) return;
       setStreak(body.streak);
+      setStreakState(body.streakState);
+      setIdleDays(body.daysSinceLastEntry);
       setLoggedDays(new Set(body.days));
     } catch {
       // The streak and the calendar marks are extras: the diary itself does not depend on them.
@@ -379,7 +383,7 @@ export function CalorieDiaryClient() {
           <h1>{uk ? "Щоденник калорій" : "Calorie diary"}</h1>
           <p className={styles.intro}>{uk ? "Записуйте продукти й порції. Невідомі дані залишаються невідомими." : "Log foods and portions. Missing nutrition stays unknown."}</p>
         </div>
-        <StreakBadge streak={streak} uk={uk} />
+        <StreakBadge streak={streak} state={streakState} idleDays={idleDays} uk={uk} />
       </header>
 
       <section className={styles.dayBar} aria-label={uk ? "Обрана дата" : "Selected date"}>

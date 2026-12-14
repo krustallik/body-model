@@ -78,11 +78,18 @@ if [[ "$blue_green_serving" == "1" ]]; then
     [[ "$MODE" == "migration-free-serving" && "${BODYCAST_MIGRATION_FREE_SERVE:-0}" == "1" ]] || {
       echo "Schema-change blue-green requires the exact migration-free candidate handoff." >&2; exit 1;
     }
-    previous_upstream="bodycast-app-prod"
-    candidate_upstream="bodycast-app-candidate"
-    previous_container="bodycast-app-prod"
-    candidate_container="bodycast-app-candidate"
-    candidate_image="bodycast-app-candidate:latest"
+    schema_prior_slot="$(bodycast_captured_prior_slot)" || exit 1
+    if [[ "$schema_prior_slot" == "bodycast-app-prod" ]]; then
+      previous_upstream="bodycast-app-prod"
+      candidate_upstream="bodycast-app-candidate"
+      candidate_image="bodycast-app-candidate:latest"
+    else
+      previous_upstream="bodycast-app-candidate"
+      candidate_upstream="bodycast-app-prod"
+      candidate_image="bodycast-app:latest"
+    fi
+    previous_container="$previous_upstream"
+    candidate_container="$candidate_upstream"
     APP_CONTAINER="$candidate_container"
     bodycast_verify_exact_maintenance_route || exit 1
     schema_change_maintenance_marker="$(bodycast_maintenance_marker_from_route)" || exit 1
@@ -1997,7 +2004,7 @@ NODE
 )
 
 enter_maintenance() {
-  local preflight_result_path
+  local preflight_result_path live_serving_upstream
   preflight_result_path=""
   if [[ -n "${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}" ]]; then
     [[ "${BODYCAST_CAPTURE_PRE_DDL_RELEASE:-0}" == "1" ]] || {
@@ -2019,7 +2026,8 @@ enter_maintenance() {
       maintenance_marker="$(bodycast_maintenance_marker_from_route)" || return 1
       bodycast_probe_public_maintenance "$maintenance_marker" || return 1
     else
-      if ! bodycast_verify_exact_serving_route; then
+      if ! live_serving_upstream="$(bodycast_serving_upstream_from_route_file 2>/dev/null)" \
+        || ! bodycast_verify_exact_serving_route "$live_serving_upstream"; then
         echo "Current BodyCast traffic route is neither serving nor verified maintenance." >&2
         return 1
       fi

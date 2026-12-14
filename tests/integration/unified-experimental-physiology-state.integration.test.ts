@@ -649,6 +649,13 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
 
   afterAll(async () => {
     await clean();
+    // Retry-state tests above leave a refresh job pending. Nothing here needs it, and the next suite in this
+    // shared database expects an empty queue, so complete the leftover generations for this profile.
+    await prisma.$executeRaw`
+      UPDATE "TrainingRefreshJob"
+      SET "completedGeneration" = "requestedGeneration", "dueAt" = NULL
+      WHERE "profileId" = ${profileId} AND "completedGeneration" < "requestedGeneration"
+    `;
     if (lifecycleBeforeSuite === null) {
       await prisma.physiologyV7Lifecycle.deleteMany({ where: { profileId } });
     } else {

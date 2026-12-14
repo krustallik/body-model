@@ -128,7 +128,7 @@ describe("Dashboard activity and priority cards", () => {
     expect(screen.queryByText("No sessions need matching.")).toBeNull();
   });
 
-  it("shows the day-level Active Energy measurement in the movement group", async () => {
+  it("keeps steps and training in the movement group and drops active energy and walking distance", async () => {
     const today = todayInCalendarTimeZone();
     const day = {
       date: today,
@@ -171,9 +171,10 @@ describe("Dashboard activity and priority cards", () => {
     render(<DashboardClient demoMode />);
 
     await screen.findByText("No work intervals recorded today.");
-    const metric = screen.getByText("Active Energy").closest("div");
-    expect(metric?.querySelector("strong")?.textContent).toBe("735");
-    expect(metric?.querySelector("span")?.textContent).toBe("kcal");
+    expect(screen.queryByText("Active Energy")).toBeNull();
+    expect(screen.queryByText("Walking Distance")).toBeNull();
+    expect(screen.getByText("Steps")).toBeTruthy();
+    expect(screen.getByText("Training")).toBeTruthy();
   });
 
   it("does not request live training sessions in local demo mode", async () => {

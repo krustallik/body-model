@@ -28,6 +28,12 @@ describe("streak flame", () => {
     expect(flameLook(100).sizeRem).toBeGreaterThan(flameLook(1).sizeRem);
   });
 
+  it("starts flickering at 10 days", () => {
+    expect(flameLook(9).flicker).toBe(false);
+    expect(flameLook(10).flicker).toBe(true);
+    expect(flameLook(100).flicker).toBe(true);
+  });
+
   it("treats bad input as no streak", () => {
     expect(flameTier(Number.NaN)).toBe(0);
     expect(flameTier(-3)).toBe(0);

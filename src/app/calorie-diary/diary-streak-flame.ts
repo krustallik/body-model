@@ -44,6 +44,6 @@ export function flameLook(streak: number): FlameLook {
     outer: mix(OUTER_FROM, OUTER_TO, progress),
     inner: mix(INNER_FROM, INNER_TO, progress),
     glow: progress,
-    flicker: tier >= 4,
+    flicker: tier >= 2,
   };
 }

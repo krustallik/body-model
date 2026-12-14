@@ -178,6 +178,7 @@ export async function POST(request: Request): Promise<Response> {
     // Switched-off fields are dropped here, before anything is stored.
     const preferences = await profileRepository.getHealthSyncPreferences(principal.profileId);
     const healthRepository = healthSyncRepositoryForProfile(principal.profileId, undefined, {
+      heartRate: preferences.heartRate,
       restingHeartRate: preferences.restingHeartRate,
       sleepDuration: preferences.sleepDuration,
       walkingDistance: preferences.walkingDistance,

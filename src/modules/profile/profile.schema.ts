@@ -10,6 +10,7 @@ export const LocaleSchema = z.enum(["uk", "en"]);
 export const HealthSyncPreferencesSchema = z.object({
   watchForStrengthTraining: z.boolean(),
   stepperSync: z.boolean(),
+  heartRate: z.boolean(),
   restingHeartRate: z.boolean(),
   sleepDuration: z.boolean(),
   sleepPhases: z.boolean(),

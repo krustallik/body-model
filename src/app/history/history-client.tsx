@@ -518,17 +518,19 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
 
       <HistoryCharts days={chartLoading ? [] : chartDays} range={range} loading={chartLoading} preferences={healthSyncPreferences} />
 
-      <section className={styles.dailySignals} aria-label={uk ? "Пульс і сон за день" : "Daily heart rate and sleep"}>
-        <section className={styles.heartRateDaySection} aria-label={uk ? "Пульс за обраний день" : "Heart rate for selected day"}>
-          <HeartRateDayChart />
-        </section>
+      {(healthSyncPreferences.heartRate || (healthSyncPreferences.sleepDuration && healthSyncPreferences.sleepPhases)) && <section className={styles.dailySignals} aria-label={uk ? "Пульс і сон за день" : "Daily heart rate and sleep"}>
+        {healthSyncPreferences.heartRate && (
+          <section className={styles.heartRateDaySection} aria-label={uk ? "Пульс за обраний день" : "Heart rate for selected day"}>
+            <HeartRateDayChart />
+          </section>
+        )}
 
         {healthSyncPreferences.sleepDuration && healthSyncPreferences.sleepPhases && (
           <section className={styles.heartRateDaySection} aria-label={uk ? "Сон за обрану ніч" : "Sleep for selected night"}>
             <SleepNightChart />
           </section>
         )}
-      </section>
+      </section>}
 
       <section className={styles.panel} aria-busy={loading}>
         <div className={styles.panelHeader}>

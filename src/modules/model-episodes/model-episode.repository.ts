@@ -625,7 +625,7 @@ export class ModelEpisodeRepository {
           },
         },
       }),
-      this.client.heartRateSample.findMany({
+      distanceSettings.preferences.heartRate ? this.client.heartRateSample.findMany({
         where: {
           profileId: this.profileId,
           OR: [
@@ -635,7 +635,7 @@ export class ModelEpisodeRepository {
         },
         orderBy: [{ timestamp: "asc" }, { id: "asc" }],
         select: { id: true, date: true, timestamp: true, bpm: true, source: true },
-      }),
+      }) : Promise.resolve([] as Array<{ id: number; date: string; timestamp: Date; bpm: number; source: string }>),
       this.client.strengthDiarySession.findMany({
         where: {
           profileId: this.profileId,

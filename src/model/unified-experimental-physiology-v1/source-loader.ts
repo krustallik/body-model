@@ -163,7 +163,7 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
     }
     const profileId = requireProfileId(input.profileId);
     const distanceSettings = await readModelWalkingDistanceSettings(this.client, profileId);
-    const { restingHeartRate: useRestingHr, sleepDuration: useSleep } = distanceSettings.preferences;
+    const { heartRate: useHr, restingHeartRate: useRestingHr, sleepDuration: useSleep } = distanceSettings.preferences;
     const episodeRows = await this.client.modelEpisode.findMany({
       where: { profileId },
       orderBy: [{ startDate: "asc" }, { id: "asc" }],
@@ -253,7 +253,7 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
       }),
       this.client.healthActivityInterval.findMany({ where: { profileId, metric: "steps", date: { gte: fromDate, lte: toDate } }, orderBy: [{ startAt: "asc" }, { id: "asc" }], select: { id: true, date: true, startAt: true, endAt: true, value: true } }),
       this.client.healthSyncSnapshot.findMany({ where: { profileId, date: { gte: fromDate, lte: toDate } }, orderBy: [{ date: "asc" }, { id: "asc" }], select: { id: true, date: true } }),
-      this.client.heartRateSample.findMany({ where: { profileId, date: { gte: fromDate, lte: toDate } }, select: { date: true } }),
+      useHr ? this.client.heartRateSample.findMany({ where: { profileId, date: { gte: fromDate, lte: toDate } }, select: { date: true } }) : Promise.resolve([] as Array<{ date: string }>),
       this.client.restingHeartRateSample.findMany({ where: { profileId, date: { gte: fromDate, lte: toDate } }, select: { date: true } }),
       this.client.sleepSegment.findMany({ where: { profileId }, select: { endAt: true } }),
       this.client.dailyModelState.findMany({ where: { date: { gte: fromDate, lte: toDate }, episode: { profileId } }, orderBy: [{ date: "asc" }, { id: "asc" }], select: { id: true, episodeId: true, date: true, updatedAt: true, status: true, modelVersion: true, glycogenKg: true, deltaGlycogenKg: true, energyExpenditureKcal: true, energyBalanceKcal: true, dynamicRmrKcalPerDay: true, tefKcalPerDay: true, activityKcalPerDay: true, adaptiveThermogenesisKcalPerDay: true, sourceQuality: true } }),

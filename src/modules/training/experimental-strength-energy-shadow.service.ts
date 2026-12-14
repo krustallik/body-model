@@ -1,4 +1,5 @@
 import { requireProfileId } from "@/modules/profile/profile-scope";
+import { readHeartRateEnabled } from "@/modules/profile/heart-rate-enabled";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { calculateStrengthActivity } from "@/model/activity/strength";
@@ -62,7 +63,7 @@ export async function recordExperimentalStrengthEnergyShadow(input: {
   const interval = input.session.matchedWorkout ?? (input.session.webStartedAt && input.session.webEndedAt
     ? { startAt: input.session.webStartedAt, endAt: input.session.webEndedAt }
     : null);
-  const heartRateSamples = interval === null
+  const heartRateSamples = interval === null || !(await readHeartRateEnabled(prisma, input.profileId))
     ? []
     : await prisma.heartRateSample.findMany({
         where: {
@@ -240,7 +241,7 @@ export async function recordExperimentalStrengthEnergyShadow(input: {
       completedAt: set.completedAt?.toISOString() ?? null,
     })));
     if (currentSetFingerprint !== setFingerprint) return false;
-    const currentHeartRateSamples = interval === null
+    const currentHeartRateSamples = interval === null || !(await readHeartRateEnabled(tx, input.profileId))
       ? []
       : await tx.heartRateSample.findMany({
         where: {

@@ -25,8 +25,9 @@ describe("applyHealthSyncFieldSelection", () => {
 
   it("drops switched-off optional fields and keeps the mandatory ones", () => {
     const filtered = applyHealthSyncFieldSelection(day, {
-      restingHeartRate: false, sleepDuration: false, walkingDistance: false, stepperSync: false,
+      heartRate: false, restingHeartRate: false, sleepDuration: false, walkingDistance: false, stepperSync: false,
     });
+    expect(filtered).not.toHaveProperty("bpm");
     expect(filtered).not.toHaveProperty("bpminpeace");
     expect(filtered).not.toHaveProperty("sleepSegments");
     expect(filtered).not.toHaveProperty("walkingDistanceKm");

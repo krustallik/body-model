@@ -7,6 +7,7 @@ import type { HealthDayInput } from "./health.types";
  * always accepted and are not part of it.
  */
 export type HealthSyncFieldSelection = {
+  heartRate: boolean;
   restingHeartRate: boolean;
   sleepDuration: boolean;
   walkingDistance: boolean;
@@ -14,6 +15,7 @@ export type HealthSyncFieldSelection = {
 };
 
 export const ALL_HEALTH_SYNC_FIELDS: HealthSyncFieldSelection = {
+  heartRate: true,
   restingHeartRate: true,
   sleepDuration: true,
   walkingDistance: true,
@@ -35,7 +37,8 @@ export function applyHealthSyncFieldSelection(
 ): HealthDayInput {
   if (selection === undefined) return day;
   const next: HealthDayInput = { ...day };
-  if (!selection.restingHeartRate) delete next.bpminpeace;
+  if (!selection.heartRate) delete next.bpm;
+  if (!selection.restingHeartRate || !selection.heartRate) delete next.bpminpeace;
   if (!selection.sleepDuration) delete next.sleepSegments;
   if (!selection.walkingDistance) {
     delete next.walkingDistanceKm;

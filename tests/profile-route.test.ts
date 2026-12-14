@@ -129,6 +129,29 @@ describe("/api/v1/profile", () => {
     expect(profileRepository.patchHealthSyncPreferences).toHaveBeenLastCalledWith(42, { sleepPhases: true });
   });
 
+  it("refuses resting heart rate while heart rate is off, and accepts it when heart rate is on or sent along", async () => {
+    profileRepository.patchHealthSyncPreferences.mockClear();
+    profileRepository.getHealthSyncPreferences.mockResolvedValue({ heartRate: false });
+    const refused = await PATCH(patchRequest({ healthSyncPreferences: { restingHeartRate: true } }));
+    expect(refused.status).toBe(400);
+    expect(profileRepository.patchHealthSyncPreferences).not.toHaveBeenCalled();
+
+    profileRepository.patchHealthSyncPreferences.mockResolvedValue(profile);
+    const together = await PATCH(patchRequest({ healthSyncPreferences: { heartRate: true, restingHeartRate: true } }));
+    expect(together.status).toBe(200);
+
+    profileRepository.getHealthSyncPreferences.mockResolvedValue({ heartRate: true });
+    const allowed = await PATCH(patchRequest({ healthSyncPreferences: { restingHeartRate: true } }));
+    expect(allowed.status).toBe(200);
+    expect(profileRepository.patchHealthSyncPreferences).toHaveBeenLastCalledWith(42, { restingHeartRate: true });
+
+    // Switching heart rate itself off needs no lookup.
+    profileRepository.getHealthSyncPreferences.mockClear();
+    const off = await PATCH(patchRequest({ healthSyncPreferences: { heartRate: false } }));
+    expect(off.status).toBe(200);
+    expect(profileRepository.getHealthSyncPreferences).not.toHaveBeenCalled();
+  });
+
   it("uses the authenticated profile and rejects unauthenticated preference writes", async () => {
     authAccess.getSessionPrincipal.mockResolvedValueOnce(null);
     const response = await PATCH(patchRequest({ healthSyncPreferences: { restingHeartRate: false } }));

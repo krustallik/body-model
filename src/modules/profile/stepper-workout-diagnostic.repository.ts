@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { readHeartRateEnabled } from "@/modules/profile/heart-rate-enabled";
 import { buildStepperWorkoutDiagnosticV7, type StepperWorkoutDiagnosticV7 } from "./stepper-workout-diagnostic";
 
 export class StepperWorkoutDiagnosticRepository {
@@ -34,10 +35,12 @@ export class StepperWorkoutDiagnosticRepository {
         select: { id: true, startAt: true, endAt: true, value: true },
         orderBy: [{ startAt: "asc" }, { id: "asc" }],
       }),
-      this.client.heartRateSample.findMany({
-        where: { profileId, timestamp: { gte: workout.startAt, lte: workout.endAt } },
-        select: { timestamp: true, bpm: true, source: true }, orderBy: { timestamp: "asc" },
-      }),
+      readHeartRateEnabled(this.client, profileId).then((enabled) => enabled
+        ? this.client.heartRateSample.findMany({
+          where: { profileId, timestamp: { gte: workout.startAt, lte: workout.endAt } },
+          select: { timestamp: true, bpm: true, source: true }, orderBy: { timestamp: "asc" },
+        })
+        : []),
     ]);
     return buildStepperWorkoutDiagnosticV7({
       workout: {

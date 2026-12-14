@@ -107,11 +107,11 @@ export class PhysiologyV7RuntimeRepository implements PhysiologyV7RangeSourceLoa
           matchedDiarySession: { select: { id: true } },
         },
       }),
-      this.client.heartRateSample.findMany({
+      syncPreferences.heartRate ? this.client.heartRateSample.findMany({
         where: { profileId: input.profileId, timestamp: { gte: rangeStart, lt: rangeEnd } },
         orderBy: [{ timestamp: "asc" }, { id: "asc" }],
         select: { date: true, timestamp: true, bpm: true, source: true },
-      }),
+      }) : Promise.resolve([] as Array<{ date: string; timestamp: Date; bpm: number; source: string }>),
       syncPreferences.restingHeartRate ? this.client.restingHeartRateSample.findMany({
         where: { profileId: input.profileId, timestamp: { gte: rangeStart, lt: rangeEnd } },
         orderBy: [{ timestamp: "asc" }, { id: "asc" }],

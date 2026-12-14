@@ -38,6 +38,7 @@ const emptyForm: FormValues = {
 const healthSyncPreferenceLabels: Record<HealthSyncPreferenceKey, readonly [string, string]> = {
   watchForStrengthTraining: ["Силові тренування з годинника", "Strength training from watch"],
   stepperSync: ["Степер із синхронізації", "Stepper from sync"],
+  heartRate: ["Пульс", "Heart rate"],
   restingHeartRate: ["Пульс у спокої", "Resting heart rate"],
   sleepDuration: ["Тривалість сну", "Sleep duration"],
   sleepPhases: ["Фази сну", "Sleep phases"],
@@ -53,9 +54,13 @@ const healthSyncPreferenceHints: Record<HealthSyncPreferenceKey, readonly [strin
     "Вимкнено: степер не синхронізується, його можна лише додати вручну.",
     "Off: the stepper is not synced and can only be added by hand.",
   ],
+  heartRate: [
+    "Вимкнено: пульс за день і під час тренувань не імпортується й не показується; модель рахує енергію тренувань без пульсу, трохи менш точно. Пульс у спокої теж вимикається.",
+    "Off: daily and workout heart rate is not imported or shown; the model estimates workout energy without it, a little less precisely. Resting heart rate is switched off too.",
+  ],
   restingHeartRate: [
-    "Вимкнено: не імпортується, не показується і не впливає на модель.",
-    "Off: not imported, not shown and not used by the model.",
+    "Потрібен пульс. Вимкнено: не імпортується, не показується і не впливає на модель.",
+    "Needs heart rate. Off: not imported, not shown and not used by the model.",
   ],
   sleepDuration: [
     "Вимкнено: сон не імпортується, не показується і не впливає на модель.",
@@ -417,6 +422,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
               const label = healthSyncPreferenceLabels[key];
               const hint = healthSyncPreferenceHints[key];
               const lockedBySleepDuration = key === "sleepPhases" && !healthSyncPreferences.sleepDuration;
+              const lockedByHeartRate = key === "restingHeartRate" && !healthSyncPreferences.heartRate;
               return (
                 <label className={styles.preferenceRow} key={key}>
                   <span>
@@ -427,7 +433,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
                     type="checkbox"
                     role="switch"
                     checked={healthSyncPreferences[key]}
-                    disabled={savingPreference !== null || lockedBySleepDuration}
+                    disabled={savingPreference !== null || lockedBySleepDuration || lockedByHeartRate}
                     onChange={(event) => void updateHealthSyncPreference(key, event.currentTarget.checked)}
                     aria-label={label[uk ? 0 : 1]}
                   />

@@ -7,6 +7,7 @@
 export const HEALTH_SYNC_PREFERENCE_DEFAULTS = {
   watchForStrengthTraining: true,
   stepperSync: true,
+  heartRate: true,
   restingHeartRate: true,
   sleepDuration: true,
   sleepPhases: true,
@@ -21,7 +22,8 @@ export const HEALTH_SYNC_PREFERENCE_KEYS = Object.keys(HEALTH_SYNC_PREFERENCE_DE
 /**
  * Turns whatever is stored into the effective preferences: unknown or legacy
  * keys are dropped, missing or non-boolean values fall back to the default,
- * and sleep phases can never be on while sleep duration is off.
+ * sleep phases can never be on while sleep duration is off, and resting heart
+ * rate can never be on while heart rate is off.
  */
 export function resolveHealthSyncPreferences(stored: unknown): HealthSyncPreferences {
   const source = stored !== null && typeof stored === "object" && !Array.isArray(stored)
@@ -33,5 +35,6 @@ export function resolveHealthSyncPreferences(stored: unknown): HealthSyncPrefere
     if (typeof value === "boolean") resolved[key] = value;
   }
   if (!resolved.sleepDuration) resolved.sleepPhases = false;
+  if (!resolved.heartRate) resolved.restingHeartRate = false;
   return resolved;
 }

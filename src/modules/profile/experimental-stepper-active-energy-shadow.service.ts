@@ -1,4 +1,5 @@
 import { requireProfileId } from "@/modules/profile/profile-scope";
+import { readHeartRateEnabled } from "@/modules/profile/heart-rate-enabled";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
@@ -230,14 +231,16 @@ export async function recordExperimentalStepperActiveEnergyShadow(input: {
       select: { id: true, startAt: true, endAt: true, value: true },
       orderBy: [{ startAt: "asc" }, { id: "asc" }],
     }),
-    prisma.heartRateSample.findMany({
-      where: {
-        profileId,
-        timestamp: { gte: workout.startAt, lte: workout.endAt },
-      },
-      select: { timestamp: true, bpm: true, source: true },
-      orderBy: { timestamp: "asc" },
-    }),
+    readHeartRateEnabled(prisma, profileId).then((enabled) => enabled
+      ? prisma.heartRateSample.findMany({
+        where: {
+          profileId,
+          timestamp: { gte: workout.startAt, lte: workout.endAt },
+        },
+        select: { timestamp: true, bpm: true, source: true },
+        orderBy: { timestamp: "asc" },
+      })
+      : []),
     prisma.healthMetricSample.findMany({
       where: { profileId, metric: "weight-kg", source: "apple-health-shortcut", timestamp: { gte: observedStart, lt: observedEnd } },
       select: { id: true, date: true, timestamp: true, value: true, createdAt: true },
@@ -470,7 +473,9 @@ export async function recordExperimentalStepperActiveEnergyShadow(input: {
       const [currentSnapshots, currentIntervals, currentHr, currentTimestampedWeights, currentDailyWeights, currentEpisodeRows] = await Promise.all([
         tx.healthSyncSnapshot.findMany({ where: { profileId }, orderBy: [{ date: "asc" }, { id: "asc" }], select: { id: true, receivedAt: true, syncedAt: true, steps: true } }),
         tx.healthActivityInterval.findMany({ where: { profileId, metric: "steps", startAt: { lt: workout.endAt }, endAt: { gt: workout.startAt } }, select: { id: true, startAt: true, endAt: true, value: true }, orderBy: [{ startAt: "asc" }, { id: "asc" }] }),
-        tx.heartRateSample.findMany({ where: { profileId, timestamp: { gte: workout.startAt, lte: workout.endAt } }, select: { timestamp: true, bpm: true, source: true }, orderBy: { timestamp: "asc" } }),
+        readHeartRateEnabled(tx, profileId).then((enabled) => enabled
+          ? tx.heartRateSample.findMany({ where: { profileId, timestamp: { gte: workout.startAt, lte: workout.endAt } }, select: { timestamp: true, bpm: true, source: true }, orderBy: { timestamp: "asc" } })
+          : []),
         tx.healthMetricSample.findMany({ where: { profileId, metric: "weight-kg", source: "apple-health-shortcut", timestamp: { gte: observedStart, lt: observedEnd } }, select: { id: true, date: true, timestamp: true, value: true, createdAt: true }, orderBy: [{ timestamp: "asc" }, { id: "asc" }] }),
         tx.dailyHealthData.findMany({ where: { profileId, date: { gte: fromDate, lte: throughDate }, weightKg: { not: null } }, select: { date: true, weightKg: true }, orderBy: { date: "asc" } }),
         tx.modelEpisode.findMany({

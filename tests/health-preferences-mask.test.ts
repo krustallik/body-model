@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  emptyHeartRateDay,
   maskChartDayForPreferences,
   maskDashboardForPreferences,
   maskDayForPreferences,
@@ -9,7 +10,7 @@ import type { DashboardDto } from "@/modules/days/dashboard.types";
 import type { DailyMetricDto, NightlySleepSummaryDto } from "@/modules/days/day.types";
 import type { HistoryChartDay } from "@/modules/days/history-chart-data";
 
-const allOn = { restingHeartRate: true, sleepDuration: true, sleepPhases: true, walkingDistance: true };
+const allOn = { heartRate: true, restingHeartRate: true, sleepDuration: true, sleepPhases: true, walkingDistance: true };
 const sleep = {
   sleepDate: "2026-12-10", totalSleepMinutes: 420, timeInBedMinutes: 450, awakeMinutes: 20, coreMinutes: 250,
   deepMinutes: 80, remMinutes: 90, unspecifiedSleepMinutes: 0,
@@ -28,12 +29,22 @@ describe("health preference masking", () => {
   });
 
   it("hides sleep, resting heart rate and measured distance but keeps the mandatory fields", () => {
-    const masked = maskDayForPreferences(day, { restingHeartRate: false, sleepDuration: false, sleepPhases: false, walkingDistance: false });
+    const masked = maskDayForPreferences(day, { heartRate: false, restingHeartRate: false, sleepDuration: false, sleepPhases: false, walkingDistance: false });
     expect(masked).toMatchObject({
       weightKg: 80, steps: 9000, walkingDistanceKm: null, sleepMinutes: null, sleep: null, restingHeartRateBpm: null,
     });
     expect(masked.restingHeartRate).toMatchObject({ sampleCount: 0, latestBpm: null, samples: [] });
     expect(day.sleepMinutes).toBe(420);
+  });
+
+  it("hides the day heart rate when heart rate is off and keeps resting heart rate when only it is on", () => {
+    const withHeartRate = { ...day, heartRate: { sampleCount: 2, minBpm: 60, maxBpm: 90, avgBpm: 75, latestBpm: 90, latestTimestamp: "t", samples: [{ timestamp: "t", bpm: 90 }] } } as unknown as DailyMetricDto;
+    expect(maskDayForPreferences(withHeartRate, allOn).heartRate).toMatchObject({ sampleCount: 2 });
+    const masked = maskDayForPreferences(withHeartRate, { ...allOn, heartRate: false, restingHeartRate: false });
+    expect(masked.heartRate).toMatchObject({ sampleCount: 0, latestBpm: null, samples: [] });
+    expect(masked.restingHeartRateBpm).toBeNull();
+    expect(maskDayForPreferences(withHeartRate, { ...allOn, restingHeartRate: false }).heartRate).toMatchObject({ sampleCount: 2 });
+    expect(emptyHeartRateDay()).toMatchObject({ sampleCount: 0, samples: [] });
   });
 
   it("keeps sleep duration but removes the phases when only phases are off", () => {

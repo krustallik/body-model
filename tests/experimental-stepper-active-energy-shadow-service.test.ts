@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => {
     experimentalStepperActiveEnergyShadow: { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn() },
     $queryRaw: vi.fn().mockResolvedValue([]),
     $executeRaw: vi.fn().mockResolvedValue(0),
+    profile: { findUnique: vi.fn().mockResolvedValue({ healthSyncPreferences: {} }) },
   };
   return {
     tx,
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => {
       heartRateSample: { findMany: vi.fn() },
       healthMetricSample: { findMany: vi.fn() },
       dailyHealthData: { findMany: vi.fn() },
+      profile: { findUnique: vi.fn().mockResolvedValue({ healthSyncPreferences: {} }) },
       $transaction: vi.fn(),
     },
   };

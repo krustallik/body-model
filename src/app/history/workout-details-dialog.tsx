@@ -43,6 +43,7 @@ export function WorkoutDetailsDialog({
   const uk = locale === "uk";
   const { preferences: syncPreferences, loaded: preferencesLoaded } = useHealthSyncPreferences();
   const watchEnabled = !preferencesLoaded || syncPreferences.watchForStrengthTraining;
+  const heartRateEnabled = !preferencesLoaded || syncPreferences.heartRate;
   const dialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -187,12 +188,12 @@ export function WorkoutDetailsDialog({
           })}
       </div>
 
-      <section className={styles.heartRateDetails}>
+      {heartRateEnabled && <section className={styles.heartRateDetails}>
         <HeartRateSummary title={uk ? "Пульс" : "Heart rate"} data={day.heartRate ?? EMPTY_HEART_RATE} uk={uk} intlLocale={intlLocale} />
         {(day.heartRate ?? EMPTY_HEART_RATE).sampleCount === 0 ? <p className={styles.heartRateEmpty}>{uk ? "Немає даних пульсу" : "No heart rate data"}</p> : (
           <div className={styles.heartRateChart}><ResponsiveContainer width="100%" height="100%"><LineChart data={(day.heartRate ?? EMPTY_HEART_RATE).samples}><XAxis dataKey="timestamp" tickFormatter={(value) => formatClock(String(value), intlLocale)} /><YAxis domain={["auto", "auto"]} /><Tooltip labelFormatter={(value) => formatClock(String(value), intlLocale)} formatter={(value) => [`${value} bpm`, uk ? "Пульс" : "Heart rate"]} /><Line type="monotone" dataKey="bpm" stroke="var(--primary)" strokeWidth={2.5} dot={{ r: 2 }} isAnimationActive={false} /></LineChart></ResponsiveContainer></div>
         )}
-      </section>
+      </section>}
 
       {day.updatedAt && <p className={styles.updatedMeta}>
         {uk ? "Оновлено" : "Updated"}: {formatDateTime(day.updatedAt, intlLocale)}

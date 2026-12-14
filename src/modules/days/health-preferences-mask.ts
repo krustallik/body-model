@@ -1,6 +1,6 @@
 import type { HealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import type { DashboardDto } from "./dashboard.types";
-import type { DailyMetricDto, NightlySleepSummaryDto } from "./day.types";
+import type { DailyMetricDto, HeartRateDayDto, NightlySleepSummaryDto } from "./day.types";
 import type { HistoryChartDay } from "./history-chart-data";
 
 /**
@@ -9,11 +9,16 @@ import type { HistoryChartDay } from "./history-chart-data";
  * preferences also travel in the response so the pages can hide the headings,
  * columns and charts of a switched-off field instead of showing empty cells.
  */
-type MaskPreferences = Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration" | "sleepPhases" | "walkingDistance">;
+type MaskPreferences = Pick<HealthSyncPreferences, "heartRate" | "restingHeartRate" | "sleepDuration" | "sleepPhases" | "walkingDistance">;
 
 const EMPTY_HEART_RATE = {
   sampleCount: 0, minBpm: null, maxBpm: null, avgBpm: null, latestBpm: null, latestTimestamp: null, samples: [],
 } as const;
+
+/** A day with no heart rate samples: what a switched-off heart rate looks like to the pages. */
+export function emptyHeartRateDay(): HeartRateDayDto {
+  return { ...EMPTY_HEART_RATE, samples: [] };
+}
 
 export function maskSleepSummary(
   sleep: NightlySleepSummaryDto | null | undefined,
@@ -27,6 +32,7 @@ export function maskSleepSummary(
 export function maskDayForPreferences<T extends DailyMetricDto>(day: T, preferences: MaskPreferences): T {
   const masked: T = { ...day };
   if (!preferences.walkingDistance) masked.walkingDistanceKm = null;
+  if (!preferences.heartRate && masked.heartRate) masked.heartRate = { ...EMPTY_HEART_RATE, samples: [] };
   if (!preferences.restingHeartRate) {
     masked.restingHeartRateBpm = null;
     if (masked.restingHeartRate) masked.restingHeartRate = { ...EMPTY_HEART_RATE, samples: [] };

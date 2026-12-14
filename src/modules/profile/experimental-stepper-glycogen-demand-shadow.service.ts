@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db/prisma";
 import { requireProfileId } from "@/modules/profile/profile-scope";
+import { readHeartRateEnabled } from "@/modules/profile/heart-rate-enabled";
 import {
   estimateExperimentalStepperGlycogenDemandV1,
   EXPERIMENTAL_STEPPER_GLYCOGEN_DEMAND_V1_REVISION,
@@ -57,14 +58,16 @@ export async function recordExperimentalStepperGlycogenDemandShadow(input: {
       select: { id: true, startAt: true, endAt: true, value: true },
       orderBy: [{ startAt: "asc" }, { id: "asc" }],
     }),
-    prisma.heartRateSample.findMany({
+    readHeartRateEnabled(prisma, profileId).then((enabled) => enabled
+      ? prisma.heartRateSample.findMany({
       where: {
         profileId,
         timestamp: { gte: workout.startAt, lte: workout.endAt },
       },
       select: { timestamp: true, bpm: true, source: true },
       orderBy: { timestamp: "asc" },
-    }),
+    })
+      : []),
   ]);
 
   const startAt = workout.startAt.toISOString();

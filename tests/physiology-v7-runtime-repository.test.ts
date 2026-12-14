@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "@prisma/client";
 import { runtimeStateFromStructuralStateV7 } from "@/model/physiology-v7/daily-runtime-v7";
 import { rebuildPhysiologyRangeV7 } from "@/model/physiology-v7/rebuild-v7";
@@ -216,5 +216,69 @@ describe("Physiology V7 runtime observation loading", () => {
     });
     expect(rebuilt.finalState.weightFilterState?.estimatedWeightKg).toBe(80);
     expect(rebuilt.finalState.weightFilterState?.varianceKg2).toBeCloseTo(0.21, 12);
+  });
+});
+
+describe("Physiology V7 runtime heart rate switch", () => {
+  function clientWith(preferences: unknown) {
+    const heartRateFindMany = vi.fn(async () => [{ date: "2033-04-02", timestamp: new Date("2033-04-02T10:00:00.000Z"), bpm: 120, source: "watch" }]);
+    const restingFindMany = vi.fn(async () => [{ date: "2033-04-02" }]);
+    const client = {
+      profile: { findUnique: async () => ({ healthSyncPreferences: preferences, stepLengthCm: null }) },
+      dailyHealthData: emptyDelegate(),
+      healthSyncSnapshot: emptyDelegate(),
+      healthActivityInterval: emptyDelegate(),
+      workout: emptyDelegate(),
+      heartRateSample: { findMany: heartRateFindMany },
+      restingHeartRateSample: { findMany: restingFindMany },
+      sleepSegment: emptyDelegate(),
+      strengthDiarySession: emptyDelegate(),
+      bodyCompositionReferenceMeasurement: emptyDelegate(),
+    } as unknown as PrismaClient;
+    return { client, heartRateFindMany, restingFindMany };
+  }
+  const range = { profileId: 1, fromDate: "2033-04-01", toDate: "2033-04-03", historyFromDate: "2033-04-01", timeZone: "UTC" };
+
+  it("loads the sources without reading heart rate when the switch is off", async () => {
+    const { client, heartRateFindMany, restingFindMany } = clientWith({ heartRate: false });
+    const sources = await new PhysiologyV7RuntimeRepository(client).loadRangeSources(range);
+    expect(heartRateFindMany).not.toHaveBeenCalled();
+    // Resting heart rate cannot be on without heart rate, so it is not read either.
+    expect(restingFindMany).not.toHaveBeenCalled();
+    expect(sources.days).toHaveLength(3);
+  });
+
+  it("loads and rebuilds the model with every optional switch off", async () => {
+    const { client, heartRateFindMany, restingFindMany } = clientWith({
+      watchForStrengthTraining: false, stepperSync: false, heartRate: false, restingHeartRate: false,
+      sleepDuration: false, sleepPhases: false, walkingDistance: false,
+    });
+    const sources = await new PhysiologyV7RuntimeRepository(client).loadRangeSources(range);
+    expect(heartRateFindMany).not.toHaveBeenCalled();
+    expect(restingFindMany).not.toHaveBeenCalled();
+    const rebuilt = rebuildPhysiologyRangeV7({
+      fromDate: range.fromDate,
+      toDate: range.toDate,
+      initialState: runtimeStateFromStructuralStateV7({
+        fatMassKg: 24, skeletalMuscleKg: 31, otherLeanTissueKg: 19, glycogenKg: 0.5, glycogenWaterKg: 1.35,
+        ecfDeviationKg: 0, transientExerciseWaterKg: 0, adaptiveThermogenesisKcalPerDay: 0, weightFilterState: null,
+      }),
+      sources,
+    });
+    expect(rebuilt.days).toHaveLength(3);
+    // With no pulse, sleep or resting heart rate the model still produces a state for every day.
+    for (const day of rebuilt.days) expect(day.resultingState.compartments.fatMassKg.availability).toBe("available");
+  });
+
+  it("still reads heart rate when the switch is on, and reads resting heart rate only when its own switch is on", async () => {
+    const on = clientWith({});
+    await new PhysiologyV7RuntimeRepository(on.client).loadRangeSources(range);
+    expect(on.heartRateFindMany).toHaveBeenCalled();
+    expect(on.restingFindMany).toHaveBeenCalled();
+
+    const restingOff = clientWith({ restingHeartRate: false });
+    await new PhysiologyV7RuntimeRepository(restingOff.client).loadRangeSources(range);
+    expect(restingOff.heartRateFindMany).toHaveBeenCalled();
+    expect(restingOff.restingFindMany).not.toHaveBeenCalled();
   });
 });

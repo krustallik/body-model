@@ -21,7 +21,7 @@ describe("resolveHealthSyncPreferences", () => {
     const resolved = resolveHealthSyncPreferences(legacy);
     expect(Object.keys(resolved).sort()).toEqual([...HEALTH_SYNC_PREFERENCE_KEYS].sort());
     expect(resolved).toEqual({
-      watchForStrengthTraining: false, stepperSync: true, restingHeartRate: false,
+      watchForStrengthTraining: false, stepperSync: true, heartRate: true, restingHeartRate: false,
       sleepDuration: true, sleepPhases: true, walkingDistance: false,
     });
   });
@@ -29,6 +29,17 @@ describe("resolveHealthSyncPreferences", () => {
   it("falls back to the default for values that are not booleans", () => {
     expect(resolveHealthSyncPreferences({ restingHeartRate: "no", sleepDuration: 0 }))
       .toEqual({ ...HEALTH_SYNC_PREFERENCE_DEFAULTS });
+  });
+
+  it("never reports resting heart rate on while heart rate is off", () => {
+    expect(resolveHealthSyncPreferences({ heartRate: false, restingHeartRate: true }))
+      .toMatchObject({ heartRate: false, restingHeartRate: false });
+    expect(resolveHealthSyncPreferences({ heartRate: true, restingHeartRate: false }))
+      .toMatchObject({ heartRate: true, restingHeartRate: false });
+    expect(resolveHealthSyncPreferences({ heartRate: true, restingHeartRate: true }))
+      .toMatchObject({ heartRate: true, restingHeartRate: true });
+    // Stored resting heart rate comes back once heart rate is switched on again.
+    expect(resolveHealthSyncPreferences({ heartRate: false })).toMatchObject({ heartRate: false, restingHeartRate: false });
   });
 
   it("never reports sleep phases on while sleep duration is off", () => {

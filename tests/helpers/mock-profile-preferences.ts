@@ -1,6 +1,7 @@
 export const ALL_PREFERENCES_ON = {
   watchForStrengthTraining: true,
   stepperSync: true,
+  heartRate: true,
   restingHeartRate: true,
   sleepDuration: true,
   sleepPhases: true,

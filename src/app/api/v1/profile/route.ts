@@ -60,6 +60,15 @@ export async function PATCH(request: Request): Promise<Response> {
         }, { status: 400 });
       }
     }
+    if (patch.restingHeartRate === true) {
+      const current = await profileRepository.getHealthSyncPreferences(principal.profileId);
+      if (!(patch.heartRate ?? current.heartRate)) {
+        return Response.json({
+          error: "validation_error",
+          details: [{ path: ["healthSyncPreferences", "restingHeartRate"], message: "Resting heart rate needs heart rate to be on" }],
+        }, { status: 400 });
+      }
+    }
     const profile = await profileRepository.patchHealthSyncPreferences(
       principal.profileId,
       parsed.data.healthSyncPreferences,

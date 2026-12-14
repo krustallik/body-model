@@ -48,6 +48,13 @@ describe("empty live training session lifecycle PostgreSQL integration", () => {
     let programId: number | null = null;
     let sessionId: number | null = null;
     try {
+      // Earlier suites share this database and can leave refresh generations pending. This test asserts an idle
+      // queue, so it starts from one by completing those leftover generations.
+      await db.$executeRaw`
+        UPDATE "TrainingRefreshJob"
+        SET "completedGeneration" = "requestedGeneration", "dueAt" = NULL
+        WHERE "completedGeneration" < "requestedGeneration"
+      `;
       const service = new TrainingService(db);
       const catalog = await db.exerciseCatalog.findUniqueOrThrow({
         where: { profileId_stableKey: { profileId: TRAINING_HISTORY_STAGE01_PROFILE_ID, stableKey: "incline_dumbbell_press_30deg" } },

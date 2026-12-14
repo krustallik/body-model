@@ -383,8 +383,9 @@ export function CalorieDiaryClient() {
           <h1>{uk ? "Щоденник калорій" : "Calorie diary"}</h1>
           <p className={styles.intro}>{uk ? "Записуйте продукти й порції. Невідомі дані залишаються невідомими." : "Log foods and portions. Missing nutrition stays unknown."}</p>
         </div>
-        <StreakBadge streak={streak} state={streakState} idleDays={idleDays} uk={uk} />
       </header>
+
+      <StreakBadge streak={streak} state={streakState} idleDays={idleDays} uk={uk} />
 
       <section className={styles.dayBar} aria-label={uk ? "Обрана дата" : "Selected date"}>
         <button type="button" className={styles.stepButton} onClick={() => setDate((current) => addCalendarDays(current, -1))} aria-label={uk ? "Попередній день" : "Previous day"}>‹</button>
@@ -444,13 +445,14 @@ export function CalorieDiaryClient() {
             <Icon path={ICON_SEARCH} />
             <span>{uk ? "Знайти продукт…" : "Find a food…"}</span>
           </button>
-          <button className={styles.scanButton} type="button" onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"} title={uk ? "Сканувати штрихкод" : "Scan barcode"}>
-            <BarcodeIcon />
-          </button>
         </div>
+        <button type="button" className={styles.scanAction} onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"}>
+          <BarcodeIcon />
+          <span>{uk ? "Сканувати штрихкод" : "Scan barcode"}</span>
+        </button>
         <button type="button" className={styles.quickMacroButton} onClick={() => { setQuickError(""); setQuickOpen(true); }}>
           <Icon path={ICON_BOLT} />
-          {uk ? "Швидке додавання КБЖУ" : "Quick macros"}
+          <span>{uk ? "Швидке КБЖУ" : "Quick macros"}</span>
         </button>
       </section>
 
@@ -508,6 +510,9 @@ export function CalorieDiaryClient() {
 
       {actionError && !editor && !quickOpen && !search && <p className={styles.error} role="alert">{actionError}</p>}
 
+      <button type="button" className={`${styles.fab} ${styles.fabQuick} ${styles.fabScan}`} onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"}>
+        <BarcodeIcon />
+      </button>
       <button type="button" className={`${styles.fab} ${styles.fabQuick}`} onClick={() => { setQuickError(""); setQuickOpen(true); }} aria-label={uk ? "Швидке додавання КБЖУ" : "Quick macros"}>
         <Icon path={ICON_BOLT} />
       </button>

@@ -184,6 +184,13 @@ export function buildDiagnosticsDto(input: {
     episode: { id: episode.id, modelVersion: episode.modelVersion, timezone: episode.timezone, startDate: episode.startDate, latestModeledDate: status.latestModeledDate, updatedAt: episode.updatedAt },
     // Only a live worker is a refresh in progress. A queued recalculation waits for its daily slot
     // and the saved model stays readable meanwhile, so it is reported as scheduled instead.
+    coverage: {
+      startDate: episode.startDate,
+      savedThroughDate: status.savedLatestModeledDate ?? status.latestModeledDate,
+      currentThroughDate: status.latestModeledDate,
+      staleFromDate: status.productionCurrent ? null : status.productionDirtyFromDate,
+      savedAt: episode.updatedAt,
+    },
     refreshPending: status.refreshRunning === true,
     refreshScheduledFor: status.refreshScheduledFor ?? null,
     unsavedWorkouts: input.unsavedWorkouts ?? null,

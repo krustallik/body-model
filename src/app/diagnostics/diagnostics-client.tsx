@@ -18,6 +18,7 @@ import {
   recalculateModelPresentation,
   type RecalculationPublicationStatus,
 } from "@/modules/model-forecast/forecast-ui";
+import { ModelCoveragePanel } from "./model-coverage-panel";
 import { summarizeModelStatus } from "./model-status";
 import styles from "./diagnostics.module.css";
 
@@ -724,8 +725,9 @@ export function DiagnosticsClient() {
       ? `Після збереженої моделі записано ${data.unsavedWorkouts.count} ${workoutCountLabel(data.unsavedWorkouts.count, true)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `: ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} активних ккал з запису`}. Це попередня цифра; у модель вона потрапить після перерахунку.`
       : `Recorded after the saved model: ${data.unsavedWorkouts.count} ${workoutCountLabel(data.unsavedWorkouts.count, false)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `, ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} active kcal from the record`}. This is a provisional figure; the model includes it after recalculation.`}</p>}
     {hasCurrentDiagnostics && data && data.refreshScheduledFor && <p className={styles.scheduledNote} role="status">{uk
-      ? `Показано збережену модель до ${data.episode.latestModeledDate ?? "—"}. Перерахунок заплановано на ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; нові дані з’являться тоді.`
-      : `Showing the saved model through ${data.episode.latestModeledDate ?? "—"}. Recalculation is scheduled for ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; new data appears then.`}</p>}
+      ? `Перерахунок заплановано на ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; нові дані з’являться тоді.`
+      : `Recalculation is scheduled for ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; new data appears then.`}</p>}
+    {hasCurrentDiagnostics && data && data.coverage && <ModelCoveragePanel coverage={data.coverage} timeZone={data.episode.timezone} scheduledFor={data.refreshScheduledFor ?? null} uk={uk} locale={intlLocale} />}
     {hasCurrentDiagnostics && data && <>
       {modelStatus && <section className={styles.statusBanner} data-level={modelStatus.level} aria-labelledby="diagnostics-model-status-heading">
         <div className={styles.statusHead}>

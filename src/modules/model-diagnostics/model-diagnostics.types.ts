@@ -15,6 +15,8 @@ export type DiagnosticsDto = {
   refreshScheduledFor?: string | null;
   /** Workouts after the saved model's last day; activeEnergyKcal comes from the workout record, not the model. */
   unsavedWorkouts?: { count: number; activeEnergyKcal: number | null; fromDate: string } | null;
+  /** Which days the saved model holds and which of them are counted as current (display only). */
+  coverage?: { startDate: string; savedThroughDate: string | null; currentThroughDate: string | null; staleFromDate: string | null; savedAt: string };
   episode: { id: number; modelVersion: string; timezone: string; startDate: string; latestModeledDate: string | null; updatedAt: string };
   currentState: {
     level: DiagnosticLevel;

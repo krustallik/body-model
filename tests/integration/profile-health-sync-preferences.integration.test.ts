@@ -93,7 +93,7 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
   }, 30_000);
 
   it("backfills existing profiles, round-trips every switch, merges partial updates, and isolates profiles", async () => {
-    expect(HEALTH_SYNC_PREFERENCE_KEYS).toHaveLength(6);
+    expect(HEALTH_SYNC_PREFERENCE_KEYS).toHaveLength(7);
     expect(await repository.get(EXISTING_PROFILE_ID)).toMatchObject({
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,
     });
@@ -109,8 +109,9 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
       healthSyncPreferences: allPreferences,
     });
 
-    const partialUpdate = { ...allPreferences, restingHeartRate: true, sleepDuration: true };
-    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { restingHeartRate: true, sleepDuration: true }))
+    // Resting heart rate needs heart rate: the stored state keeps both on together, as the route enforces.
+    const partialUpdate = { ...allPreferences, heartRate: true, restingHeartRate: true, sleepDuration: true };
+    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { heartRate: true, restingHeartRate: true, sleepDuration: true }))
       .toMatchObject({ healthSyncPreferences: partialUpdate });
     expect(await repository.get(SECOND_PROFILE_ID)).toMatchObject({
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,

@@ -66,6 +66,18 @@ describe("empty live training session lifecycle PostgreSQL integration", () => {
         data: { webStartedAt: new Date(Date.now() - 31 * 60_000) },
       });
 
+      // Earlier suites share this database and leave refresh generations and unacknowledged source changes behind.
+      // The idle poll below is global by design, so drain that leftover state before asserting an idle queue.
+      await db.$executeRaw`
+        UPDATE "TrainingRefreshJob"
+        SET "completedGeneration" = "requestedGeneration", "dueAt" = NULL
+        WHERE "completedGeneration" < "requestedGeneration"
+      `;
+      await db.trainingSourceChange.updateMany({
+        where: { acknowledgedAt: null },
+        data: { acknowledgedAt: new Date() },
+      });
+
       const pendingJobs = await db.$queryRaw<Array<{ count: number }>>`
         SELECT COUNT(*)::int AS count
         FROM "TrainingRefreshJob"

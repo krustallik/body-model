@@ -127,7 +127,7 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
         // Also tries the picture turned 90 degrees, so a barcode held sideways reads like an upright one.
         hints.set(DecodeHintType.TRY_HARDER, true);
         const reader = new BrowserMultiFormatReader(hints, { delayBetweenScanAttempts: 180, delayBetweenScanSuccess: 800 });
-        const handle: Parameters<typeof reader.decodeFromVideoDevice>[2] = (result, scanError) => {
+        const handle: Parameters<typeof reader.decodeFromVideoDevice>[2] = (result) => {
           if (!active || scanned) return;
           if (result) {
             if (result.getBarcodeFormat() === BarcodeFormat.QR_CODE) {
@@ -149,9 +149,8 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
               onCodeRef.current(code);
             }
             else setStatus(uk ? "Не вдалося прочитати цифри штрихкоду. Спробуйте ще раз." : "Could not read the barcode digits. Try again.");
-          } else if (scanError && scanError.name !== "NotFoundException" && scanError.name !== "ChecksumException" && scanError.name !== "FormatException") {
-            setError(uk ? "Не вдалося прочитати код із камери." : "Could not read a code from the camera.");
           }
+          // Per-frame decode errors (nothing in view, a blurry frame) are normal while the camera searches; they are not shown.
         };
         try {
           controls = await reader.decodeFromConstraints(BACK_CAMERA, videoElement, handle);
@@ -194,7 +193,7 @@ export function BarcodeScanner({ locale, onClose, onCode }: Props) {
   return (
     <div className={styles.backdrop} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="scanner-title" onKeyDown={(event) => { if (event.key === "Escape") onClose(); if (event.key === "Tab") { const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled)")); const first = controls[0]; const last = controls.at(-1); if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); } } }}>
-        <div className={styles.dialogHeader}><div><h2 id="scanner-title">{uk ? "Сканер штрихкодів" : "Barcode scanner"}</h2><p>{uk ? "Камера працює лише поки відкрите це вікно." : "Camera runs only while this window is open."}</p></div><button type="button" className={styles.closeButton} onClick={onClose} aria-label={uk ? "Закрити сканер" : "Close scanner"}>×</button></div>
+        <div className={styles.dialogHeader}><div><h2 id="scanner-title">{uk ? "Сканер штрихкодів" : "Barcode scanner"}</h2></div><button type="button" className={styles.closeButton} onClick={onClose} aria-label={uk ? "Закрити сканер" : "Close scanner"}>×</button></div>
         <div className={styles.cameraFrame}><video ref={videoRef} autoPlay muted playsInline aria-hidden="true" /><canvas ref={canvasRef} data-ready={ready} role="img" aria-label={uk ? "Зображення з камери для сканування штрихкоду" : "Camera view for scanning a barcode"} /><span className={styles.scanGuide} aria-hidden="true" /></div>
         <p className={styles.status} role="status">{status}</p>
         {error && <p className={styles.error} role="alert">{error}</p>}

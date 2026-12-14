@@ -504,6 +504,9 @@ export function CalorieDiaryClient() {
 
       {actionError && !editor && !quickOpen && !search && <p className={styles.error} role="alert">{actionError}</p>}
 
+      <button type="button" className={`${styles.fab} ${styles.fabQuick}`} onClick={() => { setQuickError(""); setQuickOpen(true); }} aria-label={uk ? "Швидке додавання КБЖУ" : "Quick macros"}>
+        <Icon path={ICON_BOLT} />
+      </button>
       <button type="button" className={styles.fab} onClick={() => openSearch(mealSlot)} aria-label={uk ? "Додати продукт" : "Add food"}>
         <Icon path={ICON_PLUS} />
       </button>

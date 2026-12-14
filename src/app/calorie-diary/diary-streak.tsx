@@ -80,7 +80,7 @@ export function StreakBadge({ streak, state, idleDays, uk }: { streak: number; s
     "--flame-glow": crying || burnt ? 0 : look.glow,
   } as CSSProperties;
   return (
-    <div className={styles.streak} data-state={state}>
+    <div className={styles.streak} data-state={state} title={hint}>
       <span className={styles.flame} data-tier={look.tier} data-state={state} data-flicker={(!crying && !burnt && look.flicker) || undefined} style={style} aria-hidden="true">
         <svg viewBox="0 0 24 24" focusable="false">
           {burnt ? <BurntFlame /> : (

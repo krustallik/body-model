@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { DiaryDialog, emptyNutrientText, localizedError, type NutrientText, type Product, readNutrient, responseJson, statKeys, type Unit } from "./diary-shared";
+import { DiaryDialog, emptyNutrientText, localizedError, type NutrientText, type Product, readNutrient, responseJson, statFieldColor, statKeys, type Unit } from "./diary-shared";
 import styles from "./diary.module.css";
 import { placeCaretAtEnd, sanitizeAmountText, unitBasis, unitLabel, unitName, UNITS } from "./diary-shared";
 
@@ -7,13 +7,15 @@ const round2 = (value: number) => Math.round(value * 100) / 100;
 
 // Creates a catalog product from typed values. The nutrition is entered for a base amount (100 g by default) that can be
 // changed to another number or to ml; it is stored per 100 units, like every other catalog product.
-export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, onClose, onCreated, onExisting }: {
-  uk: boolean; intlLocale: string; initialName: string; initialBarcode: string | null;
+export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, onClose, onCreated, onExisting, fibreTracking = false }: {
+  fibreTracking?: boolean; uk: boolean; intlLocale: string; initialName: string; initialBarcode: string | null;
   onClose: () => void; onCreated: (product: Product) => void; onExisting: (product: Product) => void;
 }) {
   const [basis, setBasis] = useState("100");
   const [unit, setUnit] = useState<Unit>("g");
   const [values, setValues] = useState<NutrientText>(emptyNutrientText);
+  // Optional: empty is unknown, 0 is a stated zero. Only asked for while the profile tracks fibre.
+  const [fibreText, setFibreText] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   // One barcode, one product: set when the typed barcode already belongs to a product in the database.
@@ -31,7 +33,8 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
   const basisOk = Number.isFinite(basisNumber) && basisNumber > 0 && basisNumber <= 10_000;
   const reads = statKeys.map((key) => readNutrient(values[key]));
   const complete = reads.every((read) => read.ok && read.value !== null);
-  const per100 = basisOk && complete ? statKeys.map((_, index) => round2((reads[index].value as number) * unitBasis(unit) / basisNumber)) : null;
+  const fibreRead = readNutrient(fibreText);
+  const per100 = basisOk && complete && (!fibreTracking || fibreRead.ok) ? statKeys.map((_, index) => round2((reads[index].value as number) * unitBasis(unit) / basisNumber)) : null;
   const format = (value: number) => new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(value);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -39,6 +42,7 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name") ?? "").trim();
     const brand = String(data.get("brand") ?? "").trim() || null;
+    const fibrePer100 = fibreTracking && fibreRead.value !== null ? round2(fibreRead.value * unitBasis(unit) / basisNumber) : null;
     const barcode = String(data.get("barcode") ?? "").trim() || null;
     if (!name || per100 === null || (barcode !== null && !/^\d{8,14}$/.test(barcode))) {
       setError(uk ? "Вкажіть назву, штрихкод (8–14 цифр, якщо є) і всі чотири значення." : "Enter a name, a barcode (8–14 digits, if any) and all four values.");
@@ -51,7 +55,7 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
       const response = await fetch("/api/v1/food-catalog", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, brand, barcode, unit, caloriesKcal: per100[0], proteinG: per100[1], fatG: per100[2], carbsG: per100[3] }),
+        body: JSON.stringify({ name, brand, barcode, unit, caloriesKcal: per100[0], proteinG: per100[1], fatG: per100[2], carbsG: per100[3], ...(fibreTracking ? { fibreG: fibrePer100 } : {}) }),
       });
       if (response.status === 409) {
         const conflict = await response.json().catch(() => null) as { error?: string; product?: Product } | null;
@@ -94,10 +98,15 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
             </div>
           </label>
           {statKeys.map((key, index) => (
-            <label key={key}>{labels[index]} <small>({units[index]})</small>
-              <input type="number" inputMode="decimal" min="0" max="100000" step="any" required value={values[key]} onChange={(event) => setValues((previous) => ({ ...previous, [key]: event.target.value }))} />
+            <label key={key} data-macro={statFieldColor[key]}>{labels[index]}
+              <span className={styles.fieldRow}><input type="number" inputMode="decimal" min="0" max="100000" step="any" required value={values[key]} onChange={(event) => setValues((previous) => ({ ...previous, [key]: event.target.value }))} /><small>{units[index]}</small></span>
             </label>
           ))}
+          {fibreTracking && (
+            <label data-macro="fibre">{uk ? "Клітковина" : "Fibre"}
+              <span className={styles.fieldRow}><input type="number" inputMode="decimal" min="0" max="100000" step="any" placeholder="—" value={fibreText} onChange={(event) => setFibreText(event.target.value)} /><small>{uk ? "г" : "g"}</small></span>
+            </label>
+          )}
         </fieldset>
         {per100 !== null && basisNumber !== unitBasis(unit) && (
           <p className={styles.hint} aria-live="polite">{uk ? `У базі збережемо на ${unitBasis(unit)} ${unitWord}: ` : `Stored per ${unitBasis(unit)} ${unitWord}: `}{format(per100[0])} {uk ? "ккал" : "kcal"} · {uk ? "Б" : "P"} {format(per100[1])} · {uk ? "Ж" : "F"} {format(per100[2])} · {uk ? "В" : "C"} {format(per100[3])}</p>

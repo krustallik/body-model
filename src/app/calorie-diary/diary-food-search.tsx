@@ -1,17 +1,46 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { BarcodeScanner } from "./scanner";
-import { BarcodeIcon, DiaryDialog, Icon, ICON_PLUS, ICON_SEARCH, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, writeRecentFoodsCache } from "./diary-shared";
+import { FibreInline } from "./diary-fibre";
+import { BarcodeIcon, DiaryDialog, Icon, ICON_CHECK, ICON_PLUS, ICON_SEARCH, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, writeRecentFoodsCache } from "./diary-shared";
 import styles from "./diary.module.css";
 import { unitBasis, unitLabel } from "./diary-shared";
 
-// Protein, fat and carbs per 100 g or ml, in the same compact form on every width.
-function macroLine(product: Product, uk: boolean, intlLocale: string): string {
+// Protein, fat and carbs per 100 g or ml, in the same compact form on every width, in the diary's colours.
+function MacroLine({ product, uk, intlLocale }: { product: Product; uk: boolean; intlLocale: string }) {
   const format = (value: number | null) => (value === null ? "—" : new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(value));
   const letters = uk ? ["Б", "Ж", "В"] : ["P", "F", "C"];
-  return `${letters[0]} ${format(product.proteinG)} · ${letters[1]} ${format(product.fatG)} · ${letters[2]} ${format(product.carbsG)} ${uk ? "г" : "g"}`;
+  return (
+    <>
+      <span data-macro="protein"><b>{letters[0]}</b> {format(product.proteinG)}</span> · <span data-macro="fat"><b>{letters[1]}</b> {format(product.fatG)}</span> · <span data-macro="carbs"><b>{letters[2]}</b> {format(product.carbsG)} {uk ? "г" : "g"}</span>
+    </>
+  );
 }
 
-export function ProductList({ products, uk, intlLocale, onPick }: { products: Product[]; uk: boolean; intlLocale: string; onPick: (product: Product) => void }) {
+// A product saved from search: the dialog reports which one, and its plus turns into a check for a moment.
+export type FlashState = { key: string; token: number };
+
+export function productKey(product: Product): string {
+  return product.id ?? `${product.name}|${product.brand ?? ""}|${product.barcode ?? ""}`;
+}
+
+// The plus grows into a check, shrinks away and the plus comes back, so the add reads as done.
+function AddButton({ name, uk, flashToken, onClick }: { name: string; uk: boolean; flashToken: number; onClick: () => void }) {
+  // A flash counts as spent once its time has passed; a new token starts a new flash.
+  const [spentToken, setSpentToken] = useState(0);
+  const done = flashToken !== 0 && flashToken !== spentToken;
+  useEffect(() => {
+    if (!flashToken) return;
+    const timer = window.setTimeout(() => setSpentToken(flashToken), 900);
+    return () => window.clearTimeout(timer);
+  }, [flashToken]);
+  return (
+    <button className={styles.iconButton} type="button" onClick={onClick} aria-label={uk ? `Додати ${name}` : `Add ${name}`} title={uk ? "Додати" : "Add"}>
+      {done ? <span className={styles.addDone}><Icon path={ICON_CHECK} /></span> : <Icon path={ICON_PLUS} />}
+    </button>
+  );
+}
+
+export function ProductList({ products, uk, intlLocale, onPick, showFibre = false, flash = null }: { products: Product[]; uk: boolean; intlLocale: string; onPick: (product: Product) => void; showFibre?: boolean; flash?: FlashState | null }) {
   return (
     <ul className={styles.productList}>
       {products.map((product, index) => (
@@ -22,11 +51,9 @@ export function ProductList({ products, uk, intlLocale, onPick }: { products: Pr
             <ProductFacts product={product} uk={uk} />
             <small>{product.caloriesKcal === null
               ? (uk ? "Калорійність не вказана" : "Calories unavailable")
-              : `${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} ${uk ? "ккал" : "kcal"} / ${unitBasis(product.unit)} ${unitLabel(product.unit, uk)}`} · {macroLine(product, uk, intlLocale)}</small>
+              : <span>{new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} {uk ? "ккал" : "kcal"} / {unitBasis(product.unit)} {unitLabel(product.unit, uk)}</span>} · <MacroLine product={product} uk={uk} intlLocale={intlLocale} />{showFibre && <> · <FibreInline value={product.fibreG} untracked={product.fibreUntracked} locale={intlLocale} uk={uk} /></>}</small>
           </div>
-          <button className={styles.iconButton} type="button" onClick={() => onPick(product)} aria-label={uk ? `Додати ${product.name}` : `Add ${product.name}`} title={uk ? "Додати" : "Add"}>
-            <Icon path={ICON_PLUS} />
-          </button>
+          <AddButton name={product.name} uk={uk} flashToken={flash && flash.key === productKey(product) ? flash.token : 0} onClick={() => onPick(product)} />
         </li>
       ))}
     </ul>
@@ -39,7 +66,8 @@ export type SearchMemory = { query: string; results: Product[] | null; resultsTi
 const PAGE_SIZE = 20;
 
 // Reopened after a product was picked: the query and its results come back, so the search is not repeated.
-export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScanning, memory, onRemember, onClose, onPick, onNewProduct }: {
+export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScanning, memory, onRemember, onClose, onPick, onNewProduct, fibreTracking = false, flash = null }: {
+  fibreTracking?: boolean; flash?: FlashState | null;
   locale: ComponentProps<typeof BarcodeScanner>["locale"]; uk: boolean; intlLocale: string; mealLabel: string; startScanning: boolean;
   memory: SearchMemory | null; onRemember: (state: SearchMemory) => void;
   onClose: () => void; onPick: (product: Product) => void; onNewProduct: (name: string, barcode: string | null) => void;
@@ -282,7 +310,7 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
             <h3 id="recent-title">{uk ? "Недавні" : "Recent"}</h3>
             {recentState === "loading" && <p className={styles.status} role="status">{uk ? "Завантажуємо недавні…" : "Loading recent foods…"}</p>}
             {recentState === "error" && <p className={styles.error} role="alert">{uk ? "Недавні продукти не завантажились. Пошук у всій базі працює." : "Recent foods did not load. Searching the whole database still works."}</p>}
-            {recentState === "ready" && recentMatches.length > 0 && <ProductList products={recentShown} uk={uk} intlLocale={intlLocale} onPick={onPick} />}
+            {recentState === "ready" && recentMatches.length > 0 && <ProductList products={recentShown} uk={uk} intlLocale={intlLocale} onPick={onPick} showFibre={fibreTracking} flash={flash} />}
             {recentState === "ready" && recentHasMore && <div ref={recentSentinel} aria-hidden="true" />}
             {recentState === "ready" && wideScreen && recentPages > 1 && (
               <nav className={styles.recentPager} aria-label={uk ? "Сторінки недавніх" : "Recent foods pages"}>
@@ -307,7 +335,7 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
             <h3 id="results-title">{resultsTitle}</h3>
             {results.length > 0 ? (
               <>
-                <ProductList products={results} uk={uk} intlLocale={intlLocale} onPick={onPick} />
+                <ProductList products={results} uk={uk} intlLocale={intlLocale} onPick={onPick} showFibre={fibreTracking} flash={flash} />
                 {hasMore && (
                   <>
                     <div ref={sentinel} aria-hidden="true" />

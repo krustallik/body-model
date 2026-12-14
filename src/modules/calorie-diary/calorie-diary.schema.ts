@@ -13,6 +13,8 @@ export const MealSlotSchema = z.enum(MEAL_SLOTS);
 
 const nullableNutrient = z.number().finite().min(0).max(100_000).nullable();
 const requiredNutrient = z.number().finite().min(0).max(100_000);
+// Fibre is never required of a person: left out is "unknown", and 0 is a measured zero. Only the agent must state it.
+const optionalFibre = z.number().finite().min(0).max(100_000).nullable().optional();
 
 // A portion is a named catalog portion (its position) times a count. The server takes the amount from the
 // catalog, so a portion entry never sends its own amount.
@@ -35,6 +37,7 @@ export const DiaryCreateSchema = z.object({
   proteinG: nullableNutrient,
   fatG: nullableNutrient,
   carbsG: nullableNutrient,
+  fibreG: optionalFibre,
   portion: DiaryPortionSchema.optional(),
 }).strict().superRefine((entry, context) => {
   if (entry.basisAmount !== unitBasis(entry.unit)) context.addIssue({ code: "custom", path: ["basisAmount"], message: "Basis does not match the unit" });
@@ -55,6 +58,7 @@ export const DiaryQuickCreateSchema = z.object({
   proteinG: requiredNutrient,
   fatG: requiredNutrient,
   carbsG: requiredNutrient,
+  fibreG: optionalFibre,
 }).strict();
 
 // What an AI agent sends: the same one-off intake as a quick entry, optionally for another day or meal.
@@ -66,7 +70,27 @@ export const AgentQuickEntrySchema = z.object({
   proteinG: requiredNutrient,
   fatG: requiredNutrient,
   carbsG: requiredNutrient,
+  // Optional in the schema only so the endpoint can answer a call without it with an instruction instead of a 400.
+  // The route requires it: see agent-fibre-instruction.ts.
+  fibreG: requiredNutrient.nullable().optional(),
 }).strict();
+
+// An agent's edit of any entry of its owner. Nutrition values are for the whole entry (what a read returns), so the server
+// converts them to the entry's own per-100 snapshot. Fibre is accounted for here whatever the owner's switch says.
+export const AgentEntryPatchSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  date: DiaryDateSchema.optional(),
+  mealSlot: MealSlotSchema.optional(),
+  amount: z.number().finite().positive().max(1_000_000).optional(),
+  caloriesKcal: requiredNutrient.optional(),
+  proteinG: requiredNutrient.optional(),
+  fatG: requiredNutrient.optional(),
+  carbsG: requiredNutrient.optional(),
+  fibreG: requiredNutrient.optional(),
+}).strict().refine(
+  (value) => Object.values(value).some((item) => item !== undefined),
+  "Nothing to update",
+);
 
 export const DiaryListQuerySchema = z.object({ date: DiaryDateSchema }).strict();
 // catalogProductId switches a plain grams or millilitres entry to another catalog source of the same unit.
@@ -81,6 +105,7 @@ export const DiaryPatchSchema = z.object({
   proteinG: requiredNutrient.optional(),
   fatG: requiredNutrient.optional(),
   carbsG: requiredNutrient.optional(),
+  fibreG: optionalFibre,
 }).strict().refine(
   (value) => Object.values(value).some((item) => item !== undefined),
   "Nothing to update",
@@ -107,6 +132,7 @@ export const AgentDiaryRangeQuerySchema = z.object({
 export type DiaryCreateInput = z.infer<typeof DiaryCreateSchema>;
 export type DiaryQuickCreateInput = z.infer<typeof DiaryQuickCreateSchema>;
 export type DiaryPatchInput = z.infer<typeof DiaryPatchSchema>;
+export type AgentEntryPatchInput = z.infer<typeof AgentEntryPatchSchema>;
 export type DiaryActivityQuery = z.infer<typeof DiaryActivityQuerySchema>;
 export type AgentDiaryRangeQuery = z.infer<typeof AgentDiaryRangeQuerySchema>;
 export type DiaryEntryDto = {
@@ -121,8 +147,12 @@ export type DiaryEntryDto = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  // Fibre of the entry's amount. null is unknown, never zero; 0 is a stated zero.
+  fibreG: number | null;
+  // True when the entry was written without fibre accounting, so its unknown fibre is "not accounted", not "no data".
+  fibreUntracked: boolean;
   // Nutrition per 100 units as snapshotted, so the editor can preview any amount before saving.
-  per100: { caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
+  per100: { caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null; fibreG: number | null };
   mealSlot: MealSlot;
   // Quick entries have no portion: their nutrition is the whole intake, so the UI shows no amount for them.
   quick: boolean;
@@ -132,4 +162,4 @@ export type DiaryEntryDto = {
   // True when an AI agent wrote the entry through the agent endpoint.
   aiAssisted: boolean;
 };
-export type DiaryTotals = Pick<DiaryEntryDto, "caloriesKcal" | "proteinG" | "fatG" | "carbsG">;
+export type DiaryTotals = Pick<DiaryEntryDto, "caloriesKcal" | "proteinG" | "fatG" | "carbsG" | "fibreG">;

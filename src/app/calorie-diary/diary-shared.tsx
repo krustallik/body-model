@@ -16,6 +16,8 @@ export { isUnit, scaleNutrients, UNITS, unitBasis, unitLabel, unitName } from "@
 export type Portion = { sortOrder: number; label: string; amount: number };
 
 export type Product = Nutrients & { id?: string; name: string; brand: string | null; barcode: string | null; unit: Unit; portions?: Portion[]; verified?: boolean;
+  // Fibre per 100 (null is unknown, 0 a stated zero); fibreUntracked: made by someone who was not tracking fibre.
+  fibreG?: number | null; fibreUntracked?: boolean;
   // Facts that tell similar products apart (from the source datasets); every one is optional.
   category?: string | null; foodGroup?: string | null; description?: string | null; packageQuantity?: string | null;
   labels?: string[]; ingredients?: string | null; nutriscore?: string | null; novaGroup?: number | null;
@@ -59,9 +61,14 @@ export function placeCaretAtEnd(input: HTMLInputElement): void {
   window.setTimeout(place, 0);
 }
 
-export type Entry = Nutrients & { id: string | number; date: string; name: string; brand: string | null; barcode: string | null; amount: number; unit: Unit; mealSlot: MealSlot; quick: boolean; portionLabel: string | null; portionCount: number | null; per100: Nutrients; aiAssisted?: boolean };
+export type Entry = Nutrients & { id: string | number; date: string; name: string; brand: string | null; barcode: string | null; amount: number; unit: Unit; mealSlot: MealSlot; quick: boolean; portionLabel: string | null; portionCount: number | null; per100: Nutrients & { fibreG?: number | null }; aiAssisted?: boolean;
+  // Absent in an old stored response: read as unknown, not accounted.
+  fibreG?: number | null; fibreUntracked?: boolean };
 
-export type DiaryResponse = { entries: Entry[]; totals: Nutrients };
+// The day's totals; fibreG is absent in an old response and unknown (null) when any entry's fibre is unknown.
+export type DayTotals = Nutrients & { fibreG?: number | null };
+
+export type DiaryResponse = { entries: Entry[]; totals: DayTotals };
 
 export type ProductsResponse = { products: Product[]; hasMore?: boolean };
 
@@ -117,6 +124,8 @@ export type Editor = {
   amount: string;
   // Nutrition per 100 units as typed. Edit mode starts from the saved entry and changes only when another source is picked.
   per100: NutrientText;
+  // Fibre per 100 as typed ("" is unknown); only used while the profile tracks fibre.
+  fibre?: string;
   // Edit mode of a quick entry: only its name and nutrition change; the amount is one whole intake.
   quick?: boolean;
   // Add mode: the picked product is being copied into a new product of the user's own; `original` is what it came from.
@@ -137,6 +146,8 @@ export const statKeys: Array<keyof Nutrients> = ["caloriesKcal", "proteinG", "fa
 export const round = (value: number) => Math.round(value * 10) / 10;
 
 // Macro colors match the History chart series, so the same nutrient reads the same everywhere.
+// The colour key of each nutrition field in a form: the same colours as the day total, with fibre in its own.
+export const statFieldColor: Record<keyof Nutrients, string> = { caloriesKcal: "calories", proteinG: "protein", fatG: "fat", carbsG: "carbs" };
 export type MacroKey = "proteinG" | "fatG" | "carbsG";
 
 export const macroColorKey: Record<MacroKey, string> = { proteinG: "protein", fatG: "fat", carbsG: "carbs" };
@@ -253,6 +264,7 @@ export function Icon({ path }: { path: string }) {
 }
 
 export const ICON_PLUS = "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z";
+export const ICON_CHECK = "M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
 
 export const ICON_SEARCH = "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z";
 

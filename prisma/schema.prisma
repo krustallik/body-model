@@ -36,6 +36,8 @@ model Profile {
   proteinGoalG                                     Float?
   fatGoalG                                         Float?
   carbsGoalG                                       Float?
+  /// Opt-in: show and count dietary fibre. Off by default; switching it off hides fibre and deletes nothing.
+  fibreTracking                                    Boolean                                      @default(false)
   createdAt                                         DateTime                                     @default(now())
   updatedAt                                         DateTime                                     @updatedAt
   modelEpisodes                                     ModelEpisode[]
@@ -115,6 +117,10 @@ model CalorieDiaryEntry {
   proteinGPer100     Float?
   fatGPer100         Float?
   carbsGPer100       Float?
+  /// Fibre per `unitBasis`, like the other nutrients. NULL is unknown; 0 is a measured zero.
+  fibreGPer100       Float?
+  /// True when the entry was written without fibre accounting (fibre tracking off, or logged before fibre existed).
+  fibreUntracked     Boolean  @default(true)
   source             String   @default("manual") @db.VarChar(24)
   mealSlot           String   @default("snack") @db.VarChar(16)
   portionLabel       String?  @db.VarChar(120)
@@ -1832,6 +1838,10 @@ model food_catalog_products {
   protein_g                   Float?
   fat_g                       Float?
   carbs_g                     Float?
+  /// Fibre per unit basis. NULL is unknown; 0 is a measured zero.
+  fibre_g                     Float?
+  /// True when a user without fibre tracking created or changed the product.
+  fibre_untracked             Boolean                    @default(false)
   source_id                   String
   source_record_id            String
   source_version              String

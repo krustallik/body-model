@@ -15,6 +15,7 @@ import {
 import { ProfileApiKeys } from "./profile-api-keys";
 import { ProfileBodyCompositionReference } from "./profile-body-composition-reference";
 import { ProfileCalorieSource } from "./profile-calorie-source";
+import { ProfileFibre } from "./profile-fibre";
 import { ProfileNutritionGoals } from "./profile-nutrition-goals";
 import { AgentKeysPanel } from "@/app/calorie-diary/diary-agent-keys";
 import { clearRecentFoodsCache } from "@/app/calorie-diary/diary-shared";
@@ -451,6 +452,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
       {!onboarding && tab === "inbody" && !loading && profileReady && <ProfileBodyCompositionReference locale={locale} />}
       {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileNutritionGoals locale={locale} />}
       {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileCalorieSource locale={locale} />}
+      {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileFibre locale={locale} />}
       {!onboarding && tab === "nutrition" && <AgentKeysPanel uk={uk} />}
       {!onboarding && tab === "sync" && <ProfileApiKeys />}
     </main>

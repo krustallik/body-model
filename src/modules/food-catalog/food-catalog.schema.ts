@@ -10,6 +10,8 @@ export const CreateFoodProductSchema = z.object({
   proteinG: z.number().finite().min(0).max(100_000).nullable(),
   fatG: z.number().finite().min(0).max(100_000).nullable(),
   carbsG: z.number().finite().min(0).max(100_000).nullable(),
+  // Optional. Left out means "not given" and is stored as unknown; 0 is a real zero.
+  fibreG: z.number().finite().min(0).max(100_000).nullable().optional(),
 }).strict();
 
 // A correction changes what the product is called and what it contains; its unit, barcode and source stay.
@@ -20,4 +22,6 @@ export const CorrectFoodProductSchema = z.object({
   proteinG: z.number().finite().min(0).max(100_000),
   fatG: z.number().finite().min(0).max(100_000),
   carbsG: z.number().finite().min(0).max(100_000),
+  // Optional. Left out keeps the product's fibre as it is.
+  fibreG: z.number().finite().min(0).max(100_000).nullable().optional(),
 }).strict();

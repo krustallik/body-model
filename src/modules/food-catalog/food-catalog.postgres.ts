@@ -13,7 +13,8 @@ type Queryable = Pick<PrismaClient, '$queryRaw'>;
 // A product counts as verified while it comes from a reference dataset and nobody has corrected it.
 const VERIFIED = Prisma.sql`(source_id <> 'user' AND NOT ('user-corrected' = ANY(quality_flags)))`;
 const PRODUCT_COLUMNS = Prisma.sql`id, name, brand, barcode, unit,
-  calories_kcal AS "caloriesKcal", protein_g AS "proteinG", fat_g AS "fatG", carbs_g AS "carbsG"`;
+  calories_kcal AS "caloriesKcal", protein_g AS "proteinG", fat_g AS "fatG", carbs_g AS "carbsG",
+  fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked"`;
 
 /** A barcode identifies the same product however it is written: UPC-A, EAN-13 with a leading zero, GTIN-14. */
 export function gtinKey(barcode: string): string {
@@ -28,7 +29,9 @@ export class FoodBarcodeTakenError extends Error {
   }
 }
 
-export type FoodProductCorrection = Pick<FoodCatalogProduct, 'name' | 'brand' | 'caloriesKcal' | 'proteinG' | 'fatG' | 'carbsG'>;
+/** `fibreG` left out (undefined) keeps the product's fibre; a value, or null, sets it and marks it accounted for. */
+export type FoodProductCorrection = Pick<FoodCatalogProduct, 'name' | 'brand' | 'caloriesKcal' | 'proteinG' | 'fatG' | 'carbsG'>
+  & { fibreG?: number | null };
 
 /** PostgreSQL adapter for `food_catalog_products`; all values remain parameterized. */
 export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<FoodCatalogProduct> {
@@ -47,7 +50,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
       SELECT id, name, brand, barcode, unit,
              calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
-             fat_g AS "fatG", carbs_g AS "carbsG", ${VERIFIED} AS verified,
+             fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked", ${VERIFIED} AS verified,
              category, food_group AS "foodGroup", description, package_quantity AS "packageQuantity", labels, ingredients, nutriscore, nova_group AS "novaGroup"
       FROM food_catalog_products
       WHERE barcode IN (${Prisma.join(barcodes)})
@@ -88,12 +91,12 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
   }): Promise<FoodCatalogProduct[]> {
     const projection = Prisma.sql`id, name, brand, barcode, unit,
       calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
-      fat_g AS "fatG", carbs_g AS "carbsG", ${VERIFIED} AS verified,
+      fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked", ${VERIFIED} AS verified,
       category, food_group AS "foodGroup", description, package_quantity AS "packageQuantity", labels, ingredients, nutriscore, nova_group AS "novaGroup", popularity`;
     if (input.mode === 'prefix') {
       return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
         SELECT id, name, brand, barcode, unit,
-               "caloriesKcal", "proteinG", "fatG", "carbsG", verified,
+               "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG", "fibreUntracked", verified,
                category, "foodGroup", description, "packageQuantity", labels, ingredients, nutriscore, "novaGroup"
         FROM (
           (SELECT ${projection}, 0 AS rank
@@ -171,6 +174,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
   async createProfileProduct(
     profileId: number,
     input: Omit<FoodCatalogProduct, 'id'>,
+    options: { fibreTracked?: boolean } = {},
   ): Promise<FoodCatalogProduct> {
     if (!Number.isSafeInteger(profileId) || profileId <= 0) {
       throw new Error('profileId must be a positive integer');
@@ -181,11 +185,14 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     const id = `user:${profileId}:${randomUUID()}`;
     const sourceRecordId = randomUUID();
     const searchText = normalizeText(`${input.name} ${input.brand ?? ''}`);
+    // A product entered while fibre tracking is off carries that fact, so its unknown fibre is not read as "no data".
+    const fibreG = input.fibreG ?? null;
+    const fibreUntracked = options.fibreTracked !== true;
     // The same user-entered product is stored once, whoever enters it.
     const existing = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
       SELECT id, name, brand, barcode, unit,
              calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
-             fat_g AS "fatG", carbs_g AS "carbsG", FALSE AS verified
+             fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked", FALSE AS verified
       FROM food_catalog_products
       WHERE source_id = 'user' AND search_text = ${searchText} AND name = ${input.name.trim()}
         AND brand IS NOT DISTINCT FROM ${input.brand}
@@ -194,6 +201,8 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
         AND protein_g IS NOT DISTINCT FROM ${input.proteinG}
         AND fat_g IS NOT DISTINCT FROM ${input.fatG}
         AND carbs_g IS NOT DISTINCT FROM ${input.carbsG}
+        AND fibre_g IS NOT DISTINCT FROM ${fibreG}::double precision
+        AND fibre_untracked = ${fibreUntracked}
       ORDER BY (profile_id = ${profileId}) DESC, id
       LIMIT 1
     `);
@@ -206,18 +215,18 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     try {
       rows = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
       INSERT INTO food_catalog_products (
-        id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g,
+        id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g, fibre_g, fibre_untracked,
         source_id, source_record_id, source_version, source_updated_at,
         countries, source_barcode, quality_flags, search_text, profile_id
       ) VALUES (
         ${id}, ${input.name.trim()}, ${input.brand}, ${input.barcode}, ${input.unit},
-        ${input.caloriesKcal}, ${input.proteinG}, ${input.fatG}, ${input.carbsG},
+        ${input.caloriesKcal}, ${input.proteinG}, ${input.fatG}, ${input.carbsG}, ${fibreG}::double precision, ${fibreUntracked},
         'user', ${sourceRecordId}, 'user-entry-v1', NOW(),
         ARRAY[]::TEXT[], ${input.barcode}, ARRAY['user-entered']::TEXT[], ${searchText}, ${profileId}
       )
       RETURNING id, name, brand, barcode, unit,
                 calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
-                fat_g AS "fatG", carbs_g AS "carbsG", FALSE AS verified
+                fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked", FALSE AS verified
     `);
     } catch (error) {
       // Two people adding the same barcode at once: the unique index lets one in, the other gets the stored product.
@@ -252,6 +261,8 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     correction: FoodProductCorrection,
   ): Promise<{ status: 'ok'; product: FoodCatalogProduct } | { status: 'not-found' | 'not-allowed'; product?: undefined }> {
     const searchText = normalizeText(`${correction.name} ${correction.brand ?? ''}`);
+    const setsFibre = correction.fibreG !== undefined;
+    const fibreG = correction.fibreG ?? null;
     const rows = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
       WITH old AS (
         SELECT * FROM food_catalog_products WHERE id = ${id} FOR UPDATE
@@ -260,6 +271,8 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
           name = ${correction.name.trim()}, brand = ${correction.brand},
           calories_kcal = ${correction.caloriesKcal}, protein_g = ${correction.proteinG},
           fat_g = ${correction.fatG}, carbs_g = ${correction.carbsG},
+          fibre_g = CASE WHEN ${setsFibre} THEN ${fibreG}::double precision ELSE p.fibre_g END,
+          fibre_untracked = CASE WHEN ${setsFibre} THEN FALSE ELSE p.fibre_untracked END,
           search_text = ${searchText}, duplicate_of = NULL,
           quality_flags = CASE WHEN 'user-corrected' = ANY(p.quality_flags) THEN p.quality_flags
                                ELSE array_append(p.quality_flags, 'user-corrected') END,
@@ -271,14 +284,14 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
         INSERT INTO food_catalog_corrections (product_id, profile_id, previous, changed)
         SELECT old.id, ${profileId},
                jsonb_build_object('name', old.name, 'brand', old.brand, 'caloriesKcal', old.calories_kcal,
-                                  'proteinG', old.protein_g, 'fatG', old.fat_g, 'carbsG', old.carbs_g),
+                                  'proteinG', old.protein_g, 'fatG', old.fat_g, 'carbsG', old.carbs_g, 'fibreG', old.fibre_g),
                jsonb_build_object('name', updated.name, 'brand', updated.brand, 'caloriesKcal', updated.calories_kcal,
-                                  'proteinG', updated.protein_g, 'fatG', updated.fat_g, 'carbsG', updated.carbs_g)
+                                  'proteinG', updated.protein_g, 'fatG', updated.fat_g, 'carbsG', updated.carbs_g, 'fibreG', updated.fibre_g)
         FROM old JOIN updated ON updated.id = old.id
         RETURNING 1
       )
       SELECT id, name, brand, barcode, unit, calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
-             fat_g AS "fatG", carbs_g AS "carbsG", FALSE AS verified
+             fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked", FALSE AS verified
       FROM updated
     `);
     if (rows[0]) return { status: 'ok', product: rows[0] };

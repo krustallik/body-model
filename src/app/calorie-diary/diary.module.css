@@ -257,6 +257,18 @@
 .nutrientFields legend { padding-inline: .3rem; color: var(--text-secondary); font-size: .85rem; }
 .nutrientFields label { display: grid; gap: .25rem; color: var(--text-secondary); font-size: .84rem; }
 .nutrientFields label small { color: var(--text-muted); }
+/* The unit sits to the right of its field, so a nutrition block takes one line per nutrient instead of two. */
+.fieldRow { display: flex; align-items: center; gap: .4rem; min-width: 0; }
+.fieldRow input { flex: 1 1 auto; min-width: 0; width: 100%; }
+.fieldRow small { flex: 0 0 auto; font-size: .84rem; }
+/* Each nutrition field name wears the colour of its figure in the day total; fibre has its own. The fields themselves stay plain. */
+.nutrientFields label[data-macro="calories"] { --field: var(--primary-strong); }
+.nutrientFields label[data-macro="protein"] { --field: #d4a017; }
+.nutrientFields label[data-macro="fat"] { --field: #b45f9b; }
+.nutrientFields label[data-macro="carbs"] { --field: #1aabb8; }
+.nutrientFields label[data-macro="fibre"] { --field: #9b87f5; }
+.nutrientFields label[data-macro] { color: var(--field); font-weight: 600; }
+.nutrientFields label[data-macro] small { font-weight: 400; }
 .dialogActions { display: flex; justify-content: end; gap: .6rem; padding-top: .2rem; }
 /* In the food editor the actions stay reachable: pinned to the bottom edge of the dialog while the form is taller than the screen. */
 .editorForm .dialogActions { position: sticky; bottom: -1.2rem; z-index: 1; margin: 0 -1.2rem; padding: .7rem 1.2rem 1.2rem; background: linear-gradient(transparent, var(--surface-1) .7rem); }
@@ -273,6 +285,34 @@
 @media (prefers-reduced-motion: reduce) { .cameraFrame canvas { transition: none; } }
 .scanGuide { position: absolute; inset: 12%; border: 2px solid var(--primary-strong); border-radius: .45rem; box-shadow: 0 0 0 999px rgb(0 0 0 / 22%); pointer-events: none; }
 .page :where(button,input,select,a):focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+/* On a phone or tablet the title, the streak and the date stay stacked and centred. */
+.topRow, .topTools { display: contents; }
+
+/* On a desktop they share one row: the title on the left, the streak and the date picker side by side on the right, so
+   the top of the page is one short band instead of three tall centred blocks. */
+@media (min-width: 1100px) {
+  .topRow { display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; margin-bottom: 1.2rem; }
+  .topRow .header { align-items: flex-start; flex: 1 1 22rem; margin: 0; text-align: left; }
+  .topRow .intro { margin: .45rem 0 0; max-width: 30rem; }
+  .topTools { display: flex; align-items: stretch; flex: 0 0 auto; gap: .75rem; }
+  .topTools .streak { width: auto; max-width: none; margin: 0; padding: .45rem .95rem; gap: .65rem; }
+  .topTools .streak .flame { max-width: 2.6rem; max-height: 2.6rem; }
+  .topTools .streakText span { display: none; }
+  .topTools .dayBar { margin: 0; }
+}
+
+/* A small or medium screen keeps the title centred on top, with the streak and the date picker side by side under it,
+   stretched over the full width like the day total below. */
+@media (min-width: 621px) and (max-width: 1099px) {
+  .topTools { display: flex; align-items: stretch; gap: .75rem; width: 100%; margin-bottom: 1rem; }
+  .topTools .streak { flex: 1 1 0; width: auto; max-width: none; min-width: 0; margin: 0; padding: .45rem .95rem; gap: .65rem; }
+  .topTools .streak .flame { max-width: 2.6rem; max-height: 2.6rem; }
+  .topTools .streakText span { display: none; }
+  .topTools .dayBar { flex: 1.7 1 0; width: auto; min-width: 0; margin: 0; justify-content: space-between; }
+  .topTools .datePicker { flex: 1; min-width: 0; }
+  .topTools .dateButton { width: 100%; }
+}
 
 @media (max-width: 620px) {
   .page { padding-top: 1rem; padding-bottom: 11rem; }
@@ -371,3 +411,28 @@
 .agentKeys small { color: var(--text-muted); }
 .agentExample { margin-top: .8rem; }
 .agentExample pre { overflow-x: auto; padding: .7rem; background: var(--inset); border-radius: .55rem; font-size: .8rem; white-space: pre; }
+
+/* Fibre has its own colour, a violet no macro uses (calories green, protein amber, fat magenta, carbs cyan), so it reads as fibre at a glance. */
+.fibreInline, .fibreLine, .previewValues, .mealMacros { --fibre: #9b87f5; }
+.fibreInline { color: var(--text-muted); font-size: .82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fibreInline strong { color: var(--fibre); font-weight: 600; }
+.fibreMark { margin-inline-start: .3rem; padding: .05rem .35rem; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: .68rem; white-space: nowrap; }
+.fibreLine { display: grid; gap: .3rem; margin-top: .85rem; padding-top: .7rem; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+.fibreHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .2rem .8rem; }
+.fibreLabel { color: var(--text-muted); font-size: .85rem; }
+.fibreValue { color: var(--fibre); font-size: 1.05rem; font-weight: 600; }
+.fibreUnit, .fibreOf { color: var(--text-muted); font-size: .85rem; font-weight: 400; }
+.fibreMeter { display: block; height: 4px; overflow: hidden; border-radius: 999px; background: var(--border); }
+.fibreMeter > span { display: block; height: 100%; background: var(--fibre); }
+.previewValues [data-macro="fibre"] strong { color: var(--fibre); font-size: .95rem; }
+.mealMacros [data-macro="fibre"] strong { color: var(--fibre); }
+
+/* The plus in search turns into a check for a moment after a save: it grows, shrinks away, and the plus returns. */
+.addDone { display: grid; place-items: center; animation: addDone 900ms ease-in-out both; }
+@keyframes addDone {
+  0% { transform: scale(.4); opacity: 0; }
+  30% { transform: scale(1.25); opacity: 1; }
+  55% { transform: scale(1); opacity: 1; }
+  80%, 100% { transform: scale(0); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .addDone { animation: none; } }

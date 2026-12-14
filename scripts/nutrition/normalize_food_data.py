@@ -297,9 +297,11 @@ def envelope(source: str, record_id: Any, version: str, updated_at: str,
         "proteinG": number(protein),
         "fatG": number(fat),
         "carbsG": number(carbs),
+        # Fibre is optional. A stated 0 stays 0; a missing or unparseable value stays None (unknown), never 0.
+        "fibreG": number(fibre),
     }
     negative_flags: list[str] = []
-    maximums = {"caloriesKcal": 1000, "proteinG": 100, "fatG": 100, "carbsG": 100}
+    maximums = {"caloriesKcal": 1000, "proteinG": 100, "fatG": 100, "carbsG": 100, "fibreG": 100}
     for nutrient_key, maximum in maximums.items():
         value = product[nutrient_key]
         if value is not None and value < 0:
@@ -317,12 +319,13 @@ def envelope(source: str, record_id: Any, version: str, updated_at: str,
         return None
     # Calories must be positive and agree with the macros, within MACRO_KCAL_TOLERANCE of the stated calories.
     # Atwater 4/4/9 kcal per gram, plus alcohol at 7 kcal/g, minus fibre at 2 kcal/g: carbohydrate by difference
-    # already counts fibre at 4 kcal/g, so fibre is corrected here. Missing alcohol or fibre counts as zero.
+    # already counts fibre at 4 kcal/g, so fibre is corrected here. Missing alcohol or fibre counts as zero in
+    # this check only; the stored fibre value stays unknown.
     kcal = product["caloriesKcal"]
     if kcal is None or kcal <= 0:
         return None
     alcohol_g = number(alcohol) or 0.0
-    fibre_g = number(fibre) or 0.0
+    fibre_g = product["fibreG"] if product["fibreG"] is not None else 0.0
     macro_kcal = max(0.0, 4 * product["proteinG"] + 4 * product["carbsG"] + 9 * product["fatG"]
                      + 7 * max(alcohol_g, 0.0) - 2 * max(fibre_g, 0.0))
     if abs(kcal - macro_kcal) > MACRO_KCAL_TOLERANCE * kcal:
@@ -581,7 +584,7 @@ def cofid_rows(path: Path, source: str, version: str) -> Iterator[dict[str, Any]
                 if record:
                     if unit == "ml":
                         record["qualityFlags"].append("volume-basis-from-reviewed-cofid-code")
-                    for column, field in (("M", "caloriesKcal"), ("J", "proteinG"), ("K", "fatG"), ("L", "carbsG")):
+                    for column, field in (("M", "caloriesKcal"), ("J", "proteinG"), ("K", "fatG"), ("L", "carbsG"), ("Z", "fibreG")):
                         if values.get(column) == "Tr":
                             record["qualityFlags"].append(f"trace:{field}")
                         elif values.get(column) == "N":
@@ -616,7 +619,7 @@ def main() -> int:
     counts = {"inputPath": str(args.input.resolve()), "source": args.source, "version": args.version,
               "sourceBytes": args.input.stat().st_size, "sha256": sha256(args.input),
               "written": 0, "skipped": 0, "withBarcode": 0, "withKcal": 0,
-              "withProtein": 0, "withFat": 0, "withCarbs": 0, "withPortions": 0, "withCategory": 0, "withDescription": 0, "withIngredients": 0, "withNova": 0, "portionCount": 0, "qualityFlags": {},
+              "withProtein": 0, "withFat": 0, "withCarbs": 0, "withFibre": 0, "withFibreZero": 0, "withPortions": 0, "withCategory": 0, "withDescription": 0, "withIngredients": 0, "withNova": 0, "portionCount": 0, "qualityFlags": {},
               "createdAt": datetime.now(timezone.utc).isoformat()}
     if args.country:
         counts["countryFilter"] = args.country.upper()
@@ -636,6 +639,8 @@ def main() -> int:
             counts["withIngredients"] += row["ingredients"] is not None
             counts["withNova"] += row["novaGroup"] is not None
             counts["portionCount"] += len(row["portions"])
+            counts["withFibre"] += row["fibreG"] is not None
+            counts["withFibreZero"] += row["fibreG"] == 0
             for key in ("caloriesKcal", "proteinG", "fatG", "carbsG"):
                 counts[{"caloriesKcal": "withKcal", "proteinG": "withProtein", "fatG": "withFat", "carbsG": "withCarbs"}[key]] += row[key] is not None
             for flag in row["qualityFlags"]:

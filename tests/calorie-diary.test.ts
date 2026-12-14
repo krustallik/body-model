@@ -45,7 +45,9 @@ describe("calorie diary repository", () => {
     const result = await new CalorieDiaryRepository(client as never).list(17, validInput.date);
     expect(client.calorieDiaryEntry.findMany).toHaveBeenCalledWith({ where: { profileId: 17, date: validInput.date }, orderBy: { id: "asc" } });
     expect(result.entries[0]).toMatchObject({ id: 8, caloriesKcal: 190, proteinG: 6.5, fatG: null, carbsG: 34, mealSlot: "breakfast", quick: false });
-    expect(result.totals).toEqual({ caloriesKcal: 228, proteinG: 7.8, fatG: null, carbsG: 40.8 });
+    // Rows from before fibre have none: unknown, and counted as written without fibre accounting.
+    expect(result.totals).toEqual({ caloriesKcal: 228, proteinG: 7.8, fatG: null, carbsG: 40.8, fibreG: null });
+    expect(result.entries[0]).toMatchObject({ fibreG: null, fibreUntracked: true });
   });
 
   it("replays a repeated create key without duplicating an entry and rejects changed payloads", async () => {
@@ -62,6 +64,7 @@ describe("calorie diary repository", () => {
       calorieDiaryEntry: {
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...data, id: nextId++, createdAt: new Date(), updatedAt: new Date() })),
       },
+      profile: { findUnique: vi.fn().mockResolvedValue({ fibreTracking: false }) },
       $queryRaw: vi.fn().mockResolvedValue([{ id: "user:17:custom", sourceId: "user" }]),
     };
     const client = { $transaction: (action: (transaction: typeof tx) => unknown) => action(tx) };
@@ -95,6 +98,7 @@ describe("calorie diary repository", () => {
   it("stores a one-off intake as a 100-unit snapshot with no catalog product", async () => {
     const tx = {
       calorieDiaryOperation: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue(undefined) },
+      profile: { findUnique: vi.fn().mockResolvedValue({ fibreTracking: false }) },
       calorieDiaryEntry: {
         create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...data, id: 20, createdAt: new Date(), updatedAt: new Date() })),
       },

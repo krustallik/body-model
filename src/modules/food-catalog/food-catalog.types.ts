@@ -19,6 +19,10 @@ export type FoodCatalogProduct = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  /** Dietary fibre per 100 g or 100 ml. null is unknown; 0 is a stated zero. Optional for older callers and fixtures. */
+  fibreG?: number | null;
+  /** True when a user who was not tracking fibre created the product: an unknown fibre then means "not accounted". */
+  fibreUntracked?: boolean;
   portions?: FoodCatalogPortion[];
   /** True for products from the imported reference datasets; false for products entered by users. */
   verified?: boolean;

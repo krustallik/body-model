@@ -1,5 +1,6 @@
 import { useRef, useState, PointerEvent as ReactPointerEvent } from "react";
 import { classifyPointerSwipe, isEditableSwipeTarget } from "@/app/training/horizontal-swipe";
+import { FibreInline } from "./diary-fibre";
 import { DisplayValue, type Entry, Icon, ICON_PENCIL, ICON_TRASH } from "./diary-shared";
 import styles from "./diary.module.css";
 import { unitLabel } from "./diary-shared";
@@ -11,8 +12,8 @@ const ACTION_WIDTH = 112;
 const LONG_SWIPE = 0.75;
 
 // One diary row. On phones it slides left: a short swipe reveals edit and delete, a long one (past three quarters of the row) arms delete and removes the entry after confirmation.
-export function EntryRow({ entry, uk, intlLocale, unavailableLabel, open, onOpenChange, onEdit, onDelete }: {
-  entry: Entry; uk: boolean; intlLocale: string; unavailableLabel: string; open: boolean;
+export function EntryRow({ entry, uk, intlLocale, unavailableLabel, open, onOpenChange, onEdit, onDelete, showFibre = false }: {
+  entry: Entry; uk: boolean; intlLocale: string; unavailableLabel: string; open: boolean; showFibre?: boolean;
   onOpenChange: (open: boolean) => void; onEdit: () => void; onDelete: () => void;
 }) {
   const [drag, setDrag] = useState<number | null>(null);
@@ -99,6 +100,7 @@ export function EntryRow({ entry, uk, intlLocale, unavailableLabel, open, onOpen
         <div className={styles.entryEnergy}>
           <strong><DisplayValue value={entry.caloriesKcal} locale={intlLocale} unavailableLabel={unavailableLabel} /> <small>{uk ? "ккал" : "kcal"}</small></strong>
           <span>Б <DisplayValue value={entry.proteinG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · Ж <DisplayValue value={entry.fatG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · В <DisplayValue value={entry.carbsG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></span>
+          {showFibre && <FibreInline value={entry.fibreG} untracked={entry.fibreUntracked ?? true} locale={intlLocale} uk={uk} />}
         </div>
       </article>
     </div>

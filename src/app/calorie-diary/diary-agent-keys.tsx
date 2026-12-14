@@ -60,15 +60,23 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     }
   }
 
+  const routes = [
+    ["POST", ENDPOINT, uk ? "додати запис" : "add an entry"],
+    ["GET", `${ENDPOINT}?from=YYYY-MM-DD&to=YYYY-MM-DD`, uk ? "читати період" : "read a period"],
+    ["GET", `${ENDPOINT}/entries/{id}`, uk ? "один запис" : "one entry"],
+    ["PATCH", `${ENDPOINT}/entries/{id}`, uk ? "змінити запис" : "change an entry"],
+    ["DELETE", `${ENDPOINT}/entries/{id}`, uk ? "видалити запис" : "delete an entry"],
+    ["GET", `${ENDPOINT}/norms`, uk ? "норми КБЖУ і клітковини" : "calorie, macro and fibre norms"],
+  ].map(([method, path, note]) => `${method.padEnd(6)} ${path}  # ${note}`).join("\n");
   const active = keys?.filter((key) => !key.revokedAt) ?? [];
-  const example = `curl -X POST ${ENDPOINT} \\\n  -H "Authorization: Bearer <ключ>" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: $(uuidgen)" \\\n  -d '{"name":"Яблуко 100 г","caloriesKcal":52,"proteinG":0.3,"fatG":0.2,"carbsG":14,"mealSlot":"snack"}'`;
+  const example = `curl -X POST ${ENDPOINT} \\\n  -H "Authorization: Bearer <ключ>" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: $(uuidgen)" \\\n  -d '{"name":"Яблуко 100 г","caloriesKcal":52,"proteinG":0.3,"fatG":0.2,"carbsG":14,"fibreG":2.4,"mealSlot":"snack"}'`;
 
   return (
     <details className={styles.agentPanel}>
       <summary>{uk ? "Ключ для ШІ-агента" : "AI agent key"}</summary>
       <p className={styles.hint}>{uk
-        ? "Агент із цим ключем може додавати швидкі записи в ваш щоденник і читати щоденник за обраний період. Записи позначаються як від ШІ. Ключ можна відкликати в будь-який час."
-        : "An agent with this key can add quick entries to your diary and read your diary for a chosen period. Entries are marked as AI-written. You can revoke the key at any time."}</p>
+        ? "Агент із цим ключем може додавати, читати, змінювати й видаляти будь-які записи вашого щоденника та читати ваші норми КБЖУ й клітковини. Записи, які він додає, позначаються як від ШІ. Клітковину агент бачить і враховує завжди, навіть якщо в профілі її облік вимкнено. Ключ можна відкликати в будь-який час."
+        : "An agent with this key can add, read, change and delete any entry in your diary, and read your calorie, macro and fibre norms. Entries it adds are marked as AI-written. The agent always sees and counts fibre, even when fibre tracking is off in your profile. You can revoke the key at any time."}</p>
       <form className={styles.agentForm} onSubmit={(event) => void create(event)}>
         <label>{uk ? "Назва ключа" : "Key name"}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
         <button type="submit" className={styles.primaryButton} disabled={busy || !name.trim()}>{uk ? "Згенерувати ключ" : "Generate key"}</button>
@@ -97,8 +105,9 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       {active.length > 0 && (
         <details className={styles.agentExample}>
           <summary>{uk ? "Як це використати" : "How to use it"}</summary>
-          <p className={styles.hint}>{uk ? `Запит приймає назву та КБЖУ на порцію. Замініть <ключ> на ключ вище.` : "The request takes a name and the nutrition of the portion. Replace <ключ> with the key above."}</p>
+          <p className={styles.hint}>{uk ? `Запит приймає назву, КБЖУ та клітковину (fibreG, г) на порцію. Клітковина для агента обов’язкова, 0 — це справжній нуль. Без неї запис не зберігається, а агент отримує інструкцію, що саме додати. Замініть <ключ> на ключ вище.` : "The request takes a name, the macros and fibre (fibreG, g) of the portion. Fibre is required for an agent, and 0 is a real zero. Without it nothing is saved and the agent gets an instruction on what to add. Replace <ключ> with the key above."}</p>
           <pre>{example}</pre>
+          <pre>{routes}</pre>
         </details>
       )}
     </details>

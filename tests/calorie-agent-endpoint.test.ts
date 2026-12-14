@@ -13,7 +13,9 @@ import { AgentQuickEntrySchema, DiaryPatchSchema } from "@/modules/calorie-diary
 
 const url = "http://localhost/api/v1/agent/calorie-diary";
 const key = "bc_agent_abcdefghijklmnopqrst.secretSECRETsecret_value-123";
-const intake = { name: "Яблуко 100 г", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14 };
+const intake = { name: "Яблуко 100 г", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, fibreG: 2.4 };
+// What an agent that still calls the endpoint the old way sends: no fibre.
+const { fibreG: _fibre, ...oldWayIntake } = intake;
 
 function post(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request(url, {
@@ -48,7 +50,51 @@ describe("agent calorie-diary endpoint", () => {
   it("writes one quick entry marked as AI-written, for the key's profile", async () => {
     const response = await POST(post({ ...intake, mealSlot: "lunch", date: "2026-12-10" }));
     expect(response.status).toBe(201);
-    expect(service.createQuick).toHaveBeenCalledWith(42, expect.objectContaining({ name: intake.name, mealSlot: "lunch", date: "2026-12-10", caloriesKcal: 52 }), "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f", { aiAssisted: true });
+    expect(service.createQuick).toHaveBeenCalledWith(42, expect.objectContaining({ name: intake.name, mealSlot: "lunch", date: "2026-12-10", caloriesKcal: 52, fibreG: 2.4 }), "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f", { aiAssisted: true });
+  });
+
+  it("says written: true next to the entry, so an agent can tell a save from an instruction", async () => {
+    const body = await (await POST(post(intake))).json();
+    expect(body.written).toBe(true);
+    expect(body.entry).toMatchObject({ id: 7 });
+  });
+
+  it("answers an old-style call without fibre with an instruction, not an error, and saves nothing", async () => {
+    const response = await POST(post(oldWayIntake));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = await response.json();
+    expect(body).toMatchObject({ written: false, status: "fibre_required" });
+    expect(body.error).toBeUndefined();
+    expect(body.instruction).toContain("fibreG");
+    expect(body.required).toContain("fibreG");
+    expect(service.createQuick).not.toHaveBeenCalled();
+  });
+
+  it("treats fibreG: null like a missing one and asks again", async () => {
+    const body = await (await POST(post({ ...intake, fibreG: null }))).json();
+    expect(body).toMatchObject({ written: false, status: "fibre_required" });
+    expect(service.createQuick).not.toHaveBeenCalled();
+  });
+
+  it("accepts a stated zero as a real value", async () => {
+    const response = await POST(post({ ...intake, fibreG: 0 }));
+    expect(response.status).toBe(201);
+    expect(service.createQuick).toHaveBeenCalledWith(42, expect.objectContaining({ fibreG: 0 }), expect.any(String), { aiAssisted: true });
+  });
+
+  it("gives an example in the instruction that the endpoint itself accepts", async () => {
+    const body = await (await POST(post(oldWayIntake))).json();
+    expect(AgentQuickEntrySchema.safeParse(body.example).success).toBe(true);
+    expect(typeof body.example.fibreG).toBe("number");
+    service.createQuick.mockClear();
+    expect((await POST(post(body.example))).status).toBe(201);
+  });
+
+  it("still refuses a bad fibre value with a validation error", async () => {
+    expect((await POST(post({ ...intake, fibreG: -1 }))).status).toBe(400);
+    expect((await POST(post({ ...intake, fibreG: "2" }))).status).toBe(400);
+    expect(service.createQuick).not.toHaveBeenCalled();
   });
 
   it("uses today and the snack slot when the agent does not say", async () => {

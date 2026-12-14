@@ -86,6 +86,8 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
       "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
       // Reviewed: adds the GIN trigram search indexes to the Prisma model (migrations 20261212200000-20261212200300).
       "44e9ba1fa080867cb9baebce036f80717a635b72",
+      // Reviewed: adds optional fibre columns and the profile fibre switch (migration 20261214130000).
+      "c7802394cabd922dd0c3d8668fb1fced63a95536",
     ]),
   }),
   "src/app/training/exercise-images.ts": Object.freeze({

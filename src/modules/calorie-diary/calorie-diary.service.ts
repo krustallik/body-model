@@ -1,7 +1,7 @@
 import { calorieDiaryRepository } from "./calorie-diary.repository";
-import type { AgentDiaryRangeQuery } from "./calorie-diary.schema";
+import type { AgentDiaryRangeQuery, AgentEntryPatchInput } from "./calorie-diary.schema";
 import type { DiaryActivityQuery, DiaryCreateInput, DiaryPatchInput, DiaryQuickCreateInput } from "./calorie-diary.schema";
-import { buildDiaryRange } from "./calorie-diary.range";
+import { agentEntry, buildDiaryRange } from "./calorie-diary.range";
 import { streakStatus } from "./calorie-diary.streak";
 
 export class CalorieDiaryService {
@@ -12,6 +12,15 @@ export class CalorieDiaryService {
   async range(profileId: number, query: AgentDiaryRangeQuery) {
     const entries = await this.repository.entriesBetween(profileId, query.from, query.to);
     return buildDiaryRange({ from: query.from, to: query.to, entries });
+  }
+  // One entry as an agent reads it, with its day.
+  async agentEntry(profileId: number, id: number) {
+    const entry = await this.repository.entryById(profileId, id);
+    return entry ? { date: entry.date, entry: agentEntry(entry) } : null;
+  }
+  async agentUpdate(profileId: number, id: number, patch: AgentEntryPatchInput) {
+    const entry = await this.repository.agentUpdate(profileId, id, patch);
+    return entry ? { date: entry.date, entry: agentEntry(entry) } : null;
   }
   async activity(profileId: number, query: DiaryActivityQuery) {
     const [recentDates, days] = await Promise.all([

@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { PrismaFoodCatalogRepository } from "@/modules/food-catalog/food-catalog.postgres";
+import { readFibreTracking } from "./fibre-tracking";
 import { isMealSlot } from "./meal-slots";
-import type { DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
+import type { AgentEntryPatchInput, DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
 import { unitBasis, type Unit } from "./units";
 
 import { diaryTotals as totals } from "./calorie-diary.totals";
@@ -62,6 +63,9 @@ export type DiaryRecentProduct = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  // Fibre per 100 as snapshotted; null is unknown. fibreUntracked: logged without fibre accounting.
+  fibreG?: number | null;
+  fibreUntracked?: boolean;
   verified?: boolean;
   portions?: Array<{ sortOrder: number; label: string; amount: number }>;
   lastEntry?: DiaryLastEntry;
@@ -89,6 +93,8 @@ function toEntry(row: {
   amount: number; unit: string; caloriesKcalPer100: number | null; proteinGPer100: number | null;
   fatGPer100: number | null; carbsGPer100: number | null; mealSlot: string; source: string;
   portionLabel: string | null; portionCount: number | null;
+  // Absent only on a test double or an old stored response; an entry from before fibre was written without accounting.
+  fibreGPer100?: number | null; fibreUntracked?: boolean;
 }): DiaryEntryDto {
   const basis = unitBasis(row.unit as Unit);
   return {
@@ -97,7 +103,9 @@ function toEntry(row: {
     caloriesKcal: amountValue(row.caloriesKcalPer100, row.amount, basis),
     proteinG: amountValue(row.proteinGPer100, row.amount, basis), fatG: amountValue(row.fatGPer100, row.amount, basis),
     carbsG: amountValue(row.carbsGPer100, row.amount, basis),
-    per100: { caloriesKcal: row.caloriesKcalPer100, proteinG: row.proteinGPer100, fatG: row.fatGPer100, carbsG: row.carbsGPer100 },
+    fibreG: amountValue(row.fibreGPer100 ?? null, row.amount, basis),
+    fibreUntracked: row.fibreUntracked ?? true,
+    per100: { caloriesKcal: row.caloriesKcalPer100, proteinG: row.proteinGPer100, fatG: row.fatGPer100, carbsG: row.carbsGPer100, fibreG: row.fibreGPer100 ?? null },
     mealSlot: isMealSlot(row.mealSlot) ? row.mealSlot : "snack",
     quick: isQuickSource(row.source),
     aiAssisted: row.source === AI_QUICK_SOURCE,
@@ -128,12 +136,12 @@ export class CalorieDiaryRepository {
       where: { profileId },
       orderBy: { id: "desc" },
       take: 300,
-      select: { name: true, brand: true, barcode: true, unit: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true },
+      select: { name: true, brand: true, barcode: true, unit: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true, fibreGPer100: true, fibreUntracked: true },
     });
     const seen = new Set<string>();
     const picked: typeof rows = [];
     for (const row of rows) {
-      const key = JSON.stringify([row.name, row.brand, row.barcode, row.unit, row.caloriesKcalPer100, row.proteinGPer100, row.fatGPer100, row.carbsGPer100]);
+      const key = JSON.stringify([row.name, row.brand, row.barcode, row.unit, row.caloriesKcalPer100, row.proteinGPer100, row.fatGPer100, row.carbsGPer100, row.fibreGPer100, row.fibreUntracked]);
       if (seen.has(key)) continue;
       seen.add(key);
       picked.push(row);
@@ -194,6 +202,8 @@ export class CalorieDiaryRepository {
         proteinG: row.proteinGPer100,
         fatG: row.fatGPer100,
         carbsG: row.carbsGPer100,
+        fibreG: row.fibreGPer100,
+        fibreUntracked: row.fibreUntracked,
         ...(id ? { portions: portions.filter((portion) => portion.productId === id).map(({ sortOrder, label, amount }) => ({ sortOrder, label, amount })) } : {}),
         ...(lastEntry ? { lastEntry } : {}),
       };
@@ -208,10 +218,12 @@ export class CalorieDiaryRepository {
       let portionLabel: string | null = null;
       let portionAmount: number | null = null;
       let portionCount: number | null = null;
+      let fibreGPer100: number | null = null;
+      let fibreUntracked = true;
       if (input.catalogProductId) {
         const portion = input.portion;
-        const products = await tx.$queryRaw<Array<{ sourceId: string; unit: string; portionLabel: string | null; portionAmount: number | null }>>(Prisma.sql`
-          SELECT p.source_id AS "sourceId", p.unit AS "unit",
+        const products = await tx.$queryRaw<Array<{ sourceId: string; unit: string; fibreG: number | null; fibreUntracked: boolean; portionLabel: string | null; portionAmount: number | null }>>(Prisma.sql`
+          SELECT p.source_id AS "sourceId", p.unit AS "unit", p.fibre_g AS "fibreG", p.fibre_untracked AS "fibreUntracked",
                  fp.label AS "portionLabel", fp.amount AS "portionAmount"
           FROM food_catalog_products p
           LEFT JOIN food_catalog_portions fp
@@ -222,6 +234,9 @@ export class CalorieDiaryRepository {
         const product = products[0];
         if (!product) throw new DiaryCatalogProductUnavailableError();
         source = product.sourceId;
+        // The server takes fibre from the catalog row it is logging, whatever the client sent, like the other nutrients' source.
+        fibreGPer100 = product.fibreG;
+        fibreUntracked = product.fibreUntracked;
         if (portion) {
           if (product.portionLabel === null || product.portionAmount === null) throw new DiaryCatalogPortionUnavailableError();
           // A portion is measured in the product's own unit, so the entry takes that unit whatever the client sent.
@@ -232,7 +247,9 @@ export class CalorieDiaryRepository {
           amount = roundAmount(portionAmount * portionCount);
         }
       } else {
-        await new PrismaFoodCatalogRepository(tx, profileId).createProfileProduct(profileId, {
+        // A profile that does not count fibre cannot have stated it: whatever arrives is dropped, and the entry says so.
+        const fibreTracked = await readFibreTracking(tx, profileId);
+        const product = await new PrismaFoodCatalogRepository(tx, profileId).createProfileProduct(profileId, {
           name: input.name,
           brand: input.brand,
           barcode: input.barcode,
@@ -241,15 +258,18 @@ export class CalorieDiaryRepository {
           proteinG: input.proteinG,
           fatG: input.fatG,
           carbsG: input.carbsG,
-        });
+          fibreG: fibreTracked ? input.fibreG ?? null : null,
+        }, { fibreTracked });
         source = "user";
+        fibreGPer100 = product.fibreG ?? null;
+        fibreUntracked = product.fibreUntracked ?? !fibreTracked;
       }
       if (amount === undefined) throw new Error("amount is required without a portion");
       const row = await tx.calorieDiaryEntry.create({ data: {
         profileId, date: input.date, name: input.name, brand: input.brand, barcode: input.barcode,
         amount, unit, basisAmount: unitBasis(unit),
         caloriesKcalPer100: input.caloriesKcal, proteinGPer100: input.proteinG,
-        fatGPer100: input.fatG, carbsGPer100: input.carbsG, source, mealSlot: input.mealSlot,
+        fatGPer100: input.fatG, carbsGPer100: input.carbsG, fibreGPer100, fibreUntracked, source, mealSlot: input.mealSlot,
         portionLabel, portionAmount, portionCount,
       } });
       return toEntry(row);
@@ -261,11 +281,15 @@ export class CalorieDiaryRepository {
   async createQuick(profileId: number, input: DiaryQuickCreateInput, idempotencyKey: string, options: { aiAssisted?: boolean } = {}): Promise<DiaryEntryDto> {
     const aiAssisted = options.aiAssisted === true;
     return this.runIdempotent(profileId, idempotencyKey, digest({ quick: true, ...input, ...(aiAssisted ? { aiAssisted } : {}) }), async (tx) => {
+      // The agent endpoint requires fibre, so what an agent states is accounted for whatever the owner's switch says.
+      // A person's entry counts fibre only while the profile tracks it.
+      const fibreAccounted = aiAssisted || await readFibreTracking(tx, profileId);
       const row = await tx.calorieDiaryEntry.create({ data: {
         profileId, date: input.date, name: input.name, brand: null, barcode: null,
         amount: 100, unit: "g", basisAmount: 100,
         caloriesKcalPer100: input.caloriesKcal, proteinGPer100: input.proteinG,
         fatGPer100: input.fatG, carbsGPer100: input.carbsG, source: aiAssisted ? AI_QUICK_SOURCE : "quick", mealSlot: input.mealSlot,
+        fibreGPer100: fibreAccounted ? input.fibreG ?? null : null, fibreUntracked: !fibreAccounted,
       } });
       return toEntry(row);
     });
@@ -288,9 +312,10 @@ export class CalorieDiaryRepository {
         }
         if (patch.catalogProductId !== undefined) {
           if (isQuickSource(current.source) || current.portionAmount !== null) throw new DiaryVariantEntryError();
-          const products = await tx.$queryRaw<Array<{ sourceId: string; name: string; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
+          const products = await tx.$queryRaw<Array<{ fibreG: number | null; fibreUntracked: boolean; sourceId: string; name: string; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
             SELECT p.source_id AS "sourceId", p.name AS "name", p.brand AS "brand", p.barcode AS "barcode", p.unit AS "unit",
-                   p.calories_kcal AS "caloriesKcal", p.protein_g AS "proteinG", p.fat_g AS "fatG", p.carbs_g AS "carbsG"
+                   p.calories_kcal AS "caloriesKcal", p.protein_g AS "proteinG", p.fat_g AS "fatG", p.carbs_g AS "carbsG",
+                   p.fibre_g AS "fibreG", p.fibre_untracked AS "fibreUntracked"
             FROM food_catalog_products p
             WHERE p.id = ${patch.catalogProductId}
           `);
@@ -305,6 +330,8 @@ export class CalorieDiaryRepository {
           data.proteinGPer100 = product.proteinG;
           data.fatGPer100 = product.fatG;
           data.carbsGPer100 = product.carbsG;
+          data.fibreGPer100 = product.fibreG;
+          data.fibreUntracked = product.fibreUntracked;
         }
         const nutritionPatch = [patch.name, patch.caloriesKcal, patch.proteinG, patch.fatG, patch.carbsG].some((item) => item !== undefined);
         if (nutritionPatch) {
@@ -315,10 +342,62 @@ export class CalorieDiaryRepository {
           if (patch.fatG !== undefined) data.fatGPer100 = patch.fatG;
           if (patch.carbsG !== undefined) data.carbsGPer100 = patch.carbsG;
         }
+        // A profile that does not count fibre never saw the field, so a fibre in its patch is ignored.
+        if (patch.fibreG !== undefined && isQuickSource(current.source) && await readFibreTracking(tx, profileId)) {
+          data.fibreGPer100 = patch.fibreG;
+          data.fibreUntracked = false;
+        }
         if (patch.portionCount !== undefined) {
           if (current.portionAmount === null) throw new DiaryPortionEntryError();
           data.portionCount = patch.portionCount;
           data.amount = roundAmount(current.portionAmount * patch.portionCount);
+        }
+        const row = await tx.calorieDiaryEntry.update({ where: { profileId_id: { profileId, id } }, data });
+        return toEntry(row);
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") return null;
+      throw error;
+    }
+  }
+
+  async entryById(profileId: number, id: number): Promise<DiaryEntryDto | null> {
+    const row = await this.client.calorieDiaryEntry.findUnique({ where: { profileId_id: { profileId, id } } });
+    return row ? toEntry(row) : null;
+  }
+
+  /**
+   * An agent's edit of any entry of its profile. Values are for the whole entry, as a read returns them, and are stored as
+   * the entry's own per-basis snapshot, so a catalog product is never touched. A stated fibre is accounted for, whatever
+   * the owner's switch says. Quick and portion entries keep their fixed amount.
+   */
+  async agentUpdate(profileId: number, id: number, patch: AgentEntryPatchInput): Promise<DiaryEntryDto | null> {
+    try {
+      return await this.client.$transaction(async (tx) => {
+        const current = await tx.calorieDiaryEntry.findUnique({
+          where: { profileId_id: { profileId, id } },
+          select: { source: true, unit: true, amount: true, portionAmount: true },
+        });
+        if (!current) return null;
+        const data: Prisma.CalorieDiaryEntryUpdateInput = {};
+        if (patch.name !== undefined) data.name = patch.name;
+        if (patch.date !== undefined) data.date = patch.date;
+        if (patch.mealSlot !== undefined) data.mealSlot = patch.mealSlot;
+        if (patch.amount !== undefined) {
+          if (isQuickSource(current.source)) throw new DiaryQuickEntryAmountError();
+          if (current.portionAmount !== null) throw new DiaryPortionAmountError();
+          data.amount = patch.amount;
+        }
+        const amount = patch.amount ?? current.amount;
+        const basis = unitBasis(current.unit as Unit);
+        const perBasis = (total: number) => total * basis / amount;
+        if (patch.caloriesKcal !== undefined) data.caloriesKcalPer100 = perBasis(patch.caloriesKcal);
+        if (patch.proteinG !== undefined) data.proteinGPer100 = perBasis(patch.proteinG);
+        if (patch.fatG !== undefined) data.fatGPer100 = perBasis(patch.fatG);
+        if (patch.carbsG !== undefined) data.carbsGPer100 = perBasis(patch.carbsG);
+        if (patch.fibreG !== undefined) {
+          data.fibreGPer100 = perBasis(patch.fibreG);
+          data.fibreUntracked = false;
         }
         const row = await tx.calorieDiaryEntry.update({ where: { profileId_id: { profileId, id } }, data });
         return toEntry(row);

@@ -32,6 +32,8 @@ export type AgentDiaryEntry = {
   proteinG: number | null;
   fatG: number | null;
   carbsG: number | null;
+  // Fibre of the amount: null is unknown, 0 is a stated zero.
+  fibreG: number | null;
   quick: boolean;
   aiAssisted: boolean;
   portionLabel: string | null;
@@ -61,10 +63,11 @@ export type AgentDiaryRange = {
   };
 };
 
-function agentEntry(entry: DiaryEntryDto): AgentDiaryEntry {
+export function agentEntry(entry: DiaryEntryDto): AgentDiaryEntry {
   return {
     id: entry.id, name: entry.name, brand: entry.brand, mealSlot: entry.mealSlot, amount: entry.amount, unit: entry.unit,
     caloriesKcal: entry.caloriesKcal, proteinG: entry.proteinG, fatG: entry.fatG, carbsG: entry.carbsG,
+    fibreG: entry.fibreG,
     quick: entry.quick, aiAssisted: entry.aiAssisted, portionLabel: entry.portionLabel, portionCount: entry.portionCount,
   };
 }

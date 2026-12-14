@@ -33,6 +33,10 @@ function parseRecord(line: string, lineNumber: number): FoodCatalogImportRecord 
       throw new Error(`Line ${lineNumber}: invalid ${key}`);
     }
   }
+  // Fibre is optional: a file written before fibre existed has no fibreG, and that stays unknown (not zero).
+  if (record.fibreG !== undefined && record.fibreG !== null && (!Number.isFinite(record.fibreG) || record.fibreG < 0)) {
+    throw new Error(`Line ${lineNumber}: invalid fibreG`);
+  }
   return record;
 }
 
@@ -98,7 +102,7 @@ async function writeBatch(incoming: ImportRow[]): Promise<void> {
     : Prisma.sql`ARRAY[]::TEXT[]`;
   const values = Prisma.join(batch.map((row) => Prisma.sql`(
     ${row.id}, ${row.name}, ${row.brand}, ${row.barcode}, ${row.unit},
-    ${row.caloriesKcal}, ${row.proteinG}, ${row.fatG}, ${row.carbsG},
+    ${row.caloriesKcal}, ${row.proteinG}, ${row.fatG}, ${row.carbsG}, ${row.fibreG ?? null}::double precision,
     ${row.sourceId}, ${row.sourceRecordId}, ${row.sourceVersion}, ${new Date(row.sourceUpdatedAt).toISOString()}::timestamptz,
     ${textArray(row.countries)}, ${textArray(row.sourceCountryTags)}, ${row.sourceBarcode}, ${textArray(row.qualityFlags)}, ${row.searchText}, NULL,
     ${row.category ?? null}, ${row.foodGroup ?? null}, ${row.description ?? null}, ${row.packageQuantity ?? null},
@@ -106,7 +110,7 @@ async function writeBatch(incoming: ImportRow[]): Promise<void> {
   )`));
   if (!portionsOnly) await prisma.$executeRaw(Prisma.sql`
     INSERT INTO food_catalog_products (
-      id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g,
+      id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g, fibre_g,
       source_id, source_record_id, source_version, source_updated_at,
       countries, source_country_tags, source_barcode, quality_flags, search_text, profile_id,
       category, food_group, description, package_quantity, labels, ingredients, nutriscore, nova_group, popularity, search_tags
@@ -115,6 +119,8 @@ async function writeBatch(incoming: ImportRow[]): Promise<void> {
       name = EXCLUDED.name, brand = EXCLUDED.brand, barcode = EXCLUDED.barcode,
       unit = EXCLUDED.unit, calories_kcal = EXCLUDED.calories_kcal,
       protein_g = EXCLUDED.protein_g, fat_g = EXCLUDED.fat_g, carbs_g = EXCLUDED.carbs_g,
+      -- A file without fibre must not erase a value an earlier file or the backfill already gave the product.
+      fibre_g = COALESCE(EXCLUDED.fibre_g, food_catalog_products.fibre_g),
       source_version = EXCLUDED.source_version, source_updated_at = EXCLUDED.source_updated_at,
       countries = EXCLUDED.countries, source_country_tags = EXCLUDED.source_country_tags,
       source_barcode = EXCLUDED.source_barcode,

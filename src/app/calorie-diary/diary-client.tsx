@@ -5,11 +5,13 @@ import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
 import { MEAL_SLOTS, MEAL_SLOT_LABELS, type MealSlot } from "@/modules/calorie-diary/meal-slots";
 import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
+import { fibreCoverage } from "@/modules/calorie-diary/calorie-diary.totals";
 import { DayCalendar } from "./diary-calendar";
+import { FibreInline, FibreSummary, useFibrePreference } from "./diary-fibre";
 import { EntryRow } from "./diary-entry-row";
-import { FoodSearchDialog, type SearchMemory } from "./diary-food-search";
+import { FoodSearchDialog, productKey, type SearchMemory } from "./diary-food-search";
 import { NewProductDialog } from "./diary-new-product";
-import { type ActivityResponse, type StreakState, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, placeCaretAtEnd, prefillFromLastEntry, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, sanitizeAmountText, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
+import { type ActivityResponse, type DayTotals, type StreakState, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, statFieldColor, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, placeCaretAtEnd, prefillFromLastEntry, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, sanitizeAmountText, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
 import { StreakBadge } from "./diary-streak";
 import styles from "./diary.module.css";
 import { isUnit, UNITS, unitBasis, unitLabel, unitName } from "./diary-shared";
@@ -19,7 +21,8 @@ export function CalorieDiaryClient() {
   const uk = locale === "uk";
   const [date, setDate] = useState(() => todayInCalendarTimeZone());
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [totals, setTotals] = useState<Nutrients>(emptyNutrients);
+  const [totals, setTotals] = useState<DayTotals>(emptyNutrients);
+  const fibre = useFibrePreference();
   const [targets, setTargets] = useState<Targets | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -32,6 +35,15 @@ export function CalorieDiaryClient() {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickError, setQuickError] = useState("");
+  // The product saved from search: its plus flashes into a check. Cleared once the flash has played.
+  const [addFlash, setAddFlash] = useState<{ key: string; token: number } | null>(null);
+  const pickedKey = useRef<string | null>(null);
+  const flashCount = useRef(0);
+  useEffect(() => {
+    if (!addFlash) return;
+    const timer = window.setTimeout(() => setAddFlash(null), 1000);
+    return () => window.clearTimeout(timer);
+  }, [addFlash]);
   const [saving, setSaving] = useState(false);
   const [actionError, setActionError] = useState("");
   const [openSwipeId, setOpenSwipeId] = useState<string | number | null>(null);
@@ -167,13 +179,16 @@ export function CalorieDiaryClient() {
     setSearch({ startScanning });
   }
 
+  const fibreText = (value: number | null | undefined) => (value === null || value === undefined ? "" : String(value));
+
   function startAdd(product: Product, fromSearch = false) {
+    pickedKey.current = productKey(product);
     setSearch(null);
     setNewProduct(null);
     setActionError("");
     // Only a recent food carries its last entry; a food from a search starts at the default amount.
     const prefill = prefillFromLastEntry(product);
-    setEditor({ mode: "add", product, mealSlot, portion: prefill?.portion ?? null, amount: prefill?.amount ?? String(unitBasis(product.unit)), per100: nutrientTextOf(product), fromSearch });
+    setEditor({ mode: "add", product, mealSlot, portion: prefill?.portion ?? null, amount: prefill?.amount ?? String(unitBasis(product.unit)), per100: nutrientTextOf(product), fibre: fibreText(product.fibreG), fromSearch });
   }
 
   function backToSearch() {
@@ -197,7 +212,7 @@ export function CalorieDiaryClient() {
   }
 
   function cancelCustom() {
-    setEditor((previous) => previous && previous.original ? { ...previous, custom: false, correct: false, product: previous.original, per100: nutrientTextOf(previous.original), original: undefined } : previous);
+    setEditor((previous) => previous && previous.original ? { ...previous, custom: false, correct: false, product: previous.original, per100: nutrientTextOf(previous.original), fibre: fibreText(previous.original.fibreG), original: undefined } : previous);
   }
 
   function editEntry(entry: Entry) {
@@ -211,9 +226,10 @@ export function CalorieDiaryClient() {
       portion: null,
       portionLabel: entry.portionLabel,
       portionGrams: entry.portionCount ? entry.amount / entry.portionCount : undefined,
-      product: { name: entry.name, brand: entry.brand, barcode: entry.barcode, unit: entry.unit, ...entry.per100 },
+      product: { name: entry.name, brand: entry.brand, barcode: entry.barcode, unit: entry.unit, ...entry.per100, fibreUntracked: entry.fibreUntracked ?? true },
       amount: entry.quick ? "100" : String(entry.portionCount ?? entry.amount),
       per100: nutrientTextOf(entry.per100),
+      fibre: fibreText(entry.per100.fibreG),
     });
   }
 
@@ -240,9 +256,15 @@ export function CalorieDiaryClient() {
         setActionError(uk ? "Введіть назву і всі чотири значення (від 0)." : "Enter a name and all four values (0 or more).");
         return;
       }
+      // Fibre is optional: empty is unknown, 0 is a stated zero. It is only sent while the profile tracks it.
+      const quickFibre = readNutrient(editor.fibre ?? "");
+      if (fibre.tracking && !quickFibre.ok) {
+        setActionError(uk ? "Клітковина має бути числом від 0 або порожньою." : "Fibre must be a number from 0, or empty.");
+        return;
+      }
       setSaving(true); setActionError("");
       try {
-        await responseJson(await fetch(`/api/v1/calorie-diary/${encodeURIComponent(editor.entryId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: quickName, caloriesKcal: quick.caloriesKcal.value, proteinG: quick.proteinG.value, fatG: quick.fatG.value, carbsG: quick.carbsG.value, mealSlot: selectedMeal }) }));
+        await responseJson(await fetch(`/api/v1/calorie-diary/${encodeURIComponent(editor.entryId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: quickName, caloriesKcal: quick.caloriesKcal.value, proteinG: quick.proteinG.value, fatG: quick.fatG.value, carbsG: quick.carbsG.value, ...(fibre.tracking ? { fibreG: quickFibre.value } : {}), mealSlot: selectedMeal }) }));
         setEditor(null);
         await refreshDay();
       } catch (error) { setActionError(localizedError(error, uk)); }
@@ -280,7 +302,8 @@ export function CalorieDiaryClient() {
       carbsG: readNutrient(editor.per100.carbsG),
     };
     const nutrients: Nutrients = { caloriesKcal: reads.caloriesKcal.value, proteinG: reads.proteinG.value, fatG: reads.fatG.value, carbsG: reads.carbsG.value };
-    const nutrientsValid = Object.values(reads).every((read) => read.ok);
+    const fibreRead = readNutrient(editor.fibre ?? "");
+    const nutrientsValid = Object.values(reads).every((read) => read.ok) && (!fibre.tracking || fibreRead.ok);
     const sized = typed !== null && typed > 0 && typed <= (selectedPortion ? 1000 : 1_000_000);
     if (typed === null || !name || !isUnit(unit) || !sized || !nutrientsValid || (code !== null && !/^\d{8,14}$/.test(code))) {
       setActionError(uk ? "Перевірте назву, штрихкод і числові значення. Кількість має бути більшою за нуль." : "Check the name, barcode, and numeric values. Amount must be greater than zero.");
@@ -293,14 +316,15 @@ export function CalorieDiaryClient() {
       return;
     }
     if (editor.correct && editor.product.id) {
-      const values = { name, brand, ...(nutrients as Record<(typeof statKeys)[number], number>) };
+      const values = { name, brand, ...(nutrients as Record<(typeof statKeys)[number], number>), ...(fibre.tracking ? { fibreG: fibreRead.value } : {}) };
       setSaving(true); setActionError("");
       try {
         await responseJson(await fetch(`/api/v1/food-catalog/${encodeURIComponent(editor.product.id)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(values) }));
       } catch (error) { setActionError(localizedError(error, uk)); setSaving(false); return; }
       setSaving(false);
     }
-    const base = { date, name, brand, barcode: code, unit, basisAmount: unitBasis(unit), mealSlot: selectedMeal as MealSlot, catalogProductId, ...nutrients };
+    // For a catalog product the server takes fibre from the catalog row; a new product of the user's own carries what was typed.
+    const base = { date, name, brand, barcode: code, unit, basisAmount: unitBasis(unit), mealSlot: selectedMeal as MealSlot, catalogProductId, ...nutrients, ...(fibre.tracking && !catalogProductId ? { fibreG: fibreRead.value } : {}) };
     // A portion entry sends its position and count only; the server takes the amount from the catalog.
     const entryBody = selectedPortion ? { ...base, portion: { position: selectedPortion.sortOrder, count: typed } } : { ...base, amount: typed };
     const signature = JSON.stringify(entryBody);
@@ -311,7 +335,12 @@ export function CalorieDiaryClient() {
     try {
       await responseJson(await fetch("/api/v1/calorie-diary", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(entryBody) }));
       actionKeys.current.delete("entry-create");
+      // A food picked from search goes back to that search, so the next one is a tap away and the meal stays the same.
       setEditor(null);
+      if (editor.fromSearch) {
+        setSearch({ startScanning: false });
+        if (pickedKey.current) setAddFlash({ key: pickedKey.current, token: ++flashCount.current });
+      }
       await refreshDay();
     } catch (error) { setActionError(localizedError(error, uk)); }
     finally { setSaving(false); }
@@ -319,15 +348,21 @@ export function CalorieDiaryClient() {
 
   async function saveQuick(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const form = event.currentTarget;
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name") ?? "").trim();
     const selectedMeal = String(data.get("mealSlot") ?? mealSlot);
     const values = { caloriesKcal: parseNutrient(data.get("caloriesKcal")), proteinG: parseNutrient(data.get("proteinG")), fatG: parseNutrient(data.get("fatG")), carbsG: parseNutrient(data.get("carbsG")) };
+    const fibreRead = readNutrient(String(data.get("fibreG") ?? ""));
+    if (fibre.tracking && !fibreRead.ok) {
+      setQuickError(uk ? "Клітковина має бути числом від 0 або порожньою." : "Fibre must be a number from 0, or empty.");
+      return;
+    }
     if (!name || !MEAL_SLOTS.includes(selectedMeal as MealSlot) || Object.values(values).some((value) => value === null)) {
       setQuickError(uk ? "Введіть назву і числа від 0 до 100 000." : "Enter a name and numbers from 0 to 100,000.");
       return;
     }
-    const body = { date, name, mealSlot: selectedMeal as MealSlot, ...values };
+    const body = { date, name, mealSlot: selectedMeal as MealSlot, ...values, ...(fibre.tracking && fibreRead.value !== null ? { fibreG: fibreRead.value } : {}) };
     const signature = JSON.stringify(body);
     const previousKey = actionKeys.current.get("quick-create");
     const key = previousKey?.signature === signature ? previousKey.key : crypto.randomUUID();
@@ -336,7 +371,11 @@ export function CalorieDiaryClient() {
     try {
       await responseJson(await fetch("/api/v1/calorie-diary/quick", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": key }, body: JSON.stringify(body) }));
       actionKeys.current.delete("quick-create");
-      setQuickOpen(false);
+      // The dialog stays open for the next intake: the fields clear, the meal stays, and the cursor goes to the name.
+      const mealField = form.elements.namedItem("mealSlot") as HTMLSelectElement | null;
+      form.reset();
+      if (mealField) mealField.value = selectedMeal;
+      (form.elements.namedItem("name") as HTMLInputElement | null)?.focus();
       await refreshDay();
     } catch (error) { setQuickError(localizedError(error, uk)); }
     finally { setSaving(false); }
@@ -372,11 +411,15 @@ export function CalorieDiaryClient() {
   const editorPer100 = editor ? nutrientsOf(editor.per100) : null;
   const editorTotals = editor && editorPer100 ? scaleNutrients(editorPer100, editorGrams, unitBasis(editor.product.unit)) : null;
   const editorUnit = editor ? unitLabel(editor.product.unit, uk) : "";
+  const editorFibrePer100 = editor ? readNutrient(editor.fibre ?? "").value : null;
+  const editorFibre = editorFibrePer100 === null || editorGrams === null || !editor ? null : editorFibrePer100 * editorGrams / unitBasis(editor.product.unit);
+  const dayFibre = fibreCoverage(entries);
 
   return (
     <main className={styles.page}>
       <a className={styles.skipLink} href="#diary-content">{uk ? "Перейти до щоденника" : "Skip to diary"}</a>
       <div className={styles.navRow}><strong>BodyCast</strong><AppNav active="calorieDiary" /></div>
+      <div className={styles.topRow}>
       <header className={styles.header}>
         <div>
           <p className={styles.eyebrow}>{uk ? "Харчування · облік за день" : "Nutrition · daily log"}</p>
@@ -385,6 +428,7 @@ export function CalorieDiaryClient() {
         </div>
       </header>
 
+      <div className={styles.topTools}>
       <StreakBadge streak={streak} state={streakState} idleDays={idleDays} uk={uk} />
 
       <section className={styles.dayBar} aria-label={uk ? "Обрана дата" : "Selected date"}>
@@ -411,6 +455,8 @@ export function CalorieDiaryClient() {
         <button type="button" className={styles.stepButton} onClick={() => setDate((current) => addCalendarDays(current, 1))} aria-label={uk ? "Наступний день" : "Next day"}>›</button>
         <button type="button" className={styles.todayButton} onClick={() => setDate(todayInCalendarTimeZone())}>{uk ? "Сьогодні" : "Today"}</button>
       </section>
+      </div>
+      </div>
 
       <section className={styles.summary} aria-label={uk ? "Підсумок за день" : "Daily totals"} aria-busy={loading}>
         <div className={styles.summaryHeading}><h2>{uk ? "За день" : "Day total"}</h2><span>{new Intl.DateTimeFormat(intlLocale, { dateStyle: "full", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`))}</span></div>
@@ -435,6 +481,7 @@ export function CalorieDiaryClient() {
             );
           })}
         </div>
+        {fibre.tracking && !loading && !loadError && <FibreSummary total={totals.fibreG ?? null} known={dayFibre.knownG} unknownCount={dayFibre.unknownCount} reference={fibre.reference} locale={intlLocale} uk={uk} />}
         {hasMissing && <p className={styles.partialNote} role="status">{uk ? "Підсумок неповний: принаймні для одного продукту немає всіх показників." : "Partial total: one or more products have missing nutrition values."}</p>}
         {!goalSet && <p className={styles.goalHint}>{uk ? "Задайте денну ціль, щоб бачити, скільки ще залишилось." : "Set a daily goal to see what is left."} <a href="/settings/profile">{uk ? "Відкрити профіль" : "Open profile"}</a></p>}
       </section>
@@ -476,6 +523,7 @@ export function CalorieDiaryClient() {
                         <span data-macro="fat">Ж <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.fatG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
                         <span data-macro="carbs">В <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.carbsG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
                         <span className={styles.mealMacrosUnit}>{uk ? "г" : "g"}</span>
+                        {fibre.tracking && <FibreInline value={sumOrNull(items.map((entry) => entry.fibreG ?? null))} untracked={items.some((entry) => entry.fibreG == null && (entry.fibreUntracked ?? true))} locale={intlLocale} uk={uk} />}
                       </span>
                     )}
                   </div>
@@ -493,6 +541,7 @@ export function CalorieDiaryClient() {
                         uk={uk}
                         intlLocale={intlLocale}
                         unavailableLabel={unavailableLabel}
+                        showFibre={fibre.tracking}
                         open={openSwipeId === entry.id}
                         onOpenChange={(next) => setOpenSwipeId(next ? entry.id : null)}
                         onEdit={() => editEntry(entry)}
@@ -528,6 +577,8 @@ export function CalorieDiaryClient() {
           uk={uk}
           intlLocale={intlLocale}
           mealLabel={mealLabel(mealSlot)}
+          fibreTracking={fibre.tracking}
+          flash={addFlash}
           startScanning={search.startScanning}
           onClose={() => setSearch(null)}
           onPick={(product) => startAdd(product, true)}
@@ -541,6 +592,7 @@ export function CalorieDiaryClient() {
           intlLocale={intlLocale}
           initialName={newProduct.name}
           initialBarcode={newProduct.barcode}
+          fibreTracking={fibre.tracking}
           onClose={() => setNewProduct(null)}
           onCreated={startAdd}
           onExisting={startAdd}
@@ -582,6 +634,7 @@ export function CalorieDiaryClient() {
                 <span data-macro="protein">Б <strong><DisplayValue value={editorTotals?.proteinG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
                 <span data-macro="fat">Ж <strong><DisplayValue value={editorTotals?.fatG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
                 <span data-macro="carbs">В <strong><DisplayValue value={editorTotals?.carbsG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
+                {fibre.tracking && <FibreInline value={editorFibre} untracked={editor.product.fibreUntracked} unit locale={intlLocale} uk={uk} />}
               </div>
             </section>
             {editor.mode === "add" && editor.custom && (
@@ -592,7 +645,7 @@ export function CalorieDiaryClient() {
                 <button type="button" className={styles.textButton} onClick={cancelCustom}>{uk ? "Повернутися до продукту з бази" : "Back to the database food"}</button>
               </div>
             )}
-            {(editor.quick || (editor.mode === "add" && editor.custom)) && <fieldset className={styles.nutrientFields}><legend>{editor.quick ? (uk ? "Харчова цінність запису" : "Nutrition of this entry") : uk ? `Харчова цінність на 100 ${editorUnit}` : `Nutrition per 100 ${editorUnit}`}</legend>{statKeys.map((key, index) => <label key={key}>{statLabels[index]} <small>({statUnits[index]})</small><input name={key} type="number" min="0" max="100000" step="any" placeholder="—" value={editor.per100[key]} onChange={(event) => setEditor((previous) => previous && ({ ...previous, per100: { ...previous.per100, [key]: event.target.value } }))} /></label>)}</fieldset>}
+            {(editor.quick || (editor.mode === "add" && editor.custom)) && <fieldset className={styles.nutrientFields}><legend>{editor.quick ? (uk ? "Харчова цінність запису" : "Nutrition of this entry") : uk ? `Харчова цінність на 100 ${editorUnit}` : `Nutrition per 100 ${editorUnit}`}</legend>{statKeys.map((key, index) => <label key={key} data-macro={statFieldColor[key]}>{statLabels[index]}<span className={styles.fieldRow}><input name={key} type="number" min="0" max="100000" step="any" placeholder="—" value={editor.per100[key]} onChange={(event) => setEditor((previous) => previous && ({ ...previous, per100: { ...previous.per100, [key]: event.target.value } }))} /><small>{statUnits[index]}</small></span></label>)}{fibre.tracking && <label data-macro="fibre">{uk ? "Клітковина" : "Fibre"}<span className={styles.fieldRow}><input name="fibreG" type="number" min="0" max="100000" step="any" placeholder="—" value={editor.fibre ?? ""} onChange={(event) => setEditor((previous) => previous && ({ ...previous, fibre: event.target.value }))} /><small>{uk ? "г" : "g"}</small></span></label>}</fieldset>}
             {actionError && <p className={styles.error} role="alert">{actionError}</p>}
             <div className={styles.dialogActions}><button type="button" className={styles.secondaryButton} onClick={() => setEditor(null)} disabled={saving}>{uk ? "Скасувати" : "Cancel"}</button><button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? (uk ? "Зберігаємо…" : "Saving…") : (editor.mode === "edit" ? (editor.portionLabel ? (uk ? "Зберегти порцію" : "Save portion") : (uk ? "Зберегти запис" : "Save entry")) : (uk ? "Додати" : "Add"))}</button></div>
             {editor.mode === "add" && !editor.custom && (
@@ -627,7 +680,8 @@ export function CalorieDiaryClient() {
             <label>{uk ? "Прийом їжі" : "Meal"}<select name="mealSlot" defaultValue={mealSlot}>{MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}</select></label>
             <fieldset className={styles.nutrientFields}>
               <legend>{uk ? "Весь прийом" : "Whole intake"}</legend>
-              {statKeys.map((key, index) => <label key={key}>{statLabels[index]} <small>({statUnits[index]})</small><input name={key} type="number" min="0" max="100000" step="0.1" required /></label>)}
+              {statKeys.map((key, index) => <label key={key} data-macro={statFieldColor[key]}>{statLabels[index]}<span className={styles.fieldRow}><input name={key} type="number" min="0" max="100000" step="0.1" required /><small>{statUnits[index]}</small></span></label>)}
+              {fibre.tracking && <label data-macro="fibre">{uk ? "Клітковина" : "Fibre"}<span className={styles.fieldRow}><input name="fibreG" type="number" min="0" max="100000" step="0.1" placeholder="—" /><small>{uk ? "г" : "g"}</small></span></label>}
             </fieldset>
             {quickError && <p className={styles.error} role="alert">{quickError}</p>}
             <div className={styles.dialogActions}><button type="button" className={styles.secondaryButton} onClick={() => setQuickOpen(false)} disabled={saving}>{uk ? "Скасувати" : "Cancel"}</button><button type="submit" className={styles.primaryButton} disabled={saving}>{saving ? (uk ? "Зберігаємо…" : "Saving…") : (uk ? "Додати в щоденник" : "Add to diary")}</button></div>

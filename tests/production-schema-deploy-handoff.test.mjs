@@ -1221,7 +1221,7 @@ describe("schema deploy compatibility handoff", () => {
     expect(compatibility.changedPathObjects).toMatchObject({
       "prisma/schema.prisma": {
         migrationOriginBlob: "e3aefc249564c4dff61ba9f26227f8c5dc2c2cc7",
-        deployBlob: "44e9ba1fa080867cb9baebce036f80717a635b72",
+        deployBlob: "c7802394cabd922dd0c3d8668fb1fced63a95536",
       },
     });
     expect(evaluateSchemaDeployHandoff({
@@ -1257,7 +1257,7 @@ describe("schema deploy compatibility handoff", () => {
     expect(compatibility.changedPathObjects).toMatchObject({
       "prisma/schema.prisma": {
         migrationOriginBlob: "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
-        deployBlob: "44e9ba1fa080867cb9baebce036f80717a635b72",
+        deployBlob: "c7802394cabd922dd0c3d8668fb1fced63a95536",
       },
     });
     expect(evaluateSchemaDeployHandoff({
@@ -1281,7 +1281,7 @@ describe("schema deploy compatibility handoff", () => {
     expect(compatibility.changedPathObjects).toMatchObject({
       "prisma/schema.prisma": {
         migrationOriginBlob: "23a066f6f29d621e3cfeb4141703357fef2c67fd",
-        deployBlob: "44e9ba1fa080867cb9baebce036f80717a635b72",
+        deployBlob: "c7802394cabd922dd0c3d8668fb1fced63a95536",
       },
     });
     expect(evaluateSchemaDeployHandoff({

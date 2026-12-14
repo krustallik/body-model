@@ -370,6 +370,38 @@ bodycast_current_serving_upstream() {
   printf '%s\n' "$route_upstream"
 }
 
+# Slot that the pre-DDL capture recorded as the healthy prior app. Schema-change
+# blue-green paths derive previous and candidate from this record, never from a
+# fixed slot name: once a release has moved traffic to bodycast-app-candidate,
+# bodycast-app-prod is the slot the next release must be built into.
+bodycast_captured_prior_slot() {
+  local capture_path verified_capture captured_id captured_name
+  [[ -n "${ROOT_DIR:-}" ]] || { echo "Captured prior-app slot selection needs ROOT_DIR." >&2; return 1; }
+  capture_path="$(git rev-parse --absolute-git-dir 2>/dev/null)/bodycast-production-pre-ddl-release" || return 1
+  [[ -f "$capture_path" && ! -L "$capture_path" ]] || {
+    echo "Schema-change slot selection requires the captured prior-app record." >&2
+    return 1
+  }
+  verified_capture="$(node "$ROOT_DIR/scripts/production-previous-app-provenance.mjs" --verify-record < "$capture_path")" || {
+    echo "Schema-change slot selection requires a valid captured prior-app record." >&2
+    return 1
+  }
+  captured_id="$(printf '%s' "$verified_capture" | node --input-type=module -e '
+    let input = "";
+    for await (const chunk of process.stdin) input += chunk;
+    const record = JSON.parse(input);
+    if (!record || record.previousHealth !== "healthy" || !/^[a-f0-9]{64}$/.test(record.previousContainerId ?? ""))
+      throw new Error("Captured prior-app container ID is invalid.");
+    process.stdout.write(record.previousContainerId);
+  ')" || return 1
+  [[ "$captured_id" =~ ^[a-f0-9]{64}$ ]] || { echo "Captured prior-app container ID is malformed." >&2; return 1; }
+  captured_name="$(docker inspect --format '{{.Name}}' "$captured_id" 2>/dev/null | sed 's#^/##')" || return 1
+  case "$captured_name" in
+    bodycast-app-prod|bodycast-app-candidate) printf '%s\n' "$captured_name" ;;
+    *) echo "Captured prior-app ID does not resolve to an approved slot." >&2; return 1 ;;
+  esac
+}
+
 bodycast_verify_exact_serving_route() {
   local route_file="${CADDY_ROUTES_PATH%/}/bodycast.caddy" upstream="${1:-bodycast-app-prod}"
   local loaded_upstream

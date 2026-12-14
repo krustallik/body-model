@@ -44,6 +44,7 @@ import {
   matchDiaryToWorkouts,
 } from "./training.matcher";
 import { planProgramExerciseReconcile } from "./training.program-reconcile";
+import { normalizeProgramExercises, type ProgramExerciseDraft } from "./program-exercise-draft";
 import { trainingExerciseMappingSnapshotJsonV1 } from "./exercise-mapping-snapshot";
 import {
   TrainingRepository,
@@ -262,22 +263,6 @@ function assertSessionEditable(status: string): void {
   }
 }
 
-/** Catalog-owned category is resolved when a program snapshot is created. */
-function normalizeProgramExercises(
-  exercises: CreateProgramInput["exercises"],
-): OrderedProgramExerciseWrite[] {
-  return exercises.map((exercise, index) => ({
-    exerciseCatalogId: exercise.catalogId,
-    sortOrder: exercise.order ?? index,
-    plannedSets: exercise.plannedSets,
-    plannedRepsMin: exercise.plannedRepsMin ?? null,
-    plannedRepsMax: exercise.plannedRepsMax ?? null,
-    plannedRir: exercise.plannedRir ?? null,
-    resistanceType: exercise.resistanceType ?? RESISTANCE.EXTERNAL_WEIGHT,
-    loadAccountingConfigSnapshot: null,
-  }));
-}
-
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
   if (value !== null && typeof value === "object") {
@@ -418,8 +403,11 @@ export class TrainingService {
 
     let ordered: OrderedProgramExerciseWrite[] | undefined;
     if (input.exercises) {
-      ordered = normalizeProgramExercises(input.exercises);
-      ordered = await this.snapshotProgramExerciseConfigs(ordered, profileId, { ignoreLegacyResistanceType: true });
+      ordered = await this.snapshotProgramExerciseConfigs(
+        normalizeProgramExercises(input.exercises),
+        profileId,
+        { ignoreLegacyResistanceType: true },
+      );
     }
 
     // Program edits always create a new version; never mutate old version exercises.
@@ -1816,7 +1804,7 @@ export class TrainingService {
    * durable revision for future rebuild fingerprints. Live ACTIVE logging does not.
    */
   private async snapshotProgramExerciseConfigs(
-    exercises: OrderedProgramExerciseWrite[],
+    exercises: ProgramExerciseDraft[],
     profileId: number,
     options: { ignoreLegacyResistanceType?: boolean } = {},
   ): Promise<OrderedProgramExerciseWrite[]> {

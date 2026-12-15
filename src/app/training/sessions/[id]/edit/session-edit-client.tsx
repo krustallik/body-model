@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmExerciseRemoval } from "@/app/training/exercise-removal-confirm";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -461,14 +462,8 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   }
 
   async function removeExercise(exercise: StrengthSessionExerciseDto) {
-    if (sessionActionsBlocked) return;
-    const hasSets = exercise.sets.length > 0;
-    const name = exercise.snapshotExerciseName;
-    // Both paths lose something the person did not ask to lose silently: ask first.
-    if (!window.confirm(hasSets
-      ? (uk ? `Завершити «${name}» і пропустити решту запланованих підходів?` : `Finish “${name}” and skip the remaining planned sets?`)
-      : (uk ? `Видалити вправу «${name}» з тренування?` : `Delete “${name}” from this workout?`))) return;
-    if (hasSets) {
+    if (sessionActionsBlocked || !confirmExerciseRemoval(exercise, uk)) return;
+    if (exercise.sets.length > 0) {
       if (session?.programId === null || exercise.plannedSets <= exercise.sets.length) {
         setError(uk
           ? "Записані підходи залишаються в історії. Для вільного тренування немає запланованих підходів, які можна пропустити."
@@ -484,7 +479,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     }
     const next = await mutate(`/api/v1/training/sessions/${sessionId}/exercises/${exercise.id}`, {
       method: "DELETE",
-      body: JSON.stringify({ confirm: hasSets }),
+      body: JSON.stringify({ confirm: false }),
     });
     if (next) setMenu("closed");
     else {

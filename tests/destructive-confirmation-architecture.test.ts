@@ -66,7 +66,7 @@ describe("destructive UI actions ask first", () => {
       expect(source).toMatch(/window\.confirm\([^]*?removeWorkInterval/);
       return;
     }
-    expect(handlerBody(source, name)).toMatch(/\bconfirm\(/);
+    expect(handlerBody(source, name)).toMatch(/\bconfirm\w*\(/);
   });
 
   it("the load-rule editor asks before clearing a custom rule", () => {

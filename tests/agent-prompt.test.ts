@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAgentPrompt } from "../src/app/calorie-diary/agent-prompt";
+import { buildAgentPrompt, buildConnectorUrl } from "../src/app/calorie-diary/agent-prompt";
 
 describe("agent prompt", () => {
   const prompt = buildAgentPrompt("https://example.test/", "bc_agent_abc.secret");
@@ -21,5 +21,16 @@ describe("agent prompt", () => {
 
   it("keeps the key out of the shared instruction text", () => {
     expect(buildAgentPrompt("https://example.test", "K1").split("K1")).toHaveLength(2);
+  });
+
+  it("tells a free agent without code how to work: the MCP tools, the connector steps, and what to do with no tools", () => {
+    for (const piece of [
+      "РЕЖИМИ РОБОТИ", "get_norms, read_diary, get_entry, add_entry, update_entry, delete_entry", "confirm=true", "duplicate_entry",
+      "force=true", "isError", "httpStatus", "Конектори (Connectors)", "Додати користувацький конектор", "Streamable HTTP",
+    ]) expect(prompt).toContain(piece);
+  });
+
+  it("builds the connector URL from the site address and the key", () => {
+    expect(buildConnectorUrl("https://example.test/", "bc_agent_abc.secret")).toBe("https://example.test/mcp/bc_agent_abc.secret");
   });
 });

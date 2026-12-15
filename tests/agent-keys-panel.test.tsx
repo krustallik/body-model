@@ -70,4 +70,24 @@ describe("AgentKeysPanel", () => {
     await screen.findByRole("alert");
     expect(screen.queryByLabelText("Промпт для агента")).toBeNull();
   });
+
+  it("copies the connector link with the same key, without showing it, for an app that adds an MCP server", async () => {
+    render(<AgentKeysPanel uk />);
+    fireEvent.click(screen.getByRole("button", { name: "Скопіювати посилання конектора" }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).toBe(`${window.location.origin}/mcp/${TOKEN}`);
+    expect(posts).toBe(1);
+    expect(await screen.findByRole("status")).toBeTruthy();
+    expect(document.body.textContent).not.toContain(TOKEN);
+    fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
+    await waitFor(() => expect(written).toHaveLength(2));
+    expect(written[1]).toContain(TOKEN);
+    expect(posts).toBe(1);
+  });
+
+  it("explains both ways to connect, for an agent with code and for free Claude without code", () => {
+    render(<AgentKeysPanel uk />);
+    expect(document.body.textContent).toContain("Безкоштовний Claude без коду");
+    expect(document.body.textContent).toContain("Додати користувацький конектор");
+  });
 });

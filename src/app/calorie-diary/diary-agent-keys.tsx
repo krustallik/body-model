@@ -1,17 +1,20 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { buildAgentPrompt } from "./agent-prompt";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { buildAgentPrompt, buildConnectorUrl } from "./agent-prompt";
 import { localizedError, responseJson } from "./diary-shared";
 import styles from "./diary.module.css";
 
 type AgentKey = { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null };
 
-// Keys for an AI agent. A key is shown once; only its hash is kept. The page never shows the agent instruction:
-// one button makes a key when there is none yet and copies the instruction together with that key.
+// Keys for an AI agent. A key is shown once; only its hash is kept. The page never shows the agent instruction or the key:
+// a button makes a key when there is none yet and copies either the instruction together with the key (an agent that runs
+// code) or the connector link (an app that adds a remote MCP server, such as Claude on the free plan).
+type CopyKind = "prompt" | "connector";
+
 export function AgentKeysPanel({ uk }: { uk: boolean }) {
   const [keys, setKeys] = useState<AgentKey[] | null>(null);
   const [name, setName] = useState(uk ? "ШІ-агент" : "AI agent");
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<CopyKind | null>(null);
   const [fallback, setFallback] = useState<string | null>(null);
   const [error, setError] = useState("");
   // The key made in this visit: pressing the button again copies the same key instead of making another one.
@@ -32,7 +35,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     return () => { current = false; };
   }, [uk]);
 
-  async function obtainPrompt(): Promise<string> {
+  async function obtainText(kind: CopyKind): Promise<string> {
     if (!token.current) {
       const body = await responseJson<{ key: AgentKey & { token: string } }>(await fetch("/api/v1/calorie-agent-keys", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.trim() }),
@@ -40,15 +43,14 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       token.current = body.key.token;
       void load();
     }
-    return buildAgentPrompt(window.location.origin, token.current);
+    return kind === "connector" ? buildConnectorUrl(window.location.origin, token.current) : buildAgentPrompt(window.location.origin, token.current);
   }
 
-  async function copyPrompt(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function copyText(kind: CopyKind) {
     if (!name.trim()) return;
-    setBusy(true); setError(""); setCopied(false); setFallback(null);
+    setBusy(true); setError(""); setCopied(null); setFallback(null);
     // The clipboard write starts inside the click and receives its text later, so Safari still accepts it after the request.
-    const prompt = obtainPrompt();
+    const prompt = obtainText(kind);
     prompt.catch(() => undefined);
     try {
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
@@ -58,7 +60,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       } else {
         throw new Error("clipboard_unavailable");
       }
-      setCopied(true);
+      setCopied(kind);
     } catch (caught) {
       // The key is shown once, so when only the copying failed the text is put on the page instead of being lost.
       const text = await prompt.catch(() => null);
@@ -93,14 +95,23 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
         ? "Агент із ключем читає, додає, змінює й видаляє записи щоденника та бачить ваші норми КБЖУ й клітковини. Ключ можна відкликати в будь-який час."
         : "An agent with the key reads, adds, changes and deletes diary entries and sees your calorie, macro and fibre norms. You can revoke the key at any time."}</p>
       <ol className={styles.agentSteps}>
-        <li>{uk ? "Натисніть кнопку: вона створить ключ і скопіює готовий промпт разом із ним." : "Press the button: it makes a key and copies a ready prompt together with it."}</li>
-        <li>{uk ? "Вставте це в чат свого агента. Більше нічого не потрібно." : "Paste it into your agent’s chat. Nothing else is needed."}</li>
+        <li>{uk
+          ? "Агент із кодом і мережею (Claude з виконанням коду, свій бот): натисніть «Скопіювати промпт з ключем» і вставте в чат."
+          : "An agent with code and network access (Claude with code execution, your own bot): press “Copy prompt with key” and paste it into the chat."}</li>
+        <li>{uk
+          ? "Безкоштовний Claude без коду: натисніть «Скопіювати посилання конектора», у Claude відкрийте Налаштування → Конектори → Додати користувацький конектор і вставте посилання. Потім вставте в чат промпт (кнопка зліва): він підкаже агенту, як користуватися інструментами."
+          : "Claude on the free plan, no code: press “Copy connector link”, open Settings → Connectors → Add custom connector in Claude and paste the link. Then paste the prompt (left button) into the chat: it tells the agent how to use the tools."}</li>
       </ol>
-      <form className={styles.agentForm} onSubmit={(event) => void copyPrompt(event)}>
+      <form className={styles.agentForm} onSubmit={(event) => { event.preventDefault(); void copyText("prompt"); }}>
         <label>{uk ? "Назва ключа" : "Key name"}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
         <button type="submit" className={styles.primaryButton} disabled={busy || !name.trim()}>{uk ? "Скопіювати промпт з ключем" : "Copy prompt with key"}</button>
+        <button type="button" className={styles.secondaryButton} disabled={busy || !name.trim()} onClick={() => void copyText("connector")}>{uk ? "Скопіювати посилання конектора" : "Copy connector link"}</button>
       </form>
-      {copied && <p className={styles.agentCopied} role="status">{uk ? "Скопійовано. Вставте в чат агента. Ключ більше не показується; повторне натискання копіює той самий ключ, доки сторінка відкрита." : "Copied. Paste it into the agent’s chat. The key is not shown again; pressing the button again copies the same key while this page stays open."}</p>}
+      <p className={styles.hint}>{uk
+        ? "Посилання конектора містить ключ: кому його дали, той читає й змінює ваш щоденник. Нікому його не показуйте. Відкликання ключа вимикає і посилання, і промпт."
+        : "The connector link contains the key: whoever has it reads and edits your diary. Do not share it. Revoking the key switches off both the link and the prompt."}</p>
+      {copied === "prompt" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано. Вставте в чат агента. Ключ більше не показується; повторне натискання копіює той самий ключ, доки сторінка відкрита." : "Prompt copied. Paste it into the agent’s chat. The key is not shown again; pressing a button again copies the same key while this page stays open."}</p>}
+      {copied === "connector" && <p className={styles.agentCopied} role="status">{uk ? "Посилання конектора скопійовано. Вставте його в Claude: Налаштування → Конектори → Додати користувацький конектор." : "Connector link copied. Paste it into Claude: Settings → Connectors → Add custom connector."}</p>}
       {fallback && <textarea className={styles.agentFallback} readOnly rows={5} value={fallback} aria-label={uk ? "Промпт для агента" : "Agent prompt"} onFocus={(event) => event.currentTarget.select()} />}
       {error && <p className={styles.error} role="alert">{error}</p>}
       {keys !== null && (

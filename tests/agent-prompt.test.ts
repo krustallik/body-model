@@ -30,6 +30,14 @@ describe("agent prompt", () => {
     ]) expect(prompt).toContain(piece);
   });
 
+  it("makes a keyless prompt for the connector: no key, no placeholder, still the MCP mode", () => {
+    const keyless = buildAgentPrompt("https://example.test", null);
+    expect(keyless).not.toContain("{{");
+    expect(keyless).not.toContain("ТВІЙ КЛЮЧ");
+    expect(keyless).toContain("КЛЮЧА в цьому повідомленні немає");
+    expect(keyless).toContain("get_norms, read_diary");
+  });
+
   it("builds the connector URL from the site address and the key", () => {
     expect(buildConnectorUrl("https://example.test/", "bc_agent_abc.secret")).toBe("https://example.test/mcp/bc_agent_abc.secret");
   });

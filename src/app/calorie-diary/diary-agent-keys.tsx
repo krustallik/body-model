@@ -8,7 +8,7 @@ type AgentKey = { id: string; name: string; createdAt: string; lastUsedAt: strin
 // Keys for an AI agent. A key is shown once; only its hash is kept. The page never shows the agent instruction or the key:
 // a button makes a key when there is none yet and copies either the instruction together with the key (an agent that runs
 // code) or the connector link (an app that adds a remote MCP server, such as Claude on the free plan).
-type CopyKind = "prompt" | "connector";
+type CopyKind = "prompt" | "connector" | "connectorPrompt";
 
 export function AgentKeysPanel({ uk }: { uk: boolean }) {
   const [keys, setKeys] = useState<AgentKey[] | null>(null);
@@ -43,7 +43,9 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       token.current = body.key.token;
       void load();
     }
-    return kind === "connector" ? buildConnectorUrl(window.location.origin, token.current) : buildAgentPrompt(window.location.origin, token.current);
+    if (kind === "connector") return buildConnectorUrl(window.location.origin, token.current);
+    // The connector's own instruction carries no key: the link already does, and a key in the chat would serve nothing.
+    return buildAgentPrompt(window.location.origin, kind === "connectorPrompt" ? null : token.current);
   }
 
   async function copyText(kind: CopyKind) {
@@ -99,18 +101,20 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
           ? "Агент із кодом і мережею (Claude з виконанням коду, свій бот): натисніть «Скопіювати промпт з ключем» і вставте в чат."
           : "An agent with code and network access (Claude with code execution, your own bot): press “Copy prompt with key” and paste it into the chat."}</li>
         <li>{uk
-          ? "Безкоштовний Claude без коду: натисніть «Скопіювати посилання конектора», у Claude відкрийте Налаштування → Конектори → Додати користувацький конектор і вставте посилання. Потім вставте в чат промпт (кнопка зліва): він підкаже агенту, як користуватися інструментами."
-          : "Claude on the free plan, no code: press “Copy connector link”, open Settings → Connectors → Add custom connector in Claude and paste the link. Then paste the prompt (left button) into the chat: it tells the agent how to use the tools."}</li>
+          ? "Безкоштовний Claude без коду: натисніть «Скопіювати посилання конектора», у Claude відкрийте Налаштування → Конектори → Додати користувацький конектор і вставте посилання. Потім вставте в чат «промпт для конектора» (без ключа): він підкаже агенту, як користуватися інструментами."
+          : "Claude on the free plan, no code: press “Copy connector link”, open Settings → Connectors → Add custom connector in Claude and paste the link. Then paste the “connector prompt” (no key) into the chat: it tells the agent how to use the tools."}</li>
       </ol>
       <form className={styles.agentForm} onSubmit={(event) => { event.preventDefault(); void copyText("prompt"); }}>
         <label>{uk ? "Назва ключа" : "Key name"}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
         <button type="submit" className={styles.primaryButton} disabled={busy || !name.trim()}>{uk ? "Скопіювати промпт з ключем" : "Copy prompt with key"}</button>
         <button type="button" className={styles.secondaryButton} disabled={busy || !name.trim()} onClick={() => void copyText("connector")}>{uk ? "Скопіювати посилання конектора" : "Copy connector link"}</button>
+        <button type="button" className={styles.secondaryButton} disabled={busy || !name.trim()} onClick={() => void copyText("connectorPrompt")}>{uk ? "Скопіювати промпт для конектора" : "Copy connector prompt"}</button>
       </form>
       <p className={styles.hint}>{uk
         ? "Посилання конектора містить ключ: кому його дали, той читає й змінює ваш щоденник. Нікому його не показуйте. Відкликання ключа вимикає і посилання, і промпт."
         : "The connector link contains the key: whoever has it reads and edits your diary. Do not share it. Revoking the key switches off both the link and the prompt."}</p>
       {copied === "prompt" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано. Вставте в чат агента. Ключ більше не показується; повторне натискання копіює той самий ключ, доки сторінка відкрита." : "Prompt copied. Paste it into the agent’s chat. The key is not shown again; pressing a button again copies the same key while this page stays open."}</p>}
+      {copied === "connectorPrompt" && <p className={styles.agentCopied} role="status">{uk ? "Промпт для конектора скопійовано (без ключа). Вставте його в чат після того, як додали конектор." : "Connector prompt copied (no key). Paste it into the chat after you added the connector."}</p>}
       {copied === "connector" && <p className={styles.agentCopied} role="status">{uk ? "Посилання конектора скопійовано. Вставте його в Claude: Налаштування → Конектори → Додати користувацький конектор." : "Connector link copied. Paste it into Claude: Settings → Connectors → Add custom connector."}</p>}
       {fallback && <textarea className={styles.agentFallback} readOnly rows={5} value={fallback} aria-label={uk ? "Промпт для агента" : "Agent prompt"} onFocus={(event) => event.currentTarget.select()} />}
       {error && <p className={styles.error} role="alert">{error}</p>}

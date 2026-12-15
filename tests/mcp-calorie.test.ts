@@ -96,17 +96,35 @@ describe("MCP protocol", () => {
     expect(((await (await post(rpc("tools/call", { name: "nope", arguments: {} }))).json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
 
-  it("answers a batch with one answer per request and nothing for its notifications", async () => {
-    const response = await post([rpc("ping", undefined, 1), rpc("notifications/initialized", undefined, null), rpc("ping", undefined, 2)]);
-    const answers = await response.json() as Array<{ id: number }>;
-    expect(answers.map((answer) => answer.id)).toEqual([1, 2]);
+  it("refuses a batch: one message per request, so one request is one use of the per-key budget", async () => {
+    const response = await post([rpc("ping", undefined, 1), rpc("ping", undefined, 2)]);
+    expect(response.status).toBe(400);
+    expect(limit.consumeApplicationAuthLimit).toHaveBeenCalledTimes(1);
+    expect(service.createQuick).not.toHaveBeenCalled();
+    const write = (id: number) => rpc("tools/call", { name: "add_entry", arguments: { ...meal, name: `n${id}` } }, id);
+    await post(Array.from({ length: 10 }, (_, id) => write(id)));
+    expect(service.createQuick).not.toHaveBeenCalled();
   });
 
-  it("serves only POST and the preflight; it keeps no session or stream", async () => {
+  it("answers a client response (no method) with 202 and nothing else", async () => {
+    const response = await post({ jsonrpc: "2.0", id: 7, result: {} });
+    expect(response.status).toBe(202);
+  });
+
+  it("allows no cross-origin use: no CORS headers, the preflight is refused, answers are not cached", async () => {
+    const answer = await post(rpc("ping"));
+    expect(answer.headers.get("access-control-allow-origin")).toBeNull();
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(answer.headers.get("referrer-policy")).toBe("no-referrer");
+    const preflight = mcpRoute.OPTIONS();
+    expect(preflight.status).toBe(405);
+    expect(preflight.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("serves only POST; it keeps no session or stream", async () => {
     expect(mcpRoute.GET().status).toBe(405);
     expect(mcpRoute.DELETE().status).toBe(405);
-    expect(mcpRoute.GET().headers.get("allow")).toBe("POST, OPTIONS");
-    expect(mcpRoute.OPTIONS().status).toBe(204);
+    expect(mcpRoute.GET().headers.get("allow")).toBe("POST");
   });
 
   it("rejects bad content types, bad JSON, oversized bodies and empty or huge batches", async () => {
@@ -114,7 +132,6 @@ describe("MCP protocol", () => {
     expect((await post("{not json")).status).toBe(400);
     expect((await post(JSON.stringify({ pad: "x".repeat(MCP_MAX_BODY_BYTES) }))).status).toBe(413);
     expect((await post([])).status).toBe(400);
-    expect((await post(Array.from({ length: 11 }, () => rpc("ping")))).status).toBe(400);
     expect(((await (await post({ nope: true })).json()) as { error: { code: number } }).error.code).toBe(-32600);
   });
 });
@@ -123,7 +140,7 @@ describe("MCP authentication and limit", () => {
   it("answers 401 for an unknown or revoked key before reading the body or touching the diary", async () => {
     const response = await post(rpc("tools/call", { name: "read_diary", arguments: { from: "2026-12-01", to: "2026-12-02" } }), "bc_agent_unknownunknownunkn.nope");
     expect(response.status).toBe(401);
-    expect(await response.json()).toEqual({ error: "unauthorized" });
+    expect(await response.json()).toMatchObject({ jsonrpc: "2.0", id: null, error: { code: -32001, message: "unauthorized" } });
     expect(service.range).not.toHaveBeenCalled();
     expect(limit.consumeApplicationAuthLimit).not.toHaveBeenCalled();
   });
@@ -141,6 +158,7 @@ describe("MCP authentication and limit", () => {
     const response = await post(rpc("ping"));
     expect(response.status).toBe(429);
     expect(response.headers.get("retry-after")).toBe("23");
+    expect(await response.json()).toMatchObject({ error: { code: -32002, message: "rate_limited" } });
     expect(service.range).not.toHaveBeenCalled();
   });
 
@@ -266,6 +284,18 @@ describe("MCP add_entry", () => {
     expect(service.createQuick).toHaveBeenCalledTimes(1);
   });
 
+  it("sees the same entry through a changed case or Unicode form of the name", async () => {
+    service.recentAgentEntries.mockResolvedValue([{ ...dto, ...meal, name: "Café au lait", id: 30 }]);
+    const refused = await call("add_entry", { ...meal, name: "  CAFE\u0301 AU LAIT " });
+    expect(refused.body).toMatchObject({ httpStatus: 409, error: "duplicate_entry" });
+  });
+
+  it("treats an empty idempotencyKey as no key", async () => {
+    const result = await call("add_entry", { ...meal, idempotencyKey: "" });
+    expect(result.body.written).toBe(true);
+    expect(result.body.idempotencyKey).toMatch(/^[0-9a-f-]{36}$/);
+  });
+
   it("treats a different name, meal, day or value as a new entry", async () => {
     service.recentAgentEntries.mockResolvedValue([{ ...dto, ...meal, id: 30 }]);
     for (const change of [{ name: "Oatmeal" }, { mealSlot: "lunch" }, { caloriesKcal: 321 }, { fibreG: 6 }]) {
@@ -290,6 +320,10 @@ describe("MCP update_entry and delete_entry", () => {
     expect(service.agentUpdate).toHaveBeenCalledWith(42, 9, { caloriesKcal: 200, fibreG: 4 });
     expect((await call("update_entry", { id: 9 })).body).toMatchObject({ httpStatus: 400, error: "validation_error" });
     expect((await call("update_entry", { id: 9, brand: "x" })).body).toMatchObject({ httpStatus: 400 });
+    expect((await call("update_entry", { id: 9, profileId: 77, name: "x" })).body).toMatchObject({ httpStatus: 400 });
+    const proto = await post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_entry","arguments":{"id":9,"__proto__":{"caloriesKcal":1},"name":"x"}}}`);
+    expect(((await proto.json()) as { result: { isError?: boolean } }).result.isError).toBe(true);
+    expect(service.agentUpdate).toHaveBeenCalledTimes(1);
     expect((await call("update_entry", { id: 9, caloriesKcal: -1 })).isError).toBe(true);
   });
 

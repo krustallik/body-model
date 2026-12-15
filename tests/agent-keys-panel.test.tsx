@@ -85,6 +85,15 @@ describe("AgentKeysPanel", () => {
     expect(posts).toBe(1);
   });
 
+  it("copies the connector prompt without the key", async () => {
+    render(<AgentKeysPanel uk />);
+    fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт для конектора" }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).not.toContain(TOKEN);
+    expect(written[0]).toContain("РЕЖИМИ РОБОТИ");
+    expect(posts).toBe(1);
+  });
+
   it("explains both ways to connect, for an agent with code and for free Claude without code", () => {
     render(<AgentKeysPanel uk />);
     expect(document.body.textContent).toContain("Безкоштовний Claude без коду");

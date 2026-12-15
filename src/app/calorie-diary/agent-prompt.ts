@@ -78,6 +78,9 @@ export function buildConnectorUrl(baseUrl: string, key: string): string {
 }
 
 /** The full agent prompt for one site address and one key. */
-export function buildAgentPrompt(baseUrl: string, key: string): string {
-  return TEMPLATE.split(BASE_PLACEHOLDER).join(baseUrl.replace(/\/+$/, "")).split(KEY_PLACEHOLDER).join(key);
+export function buildAgentPrompt(baseUrl: string, key: string | null): string {
+  const base = TEMPLATE.split(BASE_PLACEHOLDER).join(baseUrl.replace(/\/+$/, ""));
+  if (key !== null) return base.split(KEY_PLACEHOLDER).join(key);
+  // Without a key: for an app that connects through the connector link, whose URL already carries the key.
+  return base.replace(`ТВІЙ КЛЮЧ (збережи в пам'яті, у відповідях не показуй): ${KEY_PLACEHOLDER}`, "КЛЮЧА в цьому повідомленні немає: працюй у режимі А через інструменти конектора. Посилання конектора секретне, не показуй його.");
 }

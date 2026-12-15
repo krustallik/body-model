@@ -62,8 +62,9 @@ export function proxy(request: NextRequest) {
 // carry a page. /api routes authenticate themselves (session, API key or agent
 // key) and Next's own assets and the site icon are served before any session
 // exists. /mcp is the calorie diary's MCP connector: its agent key is part of the path
-// and it authenticates itself, like /api. A new top-level page is therefore protected
+// and it authenticates itself, like /api. /.well-known/ is left to 404, so a connector client that probes it for
+// OAuth discovery gets a plain 404 and not the login page. A new top-level page is therefore protected
 // without being listed here.
 export const config = {
-  matcher: ["/((?!api/|mcp/|_next/|favicon\\.ico|icon\\.svg).*)"],
+  matcher: ["/((?!api/|mcp/|\\.well-known/|_next/|favicon\\.ico|icon\\.svg).*)"],
 };

@@ -165,7 +165,7 @@ describe("proxy matcher", () => {
     (pathname) => expect(covered().test(pathname)).toBe(true),
   );
 
-  it.each(["/api/health", "/api/v1/sleep", "/mcp/bc_agent_abcdefghijklmnopqrst.secret", "/_next/static/chunks/a.js", "/_next/image", "/favicon.ico", "/icon.svg"])(
+  it.each(["/api/health", "/api/v1/sleep", "/mcp/bc_agent_abcdefghijklmnopqrst.secret", "/.well-known/oauth-protected-resource", "/_next/static/chunks/a.js", "/_next/image", "/favicon.ico", "/icon.svg"])(
     "leaves %s to its own handling",
     (pathname) => expect(covered().test(pathname)).toBe(false),
   );

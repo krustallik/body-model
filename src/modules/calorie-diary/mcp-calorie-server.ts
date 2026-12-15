@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { agentEntryId, agentOperations, type AgentOutcome } from "./agent-operations";
-import { AgentQuickEntrySchema, MealSlotSchema } from "./calorie-diary.schema";
+import { AgentEntryPatchSchema, AgentQuickEntrySchema, MealSlotSchema } from "./calorie-diary.schema";
 import type { McpServerDefinition, McpTool, McpToolResult } from "./mcp-protocol";
 
 export type CalorieMcpContext = { profileId: number; now: () => Date };
@@ -71,7 +71,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "read_diary",
     title: "Read the diary for a period",
-    description: "Read-only. Returns the diary for the days from `from` to `to`, both inclusive, at most 366 days, from <= to: per day the entries, the totals and the totals by meal slot, plus a summary. A day without entries has hasData=false and no totals: that is 'no data', not 0 kcal. null in a value means unknown; a total that includes an unknown value is partial. fibreUntracked=true on an entry means it was written before fibre was counted: its null fibre is 'not counted'.",
+    description: "Read-only. Returns the diary for the days from `from` to `to`, both inclusive, at most 366 days, from <= to (ask only for the days you need: a long period returns a long answer): per day the entries, the totals and the totals by meal slot, plus a summary. A day without entries has hasData=false and no totals: that is 'no data', not 0 kcal. null in a value means unknown; a total that includes an unknown value is partial. fibreUntracked=true on an entry means it was written before fibre was counted: its null fibre is 'not counted'.",
     inputSchema: { type: "object", properties: { from: DATE, to: DATE }, required: ["from", "to"], additionalProperties: false },
     annotations: { ...READ_ONLY },
     run: async (args, context) => {
@@ -118,7 +118,8 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
       const parsed = AddArgs.safeParse(args);
       if (!parsed.success) return invalidArguments(parsed.error);
       const { idempotencyKey, force, ...entry } = parsed.data;
-      const key = idempotencyKey ?? randomUUID();
+      // Models often send "" for an optional text field: that means no key.
+      const key = idempotencyKey?.trim() ? idempotencyKey.trim() : randomUUID();
       const outcome = await agentOperations.add(context.profileId, entry, {
         idempotencyKey: key,
         duplicateGuard: { now: context.now(), force: force === true },
@@ -150,7 +151,8 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     run: async (args, context) => {
-      const parsed = z.object({ id: IdSchema }).passthrough().safeParse(args);
+      // Strict on its own keys too: the id plus exactly the fields the Agent API's patch accepts.
+      const parsed = z.object({ id: IdSchema, ...AgentEntryPatchSchema.shape }).strict().safeParse(args);
       if (!parsed.success) return invalidArguments(parsed.error);
       const { id, ...patch } = parsed.data;
       return toolResult(await agentOperations.update(context.profileId, id, patch));

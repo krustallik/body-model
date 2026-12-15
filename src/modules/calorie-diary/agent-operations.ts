@@ -35,10 +35,13 @@ type AddOptions = {
   duplicateGuard?: { now: Date; force: boolean };
 };
 
+// A model that retries may change case or Unicode form of the name; the same meal, day and values is still the same entry.
+const sameName = (a: string, b: string): boolean => a.normalize("NFC").trim().toLowerCase() === b.normalize("NFC").trim().toLowerCase();
+
 const sameNumber = (a: number | null, b: number): boolean => a !== null && Math.abs(a - b) < 1e-6;
 
 function isSameEntry(entry: DiaryEntryDto, input: { name: string; mealSlot: string; caloriesKcal: number; proteinG: number; fatG: number; carbsG: number; fibreG: number }): boolean {
-  return entry.name === input.name && entry.mealSlot === input.mealSlot
+  return sameName(entry.name, input.name) && entry.mealSlot === input.mealSlot
     && sameNumber(entry.caloriesKcal, input.caloriesKcal) && sameNumber(entry.proteinG, input.proteinG)
     && sameNumber(entry.fatG, input.fatG) && sameNumber(entry.carbsG, input.carbsG) && sameNumber(entry.fibreG, input.fibreG);
 }

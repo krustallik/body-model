@@ -83,6 +83,8 @@ function guardingFiles(pageFile: string): string[] {
 
 const pageFiles = walk(APP_ROOT, "page.tsx");
 const apiFiles = walk(path.join(APP_ROOT, "api"), "route.ts");
+// The MCP connector lives outside /api: its agent key is in the path, so the proxy must not redirect it to /login.
+const mcpFiles = walk(path.join(APP_ROOT, "mcp"), "route.ts");
 
 describe("page protection", () => {
   it("finds the pages", () => {
@@ -138,6 +140,23 @@ describe("API protection", () => {
   });
 });
 
+describe("MCP connector protection", () => {
+  it("finds the connector route", () => {
+    expect(mcpFiles.map(routeOf)).toEqual(["/mcp/[agentKey]"]);
+  });
+
+  it.each(mcpFiles.map((file) => [routeOf(file), file] as const))(
+    "%s authenticates the agent key before it touches data",
+    (_route, file) => {
+      // The route hands the path key to the handler, which resolves it with the same resolver as the Agent API.
+      expect(read(file)).toMatch(/handleMcpRequest\(/);
+      const handler = read(path.join(process.cwd(), "src", "modules", "calorie-diary", "mcp-calorie.http.ts"));
+      expect(AUTH_IDENTIFIER.test(handler)).toBe(true);
+      expect(handler.indexOf("authorizeAgentToken(")).toBeLessThan(handler.indexOf("readBoundedJson("));
+    },
+  );
+});
+
 describe("proxy matcher", () => {
   const covered = () => new RegExp(compiledMatcher());
 
@@ -146,7 +165,7 @@ describe("proxy matcher", () => {
     (pathname) => expect(covered().test(pathname)).toBe(true),
   );
 
-  it.each(["/api/health", "/api/v1/sleep", "/_next/static/chunks/a.js", "/_next/image", "/favicon.ico", "/icon.svg"])(
+  it.each(["/api/health", "/api/v1/sleep", "/mcp/bc_agent_abcdefghijklmnopqrst.secret", "/_next/static/chunks/a.js", "/_next/image", "/favicon.ico", "/icon.svg"])(
     "leaves %s to its own handling",
     (pathname) => expect(covered().test(pathname)).toBe(false),
   );

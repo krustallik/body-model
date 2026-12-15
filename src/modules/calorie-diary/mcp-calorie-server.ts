@@ -1,0 +1,190 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { agentEntryId, agentOperations, type AgentOutcome } from "./agent-operations";
+import { AgentQuickEntrySchema, MealSlotSchema } from "./calorie-diary.schema";
+import type { McpServerDefinition, McpTool, McpToolResult } from "./mcp-protocol";
+
+export type CalorieMcpContext = { profileId: number; now: () => Date };
+
+// The rules every agent must follow. They are the server instructions and are repeated, short, in the tool descriptions.
+export const CALORIE_MCP_INSTRUCTIONS = [
+  "You keep the calorie diary of ONE person, through the tools of this server. Answer in the language the user writes in, briefly and plainly.",
+  "",
+  "Tools: get_norms, read_diary, get_entry, add_entry, update_entry, delete_entry.",
+  "",
+  "Rules:",
+  "1. Nutrition values (caloriesKcal, proteinG, fatG, carbsG, fibreG) are for the WHOLE entry as eaten, never per 100 g.",
+  "2. Fibre is mandatory. Estimate fibreG in grams the same way you estimate calories and macros, for every entry you add. Use 0 only when the food truly has no fibre. Never skip it and never send null: add_entry refuses an entry without it and stores nothing.",
+  "3. null or 'no data' means unknown, never zero. A day without entries is 'no data', not 0 kcal. A total that includes an unknown value is partial: say so.",
+  "4. Before add_entry, update_entry or delete_entry (also several at once) show a short plan: name, kcal, protein/fat/carbs, fibre, meal slot, date. Run it only after the user clearly says yes.",
+  "5. To correct a mistake use update_entry, not delete_entry plus add_entry. A new meal is a new add_entry.",
+  "6. Use delete_entry only when the user asked to delete, for an id you just read with read_diary or get_entry, and with confirm=true. A delete cannot be undone. Never guess an id.",
+  "7. Never invent norms or targets. get_norms returns the owner's goals as set; null means not set. Fibre is the only computed norm, and it is null when the date of birth is missing.",
+  "8. Estimates from a photo or a description are approximate (about 15%); say so. If you cannot estimate reliably (unknown recipe or portion), ask the user.",
+  "9. On an error, do not retry in a loop. Tell the user the status and the error body in plain words. 429 means too many requests: wait the number of seconds given.",
+  "10. Keep the idempotencyKey that add_entry returns: send it again only to repeat the SAME entry after a failure. A new meal gets a new key (leave it out and the server makes one).",
+  "11. After a success, confirm briefly: name, kcal, fibre, meal slot, date.",
+].join("\n");
+
+const DATE = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Calendar day YYYY-MM-DD in the diary's time zone." };
+const NUTRIENT = (label: string) => ({ type: "number", minimum: 0, maximum: 100000, description: `${label} for the WHOLE entry as eaten (not per 100 g).` });
+const MEAL_SLOT = { type: "string", enum: ["breakfast", "lunch", "dinner", "snack"], description: "Meal slot." };
+const ENTRY_ID = { type: "integer", minimum: 1, description: "Entry id, from read_diary or get_entry. Never guess it." };
+
+const READ_ONLY = { readOnlyHint: true, openWorldHint: false } as const;
+
+/** An agent outcome as a tool result: the API's own body on success, the status and the body as a tool error otherwise. */
+function toolResult(outcome: AgentOutcome, extra: Record<string, unknown> = {}): McpToolResult {
+  const body = typeof outcome.body === "object" && outcome.body !== null && !Array.isArray(outcome.body) ? outcome.body as Record<string, unknown> : { value: outcome.body };
+  // The REST answer for a call without fibre is a 200 that says nothing was written; for a tool it is an error.
+  const failed = outcome.status >= 400 || body.written === false;
+  const payload = failed ? { httpStatus: outcome.status, ...body, ...extra } : { ...body, ...extra };
+  return { isError: failed || undefined, content: [{ type: "text", text: JSON.stringify(payload) }] };
+}
+
+function invalidArguments(error: z.ZodError): McpToolResult {
+  return toolResult({ status: 400, body: { error: "validation_error", details: error.issues.map(({ path, message, code }) => ({ path, message, code })) } });
+}
+
+const IdSchema = z.union([z.number(), z.string()]).transform((value) => agentEntryId(value));
+
+const ReadArgs = z.object({ from: z.string(), to: z.string() }).strict();
+const GetArgs = z.object({ id: IdSchema }).strict();
+const AddArgs = z.object({
+  ...AgentQuickEntrySchema.shape,
+  // The slot is required here: the agent says which meal it is.
+  mealSlot: MealSlotSchema,
+  idempotencyKey: z.string().optional(),
+  force: z.boolean().optional(),
+}).strict();
+const DeleteArgs = z.object({ id: IdSchema, confirm: z.unknown().optional() }).strict();
+
+const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
+  {
+    name: "get_norms",
+    title: "Get the owner's daily norms",
+    description: "Read-only. Returns the owner's daily calorie, protein, fat and carb goals exactly as they set them (null when not set: never invent a target) and the computed fibre norm (null without a date of birth, with a note). Call it before answering 'how am I doing today'.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { ...READ_ONLY },
+    run: async (_args, context) => toolResult(await agentOperations.norms(context.profileId)),
+  },
+  {
+    name: "read_diary",
+    title: "Read the diary for a period",
+    description: "Read-only. Returns the diary for the days from `from` to `to`, both inclusive, at most 366 days, from <= to: per day the entries, the totals and the totals by meal slot, plus a summary. A day without entries has hasData=false and no totals: that is 'no data', not 0 kcal. null in a value means unknown; a total that includes an unknown value is partial. fibreUntracked=true on an entry means it was written before fibre was counted: its null fibre is 'not counted'.",
+    inputSchema: { type: "object", properties: { from: DATE, to: DATE }, required: ["from", "to"], additionalProperties: false },
+    annotations: { ...READ_ONLY },
+    run: async (args, context) => {
+      const parsed = ReadArgs.safeParse(args);
+      if (!parsed.success) return invalidArguments(parsed.error);
+      return toolResult(await agentOperations.range(context.profileId, parsed.data));
+    },
+  },
+  {
+    name: "get_entry",
+    title: "Read one diary entry",
+    description: "Read-only. Returns one entry of the owner with its day, however it was written. 404 not_found when the id does not exist for this owner. Read the entry (or the day) before you update or delete it.",
+    inputSchema: { type: "object", properties: { id: ENTRY_ID }, required: ["id"], additionalProperties: false },
+    annotations: { ...READ_ONLY },
+    run: async (args, context) => {
+      const parsed = GetArgs.safeParse(args);
+      if (!parsed.success) return invalidArguments(parsed.error);
+      return toolResult(await agentOperations.get(context.profileId, parsed.data.id));
+    },
+  },
+  {
+    name: "add_entry",
+    title: "Add a diary entry",
+    description: "Adds ONE entry (a whole meal or dish as eaten) to the diary. WRITES DATA: first show the user the plan (name, kcal, protein/fat/carbs, fibre, meal slot, date) and call this only after a clear yes. All nutrition values are for the WHOLE entry, and ALL are required, fibreG included: estimate fibre in grams like the macros, 0 only if the food truly has none; without it nothing is stored. `date` defaults to today. Optional `idempotencyKey` (a UUID): leave it out for a new meal (the server makes one and returns it); repeat the SAME key only to retry the SAME entry. The same key with different values is rejected (409). An identical entry (same name, meal, day and values) written in the last 2 minutes is refused as a double send (409 duplicate_entry) unless `force` is true, which you set only when the user really ate it twice. Returns {written:true, entry, idempotencyKey}.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", minLength: 1, maxLength: 200, description: "What was eaten, e.g. 'Oatmeal with banana'." },
+        mealSlot: MEAL_SLOT,
+        date: { ...DATE, description: "Calendar day YYYY-MM-DD in the diary's time zone. Default: today." },
+        caloriesKcal: NUTRIENT("Energy in kcal"),
+        proteinG: NUTRIENT("Protein in grams"),
+        fatG: NUTRIENT("Fat in grams"),
+        carbsG: NUTRIENT("Carbohydrates in grams"),
+        fibreG: NUTRIENT("Dietary fibre in grams (0 only if the food has none; never omit)"),
+        idempotencyKey: { type: "string", format: "uuid", description: "UUID. Leave out for a new entry; reuse only to retry the same entry." },
+        force: { type: "boolean", description: "true only when the user really ate the same thing twice within 2 minutes." },
+      },
+      required: ["name", "mealSlot", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run: async (args, context) => {
+      const parsed = AddArgs.safeParse(args);
+      if (!parsed.success) return invalidArguments(parsed.error);
+      const { idempotencyKey, force, ...entry } = parsed.data;
+      const key = idempotencyKey ?? randomUUID();
+      const outcome = await agentOperations.add(context.profileId, entry, {
+        idempotencyKey: key,
+        duplicateGuard: { now: context.now(), force: force === true },
+      });
+      // Returned whatever the outcome, so a retry after a failure can repeat the same entry under the same key.
+      return toolResult(outcome, { idempotencyKey: key });
+    },
+  },
+  {
+    name: "update_entry",
+    title: "Update a diary entry",
+    description: "Changes any entry of the owner (also one made in the app). WRITES DATA: read the entry first, show the user the plan of what changes, and call this only after a clear yes. Send any of name, date, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG, amount (at least one). Nutrition values are the final values for the WHOLE entry, so repeating the call changes nothing more. `amount` works only for a plain grams or millilitres entry; for a quick entry or a portion entry it answers 422 (quick_entry_amount_locked / portion_entry_amount_locked): change its calories, macros and fibre instead. Setting fibre on an old entry makes it a counted value. Prefer this over delete_entry plus add_entry.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ENTRY_ID,
+        name: { type: "string", minLength: 1, maxLength: 200 },
+        date: DATE,
+        mealSlot: MEAL_SLOT,
+        caloriesKcal: NUTRIENT("Energy in kcal"),
+        proteinG: NUTRIENT("Protein in grams"),
+        fatG: NUTRIENT("Fat in grams"),
+        carbsG: NUTRIENT("Carbohydrates in grams"),
+        fibreG: NUTRIENT("Dietary fibre in grams"),
+        amount: { type: "number", exclusiveMinimum: 0, maximum: 1000000, description: "New amount, only for a plain grams or millilitres entry." },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    run: async (args, context) => {
+      const parsed = z.object({ id: IdSchema }).passthrough().safeParse(args);
+      if (!parsed.success) return invalidArguments(parsed.error);
+      const { id, ...patch } = parsed.data;
+      return toolResult(await agentOperations.update(context.profileId, id, patch));
+    },
+  },
+  {
+    name: "delete_entry",
+    title: "Delete a diary entry",
+    description: "PERMANENTLY deletes one entry of the owner. It cannot be undone. Call it only when the user explicitly asked to delete, for an id you just read with read_diary or get_entry, after showing which entry will go (name, kcal, meal, date), and with confirm=true (without it nothing is deleted). Never delete to fix a mistake: use update_entry. A second delete of the same id answers 404.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: ENTRY_ID,
+        confirm: { type: "boolean", const: true, description: "Must be true. Set it only after the user explicitly agreed to delete this entry." },
+      },
+      required: ["id", "confirm"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    run: async (args, context) => {
+      const parsed = DeleteArgs.safeParse(args);
+      if (!parsed.success) return invalidArguments(parsed.error);
+      if (parsed.data.confirm !== true) {
+        return toolResult({ status: 400, body: { error: "confirm_required", message: "Nothing was deleted. Set confirm=true, but only after the user explicitly agreed to delete this entry." } });
+      }
+      return toolResult(await agentOperations.remove(context.profileId, parsed.data.id));
+    },
+  },
+];
+
+export const calorieMcpServer: McpServerDefinition<CalorieMcpContext> = {
+  name: "bodycast-calorie-diary",
+  title: "BodyCast calorie diary",
+  version: "1.0.0",
+  instructions: CALORIE_MCP_INSTRUCTIONS,
+  tools,
+};

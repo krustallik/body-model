@@ -80,6 +80,8 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
       "23a066f6f29d621e3cfeb4141703357fef2c67fd",
       // The live schema-applied marker names origin 03f6450b, whose schema is this blob. The GIN migrations were applied from it.
       "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
+      // Reviewed origin: the schema of main before the food word translation tables (fibre release c7802394).
+      "c7802394cabd922dd0c3d8668fb1fced63a95536",
     ]),
     deployBlob: Object.freeze([
       "23a066f6f29d621e3cfeb4141703357fef2c67fd",
@@ -88,6 +90,8 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
       "44e9ba1fa080867cb9baebce036f80717a635b72",
       // Reviewed: adds optional fibre columns and the profile fibre switch (migration 20261214130000).
       "c7802394cabd922dd0c3d8668fb1fced63a95536",
+      // Reviewed: adds the food word translation glossary tables and their indexes (migrations 20261215190000-20261215190200).
+      "bc97ba6cbb3ceee580117fcc49a7d42a4af12e25",
     ]),
   }),
   "src/app/training/exercise-images.ts": Object.freeze({

@@ -38,11 +38,20 @@ const args = process.argv.slice(2);
 const joined = args.join(" ");
 const target = args.at(-1);
 const emit = (value) => process.stdout.write(value);
+// A stale default slot has a different container ID than the captured app, as after a release moved
+// traffic to bodycast-app-candidate. Inspecting the wrong slot name must therefore fail the identity check.
+const appIdFor = (name) => name === "bodycast-app-prod" && process.env.BODYCAST_FAKE_PROD_IS_STALE === "1"
+  ? "9".repeat(64) : (process.env.BODYCAST_FAKE_APP_ID ?? "${appId}");
 const networkState = process.env.BODYCAST_FAKE_NETWORK_STATE_FILE && existsSync(process.env.BODYCAST_FAKE_NETWORK_STATE_FILE)
   ? readFileSync(process.env.BODYCAST_FAKE_NETWORK_STATE_FILE, "utf8").trim() : "";
 if (process.env.BODYCAST_FAKE_DOCKER_TRACE) appendFileSync(process.env.BODYCAST_FAKE_DOCKER_TRACE, JSON.stringify({ args, target }) + "\\n");
 if (args[0] === "info") process.exit(0);
-if (args[0] === "ps") { emit(process.env.BODYCAST_FAKE_APP_PRESENT === "0" ? "" : "bodycast-app-prod\\n"); process.exit(0); }
+if (args[0] === "ps") {
+  const nameFilter = args.find((arg) => arg.startsWith("name=^"));
+  const listed = nameFilter ? nameFilter.slice(nameFilter.lastIndexOf("/") + 1, -1) : "bodycast-app-prod";
+  emit(process.env.BODYCAST_FAKE_APP_PRESENT === "0" ? "" : listed + "\\n");
+  process.exit(0);
+}
 if (args[0] === "compose") {
   emit(JSON.stringify({ services: { migrate: { environment: { DATABASE_URL: "postgresql://bodycast:TEST_PASSWORD@db:5432/bodycast" } } } }));
   process.exit(0);
@@ -68,7 +77,7 @@ if (args[0] === "inspect") {
     process.exit(0);
   }
   const values = [
-    ["{{.Id}}", isDb ? "${dbId}" : process.env.BODYCAST_FAKE_APP_ID ?? "${appId}"],
+    ["{{.Id}}", isDb ? "${dbId}" : appIdFor(target)],
     ["{{.Image}}", process.env.BODYCAST_FAKE_APP_IMAGE ?? "${appImage}"],
     ["{{.State.Status}}", isDb ? "running" : process.env.BODYCAST_FAKE_APP_STATUS ?? "running"],
     ["{{.HostConfig.RestartPolicy.Name}}", "unless-stopped"],
@@ -205,11 +214,27 @@ function writePreviousAppCapture(f) {
 }
 
 describe("preserved isolated app writer drain", { timeout: 60_000 }, () => {
+  it.skipIf(!bashAvailable)("inspects the captured candidate slot instead of the stale default slot", () => {
+    const f = fixture();
+    const result = runDrain(f, { BODYCAST_FAKE_APP_NAME: "bodycast-app-candidate", BODYCAST_FAKE_PROD_IS_STALE: "1" });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(JSON.parse(result.stdout).app).toMatchObject({ name: "bodycast-app-candidate", containerId: appId });
+  });
+
+  it.skipIf(!bashAvailable)("still fails closed when the supplied identity resolves to an unapproved container", () => {
+    const f = fixture();
+    const result = runDrain(f, { BODYCAST_FAKE_APP_NAME: "unreviewed-container", BODYCAST_FAKE_PROD_IS_STALE: "1" });
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("The preserved app is not the exact captured immutable running container.");
+  });
+
   it.skipIf(!bashAvailable)("reports the exact still-running app only after route, network, and database-session gates pass", () => {
     const f = fixture();
     const result = runDrain(f);
 
-    expect(result.status, `${result.stdout}\n${result.stderr}\n${readFileSync(f.dockerTracePath, "utf8")}`).toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     const topology = JSON.parse(result.stdout);
     expect(topology).toMatchObject({
       schemaVersion: 1,
@@ -318,7 +343,7 @@ describe("preserved isolated app writer drain", { timeout: 60_000 }, () => {
       BODYCAST_FAKE_NETWORK_DISCONNECT_FILE: disconnectFile,
     });
 
-    expect(result.status, `${result.stdout}\n${result.stderr}\n${readFileSync(f.dockerTracePath, "utf8")}`).toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stdout).toContain("The exact captured app remains running");
     expect(readFileSync(disconnectFile, "utf8")).toBe("disconnect\n");
   }, 15_000);
@@ -371,7 +396,7 @@ describe("preserved isolated app writer drain", { timeout: 60_000 }, () => {
       BODYCAST_FAKE_APP_DISCONNECTED: "1",
     });
 
-    expect(result.status, `${result.stdout}\n${result.stderr}\n${readFileSync(f.dockerTracePath, "utf8")}`).toBe(0);
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("reattached and healthy behind confirmed maintenance");
     expect(existsSync(f.networkStatePath)).toBe(true);

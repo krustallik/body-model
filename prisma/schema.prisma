@@ -1886,21 +1886,3 @@ model food_catalog_word_vocabulary {
 
   @@index([word(ops: raw("gist_trgm_ops"))], map: "food_catalog_word_vocabulary_gist_idx", type: Gist)
 }
-
-model food_word_translation {
-  word   String
-  lang   String @db.VarChar(8)
-  ua     String
-  status String @db.VarChar(8)
-  freq   Int    @default(0)
-
-  @@id([word, lang])
-  @@index([ua], map: "food_word_translation_ua_idx")
-}
-
-model food_word_translation_ua_vocab {
-  word String @id
-  freq Int
-
-  @@index([word(ops: raw("gist_trgm_ops"))], map: "food_word_translation_ua_vocab_gist_idx", type: Gist)
-}

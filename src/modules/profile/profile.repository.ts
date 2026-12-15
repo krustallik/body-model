@@ -115,6 +115,8 @@ export class ProfileRepository {
     const updated = await this.client.$executeRaw(Prisma.sql`
       UPDATE "Profile"
       SET "healthSyncPreferences" = "healthSyncPreferences" || ${JSON.stringify(patch)}::jsonb,
+          -- Without phone sync the phone is not a nutrition source: the diary takes over in the same write.
+          "calorieSourcePriority" = CASE WHEN ${patch.healthSyncEnabled === false} THEN 'diary' ELSE "calorieSourcePriority" END,
           "updatedAt" = CURRENT_TIMESTAMP
       WHERE "id" = ${profileId}
     `);

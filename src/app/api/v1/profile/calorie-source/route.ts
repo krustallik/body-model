@@ -30,6 +30,14 @@ export async function PATCH(request: Request): Promise<Response> {
   const parsed = PatchSchema.safeParse(body);
   if (!parsed.success) return validationResponse(parsed.error);
   try {
+    if (parsed.data.calorieSourcePriority === "phone") {
+      if (!(await calorieSourcePreferenceRepository.isPhoneSourceAvailable(principal.profileId))) {
+        return Response.json({
+          error: "phone_source_unavailable",
+          message: "Phone nutrition data needs phone sync. The BodyCast diary is the source while sync is off.",
+        }, { status: 409 });
+      }
+    }
     const preference = await calorieSourcePreferenceRepository.update(principal.profileId, parsed.data.calorieSourcePriority);
     return preference ? Response.json(preference, { headers: { "cache-control": "no-store" } })
       : Response.json({ error: "profile_not_found" }, { status: 404 });

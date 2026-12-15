@@ -39,6 +39,7 @@ describe("single-OTP public registration", () => {
     render(<AuthFlow mode="register" />);
     await user.type(screen.getByLabelText("Email"), "new.person@example.invalid");
     await user.type(screen.getByLabelText("Name"), "New Person");
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Send verification code" }));
     await user.type(await screen.findByLabelText("Six-digit email code"), "123456");
     await user.click(screen.getByRole("button", { name: "Verify email" }));

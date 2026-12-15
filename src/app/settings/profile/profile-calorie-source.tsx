@@ -2,12 +2,16 @@
 
 import { useEffect, useState } from "react";
 import type { Locale } from "@/i18n/i18n-provider";
+import { useHealthSyncPreferences } from "@/components/use-health-sync-preferences";
 import styles from "./profile-calorie-source.module.css";
 
 type Priority = "phone" | "diary";
 
 export function ProfileCalorieSource({ locale }: { locale: Locale }) {
   const uk = locale === "uk";
+  const { preferences: syncPreferences, loaded: syncLoaded } = useHealthSyncPreferences();
+  // Without phone sync the phone has no nutrition data to offer; the server keeps the diary as the source.
+  const phoneBlocked = syncLoaded && !syncPreferences.healthSyncEnabled;
   const [priority, setPriority] = useState<Priority>("phone");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -61,11 +65,14 @@ export function ProfileCalorieSource({ locale }: { locale: Locale }) {
         : "When both sources report non-zero calories for a day, this choice is used. If only one source reports non-zero calories, that source is used."}</p>
       <fieldset className={styles.options} disabled={loading || saving}>
         <legend>{uk ? "Джерело КБЖВ" : "Nutrition source"}</legend>
-        <label><input type="radio" name="calorieSourcePriority" value="phone" checked={priority === "phone"} onChange={() => void save("phone")} />
+        <label><input type="radio" name="calorieSourcePriority" value="phone" checked={priority === "phone"} disabled={phoneBlocked} onChange={() => void save("phone")} />
           {uk ? "Дані з телефона пріоритетні" : "Phone data has priority"}</label>
         <label><input type="radio" name="calorieSourcePriority" value="diary" checked={priority === "diary"} onChange={() => void save("diary")} />
           {uk ? "Щоденник BodyCast пріоритетний" : "BodyCast diary has priority"}</label>
       </fieldset>
+      {phoneBlocked && <p className={styles.note}>{uk
+        ? "Синхронізація з телефоном вимкнена, тому джерело калорій — щоденник BodyCast. Щоб обрати телефон, увімкніть синхронізацію."
+        : "Phone sync is off, so the calorie source is the BodyCast diary. Switch sync on to choose the phone."}</p>}
       <div aria-live="polite">
         {loading && <p role="status">{uk ? "Завантаження…" : "Loading…"}</p>}
         {saving && <p role="status">{uk ? "Збереження…" : "Saving…"}</p>}

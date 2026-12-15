@@ -83,6 +83,20 @@ describe("resolveFeatureAvailability", () => {
     expect(availability.tabs.history).toBe(true);
   });
 
+  it("with sync off and weight on, keeps forecast, goal and model, and hides the synced tabs", () => {
+    const availability = resolveFeatureAvailability(resolveHealthSyncPreferences({ healthSyncEnabled: false }));
+    expect(availability.tabs.forecast).toBe(true);
+    expect(availability.tabs.goal).toBe(true);
+    expect(availability.tabs.diagnostics).toBe(true);
+    expect(availability.tabs.dashboard).toBe(true);
+    expect(availability.tabs.history).toBe(true);
+    const weightOff = resolveFeatureAvailability(resolveHealthSyncPreferences({ healthSyncEnabled: false, weightTracking: false, trainingTracking: false }));
+    expect(weightOff.tabs.dashboard).toBe(true);
+    expect(weightOff.tabs.history).toBe(true);
+    expect(weightOff.tabs.diagnostics).toBe(false);
+    expect(weightOff.tabs.forecast).toBe(false);
+  });
+
   it("hides the body map with training, since steps alone do not fill it", () => {
     const availability = resolveFeatureAvailability(resolveHealthSyncPreferences({ trainingTracking: false }));
     expect(availability.tabs.training).toBe(false);

@@ -1713,6 +1713,9 @@ model User {
   emailVerified          Boolean   @default(false)
   image                  String?
   passwordChangeRequired Boolean   @default(false)
+  /// Version of the registration consent the person accepted; null for accounts created before consent existed.
+  registrationConsentVersion     String?   @db.VarChar(40)
+  registrationConsentAcceptedAt  DateTime?
   createdAt              DateTime  @default(now())
   updatedAt              DateTime  @updatedAt
   accounts               Account[]

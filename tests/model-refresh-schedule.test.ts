@@ -4,8 +4,12 @@ import {
   dailyModelRefreshOffsetMinutes,
   dailyModelRefreshSlotForLocalDate,
   dueDailyModelRefreshLocalDate,
+  dueModelRefreshLocalDate,
+  isModelRefreshDay,
+  modelRefreshCadenceFor,
   modelRefreshTimeZone,
   nextDailyModelRefreshSlot,
+  nextModelRefreshSlot,
 } from "@/modules/training/model-refresh-schedule";
 
 describe("daily model refresh schedule", () => {
@@ -64,5 +68,39 @@ describe("daily model refresh schedule", () => {
     expect(dueDailyModelRefreshLocalDate({
       profileId: 0, now: new Date("2026-12-09T22:00:00.000Z"), timezone: "Europe/Kyiv",
     })).toBe("2026-12-10");
+  });
+});
+
+describe("weekly model refresh when phone sync is off", () => {
+  it("uses daily cadence while sync is on and weekly when it is off", () => {
+    expect(modelRefreshCadenceFor(true)).toBe("daily");
+    expect(modelRefreshCadenceFor(false)).toBe("weekly");
+  });
+
+  it("refreshes on one weekday per profile, never on the other six", () => {
+    const days = Array.from({ length: 7 }, (_, index) => `2026-12-${String(7 + index).padStart(2, "0")}`);
+    for (const profileId of [0, 3, 6]) {
+      const refreshDays = days.filter((localDate) => isModelRefreshDay({ profileId, localDate, cadence: "weekly" }));
+      expect(refreshDays).toHaveLength(1);
+    }
+  });
+
+  it("finds the next weekly slot within one cycle and only on a refresh day", () => {
+    const now = new Date("2026-12-15T12:00:00Z");
+    const slot = nextModelRefreshSlot({ profileId: 2, now, timezone: "UTC", cadence: "weekly" });
+    expect(slot.getTime()).toBeGreaterThan(now.getTime());
+    expect(slot.getTime() - now.getTime()).toBeLessThanOrEqual(7 * 86_400_000);
+    const localDate = slot.toISOString().slice(0, 10);
+    expect(isModelRefreshDay({ profileId: 2, localDate, cadence: "weekly" })).toBe(true);
+  });
+
+  it("reports a weekly profile as due only on its refresh day after the slot", () => {
+    const profileId = 1;
+    const start = new Date("2026-12-07T00:00:00Z");
+    const refreshDay = Array.from({ length: 7 }, (_, index) => new Date(start.getTime() + index * 86_400_000).toISOString().slice(0, 10))
+      .find((localDate) => isModelRefreshDay({ profileId, localDate, cadence: "weekly" }))!;
+    const nextDay = new Date(new Date(`${refreshDay}T00:00:00Z`).getTime() + 86_400_000).toISOString().slice(0, 10);
+    expect(dueModelRefreshLocalDate({ profileId, now: new Date(`${refreshDay}T23:59:00Z`), timezone: "UTC", cadence: "weekly" })).toBe(refreshDay);
+    expect(dueModelRefreshLocalDate({ profileId, now: new Date(`${nextDay}T23:59:00Z`), timezone: "UTC", cadence: "weekly" })).toBeNull();
   });
 });

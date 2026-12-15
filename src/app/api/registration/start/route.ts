@@ -8,11 +8,12 @@ import { runAuthEmailFlow } from "@/modules/auth/email-flow";
 import { reservePublicOtpEmailQuota } from "@/modules/auth/email-quota";
 import { readAuthJson } from "@/modules/auth/http";
 import { createPendingRegistrationUser, removePendingRegistrationCredential } from "@/modules/auth/registration-users";
+import { RegistrationConsentSchema } from "@/modules/auth/registration-consent";
 
 const bodySchema = z.object({
   email: z.string().trim().email().max(320),
   name: z.string().trim().min(1).max(120),
-}).strict();
+}).extend(RegistrationConsentSchema.shape).strict();
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,7 @@ export async function POST(request: Request): Promise<Response> {
           },
         });
       } else {
-        await createPendingRegistrationUser(email, parsed.data.name);
+        await createPendingRegistrationUser(email, parsed.data.name, parsed.data.consentVersion);
         await auth.api.sendVerificationOTP({
           headers: request.headers,
           body: { email, type: "email-verification" },

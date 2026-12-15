@@ -59,8 +59,8 @@ const healthSyncPreferenceHints: Record<HealthSyncPreferenceKey, readonly [strin
     "Off: the phone no longer provides steps, sleep, heart rate, watch or stepper. Weight, nutrition and training stay manual. Saved data is kept.",
   ],
   weightTracking: [
-    "Вимкнено: вкладки «Прогноз» і «Ціль» приховані. Введені ваги лишаються в Історії.",
-    "Off: the Forecast and Goal tabs are hidden. Weights you entered stay in History.",
+    "Вимкнено: вкладки «Прогноз» і «Ціль» приховані. Введені ваги лишаються в Історії. Без синхронізації зважуйтеся хоча б раз на 2 тижні: інакше прогноз не рахується, а вправи з вагою тіла не завершаться.",
+    "Off: the Forecast and Goal tabs are hidden. Weights you entered stay in History. Without sync, weigh yourself at least every 2 weeks: otherwise the forecast is not calculated and bodyweight exercises cannot be finished.",
   ],
   stepsTracking: [
     "Вимкнено: кроки, швидкість ходьби й відстань приховані на Огляді та в Історії. Дані не видаляються.",

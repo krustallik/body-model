@@ -31,6 +31,7 @@ export const HEALTH_SYNC_PREFERENCE_KEYS = Object.keys(HEALTH_SYNC_PREFERENCE_DE
 
 /** Switches whose data comes from the phone sync. Off when the sync is off. */
 const SYNC_SOURCED_KEYS = [
+  "stepsTracking",
   "watchForStrengthTraining",
   "stepperSync",
   "heartRate",

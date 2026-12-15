@@ -24,9 +24,9 @@ export type FeatureAvailability = {
   training: boolean;
   /** Tabs in the main navigation. */
   tabs: {
-    dashboard: true;
-    history: true;
-    diagnostics: true;
+    dashboard: boolean;
+    history: boolean;
+    diagnostics: boolean;
     profile: true;
     calorieDiary: boolean;
     training: boolean;
@@ -56,9 +56,11 @@ export function resolveFeatureAvailability(preferences: AvailabilityPreferences)
     nutrition,
     training,
     tabs: {
+      // Dashboard and history stay on: without sync they still show diary and training data.
+      // Diagnostics is the model view, which runs on weight.
       dashboard: true,
       history: true,
-      diagnostics: true,
+      diagnostics: weight,
       profile: true,
       calorieDiary: nutrition,
       training,

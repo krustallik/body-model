@@ -2,7 +2,8 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { getTrainingRefreshWorkerLease } from "./training-refresh-worker-context";
-import { nextDailyModelRefreshSlot } from "./model-refresh-schedule";
+import { modelRefreshCadenceFor, nextModelRefreshSlot } from "./model-refresh-schedule";
+import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 
 export type TrainingRefreshDatabaseClient = PrismaClient | Prisma.TransactionClient;
 type TransactionClient = Prisma.TransactionClient;
@@ -50,11 +51,12 @@ function intArray(values: readonly number[]): Prisma.Sql {
 
 /** Next daily model slot for this profile, in the active model's timezone (UTC without one). */
 export async function nextDailyModelRefreshSlotInTransaction(tx: TransactionClient, profileId: number): Promise<Date> {
-  const episode = await tx.modelEpisode.findFirst({
-    where: { profileId, active: true },
-    select: { timezone: true },
-  });
-  return nextDailyModelRefreshSlot({ profileId, now: new Date(), timezone: episode?.timezone ?? null });
+  const [episode, profile] = await Promise.all([
+    tx.modelEpisode.findFirst({ where: { profileId, active: true }, select: { timezone: true } }),
+    tx.profile.findUnique({ where: { id: profileId }, select: { healthSyncPreferences: true } }),
+  ]);
+  const cadence = modelRefreshCadenceFor(resolveHealthSyncPreferences(profile?.healthSyncPreferences).healthSyncEnabled);
+  return nextModelRefreshSlot({ profileId, now: new Date(), timezone: episode?.timezone ?? null, cadence });
 }
 
 /**

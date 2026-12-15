@@ -129,6 +129,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   const returnHref = safeTrainingReturnHref(searchParams.get("returnTo"), "/training");
   const sessionContextHref = `${pathname}${searchParams.size > 0 ? `?${searchParams.toString()}` : ""}`;
   const [session, setSession] = useState<StrengthSessionDto | null>(null);
+  const [bodyweightWeighInCurrent, setBodyweightWeighInCurrent] = useState(true);
   const [focusedExerciseId, setFocusedExerciseId] = useState<number | null>(null);
   const [draft, setDraft] = useState(emptySetDraft());
   const [editingSetId, setEditingSetId] = useState<number | null>(null);
@@ -177,11 +178,12 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         setSession(null);
         return;
       }
-      const body = await response.json() as { session: StrengthSessionDto };
+      const body = await response.json() as { session: StrengthSessionDto; bodyweightWeighInCurrent?: boolean };
       if (!isLatestSessionRequest(requestId, detailRequestIdRef.current) || saveInFlightRef.current) return;
       const ordered = body.session.exercises.slice().sort((a, b) => a.order - b.order);
       const urlIndex = parseExerciseSearchParam(searchParams.get("exercise"), ordered.length);
       setSession(body.session);
+      setBodyweightWeighInCurrent(body.bodyweightWeighInCurrent !== false);
       setFocusedExerciseId((current) => resolveFocusedExerciseId(
         ordered,
         current ?? ordered[urlIndex]?.id ?? null,
@@ -1955,6 +1957,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         </div>
         <SessionAccountingPanel
           session={session}
+          bodyweightHidden={!bodyweightWeighInCurrent}
           uk={uk}
           onMaterialize={() => void runAccountingAction("materialize")}
           onRefresh={() => void runAccountingAction("refresh")}

@@ -31,7 +31,16 @@ const MODULES: readonly SwitchNode[] = [
       { label: ["Прогноз", "Forecast"], isOn: (a) => a.tabs.forecast },
       { label: ["Ціль", "Goal"], isOn: (a) => a.tabs.goal },
       { label: ["Діагностика", "Diagnostics"], isOn: (a) => a.tabs.diagnostics },
-      { label: ["% жиру", "Body fat"], isOn: (a) => a.bodyFat },
+    ],
+    children: [
+      {
+        key: "bodyFatTracking",
+        label: ["% жиру", "Body fat"],
+        hint: [
+          "Вимкнено: відсоток жиру прихований на Огляді та в Історії (показник, поле запису, графік). Введені значення й InBody лишаються.",
+          "Off: body fat is hidden on the Overview and in History (reading, entry field, chart). Entered values and InBody reports are kept.",
+        ],
+      },
     ],
   },
   {

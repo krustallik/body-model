@@ -150,7 +150,7 @@ describe("ProfileClient goal ownership", () => {
     render(<ProfileClient />);
     await user.click(screen.getByRole("button", { name: "Sync" }));
     expect(await screen.findByText(/phone provides steps/i)).toBeTruthy();
-    expect(screen.getAllByRole("switch")).toHaveLength(13);
+    expect(screen.getAllByRole("switch")).toHaveLength(14);
     expect(screen.getByRole("switch", { name: "Walking speed" })).toBeTruthy();
     const heartRate = screen.getByRole("switch", { name: "Resting heart rate" });
     expect((heartRate as HTMLInputElement).checked).toBe(true);

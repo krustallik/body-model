@@ -156,3 +156,19 @@ describe("maskDayForPreferences steps", () => {
     expect(masked.steps).toBe(8200);
   });
 });
+
+describe("body fat switch", () => {
+  it("is on by default, and off hides body fat without touching weight", () => {
+    expect(resolveFeatureAvailability(resolveHealthSyncPreferences(undefined)).bodyFat).toBe(true);
+    const off = resolveHealthSyncPreferences({ bodyFatTracking: false });
+    expect(off).toMatchObject({ bodyFatTracking: false, weightTracking: true });
+    const availability = resolveFeatureAvailability(off);
+    expect(availability).toMatchObject({ bodyFat: false, weight: true });
+    expect(availability.tabs).toMatchObject({ forecast: true, goal: true, diagnostics: true });
+  });
+
+  it("weight off takes body fat with it, and the stored choice comes back with the weight", () => {
+    expect(resolveHealthSyncPreferences({ weightTracking: false })).toMatchObject({ bodyFatTracking: false });
+    expect(resolveFeatureAvailability(resolveHealthSyncPreferences({ weightTracking: false, bodyFatTracking: true })).bodyFat).toBe(false);
+  });
+});

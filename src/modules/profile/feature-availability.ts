@@ -8,7 +8,7 @@ import type { HealthSyncPreferences } from "./profile.preferences";
  * Rules (decisions taken while the owner was unavailable; see the settings plan):
  * - Forecast and goal need weight tracking. A weight-only setup keeps the weight
  *   entries and history; it gets no forecast or goal.
- * - Body fat follows weight: without weight there is no body-fat model.
+ * - Body fat has its own switch under weight; without weight it is off too.
  * - Body map needs training. Steps alone do not fill it, so it is hidden.
  * - Nutrition needs its own switch; the calorie diary and its goals are hidden with it.
  */
@@ -38,7 +38,7 @@ export type FeatureAvailability = {
 
 export type AvailabilityPreferences = Pick<
   HealthSyncPreferences,
-  "healthSyncEnabled" | "weightTracking" | "stepsTracking" | "nutritionTracking" | "trainingTracking" | "sleepDuration" | "heartRate"
+  "healthSyncEnabled" | "weightTracking" | "bodyFatTracking" | "stepsTracking" | "nutritionTracking" | "trainingTracking" | "sleepDuration" | "heartRate"
 >;
 
 export function resolveFeatureAvailability(preferences: AvailabilityPreferences): FeatureAvailability {
@@ -49,7 +49,7 @@ export function resolveFeatureAvailability(preferences: AvailabilityPreferences)
   return {
     sync,
     weight,
-    bodyFat: weight,
+    bodyFat: weight && preferences.bodyFatTracking,
     steps: sync && preferences.stepsTracking,
     sleep: sync && preferences.sleepDuration,
     heartRate: sync && preferences.heartRate,
@@ -78,6 +78,7 @@ export function resolveFeatureAvailability(preferences: AvailabilityPreferences)
 export const SWITCH_PREREQUISITES = {
   healthSyncEnabled: [],
   weightTracking: [],
+  bodyFatTracking: ["weightTracking"],
   stepsTracking: ["healthSyncEnabled"],
   nutritionTracking: [],
   trainingTracking: [],

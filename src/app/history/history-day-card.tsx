@@ -10,7 +10,7 @@ type Props = {
   uk: boolean;
   workActivityPresent: boolean | null;
   /** Switched-off HealthSync fields are not listed. Everything is shown when omitted. */
-  preferences?: Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration">;
+  preferences?: Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration"> & Partial<Pick<HealthSyncPreferences, "bodyFatTracking">>;
   onDetails: () => void;
   onWork: () => void;
   onEdit: () => void;
@@ -74,7 +74,7 @@ export function HistoryDayCard({
       <details className={styles.daySecondary}>
         <summary>{uk ? "Інші показники" : "Other measurements"}</summary>
         <dl>
-          <Metric label={uk ? "Жирова маса" : "Body fat"} value={display(day.bodyFatPercent, localizedUnit("%", uk), intlLocale)} />
+          {preferences.bodyFatTracking !== false && <Metric label={uk ? "Жирова маса" : "Body fat"} value={display(day.bodyFatPercent, localizedUnit("%", uk), intlLocale)} />}
           <Metric label={uk ? "Білки" : "Protein"} value={display(day.proteinG, localizedUnit("g", uk), intlLocale)} />
           <Metric label={uk ? "Жири" : "Fat"} value={display(day.fatG, localizedUnit("g", uk), intlLocale)} />
           <Metric label={uk ? "Вуглеводи" : "Carbs"} value={display(day.carbsG, localizedUnit("g", uk), intlLocale)} />

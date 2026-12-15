@@ -167,6 +167,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
   const restingHeartRate = dashboard.restingHeartRate;
   const sleep = dashboard.sleep;
   const showWatch = dashboard.healthSyncPreferences?.watchForStrengthTraining ?? true;
+  const showBodyFat = dashboard.healthSyncPreferences?.bodyFatTracking ?? true;
   const showSleep = dashboard.healthSyncPreferences?.sleepDuration ?? true;
   const showSleepPhases = dashboard.healthSyncPreferences?.sleepPhases ?? true;
   const showRestingHeartRate = dashboard.healthSyncPreferences?.restingHeartRate ?? true;
@@ -338,7 +339,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
             <section className={styles.metricGroup} key={groupKey} aria-label={groupLabel} data-group={groupKey}>
               <h3>{groupLabel}</h3>
               <dl className={styles.metricRows}>
-                {metrics.map(({ key, label, unit }) => {
+                {metrics.filter(({ key }) => showBodyFat || key !== "bodyFatPercent").map(({ key, label, unit }) => {
                   const value = key === "totalWorkoutMinutes"
                     ? (dashboard.todayTrainingDay
                       ? dashboard.todayTrainingDay.durationMinutes

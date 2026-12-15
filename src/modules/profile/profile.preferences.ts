@@ -1,7 +1,6 @@
 /**
- * Switches a person can change. Weight, body fat, calories, protein, fat and
- * carbs are not HealthSync switches: weight and body fat stay available as
- * manual entries, and nutrition and training are their own modules.
+ * Switches a person can change. Weight and body fat are switches of what is shown, not
+ * of what is stored: both stay available as manual entries, and nutrition and training are their own modules.
  *
  * Stored values are the person's choices. The effective values returned by
  * `resolveHealthSyncPreferences` apply the dependencies: a module switched off
@@ -12,6 +11,7 @@
 export const HEALTH_SYNC_PREFERENCE_DEFAULTS = {
   healthSyncEnabled: true,
   weightTracking: true,
+  bodyFatTracking: true,
   stepsTracking: true,
   nutritionTracking: true,
   trainingTracking: true,
@@ -48,6 +48,7 @@ const SYNC_SOURCED_KEYS = [
  * keys are dropped, missing or non-boolean values fall back to the default, and
  * the dependencies apply:
  * - sync off: every synced switch is off;
+ * - weight off: body fat is off (body fat is shown next to the weight);
  * - training off: watch and stepper are off;
  * - steps off: walking distance and walking speed are off;
  * - sleep phases need sleep duration, resting heart rate needs heart rate.
@@ -64,6 +65,7 @@ export function resolveHealthSyncPreferences(stored: unknown): HealthSyncPrefere
   if (!resolved.healthSyncEnabled) {
     for (const key of SYNC_SOURCED_KEYS) resolved[key] = false;
   }
+  if (!resolved.weightTracking) resolved.bodyFatTracking = false;
   if (!resolved.trainingTracking) {
     resolved.watchForStrengthTraining = false;
     resolved.stepperSync = false;

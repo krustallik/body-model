@@ -10,6 +10,7 @@ export const LocaleSchema = z.enum(["uk", "en"]);
 export const HealthSyncPreferencesSchema = z.object({
   healthSyncEnabled: z.boolean(),
   weightTracking: z.boolean(),
+  bodyFatTracking: z.boolean(),
   stepsTracking: z.boolean(),
   nutritionTracking: z.boolean(),
   trainingTracking: z.boolean(),

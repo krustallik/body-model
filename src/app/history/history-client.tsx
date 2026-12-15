@@ -57,6 +57,8 @@ const tableFields = metricFields.filter(({ key }) => key !== "activeEnergyKcal")
 const formMetricFields = metricFields.filter(({ key }) => (
   key !== "activeEnergyKcal" && key !== "strengthTrainingMinutes"
 ));
+/** Body fat off hides its column and entry field; a stored value is neither shown nor changed. */
+const withoutBodyFat = <T extends { key: string }>(fields: T[], show: boolean): T[] => (show ? fields : fields.filter(({ key }) => key !== "bodyFatPercent"));
 const compactTableKeys = new Set<DailyMetricField>([
   "averageWalkingSpeedKmh",
   "walkingDistanceKm",
@@ -559,7 +561,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
               <thead>
                 <tr>
                   <th>{uk ? "дата" : "date"}</th>
-                  {tableFields.map(({ key }) => {
+                  {withoutBodyFat(tableFields, healthSyncPreferences.bodyFatTracking).map(({ key }) => {
                     const parts = headerParts(key, uk);
                     return (
                       <th key={key} className={compactTableKeys.has(key) ? styles.compactCol : undefined}>
@@ -593,7 +595,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
                 {days.map((day) => (
                   <tr key={day.date}>
                     <td data-label="date"><strong>{day.date}</strong></td>
-                    {tableFields.map(({ key }) => {
+                    {withoutBodyFat(tableFields, healthSyncPreferences.bodyFatTracking).map(({ key }) => {
                       const value = tableMetricValue(day, key);
                       const label = localizedMetricLabel(key, uk);
                       const display = (key === "walkingDistanceKm" && day.walkingDistanceEstimated ? "≈ " : "") + formatMetric(value, intlLocale);
@@ -671,6 +673,7 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
       {editor && (
         <DayDialog
           editor={editor}
+          showBodyFat={healthSyncPreferences.bodyFatTracking}
           onClose={() => setEditor(null)}
           onSaved={async (savedDay) => {
             setEditor(null);
@@ -698,8 +701,9 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
   );
 }
 
-function DayDialog({ editor, onClose, onSaved }: {
+function DayDialog({ editor, showBodyFat, onClose, onSaved }: {
   editor: NonNullable<EditorState>;
+  showBodyFat: boolean;
   onClose: () => void;
   onSaved: (savedDay: DailyMetricDto) => Promise<void>;
 }) {
@@ -770,7 +774,7 @@ function DayDialog({ editor, onClose, onSaved }: {
             <span>{uk ? "Дата" : "Date"}</span>
             <input type="date" value={values.date} disabled={editor.mode === "edit"} required onChange={(event) => setValue("date", event.target.value)} />
           </label>
-          {formMetricFields.map(({ key, placeholder }) => (
+          {withoutBodyFat(formMetricFields, showBodyFat).map(({ key, placeholder }) => (
             <label className={styles.field} key={key}>
               <span>{localizedMetricLabel(key, uk)}</span>
               <input

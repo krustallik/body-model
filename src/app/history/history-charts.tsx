@@ -251,7 +251,7 @@ function ChartHeading({ title, description }: { title: string; description: stri
 
 const ALL_ON = HEALTH_SYNC_PREFERENCE_DEFAULTS;
 
-export function HistoryCharts({ days, range = 30, loading = false, preferences = ALL_ON }: { days: Array<HistoryChartDay | DailyMetricDto>; range?: HistoryRange; loading?: boolean; preferences?: Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration"> }) {
+export function HistoryCharts({ days, range = 30, loading = false, preferences = ALL_ON }: { days: Array<HistoryChartDay | DailyMetricDto>; range?: HistoryRange; loading?: boolean; preferences?: Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration"> & Partial<Pick<HealthSyncPreferences, "bodyFatTracking">> }) {
   const { locale } = useI18n();
   const uk = locale === "uk";
   const today = todayInCalendarTimeZone();
@@ -349,7 +349,8 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
     to: today,
   });
   const bodyFatRows = bodyFat.rows as Array<Record<string, unknown>>;
-  const bodyFatSeries: Series[] = [
+  const showBodyFat = preferences.bodyFatTracking !== false;
+  const allBodyFatSeries: Series[] = [
     { key: "weightKg", label: uk ? "Вага" : "Weight", unit: "kg", color: "#4db890", yAxisId: "left" },
     { key: "scaleBodyFatPercent", label: uk ? "Жир з ваги" : "Scale body fat", unit: "%", color: "#b45f45", yAxisId: "right", dot: false },
     ...bodyFat.modelSegmentIndexes.map((index, position) => ({
@@ -372,6 +373,8 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
       connectNulls: false,
     },
   ];
+  // Body fat off: only the weight line, on the left axis; the stored body fat and InBody points are not drawn.
+  const bodyFatSeries = showBodyFat ? allBodyFatSeries : allBodyFatSeries.slice(0, 1);
   const hasInBody = bodyFat.hasInBody;
 
   return (
@@ -386,8 +389,8 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
         <HistoryLineChart
           tone="body"
           loading={loading}
-          title={uk ? "Вага і жир" : "Weight & body fat"}
-          description={hasInBody
+          title={showBodyFat ? (uk ? "Вага і жир" : "Weight & body fat") : (uk ? "Вага" : "Weight")}
+          description={!showBodyFat ? (uk ? "Маса тіла · кг" : "Body weight · kg") : hasInBody
             ? (uk
               ? "Маса тіла · кг; жир з ваги · % і модель від точки InBody · %"
               : "Body weight · kg; scale body fat · % and the model from each InBody point · %")
@@ -395,7 +398,7 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
               ? "Маса тіла · кг; жир з ваги · %. Лінія моделі з'явиться після InBody."
               : "Body weight · kg; scale body fat · %. A model line appears after an InBody.")}
           days={bodyFatRows}
-          dualAxis
+          dualAxis={showBodyFat}
           locale={locale}
           series={bodyFatSeries}
         />

@@ -5,7 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AppNav } from "@/components/app-nav";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
+import { publishHealthSyncPreferences } from "@/components/use-health-sync-preferences";
 import type { ProfileDto } from "@/modules/profile/profile.types";
+import { resolveFeatureAvailability, SWITCH_PREREQUISITES } from "@/modules/profile/feature-availability";
 import {
   HEALTH_SYNC_PREFERENCE_DEFAULTS,
   HEALTH_SYNC_PREFERENCE_KEYS,
@@ -37,6 +39,11 @@ const emptyForm: FormValues = {
 };
 
 const healthSyncPreferenceLabels: Record<HealthSyncPreferenceKey, readonly [string, string]> = {
+  healthSyncEnabled: ["Синхронізація з телефоном", "Phone sync"],
+  weightTracking: ["Вага: прогноз і ціль", "Weight: forecast and goal"],
+  stepsTracking: ["Кроки, швидкість і відстань", "Steps, speed and distance"],
+  nutritionTracking: ["Харчування", "Nutrition"],
+  trainingTracking: ["Тренування і карта тіла", "Training and body map"],
   watchForStrengthTraining: ["Силові тренування з годинника", "Strength training from watch"],
   stepperSync: ["Степер із синхронізації", "Stepper from sync"],
   heartRate: ["Пульс", "Heart rate"],
@@ -47,6 +54,26 @@ const healthSyncPreferenceLabels: Record<HealthSyncPreferenceKey, readonly [stri
 };
 
 const healthSyncPreferenceHints: Record<HealthSyncPreferenceKey, readonly [string, string]> = {
+  healthSyncEnabled: [
+    "Вимкнено: телефон більше не дає кроки, сон, пульс, годинник і степер. Вага, харчування й тренування лишаються ручними. Збережені дані не видаляються.",
+    "Off: the phone no longer provides steps, sleep, heart rate, watch or stepper. Weight, nutrition and training stay manual. Saved data is kept.",
+  ],
+  weightTracking: [
+    "Вимкнено: вкладки «Прогноз» і «Ціль» приховані. Введені ваги лишаються в Історії.",
+    "Off: the Forecast and Goal tabs are hidden. Weights you entered stay in History.",
+  ],
+  stepsTracking: [
+    "Вимкнено: кроки, швидкість ходьби й відстань приховані на Огляді та в Історії. Дані не видаляються.",
+    "Off: steps, walking speed and distance are hidden on the Overview and in History. Data is kept.",
+  ],
+  nutritionTracking: [
+    "Вимкнено: вкладка «Харчування» прихована. Записи щоденника лишаються.",
+    "Off: the Nutrition tab is hidden. Diary entries are kept.",
+  ],
+  trainingTracking: [
+    "Вимкнено: вкладки «Тренування» і «Карта тіла» приховані, годинник і степер не синхронізуються. Записи лишаються.",
+    "Off: the Training and Body Map tabs are hidden, and the watch and stepper are not synced. Entries are kept.",
+  ],
   watchForStrengthTraining: [
     "Вимкнено: без зіставлення з годинником, без пульсу тренування й історії Garmin.",
     "Off: no watch matching, no workout heart rate and no Garmin history.",
@@ -198,6 +225,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
       if (!response.ok) throw new Error((await readError(response, uk)).message);
       const body = await response.json() as { profile: ProfileDto };
       setHealthSyncPreferences(body.profile.healthSyncPreferences);
+      publishHealthSyncPreferences(body.profile.healthSyncPreferences);
       setPreferenceSaved(true);
     } catch (caught) {
       setHealthSyncPreferences(previous);
@@ -411,37 +439,70 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
               <p className={styles.eyebrow}>HealthSync</p>
               <h2 id="health-sync-preferences-title">{uk ? "Збережені вподобання" : "Saved preferences"}</h2>
             </div>
-            <p>{uk ? "Вага, склад тіла, харчування, кроки й швидкість ходьби синхронізуються завжди." : "Weight, body composition, nutrition, steps and walking speed are always synced."}</p>
+            <p>{uk ? "Телефон дає кроки, сон, пульс, годинник і степер. Вагу, харчування й тренування можна вести вручну." : "The phone provides steps, sleep, heart rate, watch and stepper. Weight, nutrition and training can be kept by hand."}</p>
           </div>
           <p className={styles.preferencesNote}>
             {uk
               ? "Вимкнене поле більше не приходить із синхронізації, не показується в Історії й на Огляді та не використовується моделлю. Уже збережені дані не видаляються: після ввімкнення вони повертаються."
               : "A switched-off field is no longer imported, shown in History or the Overview, and is not used by the model. Saved data is kept and comes back when you switch it on again."}
           </p>
-          <div className={styles.preferencesGrid}>
-            {HEALTH_SYNC_PREFERENCE_KEYS.map((key) => {
-              const label = healthSyncPreferenceLabels[key];
-              const hint = healthSyncPreferenceHints[key];
-              const lockedBySleepDuration = key === "sleepPhases" && !healthSyncPreferences.sleepDuration;
-              const lockedByHeartRate = key === "restingHeartRate" && !healthSyncPreferences.heartRate;
-              return (
-                <label className={styles.preferenceRow} key={key}>
-                  <span>
-                    {label[uk ? 0 : 1]}
-                    <small className={styles.preferenceHint}>{hint[uk ? 0 : 1]}</small>
-                  </span>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    checked={healthSyncPreferences[key]}
-                    disabled={savingPreference !== null || lockedBySleepDuration || lockedByHeartRate}
-                    onChange={(event) => void updateHealthSyncPreference(key, event.currentTarget.checked)}
-                    aria-label={label[uk ? 0 : 1]}
-                  />
-                </label>
-              );
-            })}
-          </div>
+          {(() => {
+            const availability = resolveFeatureAvailability(healthSyncPreferences);
+            const hiddenTabs = [
+              !availability.tabs.calorieDiary && (uk ? "Харчування" : "Nutrition"),
+              !availability.tabs.training && (uk ? "Тренування" : "Training"),
+              !availability.tabs.bodyMap && (uk ? "Карта тіла" : "Body map"),
+              !availability.tabs.forecast && (uk ? "Прогноз" : "Forecast"),
+              !availability.tabs.goal && (uk ? "Ціль" : "Goal"),
+            ].filter((name): name is string => typeof name === "string");
+            return (
+              <p className={styles.preferencesNote} data-testid="feature-consequences">
+                {hiddenTabs.length === 0
+                  ? (uk ? "Усі вкладки видимі." : "All tabs are visible.")
+                  : `${uk ? "Приховані вкладки" : "Hidden tabs"}: ${hiddenTabs.join(", ")}.`}
+              </p>
+            );
+          })()}
+          {[
+            { titles: ["Джерело", "Source"] as const, keys: ["healthSyncEnabled"] as HealthSyncPreferenceKey[] },
+            { titles: ["Модулі", "Modules"] as const, keys: ["weightTracking", "stepsTracking", "nutritionTracking", "trainingTracking"] as HealthSyncPreferenceKey[] },
+            { titles: ["Дані з синхронізації", "Synced data"] as const, keys: ["heartRate", "restingHeartRate", "sleepDuration", "sleepPhases", "walkingDistance", "watchForStrengthTraining", "stepperSync"] as HealthSyncPreferenceKey[] },
+          ].map((group) => (
+            <fieldset className={styles.preferenceGroup} key={group.titles[0]}>
+              <legend className={styles.preferenceGroupTitle}>{group.titles[uk ? 0 : 1]}</legend>
+              <div className={styles.preferencesGrid}>
+              {group.keys.map((key) => {
+                const label = healthSyncPreferenceLabels[key];
+                const hint = healthSyncPreferenceHints[key];
+                const prerequisites = SWITCH_PREREQUISITES[key];
+                const blockedBy = prerequisites.filter((required) => !healthSyncPreferences[required]);
+                return (
+                  <label className={styles.preferenceRow} key={key}>
+                    <span>
+                      {label[uk ? 0 : 1]}
+                      <small className={styles.preferenceHint}>{hint[uk ? 0 : 1]}</small>
+                      {prerequisites.length > 0 && (
+                        <small className={styles.preferenceHint}>
+                          {uk ? "Потрібно: " : "Needs: "}
+                          {prerequisites.map((required) => healthSyncPreferenceLabels[required][uk ? 0 : 1]).join(uk ? ", " : ", ")}
+                          {blockedBy.length > 0 && (uk ? ". Зараз вимкнено." : ". Currently off.")}
+                        </small>
+                      )}
+                    </span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={healthSyncPreferences[key]}
+                      disabled={savingPreference !== null || blockedBy.length > 0}
+                      onChange={(event) => void updateHealthSyncPreference(key, event.currentTarget.checked)}
+                      aria-label={label[uk ? 0 : 1]}
+                    />
+                  </label>
+                );
+              })}
+              </div>
+            </fieldset>
+          ))}
           <div className={styles.preferenceStatus} aria-live="polite">
             {savingPreference && <p role="status">{uk ? "Збереження вподобання…" : "Saving preference…"}</p>}
             {preferenceSaved && !savingPreference && <p className={styles.success} role="status">{uk ? "Вподобання збережено." : "Preference saved."}</p>}

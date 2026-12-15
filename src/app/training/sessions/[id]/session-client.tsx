@@ -59,7 +59,7 @@ import { SessionAccountingPanel } from "../../session-accounting-panel";
 import { ExercisePicker } from "../../exercise-picker";
 import { EXERCISE_PICKER_URL_PARAMS, openExercisePickerUrl, resolveExercisePickerMovement, updateExercisePickerUrl, useExercisePickerOpenFromUrl } from "../../exercise-picker-url-state";
 import { safeTrainingReturnHref } from "../../training-url-state";
-import { useWatchStrengthTrainingEnabled } from "@/app/use-health-sync-preferences";
+import { useWatchStrengthTrainingEnabled } from "@/components/use-health-sync-preferences";
 import styles from "../../training.module.css";
 import {
   listSetCreateOperations,

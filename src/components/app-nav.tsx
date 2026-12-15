@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useI18n } from "@/i18n/i18n-provider";
+import { useHealthSyncPreferences } from "@/components/use-health-sync-preferences";
+import { resolveFeatureAvailability } from "@/modules/profile/feature-availability";
 import styles from "./app-nav.module.css";
 
 type NavKey = "dashboard" | "history" | "calorieDiary" | "training" | "bodyMap" | "forecast" | "goal" | "diagnostics" | "profile";
@@ -11,6 +13,10 @@ export function AppNav({ active }: { active: NavKey }) {
   const labels = locale === "uk"
     ? { dashboard: "Огляд", history: "Історія", calorieDiary: "Харчування", training: "Тренування", bodyMap: "Карта тіла", forecast: "Прогноз", goal: "Ціль", diagnostics: "Стан моделі", profile: "Профіль", aria: "Основна навігація" }
     : { dashboard: "Dashboard", history: "History", calorieDiary: "Nutrition", training: "Training", bodyMap: "Body Map", forecast: "Forecast", goal: "Goal", diagnostics: "Model status", profile: "Profile", aria: "Primary navigation" };
+
+  // Until the saved switches arrive every tab stays visible; a switched-off module then leaves the bar.
+  const { preferences, loaded } = useHealthSyncPreferences();
+  const tabs: Partial<Record<NavKey, boolean>> = resolveFeatureAvailability(preferences).tabs;
 
   const items: { key: NavKey; href: string; label: string }[] = [
     { key: "dashboard", href: "/dashboard", label: labels.dashboard },
@@ -26,7 +32,7 @@ export function AppNav({ active }: { active: NavKey }) {
 
   return (
     <nav className={styles.nav} aria-label={labels.aria}>
-      {items.map((item) => {
+      {items.filter((item) => !loaded || tabs[item.key] !== false).map((item) => {
         const isActive = active === item.key;
         return (
           <Link

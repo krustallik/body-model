@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useI18n } from "@/i18n/i18n-provider";
-import { useHealthSyncPreferences } from "@/app/use-health-sync-preferences";
+import { useHealthSyncPreferences } from "@/components/use-health-sync-preferences";
 import type { DailyMetricDto } from "@/modules/days/day.types";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { displayWorkoutType } from "@/modules/days/day-workout-presentation";

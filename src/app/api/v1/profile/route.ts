@@ -74,7 +74,7 @@ export async function PATCH(request: Request): Promise<Response> {
       parsed.data.healthSyncPreferences,
     );
     if (!profile) return Response.json({ error: "profile_not_found" }, { status: 404 });
-    if (patch.watchForStrengthTraining === false) {
+    if (patch.watchForStrengthTraining === false || patch.trainingTracking === false || patch.healthSyncEnabled === false) {
       // Sessions already waiting for a watch stop waiting. A failure here must not undo the saved switch:
       // the 24-hour timeout still closes them.
       try {

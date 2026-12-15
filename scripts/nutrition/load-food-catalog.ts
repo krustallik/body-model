@@ -182,7 +182,7 @@ async function rebuildVocabulary(): Promise<number> {
     prisma.$executeRaw(Prisma.sql`
       INSERT INTO food_catalog_word_vocabulary (word, freq)
       SELECT word, count(*)::integer
-      FROM food_catalog_products, regexp_split_to_table(search_text, '[^a-z0-9]+') AS word
+      FROM food_catalog_products, regexp_split_to_table(search_text, '[^[:alnum:]]+') AS word
       WHERE duplicate_of IS NULL AND length(word) >= 3
       GROUP BY word
     `),

@@ -21,6 +21,7 @@ describe("resolveHealthSyncPreferences", () => {
     const resolved = resolveHealthSyncPreferences(legacy);
     expect(Object.keys(resolved).sort()).toEqual([...HEALTH_SYNC_PREFERENCE_KEYS].sort());
     expect(resolved).toEqual({
+      healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true, trainingTracking: true,
       watchForStrengthTraining: false, stepperSync: true, heartRate: true, restingHeartRate: false,
       sleepDuration: true, sleepPhases: true, walkingDistance: false,
     });

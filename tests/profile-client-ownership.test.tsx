@@ -130,6 +130,7 @@ describe("ProfileClient goal ownership", () => {
 
   it("shows inert HealthSync preferences and saves one profile-scoped toggle", async () => {
     const preferences = {
+      healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true, trainingTracking: true,
       watchForStrengthTraining: true, stepperSync: true, heartRate: true, restingHeartRate: true,
       sleepDuration: true, sleepPhases: true, walkingDistance: true,
     };
@@ -148,8 +149,8 @@ describe("ProfileClient goal ownership", () => {
     const user = userEvent.setup();
     render(<ProfileClient />);
     await user.click(screen.getByRole("button", { name: "Sync" }));
-    expect(await screen.findByText(/always synced/i)).toBeTruthy();
-    expect(screen.getAllByRole("switch")).toHaveLength(7);
+    expect(await screen.findByText(/phone provides steps/i)).toBeTruthy();
+    expect(screen.getAllByRole("switch")).toHaveLength(12);
     expect(screen.queryByRole("switch", { name: "Steps" })).toBeNull();
     const heartRate = screen.getByRole("switch", { name: "Resting heart rate" });
     expect((heartRate as HTMLInputElement).checked).toBe(true);
@@ -165,6 +166,7 @@ describe("ProfileClient goal ownership", () => {
 
   it("locks the sleep phases switch while sleep duration is off", async () => {
     const preferences = {
+      healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true, trainingTracking: true,
       watchForStrengthTraining: true, stepperSync: true, heartRate: true, restingHeartRate: true,
       sleepDuration: true, sleepPhases: true, walkingDistance: true,
     };
@@ -195,6 +197,7 @@ describe("ProfileClient goal ownership", () => {
 
   it("locks the resting heart rate switch while heart rate is off", async () => {
     const preferences = {
+      healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true, trainingTracking: true,
       watchForStrengthTraining: true, stepperSync: true, heartRate: true, restingHeartRate: true,
       sleepDuration: true, sleepPhases: true, walkingDistance: true,
     };

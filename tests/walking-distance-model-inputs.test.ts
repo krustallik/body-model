@@ -74,6 +74,20 @@ describe("walking distance in the model", () => {
     expect(result.days).toEqual([{ date: "2026-12-10", walkingDistanceKm: 8 }]);
   });
 
+  it("ignores the synced walking speed when its switch is off, and keeps it otherwise", () => {
+    const sources = {
+      days: [{ date: "2026-12-10", walkingDistanceKm: 5, averageWalkingSpeedKmh: 4.6, steps: 9_000 }],
+      snapshots: [],
+      activityIntervals: [],
+    };
+    const off = withWalkingDistanceSettings(sources, { preferences: { walkingDistance: true, walkingSpeedSync: false }, stepLengthCm: null }, []);
+    expect(off.days).toEqual([{ date: "2026-12-10", walkingDistanceKm: 5, averageWalkingSpeedKmh: null }]);
+    const on = withWalkingDistanceSettings(sources, { preferences: { walkingDistance: true, walkingSpeedSync: true }, stepLengthCm: null }, []);
+    expect(on.days).toEqual([{ date: "2026-12-10", walkingDistanceKm: 5, averageWalkingSpeedKmh: 4.6 }]);
+    const subset = withWalkingDistanceSettings(sources, { preferences: { walkingDistance: true }, stepLengthCm: null }, []);
+    expect(subset.days[0]).toMatchObject({ averageWalkingSpeedKmh: 4.6 });
+  });
+
   it("reads a single day through the same rules", () => {
     const settings = { preferences: { walkingDistance: false }, stepLengthCm: 80 };
     expect(modelWalkingDistanceKm({ measuredKm: 7, steps: 10_000, deviceWornStepperSteps: 0, settings })).toBe(8);

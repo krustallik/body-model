@@ -20,6 +20,7 @@ export const HealthSyncPreferencesSchema = z.object({
   sleepDuration: z.boolean(),
   sleepPhases: z.boolean(),
   walkingDistance: z.boolean(),
+  walkingSpeedSync: z.boolean(),
 }).strict();
 
 export const HealthSyncPreferencesPatchSchema = z.object({

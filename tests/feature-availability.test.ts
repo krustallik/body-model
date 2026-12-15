@@ -40,9 +40,18 @@ describe("resolveHealthSyncPreferences dependencies", () => {
       .toMatchObject({ watchForStrengthTraining: false, stepperSync: false, trainingTracking: false });
   });
 
-  it("switching steps off turns off walking distance only", () => {
+  it("switching steps off turns off walking distance and walking speed only", () => {
     expect(resolveHealthSyncPreferences({ stepsTracking: false }))
-      .toMatchObject({ walkingDistance: false, stepsTracking: false, sleepDuration: true, heartRate: true });
+      .toMatchObject({ walkingDistance: false, walkingSpeedSync: false, stepsTracking: false, sleepDuration: true, heartRate: true });
+  });
+
+  it("walking speed is its own switch: off keeps steps and distance", () => {
+    expect(resolveHealthSyncPreferences({ walkingSpeedSync: false }))
+      .toMatchObject({ walkingSpeedSync: false, walkingDistance: true, stepsTracking: true });
+  });
+
+  it("switching the sync off turns walking speed off with the other synced data", () => {
+    expect(resolveHealthSyncPreferences({ healthSyncEnabled: false })).toMatchObject({ walkingSpeedSync: false, stepsTracking: false });
   });
 
   it("keeps the existing sleep-phase and resting-heart-rate rules", () => {
@@ -127,6 +136,18 @@ describe("maskDayForPreferences steps", () => {
     expect(masked.averageWalkingSpeedKmh).toBeNull();
     expect(masked.walkingDistanceKm).toBeNull();
     expect(masked.weightKg).toBe(80);
+  });
+
+  it("hides only the speed when the walking speed switch is off", () => {
+    const masked = maskDayForPreferences(day, resolveHealthSyncPreferences({ walkingSpeedSync: false }));
+    expect(masked.averageWalkingSpeedKmh).toBeNull();
+    expect(masked.steps).toBe(8200);
+    expect(masked.walkingDistanceKm).toBe(6.2);
+  });
+
+  it("keeps the speed for callers that pass a subset without the walking speed switch", () => {
+    const subset = { heartRate: true, restingHeartRate: true, sleepDuration: true, sleepPhases: true, walkingDistance: true } as Parameters<typeof maskDayForPreferences>[1];
+    expect(maskDayForPreferences(day, subset).averageWalkingSpeedKmh).toBe(4.1);
   });
 
   it("keeps steps for callers that pass only the masking subset", () => {

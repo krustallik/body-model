@@ -182,6 +182,7 @@ export async function POST(request: Request): Promise<Response> {
       restingHeartRate: preferences.restingHeartRate,
       sleepDuration: preferences.sleepDuration,
       walkingDistance: preferences.walkingDistance,
+      walkingSpeedSync: preferences.walkingSpeedSync,
       stepperSync: preferences.stepperSync,
     });
     const result = rangeNormalized

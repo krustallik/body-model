@@ -37,6 +37,15 @@ describe("applyHealthSyncFieldSelection", () => {
     expect(day.workouts).toHaveLength(2);
   });
 
+  it("drops the synced walking speed only when its switch is explicitly off", () => {
+    expect(applyHealthSyncFieldSelection(day, { ...ALL_HEALTH_SYNC_FIELDS, walkingSpeedSync: false }))
+      .not.toHaveProperty("averageWalkingSpeedKmh");
+    expect(applyHealthSyncFieldSelection(day, { ...ALL_HEALTH_SYNC_FIELDS, walkingSpeedSync: false }))
+      .toMatchObject({ walkingDistanceKm: 6.1, steps: 9000 });
+    const { walkingSpeedSync: _omitted, ...withoutSpeedSwitch } = ALL_HEALTH_SYNC_FIELDS;
+    expect(applyHealthSyncFieldSelection(day, withoutSpeedSwitch)).toMatchObject({ averageWalkingSpeedKmh: 4.8 });
+  });
+
   it("switches each field independently", () => {
     const onlyHeartRateOff = applyHealthSyncFieldSelection(day, { ...ALL_HEALTH_SYNC_FIELDS, restingHeartRate: false });
     expect(onlyHeartRateOff).not.toHaveProperty("bpminpeace");

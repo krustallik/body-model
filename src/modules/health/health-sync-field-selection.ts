@@ -3,14 +3,16 @@ import type { HealthDayInput } from "./health.types";
 /**
  * Which optional HealthSync fields a person lets in. Structurally a subset of
  * the profile preferences, so the health module does not depend on the profile
- * module. Weight, body composition, nutrition, steps and walking speed are
- * always accepted and are not part of it.
+ * module. Weight, body composition, nutrition and steps are always accepted
+ * and are not part of it.
  */
 export type HealthSyncFieldSelection = {
   heartRate: boolean;
   restingHeartRate: boolean;
   sleepDuration: boolean;
   walkingDistance: boolean;
+  /** Left out by older callers; only an explicit false drops the synced speed. */
+  walkingSpeedSync?: boolean;
   stepperSync: boolean;
 };
 
@@ -19,6 +21,7 @@ export const ALL_HEALTH_SYNC_FIELDS: HealthSyncFieldSelection = {
   restingHeartRate: true,
   sleepDuration: true,
   walkingDistance: true,
+  walkingSpeedSync: true,
   stepperSync: true,
 };
 
@@ -44,6 +47,7 @@ export function applyHealthSyncFieldSelection(
     delete next.walkingDistanceKm;
     delete next.walkingDistanceIntervals;
   }
+  if (selection.walkingSpeedSync === false) delete next.averageWalkingSpeedKmh;
   if (!selection.stepperSync && Array.isArray(next.workouts)) {
     next.workouts = next.workouts.filter((workout) => !isStairClimbingWorkoutType(workout.type));
   }

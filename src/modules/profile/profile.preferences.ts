@@ -22,6 +22,7 @@ export const HEALTH_SYNC_PREFERENCE_DEFAULTS = {
   sleepDuration: true,
   sleepPhases: true,
   walkingDistance: true,
+  walkingSpeedSync: true,
 } as const;
 
 export type HealthSyncPreferences = Record<keyof typeof HEALTH_SYNC_PREFERENCE_DEFAULTS, boolean>;
@@ -39,6 +40,7 @@ const SYNC_SOURCED_KEYS = [
   "sleepDuration",
   "sleepPhases",
   "walkingDistance",
+  "walkingSpeedSync",
 ] as const satisfies readonly HealthSyncPreferenceKey[];
 
 /**
@@ -47,7 +49,7 @@ const SYNC_SOURCED_KEYS = [
  * the dependencies apply:
  * - sync off: every synced switch is off;
  * - training off: watch and stepper are off;
- * - steps off: walking distance is off;
+ * - steps off: walking distance and walking speed are off;
  * - sleep phases need sleep duration, resting heart rate needs heart rate.
  */
 export function resolveHealthSyncPreferences(stored: unknown): HealthSyncPreferences {
@@ -66,7 +68,10 @@ export function resolveHealthSyncPreferences(stored: unknown): HealthSyncPrefere
     resolved.watchForStrengthTraining = false;
     resolved.stepperSync = false;
   }
-  if (!resolved.stepsTracking) resolved.walkingDistance = false;
+  if (!resolved.stepsTracking) {
+    resolved.walkingDistance = false;
+    resolved.walkingSpeedSync = false;
+  }
   if (!resolved.sleepDuration) resolved.sleepPhases = false;
   if (!resolved.heartRate) resolved.restingHeartRate = false;
   return resolved;

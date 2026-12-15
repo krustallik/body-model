@@ -9,7 +9,7 @@ import type { HistoryChartDay } from "./history-chart-data";
  * preferences also travel in the response so the pages can hide the headings,
  * columns and charts of a switched-off field instead of showing empty cells.
  */
-type MaskPreferences = Pick<HealthSyncPreferences, "heartRate" | "restingHeartRate" | "sleepDuration" | "sleepPhases" | "walkingDistance"> & Partial<Pick<HealthSyncPreferences, "stepsTracking">>;
+type MaskPreferences = Pick<HealthSyncPreferences, "heartRate" | "restingHeartRate" | "sleepDuration" | "sleepPhases" | "walkingDistance"> & Partial<Pick<HealthSyncPreferences, "stepsTracking" | "walkingSpeedSync">>;
 
 const EMPTY_HEART_RATE = {
   sampleCount: 0, minBpm: null, maxBpm: null, avgBpm: null, latestBpm: null, latestTimestamp: null, samples: [],
@@ -37,6 +37,8 @@ export function maskDayForPreferences<T extends DailyMetricDto>(day: T, preferen
     masked.steps = null;
     masked.averageWalkingSpeedKmh = null;
   }
+  // Callers that pass a subset of the switches keep the speed unless its switch is explicitly off.
+  if (preferences.walkingSpeedSync === false) masked.averageWalkingSpeedKmh = null;
   if (!preferences.heartRate && masked.heartRate) masked.heartRate = { ...EMPTY_HEART_RATE, samples: [] };
   if (!preferences.restingHeartRate) {
     masked.restingHeartRateBpm = null;

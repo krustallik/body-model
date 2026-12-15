@@ -132,7 +132,7 @@ describe("ProfileClient goal ownership", () => {
     const preferences = {
       healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true, trainingTracking: true,
       watchForStrengthTraining: true, stepperSync: true, heartRate: true, restingHeartRate: true,
-      sleepDuration: true, sleepPhases: true, walkingDistance: true,
+      sleepDuration: true, sleepPhases: true, walkingDistance: true, walkingSpeedSync: true,
     };
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
       if (url === "/api/v1/profile" && init?.method === "PATCH") {
@@ -150,8 +150,8 @@ describe("ProfileClient goal ownership", () => {
     render(<ProfileClient />);
     await user.click(screen.getByRole("button", { name: "Sync" }));
     expect(await screen.findByText(/phone provides steps/i)).toBeTruthy();
-    expect(screen.getAllByRole("switch")).toHaveLength(12);
-    expect(screen.queryByRole("switch", { name: "Steps" })).toBeNull();
+    expect(screen.getAllByRole("switch")).toHaveLength(13);
+    expect(screen.getByRole("switch", { name: "Walking speed" })).toBeTruthy();
     const heartRate = screen.getByRole("switch", { name: "Resting heart rate" });
     expect((heartRate as HTMLInputElement).checked).toBe(true);
     await user.click(heartRate);
@@ -168,7 +168,7 @@ describe("ProfileClient goal ownership", () => {
     const preferences = {
       healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true, trainingTracking: true,
       watchForStrengthTraining: true, stepperSync: true, heartRate: true, restingHeartRate: true,
-      sleepDuration: true, sleepPhases: true, walkingDistance: true,
+      sleepDuration: true, sleepPhases: true, walkingDistance: true, walkingSpeedSync: true,
     };
     let current = { ...preferences };
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
@@ -199,7 +199,7 @@ describe("ProfileClient goal ownership", () => {
     const preferences = {
       healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true, trainingTracking: true,
       watchForStrengthTraining: true, stepperSync: true, heartRate: true, restingHeartRate: true,
-      sleepDuration: true, sleepPhases: true, walkingDistance: true,
+      sleepDuration: true, sleepPhases: true, walkingDistance: true, walkingSpeedSync: true,
     };
     let current = { ...preferences };
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {

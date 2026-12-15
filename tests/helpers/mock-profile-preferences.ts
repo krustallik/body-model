@@ -6,6 +6,7 @@ export const ALL_PREFERENCES_ON = {
   sleepDuration: true,
   sleepPhases: true,
   walkingDistance: true,
+  walkingSpeedSync: true,
 } as const;
 
 /** Module double for `@/modules/profile/profile.repository` in route tests that only need the switches. */

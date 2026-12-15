@@ -78,7 +78,7 @@ export function deviceWornStepperStepsByDate(
  */
 export function withWalkingDistanceSettings<TDay extends DayWithDistance & { steps: number | null }, TSnapshot extends SnapshotWithDistance, TInterval extends IntervalWithMetric>(
   sources: { days: TDay[]; snapshots: TSnapshot[]; activityIntervals: TInterval[] },
-  settings: { preferences: { walkingDistance: boolean }; stepLengthCm: number | null },
+  settings: { preferences: { walkingDistance: boolean; walkingSpeedSync?: boolean }; stepLengthCm: number | null },
   workouts: Parameters<typeof deviceWornStepperStepsByDate>[0],
 ) {
   const applied = applyWalkingDistanceToModelSources(sources, {
@@ -86,7 +86,9 @@ export function withWalkingDistanceSettings<TDay extends DayWithDistance & { ste
     stepsByDate: new Map(sources.days.map((day) => [day.date, day.steps])),
     deviceWornStepperStepsByDate: deviceWornStepperStepsByDate(workouts),
   });
-  return { ...applied, days: applied.days.map((day) => { const rest = { ...day } as Partial<typeof day>; delete rest.steps; return rest as Omit<TDay, "steps">; }) };
+  // Speed off: the synced speed is ignored, and the model's own fallback (recent median or its conservative default) applies.
+  const ignoreSpeed = settings.preferences.walkingSpeedSync === false;
+  return { ...applied, days: applied.days.map((day) => { const rest = { ...day } as Partial<typeof day> & { averageWalkingSpeedKmh?: number | null }; delete rest.steps; if (ignoreSpeed && "averageWalkingSpeedKmh" in rest) rest.averageWalkingSpeedKmh = null; return rest as Omit<TDay, "steps">; }) };
 }
 
 /** One day's walking distance as the model should read it (switch off ignores the synced value; estimate fills a gap). */

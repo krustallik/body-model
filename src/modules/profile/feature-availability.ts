@@ -88,4 +88,5 @@ export const SWITCH_PREREQUISITES = {
   sleepDuration: ["healthSyncEnabled"],
   sleepPhases: ["healthSyncEnabled", "sleepDuration"],
   walkingDistance: ["healthSyncEnabled", "stepsTracking"],
+  walkingSpeedSync: ["healthSyncEnabled", "stepsTracking"],
 } as const satisfies Record<keyof HealthSyncPreferences, readonly (keyof HealthSyncPreferences)[]>;

@@ -1,0 +1,132 @@
+import { z } from "zod";
+import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
+import { agentFibreInstruction } from "./agent-fibre-instruction";
+import { agentNormsService } from "./agent-norms.service";
+import { calorieDiaryService } from "./calorie-diary.service";
+import { AgentDiaryRangeQuerySchema, AgentEntryPatchSchema, AgentQuickEntrySchema, type DiaryEntryDto } from "./calorie-diary.schema";
+
+/**
+ * What the agent operations answer: an HTTP-style status and a JSON body. The Agent REST routes and the MCP connector both
+ * turn this into their own response, so the rules, the validation and the error meanings live here once.
+ */
+export type AgentOutcome = { status: number; body: unknown };
+
+const out = (status: number, body: unknown): AgentOutcome => ({ status, body });
+const NOT_FOUND = out(404, { error: "not_found" });
+const INTERNAL = out(500, { error: "internal_error" });
+
+/** How long an identical entry from the same profile is refused as a probable double send (MCP add_entry). */
+export const AGENT_DUPLICATE_WINDOW_MS = 2 * 60 * 1000;
+
+function validation(error: z.ZodError): AgentOutcome {
+  return out(400, { error: "validation_error", details: error.issues.map(({ path, message, code }) => ({ path, message, code })) });
+}
+
+// A diary entry id is a positive integer; anything else is an entry that does not exist.
+export function agentEntryId(value: string | number): number | null {
+  const text = String(value);
+  return /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0 ? Number(text) : null;
+}
+
+type AddOptions = {
+  // The caller's Idempotency-Key as received; null when it sent none.
+  idempotencyKey: string | null;
+  // MCP only: refuse an identical entry written within the window unless force is set. Absent for the REST route.
+  duplicateGuard?: { now: Date; force: boolean };
+};
+
+const sameNumber = (a: number | null, b: number): boolean => a !== null && Math.abs(a - b) < 1e-6;
+
+function isSameEntry(entry: DiaryEntryDto, input: { name: string; mealSlot: string; caloriesKcal: number; proteinG: number; fatG: number; carbsG: number; fibreG: number }): boolean {
+  return entry.name === input.name && entry.mealSlot === input.mealSlot
+    && sameNumber(entry.caloriesKcal, input.caloriesKcal) && sameNumber(entry.proteinG, input.proteinG)
+    && sameNumber(entry.fatG, input.fatG) && sameNumber(entry.carbsG, input.carbsG) && sameNumber(entry.fibreG, input.fibreG);
+}
+
+export const agentOperations = {
+  async norms(profileId: number): Promise<AgentOutcome> {
+    try {
+      return out(200, await agentNormsService.get(profileId));
+    } catch {
+      return INTERNAL;
+    }
+  },
+
+  async range(profileId: number, query: unknown): Promise<AgentOutcome> {
+    const parsed = AgentDiaryRangeQuerySchema.safeParse(query);
+    if (!parsed.success) return validation(parsed.error);
+    try {
+      return out(200, await calorieDiaryService.range(profileId, parsed.data));
+    } catch {
+      return INTERNAL;
+    }
+  },
+
+  async get(profileId: number, id: number | null): Promise<AgentOutcome> {
+    if (id === null) return NOT_FOUND;
+    try {
+      const found = await calorieDiaryService.agentEntry(profileId, id);
+      return found ? out(200, found) : NOT_FOUND;
+    } catch {
+      return INTERNAL;
+    }
+  },
+
+  /** Adds one quick entry marked as written by an AI agent. Fibre is required: without it nothing is stored. */
+  async add(profileId: number, body: unknown, options: AddOptions): Promise<AgentOutcome> {
+    const parsed = AgentQuickEntrySchema.safeParse(body);
+    if (!parsed.success) return validation(parsed.error);
+    const { fibreG } = parsed.data;
+    if (fibreG === undefined || fibreG === null) return out(200, agentFibreInstruction());
+    if (options.idempotencyKey === null) return out(428, { error: "idempotency_key_required" });
+    const idempotencyKey = z.string().uuid().safeParse(options.idempotencyKey);
+    if (!idempotencyKey.success) return out(400, { error: "invalid_idempotency_key" });
+    const { date, ...intake } = parsed.data;
+    const day = date ?? todayInCalendarTimeZone();
+    try {
+      const guard = options.duplicateGuard;
+      // A repeat of a key already used is the idempotent replay (or its payload conflict), which the create settles.
+      if (guard && !guard.force && !(await calorieDiaryService.hasOperation(profileId, idempotencyKey.data))) {
+        const recent = await calorieDiaryService.recentAgentEntries(profileId, day, new Date(guard.now.getTime() - AGENT_DUPLICATE_WINDOW_MS));
+        const same = recent.find((entry) => isSameEntry(entry, { ...intake, fibreG }));
+        if (same) {
+          return out(409, {
+            error: "duplicate_entry",
+            message: "An identical entry (same name, meal, day and values) was written a moment ago, so nothing was saved. If the user really ate it twice, call add_entry again with force=true.",
+            existingEntryId: same.id,
+          });
+        }
+      }
+      const entry = await calorieDiaryService.createQuick(profileId, { ...intake, fibreG, date: day }, idempotencyKey.data, { aiAssisted: true });
+      return out(201, { written: true, entry });
+    } catch (error) {
+      if (error instanceof Error && error.name === "DiaryIdempotencyConflictError") return out(409, { error: "idempotency_key_payload_mismatch" });
+      return INTERNAL;
+    }
+  },
+
+  async update(profileId: number, id: number | null, body: unknown): Promise<AgentOutcome> {
+    if (id === null) return NOT_FOUND;
+    const parsed = AgentEntryPatchSchema.safeParse(body);
+    if (!parsed.success) return validation(parsed.error);
+    try {
+      const updated = await calorieDiaryService.agentUpdate(profileId, id, parsed.data);
+      return updated ? out(200, { updated: true, ...updated }) : NOT_FOUND;
+    } catch (error) {
+      if (error instanceof Error && error.name === "DiaryQuickEntryAmountError") return out(422, { error: "quick_entry_amount_locked" });
+      if (error instanceof Error && error.name === "DiaryPortionAmountError") return out(422, { error: "portion_entry_amount_locked" });
+      return INTERNAL;
+    }
+  },
+
+  /** Deletes any entry of the profile. A second delete of the same entry answers 404, so nothing is deleted twice. */
+  async remove(profileId: number, id: number | null): Promise<AgentOutcome> {
+    if (id === null) return NOT_FOUND;
+    try {
+      const deleted = await calorieDiaryService.delete(profileId, id);
+      return deleted ? out(200, { deleted: true, id }) : NOT_FOUND;
+    } catch {
+      return INTERNAL;
+    }
+  },
+};

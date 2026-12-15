@@ -1,5 +1,5 @@
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
-import { agentNormsService } from "@/modules/calorie-diary/agent-norms.service";
+import { agentOperations } from "@/modules/calorie-diary/agent-operations";
 import { agentJson, agentPreflight, authorizeAgent } from "../agent-http";
 
 export const dynamic = "force-dynamic";
@@ -15,9 +15,6 @@ export function OPTIONS(): Response {
 export async function GET(request: Request): Promise<Response> {
   const auth = await authorizeAgent(request, resolveCalorieAgentKey);
   if (auth instanceof Response) return auth;
-  try {
-    return agentJson(await agentNormsService.get(auth.profileId));
-  } catch {
-    return agentJson({ error: "internal_error" }, 500);
-  }
+  const outcome = await agentOperations.norms(auth.profileId);
+  return agentJson(outcome.body, outcome.status);
 }

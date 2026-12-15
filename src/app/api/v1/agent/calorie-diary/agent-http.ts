@@ -1,4 +1,4 @@
-import { consumeApplicationAuthLimit } from "@/modules/auth/rate-limit";
+import { AGENT_LIMIT_PER_MINUTE, authorizeAgentToken, type AgentKey } from "@/modules/calorie-diary/agent-access";
 
 // The agent authenticates with its own bearer key, never with a cookie, so any origin may call it.
 export const AGENT_CORS = {
@@ -7,10 +7,8 @@ export const AGENT_CORS = {
   "access-control-allow-headers": "authorization, content-type, idempotency-key",
   "access-control-max-age": "600",
 };
-// One key, one budget: every agent route, reads and writes, shares the same per-minute limit.
-export const AGENT_LIMIT_PER_MINUTE = 60;
-
-export type AgentKey = { profileId: number; keyId: string };
+export { AGENT_LIMIT_PER_MINUTE };
+export type { AgentKey };
 
 export function agentJson(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
   return Response.json(body, { status, headers: { ...AGENT_CORS, "cache-control": "no-store", ...extra } });
@@ -27,9 +25,8 @@ export function agentPreflight(): Response {
 export async function authorizeAgent(request: Request, resolveKey: (token: string) => Promise<AgentKey | null>): Promise<AgentKey | Response> {
   const header = request.headers.get("authorization") ?? "";
   const token = header.startsWith("Bearer ") ? header.slice("Bearer ".length).trim() : "";
-  const key = token ? await resolveKey(token) : null;
-  if (!key) return agentJson({ error: "unauthorized" }, 401, { "www-authenticate": "Bearer" });
-  const limit = await consumeApplicationAuthLimit(`bodycast:agent-calorie:${key.keyId}`, 60, AGENT_LIMIT_PER_MINUTE);
-  if (!limit.allowed) return agentJson({ error: "rate_limited" }, 429, { "retry-after": String(limit.retryAfter ?? 60) });
-  return key;
+  const result = await authorizeAgentToken(token, resolveKey);
+  if ("key" in result) return result.key;
+  const { refusal } = result;
+  return agentJson(refusal.body, refusal.status, refusal.status === 401 ? { "www-authenticate": "Bearer" } : { "retry-after": String(refusal.retryAfter ?? 60) });
 }

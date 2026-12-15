@@ -40,6 +40,8 @@ export class CalorieDiaryService {
     return this.repository.update(profileId, id, patch);
   }
   delete(profileId: number, id: number) { return this.repository.delete(profileId, id); }
+  recentAgentEntries(profileId: number, date: string, since: Date) { return this.repository.recentAgentEntries(profileId, date, since); }
+  hasOperation(profileId: number, idempotencyKey: string) { return this.repository.hasOperation(profileId, idempotencyKey); }
 }
 
 export const calorieDiaryService = new CalorieDiaryService();

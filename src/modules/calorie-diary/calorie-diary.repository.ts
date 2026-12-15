@@ -425,6 +425,24 @@ export class CalorieDiaryRepository {
     return rows.map((row) => row.date);
   }
 
+  // Entries an AI agent wrote for one day since a moment, newest first. The agent's duplicate guard compares them.
+  async recentAgentEntries(profileId: number, date: string, since: Date): Promise<DiaryEntryDto[]> {
+    const rows = await this.client.calorieDiaryEntry.findMany({
+      where: { profileId, date, source: AI_QUICK_SOURCE, createdAt: { gte: since } },
+      orderBy: { id: "desc" },
+      take: 50,
+    });
+    return rows.map(toEntry);
+  }
+
+  async hasOperation(profileId: number, idempotencyKey: string): Promise<boolean> {
+    const existing = await this.client.calorieDiaryOperation.findUnique({
+      where: { profileId_idempotencyKey: { profileId, idempotencyKey } },
+      select: { id: true },
+    });
+    return existing !== null;
+  }
+
   async delete(profileId: number, id: number): Promise<boolean> {
     try {
       return await this.client.$transaction(async (tx) => {

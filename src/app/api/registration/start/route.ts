@@ -1,6 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { logEvent } from "@/lib/logger";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/db/prisma";
 import { enforceAuthRequestLimit, isTrustedOrigin, originRejected } from "@/modules/auth/access";
@@ -62,7 +63,13 @@ export async function POST(request: Request): Promise<Response> {
           },
         });
       } else {
-        await createPendingRegistrationUser(email, parsed.data.name, parsed.data.consentVersion);
+        // Consent evidence: the accepted text version and time, with a hash of the address, not the address itself.
+        logEvent("info", "registration_consent_accepted", {
+          consentVersion: parsed.data.consentVersion,
+          acceptedAt: new Date().toISOString(),
+          emailHash: createHash("sha256").update(email).digest("hex").slice(0, 16),
+        });
+        await createPendingRegistrationUser(email, parsed.data.name);
         await auth.api.sendVerificationOTP({
           headers: request.headers,
           body: { email, type: "email-verification" },

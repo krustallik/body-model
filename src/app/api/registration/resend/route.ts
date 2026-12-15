@@ -63,7 +63,7 @@ export async function POST(request: Request): Promise<Response> {
           },
         });
       } else {
-        await createPendingRegistrationUser(email, parsed.data.name, parsed.data.consentVersion);
+        await createPendingRegistrationUser(email, parsed.data.name);
         await auth.api.sendVerificationOTP({
           headers: request.headers,
           body: { email, type: "email-verification" },

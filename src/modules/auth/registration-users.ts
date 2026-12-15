@@ -2,15 +2,13 @@ import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 
 /** Create an unverified identity with no credential until its owner proves the email. */
-export async function createPendingRegistrationUser(email: string, name: string, consentVersion: string): Promise<void> {
+export async function createPendingRegistrationUser(email: string, name: string): Promise<void> {
   await prisma.user.create({
     data: {
       id: randomUUID(),
       email,
       name,
       emailVerified: false,
-      registrationConsentVersion: consentVersion,
-      registrationConsentAcceptedAt: new Date(),
     },
   });
 }

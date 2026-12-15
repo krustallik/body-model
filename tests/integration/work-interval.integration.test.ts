@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { requireIsolatedStage01Database } from "@/modules/training/testing/require-isolated-database";
+import { REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
 
 // Route handlers are invoked directly in this integration harness, outside a
 // Next request context. The post-response scheduler is covered separately by
@@ -102,7 +103,7 @@ describe("work interval CRUD with PostgreSQL", () => {
     const started = await startRegistration(new Request(`${origin}/api/registration/start`, {
       method: "POST",
       headers: { origin, "content-type": "application/json", "x-forwarded-for": clientIp },
-      body: JSON.stringify({ email, name: "Work interval integration" }),
+      body: JSON.stringify({ email, name: "Work interval integration", consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION }),
     }));
     if (started.status !== 202 || !otp) throw new Error("Isolated registration did not issue its verification OTP");
     const verified = await authHttp.POST(authRequest("/email-otp/verify-email", { email, otp }));

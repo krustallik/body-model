@@ -93,7 +93,7 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
   }, 30_000);
 
   it("backfills existing profiles, round-trips every switch, merges partial updates, and isolates profiles", async () => {
-    expect(HEALTH_SYNC_PREFERENCE_KEYS).toHaveLength(7);
+    expect(HEALTH_SYNC_PREFERENCE_KEYS).toHaveLength(Object.keys(HEALTH_SYNC_PREFERENCE_DEFAULTS).length);
     expect(await repository.get(EXISTING_PROFILE_ID)).toMatchObject({
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,
     });

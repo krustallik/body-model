@@ -334,7 +334,7 @@
       "inputFiles": [
         { "path": "tests/model-forecast-service.test.ts", "sha256": "34370c4983101cb4e1a2fad80bdfd5247d9d6aefaa6ccde94c661bb309774a38" },
         { "path": "tests/calendar-range.test.ts", "sha256": "dd68375caf224bcc3a69b8af928c51ab75fc4bf541398b1624a0d33db2a6bc9e" },
-        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "760f0aaf4f3197dd78893af03e274ca81f48995b88e33e72c5d24a60cdd75bb0" }
+        { "path": "tests/integration/model-episode.integration.test.ts", "sha256": "a37261a03643adcb3b9afcdaba42fce25c970be2834ad1ae5378c8400c4ae9c0" }
       ]
     },
     {
@@ -487,7 +487,7 @@
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "46196f4c74266e8e6785b43ecc6718008ab7818e6560a3999c628f5f1fec56c5" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "8970248e07cfbe93938f603f4aca8232dc4da8d1b456bcdccd628e7b6fb96a52" },
-        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "6aef78127ef41a3cb8278161d57a64691848827fe20eb0a72590c2e2a9317e7c" }
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "c1af51854a88de9a92371a1dbe921f4e35e14086dc213d3b9f63984706fcc7ab" }
       ]
     },
     {
@@ -503,7 +503,7 @@
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "aa21a9e5af744411e19e9301cd3dc6ee2447d6fba11869dcf2740c9824d3af4e" },
         { "path": "scripts/refactor/comparator-core.mjs", "sha256": "38706e2fbb1975e0d23520fa38a9557a932c6a0a3798c8275c3d0dca4eab6f7a" },
         { "path": "tests/refactor-comparator/comparator-core.test.ts", "sha256": "46196f4c74266e8e6785b43ecc6718008ab7818e6560a3999c628f5f1fec56c5" },
-        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "6aef78127ef41a3cb8278161d57a64691848827fe20eb0a72590c2e2a9317e7c" },
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "c1af51854a88de9a92371a1dbe921f4e35e14086dc213d3b9f63984706fcc7ab" },
         { "path": "scripts/refactor/comparator-core.d.mts", "sha256": "43469b7e5f4bccf4eb7c6a737ccba97ac8ee8754327cf57b826171f6ab4b4ab7" }
       ]
     },
@@ -615,7 +615,7 @@
       "inputFiles": [
         { "path": "scripts/refactor/run-behavior-comparator.mjs", "sha256": "15888deabdb28a6c3b8b0afebf2550cdf93c182ec38309f25d083aaa76283630" },
         { "path": "src/modules/training/testing/require-isolated-database.ts", "sha256": "6867ebcd15e2d003f649e75652cb5e7cac18a7f644c4bd651ffbb17c636949cd" },
-        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "6aef78127ef41a3cb8278161d57a64691848827fe20eb0a72590c2e2a9317e7c" },
+        { "path": "tests/integration/auth-multiuser.integration.test.ts", "sha256": "c1af51854a88de9a92371a1dbe921f4e35e14086dc213d3b9f63984706fcc7ab" },
         { "path": "tests/integration/database-safety.test.ts", "sha256": "5d76531f70ea50974738d985931c08262c337df78214607329bdfc9c21672427" },
         { "path": "tests/refactor-comparator/runner-preflight.test.ts", "sha256": "530da9891bb5e8b2f2820bf51d7e6de4e5e44a44dcb4a751223d3562af730f1b" },
         { "path": "tests/refactor-comparator/manifest.test.ts", "sha256": "2f7bb0dc54163f5d91adeda386eb6ae220b4d891604c931738bdd5c0cc31c852" }

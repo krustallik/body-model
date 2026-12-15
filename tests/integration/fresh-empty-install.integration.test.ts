@@ -10,6 +10,7 @@ import {
   POSTCOMMIT_TEST_DATABASE_ROLE,
   requireIsolatedStage01Database,
 } from "@/modules/training/testing/require-isolated-database";
+import { REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
 
 vi.mock("@/modules/auth/email-flow", () => ({
   runAuthEmailFlow: async (_action: string, task: () => Promise<void>) => {
@@ -95,7 +96,7 @@ function request(path: string, body: unknown, ip: string): Request {
 }
 
 async function registerNormally(email: string, name: string, ip: string) {
-  const response = await registrationStart(request("/api", { email, name }, ip));
+  const response = await registrationStart(request("/api", { email, name, consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION }, ip));
   expect(response.status).toBe(202);
   expect(await response.json()).toEqual({ requestReceived: true });
 

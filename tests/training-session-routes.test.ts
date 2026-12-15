@@ -151,7 +151,7 @@ describe("/api/v1/training/sessions", () => {
     trainingService.getSession.mockResolvedValue(session);
     const response = await DETAIL(new Request(`${base}/42`), sessionCtx("42"));
     expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ session });
+    await expect(response.json()).resolves.toEqual({ session, bodyweightWeighInCurrent: true });
     expect(trainingService.getSession).toHaveBeenCalledWith(42, 42);
   });
 

@@ -1,0 +1,91 @@
+import type { HealthSyncPreferences } from "./profile.preferences";
+
+/**
+ * Which modules and tabs the person can see, derived from the effective
+ * HealthSync preferences. Pure: no I/O and no clock. The navigation and the
+ * settings page read it; the owning services read the same effective switches.
+ *
+ * Rules (decisions taken while the owner was unavailable; see the settings plan):
+ * - Forecast and goal need weight tracking. A weight-only setup keeps the weight
+ *   entries and history; it gets no forecast or goal.
+ * - Body fat follows weight: without weight there is no body-fat model.
+ * - Body map needs training. Steps alone do not fill it, so it is hidden.
+ * - Nutrition needs its own switch; the calorie diary and its goals are hidden with it.
+ */
+export type FeatureAvailability = {
+  /** Phone sync is the source for the synced switches. */
+  sync: boolean;
+  weight: boolean;
+  bodyFat: boolean;
+  steps: boolean;
+  sleep: boolean;
+  heartRate: boolean;
+  nutrition: boolean;
+  training: boolean;
+  /** Tabs in the main navigation. */
+  tabs: {
+    dashboard: boolean;
+    history: boolean;
+    diagnostics: boolean;
+    profile: true;
+    calorieDiary: boolean;
+    training: boolean;
+    bodyMap: boolean;
+    forecast: boolean;
+    goal: boolean;
+  };
+};
+
+export type AvailabilityPreferences = Pick<
+  HealthSyncPreferences,
+  "healthSyncEnabled" | "weightTracking" | "stepsTracking" | "nutritionTracking" | "trainingTracking" | "sleepDuration" | "heartRate"
+>;
+
+export function resolveFeatureAvailability(preferences: AvailabilityPreferences): FeatureAvailability {
+  const sync = preferences.healthSyncEnabled;
+  const weight = preferences.weightTracking;
+  const training = preferences.trainingTracking;
+  const nutrition = preferences.nutritionTracking;
+  return {
+    sync,
+    weight,
+    bodyFat: weight,
+    steps: sync && preferences.stepsTracking,
+    sleep: sync && preferences.sleepDuration,
+    heartRate: sync && preferences.heartRate,
+    nutrition,
+    training,
+    tabs: {
+      // Dashboard and history stay on: without sync they still show diary and training data.
+      // Diagnostics is the model view, which runs on weight.
+      dashboard: true,
+      history: true,
+      diagnostics: weight,
+      profile: true,
+      calorieDiary: nutrition,
+      training,
+      bodyMap: training,
+      forecast: weight,
+      goal: weight,
+    },
+  };
+}
+
+/**
+ * Human-readable prerequisites of one switch, for the "?" hints. Names the
+ * switches that must be on for this one to have any effect.
+ */
+export const SWITCH_PREREQUISITES = {
+  healthSyncEnabled: [],
+  weightTracking: [],
+  stepsTracking: ["healthSyncEnabled"],
+  nutritionTracking: [],
+  trainingTracking: [],
+  watchForStrengthTraining: ["healthSyncEnabled", "trainingTracking"],
+  stepperSync: ["healthSyncEnabled", "trainingTracking"],
+  heartRate: ["healthSyncEnabled"],
+  restingHeartRate: ["healthSyncEnabled", "heartRate"],
+  sleepDuration: ["healthSyncEnabled"],
+  sleepPhases: ["healthSyncEnabled", "sleepDuration"],
+  walkingDistance: ["healthSyncEnabled", "stepsTracking"],
+} as const satisfies Record<keyof HealthSyncPreferences, readonly (keyof HealthSyncPreferences)[]>;

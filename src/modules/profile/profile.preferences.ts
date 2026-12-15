@@ -1,10 +1,20 @@
 /**
- * HealthSync switches a person can change. Weight, body fat, calories,
- * protein, fat, carbs, steps and walking speed are always synchronised and are
- * deliberately not switches. Keys stored by older versions (those and
- * trainingMinutes) are ignored when read.
+ * Switches a person can change. Weight, body fat, calories, protein, fat and
+ * carbs are not HealthSync switches: weight and body fat stay available as
+ * manual entries, and nutrition and training are their own modules.
+ *
+ * Stored values are the person's choices. The effective values returned by
+ * `resolveHealthSyncPreferences` apply the dependencies: a module switched off
+ * takes its synced fields with it, while the stored choice is kept, so switching
+ * the module back on restores it. Keys stored by older versions (and trainingMinutes)
+ * are ignored when read.
  */
 export const HEALTH_SYNC_PREFERENCE_DEFAULTS = {
+  healthSyncEnabled: true,
+  weightTracking: true,
+  stepsTracking: true,
+  nutritionTracking: true,
+  trainingTracking: true,
   watchForStrengthTraining: true,
   stepperSync: true,
   heartRate: true,
@@ -19,11 +29,26 @@ export type HealthSyncPreferenceKey = keyof HealthSyncPreferences;
 
 export const HEALTH_SYNC_PREFERENCE_KEYS = Object.keys(HEALTH_SYNC_PREFERENCE_DEFAULTS) as HealthSyncPreferenceKey[];
 
+/** Switches whose data comes from the phone sync. Off when the sync is off. */
+const SYNC_SOURCED_KEYS = [
+  "stepsTracking",
+  "watchForStrengthTraining",
+  "stepperSync",
+  "heartRate",
+  "restingHeartRate",
+  "sleepDuration",
+  "sleepPhases",
+  "walkingDistance",
+] as const satisfies readonly HealthSyncPreferenceKey[];
+
 /**
  * Turns whatever is stored into the effective preferences: unknown or legacy
- * keys are dropped, missing or non-boolean values fall back to the default,
- * sleep phases can never be on while sleep duration is off, and resting heart
- * rate can never be on while heart rate is off.
+ * keys are dropped, missing or non-boolean values fall back to the default, and
+ * the dependencies apply:
+ * - sync off: every synced switch is off;
+ * - training off: watch and stepper are off;
+ * - steps off: walking distance is off;
+ * - sleep phases need sleep duration, resting heart rate needs heart rate.
  */
 export function resolveHealthSyncPreferences(stored: unknown): HealthSyncPreferences {
   const source = stored !== null && typeof stored === "object" && !Array.isArray(stored)
@@ -34,6 +59,14 @@ export function resolveHealthSyncPreferences(stored: unknown): HealthSyncPrefere
     const value = source[key];
     if (typeof value === "boolean") resolved[key] = value;
   }
+  if (!resolved.healthSyncEnabled) {
+    for (const key of SYNC_SOURCED_KEYS) resolved[key] = false;
+  }
+  if (!resolved.trainingTracking) {
+    resolved.watchForStrengthTraining = false;
+    resolved.stepperSync = false;
+  }
+  if (!resolved.stepsTracking) resolved.walkingDistance = false;
   if (!resolved.sleepDuration) resolved.sleepPhases = false;
   if (!resolved.heartRate) resolved.restingHeartRate = false;
   return resolved;

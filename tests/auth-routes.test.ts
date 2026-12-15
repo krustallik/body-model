@@ -134,9 +134,17 @@ describe("authentication route security boundaries", () => {
     }));
   });
 
+  it("refuses to start registration without the accepted consent", async () => {
+    const response = await startRegistration(post("/api/registration/start", {
+      email: "no-consent@example.invalid", name: "No Consent",
+    }));
+
+    expect(response.status).toBe(400);
+  });
+
   it("starts public registration without a credential and re-proves pending registrations", async () => {
     const created = await startRegistration(post("/api/registration/start", {
-      email: " New.User@Example.Invalid ", name: "New User",
+      email: " New.User@Example.Invalid ", name: "New User", consentAccepted: true, consentVersion: "registration-consent-v1", 
     }));
 
     expect(created.status).toBe(202);
@@ -154,7 +162,7 @@ describe("authentication route security boundaries", () => {
       id: "pending-1", emailVerified: false, profile: null,
     });
     const retried = await startRegistration(post("/api/registration/start", {
-      email: "new.user@example.invalid", name: "Ignored replacement name",
+      email: "new.user@example.invalid", name: "Ignored replacement name", consentAccepted: true, consentVersion: "registration-consent-v1", 
     }));
 
     expect(retried.status).toBe(202);
@@ -170,7 +178,7 @@ describe("authentication route security boundaries", () => {
 
   it("resends signup OTP without creating a password credential", async () => {
     const response = await resendRegistration(post("/api/registration/resend", {
-      email: "new.user@example.invalid", name: "New User",
+      email: "new.user@example.invalid", name: "New User", consentAccepted: true, consentVersion: "registration-consent-v1", 
     }));
 
     expect(response.status).toBe(202);
@@ -215,7 +223,7 @@ describe("authentication route security boundaries", () => {
   it("keeps public registration generic when its abuse budget is exhausted", async () => {
     routeMocks.reservePublicOtpEmailQuota.mockRejectedValueOnce(new Error("quota exhausted"));
     const response = await startRegistration(post("/api/registration/start", {
-      email: "budget@example.invalid", name: "Budget User",
+      email: "budget@example.invalid", name: "Budget User", consentAccepted: true, consentVersion: "registration-consent-v1", 
     }));
 
     expect(response.status).toBe(202);

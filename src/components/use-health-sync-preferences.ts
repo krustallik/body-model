@@ -15,8 +15,29 @@ type PreferencesState = { preferences: HealthSyncPreferences; loaded: boolean };
  * saved values have arrived; parts that must never flash (device sections) wait
  * for `loaded`. A failed read keeps every switch on, so nothing disappears by accident.
  */
+const CHANGED_EVENT = "bodycast:health-sync-preferences";
+
+/**
+ * Tells every mounted navigation and page about switches the person just saved,
+ * so a switched-off tab leaves the bar without a reload. `stored` is the server's
+ * saved JSON, resolved here the same way as on load.
+ */
+export function publishHealthSyncPreferences(stored: unknown): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: resolveHealthSyncPreferences(stored) }));
+}
+
 export function useHealthSyncPreferences(): PreferencesState {
   const [state, setState] = useState<PreferencesState>({ preferences: { ...HEALTH_SYNC_PREFERENCE_DEFAULTS }, loaded: false });
+
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<HealthSyncPreferences>).detail;
+      if (detail) setState((current) => ({ ...current, preferences: detail, loaded: true }));
+    };
+    window.addEventListener(CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(CHANGED_EVENT, onChanged);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();

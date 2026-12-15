@@ -12,6 +12,7 @@ import { CreateDailyMetricSchema, UpdateDailyMetricSchema } from "@/modules/days
 import { DailyMetricRepository } from "@/modules/days/day.repository";
 import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
 import { buildSimulationDays } from "@/modules/model-episodes/simulation-input-builder";
+import { STAGE02_ONLY_ENERGY_MASS } from "@/modules/model-episodes/energy-mass-resolver";
 
 describe("field-specific zero measurement semantics", () => {
   it.each(ABSENT_ZERO_MEASUREMENT_FIELDS)("collapses nutrition/weight zero for %s", (field) => {
@@ -125,7 +126,7 @@ describe("field-specific zero measurement semantics", () => {
     expect(dto.walkingDistanceKm).toBe(0);
     expect(dto.strengthTrainingMinutes).toBe(0);
     expect(dto.averageWalkingSpeedKmh).toBe(0);
-    const sources = await new ModelEpisodeRepository(1, client).loadSources(date, date);
+    const sources = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).loadSources(date, date);
     const [built] = buildSimulationDays({
       from: date,
       to: date,
@@ -170,7 +171,7 @@ describe("field-specific zero measurement semantics", () => {
       stepperReconciliationCandidate: { findMany: vi.fn().mockResolvedValue([]) },
     } as unknown as PrismaClient;
 
-    const sources = await new ModelEpisodeRepository(1, client).loadSources(date, date);
+    const sources = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).loadSources(date, date);
     const [built] = buildSimulationDays({
       from: date,
       to: date,

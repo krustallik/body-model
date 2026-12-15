@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => {
   return {
     tx,
     modelEpisode: { findMany: vi.fn() },
+    profile: { findMany: vi.fn(async () => []) },
     transaction: vi.fn(async (callback: (client: typeof tx) => Promise<unknown>) => callback(tx)),
     lockProfile: vi.fn(),
     enqueueManual: vi.fn(),
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => {
 
 vi.mock("@/lib/db/prisma", () => ({ prisma: {
   modelEpisode: mocks.modelEpisode,
+  profile: mocks.profile,
   $transaction: mocks.transaction,
 } }));
 vi.mock("@/lib/logger", async (importOriginal) => ({

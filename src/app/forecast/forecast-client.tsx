@@ -7,6 +7,8 @@ import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "reac
 import { AppNav } from "@/components/app-nav";
 import { HelpTip } from "@/components/help-tip";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
+import { useHealthSyncPreferences } from "@/components/use-health-sync-preferences";
+import { SimpleForecastPanel } from "./simple-forecast-panel";
 import type { ModelStatusDto, UnknownIntervalDto } from "@/modules/model-episodes/model-episode.types";
 import { MODEL_SOFT_STALE_MAX_DAYS, type ModelFreshness } from "@/modules/model-episodes/model-freshness";
 import type { ForecastBlockedResult, ForecastResult } from "@/modules/model-forecast/forecast.types";
@@ -194,7 +196,7 @@ function NumberField({ label, value, onChange, min = 0, max, step = 1, unit, hel
   </div>;
 }
 
-export function ForecastClient() {
+function FullForecastClient() {
   const { locale } = useI18n();
   const uk = locale === "uk";
   const noActiveModelCopy = noActiveModelPresentation(locale);
@@ -640,4 +642,16 @@ export function ForecastClient() {
       </section>}
     </main>
   );
+}
+
+/**
+ * With phone sync off the full forecast needs data that is not there, so the page
+ * shows the simple weight forecast instead. With sync on it is the full forecast.
+ */
+export function ForecastClient() {
+  const { locale } = useI18n();
+  const { preferences, loaded } = useHealthSyncPreferences();
+  if (!loaded) return <main className={styles.page} aria-busy="true" />;
+  if (!preferences.healthSyncEnabled) return <SimpleForecastPanel locale={locale} />;
+  return <FullForecastClient />;
 }

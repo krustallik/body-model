@@ -1,7 +1,6 @@
 import type { StrengthSessionDto } from "@/modules/training/training.types";
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { prisma } from "@/lib/db/prisma";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
 import { addCalendarDays } from "./model-calendar";
 import { blankModelDaySource, normalizeModelEpisodeSourceMeasurementsV1 } from "./model-episode-source-normalization";
@@ -45,7 +44,7 @@ export type StrengthEnergyMassResolver = (
     localDate: string;
     timeZone: string;
   },
-) => Promise<NonNullable<StrengthSessionDto["activeEnergyMassReference"]> | null>;
+) => Promise<NonNullable<StrengthSessionDto["activeEnergyMassReference"]> | null | undefined>;
 
 function strengthShadowSessionRevision(result: unknown): number | null {
   if (result === null || typeof result !== "object" || Array.isArray(result)) return null;
@@ -439,8 +438,8 @@ export class ModelEpisodeRepository {
   private readonly profileId: number;
   constructor(
     profileId: number,
-    private readonly client: ModelDatabaseClient = prisma,
-    private readonly resolveEnergyMass?: StrengthEnergyMassResolver,
+    private readonly client: ModelDatabaseClient,
+    private readonly resolveEnergyMass: StrengthEnergyMassResolver,
   ) {
     this.profileId = requireProfileId(profileId);
   }
@@ -716,7 +715,7 @@ export class ModelEpisodeRepository {
       ...workoutRows.flatMap((workout) => workout.matchedDiarySession ? [workout.matchedDiarySession] : []),
     ];
     const energyMassBySessionId = new Map<number, StrengthSessionDto["activeEnergyMassReference"]>();
-    if (options.resolveEnergyMass !== false && this.resolveEnergyMass) {
+    if (options.resolveEnergyMass !== false) {
       for (const session of strengthSessions) {
         const massTimeZone = session.accountingTimeZone && isValidTimeZone(session.accountingTimeZone)
           ? session.accountingTimeZone : DEFAULT_TIME_ZONE;

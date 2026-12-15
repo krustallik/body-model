@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useI18n } from "@/i18n/i18n-provider";
 import { AUTH_OTP_EXPIRES_IN_SECONDS, AUTH_OTP_UI_RESEND_DELAY_SECONDS } from "@/modules/auth/policy";
+import { REGISTRATION_CONSENT_TEXT, REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
 import styles from "./auth.module.css";
 
 type AuthMode = "login" | "register" | "registration-password" | "forgot" | "password-setup" | "change-password";
@@ -38,6 +39,7 @@ export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
   const uk = locale === "uk";
   const [email, setEmail] = useState(signedInEmail ?? "");
   const [name, setName] = useState("");
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [otp, setOtp] = useState("");
@@ -110,7 +112,9 @@ export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
           : "/api/registration/password-reset/request";
       const body = path === "/api/account/password-change/request" ? {} : {
         email: email.trim().toLowerCase(),
-        ...(mode === "register" && step === "verify-email" ? { name: name.trim() } : {}),
+        ...(mode === "register" && step === "verify-email"
+          ? { name: name.trim(), consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION }
+          : {}),
       };
       const response = await post(path, body);
       if (!response.ok) throw explainFailure(
@@ -143,7 +147,13 @@ export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
       }
 
       if (mode === "register" && step === "details") {
-        const response = await post("/api/registration/start", { email: email.trim().toLowerCase(), name: name.trim() });
+        if (!consentAccepted) throw new Error(uk ? "Підтвердіть згоду на обробку даних." : "Please accept the data consent.");
+        const response = await post("/api/registration/start", {
+          email: email.trim().toLowerCase(),
+          name: name.trim(),
+          consentAccepted: true,
+          consentVersion: REGISTRATION_CONSENT_VERSION,
+        });
         if (!response.ok) throw explainFailure(response, uk ? "Реєстрація тимчасово недоступна. Спробуйте пізніше." : "Registration is temporarily unavailable. Try again later.");
         setStep("verify-email");
         markCodeSent();
@@ -305,6 +315,18 @@ export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
                 <input autoComplete="name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} />
               </label>
             )}
+            {mode === "register" && step === "details" && (
+              <div className={styles.consent}>
+                <details>
+                  <summary>{REGISTRATION_CONSENT_TEXT[uk ? "uk" : "en"].title}</summary>
+                  {REGISTRATION_CONSENT_TEXT[uk ? "uk" : "en"].paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+                </details>
+                <label className={styles.consentLabel}>
+                  <input type="checkbox" checked={consentAccepted} onChange={(event) => setConsentAccepted(event.target.checked)} />
+                  <span>{REGISTRATION_CONSENT_TEXT[uk ? "uk" : "en"].checkbox}</span>
+                </label>
+              </div>
+            )}
             {mode === "login" && (
               <div className={styles.field}>
                 <label htmlFor="auth-current-password">{uk ? "Пароль" : "Password"}</label>
@@ -340,7 +362,7 @@ export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
             )}
             {error && <p className={styles.error} role="alert">{error}</p>}
             {notice && <p className={styles.notice} role="status">{notice}</p>}
-            <button className={styles.primary} type="submit" disabled={busy || (isCodeStep && (!isCodeStageReady || !codeIsActive))}>
+            <button className={styles.primary} type="submit" disabled={busy || (mode === "register" && step === "details" && !consentAccepted) || (isCodeStep && (!isCodeStageReady || !codeIsActive))}>
               {busy ? (uk ? "Зачекайте…" : "Please wait…") : submitLabel}
             </button>
           </form>

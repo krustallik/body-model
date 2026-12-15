@@ -48,6 +48,7 @@ function transactionMock(queryResults: unknown[] = []) {
       $executeRaw: executeRaw,
       trainingSourceChange: { create: createSourceChange },
       modelEpisode: { findFirst: vi.fn(async () => null) },
+      profile: { findUnique: vi.fn(async () => ({ healthSyncPreferences: null })) },
     } as never,
     queryRaw,
     executeRaw,

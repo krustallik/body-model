@@ -27,7 +27,7 @@ import {
   storeStepperCreateOperation,
   type StoredStepperCreateOperation,
 } from "@/app/training/set-create-operation-store";
-import { useWatchStrengthTrainingEnabled } from "@/app/use-health-sync-preferences";
+import { useWatchStrengthTrainingEnabled } from "@/components/use-health-sync-preferences";
 import styles from "./training.module.css";
 
 type StepperCreatePayload = {

@@ -8,6 +8,11 @@ export const SexSchema = z.enum(["male", "female"]);
 export const LocaleSchema = z.enum(["uk", "en"]);
 
 export const HealthSyncPreferencesSchema = z.object({
+  healthSyncEnabled: z.boolean(),
+  weightTracking: z.boolean(),
+  stepsTracking: z.boolean(),
+  nutritionTracking: z.boolean(),
+  trainingTracking: z.boolean(),
   watchForStrengthTraining: z.boolean(),
   stepperSync: z.boolean(),
   heartRate: z.boolean(),

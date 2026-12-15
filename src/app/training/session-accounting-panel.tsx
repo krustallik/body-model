@@ -8,11 +8,14 @@ import type {
 } from "@/modules/training/load-accounting-v1";
 import { CANONICAL_PUSH_UP_CONFIG_VERSION_V1 } from "@/modules/training/load-accounting-v1";
 import type { StrengthSessionDto } from "@/modules/training/training.types";
+import { RESISTANCE } from "@/modules/training/training.constants";
 import { resistanceEquipmentLabel, resistanceLoadValueLabel, usesCableResistanceEquipment } from "./training-labels";
 import styles from "./training.module.css";
 
 type Props = {
   session: StrengthSessionDto;
+  /** True when the session has no weigh-in within 14 days; body-weight figures are then hidden. */
+  bodyweightHidden?: boolean;
   uk: boolean;
   onMaterialize?: () => void;
   onRefresh?: () => void;
@@ -372,12 +375,15 @@ function groupBreakdownRows(rows: LoadAccountingBreakdownRowV1[]) {
       rows: group.rows.slice().sort((left, right) => left.setNumber - right.setNumber),
     }));
 }
-export function SessionAccountingPanel({ session, uk, onMaterialize, onRefresh, refreshing = false, error = null }: Props) {
+export function SessionAccountingPanel({ session, bodyweightHidden = false, uk, onMaterialize, onRefresh, refreshing = false, error = null }: Props) {
   const dateOnly = session.entryMode === "MANUAL_RETROSPECTIVE";
   const reportedState = session.materializationState ?? (session.loadAccountingV1 ? "current" : "missing");
   const state = reportedState === "current" && !session.loadAccountingV1 ? "error" : reportedState;
-  const accounting = state === "current" ? session.loadAccountingV1 : undefined;
-  const breakdown = state === "current" ? session.loadAccountingBreakdown : undefined;
+  const hasBodyweightSets = session.exercises.some((exercise) => exercise.resistanceType === RESISTANCE.BODYWEIGHT && exercise.sets.length > 0);
+  // No weigh-in within 14 days: the load figures include body weight, so they stay hidden.
+  const figuresHidden = bodyweightHidden && hasBodyweightSets;
+  const accounting = state === "current" && !figuresHidden ? session.loadAccountingV1 : undefined;
+  const breakdown = state === "current" && !figuresHidden ? session.loadAccountingBreakdown : undefined;
   const stateText = state === "current" ? (uk ? "Актуальний збережений знімок" : "Current saved snapshot")
     : state === "missing" ? (uk ? "Знімок ще не створено" : "No saved snapshot yet")
         : state === "pending" ? (uk ? "Облік очікує завершення" : "Accounting is pending")
@@ -396,6 +402,9 @@ export function SessionAccountingPanel({ session, uk, onMaterialize, onRefresh, 
         {dateOnly && <p className={styles.accountingStateHint}>{uk
           ? "У ручного запису збережена лише дата; часовий знімок навантаження недоступний."
           : "Manual entries store only a date; time-based load accounting is unavailable."}</p>}
+        {figuresHidden && <p className={styles.accountingStateHint} role="status">{uk
+          ? "Немає зважування за останні 2 тижні, тому показники з вагою тіла приховано. Внесіть вагу в щоденнику або синхронізуйте її, щоб їх побачити."
+          : "No weigh-in in the last 2 weeks, so body-weight figures are hidden. Record your weight in the diary or sync it to see them."}</p>}
         {error && <p className={styles.accountingError} role="alert">{error}</p>}
         {(state === "missing" || state === "stale" || state === "error") && (
           <p className={styles.accountingStateHint}>

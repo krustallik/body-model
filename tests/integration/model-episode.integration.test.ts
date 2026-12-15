@@ -56,6 +56,7 @@ import { verifyUnifiedV4ReadyForTraffic } from "@/modules/model-episodes/unified
 import { clearUnifiedPublicationBlockFixtures } from "../helpers/clear-unified-publication-blocks";
 import { runWithHealthSyncRefreshWorkerLease } from "@/modules/health/health-sync-worker-context";
 import { inventoryV4RecoveryRawSourcesV1 } from "../../scripts/production-v4-recovery-evidence";
+import { STAGE02_ONLY_ENERGY_MASS } from "@/modules/model-episodes/energy-mass-resolver";
 
 vi.mock("@/modules/auth/access", async () => (await import("../helpers/mock-verified-profile-auth")).mockProfileAuth);
 
@@ -439,7 +440,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       await trainingService.finishSession(session.id, 1);
       await completePendingTrainingRefresh();
 
-      const asOfEpisode = await new ModelEpisodeRepository(1, prisma).getAsOf(addCalendarDays(episodeStart, 8));
+      const asOfEpisode = await new ModelEpisodeRepository(1, prisma, STAGE02_ONLY_ENERGY_MASS).getAsOf(addCalendarDays(episodeStart, 8));
       expect(asOfEpisode, "the fixture must have an active episode for the session date").not.toBeNull();
       const asOfEstimate = calculateHistoricalBodyweightAsOfV1({
         episode: asOfEpisode!,

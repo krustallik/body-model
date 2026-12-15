@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
-import { useHealthSyncPreferences } from "@/app/use-health-sync-preferences";
+import { useHealthSyncPreferences } from "@/components/use-health-sync-preferences";
 import type { ReactNode } from "react";
 import styles from "./training.module.css";
 

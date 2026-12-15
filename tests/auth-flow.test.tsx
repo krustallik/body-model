@@ -67,6 +67,7 @@ describe("AuthFlow", () => {
 
     await user.type(screen.getByLabelText("Email"), "new.person@example.invalid");
     await user.type(screen.getByLabelText("Name"), "New Person");
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Send verification code" }));
     expect(await screen.findByLabelText("Six-digit email code")).toBeTruthy();
 
@@ -105,6 +106,7 @@ describe("AuthFlow", () => {
 
     await user.type(screen.getByLabelText("Email"), "new.person@example.invalid");
     await user.type(screen.getByLabelText("Name"), "New Person");
+    await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Send verification code" }));
     await user.type(await screen.findByLabelText("Six-digit email code"), "111111");
     await user.click(screen.getByRole("button", { name: "Verify email" }));

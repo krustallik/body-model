@@ -12,6 +12,17 @@ import {
 } from "@/modules/model-forecast/forecast-ui";
 import type { ForecastResult } from "@/modules/model-forecast/forecast.types";
 import type { ModelStatusDto } from "@/modules/model-episodes/model-episode.types";
+vi.mock("@/components/use-health-sync-preferences", () => ({
+  useHealthSyncPreferences: () => ({
+    preferences: {
+      healthSyncEnabled: true, weightTracking: true, stepsTracking: true, nutritionTracking: true,
+      trainingTracking: true, watchForStrengthTraining: true, stepperSync: true, heartRate: true,
+      restingHeartRate: true, sleepDuration: true, sleepPhases: true, walkingDistance: true,
+    },
+    loaded: true,
+  }),
+}));
+
 
 function modelStatus(overrides: Partial<ModelStatusDto> = {}): ModelStatusDto {
   return {

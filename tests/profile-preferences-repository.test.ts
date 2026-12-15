@@ -29,7 +29,7 @@ describe("ProfileRepository HealthSync preference patch", () => {
     expect(executeRaw).toHaveBeenCalledOnce();
     const statement = executeRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
     expect(statement.sql).toContain('"healthSyncPreferences" = "healthSyncPreferences" ||');
-    expect(statement.values).toEqual([JSON.stringify({ restingHeartRate: false }), 42]);
+    expect(statement.values).toEqual([JSON.stringify({ restingHeartRate: false }), false, 42]);
     expect(profileFindUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 42 } }));
     expect(result?.healthSyncPreferences).toEqual({ ...HEALTH_SYNC_PREFERENCE_DEFAULTS, restingHeartRate: false });
   });

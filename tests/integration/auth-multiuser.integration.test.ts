@@ -8,6 +8,7 @@ import {
   requireIsolatedStage01Database,
 } from "@/modules/training/testing/require-isolated-database";
 import { reservePublicOtpEmailQuota } from "@/modules/auth/email-quota";
+import { REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
 
 // Route handlers are invoked directly in this integration harness, outside a
 // Next request context. Keep the existing synchronous route lifecycle here;
@@ -64,6 +65,8 @@ function nextFixtureUuid(): string {
   fixtureUuidSequence += 1;
   return `00000000-0000-4000-8000-${fixtureUuidSequence.toString(16).padStart(12, "0")}`;
 }
+
+const REGISTRATION_CONSENT = { consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION } as const;
 
 function request(body: unknown): Request {
   return new Request(`${origin}/api`, {
@@ -149,7 +152,7 @@ function cookieHeader(response: Response): string {
 
 async function startAndVerify(email: string, name: string) {
   emails.add(email);
-  const start = await registrationStart(request({ email, name }));
+  const start = await registrationStart(request({ ...REGISTRATION_CONSENT, email, name }));
   expect(start.status).toBe(202);
   expect(await start.json()).toEqual({ requestReceived: true });
 
@@ -335,7 +338,7 @@ describe("auth and tenant registration integration", () => {
       await prisma.authRateLimitBucket.deleteMany({ where: { bucketKey: bucketId(publicOtpKey) } });
 
       const routeResponses = await Promise.all(
-        signupEmails.map((email) => registrationStart(request({ email, name: "Quota User" }))),
+        signupEmails.map((email) => registrationStart(request({ ...REGISTRATION_CONSENT, email, name: "Quota User" }))),
       );
       expect(routeResponses.map((response) => response.status)).toEqual(Array(6).fill(202));
       const created = await prisma.user.findMany({
@@ -434,7 +437,7 @@ describe("auth and tenant registration integration", () => {
 
     const email = `auth-user-${nextFixtureUuid()}@example.invalid`;
     emails.add(email);
-    const response = await registrationStart(request({ email, name: "First User" }));
+    const response = await registrationStart(request({ ...REGISTRATION_CONSENT, email, name: "First User" }));
     expect(response.status).toBe(202);
     expect(await response.json()).toEqual({ requestReceived: true });
     const pending = await prisma.user.findUniqueOrThrow({ where: { email } });
@@ -494,7 +497,7 @@ describe("auth and tenant registration integration", () => {
     const retryEmail = `provider-retry-${nextFixtureUuid()}@example.invalid`;
     emails.add(retryEmail);
     providerAccepts = false;
-    const rejectedByProvider = await registrationStart(request({ email: retryEmail, name: "Retry User" }));
+    const rejectedByProvider = await registrationStart(request({ ...REGISTRATION_CONSENT, email: retryEmail, name: "Retry User" }));
     providerAccepts = true;
     expect(rejectedByProvider.status).toBe(202);
     const neutralBody = await rejectedByProvider.json() as Record<string, unknown>;
@@ -505,7 +508,7 @@ describe("auth and tenant registration integration", () => {
       userIds.add(partialUser.id);
       expect(partialUser).toMatchObject({ emailVerified: false, profile: null });
     }
-    const retryResponse = await registrationResend(request({ email: retryEmail, name: "Retry User" }));
+    const retryResponse = await registrationResend(request({ ...REGISTRATION_CONSENT, email: retryEmail, name: "Retry User" }));
     expect(retryResponse.status).toBe(202);
     const retried = await prisma.user.findUniqueOrThrow({ where: { email: retryEmail }, select: { id: true, emailVerified: true, profile: { select: { id: true } } } });
     userIds.add(retried.id);
@@ -523,8 +526,8 @@ describe("auth and tenant registration integration", () => {
     const duplicateEmail = `signup-race-${nextFixtureUuid()}@example.invalid`;
     emails.add(duplicateEmail);
     const duplicateRequests = await Promise.all([
-      registrationStart(request({ email: duplicateEmail, name: "First contender" })),
-      registrationStart(request({ email: duplicateEmail, name: "Second contender" })),
+      registrationStart(request({ ...REGISTRATION_CONSENT, email: duplicateEmail, name: "First contender" })),
+      registrationStart(request({ ...REGISTRATION_CONSENT, email: duplicateEmail, name: "Second contender" })),
     ]);
     expect(duplicateRequests.map((response) => response.status)).toEqual([202, 202]);
     expect(await prisma.user.count({ where: { email: duplicateEmail } })).toBe(1);
@@ -580,7 +583,7 @@ describe("auth and tenant registration integration", () => {
     const httpAuth = await import("@/app/api/auth/[...all]/route");
     const expiredEmail = `otp-expiry-${nextFixtureUuid()}@example.invalid`;
     emails.add(expiredEmail);
-    expect((await registrationStart(request({ email: expiredEmail, name: "Expiry User" }))).status).toBe(202);
+    expect((await registrationStart(request({ ...REGISTRATION_CONSENT, email: expiredEmail, name: "Expiry User" }))).status).toBe(202);
     const expiredUser = await prisma.user.findUniqueOrThrow({ where: { email: expiredEmail }, select: { id: true } });
     userIds.add(expiredUser.id);
     const expiredCode = nextOtp(expiredEmail);
@@ -599,7 +602,7 @@ describe("auth and tenant registration integration", () => {
     expect(await prisma.profile.count({ where: { userId: expiredUser.id } })).toBe(0);
     expect(await prisma.session.count({ where: { userId: expiredUser.id } })).toBe(0);
 
-    expect((await registrationResend(request({ email: expiredEmail, name: "Expiry User" }))).status).toBe(202);
+    expect((await registrationResend(request({ ...REGISTRATION_CONSENT, email: expiredEmail, name: "Expiry User" }))).status).toBe(202);
     const replacementCode = nextOtp(expiredEmail);
     expect(replacementCode).not.toBe(expiredCode);
     const staleCode = await httpAuth.POST(authHttpRequest("/email-otp/verify-email", { email: expiredEmail, otp: expiredCode }));
@@ -611,7 +614,7 @@ describe("auth and tenant registration integration", () => {
 
     const attemptsEmail = `otp-attempts-${nextFixtureUuid()}@example.invalid`;
     emails.add(attemptsEmail);
-    expect((await registrationStart(request({ email: attemptsEmail, name: "Attempts User" }))).status).toBe(202);
+    expect((await registrationStart(request({ ...REGISTRATION_CONSENT, email: attemptsEmail, name: "Attempts User" }))).status).toBe(202);
     const attemptsUser = await prisma.user.findUniqueOrThrow({ where: { email: attemptsEmail }, select: { id: true } });
     userIds.add(attemptsUser.id);
     const validCode = nextOtp(attemptsEmail);
@@ -624,7 +627,7 @@ describe("auth and tenant registration integration", () => {
     expect(exhausted.status).toBeGreaterThanOrEqual(400);
     expect(await prisma.profile.count({ where: { userId: attemptsUser.id } })).toBe(0);
     expect(await prisma.session.count({ where: { userId: attemptsUser.id } })).toBe(0);
-    expect((await registrationResend(request({ email: attemptsEmail, name: "Attempts User" }))).status).toBe(202);
+    expect((await registrationResend(request({ ...REGISTRATION_CONSENT, email: attemptsEmail, name: "Attempts User" }))).status).toBe(202);
     const rotatedCode = nextOtp(attemptsEmail);
     const successfulRetry = await httpAuth.POST(authHttpRequest("/email-otp/verify-email", { email: attemptsEmail, otp: rotatedCode }));
     expect(successfulRetry.status).toBe(200);
@@ -636,7 +639,7 @@ describe("auth and tenant registration integration", () => {
     const httpAuth = await import("@/app/api/auth/[...all]/route");
     const email = `profile-provision-retry-${nextFixtureUuid()}@example.invalid`;
     emails.add(email);
-    expect((await registrationStart(request({ email, name: "Provision Retry" }))).status).toBe(202);
+    expect((await registrationStart(request({ ...REGISTRATION_CONSENT, email, name: "Provision Retry" }))).status).toBe(202);
     const pending = await prisma.user.findUniqueOrThrow({ where: { email }, select: { id: true } });
     userIds.add(pending.id);
     const firstCode = nextOtp(email);
@@ -675,7 +678,7 @@ describe("auth and tenant registration integration", () => {
     expect(await prisma.session.count({ where: { userId: pending.id } })).toBe(0);
     expect(await prisma.profile.count({ where: { userId: pending.id } })).toBe(0);
 
-    expect((await registrationResend(request({ email, name: "Provision Retry" }))).status).toBe(202);
+    expect((await registrationResend(request({ ...REGISTRATION_CONSENT, email, name: "Provision Retry" }))).status).toBe(202);
     const retryCode = nextOtp(email);
     const staleReplay = await httpAuth.POST(authHttpRequest("/email-otp/verify-email", { email, otp: firstCode }));
     expect(staleReplay.status).toBeGreaterThanOrEqual(400);
@@ -1422,7 +1425,7 @@ describe("auth and tenant registration integration", () => {
     expect(owner.profile.id).not.toBe(1);
 
     emails.add(pendingEmail);
-    const pendingStart = await registrationStart(request({ email: pendingEmail, name: "Pending shortcut owner" }));
+    const pendingStart = await registrationStart(request({ ...REGISTRATION_CONSENT, email: pendingEmail, name: "Pending shortcut owner" }));
     expect(pendingStart.status).toBe(202);
     const pending = await prisma.user.findUniqueOrThrow({
       where: { email: pendingEmail },
@@ -1495,27 +1498,27 @@ describe("auth and tenant registration integration", () => {
     process.env.AUTH_PROFILE_ONE_OWNER_EMAIL = email;
 
     try {
-      const ownerStartDisabled = await registrationStart(request({ email, name: "Legacy Owner" }));
-      const unrelatedStartDisabled = await registrationStart(request({ email: unrelatedEmail, name: "Other" }));
+      const ownerStartDisabled = await registrationStart(request({ ...REGISTRATION_CONSENT, email, name: "Legacy Owner" }));
+      const unrelatedStartDisabled = await registrationStart(request({ ...REGISTRATION_CONSENT, email: unrelatedEmail, name: "Other" }));
       expect(ownerStartDisabled.status).toBe(503);
       expect(unrelatedStartDisabled.status).toBe(ownerStartDisabled.status);
       expect(await unrelatedStartDisabled.json()).toEqual(await ownerStartDisabled.json());
 
-      const ownerResendDisabled = await registrationResend(request({ email }));
-      const unrelatedResendDisabled = await registrationResend(request({ email: unrelatedEmail }));
+      const ownerResendDisabled = await registrationResend(request({ ...REGISTRATION_CONSENT, email }));
+      const unrelatedResendDisabled = await registrationResend(request({ ...REGISTRATION_CONSENT, email: unrelatedEmail }));
       expect(ownerResendDisabled.status).toBe(503);
       expect(unrelatedResendDisabled.status).toBe(ownerResendDisabled.status);
       expect(await unrelatedResendDisabled.json()).toEqual(await ownerResendDisabled.json());
 
       process.env.AUTH_PROFILE_ONE_BOOTSTRAP_ENABLED = "true";
-      const unrelatedStartDuringBootstrap = await registrationStart(request({ email: unrelatedEmail, name: "Other" }));
-      const unrelatedResendDuringBootstrap = await registrationResend(request({ email: unrelatedEmail }));
+      const unrelatedStartDuringBootstrap = await registrationStart(request({ ...REGISTRATION_CONSENT, email: unrelatedEmail, name: "Other" }));
+      const unrelatedResendDuringBootstrap = await registrationResend(request({ ...REGISTRATION_CONSENT, email: unrelatedEmail }));
       expect(unrelatedStartDuringBootstrap.status).toBe(202);
       expect(await unrelatedResendDuringBootstrap.json()).toEqual(await unrelatedStartDuringBootstrap.json());
       expect(await prisma.user.findUnique({ where: { email: unrelatedEmail }, select: { id: true } })).toBeNull();
 
       if (original.userId) await prisma.profile.update({ where: { id: 1 }, data: { userId: null } });
-      const start = await registrationStart(request({ email, name: "Legacy Owner" }));
+      const start = await registrationStart(request({ ...REGISTRATION_CONSENT, email, name: "Legacy Owner" }));
       expect(start.status).toBe(202);
       const user = await prisma.user.findUniqueOrThrow({ where: { email } });
       userIds.add(user.id);

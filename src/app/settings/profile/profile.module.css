@@ -828,6 +828,29 @@
   padding: 1.1rem 1.55rem 0.25rem;
 }
 
+.preferenceGroup {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.preferenceGroupTitle {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 1.1rem 1.55rem 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.preferenceGroup .preferencesGrid {
+  padding-top: 0.6rem;
+}
+
 .preferenceRow {
   display: flex;
   align-items: center;

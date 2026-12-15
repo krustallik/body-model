@@ -19,7 +19,8 @@ import { TrainingRepository } from "./training.repository";
 import { recordExperimentalStrengthGlycogenDemandShadowBySessionId } from "./experimental-strength-glycogen-demand-shadow.service";
 import { recordExperimentalStrengthEnergyShadowBySessionId } from "./experimental-strength-energy-shadow.service";
 import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
-import { dueDailyModelRefreshLocalDate } from "./model-refresh-schedule";
+import { dueModelRefreshLocalDate, modelRefreshCadenceFor } from "./model-refresh-schedule";
+import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import {
   enqueueManualModelRecalculationInTransaction,
   enqueueTrainingSourceChangeInTransaction,
@@ -835,9 +836,18 @@ export async function scheduleDailyModelRecalculations(now = new Date()): Promis
     where: { active: true },
     select: { profileId: true, timezone: true, startDate: true },
   });
+  const profiles = await prisma.profile.findMany({
+    where: { id: { in: episodes.map((episode) => episode.profileId) } },
+    select: { id: true, healthSyncPreferences: true },
+  });
+  const syncByProfile = new Map(profiles.map((profile) => [
+    profile.id,
+    resolveHealthSyncPreferences(profile.healthSyncPreferences).healthSyncEnabled,
+  ]));
   let scheduled = 0;
   for (const episode of episodes) {
-    const localDate = dueDailyModelRefreshLocalDate({ profileId: episode.profileId, now, timezone: episode.timezone });
+    const cadence = modelRefreshCadenceFor(syncByProfile.get(episode.profileId) ?? true);
+    const localDate = dueModelRefreshLocalDate({ profileId: episode.profileId, now, timezone: episode.timezone, cadence });
     if (localDate === null) continue;
     const queued = await prisma.$transaction(async (tx) => {
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(episode.profileId);

@@ -8,10 +8,14 @@ import { runAuthEmailFlow } from "@/modules/auth/email-flow";
 import { readAuthJson } from "@/modules/auth/http";
 import { reservePublicOtpEmailQuota } from "@/modules/auth/email-quota";
 import { createPendingRegistrationUser, removePendingRegistrationCredential } from "@/modules/auth/registration-users";
+import { REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
 
 const bodySchema = z.object({
   email: z.string().trim().email().max(320),
   name: z.string().trim().min(1).max(120).optional(),
+  // A new account is created here only with the consent the person accepted on the first step.
+  consentAccepted: z.literal(true).optional(),
+  consentVersion: z.literal(REGISTRATION_CONSENT_VERSION).optional(),
 }).strict();
 
 export const dynamic = "force-dynamic";
@@ -45,7 +49,7 @@ export async function POST(request: Request): Promise<Response> {
       where: { email },
       select: { id: true, emailVerified: true, profile: { select: { id: true } } },
     });
-    if (!user && parsed.data.name) {
+    if (!user && parsed.data.name && parsed.data.consentAccepted && parsed.data.consentVersion) {
       if (env.AUTH_PUBLIC_REGISTRATION_ENABLED === "true" && !isProfileOneBootstrap) {
         await reservePublicOtpEmailQuota();
       }

@@ -3,6 +3,7 @@ import { validationResponse } from "@/modules/days/day.http";
 import { SessionIdParamsSchema } from "@/modules/training/training.schema";
 import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
+import { getBodyweightWeighInStatus } from "@/modules/training/bodyweight-weigh-in-gate.service";
 
 export const dynamic = "force-dynamic";
 
@@ -20,9 +21,9 @@ export async function GET(
     const session = new URL(request.url).searchParams.get("readOnly") === "true"
       ? await trainingService.getSession(parsed.data.id, principal.profileId, { readOnly: true })
       : await trainingService.getSession(parsed.data.id, principal.profileId);
-    return session
-      ? Response.json({ session })
-      : Response.json({ error: "not_found" }, { status: 404 });
+    if (!session) return Response.json({ error: "not_found" }, { status: 404 });
+    const weighIn = await getBodyweightWeighInStatus(parsed.data.id, principal.profileId);
+    return Response.json({ session, bodyweightWeighInCurrent: weighIn?.bodyweightWeighInCurrent ?? true });
   } catch {
     return trainingInternalError();
   }

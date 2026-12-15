@@ -5,6 +5,7 @@ import { calculateDynamicDailyExpenditure } from "@/model/dynamic-daily-expendit
 import { createDynamicRmrParameters } from "@/model/dynamic-rmr";
 import type { BodyCompositionState } from "@/model/body-composition/state";
 import { CURRENT_MODEL_VERSION } from "@/modules/model-episodes/model-version";
+import { STAGE02_ONLY_ENERGY_MASS } from "@/modules/model-episodes/energy-mass-resolver";
 
 const prisma = new PrismaClient();
 const SELECTION = `${CURRENT_MODEL_VERSION}+selection-v1`;
@@ -38,7 +39,7 @@ function spend(events: NonNullable<ReturnType<typeof buildSimulationDays>[number
 }
 
 async function main() {
-  const repository = new ModelEpisodeRepository(1, prisma);
+  const repository = new ModelEpisodeRepository(1, prisma, STAGE02_ONLY_ENERGY_MASS);
   const sources = await repository.loadSources("2026-09-23", "2026-09-23");
   const built = buildSimulationDays({
     from: "2026-09-23",

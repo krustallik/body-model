@@ -1,6 +1,7 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { logEvent } from "@/lib/logger";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/db/prisma";
 import { enforceAuthRequestLimit, isTrustedOrigin, originRejected } from "@/modules/auth/access";
@@ -8,11 +9,12 @@ import { runAuthEmailFlow } from "@/modules/auth/email-flow";
 import { reservePublicOtpEmailQuota } from "@/modules/auth/email-quota";
 import { readAuthJson } from "@/modules/auth/http";
 import { createPendingRegistrationUser, removePendingRegistrationCredential } from "@/modules/auth/registration-users";
+import { RegistrationConsentSchema } from "@/modules/auth/registration-consent";
 
 const bodySchema = z.object({
   email: z.string().trim().email().max(320),
   name: z.string().trim().min(1).max(120),
-}).strict();
+}).extend(RegistrationConsentSchema.shape).strict();
 
 export const dynamic = "force-dynamic";
 
@@ -61,6 +63,12 @@ export async function POST(request: Request): Promise<Response> {
           },
         });
       } else {
+        // Consent evidence: the accepted text version and time, with a hash of the address, not the address itself.
+        logEvent("info", "registration_consent_accepted", {
+          consentVersion: parsed.data.consentVersion,
+          acceptedAt: new Date().toISOString(),
+          emailHash: createHash("sha256").update(email).digest("hex").slice(0, 16),
+        });
         await createPendingRegistrationUser(email, parsed.data.name);
         await auth.api.sendVerificationOTP({
           headers: request.headers,

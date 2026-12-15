@@ -5,7 +5,7 @@ const db = vi.hoisted(() => ({ queryRaw: vi.fn(), executeRaw: vi.fn() }));
 vi.mock("@/lib/db/prisma", () => ({ prisma: { $queryRaw: db.queryRaw, $executeRaw: db.executeRaw } }));
 
 import {
-  createCalorieAgentKey, listCalorieAgentKeys, resolveCalorieAgentKey, revokeCalorieAgentKey,
+  CalorieAgentKeyNameTakenError, createCalorieAgentKey, deleteCalorieAgentKey, listCalorieAgentKeys, resolveCalorieAgentKey,
 } from "@/modules/calorie-diary/calorie-agent-keys";
 
 const sha256 = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -69,10 +69,25 @@ describe("calorie agent keys", () => {
     expect(params(db.queryRaw.mock.calls[0]![0])).toContain(42);
   });
 
-  it("revokes only the caller's own active key", async () => {
-    expect(await revokeCalorieAgentKey(42, "k1")).toBe(true);
+  it("lists only live keys: a deleted key is gone and an old revoked one is not shown", async () => {
+    db.queryRaw.mockResolvedValueOnce([]);
+    await listCalorieAgentKeys(42);
+    expect(db.queryRaw.mock.calls[0]![0].strings.join(" ")).toContain('"revokedAt" IS NULL');
+  });
+
+  it("deletes the caller's own key, and no one else's", async () => {
+    expect(await deleteCalorieAgentKey(42, "k1")).toBe(true);
+    expect(db.executeRaw.mock.calls[0]![0].strings.join(" ")).toContain("DELETE FROM");
     db.executeRaw.mockResolvedValueOnce(0);
-    expect(await revokeCalorieAgentKey(7, "k1")).toBe(false);
+    expect(await deleteCalorieAgentKey(7, "k1")).toBe(false);
     expect(params(db.executeRaw.mock.calls[0]![0])).toEqual(expect.arrayContaining([42, "k1"]));
+  });
+
+  it("refuses a name another live key of the profile already has, ignoring case and spaces", async () => {
+    db.queryRaw.mockResolvedValueOnce([]);
+    await expect(createCalorieAgentKey(42, " ШІ-агент ")).rejects.toBeInstanceOf(CalorieAgentKeyNameTakenError);
+    const sql = db.queryRaw.mock.calls[0]![0];
+    expect(sql.strings.join(" ")).toContain("lower(btrim(name)) = lower(");
+    expect(params(sql)).toContain("ШІ-агент");
   });
 });

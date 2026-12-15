@@ -247,6 +247,7 @@ export function normalizeSearch(text: string): string {
 export function localizedError(error: unknown, uk: boolean): string {
   const message = error instanceof Error ? error.message : "";
   if (/fetch|network/i.test(message)) return uk ? "Не вдалося з’єднатися із сервером. Перевірте мережу й повторіть." : "Could not reach the server. Check your connection and try again.";
+  if (message === "key_name_taken") return uk ? "Ключ з такою назвою вже є. Змініть назву." : "A key with this name already exists. Change the name.";
   if (message === "unauthorized") return uk ? "Увійдіть в обліковий запис, щоб переглянути щоденник." : "Sign in to view your diary.";
   if (message === "catalog_product_unavailable") return uk ? "Продукт з каталогу більше недоступний. Знайдіть його ще раз." : "That catalog product is no longer available. Search for it again.";
   if (message === "quick_entry_amount_locked") return uk ? "Швидкий запис змінити не можна. Видаліть його й додайте знову." : "A quick entry cannot be resized. Remove it and add it again.";

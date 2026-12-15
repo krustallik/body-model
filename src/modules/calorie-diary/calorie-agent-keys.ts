@@ -47,30 +47,43 @@ export async function resolveCalorieAgentKey(token: string): Promise<{ profileId
   return { profileId: record.profileId, keyId: record.id };
 }
 
+export class CalorieAgentKeyNameTakenError extends Error {
+  constructor() { super("a key with this name already exists"); this.name = "CalorieAgentKeyNameTakenError"; }
+}
+
+/** Makes a key. Names are unique per profile, ignoring case and surrounding spaces: a taken name throws. */
 export async function createCalorieAgentKey(profileId: number, name: string): Promise<CalorieAgentKeyView & { token: string }> {
   const credential = newCredential();
   const id = randomUUID();
+  const trimmed = name.trim();
+  // One statement: the row is inserted only when no live key of this profile has the name.
   const rows = await prisma.$queryRaw<CalorieAgentKeyView[]>(Prisma.sql`
     INSERT INTO "CalorieAgentKey" (id, "profileId", "lookupId", "secretHash", name)
-    VALUES (${id}, ${profileId}, ${credential.lookupId}, ${credential.secretHash}, ${name.trim()})
+    SELECT ${id}, ${profileId}, ${credential.lookupId}, ${credential.secretHash}, ${trimmed}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM "CalorieAgentKey"
+      WHERE "profileId" = ${profileId} AND "revokedAt" IS NULL AND lower(btrim(name)) = lower(${trimmed})
+    )
     RETURNING id, name, "createdAt", "lastUsedAt", "revokedAt"
   `);
-  return { ...rows[0]!, token: credential.token };
+  if (!rows[0]) throw new CalorieAgentKeyNameTakenError();
+  return { ...rows[0], token: credential.token };
 }
 
+/** The profile's keys, newest first. A key the owner deleted is gone; a key revoked by an older version is not listed either. */
 export async function listCalorieAgentKeys(profileId: number): Promise<CalorieAgentKeyView[]> {
   return prisma.$queryRaw<CalorieAgentKeyView[]>(Prisma.sql`
     SELECT id, name, "createdAt", "lastUsedAt", "revokedAt"
     FROM "CalorieAgentKey"
-    WHERE "profileId" = ${profileId}
+    WHERE "profileId" = ${profileId} AND "revokedAt" IS NULL
     ORDER BY "createdAt" DESC
   `);
 }
 
-export async function revokeCalorieAgentKey(profileId: number, id: string): Promise<boolean> {
+/** Deletes the caller's own key. The key stops working at once: the next request finds no row. */
+export async function deleteCalorieAgentKey(profileId: number, id: string): Promise<boolean> {
   const count = await prisma.$executeRaw(Prisma.sql`
-    UPDATE "CalorieAgentKey" SET "revokedAt" = NOW()
-    WHERE id = ${id} AND "profileId" = ${profileId} AND "revokedAt" IS NULL
+    DELETE FROM "CalorieAgentKey" WHERE id = ${id} AND "profileId" = ${profileId}
   `);
   return count === 1;
 }

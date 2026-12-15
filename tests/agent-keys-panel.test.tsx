@@ -6,6 +6,8 @@ import { AgentKeysPanel } from "@/app/calorie-diary/diary-agent-keys";
 const TOKEN = "bc_agent_look.secretvalue";
 const written: string[] = [];
 let posts = 0;
+let listed: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }> = [];
+const deletes: string[] = [];
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -14,12 +16,20 @@ function respond(body: unknown, status = 200) {
 beforeEach(() => {
   written.length = 0;
   posts = 0;
+  listed = [];
+  deletes.length = 0;
   vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") {
+      const { id } = JSON.parse(String(init.body)) as { id: string };
+      deletes.push(id);
+      listed = listed.filter((key) => key.id !== id);
+      return respond({ deleted: true });
+    }
     if (init?.method === "POST") {
       posts += 1;
       return respond({ key: { id: "k1", name: "ШІ-агент", createdAt: "2026-12-15T10:00:00Z", lastUsedAt: null, revokedAt: null, token: TOKEN } }, 201);
     }
-    return respond({ keys: [] });
+    return respond({ keys: listed });
   }));
   vi.stubGlobal("ClipboardItem", class { constructor(public items: Record<string, Promise<Blob>>) {} });
   Object.defineProperty(navigator, "clipboard", {
@@ -40,6 +50,34 @@ describe("AgentKeysPanel", () => {
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(document.body.textContent).not.toContain(TOKEN);
     expect(document.body.textContent).not.toContain("Idempotency-Key");
+  });
+
+  it("offers Delete, not Revoke, and a deleted key disappears from the list", async () => {
+    listed = [{ id: "k9", name: "Coach", createdAt: "2026-12-12T10:00:00Z", lastUsedAt: null, revokedAt: null }];
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    render(<AgentKeysPanel uk />);
+    expect(await screen.findByText("Coach")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Відкликати" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Видалити" }));
+    await waitFor(() => expect(deletes).toEqual(["k9"]));
+    await waitFor(() => expect(screen.queryByText("Coach")).toBeNull());
+    expect(document.body.textContent).not.toContain("відкликано");
+  });
+
+  it("does not delete when the owner declines the confirmation", async () => {
+    listed = [{ id: "k9", name: "Coach", createdAt: "2026-12-12T10:00:00Z", lastUsedAt: null, revokedAt: null }];
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    render(<AgentKeysPanel uk />);
+    await screen.findByText("Coach");
+    fireEvent.click(screen.getByRole("button", { name: "Видалити" }));
+    expect(deletes).toEqual([]);
+    expect(screen.getByText("Coach")).toBeTruthy();
+  });
+
+  it("proposes a free name when the default is taken: names stay unique", async () => {
+    listed = [{ id: "k9", name: "ШІ-агент", createdAt: "2026-12-12T10:00:00Z", lastUsedAt: null, revokedAt: null }];
+    render(<AgentKeysPanel uk />);
+    await waitFor(() => expect((screen.getByLabelText("Назва ключа") as HTMLInputElement).value).toBe("ШІ-агент 2"));
   });
 
   it("copies the same key again instead of making another one", async () => {

@@ -1,12 +1,12 @@
 import { z } from "zod";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
-import { createCalorieAgentKey, listCalorieAgentKeys, revokeCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
+import { CalorieAgentKeyNameTakenError, createCalorieAgentKey, deleteCalorieAgentKey, listCalorieAgentKeys } from "@/modules/calorie-diary/calorie-agent-keys";
 
 export const dynamic = "force-dynamic";
 
 const CreateSchema = z.object({ name: z.string().trim().min(1).max(80) }).strict();
-const RevokeSchema = z.object({ id: z.string().min(1).max(36) }).strict();
+const DeleteSchema = z.object({ id: z.string().min(1).max(36) }).strict();
 
 export async function GET(request: Request): Promise<Response> {
   const principal = await getSessionPrincipal(request);
@@ -22,8 +22,13 @@ export async function POST(request: Request): Promise<Response> {
   if (body instanceof Response) return body;
   const parsed = CreateSchema.safeParse(body);
   if (!parsed.success) return validationResponse(parsed.error);
-  const key = await createCalorieAgentKey(principal.profileId, parsed.data.name);
-  return Response.json({ key }, { status: 201, headers: { "cache-control": "no-store" } });
+  try {
+    const key = await createCalorieAgentKey(principal.profileId, parsed.data.name);
+    return Response.json({ key }, { status: 201, headers: { "cache-control": "no-store" } });
+  } catch (error) {
+    if (error instanceof CalorieAgentKeyNameTakenError) return Response.json({ error: "key_name_taken" }, { status: 409 });
+    throw error;
+  }
 }
 
 export async function DELETE(request: Request): Promise<Response> {
@@ -32,8 +37,8 @@ export async function DELETE(request: Request): Promise<Response> {
   if (!isTrustedOrigin(request)) return originRejected();
   const body = await readJson(request);
   if (body instanceof Response) return body;
-  const parsed = RevokeSchema.safeParse(body);
+  const parsed = DeleteSchema.safeParse(body);
   if (!parsed.success) return validationResponse(parsed.error);
-  const revoked = await revokeCalorieAgentKey(principal.profileId, parsed.data.id);
-  return revoked ? Response.json({ revoked: true }) : Response.json({ error: "not_found" }, { status: 404 });
+  const deleted = await deleteCalorieAgentKey(principal.profileId, parsed.data.id);
+  return deleted ? Response.json({ deleted: true }) : Response.json({ error: "not_found" }, { status: 404 });
 }

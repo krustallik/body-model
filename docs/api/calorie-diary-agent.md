@@ -5,7 +5,7 @@ Settings → Profile → nutrition tab, section "AI agent key". The same key wor
 both methods below. Keys issued before the read endpoint existed keep working without
 reissue.
 
-The key is refused with `401` when it is unknown, revoked, or the owner's email is not
+The key is refused with `401` when it is unknown, deleted, or the owner's email is not
 verified.
 
 ## Write: add a quick entry
@@ -81,7 +81,7 @@ Errors:
 | Status | Body | Meaning |
 | --- | --- | --- |
 | 400 | `{ "error": "validation_error", "details": [...] }` | Bad or impossible date, reversed range, range over 366 days, unknown or repeated parameter |
-| 401 | `{ "error": "unauthorized" }` | Key unknown, revoked, or the owner's email is not verified |
+| 401 | `{ "error": "unauthorized" }` | Key unknown, deleted, or the owner's email is not verified |
 | 429 | `{ "error": "rate_limited" }` with `Retry-After` | Too many calls for this key |
 | 500 | `{ "error": "internal_error" }` | Unexpected server error |
 
@@ -95,7 +95,7 @@ A Claude account on the free plan cannot run code or reach the internet from its
 connector**: a remote MCP server that Anthropic's cloud calls. BodyCast serves one for the same diary and the same agent key.
 
 - **URL:** `https://bodycast.ihorhub.eu/mcp/<agentKey>`. The key is part of the URL and is the whole authentication, so the
-  URL is a secret: whoever has it reads and edits the diary. Do not post it. Revoking the key in the app stops the
+  URL is a secret: whoever has it reads and edits the diary. Do not post it. Deleting the key in the app stops the
   connector at once (`401`).
 - **Transport:** MCP over Streamable HTTP, stateless: `POST` with a JSON-RPC message, a JSON answer, no sessions, no streaming.
   `GET`, `DELETE` and the browser preflight answer `405`; there is no CORS, and a JSON-RPC batch is refused (one message per request, so one request is one use of the budget). The body is limited to 64 KiB (`413`), the content type must be `application/json` (`415`). `401` and `429` carry a JSON-RPC error body.

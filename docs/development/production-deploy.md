@@ -135,6 +135,15 @@ Owner-confirmed serving modes:
   remains in maintenance and the prior app stays isolated for the reviewed
   database cutback path; it is never reattached to a potentially incompatible
   schema automatically. Other manifests retain their existing serve flow.
+  **Same-SHA limit (observed 2026-12-15):** for the Training session-context manifest the cutover
+  accepts only a V3 handoff marker. A migration run at SHA S leaves a V2 `schema-applied` marker for S, and
+  the handoff treats a candidate equal to S as `not-needed`, so the marker stays V2 and the cutover stops
+  with "Training migration-free serving requires a Training V3 handoff marker." The candidate was staged
+  and healthy, traffic stayed in maintenance, and the V2 marker had advanced to `app-ready`. Do not serve
+  the migration SHA itself. After the migration, merge one descendant commit that changes only
+  non-runtime paths (for example `docs/`) and serve that SHA: the handoff then writes the V3 marker. If a
+  failed serve already advanced the V2 marker to `app-ready`, restore the exact `schema-applied` marker
+  from its `.blue-green-backup.*` copy first, because the handoff admits only `schema-applied`.
 - `serve_recovered_v4=true` with `non_serving_deploy=false` and confirmation
   `serve-after-current-v4-recovery` is reserved for an already completed,
   separately authorized no-app V4 recovery. It does not run Prisma migrations;

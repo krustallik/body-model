@@ -97,8 +97,8 @@ describe("HealthSyncPreferencesPatchSchema", () => {
     }).success).toBe(false);
   });
 
-  it("defines exactly twelve switches with include-all defaults", () => {
-    expect(Object.keys(HEALTH_SYNC_PREFERENCE_DEFAULTS)).toHaveLength(12);
+  it("defines exactly thirteen switches with include-all defaults", () => {
+    expect(Object.keys(HEALTH_SYNC_PREFERENCE_DEFAULTS)).toHaveLength(13);
     expect(Object.values(HEALTH_SYNC_PREFERENCE_DEFAULTS).every(Boolean)).toBe(true);
   });
 });

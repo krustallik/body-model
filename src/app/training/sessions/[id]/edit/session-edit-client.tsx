@@ -463,6 +463,11 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   async function removeExercise(exercise: StrengthSessionExerciseDto) {
     if (sessionActionsBlocked) return;
     const hasSets = exercise.sets.length > 0;
+    const name = exercise.snapshotExerciseName;
+    // Both paths lose something the person did not ask to lose silently: ask first.
+    if (!window.confirm(hasSets
+      ? (uk ? `Завершити «${name}» і пропустити решту запланованих підходів?` : `Finish “${name}” and skip the remaining planned sets?`)
+      : (uk ? `Видалити вправу «${name}» з тренування?` : `Delete “${name}” from this workout?`))) return;
     if (hasSets) {
       if (session?.programId === null || exercise.plannedSets <= exercise.sets.length) {
         setError(uk

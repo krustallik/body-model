@@ -112,6 +112,10 @@ Every page and API route requires a signed-in user unless it is on the public li
 - Reuse shared components (`AppNav`, `HelpTip`, existing inputs/buttons/dialogs) before inventing primitives.
 - Do not introduce generic AI dashboard aesthetics that conflict with BodyCast.
 
+## Confirmation before destruction
+
+- Anything the UI deletes, removes, archives, revokes, rejects or clears asks first with a confirmation the person answers (`window.confirm`, naming what goes). No single tap removes data, including a row in an editor draft. `tests/destructive-confirmation-architecture.test.ts` fails when a UI file sends a `DELETE` without `confirm(` or a listed handler loses its prompt; a new destructive action joins its list.
+
 ## UI/UX workflow
 
 1. Inspect the target route, neighboring screens, spacing/hierarchy, and desktop/mobile behavior before editing.

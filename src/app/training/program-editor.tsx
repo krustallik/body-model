@@ -381,6 +381,8 @@ export function ProgramEditorClient({
   }
 
   function removeExercise(index: number) {
+    const name = exercises[index]?.catalogName ?? "";
+    if (!window.confirm(uk ? `Прибрати вправу «${name}» з програми?` : `Remove “${name}” from the program?`)) return;
     setExercises((current) => current.filter((_, i) => i !== index));
   }
 

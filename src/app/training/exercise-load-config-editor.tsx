@@ -436,7 +436,7 @@ export function ExerciseLoadConfigEditor({
             : legacyDefault && <p className={styles.loadConfigNote}>{uk ? "Зараз діє базове правило цієї вправи." : "The exercise's built-in rule is currently in use."}</p>}
           {error && <p className={styles.accountingError} role="alert">{error}</p>}
           <div className={styles.formActions}>
-            {current && <button type="button" className={styles.textButton} disabled={busy} onClick={() => void save(null)}>{uk ? "Очистити власне правило" : "Clear custom rule"}</button>}
+            {current && <button type="button" className={styles.textButton} disabled={busy} onClick={() => { if (window.confirm(uk ? "Очистити власне правило для цієї вправи?" : "Clear the custom rule for this exercise?")) void save(null); }}>{uk ? "Очистити власне правило" : "Clear custom rule"}</button>}
             <button type="button" className={styles.primaryButton} disabled={busy} onClick={saveSelected}>
               {busy ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти правило" : "Save load rule")}
             </button>

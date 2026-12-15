@@ -103,6 +103,7 @@ export function ProfileApiKeys() {
   }
 
   async function revokeKey(key: ApiKeyRecord) {
+    if (!window.confirm(uk ? `Відкликати ключ «${key.name}»? Застосунок із цим ключем одразу втратить доступ.` : `Revoke the key “${key.name}”? Anything using it loses access at once.`)) return;
     setPending(key.id);
     setError(null);
     setNotice(null);

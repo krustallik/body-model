@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { buildAgentPrompt } from "./agent-prompt";
 import { localizedError, responseJson } from "./diary-shared";
 import styles from "./diary.module.css";
 
 type AgentKey = { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null };
 
-const ENDPOINT = "/api/v1/agent/calorie-diary";
-
-// Keys for an AI agent that may only add quick entries to this diary. A key is shown once; only its hash is kept.
+// Keys for an AI agent. A key is shown once; only its hash is kept. The page never shows the agent instruction:
+// one button makes a key when there is none yet and copies the instruction together with that key.
 export function AgentKeysPanel({ uk }: { uk: boolean }) {
   const [keys, setKeys] = useState<AgentKey[] | null>(null);
   const [name, setName] = useState(uk ? "ШІ-агент" : "AI agent");
-  const [created, setCreated] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [fallback, setFallback] = useState<string | null>(null);
   const [error, setError] = useState("");
+  // The key made in this visit: pressing the button again copies the same key instead of making another one.
+  const token = useRef<string | null>(null);
   const dateFormat = new Intl.DateTimeFormat(uk ? "uk-UA" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
 
   const load = useCallback(() => fetch("/api/v1/calorie-agent-keys", { cache: "no-store" })
@@ -29,19 +32,42 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     return () => { current = false; };
   }, [uk]);
 
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    setBusy(true); setError(""); setCreated(null);
-    try {
+  async function obtainPrompt(): Promise<string> {
+    if (!token.current) {
       const body = await responseJson<{ key: AgentKey & { token: string } }>(await fetch("/api/v1/calorie-agent-keys", {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: trimmed }),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.trim() }),
       }));
-      setCreated(body.key.token);
-      await load();
+      token.current = body.key.token;
+      void load();
+    }
+    return buildAgentPrompt(window.location.origin, token.current);
+  }
+
+  async function copyPrompt(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!name.trim()) return;
+    setBusy(true); setError(""); setCopied(false); setFallback(null);
+    // The clipboard write starts inside the click and receives its text later, so Safari still accepts it after the request.
+    const prompt = obtainPrompt();
+    prompt.catch(() => undefined);
+    try {
+      if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": prompt.then((text) => new Blob([text], { type: "text/plain" })) })]);
+      } else if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(await prompt);
+      } else {
+        throw new Error("clipboard_unavailable");
+      }
+      setCopied(true);
     } catch (caught) {
-      setError(localizedError(caught, uk));
+      // The key is shown once, so when only the copying failed the text is put on the page instead of being lost.
+      const text = await prompt.catch(() => null);
+      if (text) {
+        setFallback(text);
+        setError(uk ? "Браузер не дав скопіювати сам. Виділіть текст нижче й скопіюйте його." : "The browser did not allow copying. Select the text below and copy it.");
+      } else {
+        setError(localizedError(caught, uk));
+      }
     } finally {
       setBusy(false);
     }
@@ -60,34 +86,22 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     }
   }
 
-  const routes = [
-    ["POST", ENDPOINT, uk ? "додати запис" : "add an entry"],
-    ["GET", `${ENDPOINT}?from=YYYY-MM-DD&to=YYYY-MM-DD`, uk ? "читати період" : "read a period"],
-    ["GET", `${ENDPOINT}/entries/{id}`, uk ? "один запис" : "one entry"],
-    ["PATCH", `${ENDPOINT}/entries/{id}`, uk ? "змінити запис" : "change an entry"],
-    ["DELETE", `${ENDPOINT}/entries/{id}`, uk ? "видалити запис" : "delete an entry"],
-    ["GET", `${ENDPOINT}/norms`, uk ? "норми КБЖУ і клітковини" : "calorie, macro and fibre norms"],
-  ].map(([method, path, note]) => `${method.padEnd(6)} ${path}  # ${note}`).join("\n");
-  const active = keys?.filter((key) => !key.revokedAt) ?? [];
-  const example = `curl -X POST ${ENDPOINT} \\\n  -H "Authorization: Bearer <ключ>" \\\n  -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: $(uuidgen)" \\\n  -d '{"name":"Яблуко 100 г","caloriesKcal":52,"proteinG":0.3,"fatG":0.2,"carbsG":14,"fibreG":2.4,"mealSlot":"snack"}'`;
-
   return (
     <details className={styles.agentPanel}>
       <summary>{uk ? "Ключ для ШІ-агента" : "AI agent key"}</summary>
       <p className={styles.hint}>{uk
-        ? "Агент із цим ключем може додавати, читати, змінювати й видаляти будь-які записи вашого щоденника та читати ваші норми КБЖУ й клітковини. Записи, які він додає, позначаються як від ШІ. Клітковину агент бачить і враховує завжди, навіть якщо в профілі її облік вимкнено. Ключ можна відкликати в будь-який час."
-        : "An agent with this key can add, read, change and delete any entry in your diary, and read your calorie, macro and fibre norms. Entries it adds are marked as AI-written. The agent always sees and counts fibre, even when fibre tracking is off in your profile. You can revoke the key at any time."}</p>
-      <form className={styles.agentForm} onSubmit={(event) => void create(event)}>
+        ? "Агент із ключем читає, додає, змінює й видаляє записи щоденника та бачить ваші норми КБЖУ й клітковини. Ключ можна відкликати в будь-який час."
+        : "An agent with the key reads, adds, changes and deletes diary entries and sees your calorie, macro and fibre norms. You can revoke the key at any time."}</p>
+      <ol className={styles.agentSteps}>
+        <li>{uk ? "Натисніть кнопку: вона створить ключ і скопіює готовий промпт разом із ним." : "Press the button: it makes a key and copies a ready prompt together with it."}</li>
+        <li>{uk ? "Вставте це в чат свого агента. Більше нічого не потрібно." : "Paste it into your agent’s chat. Nothing else is needed."}</li>
+      </ol>
+      <form className={styles.agentForm} onSubmit={(event) => void copyPrompt(event)}>
         <label>{uk ? "Назва ключа" : "Key name"}<input value={name} maxLength={80} onChange={(event) => setName(event.target.value)} /></label>
-        <button type="submit" className={styles.primaryButton} disabled={busy || !name.trim()}>{uk ? "Згенерувати ключ" : "Generate key"}</button>
+        <button type="submit" className={styles.primaryButton} disabled={busy || !name.trim()}>{uk ? "Скопіювати промпт з ключем" : "Copy prompt with key"}</button>
       </form>
-      {created && (
-        <div className={styles.agentToken} role="status">
-          <p>{uk ? "Скопіюйте ключ зараз. Більше ми його не покажемо." : "Copy the key now. We will not show it again."}</p>
-          <code>{created}</code>
-          <button type="button" className={styles.secondaryButton} onClick={() => void navigator.clipboard?.writeText(created)}>{uk ? "Копіювати" : "Copy"}</button>
-        </div>
-      )}
+      {copied && <p className={styles.agentCopied} role="status">{uk ? "Скопійовано. Вставте в чат агента. Ключ більше не показується; повторне натискання копіює той самий ключ, доки сторінка відкрита." : "Copied. Paste it into the agent’s chat. The key is not shown again; pressing the button again copies the same key while this page stays open."}</p>}
+      {fallback && <textarea className={styles.agentFallback} readOnly rows={5} value={fallback} aria-label={uk ? "Промпт для агента" : "Agent prompt"} onFocus={(event) => event.currentTarget.select()} />}
       {error && <p className={styles.error} role="alert">{error}</p>}
       {keys !== null && (
         <ul className={styles.agentKeys}>
@@ -101,14 +115,6 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
             </li>
           ))}
         </ul>
-      )}
-      {active.length > 0 && (
-        <details className={styles.agentExample}>
-          <summary>{uk ? "Як це використати" : "How to use it"}</summary>
-          <p className={styles.hint}>{uk ? `Запит приймає назву, КБЖУ та клітковину (fibreG, г) на порцію. Клітковина для агента обов’язкова, 0 — це справжній нуль. Без неї запис не зберігається, а агент отримує інструкцію, що саме додати. Замініть <ключ> на ключ вище.` : "The request takes a name, the macros and fibre (fibreG, g) of the portion. Fibre is required for an agent, and 0 is a real zero. Without it nothing is saved and the agent gets an instruction on what to add. Replace <ключ> with the key above."}</p>
-          <pre>{example}</pre>
-          <pre>{routes}</pre>
-        </details>
       )}
     </details>
   );

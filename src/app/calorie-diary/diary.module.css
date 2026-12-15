@@ -404,13 +404,12 @@
 .agentForm { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin-top: .8rem; }
 .agentForm label { display: grid; gap: .3rem; flex: 1 1 14rem; color: var(--text-secondary); font-size: .88rem; font-weight: 600; }
 .agentForm input { min-height: 2.6rem; padding: .5rem .7rem; color: var(--text); background: var(--inset); border: 1px solid var(--border-strong); border-radius: .55rem; }
-.agentToken { display: grid; gap: .5rem; margin-top: .8rem; padding: .7rem .8rem; background: var(--inset); border: 1px solid var(--primary); border-radius: .55rem; }
-.agentToken code { overflow-wrap: anywhere; font-size: .86rem; }
+.agentSteps { display: grid; gap: .3rem; margin: .7rem 0 0; padding-left: 1.2rem; color: var(--text-secondary); font-size: .92rem; }
+.agentCopied { margin: .7rem 0 0; padding: .6rem .8rem; color: var(--text); font-size: .9rem; background: var(--inset); border: 1px solid var(--primary); border-radius: .55rem; }
+.agentFallback { box-sizing: border-box; width: 100%; margin-top: .7rem; padding: .6rem .7rem; color: var(--text-secondary); font: inherit; font-size: .72rem; line-height: 1.35; background: var(--inset); border: 1px solid var(--border-strong); border-radius: .55rem; resize: vertical; }
 .agentKeys { display: grid; gap: .4rem; margin: .8rem 0 0; padding: 0; list-style: none; }
 .agentKeys li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem 0; border-bottom: 1px solid var(--border); }
 .agentKeys small { color: var(--text-muted); }
-.agentExample { margin-top: .8rem; }
-.agentExample pre { overflow-x: auto; padding: .7rem; background: var(--inset); border-radius: .55rem; font-size: .8rem; white-space: pre; }
 
 /* Fibre has its own colour, a violet no macro uses (calories green, protein amber, fat magenta, carbs cyan), so it reads as fibre at a glance. */
 .fibreInline, .fibreLine, .previewValues, .mealMacros { --fibre: #9b87f5; }

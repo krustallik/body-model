@@ -98,7 +98,7 @@ connector**: a remote MCP server that Anthropic's cloud calls. BodyCast serves o
   URL is a secret: whoever has it reads and edits the diary. Do not post it. Revoking the key in the app stops the
   connector at once (`401`).
 - **Transport:** MCP over Streamable HTTP, stateless: `POST` with a JSON-RPC message, a JSON answer, no sessions, no streaming.
-  `GET` and `DELETE` answer `405`. The body is limited to 64 KiB (`413`), the content type must be `application/json` (`415`).
+  `GET`, `DELETE` and the browser preflight answer `405`; there is no CORS, and a JSON-RPC batch is refused (one message per request, so one request is one use of the budget). The body is limited to 64 KiB (`413`), the content type must be `application/json` (`415`). `401` and `429` carry a JSON-RPC error body.
 - **Limit:** the same per-key budget as the REST routes, 60 requests per minute (`429` with `retry-after`).
 - **Tools** (the same operations as the REST routes, through one shared module, `agent-operations.ts`):
 

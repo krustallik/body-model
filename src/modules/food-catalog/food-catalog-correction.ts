@@ -10,6 +10,16 @@ export const MIN_SIMILARITY = 0.45;
 /** Words shorter than this are never corrected. */
 export const MIN_CORRECTED_LENGTH = 4;
 
+/** The four knobs of a correction. The defaults are calibrated for the product catalog; another vocabulary passes its own. */
+export type CorrectionThresholds = { commonWord: number; minCorrectionFreq: number; minSimilarity: number; minLength: number };
+
+export const CATALOG_THRESHOLDS: CorrectionThresholds = {
+  commonWord: COMMON_WORD,
+  minCorrectionFreq: MIN_CORRECTION_FREQ,
+  minSimilarity: MIN_SIMILARITY,
+  minLength: MIN_CORRECTED_LENGTH,
+};
+
 /** Classic edit distance (insert, delete, substitute), iterative with two rows. */
 export function editDistance(a: string, b: string): number {
   let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
@@ -30,11 +40,16 @@ export function editDistance(a: string, b: string): number {
  * 2. a frequent word one edit away (a single wrong, missing or extra letter), the most used one.
  * Common words, short words and words without a close frequent neighbour stay as typed.
  */
-export function chooseCorrection(typed: string, ownFreq: number, candidates: CorrectionCandidate[]): string {
-  if (typed.length < MIN_CORRECTED_LENGTH || ownFreq >= COMMON_WORD) return typed;
-  const eligible = candidates.filter((c) => c.word !== typed && c.freq >= MIN_CORRECTION_FREQ && c.freq > ownFreq);
+export function chooseCorrection(
+  typed: string,
+  ownFreq: number,
+  candidates: CorrectionCandidate[],
+  thresholds: CorrectionThresholds = CATALOG_THRESHOLDS,
+): string {
+  if (typed.length < thresholds.minLength || ownFreq >= thresholds.commonWord) return typed;
+  const eligible = candidates.filter((c) => c.word !== typed && c.freq >= thresholds.minCorrectionFreq && c.freq > ownFreq);
   const bySimilarity = eligible
-    .filter((c) => c.sim >= MIN_SIMILARITY)
+    .filter((c) => c.sim >= thresholds.minSimilarity)
     .sort((x, y) => (y.sim + 0.05 * Math.log(y.freq)) - (x.sim + 0.05 * Math.log(x.freq)));
   if (bySimilarity.length > 0) return bySimilarity[0].word;
   const oneEdit = eligible

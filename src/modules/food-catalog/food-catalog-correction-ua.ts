@@ -6,18 +6,23 @@
  * The rule is deliberately narrow, because a wrong correction returns a different food than the one typed:
  * - the typed word must be a Ukrainian word of at least four letters that is not in the vocabulary at all (a word the
  *   glossary knows is never corrected, so `кефір` stays `кефір`);
- * - the correction is exactly one edit away: a wrong, missing, extra or swapped letter (optimal string alignment);
+ * - the correction is one edit away on the keyboard (ua-keyboard.ts): a wrong, missing, extra or swapped letter costs
+ *   1, and a letter replaced by a neighbouring key costs 0.5;
  * - the candidate must have been seen at least UA_TYPO_RULE.minFreq times;
- * - the most frequent candidate wins only when no other candidate is at least a third as frequent as it.
+ * - the nearest candidate wins, then the most frequent one; it is taken only when no other candidate at the same
+ *   distance is at least a third as frequent as it.
  *
- * Measured offline on 492 generated typos of glossary words (see the QA notes in the PR): 82% corrected, 2% wrong.
- * A word that is correct but absent from the glossary can still be changed when a glossary word one edit away is
- * frequent; the glossary's own odd words (such as `яице`) make that happen most often.
+ * Measured offline on the glossary (≈490 typos per set): random typos 80% corrected, 3.7% wrong; keyboard-realistic
+ * typos 83.5% corrected, 3.2% wrong. A correct word absent from the glossary can still be changed when a glossary word
+ * one edit away is frequent; the glossary's own odd words (such as `яице`) make that happen most often.
  */
+
+import { typingDistance } from './ua-keyboard';
 
 export type UkrainianCandidate = { word: string; freq: number };
 
-export const UA_TYPO_RULE = { minLength: 4, minFreq: 2, margin: 3 } as const;
+/** Largest typing distance accepted: one ordinary edit, or two replacements by neighbouring keys. */
+export const UA_TYPO_RULE = { minLength: 4, minFreq: 2, margin: 3, maxCost: 1 } as const;
 
 const UKRAINIAN_WORD = /^[а-щьюяіїєґ']+$/;
 
@@ -26,27 +31,15 @@ export function isUkrainianWord(word: string): boolean {
   return UKRAINIAN_WORD.test(word);
 }
 
-/** Optimal string alignment distance: insert, delete, substitute, and swap of two neighbouring letters. */
-export function editDistanceWithSwap(a: string, b: string): number {
-  const rows: number[][] = [];
-  for (let i = 0; i <= a.length; i += 1) rows.push(Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
-  for (let i = 1; i <= a.length; i += 1) {
-    for (let j = 1; j <= b.length; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let value = Math.min(rows[i - 1][j] + 1, rows[i][j - 1] + 1, rows[i - 1][j - 1] + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) value = Math.min(value, rows[i - 2][j - 2] + 1);
-      rows[i][j] = value;
-    }
-  }
-  return rows[a.length][b.length];
-}
-
 /** The corrected word, or the typed word unchanged. */
 export function chooseUkrainianCorrection(typed: string, ownFreq: number, candidates: UkrainianCandidate[]): string {
   if (!isUkrainianWord(typed) || typed.length < UA_TYPO_RULE.minLength || ownFreq > 0) return typed;
-  const neighbours = candidates.filter((c) => c.word !== typed && c.freq >= UA_TYPO_RULE.minFreq && editDistanceWithSwap(typed, c.word) === 1);
-  if (neighbours.length === 0) return typed;
-  const best = neighbours.reduce((top, candidate) => (candidate.freq > top.freq ? candidate : top));
-  const contested = neighbours.some((c) => c !== best && c.freq * UA_TYPO_RULE.margin >= best.freq);
+  const scored = candidates
+    .filter((c) => c.word !== typed && c.freq >= UA_TYPO_RULE.minFreq && Math.abs(c.word.length - typed.length) <= 1)
+    .map((c) => ({ ...c, distance: typingDistance(typed, c.word) }))
+    .filter((c) => c.distance <= UA_TYPO_RULE.maxCost + 1e-9);
+  if (scored.length === 0) return typed;
+  const best = scored.reduce((top, c) => (c.distance < top.distance || (c.distance === top.distance && c.freq > top.freq) ? c : top));
+  const contested = scored.some((c) => c !== best && c.distance <= best.distance && c.freq * UA_TYPO_RULE.margin >= best.freq);
   return contested ? typed : best.word;
 }

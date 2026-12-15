@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chooseCorrection, CATALOG_THRESHOLDS } from "@/modules/food-catalog/food-catalog-correction";
-import { chooseUkrainianCorrection, editDistanceWithSwap, isUkrainianWord } from "@/modules/food-catalog/food-catalog-correction-ua";
+import { chooseUkrainianCorrection, isUkrainianWord } from "@/modules/food-catalog/food-catalog-correction-ua";
+import { areKeyNeighbours, typingDistance } from "@/modules/food-catalog/ua-keyboard";
 
 const near = (word: string, freq: number) => ({ word, freq });
 
@@ -46,10 +47,22 @@ describe("Ukrainian typo correction", () => {
   });
 
   it("measures one edit, a swap as one, and anything further as its full distance", () => {
-    expect(editDistanceWithSwap("шоклад", "шоколад")).toBe(1);
-    expect(editDistanceWithSwap("ab", "ba")).toBe(1);
-    expect(editDistanceWithSwap("кот", "код")).toBe(1);
-    expect(editDistanceWithSwap("abc", "xyz")).toBe(3);
+    expect(typingDistance("шоклад", "шоколад")).toBe(1);
+    expect(typingDistance("ab", "ba")).toBe(1);
+    expect(typingDistance("кот", "код")).toBe(1);
+    expect(typingDistance("abc", "xyz")).toBe(3);
+  });
+
+  it("knows the keyboard neighbours of the Ukrainian layout", () => {
+    expect(areKeyNeighbours("т", "р")).toBe(true); // home-row neighbour across the bottom and home rows
+    expect(areKeyNeighbours("е", "к")).toBe(true); // next to each other in the top row
+    expect(areKeyNeighbours("а", "я")).toBe(false); // far apart
+    expect(areKeyNeighbours("а", "а")).toBe(false); // the same key is not a neighbour of itself
+    expect(typingDistance("кефіт", "кефір")).toBe(0.5);
+  });
+
+  it("prefers the candidate reached by a neighbouring-key slip over a more frequent one one edit away", () => {
+    expect(chooseUkrainianCorrection("кефіт", 0, [near("кефіти", 900), near("кефір", 10)])).toBe("кефір");
   });
 
   it("leaves the catalog correction as it was: default thresholds are the catalog's", () => {

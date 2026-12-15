@@ -1,0 +1,1 @@
+CREATE INDEX food_word_translation_ua_vocab_gist_idx ON food_word_translation_ua_vocab USING gist (word gist_trgm_ops);

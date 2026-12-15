@@ -130,10 +130,11 @@ export class CalorieDiaryRepository {
 
   // Foods this profile logged before, newest first, one per distinct snapshot. A food that still matches a catalog
   // row exactly carries that row's id and portions, so logging it again reuses the catalog product instead of
-  // creating a new profile product each time.
+  // creating a new profile product each time. Entries an AI agent wrote are left out: neither the list nor the last
+  // amount follows them, so the amount is always the one the person typed last.
   async recent(profileId: number, limit = 30): Promise<DiaryRecentProduct[]> {
     const rows = await this.client.calorieDiaryEntry.findMany({
-      where: { profileId },
+      where: { profileId, source: { not: AI_QUICK_SOURCE } },
       orderBy: { id: "desc" },
       take: 300,
       select: { name: true, brand: true, barcode: true, unit: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true, fibreGPer100: true, fibreUntracked: true },
@@ -174,7 +175,7 @@ export class CalorieDiaryRepository {
     // One row per (name, brand, barcode) is enough, since the newest entry of a food is the newest of its own combination.
     // The row order is not relied on: each food keeps the entry that ranks highest.
     const lastRows = await this.client.calorieDiaryEntry.findMany({
-      where: { profileId, name: { in: names } },
+      where: { profileId, name: { in: names }, source: { not: AI_QUICK_SOURCE } },
       distinct: ["name", "brand", "barcode"],
       orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       select: { id: true, date: true, createdAt: true, name: true, brand: true, barcode: true, unit: true, amount: true, portionLabel: true, portionCount: true },

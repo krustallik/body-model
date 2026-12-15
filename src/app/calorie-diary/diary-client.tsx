@@ -62,12 +62,16 @@ export function CalorieDiaryClient() {
   const actionKeys = useRef(new Map<string, { signature: string; key: string }>());
   const hasMissing = useMemo(() => entries.some((entry) => [entry.caloriesKcal, entry.proteinG, entry.fatG, entry.carbsG].some((value) => value === null)), [entries]);
 
-  const loadDiary = useCallback(async () => {
+  // Loading a date from scratch clears the list. A reload after an add, edit or delete (inPlace) keeps the rows and totals
+  // on screen until the new ones arrive, so the page keeps its height and scroll position.
+  const loadDiary = useCallback(async (inPlace = false) => {
     const sequence = ++loadSequence.current;
-    setLoading(true);
+    if (!inPlace) {
+      setLoading(true);
+      setEntries([]);
+      setTotals(emptyNutrients);
+    }
     setLoadError("");
-    setEntries([]);
-    setTotals(emptyNutrients);
     try {
       const body = await responseJson<DiaryResponse>(await fetch(`/api/v1/calorie-diary?date=${encodeURIComponent(date)}`, { cache: "no-store" }));
       if (sequence !== loadSequence.current) return;
@@ -147,7 +151,7 @@ export function CalorieDiaryClient() {
 
   // After a change the day and the calendar marks are reloaded together.
   async function refreshDay() {
-    await loadDiary();
+    await loadDiary(true);
     void loadActivity(calendarMonthRef.current);
   }
 

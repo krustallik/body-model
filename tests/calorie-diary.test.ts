@@ -137,7 +137,7 @@ describe("calorie diary recent foods", () => {
         .mockResolvedValueOnce([{ productId: "usda-sr-legacy:9003", sortOrder: 0, label: "1 medium", amount: 182 }]),
     };
     const recent = await new CalorieDiaryRepository(client as never).recent(17);
-    expect(client.calorieDiaryEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 17 }, orderBy: { id: "desc" } }));
+    expect(client.calorieDiaryEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 17, source: { not: "ai-quick" } }, orderBy: { id: "desc" } }));
     expect(recent).toEqual([
       { id: "usda-sr-legacy:9003", name: "Apple", brand: null, barcode: null, unit: "g", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, verified: true, portions: [{ sortOrder: 0, label: "1 medium", amount: 182 }] },
       { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcal: 380, proteinG: 13, fatG: 7, carbsG: 68 },
@@ -166,7 +166,7 @@ describe("calorie diary recent foods", () => {
     };
     const recent = await new CalorieDiaryRepository(client as never).recent(17);
     expect(client.calorieDiaryEntry.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { profileId: 17, name: { in: ["Yogurt", "Oats"] } },
+      where: { profileId: 17, name: { in: ["Yogurt", "Oats"] }, source: { not: "ai-quick" } },
       distinct: ["name", "brand", "barcode"],
       orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     }));

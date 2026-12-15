@@ -617,3 +617,29 @@ the next slot rotation until its route state is reviewed and the exact recovery 
 See [the V5 migration runbook](production-migration-v5-runbook.md) for the exact SQL hashes for each
 supported manifest (including the current nine-migration Training set),
 database checks, and recovery details.
+
+## Proxy log redaction for the MCP connector
+
+The calorie diary's MCP connector is served at `/mcp/<agentKey>`, so the request path is a secret. The application never
+logs it. The reverse proxy (the shared Caddy container) writes no access log for the BodyCast site, but Caddy's **error** log
+records the request `uri` whenever the proxy fails (for example, while the upstream is restarting). The shared Caddyfile
+therefore carries one named global log that redacts the connector path in those entries and leaves every other log alone:
+
+```caddyfile
+{
+	log bodycast_mcp_redact {
+		output stderr
+		include http.log.error
+		format filter {
+			wrap json
+			request>uri regexp "^/mcp/[^?]*" "/mcp/REDACTED"
+		}
+	}
+}
+```
+
+Checked with `caddy:2` (v2.11.9): with the block, an error entry for `/mcp/<key>` reads `"uri":"/mcp/REDACTED"`, other paths are
+unchanged, and the default log (startup, TLS, admin) is untouched. A site-level `log` directive does **not** do this: it filters
+only the access log and leaves the error log unfiltered. Do not add an access log to the BodyCast site without the same
+filter. After any change to the shared Caddy configuration, validate and reload it, and probe a failing upstream to confirm no
+`bc_agent_` string reaches `docker logs`.

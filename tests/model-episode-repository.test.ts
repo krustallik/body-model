@@ -5,6 +5,7 @@ import { prepareEpisodeInitialization } from "@/modules/model-episodes/episode-i
 import type { EpisodeCalculation } from "@/modules/model-episodes/episode-calculation";
 import { modelProfile, stableSourceDays } from "./model-episode-fixtures";
 import { observedNutritionProvenance } from "@/modules/model-episodes/nutrition-gap-bridge";
+import { STAGE02_ONLY_ENERGY_MASS } from "@/modules/model-episodes/energy-mass-resolver";
 
 const db = {
   profile: { findUnique: vi.fn() },
@@ -125,7 +126,7 @@ describe("model episode repository mapping", () => {
   });
 
   it("maps profile, active episode, explicit episode, and absence", async () => {
-    const repository = new ModelEpisodeRepository(1, client);
+    const repository = new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS);
     db.profile.findUnique.mockResolvedValue(null);
     await expect(repository.getProfile()).resolves.toBeNull();
     db.profile.findUnique.mockResolvedValue({
@@ -167,7 +168,7 @@ describe("model episode repository mapping", () => {
       postGapObservationDates: ["2026-08-22"],
     })]);
 
-    const status = await new ModelEpisodeRepository(1, client).status();
+    const status = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).status();
     expect(status).toMatchObject({
       productionCurrent: false,
       latestModeledDate: null,
@@ -186,7 +187,7 @@ describe("model episode repository mapping", () => {
     db.dailyModelState.findMany.mockResolvedValue([{
       date: "2026-08-20", status: "complete", updatedAt: new Date("2026-08-21T00:00:00Z"),
     }]);
-    const history = await new ModelEpisodeRepository(1, client).history({ limit: 10, offset: 0 });
+    const history = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).history({ limit: 10, offset: 0 });
     expect(history).toMatchObject({
       days: [],
       unknownIntervals: [],
@@ -209,7 +210,7 @@ describe("model episode repository mapping", () => {
     });
     db.modelUnknownInterval.findMany.mockResolvedValue([]);
 
-    const status = await new ModelEpisodeRepository(1, client).status();
+    const status = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).status();
     expect(status).toMatchObject({
       latestModeledDate: expect.any(String),
       currentPredictedWeightKg: expect.anything(),
@@ -221,7 +222,7 @@ describe("model episode repository mapping", () => {
     db.dailyModelState.findMany.mockResolvedValue([{
       date: "2026-08-20", status: "complete", updatedAt: new Date("2026-08-21T00:00:00Z"),
     }]);
-    const history = await new ModelEpisodeRepository(1, client).history({ limit: 10, offset: 0 });
+    const history = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).history({ limit: 10, offset: 0 });
     expect(history?.days).toHaveLength(1);
   });
 
@@ -233,7 +234,7 @@ describe("model episode repository mapping", () => {
     db.dailyModelState.count.mockResolvedValue(1);
     db.dailyModelState.findFirst.mockResolvedValue({ date: "2026-08-22" });
 
-    const repository = new ModelEpisodeRepository(1, client);
+    const repository = new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS);
     await expect(repository.status()).resolves.toMatchObject({
       productionCurrent: false,
       latestModeledDate: null,
@@ -265,7 +266,7 @@ describe("model episode repository mapping", () => {
     db.heartRateSample.findMany.mockResolvedValue([]);
     db.strengthDiarySession.findMany.mockResolvedValue([]);
     db.stepperReconciliationCandidate.findMany.mockResolvedValue([]);
-    const result = await new ModelEpisodeRepository(1, client)
+    const result = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS)
       .loadSources("2026-08-01", "2026-08-22");
     expect(result.days[0]).toMatchObject({
       bodyFatPercent: 20, walkingDistanceKm: 5.1, strengthTrainingMinutes: 0,
@@ -299,7 +300,7 @@ describe("model episode repository mapping", () => {
     db.activeEnergyEventAlias.findMany.mockResolvedValue([]);
     const resolver = vi.fn().mockResolvedValue(null);
 
-    await new ModelEpisodeRepository(1, client).loadSources("2026-08-22", "2026-08-22");
+    await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).loadSources("2026-08-22", "2026-08-22");
     expect(resolver).not.toHaveBeenCalled();
 
     await new ModelEpisodeRepository(1, client, resolver).loadSources("2026-08-22", "2026-08-22");
@@ -312,7 +313,7 @@ describe("model episode repository mapping", () => {
   });
 
   it("deactivates and creates a fully frozen prepared episode", async () => {
-    const repository = new ModelEpisodeRepository(1, client);
+    const repository = new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS);
     const prepared = prepareEpisodeInitialization({
       profile: modelProfile,
       days: stableSourceDays(),
@@ -335,7 +336,7 @@ describe("model episode repository mapping", () => {
   });
 
   it("persists initialization estimate separately from the applied correction", async () => {
-    const repository = new ModelEpisodeRepository(1, client);
+    const repository = new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS);
     const base = prepareEpisodeInitialization({ profile: modelProfile,
       days: stableSourceDays(), startDate: "2026-08-22" });
     db.modelEpisode.create.mockResolvedValue(record());
@@ -413,7 +414,7 @@ describe("model episode repository mapping", () => {
     // The horizon is read back from the persisted complete days, not copied from the
     // in-memory calculation, so it can never run ahead of the rows actually stored.
     db.dailyModelState.findFirst.mockResolvedValue({ date: "2026-08-22" });
-    const repository = new ModelEpisodeRepository(1, client);
+    const repository = new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS);
     await repository.persistCalculation(3, calculation);
     expect(db.dailyModelState.deleteMany).toHaveBeenCalledWith({
       where: { episodeId: 3, date: { notIn: ["2026-08-22"] } },
@@ -458,7 +459,7 @@ describe("model episode repository mapping", () => {
         recoveryRequired: true,
       }],
     };
-    await new ModelEpisodeRepository(1, client).persistCalculation(
+    await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).persistCalculation(
       3,
       calculation,
       "bodycast-physiology-v4",
@@ -494,7 +495,7 @@ describe("model episode repository mapping", () => {
         id: 2, startDate: "2026-09-05", lastUnknownDate: "2026-09-07", endDate: null,
       }),
     ]);
-    const status = await new ModelEpisodeRepository(1, client).status(3);
+    const status = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).status(3);
     expect(status).toMatchObject({
       continuityStatus: "awaiting-recovery",
       lastResolvedDate: "2026-08-22",
@@ -527,7 +528,7 @@ describe("model episode repository mapping", () => {
         postGapObservationDates: { malformed: true },
       }),
     ]);
-    const history = await new ModelEpisodeRepository(1, client).history({
+    const history = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).history({
       from: "2026-08-31", to: "2026-08-31", limit: 90, offset: 0,
     });
     expect(history).toMatchObject({
@@ -555,7 +556,7 @@ describe("model episode repository mapping", () => {
         ],
       }),
     ]);
-    const history = await new ModelEpisodeRepository(1, client).history({
+    const history = await new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS).history({
       episodeId: 3, from: "2026-08-01", to: "2026-08-15", limit: 90, offset: 0,
     });
     expect(history?.days).toHaveLength(3);
@@ -578,7 +579,7 @@ describe("model episode repository mapping", () => {
       dynamicRmrKcalPerDay: 1_690,
       energyExpenditureKcal: 2_450,
     });
-    const repository = new ModelEpisodeRepository(1, client);
+    const repository = new ModelEpisodeRepository(1, client, STAGE02_ONLY_ENERGY_MASS);
     await expect(repository.status()).resolves.toMatchObject({
       episodeId: 3,
       daysModeled: 10,

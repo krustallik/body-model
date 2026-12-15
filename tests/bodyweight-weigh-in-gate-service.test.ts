@@ -39,8 +39,8 @@ describe("getBodyweightWeighInStatus", () => {
     expect(mocks.getSession).toHaveBeenCalledWith(9, 42, { readOnly: true });
   });
 
-  it("does not gate a planned session, so it can still be started", async () => {
-    mocks.getSession.mockResolvedValue(session({ status: SESSION_STATUS.PLANNED }));
+  it("does not gate a session that is neither active nor completed", async () => {
+    mocks.getSession.mockResolvedValue(session({ status: SESSION_STATUS.CANCELLED }));
     await expect(getBodyweightWeighInStatus(9, 42)).resolves.toEqual({ bodyweightWeighInCurrent: true });
     expect(mocks.listWeighInDates).not.toHaveBeenCalled();
   });

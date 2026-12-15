@@ -7,6 +7,7 @@ import { resolveBodyweightReferenceV2 } from "./bodyweight-reference-v2";
 import type { BodyweightReferenceV1 } from "./load-accounting-v1";
 import { buildMassResolutionIdentity, sha256Canonical } from "./persisted-load-accounting-v1";
 import type { StrengthSessionDto } from "./training.types";
+import { STAGE02_ONLY_ENERGY_MASS } from "@/modules/model-episodes/energy-mass-resolver";
 
 export const STRENGTH_ENERGY_MASS_RESOLUTION_V1 = "bodycast-strength-energy-mass-resolution-v1" as const;
 type MassReference = NonNullable<StrengthSessionDto["activeEnergyMassReference"]>;
@@ -72,7 +73,7 @@ export async function resolveSessionHistoricalMassReferenceV1(
 
   let modelEstimate = null;
   try {
-    const episodes = new ModelEpisodeRepository(profileId, db);
+    const episodes = new ModelEpisodeRepository(profileId, db, STAGE02_ONLY_ENERGY_MASS);
     const episode = await episodes.getAsOf(localDate);
     if (episode && calendarDayIndex(localDate) - calendarDayIndex(episode.startDate) + 1
         <= MAX_HISTORICAL_BODYWEIGHT_REPLAY_DAYS_V1) {

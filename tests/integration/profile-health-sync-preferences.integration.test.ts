@@ -109,9 +109,10 @@ describe("HealthSync Profile preferences PostgreSQL persistence", () => {
       healthSyncPreferences: allPreferences,
     });
 
+    // Sync-sourced switches read as off while phone sync is off, so the update turns sync on first.
     // Resting heart rate needs heart rate: the stored state keeps both on together, as the route enforces.
-    const partialUpdate = { ...allPreferences, heartRate: true, restingHeartRate: true, sleepDuration: true };
-    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { heartRate: true, restingHeartRate: true, sleepDuration: true }))
+    const partialUpdate = { ...allPreferences, healthSyncEnabled: true, heartRate: true, restingHeartRate: true, sleepDuration: true };
+    expect(await repository.patchHealthSyncPreferences(EXISTING_PROFILE_ID, { healthSyncEnabled: true, heartRate: true, restingHeartRate: true, sleepDuration: true }))
       .toMatchObject({ healthSyncPreferences: partialUpdate });
     expect(await repository.get(SECOND_PROFILE_ID)).toMatchObject({
       healthSyncPreferences: HEALTH_SYNC_PREFERENCE_DEFAULTS,

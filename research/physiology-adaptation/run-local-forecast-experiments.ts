@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 import { calculateEpisodeHistory } from "@/modules/model-episodes/episode-calculation";
 import { ModelEpisodeRepository } from "@/modules/model-episodes/model-episode.repository";
+import { STAGE02_ONLY_ENERGY_MASS } from "@/modules/model-episodes/energy-mass-resolver";
 import { buildSimulationDays, eligibleHistoricalDonors } from "@/modules/model-episodes/simulation-input-builder";
 import { analyzeStateContinuity } from "@/modules/model-episodes/unknown-intervals";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
@@ -147,7 +148,7 @@ async function main() {
   if (identity[0]?.database !== LOCAL_DB.database || Number(identity[0]?.port) !== LOCAL_DB.serverPort
       || identity[0]?.user !== LOCAL_DB.user) throw new Error("DB_IDENTITY_GUARD");
 
-  const episodeRepo = new ModelEpisodeRepository(PROFILE_ID, prisma);
+  const episodeRepo = new ModelEpisodeRepository(PROFILE_ID, prisma, STAGE02_ONLY_ENERGY_MASS);
   const episode = await episodeRepo.getActive();
   if (!episode) throw new Error("NO_ACTIVE_EPISODE");
   // Recalculation mutates calibration outputs and latestModeledDate, but the

@@ -1,3 +1,4 @@
+import { prisma } from "@/lib/db/prisma";
 import { ModelEpisodeRepository, type ModelDatabaseClient } from "@/modules/model-episodes/model-episode.repository";
 import { resolveStrengthEnergyMassReferenceV1 } from "@/modules/training/session-mass-reference";
 
@@ -6,5 +7,5 @@ export function createModelEpisodeRepository(
   profileId: number,
   client?: ModelDatabaseClient,
 ): ModelEpisodeRepository {
-  return new ModelEpisodeRepository(profileId, client, resolveStrengthEnergyMassReferenceV1);
+  return new ModelEpisodeRepository(profileId, client ?? prisma, resolveStrengthEnergyMassReferenceV1);
 }

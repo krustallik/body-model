@@ -363,6 +363,20 @@ load_captured_app_identity() {
   export BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA BODYCAST_EXPECTED_ISOLATED_APP_HEALTH
 }
 
+# The caller already supplied the exact captured identity (container ID, image, SHA). Resolve which
+# approved slot that container is, so the assertion inspects the captured container itself instead
+# of the default slot name: once a release has served from bodycast-app-candidate, the captured
+# prior app is that slot and bodycast-app-prod is a different, stale container. An ID that does not
+# resolve to an approved slot leaves the default in place, and the assertion then fails closed.
+resolve_expected_app_slot() {
+  local expected_id="${BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID:-}" resolved_name
+  [[ "$expected_id" =~ ^[a-f0-9]{64}$ ]] || return 0
+  resolved_name="$(docker inspect --format '{{.Name}}' "$expected_id" 2>/dev/null | sed 's#^/##')" || return 0
+  case "$resolved_name" in
+    bodycast-app-prod|"$APP_SLOT_CANDIDATE") APP_CONTAINER="$resolved_name" ;;
+  esac
+}
+
 restore_captured_app_network() {
   local app_identity app_networks maintenance_marker git_dir capture report_path report_text
   local app_id app_image app_sha app_state app_restart attempt backend_containers expected_backend_containers
@@ -527,6 +541,8 @@ if [[ "$MODE" == "--report-preserved-app-isolated" || "$MODE" == "--assert-prese
   fi
   if [[ -z "${BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID:-}" ]]; then
     load_captured_app_identity || exit 1
+  else
+    resolve_expected_app_slot
   fi
   assert_preserved_app_isolated || exit 1
   if [[ "$MODE" == "--report-preserved-app-isolated" ]]; then

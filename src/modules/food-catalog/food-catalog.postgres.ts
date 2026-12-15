@@ -4,6 +4,8 @@ import type { FoodCatalogPortion, FoodCatalogProduct } from './food-catalog.type
 import { normalizeText } from './food-catalog-normalization';
 import type { FoodCatalogSearchRepository } from './food-catalog-search';
 import { chooseCorrection, type CorrectionCandidate } from './food-catalog-correction';
+import { chooseUkrainianCorrection, UA_TYPO_RULE, type UkrainianCandidate } from './food-catalog-correction-ua';
+import { hasCyrillic } from './food-word-translation';
 import { UNITS } from "../calorie-diary/units";
 
 type Queryable = Pick<PrismaClient, '$queryRaw'>;
@@ -81,6 +83,69 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       ORDER BY typed.ord
     `);
     return rows.map((row) => chooseCorrection(row.typed, Number(row.ownFreq), row.candidates ?? []));
+  }
+
+  /**
+   * Ukrainian query words to the source words of the glossary. A phrase that is an ok translation as a whole wins
+   * (`цільні продукти`); otherwise each Cyrillic word is translated on its own: exact, then its nearest Ukrainian word
+   * (typo), then the most frequent word it begins (as the person types). A word with no translation stays as typed, so
+   * a Cyrillic product name can still match. Returns the tokens unchanged when nothing translates.
+   */
+  async translateUaTokens(tokens: string[]): Promise<string[]> {
+    if (!tokens.some(hasCyrillic)) return tokens;
+    const phrase = tokens.join(' ');
+    if (tokens.length > 1) {
+      const whole = await this.prisma.$queryRaw<Array<{ word: string }>>(Prisma.sql`
+        SELECT word FROM food_word_translation
+        WHERE ua = ${phrase} AND status = 'ok'
+        ORDER BY freq DESC, word LIMIT 1
+      `);
+      if (whole[0]) return [whole[0].word];
+    }
+    const out: string[] = [];
+    for (const token of tokens) {
+      out.push(hasCyrillic(token) ? await this.translateUaWord(token) : token);
+    }
+    return out;
+  }
+
+  private async translateUaWord(token: string): Promise<string> {
+    const exact = await this.translationOf(token);
+    if (exact) return exact;
+    // Every frequent vocabulary word one letter shorter or longer, or of the same length. The correction rule checks the
+    // exact distance itself, so this set is complete and needs no trigram ranking.
+    const candidates = await this.prisma.$queryRaw<Array<{ ownFreq: number; candidates: UkrainianCandidate[] }>>(Prisma.sql`
+      SELECT COALESCE((SELECT freq FROM food_word_translation_ua_vocab WHERE word = ${token}), 0) AS "ownFreq",
+             COALESCE((
+               SELECT json_agg(json_build_object('word', v.word, 'freq', v.freq))
+               FROM food_word_translation_ua_vocab AS v
+               WHERE v.freq >= ${UA_TYPO_RULE.minFreq} AND length(v.word) BETWEEN ${token.length - 1} AND ${token.length + 1}
+             ), '[]'::json) AS candidates
+    `);
+    const corrected = chooseUkrainianCorrection(token, Number(candidates[0]?.ownFreq ?? 0), candidates[0]?.candidates ?? []);
+    if (corrected !== token) {
+      const viaCorrection = await this.translationOf(corrected);
+      if (viaCorrection) return viaCorrection;
+    }
+    if (token.length >= 3) {
+      const begins = await this.prisma.$queryRaw<Array<{ word: string }>>(Prisma.sql`
+        SELECT word FROM food_word_translation_ua_vocab
+        WHERE word LIKE ${`${token}%`} AND word <> ${token}
+        ORDER BY freq DESC, word LIMIT 1
+      `);
+      if (begins[0]) {
+        const viaPrefix = await this.translationOf(begins[0].word);
+        if (viaPrefix) return viaPrefix;
+      }
+    }
+    return token;
+  }
+
+  private async translationOf(ua: string): Promise<string | null> {
+    const rows = await this.prisma.$queryRaw<Array<{ word: string }>>(Prisma.sql`
+      SELECT word FROM food_word_translation WHERE ua = ${ua} AND status = 'ok' ORDER BY freq DESC, word LIMIT 1
+    `);
+    return rows[0]?.word ?? null;
   }
 
   async searchText(input: {

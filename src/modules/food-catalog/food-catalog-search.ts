@@ -1,4 +1,5 @@
 import { normalizeText } from './food-catalog-normalization';
+import { hasCyrillic } from './food-word-translation';
 
 export type FoodCatalogSearchPlan = {
   normalizedQuery: string;
@@ -65,6 +66,8 @@ export type FoodCatalogSearchRepository<Product> = {
   }): Promise<Product[]>;
   /** Optional spelling correction of each typed word against the catalog vocabulary. */
   correctTokens?(tokens: string[]): Promise<string[]>;
+  /** Optional Ukrainian-to-source translation of the query words (food-word-translation.ts). */
+  translateUaTokens?(tokens: string[]): Promise<string[]>;
 };
 
 /**
@@ -90,11 +93,21 @@ export async function searchFoodCatalog<Product>(
   query: string,
   limit = 20,
   alreadyCorrected = false,
+  alreadyTranslated = false,
 ): Promise<Product[]> {
   const plan = buildFoodCatalogSearchPlan(query, limit);
   if (plan.textMode === 'empty' || plan.textMode === 'too-short') return [];
   if (plan.textMode === 'exact') {
     return repository.findByBarcodes(plan.barcodeCandidates, plan.limit);
+  }
+  // A Ukrainian query is searched as its source words first. When the translated search finds nothing, the query goes on
+  // as typed, so a Cyrillic product name in the catalog is still found.
+  if (!alreadyTranslated && repository.translateUaTokens && plan.tokens.some(hasCyrillic)) {
+    const translated = (await repository.translateUaTokens(plan.tokens)).join(' ');
+    if (translated !== plan.normalizedQuery) {
+      const viaGlossary = await searchFoodCatalog(repository, translated, plan.limit, alreadyCorrected, true);
+      if (viaGlossary.length > 0) return viaGlossary;
+    }
   }
   // Names that start with the query come from a btree index in milliseconds and already fill a page for most queries.
   // Similarity search (typos, words inside a name) scans far more rows, so it runs only when the prefix page is short.

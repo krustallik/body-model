@@ -43,6 +43,11 @@ function consecutiveDates(count: number): string[] {
   ));
 }
 
+// The normalizer types its payload as unknown; this reads the typed daily list for assertions.
+function payloadDays(result: unknown): Array<Record<string, unknown>> {
+  return (result as { payload: { days: Array<Record<string, unknown>> } }).payload.days;
+}
+
 describe("normalizeShortcutRangePayload", () => {
   it("uses HR-style timestamp recovery and builds sorted daily observations", () => {
     const result = normalizeShortcutRangePayload(payload());
@@ -115,8 +120,8 @@ describe("normalizeShortcutRangePayload", () => {
       caloriesKcal: { Calories: "", timeStamps: "" },
     }));
     expect(result).not.toBeNull();
-    expect(result!.payload.days.some((day) => "caloriesKcal" in day)).toBe(false);
-    expect(result!.payload.days.some((day) => "weightKg" in day)).toBe(true);
+    expect(payloadDays(result).some((day) => "caloriesKcal" in day)).toBe(false);
+    expect(payloadDays(result).some((day) => "weightKg" in day)).toBe(true);
   });
 
   it("accepts a single-field request with every other metric absent", () => {
@@ -126,9 +131,9 @@ describe("normalizeShortcutRangePayload", () => {
         weightKg: JSON.stringify({ TimeStamps: iso("2026-09-20", "07:00:00"), Weights: "81.4" }),
       }],
     });
-    const day = result!.payload.days.find((item) => item.date === "2026-09-20");
+    const day = payloadDays(result).find((item) => item.date === "2026-09-20");
     expect(day?.weightKg).toBe(81.4);
-    expect(result!.payload.days.some((item) => "caloriesKcal" in item)).toBe(false);
+    expect(payloadDays(result).some((item) => "caloriesKcal" in item)).toBe(false);
   });
 
   it("accepts a request whose metrics are all absent as a day with only the date", () => {
@@ -139,7 +144,7 @@ describe("normalizeShortcutRangePayload", () => {
         proteinG: { Protein: "", timeStamps: "" },
       }],
     });
-    expect(result!.payload.days).toEqual([{ date: "2026-09-20" }]);
+    expect(payloadDays(result)).toEqual([{ date: "2026-09-20" }]);
   });
 
   it("still rejects a partly filled nutrition block", () => {
@@ -152,7 +157,7 @@ describe("normalizeShortcutRangePayload", () => {
     const result = normalizeShortcutRangePayload(payload({
       caloriesKcal: { Calories: "0", timeStamps: iso("2026-09-20", "12:00:00") },
     }));
-    const zeroDay = result!.payload.days.find((day) => day.date === "2026-09-20");
+    const zeroDay = payloadDays(result).find((day) => day.date === "2026-09-20");
     expect(zeroDay?.caloriesKcal).toBe(0);
   });
 

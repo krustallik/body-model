@@ -219,14 +219,22 @@ def format_amount(value: float) -> str:
     return f"{value:g}"
 
 
+US_ONLY_MEASURE_RE = re.compile(r"\b(?:fl\.?\s*oz|fluid\s+ounces?|oz|ounces?|lbs?|pounds?|gallons?|quarts?|pints?)\b", re.IGNORECASE)
+
+
 def clean_portions(raw: list[dict[str, Any]], unit: str) -> list[dict[str, Any]]:
-    """Named household or piece portions in the product's own unit; unusable entries are dropped."""
+    """Named household or piece portions in the product's own unit; unusable entries are dropped.
+
+    American-only measures (oz, lb, fl oz, pint, quart, gallon) are never kept. They match
+    src/modules/food-catalog/portion-units.ts, which filters the same labels when a catalog is read."""
     kept: list[dict[str, Any]] = []
     seen: set[tuple[str, float]] = set()
     for item in raw:
         label = " ".join(str(item.get("label") or "").split())[:120]
         amount = number(item.get("amount"))
         if not label or amount is None or not 0 < amount <= 100_000:
+            continue
+        if US_ONLY_MEASURE_RE.search(label):
             continue
         key = (label.casefold(), round(amount, 3))
         if key in seen:

@@ -5,6 +5,7 @@ import { PrismaFoodCatalogRepository } from "@/modules/food-catalog/food-catalog
 import { readFibreTracking } from "./fibre-tracking";
 import { isMealSlot } from "./meal-slots";
 import type { AgentEntryPatchInput, DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
+import { isUsOnlyPortionLabel } from "@/modules/food-catalog/portion-units";
 import { unitBasis, type Unit } from "./units";
 
 import { diaryTotals as totals } from "./calorie-diary.totals";
@@ -205,7 +206,7 @@ export class CalorieDiaryRepository {
         carbsG: row.carbsGPer100,
         fibreG: row.fibreGPer100,
         fibreUntracked: row.fibreUntracked,
-        ...(id ? { portions: portions.filter((portion) => portion.productId === id).map(({ sortOrder, label, amount }) => ({ sortOrder, label, amount })) } : {}),
+        ...(id ? { portions: portions.filter((portion) => portion.productId === id && !isUsOnlyPortionLabel(portion.label)).map(({ sortOrder, label, amount }) => ({ sortOrder, label, amount })) } : {}),
         ...(lastEntry ? { lastEntry } : {}),
       };
     });

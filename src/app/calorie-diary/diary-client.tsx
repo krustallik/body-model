@@ -10,6 +10,7 @@ import { DayCalendar } from "./diary-calendar";
 import { FibreInline, FibreSummary, useFibrePreference } from "./diary-fibre";
 import { EntryRow } from "./diary-entry-row";
 import { FoodSearchDialog, productKey, type SearchMemory } from "./diary-food-search";
+import { localizePortionLabel } from "@/modules/food-catalog/portion-units";
 import { NewProductDialog } from "./diary-new-product";
 import { type ActivityResponse, type DayTotals, type StreakState, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, statFieldColor, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, placeCaretAtEnd, prefillFromLastEntry, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, sanitizeAmountText, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark } from "./diary-shared";
 import { StreakBadge } from "./diary-streak";
@@ -497,6 +498,10 @@ export function CalorieDiaryClient() {
             <span>{uk ? "Знайти продукт…" : "Find a food…"}</span>
           </button>
         </div>
+        <button type="button" className={styles.newProductButton} onClick={() => { setSearch(null); setNewProduct({ name: "", barcode: null }); }}>
+          <Icon path={ICON_PLUS} />
+          <span>{uk ? "Новий продукт" : "New food"}</span>
+        </button>
         <button type="button" className={styles.scanAction} onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"}>
           <BarcodeIcon />
           <span>{uk ? "Сканувати штрихкод" : "Scan barcode"}</span>
@@ -622,7 +627,7 @@ export function CalorieDiaryClient() {
             </> : <div className={styles.editingProduct}><strong>{editor.product.name}{editor.product.verified && <VerifiedMark uk={uk} />}</strong>{editor.product.brand && <span>{editor.product.brand}</span>}<ProductFacts product={editor.product} uk={uk} /></div>}
             <label>{uk ? "Прийом їжі" : "Meal"}<select name="mealSlot" defaultValue={editor.mealSlot}>{MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}</select></label>
             {editor.mode === "add" && !editor.custom && editor.product.portions && editor.product.portions.length > 0 && (
-              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? "100" : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${portion.label} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
+              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? "100" : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${localizePortionLabel(portion.label, uk)} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
             )}
             {editor.quick ? null : (editor.mode === "edit" && editor.portionLabel) || (editor.mode === "add" && !editor.custom && editor.portion !== null) ? (
               <label>{uk ? "Кількість порцій" : "Portions"}<input name="count" type="text" inputMode="decimal" autoComplete="off" required value={editor.amount} onFocus={(event) => placeCaretAtEnd(event.currentTarget)} onChange={(event) => setEditor({ ...editor, amount: sanitizeAmountText(event.target.value) })} /></label>

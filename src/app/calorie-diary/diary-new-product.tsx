@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { DiaryDialog, emptyNutrientText, localizedError, type NutrientText, type Product, readNutrient, responseJson, statFieldColor, statKeys, type Unit } from "./diary-shared";
 import styles from "./diary.module.css";
-import { placeCaretAtEnd, sanitizeAmountText, unitBasis, unitLabel, unitName, UNITS } from "./diary-shared";
+import { BarcodeIcon, placeCaretAtEnd, sanitizeAmountText, unitBasis, unitLabel, unitName, UNITS } from "./diary-shared";
+import { BarcodeScanner } from "./scanner";
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
@@ -20,6 +21,9 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
   const [error, setError] = useState("");
   // One barcode, one product: set when the typed barcode already belongs to a product in the database.
   const [taken, setTaken] = useState<Product | null>(null);
+  // The barcode is optional. It can be typed or filled by the scanner; the scanner opens over the dialog.
+  const [barcode, setBarcode] = useState(initialBarcode ?? "");
+  const [scanning, setScanning] = useState(false);
   const labels = uk ? ["Калорії", "Білки", "Жири", "Вуглеводи"] : ["Calories", "Protein", "Fat", "Carbs"];
   const units = uk ? ["ккал", "г", "г", "г"] : ["kcal", "g", "g", "g"];
   const unitWord = unitLabel(unit, uk);
@@ -43,8 +47,8 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
     const name = String(data.get("name") ?? "").trim();
     const brand = String(data.get("brand") ?? "").trim() || null;
     const fibrePer100 = fibreTracking && fibreRead.value !== null ? round2(fibreRead.value * unitBasis(unit) / basisNumber) : null;
-    const barcode = String(data.get("barcode") ?? "").trim() || null;
-    if (!name || per100 === null || (barcode !== null && !/^\d{8,14}$/.test(barcode))) {
+    const code = barcode.trim() || null;
+    if (!name || per100 === null || (code !== null && !/^\d{8,14}$/.test(code))) {
       setError(uk ? "Вкажіть назву, штрихкод (8–14 цифр, якщо є) і всі чотири значення." : "Enter a name, a barcode (8–14 digits, if any) and all four values.");
       return;
     }
@@ -55,7 +59,7 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
       const response = await fetch("/api/v1/food-catalog", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, brand, barcode, unit, caloriesKcal: per100[0], proteinG: per100[1], fatG: per100[2], carbsG: per100[3], ...(fibreTracking ? { fibreG: fibrePer100 } : {}) }),
+        body: JSON.stringify({ name, brand, barcode: code, unit, caloriesKcal: per100[0], proteinG: per100[1], fatG: per100[2], carbsG: per100[3], ...(fibreTracking ? { fibreG: fibrePer100 } : {}) }),
       });
       if (response.status === 409) {
         const conflict = await response.json().catch(() => null) as { error?: string; product?: Product } | null;
@@ -82,10 +86,14 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
       busy={saving}
       onClose={onClose}
     >
+      {scanning && <BarcodeScanner locale={uk ? "uk" : "en"} onClose={() => setScanning(false)} onCode={(code) => { setBarcode(code); setTaken(null); setScanning(false); }} />}
       <form className={styles.editorForm} onSubmit={(event) => void onSubmit(event)}>
         <label>{uk ? "Назва" : "Name"}<input name="name" required maxLength={200} defaultValue={initialName} data-autofocus /></label>
         <label>{uk ? "Марка або виробник" : "Brand"}<input name="brand" maxLength={120} /></label>
-        <label>{uk ? "Штрихкод" : "Barcode"}<input name="barcode" inputMode="numeric" pattern="\d{8,14}" defaultValue={initialBarcode ?? ""} /></label>
+        <div className={styles.barcodeField}>
+          <label>{uk ? "Штрихкод (необов'язково)" : "Barcode (optional)"}<input name="barcode" inputMode="numeric" pattern="\d{8,14}" placeholder={uk ? "8–14 цифр" : "8–14 digits"} value={barcode} onChange={(event) => setBarcode(event.target.value.replace(/[^\d]/g, ""))} /></label>
+          <button type="button" className={styles.secondaryButton} onClick={() => setScanning(true)}><BarcodeIcon /><span>{uk ? "Сканувати" : "Scan"}</span></button>
+        </div>
         <fieldset className={styles.nutrientFields}>
           <legend>{uk ? "Харчова цінність на" : "Nutrition per"}</legend>
           <label className={styles.basisRow}>

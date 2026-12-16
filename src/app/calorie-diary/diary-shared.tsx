@@ -9,7 +9,8 @@ export type NutrientText = Record<keyof Nutrients, string>;
 
 export type Targets = { calorieKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
 
-import type { Unit } from "@/modules/calorie-diary/units";
+import { type Unit, unitLabel } from "@/modules/calorie-diary/units";
+import { localizePortionLabel, portionUnitName } from "@/modules/food-catalog/portion-units";
 export type { Unit };
 export { isUnit, scaleNutrients, UNITS, unitBasis, unitLabel, unitName } from "@/modules/calorie-diary/units";
 
@@ -37,6 +38,17 @@ export function prefillFromLastEntry(product: Product): { portion: number | null
   }
   // A portion that the product no longer has falls back to the grams the entry held.
   return { portion: null, amount: String(last.amount) };
+}
+
+// "Востаннє: 2 × великий (100 г)": how a recent food was logged last, in the app language. A portion shows its count and name.
+export function lastEntryText(last: LastEntry, uk: boolean, intlLocale: string): string {
+  const format = (value: number) => new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(value);
+  const grams = `${format(last.amount)} ${unitLabel(last.unit, uk)}`;
+  const prefix = uk ? "Востаннє" : "Last time";
+  if (last.portionLabel !== null && last.portionCount !== null) {
+    return `${prefix}: ${format(last.portionCount)} × ${portionUnitName(last.portionLabel, uk)} (${grams})`;
+  }
+  return `${prefix}: ${grams}`;
 }
 
 // An amount as the user types it: digits with a decimal separator (dot or comma). Anything else is dropped.

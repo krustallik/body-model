@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db/prisma";
 import { readFibreTracking } from "@/modules/calorie-diary/fibre-tracking";
 import { type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-catalog.postgres";
 import { searchFoodCatalogPage } from "./food-catalog-search";
+import { isUsOnlyPortionLabel } from "./portion-units";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
 export type CreateProfileFoodProduct = Omit<FoodCatalogProduct, "id">;
@@ -12,7 +13,7 @@ export class FoodCatalogService {
     const page = await searchFoodCatalogPage(repository, query, offset, limit);
     const portions = await repository.portionsFor(page.products.map((product) => product.id));
     return {
-      products: page.products.map((product) => ({ ...product, portions: portions.get(product.id) ?? [] })),
+      products: page.products.map((product) => ({ ...product, portions: (portions.get(product.id) ?? []).filter((portion) => !isUsOnlyPortionLabel(portion.label)) })),
       hasMore: page.hasMore,
     };
   }

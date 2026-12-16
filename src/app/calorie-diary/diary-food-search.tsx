@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { BarcodeScanner } from "./scanner";
 import { FibreInline } from "./diary-fibre";
-import { BarcodeIcon, DiaryDialog, Icon, ICON_CHECK, ICON_PLUS, ICON_SEARCH, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, writeRecentFoodsCache } from "./diary-shared";
+import { BarcodeIcon, DiaryDialog, Icon, ICON_CHECK, ICON_PLUS, ICON_SEARCH, lastEntryText, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, writeRecentFoodsCache } from "./diary-shared";
 import styles from "./diary.module.css";
 import { unitBasis, unitLabel } from "./diary-shared";
 
@@ -49,6 +49,7 @@ export function ProductList({ products, uk, intlLocale, onPick, showFibre = fals
             <strong>{product.name}{product.verified && <VerifiedMark uk={uk} />}</strong>
             {product.brand && <span>{product.brand}</span>}
             <ProductFacts product={product} uk={uk} />
+            {product.lastEntry && <span className={styles.lastEntry}>{lastEntryText(product.lastEntry, uk, intlLocale)}</span>}
             <small>{product.caloriesKcal === null
               ? (uk ? "Калорійність не вказана" : "Calories unavailable")
               : <span>{new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} {uk ? "ккал" : "kcal"} / {unitBasis(product.unit)} {unitLabel(product.unit, uk)}</span>} · <MacroLine product={product} uk={uk} intlLocale={intlLocale} />{showFibre && <> · <FibreInline value={product.fibreG} untracked={product.fibreUntracked} locale={intlLocale} uk={uk} /></>}</small>

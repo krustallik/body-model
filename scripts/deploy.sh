@@ -823,13 +823,30 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" && "$marker_status" -ne 1 ]]; 
       fi
       migration_free_marker_mode=training
       ;;
+    glossary-import-v1)
+      # Data-only import: the applied migration set is unchanged, so the candidate may serve it
+      # when it descends from the marker SHA and adds no migration files.
+      [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" \
+        && "$BODYCAST_MARKER_RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] || {
+        echo "Migration-free glossary serving requires the V2 schema-applied glossary marker." >&2
+        release_failure 1
+      }
+      git merge-base --is-ancestor "$BODYCAST_MARKER_RELEASE_SHA" "$DEPLOY_SHA" \
+        && git diff --quiet "$BODYCAST_MARKER_RELEASE_SHA" "$DEPLOY_SHA" -- prisma/migrations || {
+        echo "Migration-free glossary serving requires a candidate that descends from the applied glossary migration and adds no migrations." >&2
+        release_failure 1
+      }
+      migration_free_marker_mode=glossary
+      ;;
     *)
       echo "Migration-free serving is blocked by an unsupported or unrelated schema/release marker." >&2
       release_failure 1
       ;;
   esac
-  node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check \
-    "$BODYCAST_MARKER_FILE_PATH" "$DEPLOY_SHA" "$ROOT_DIR"
+  if [[ "$migration_free_marker_mode" != "glossary" ]]; then
+    node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check \
+      "$BODYCAST_MARKER_FILE_PATH" "$DEPLOY_SHA" "$ROOT_DIR"
+  fi
 fi
 if [[ "$BODYCAST_RECOVERED_V4_SERVE" == "1" ]]; then
   [[ "$BODYCAST_NON_SERVING_DEPLOY" == "1" && "$marker_status" -eq 1 ]] || {
@@ -840,7 +857,7 @@ if [[ "$BODYCAST_RECOVERED_V4_SERVE" == "1" ]]; then
 fi
 if [[ "$active_recovered_v4_release" != "true" && "$BODYCAST_NON_SERVING_DEPLOY" == "1" && "$marker_status" -eq 0 \
   && ! ( "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \
-    && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ) ) \
+    && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" || "$migration_free_marker_mode" == "glossary" ) ) \
   && ( \
     ( "$BODYCAST_MARKER_RELEASE_SHA" != "$DEPLOY_SHA" && ( \
       ( "$BODYCAST_MARKER_SCHEMA_VERSION" == 2 && "$BODYCAST_MARKER_STATE" == "schema-applied" ) \
@@ -875,7 +892,7 @@ if [[ "$active_recovered_v4_release" != "true" && "$BODYCAST_NON_SERVING_DEPLOY"
 fi
 if [[ "$marker_status" -eq 0 ]]; then
   if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \
-    && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" ) ]]; then
+    && ( "$migration_free_marker_mode" == "auth" || "$migration_free_marker_mode" == "training" || "$migration_free_marker_mode" == "glossary" ) ]]; then
     # The existing app-ready marker is compatibility-checked above. Its SHA
     # advances only after maintenance is confirmed below.
     active_schema_cutover=false

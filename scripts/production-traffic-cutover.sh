@@ -1342,6 +1342,7 @@ serve_training_release() {
     echo "Training serving requires an exact requested release SHA." >&2; return 1;
   }
   route_marker_sha="$expected_release_sha"
+  local route_marker_sha_arg="$expected_release_sha" route_marker_state_arg="app-ready"
   bodycast_assert_current_main_sha "$expected_release_sha"
   if [[ "$migration_free_serving" != "true" && "${BODYCAST_RECOVERED_V4_SERVE:-0}" != "1" ]]; then
     require_ready_release_marker || return 1
@@ -1357,7 +1358,7 @@ serve_training_release() {
       "${BODYCAST_RELEASE_WORKFLOW_RUN_ID:-}" "${BODYCAST_RELEASE_WORKFLOW_RUN_ATTEMPT:-}" || return 1
     migration_free_marker_mode="${BODYCAST_MIGRATION_FREE_MARKER_MODE:-none}"
     [[ "$migration_free_marker_mode" == "none" || "$migration_free_marker_mode" == "auth" \
-      || "$migration_free_marker_mode" == "training" ]] || {
+      || "$migration_free_marker_mode" == "training" || "$migration_free_marker_mode" == "glossary" ]] || {
       echo "Migration-free release marker mode is malformed." >&2; return 1;
     }
     # Marker cleanup does not change the app's Auth boundary. Probe it for every
@@ -1399,6 +1400,22 @@ serve_training_release() {
         }
         marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
         [[ "$marker_digest" =~ ^[a-f0-9]{64}$ ]] || { echo "Online InBody handoff marker digest is invalid." >&2; return 1; }
+      elif [[ "$migration_free_marker_mode" == "glossary" ]]; then
+        [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" \
+          && "$BODYCAST_MARKER_MANIFEST_ID" == "glossary-import-v1" \
+          && "$BODYCAST_MARKER_RELEASE_SHA" =~ ^[a-f0-9]{40}$ ]] || {
+          echo "Glossary migration-free serving requires the V2 schema-applied glossary marker." >&2
+          return 1
+        }
+        git merge-base --is-ancestor "$BODYCAST_MARKER_RELEASE_SHA" "$expected_release_sha" \
+          && git diff --quiet "$BODYCAST_MARKER_RELEASE_SHA" "$expected_release_sha" -- prisma/migrations || {
+          echo "Glossary migration-free serving requires a candidate that descends from the applied glossary migration and adds no migrations." >&2
+          return 1
+        }
+        # The glossary marker is lineage evidence, not a candidate handoff: no app-ready marker
+        # is compared or advanced for this mode.
+        route_marker_sha_arg=""
+        route_marker_state_arg=""
       else
         [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
           && "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" ]] || {
@@ -1622,7 +1639,7 @@ serve_training_release() {
         fi
         return "$blue_green_publish_status"
       fi
-    elif ! publish_candidate_route "$expected_release_sha" "$marker_digest" "app-ready" \
+    elif ! publish_candidate_route "$route_marker_sha_arg" "$marker_digest" "$route_marker_state_arg" \
       "$staged_route" true "" true "$require_absent_marker"; then
       return 1
     fi
@@ -1729,7 +1746,7 @@ serve_training_release() {
       exec {fence_output_fd}<&-
       return 1
     fi
-  elif ! publish_candidate_route "$expected_release_sha" "$marker_digest" "app-ready" "$staged_route" true "$fence_pid" true "$require_absent_marker"; then
+  elif ! publish_candidate_route "$route_marker_sha_arg" "$marker_digest" "$route_marker_state_arg" "$staged_route" true "$fence_pid" true "$require_absent_marker"; then
     (printf 'abort\n' >&"$fence_input_fd") 2>/dev/null || true
     exec {fence_input_fd}>&-
     if wait "$fence_pid"; then fence_status=0; else fence_status=$?; fi

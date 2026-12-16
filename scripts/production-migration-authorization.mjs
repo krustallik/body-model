@@ -36,9 +36,14 @@ export function canonicalSha256(value) {
   return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
 }
 
-export function assertExactMigrationConfirmation({ confirmation, releaseSha, pendingMigrationNames }) {
+export function assertExactMigrationConfirmation({ confirmation, releaseSha, pendingMigrationNames, manifestId }) {
+  // glossary-import-v1 is a data-only import: its pending migration set is empty by design, and the digest of that
+  // empty set still binds the import to the exact release SHA. Any other empty set stays refused.
+  const dataImportWithoutDdl = manifestId === "glossary-import-v1"
+    && Array.isArray(pendingMigrationNames) && pendingMigrationNames.length === 0;
   if (!/^[a-f0-9]{40}$/.test(String(releaseSha ?? ""))
-    || !Array.isArray(pendingMigrationNames) || pendingMigrationNames.length === 0
+    || !Array.isArray(pendingMigrationNames)
+    || (!dataImportWithoutDdl && pendingMigrationNames.length === 0)
     || pendingMigrationNames.some((name) => typeof name !== "string" || !/^\d{14}_[A-Za-z0-9_]+$/.test(name))) {
     reject("exact confirmation requires a full release SHA and a nonempty pending migration set.");
   }

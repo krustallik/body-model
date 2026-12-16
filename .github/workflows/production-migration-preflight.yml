@@ -1093,6 +1093,7 @@ jobs:
         if: success()
         env:
           RELEASE_SHA: ${{ needs.authorize.outputs.release_sha }}
+          MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
         run: |
           {
             echo ""
@@ -1108,7 +1109,8 @@ jobs:
           import { canonicalSha256 } from "./scripts/production-migration-authorization.mjs";
           const result = JSON.parse(readFileSync(process.argv[2], "utf8"));
           const pending = result.pending;
-          if (!Array.isArray(pending) || !pending.length || JSON.stringify([...pending].sort()) !== JSON.stringify(pending)) {
+          const dataOnlyImport = process.env.MANIFEST_ID === "glossary-import-v1";
+          if (!Array.isArray(pending) || (!pending.length && !dataOnlyImport) || JSON.stringify([...pending].sort()) !== JSON.stringify(pending)) {
             throw new Error("Owner confirmation requires a nonempty sorted pending migration set.");
           }
           const digest = canonicalSha256(pending);

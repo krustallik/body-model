@@ -754,6 +754,9 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   blockers.push(...evaluateProductionMigrationTree(migrationDirectories, manifestId).blockers);
   const expectedPending = dynamicMigrationSet ? sorted(pending) : sorted(manifest.migrations.map(({ name }) => name));
   if (!dynamicMigrationSet && !sameArray(pending, expectedPending)) blockers.push(`Full release-tree pending set differs from manifest ${manifest.id}: ${sorted(pending).join(", ") || "none"}.`);
+  if (manifest.exactPendingMigrations && !sameArray(sorted(pending), sorted(manifest.exactPendingMigrations))) {
+    blockers.push(`Pending migration set differs from the exact set of manifest ${manifest.id}: ${sorted(pending).join(", ") || "none"}.`);
+  }
   const schemaManifest = schemaManifestForAppliedTrainingRelease(manifest, manifestId, sorted(pending), applied);
 
   const objectRows = Array.isArray(report?.objects) ? report.objects : [];

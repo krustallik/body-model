@@ -2147,36 +2147,47 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
 });
 
 
-// Data-import mode (docs/architecture/glossary-import-data-mode.md): the glossary tables are loaded into a schema that is
-// already at the training-session-context postflight state. No migration runs, so the schema expectations are that
-// state's postflight expectations, and the tables the loader writes are required to exist before the import.
+// Glossary data import (docs/architecture/glossary-import-data-mode.md). The three migrations are applied by the ordinary
+// maintenance path; the manifest admits exactly that pending set, nothing else. After the migrations, the pinned SQL
+// file replaces the glossary tables in one transaction (see GLOSSARY_IMPORT_SQL_SHA256).
+const GLOSSARY_TABLES = Object.freeze(["food_word_translation", "food_word_translation_ua_vocab"]);
+const GLOSSARY_INDEXES = Object.freeze(["food_word_translation_ua_idx", "food_word_translation_ua_vocab_gist_idx"]);
+
 export const GLOSSARY_IMPORT_MIGRATIONS = Object.freeze([
-  Object.freeze({ name: "20261215190000_food_word_translation", sha256: "8a17028690830f1c7d6a78216f427f5cedbceca496e33bc48be11e093d6a667f" }),
-  Object.freeze({ name: "20261215190100_food_word_translation_ua_index", sha256: "00073594a1d51ca0a1c397d93e3541beb9fd6dbf826939389232222408503f96" }),
-  Object.freeze({ name: "20261215190200_food_word_translation_ua_vocab_index", sha256: "d0081a169d194b333ad78dc266560a68eca760f58bcae1df1af50eef546b685f" }),
+  "20261215190000_food_word_translation",
+  "20261215190100_food_word_translation_ua_index",
+  "20261215190200_food_word_translation_ua_vocab_index",
 ]);
+
+// sha256 of the SQL file made by scripts/nutrition/build-glossary-import-sql.ts from the reviewed batches.
+export const GLOSSARY_IMPORT_SQL_SHA256 = "98e17e6ce0266c60d4f83a9ab039e4ae5348e17a7e3c52b9da17942bdc119e70";
+// sha256 of the gzip (gzip -n -9) of that SQL, the file that travels in the signed context.
+export const GLOSSARY_IMPORT_GZ_SHA256 = "18b5a7e8fb367223b2c92fa0514286ef3dd6cfdfe73bf01413d92f2c2c137f05";
 
 export const GLOSSARY_IMPORT_MANIFEST = Object.freeze({
   id: "glossary-import-v1",
-  dataImport: true,
   cutbackSupported: false,
+  dataImport: Object.freeze({
+    sqlSha256: GLOSSARY_IMPORT_SQL_SHA256,
+    gzSha256: GLOSSARY_IMPORT_GZ_SHA256,
+    counts: Object.freeze({ rows: 305510, vocabulary: 16490, okRows: 89109 }),
+  }),
   dynamicMigrationSet: true,
-  requireCompleteReleaseTree: false,
-  requiredAppliedMigrations: GLOSSARY_IMPORT_MIGRATIONS,
+  // The pending set must be exactly these three; any other pending migration blocks the import.
+  exactPendingMigrations: GLOSSARY_IMPORT_MIGRATIONS,
+  requiredAppliedMigrations: Object.freeze([]),
   migrations: Object.freeze([]),
-  requiredTablesBefore: Object.freeze([
-    ...TRAINING_SESSION_CONTEXT_MANIFEST.requiredTablesBefore,
-    "food_word_translation", "food_word_translation_ua_vocab",
-  ].sort()),
+  // The schema before the import is the training-session-context state. The glossary objects must not exist yet.
+  requiredTablesBefore: TRAINING_SESSION_CONTEXT_MANIFEST.requiredTablesBefore,
   requiredObjectsBefore: TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects,
   requiredObjectSignatureIncludes: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes,
   requiredObjectSignatureEquals: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals,
   partialObjects: Object.freeze([]),
-  requiredAbsentObjectsBefore: TRAINING_SESSION_CONTEXT_MANIFEST.postflightAbsentObjects,
-  postflightAbsentObjects: TRAINING_SESSION_CONTEXT_MANIFEST.postflightAbsentObjects,
+  requiredAbsentObjectsBefore: Object.freeze([...GLOSSARY_TABLES, ...GLOSSARY_INDEXES]),
+  postflightAbsentObjects: Object.freeze([]),
   postflightSignatureIncludes: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes,
   postflightSignatureEquals: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals,
-  postflightObjects: TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects,
+  postflightObjects: Object.freeze([...TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects, ...GLOSSARY_TABLES, ...GLOSSARY_INDEXES]),
   ddlLockTargets: Object.freeze([]),
 });
 

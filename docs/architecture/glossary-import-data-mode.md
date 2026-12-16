@@ -1,49 +1,63 @@
-# Glossary import: data-import mode for production migrations
+# Glossary import: production data load (glossary-import-v1)
 
-Status: design approved by the owner (2026-12-16). This document is step 1: it fixes the contract. The `execute` path is not changed yet.
+Status: implemented on branch `fix/glossary-ukrainian-letters`. Production execution is not yet run; it needs the owner's order through the workflow.
 
 ## Scope
 
-Load the reviewed Ukrainian food glossary into `food_word_translation` and rebuild `food_word_translation_ua_vocab` on production. The data is not in Git. The loader is `scripts/nutrition/load-food-word-translation.ts`, and its import is idempotent: it replaces both tables in one transaction.
+Load the reviewed Ukrainian food glossary into `food_word_translation` and `food_word_translation_ua_vocab` on production, so that Ukrainian food searches resolve through the glossary. The data itself is not in Git.
 
-This is a data operation, not a schema migration. The schema already exists on production (migrations below). No DDL runs in this mode.
+## What is pending on production
 
-## Schema it depends on
+The three migrations below add the glossary tables and their indexes. They are not yet applied on production; the preflight confirms this before anything runs.
 
-| Migration | Tables |
+| Migration | Objects |
 | --- | --- |
-| `20261215190000_food_word_translation` | `food_word_translation` |
-| `20261215190100_food_word_translation_ua_index` | index on `food_word_translation.ua` |
-| `20261215190200_food_word_translation_ua_vocab_index` | `food_word_translation_ua_vocab` and its index |
+| `20261215190000_food_word_translation` | `food_word_translation`, `food_word_translation_ua_vocab` |
+| `20261215190100_food_word_translation_ua_index` | `food_word_translation_ua_idx` |
+| `20261215190200_food_word_translation_ua_vocab_index` | `food_word_translation_ua_vocab_gist_idx` |
 
-These migrations are applied and immutable. The import requires all three to be recorded as applied before it runs.
+## Manifest contract
 
-## Contract (what the signed envelope binds)
+`glossary-import-v1` (`scripts/production-migration-manifests.mjs`) is a dynamic maintenance manifest:
 
-1. **Manifest kind `data-import`**, id `glossary-import-v1`. It has no migrations. `requiredAppliedMigrations` lists the three migrations above. `requiredTablesBefore` lists `food_word_translation` and `food_word_translation_ua_vocab`.
-2. **Input digest.** The sha256 of the glossary archive the runner receives. Preflight and execute must see the same digest.
-3. **Expected counts** from the loader's dry run on that archive: rows, stored rows, stored `ok` rows, vocabulary size, and downgraded rows. The current reference values are `313671` rows, `305510` stored, `89109` `ok`, `16490` vocabulary words, `719` downgraded `ok` rows (the Russian-letter rows that now load as `skip`). These are reference values from the 2026-12-16 dry run and must be recomputed for any new archive.
-4. **Confirmation string** `MIGRATE_PRODUCTION:<release sha>:<digest>`, where the digest is over the manifest, the input digest, and the expected counts. The format matches the existing schema confirmation.
+- `exactPendingMigrations` is exactly the three migrations above. Any other pending migration blocks the import (`evaluateProductionPreflight`).
+- The glossary objects must be absent before and present after the migrations (`requiredAbsentObjectsBefore`, `postflightObjects`).
+- The schema before the migrations is the `training-session-context-v1` postflight state.
 
-## Gates
+The owner confirmation, the signed authorization, the writer drain, the backup and restore check, and the final guard are the existing maintenance gates. They are unchanged.
 
-- **Preflight (no DDL).** Confirms the three migrations are applied, both tables exist, and their state is either empty or equal to the expected pre-import state. Takes the same backup as today. Whether maintenance mode is allowed is not decided; the proposal is to refuse it until the owner confirms.
-- **Authorization.** The owner's confirmation binds the release SHA, the manifest, the input digest, and the expected counts. Nothing else is accepted.
-- **Execute.** Does not run `prisma migrate deploy`. Streams the archive to the private remote temporary context, verifies its digest on the server, and runs `load-food-word-translation.ts --apply` inside the exact-SHA migrator image.
-- **Postflight.** Row counts of both tables and the sha256 of the loaded row set must equal the expected values. Any mismatch fails the run; the backup stays available.
+## Execute
 
-## Open decisions (before step 2)
+After `prisma migrate deploy` and the after-DDL guard, `scripts/deploy-migrate.sh` runs the glossary import when the manifest is `glossary-import-v1`:
 
-- **Where the archive lives.** Proposed: a private GitHub Release `glossary-ua-v1` with the archive and its sha256. Creating it is an outward publication and needs the owner's explicit OK.
-- **Release SHA.** The import runs on a SHA whose loader contains the Russian-letter fix (PR #187). It must not run from a SHA that lacks it.
+1. Decompresses `glossary-import-v1.sql.gz` from the private signed context and checks the SHA-256 of the SQL against the pinned value.
+2. Runs the SQL in one transaction (`psql -1 -v ON_ERROR_STOP=1`) inside `bodycast-db-prod`.
+3. The SQL deletes both tables, inserts the reviewed rows, and then asserts the reviewed counts in a `DO` block. A count mismatch raises an exception and rolls back the whole import.
+4. Only after that does it write the `schema-applied` marker.
 
-## Not in this step
+The workflow (`.github/workflows/production-migrate.yml`, `execute` job) fetches the gzip from the release `glossary-import-v1`, checks it against the pinned gzip SHA-256 on the runner, and streams it with the signed context. It is only added for this manifest.
 
-- No change to `production-migrate.yml`, `production-migration-manifests.mjs`, the preflight, sign, or final-guard scripts.
-- No new workflow. The workflow count stays at 11.
-- No production access.
+## Pinned values
 
-## Related
+| Item | Value |
+| --- | --- |
+| SQL sha256 | `98e17e6ce0266c60d4f83a9ab039e4ae5348e17a7e3c52b9da17942bdc119e70` |
+| gzip sha256 | `18b5a7e8fb367223b2c92fa0514286ef3dd6cfdfe73bf01413d92f2c2c137f05` |
+| Rows | 305510 stored from 313671 reviewed rows |
+| `ok` rows | 89109 |
+| Vocabulary | 16490 words |
+| Downgraded `ok` rows | 719 (Russian-only letters; they load as `skip`) |
 
-- Loader and gate: `src/modules/food-catalog/food-word-translation.ts`, `scripts/nutrition/load-food-word-translation.ts`.
-- Existing pipeline: `.github/workflows/production-migrate.yml` and `scripts/production-migration-*.mjs`.
+The SQL is produced by `scripts/nutrition/build-glossary-import-sql.ts` from the reviewed batches. The counts come from the dry run of `scripts/nutrition/load-food-word-translation.ts` on the same batches.
+
+## Maintenance window
+
+The `maintenance` mode drains the writers while the migrations and the import run. The app then stays in maintenance until an exact-SHA deploy of the same release. The UI change (PR #188) ships in that deploy.
+
+## Open decision
+
+The archive must be reachable from the workflow. This repository is public, so a GitHub Release is public too. The original plan assumed a private release, which is not possible here. The owner must choose where the gzip is published before the execute step can run.
+
+## Recovery
+
+The import is one transaction, so a failure leaves the tables as they were before it. The marker stays at `ddl-started`, and the operator must resolve it before a rerun.

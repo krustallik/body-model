@@ -110,6 +110,52 @@ describe("normalizeShortcutRangePayload", () => {
     } }))).toThrow(/exactly one value/);
   });
 
+  it("treats an empty nutrition block as no value and keeps the rest of the sync", () => {
+    const result = normalizeShortcutRangePayload(payload({
+      caloriesKcal: { Calories: "", timeStamps: "" },
+    }));
+    expect(result).not.toBeNull();
+    expect(result!.payload.days.some((day) => "caloriesKcal" in day)).toBe(false);
+    expect(result!.payload.days.some((day) => "weightKg" in day)).toBe(true);
+  });
+
+  it("accepts a single-field request with every other metric absent", () => {
+    const result = normalizeShortcutRangePayload({
+      days: [{
+        date: iso("2026-09-20", "18:44:44"),
+        weightKg: JSON.stringify({ TimeStamps: iso("2026-09-20", "07:00:00"), Weights: "81.4" }),
+      }],
+    });
+    const day = result!.payload.days.find((item) => item.date === "2026-09-20");
+    expect(day?.weightKg).toBe(81.4);
+    expect(result!.payload.days.some((item) => "caloriesKcal" in item)).toBe(false);
+  });
+
+  it("accepts a request whose metrics are all absent as a day with only the date", () => {
+    const result = normalizeShortcutRangePayload({
+      days: [{
+        date: iso("2026-09-20", "18:44:44"),
+        caloriesKcal: { Calories: "", timeStamps: "" },
+        proteinG: { Protein: "", timeStamps: "" },
+      }],
+    });
+    expect(result!.payload.days).toEqual([{ date: "2026-09-20" }]);
+  });
+
+  it("still rejects a partly filled nutrition block", () => {
+    expect(() => normalizeShortcutRangePayload(payload({
+      caloriesKcal: { Calories: "", timeStamps: iso("2026-09-19", "12:00:00") },
+    }))).toThrow(ShortcutRangeNormalizationError);
+  });
+
+  it("accepts a zero calorie value as a real observation", () => {
+    const result = normalizeShortcutRangePayload(payload({
+      caloriesKcal: { Calories: "0", timeStamps: iso("2026-09-20", "12:00:00") },
+    }));
+    const zeroDay = result!.payload.days.find((day) => day.date === "2026-09-20");
+    expect(zeroDay?.caloriesKcal).toBe(0);
+  });
+
   it("accepts timestamped backfill for a full calendar month", () => {
     const dates = consecutiveDates(MAX_HEALTH_SYNC_CALENDAR_DAYS);
     const result = normalizeShortcutRangePayload(payload({

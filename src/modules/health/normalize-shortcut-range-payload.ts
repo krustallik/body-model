@@ -109,6 +109,10 @@ function parseNumber(value: unknown, path: (string | number)[]): number {
   return parsed;
 }
 
+function isBlankShortcutText(value: unknown): boolean {
+  return value === undefined || value === null || (typeof value === "string" && value.trim() === "");
+}
+
 function parseMetricSeries(definition: MetricDefinition, input: unknown, path: (string | number)[]): TimestampedHealthMetricSample[] {
   const object = definition.encodedJson ? parseObject(input, path) : input;
   if (!isObject(object)) fail(path, "must be an object with timestamps and values");
@@ -118,6 +122,10 @@ function parseMetricSeries(definition: MetricDefinition, input: unknown, path: (
   if (timestampsRaw === undefined) fail([...path, definition.timestampKey], "is required");
   if (valuesRaw === undefined) fail([...path, definition.valueKey], "is required");
 
+  // Any metric may be absent. A block with no entries arrives with both fields missing or empty:
+  // that is "no value" (the metric stays unknown, never zero) and must not reject the sync request.
+  // A partly filled block still fails below.
+  if (isBlankShortcutText(timestampsRaw) && isBlankShortcutText(valuesRaw)) return [];
   const timestamps = normalizeShortcutTimestamps(timestampsRaw);
   const values = splitShortcutLines(valuesRaw);
   if (timestamps.length === 0 || values.length === 0) fail(path, "timestamps and values must not be empty");
@@ -271,7 +279,9 @@ export function normalizeShortcutRangePayload(input: unknown): RangeNormalizedSh
     }
   }
 
-  if (daily.size === 0) fail(["days", 0], "must contain at least one timestamped metric value");
+  // A request may carry only the date, or no metric at all. Such a sync is still a valid day with no
+  // values: absent fields are never written, so nothing stored for the day is overwritten.
+  if (daily.size === 0) ensureDay(instantToLocalDateTime(new Date(syncAt), timezone).date);
   if (daily.size > MAX_HEALTH_SYNC_CALENDAR_DAYS) {
     fail(["days", 0], `must contain values for at most ${MAX_HEALTH_SYNC_CALENDAR_DAYS} calendar days`);
   }

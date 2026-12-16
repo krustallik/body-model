@@ -9,6 +9,17 @@ export function hasCyrillic(token: string): boolean {
 }
 
 /**
+ * The Ukrainian alphabet plus the apostrophe and hyphen. Russian-only letters (\u044B, \u044D, \u044A, \u0451) are not in it, so a reviewed
+ * `ok` phrase that uses them (`\u043B\u043E\u043A\u0448\u0438\u043D\u0430 \u0441\u043E\u043C\u044D\u043D`) is not a Ukrainian translation and the loader stores it as skip.
+ */
+const UKRAINIAN_PHRASE = /^[\u0430\u0431\u0432\u0433\u0491\u0434\u0435\u0454\u0436\u0437\u0438\u0456\u0457\u0439\u043A\u043B\u043C\u043D\u043E\u043F\u0440\u0441\u0442\u0443\u0444\u0445\u0446\u0447\u0448\u0449\u044C\u044E\u044F' \u02BC\u2019\-]+$/i;
+
+/** True when the phrase is written only in Ukrainian letters and has at least one of them. */
+export function isUkrainianPhrase(phrase: string): boolean {
+  return UKRAINIAN_PHRASE.test(phrase) && hasCyrillic(phrase);
+}
+
+/**
  * The stored form of a Ukrainian phrase and of a source word: the catalog's own normalization, so a typed word and a
  * stored word compare equal. Note: the catalog normalization drops the breve of `й` (it becomes `и`), which is why
  * `йогурт` is stored and searched as `иогурт`. Both sides use it, so matching stays exact.

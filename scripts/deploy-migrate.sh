@@ -232,6 +232,24 @@ compose --profile tools run --rm --no-deps \
 if [[ "$MANIFEST_ID" == "auth-multiuser-v1" ]]; then
   echo "Post-DDL Auth source-input projection matches the isolated migration rehearsal."
 fi
+# Glossary data import (manifest glossary-import-v1): the file is verified against the SHA-256 pinned for this manifest
+# before it runs, and the whole replacement is one transaction. Its DO block asserts the reviewed counts, so a differing
+# table rolls the import back and leaves the marker at ddl-started for the operator.
+if [[ "$MANIFEST_ID" == "glossary-import-v1" ]]; then
+  readonly GLOSSARY_IMPORT_SQL_SHA256="98e17e6ce0266c60d4f83a9ab039e4ae5348e17a7e3c52b9da17942bdc119e70"
+  GLOSSARY_GZ="$CONTEXT_DIR/glossary-import-v1.sql.gz"
+  GLOSSARY_SQL="$CONTEXT_DIR/glossary-import-v1.sql"
+  [[ -f "$GLOSSARY_GZ" && ! -L "$GLOSSARY_GZ" ]] || fail "the glossary import file is missing from the private context."
+  gzip -dc "$GLOSSARY_GZ" > "$GLOSSARY_SQL"
+  chmod 600 "$GLOSSARY_SQL"
+  [[ "$(sha256sum "$GLOSSARY_SQL" | cut -d' ' -f1)" == "$GLOSSARY_IMPORT_SQL_SHA256" ]] \
+    || fail "the glossary import file does not match the pinned SHA-256."
+  docker exec -i "$DB_CONTAINER" sh -c 'exec psql -X -q -v ON_ERROR_STOP=1 -1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < "$GLOSSARY_SQL" \
+    || fail "the glossary import transaction failed and was rolled back."
+  rm -f "$GLOSSARY_SQL"
+  echo "Glossary import committed: counts match the reviewed dry run."
+fi
+
 write_bodycast_release_marker "$RELEASE_SHA" schema-applied
 if [[ "$REQUESTED_MODE" == "online-inbody-expansion" ]]; then
   echo "Reviewed additive InBody migration completed and read-only postflight passed; the prior app remained serving."

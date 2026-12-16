@@ -497,6 +497,8 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_PORT: ${{ secrets.SSH_PORT }}
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST_ID: ${{ needs.authorize.outputs.manifest_id }}
         run: |
           set -Eeuo pipefail
           BUNDLE="$RUNNER_TEMP/signed-migration-context"
@@ -504,6 +506,17 @@ jobs:
           for name in "${FILES[@]}"; do
             test -f "$BUNDLE/$name" && test ! -L "$BUNDLE/$name"
           done
+          if [[ "$MANIFEST_ID" == "glossary-import-v1" ]]; then
+            # Glossary data import: the gzip of the reviewed SQL travels with the signed context. It is verified here
+            # against its pinned SHA-256 and again on the server before it runs.
+            gh release download glossary-import-v1 --repo krustallik/body-model \
+              --pattern glossary-import-v1.sql.gz --dir "$BUNDLE" --clobber
+            [[ "$(sha256sum "$BUNDLE/glossary-import-v1.sql.gz" | cut -d' ' -f1)" == "18b5a7e8fb367223b2c92fa0514286ef3dd6cfdfe73bf01413d92f2c2c137f05" ]] \
+              || { echo "::error::The glossary import archive does not match its pinned SHA-256."; exit 1; }
+            test ! -L "$BUNDLE/glossary-import-v1.sql.gz"
+            chmod 600 "$BUNDLE/glossary-import-v1.sql.gz"
+            FILES+=(glossary-import-v1.sql.gz)
+          fi
           TAR_FILE="$RUNNER_TEMP/bodycast-signed-context.tar.gz"
           tar -czf "$TAR_FILE" -C "$BUNDLE" "${FILES[@]}"
           printf '%s\n' "${FILES[@]}" | sort > "$RUNNER_TEMP/expected-context-files.txt"
@@ -556,6 +569,9 @@ jobs:
           for name in authorization-envelope.json preflight-result.json preflight-evidence.json restore-result.json artifact-metadata.json; do
             [[ -f "$CONTEXT_DIR/$name" && ! -L "$CONTEXT_DIR/$name" ]] || { echo "Signed migration context is incomplete." >&2; exit 1; }
           done
+          if [[ "$MANIFEST_ID" == "glossary-import-v1" ]]; then
+            [[ -f "$CONTEXT_DIR/glossary-import-v1.sql.gz" && ! -L "$CONTEXT_DIR/glossary-import-v1.sql.gz" ]] || { echo "Glossary import archive is missing." >&2; exit 1; }
+          fi
           cd "$DEPLOY_PATH"
           [[ "$(git rev-parse --show-toplevel)" == "$DEPLOY_PATH" ]] || { echo "Unexpected production Git checkout." >&2; exit 1; }
           [[ -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || { echo "Production checkout is dirty; refusing checkout or migration." >&2; exit 1; }

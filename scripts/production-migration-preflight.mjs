@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, TRAINING_SESSION_CONTEXT_APPLIED_OUTPUT_MIGRATIONS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES, getProductionMigrationManifest } from "./production-migration-manifests.mjs";
+import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, TRAINING_SESSION_CONTEXT_APPLIED_OUTPUT_MIGRATIONS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES, getProductionMigrationManifest, currentSchemaObjectNames } from "./production-migration-manifests.mjs";
 import { verifyManifestBlob, verifyExecutionFileMatchesBlob, readCommittedMigrationTree, readCommittedGitBlob, sha256 } from "./production-migration-integrity.mjs";
 import { canonicalSha256, verifyAuthorizationEnvelope, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION, isAppliedBeyondInBodyOnlineSet } from "./production-migration-authorization.mjs";
 import { evaluateProductionPreMaintenanceReadiness, evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
@@ -26,6 +26,12 @@ export const EXPECTED_MIGRATION_OBJECTS = Object.freeze([
   "StrengthSessionAccountingOperation_digest_hex", "StrengthSessionAccountingOperation_completed_has_result",
   "StrengthDiarySession_current_snapshot_fkey", "StrengthSessionAccountingOperation_result_snapshot_fkey",
 ]);
+// The same objects under the names auth_multiuser gave them. Only manifests that run on the post-auth schema use these
+// (manifest.postAuthSchemaNames); the earlier manifests keep the pre-auth names their schema had when they ran.
+const EXPECTED_MIGRATION_OBJECTS_POST_AUTH = Object.freeze(currentSchemaObjectNames(EXPECTED_MIGRATION_OBJECTS));
+function stage02ObjectNamesFor(manifest) {
+  return manifest.postAuthSchemaNames === true ? EXPECTED_MIGRATION_OBJECTS_POST_AUTH : EXPECTED_MIGRATION_OBJECTS;
+}
 
 export const ALL_REVIEWED_MIGRATIONS = [...new Map([
   ...STAGE_02_MANIFEST.migrations,
@@ -41,6 +47,8 @@ export function getProductionSchemaInventoryObjectNames(manifestId = ACTIVE_ENER
     ...manifest.requiredObjectsBefore,
     ...manifest.postflightObjects,
     ...(manifest.partialObjects ?? []),
+    // A post-auth manifest also reads the Stage 02 objects under their post-auth names.
+    ...(manifest.postAuthSchemaNames === true ? EXPECTED_MIGRATION_OBJECTS_POST_AUTH : []),
   ])].sort();
 }
 export const ALL_REVIEWED_OBJECTS = [...new Set([
@@ -757,6 +765,11 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   if (manifest.exactPendingMigrations && !sameArray(sorted(pending), sorted(manifest.exactPendingMigrations))) {
     blockers.push(`Pending migration set differs from the exact set of manifest ${manifest.id}: ${sorted(pending).join(", ") || "none"}.`);
   }
+  // A manifest may require migrations that must already be completed in history (a data import on an applied schema).
+  const missingRequiredApplied = (manifest.requiredAppliedMigrationNames ?? []).filter((name) => !applied.has(name));
+  if (missingRequiredApplied.length) {
+    blockers.push(`Required completed migration(s) for manifest ${manifest.id} are not applied: ${sorted(missingRequiredApplied).join(", ")}.`);
+  }
   const schemaManifest = schemaManifestForAppliedTrainingRelease(manifest, manifestId, sorted(pending), applied);
 
   const objectRows = Array.isArray(report?.objects) ? report.objects : [];
@@ -772,7 +785,7 @@ export function evaluateProductionPreflight(report, migrationDirectories, manife
   const requiredAbsentObjectsBefore = new Set(schemaManifest.requiredAbsentObjectsBefore ?? []);
   const presentForbiddenObjects = [...requiredAbsentObjectsBefore].filter((name) => objectMap.get(name)?.present === true);
   if (presentForbiddenObjects.length) blockers.push(`Prior migration output objects should be absent before this migration set: ${presentForbiddenObjects.join(", ")}.`);
-  const missingStage02Objects = EXPECTED_MIGRATION_OBJECTS.filter((name) => !requiredAbsentObjectsBefore.has(name) && objectMap.get(name)?.present !== true);
+  const missingStage02Objects = stage02ObjectNamesFor(manifest).filter((name) => !requiredAbsentObjectsBefore.has(name) && objectMap.get(name)?.present !== true);
   if (missingStage02Objects.length) blockers.push(`Required Stage 02 schema objects are missing: ${missingStage02Objects.join(", ")}.`);
   const missingObjectsBefore = schemaManifest.requiredObjectsBefore.filter((name) => objectMap.get(name)?.present !== true);
   if (missingObjectsBefore.length) blockers.push(`Required pre-migration schema objects are missing: ${missingObjectsBefore.join(", ")}.`);
@@ -920,7 +933,7 @@ export function evaluateProductionPostflight(report, migrationDirectories, manif
   const expectedAbsent = new Set(manifest.postflightAbsentObjects);
   const missing = manifest.postflightObjects.filter((name) => !expectedAbsent.has(name) && byName.get(name)?.present !== true);
   if (missing.length) blockers.push(`Postflight schema objects are missing: ${missing.join(", ")}.`);
-  const missingStage02 = EXPECTED_MIGRATION_OBJECTS.filter((name) => !expectedAbsent.has(name) && byName.get(name)?.present !== true);
+  const missingStage02 = stage02ObjectNamesFor(manifest).filter((name) => !expectedAbsent.has(name) && byName.get(name)?.present !== true);
   if (missingStage02.length) blockers.push(`Stage 02 schema objects are missing after migration: ${missingStage02.join(", ")}.`);
   const missingManifestDirectories = (dynamicMigrationSet ? [] : manifest.migrations).map(({ name }) => name).filter((name) => !migrationDirectories.includes(name));
   if (missingManifestDirectories.length) blockers.push(`Reviewed manifest migrations are missing from the release tree: ${missingManifestDirectories.join(", ")}.`);

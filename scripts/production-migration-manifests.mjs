@@ -1,3 +1,119 @@
+// Object names that the reviewed production inventories must use after the 20261027120000_auth_multiuser migration.
+//
+// PostgreSQL stores identifiers truncated to 63 bytes (NAMEDATALEN - 1). A long name written by a migration is kept
+// as its first 63 bytes, so the names in the production schema are truncated versions of the names in the migration
+// files, and the earlier reviewed inventories carry the truncated pre-auth names. Each map entry below uses 63-byte
+// names and comes from the auth_multiuser migration (ALTER INDEX ... RENAME TO, RENAME CONSTRAINT, or the replacement
+// ADD CONSTRAINT / CREATE UNIQUE INDEX). Presence and signature checks keep running on the names that remain.
+
+const POSTGRES_IDENTIFIER_MAX_BYTES = 63;
+
+// A plain identifier (index or constraint name). Inventory entries such as "Table.column", "function:..." and
+// "trigger:Table.name" are reported exactly as written and are never truncated here.
+const PLAIN_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The name PostgreSQL stores for an identifier (ASCII only, as Prisma generates them). */
+export function postgresIdentifierName(name) {
+  if (!PLAIN_IDENTIFIER.test(name)) return name;
+  return name.length > POSTGRES_IDENTIFIER_MAX_BYTES ? name.slice(0, POSTGRES_IDENTIFIER_MAX_BYTES) : name;
+}
+
+export const AUTH_MULTIUSER_RENAMED_OBJECTS = new Map([
+  ["ActiveEnergyCanonicalEvent_profile_date_idx", "ActiveEnergyCanonicalEvent_profileId_modelDate_idx"],
+  ["ActiveEnergyCanonicalEvent_profile_key_key", "ActiveEnergyCanonicalEvent_profileId_logicalEventKey_key"],
+  ["ActiveEnergyCanonicalEvent_profile_occurrence_idx", "ActiveEnergyCanonicalEvent_profileId_occurrenceAt_idx"],
+  ["ActiveEnergyCanonicalEvent_superseded_by_idx", "ActiveEnergyCanonicalEvent_supersededByEventId_idx"],
+  ["ActiveEnergyEventAlias_event_idx", "ActiveEnergyEventAlias_eventId_idx"],
+  ["ActiveEnergyEventAlias_profile_source_key", "ActiveEnergyEventAlias_profileId_sourceType_sourceId_key"],
+  ["ExperimentalGlycogenAssociatedWaterShadow_profileId_updatedAt_i", "ExperimentalGlycogenAssociatedWaterShadow_profileId_updated_idx"],
+  ["ExperimentalLocalHypertrophyResponseShadow_profileId_updatedAt_", "ExperimentalLocalHypertrophyResponseShadow_profileId_update_idx"],
+  ["ExperimentalLocalHypertrophyResponseShadow_profileId_weekStartD", "ExperimentalLocalHypertrophyResponseShadow_profileId_weekSt_key"],
+  ["ExperimentalStrengthGlycogenDemandShadow_profileId_updatedAt_id", "ExperimentalStrengthGlycogenDemandShadow_profileId_updatedA_idx"],
+  ["ExperimentalTransientExerciseWaterShadow_profileId_updatedAt_id", "ExperimentalTransientExerciseWaterShadow_profileId_updatedA_idx"],
+  ["ModelRecoveryRun_episodeId_algorithmVersion_seed_configFingerpr", "ModelRecoveryRun_episodeId_algorithmVersion_seed_configFing_key"],
+  ["StepperEquipmentAssignment_profileId_effectiveFrom_effectiveTo_", "StepperEquipmentAssignment_profileId_effectiveFrom_effectiv_idx"],
+  ["StrengthSessionAccountingOperation_session_key_key", "StrengthSessionAccountingOperation_sessionId_idempotencyKey_key"],
+  ["StrengthSessionAccountingOperation_session_status_created_idx", "StrengthSessionAccountingOperation_sessionId_status_created_idx"],
+  ["StrengthSessionAccountingSnapshot_session_fingerprint_idx", "StrengthSessionAccountingSnapshot_sessionId_inputFingerprin_idx"],
+  ["StrengthSessionAccountingSnapshot_session_input_revision_idx", "StrengthSessionAccountingSnapshot_sessionId_accountingInput_idx"],
+  ["StrengthSessionAccountingSnapshot_session_revision_key", "StrengthSessionAccountingSnapshot_sessionId_snapshotRevisio_key"],
+  ["UnifiedExperimentalPhysiologyState_profileId_modelRevision_upda", "UnifiedExperimentalPhysiologyState_profileId_modelRevision__idx"],
+  ["UnifiedExperimentalPhysiologyState_profileId_qualityStatus_date", "UnifiedExperimentalPhysiologyState_profileId_qualityStatus__idx"],
+  ["UnifiedExperimentalPhysiologyState_profileId_resultFingerprint_", "UnifiedExperimentalPhysiologyState_profileId_resultFingerpr_idx"],
+  ["UnifiedExperimentalPhysiologyStateV2_profileId_modelEpisodeId_b", "UnifiedExperimentalPhysiologyStateV2_profileId_modelEpisode_idx"],
+  ["UnifiedExperimentalPhysiologyStateV2_profileId_modelEpisodeId_d", "UnifiedExperimentalPhysiologyStateV2_profileId_modelEpisode_key"],
+  ["UnifiedExperimentalPhysiologyStateV2_profileId_modelRevision_up", "UnifiedExperimentalPhysiologyStateV2_profileId_modelRevisio_idx"],
+  ["UnifiedExperimentalPhysiologyStateV2_profileId_qualityStatus_bo", "UnifiedExperimentalPhysiologyStateV2_profileId_qualityStatu_idx"],
+  ["UnifiedExperimentalPhysiologyStateV2_profileId_resultFingerprin", "UnifiedExperimentalPhysiologyStateV2_profileId_resultFinger_idx"],
+  ["StrengthDiarySession_current_snapshot_fkey", "StrengthDiarySession_id_currentSnapshotRevision_fkey"],
+  ["StrengthSessionAccountingOperation_result_snapshot_fkey", "StrengthSessionAccountingOperation_sessionId_resultSnapsho_fkey"],
+  ["ActiveEnergyCandidate_event_fkey", "ActiveEnergyCandidate_profileId_eventId_fkey"],
+  ["ActiveEnergyCanonicalEvent_superseded_by_fkey", "ActiveEnergyCanonicalEvent_profileId_supersededByEventId_fkey"],
+  ["ActiveEnergyEventAlias_event_fkey", "ActiveEnergyEventAlias_profileId_eventId_fkey"],
+  ["ActiveEnergyEventAlias_workout_fkey", "ActiveEnergyEventAlias_profileId_workoutId_fkey"],
+  ["ActiveEnergyResolutionRevision_event_fkey", "ActiveEnergyResolutionRevision_profileId_eventId_fkey"],
+  ["ActiveEnergyCandidate_event_source_fingerprint_key", "ActiveEnergyCandidate_profileId_eventId_source_sourceIdenti_key"],
+  ["ActiveEnergyResolutionRevision_event_revision_key", "ActiveEnergyResolutionRevision_profileId_eventId_revision_key"],
+  ["ExerciseCatalog_currentLoadAccountingConfigId_fkey", "ExerciseCatalog_profileId_currentLoadAccountingConfigId_fkey"],
+  ["ExerciseCatalog_currentLoadAccountingConfigId_key", "ExerciseCatalog_profileId_currentLoadAccountingConfigId_key"],
+  ["ExerciseLoadConfiguration_exerciseCatalogId_fkey", "ExerciseLoadConfiguration_profileId_exerciseCatalogId_fkey"],
+  ["ExerciseLoadConfiguration_exerciseCatalogId_configVersion_key", "ExerciseLoadConfiguration_profileId_exerciseCatalogId_confi_key"],
+  ["StrengthDiarySession_programId_fkey", "StrengthDiarySession_profileId_programId_fkey"],
+  ["StrengthDiarySession_programVersionId_fkey", "StrengthDiarySession_profileId_programVersionId_fkey"],
+  ["UnifiedExperimentalPhysiologyStateV2_modelEpisodeId_fkey", "UnifiedExperimentalPhysiologyStateV2_profileId_modelEpisod_fkey"],
+]);
+
+// Dropped by the same migration (DROP INDEX), so no current inventory may require them.
+export const AUTH_MULTIUSER_DROPPED_OBJECTS = new Set([
+  "UnifiedPublicationBlock_ownerLeaseUntil_idx",
+  "ActiveEnergyCandidate_event_created_idx",
+]);
+
+/** Maps a name from an earlier reviewed inventory to the name the migrated production schema carries. */
+export function currentSchemaObjectName(name) {
+  const stored = postgresIdentifierName(name);
+  return AUTH_MULTIUSER_RENAMED_OBJECTS.get(stored) ?? stored;
+}
+
+/**
+ * Translates a pre-auth signature map to the current names. Drops entries for objects the migrated schema no longer has,
+ * and entries listed in `excluded` (name -> the later migration that changed that object's signature).
+ */
+export function currentSchemaSignatureMap(signatures, excluded = {}) {
+  const translated = {};
+  for (const [name, value] of Object.entries(signatures)) {
+    if (AUTH_MULTIUSER_DROPPED_OBJECTS.has(postgresIdentifierName(name))) continue;
+    const current = currentSchemaObjectName(name);
+    if (Object.prototype.hasOwnProperty.call(excluded, current)) continue;
+    translated[current] = value;
+  }
+  return Object.freeze(translated);
+}
+
+/** Translates a reviewed inventory list and drops objects the migrated schema no longer has. */
+export function currentSchemaObjectNames(names) {
+  return names
+    .filter((name) => !AUTH_MULTIUSER_DROPPED_OBJECTS.has(postgresIdentifierName(name)))
+    .map(currentSchemaObjectName);
+}
+
+
+// Objects whose pre-auth signature the training-session-context baseline pins, but which a later applied migration changed.
+// The glossary import does not touch them. Presence stays required; only the pinned signature is not checked for these.
+// Keys are the names as the migrated schema carries them, and each value is the migration that changed the object.
+export const GLOSSARY_SIGNATURE_CHANGED_BY_LATER_MIGRATIONS = Object.freeze({
+  UnifiedPublicationBlock_source_check: "20261017140000_active_energy_convergence_fence",
+  StrengthDiarySession_profileId_programId_fkey: "20261027120000_auth_multiuser",
+  StrengthDiarySession_profileId_programVersionId_fkey: "20261027120000_auth_multiuser",
+  StepperCreateOperation_payloadVersion_check: "20261017130000_stepper_operation_recovery",
+  StepperCreateOperation_state_check: "20261017130000_stepper_operation_recovery",
+  StepperCreateOperation_result_check: "20261017130000_stepper_operation_recovery",
+  "function:physiology_v7_invalidate(integer, character varying)": "20261212130000_add_calorie_diary",
+  "function:physiology_v7_session_source_trigger()": "20261011130000_only_completed_training_invalidates_v7",
+  "function:physiology_v7_session_child_source_trigger()": "20261011130000_only_completed_training_invalidates_v7",
+  "function:physiology_v7_daily_source_trigger()": "20261212130000_add_calorie_diary",
+});
+
 export const STAGE_02_MANIFEST = Object.freeze({
   id: "stage-02-strength-accounting-v1",
   migrations: Object.freeze([
@@ -2173,21 +2289,27 @@ export const GLOSSARY_IMPORT_MANIFEST = Object.freeze({
     counts: Object.freeze({ rows: 305510, vocabulary: 16490, okRows: 89109 }),
   }),
   dynamicMigrationSet: true,
-  // The pending set must be exactly these three; any other pending migration blocks the import.
-  exactPendingMigrations: GLOSSARY_IMPORT_MIGRATIONS,
+  // The import runs on the schema after auth_multiuser, so its Stage 02 object names are the post-auth names.
+  postAuthSchemaNames: true,
+  // The three glossary migrations are already applied on production (recorded 2026-12-15). This import adds no migration:
+  // the pending set must be empty, and the applied history must contain the three names.
+  exactPendingMigrations: Object.freeze([]),
+  requiredAppliedMigrationNames: GLOSSARY_IMPORT_MIGRATIONS,
   requiredAppliedMigrations: Object.freeze([]),
   migrations: Object.freeze([]),
-  // The schema before the import is the training-session-context state. The glossary objects must not exist yet.
+  // The schema is the migrated training-session-context baseline, using the names auth_multiuser gave its objects.
   requiredTablesBefore: TRAINING_SESSION_CONTEXT_MANIFEST.requiredTablesBefore,
-  requiredObjectsBefore: TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects,
-  requiredObjectSignatureIncludes: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes,
-  requiredObjectSignatureEquals: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals,
+  requiredObjectsBefore: Object.freeze(currentSchemaObjectNames(TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects)),
+  requiredObjectSignatureIncludes: currentSchemaSignatureMap(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes, GLOSSARY_SIGNATURE_CHANGED_BY_LATER_MIGRATIONS),
+  requiredObjectSignatureEquals: currentSchemaSignatureMap(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals, GLOSSARY_SIGNATURE_CHANGED_BY_LATER_MIGRATIONS),
   partialObjects: Object.freeze([]),
-  requiredAbsentObjectsBefore: Object.freeze([...GLOSSARY_TABLES, ...GLOSSARY_INDEXES]),
+  requiredAbsentObjectsBefore: Object.freeze([]),
   postflightAbsentObjects: Object.freeze([]),
-  postflightSignatureIncludes: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes,
-  postflightSignatureEquals: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals,
-  postflightObjects: Object.freeze([...TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects, ...GLOSSARY_TABLES, ...GLOSSARY_INDEXES]),
+  postflightSignatureIncludes: currentSchemaSignatureMap(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes, GLOSSARY_SIGNATURE_CHANGED_BY_LATER_MIGRATIONS),
+  postflightSignatureEquals: currentSchemaSignatureMap(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals, GLOSSARY_SIGNATURE_CHANGED_BY_LATER_MIGRATIONS),
+  postflightObjects: Object.freeze([
+    ...new Set([...currentSchemaObjectNames(TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects), ...GLOSSARY_TABLES, ...GLOSSARY_INDEXES]),
+  ]),
   ddlLockTargets: Object.freeze([]),
 });
 

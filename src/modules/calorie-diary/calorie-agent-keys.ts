@@ -1,13 +1,16 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { openAgentToken, sealAgentToken } from "./calorie-agent-key-seal";
 
-// An agent key is shown once and stored as a hash. It only authorises the agent endpoint for its own profile.
-// The table is read and written with SQL (see the calorie-agent-key migration), so the Prisma schema is unchanged.
+// An agent key is stored as a hash, which checks it on every request, and as a sealed copy (sealedToken), which lets the
+// owner copy it again. A key made before the sealed copy existed has none and is copied only as a prompt with a placeholder.
+// The table is read and written with SQL (see the calorie-agent-key migrations), so the Prisma schema is not used here.
 const TOKEN_PREFIX = "bc_agent_";
 const LOOKUP_LENGTH = 20;
 
 export type CalorieAgentKeyView = { id: string; name: string; createdAt: Date; lastUsedAt: Date | null; revokedAt: Date | null };
+export type CalorieAgentKeyListItem = CalorieAgentKeyView & { canCopy: boolean };
 
 function digest(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
@@ -56,10 +59,12 @@ export async function createCalorieAgentKey(profileId: number, name: string): Pr
   const credential = newCredential();
   const id = randomUUID();
   const trimmed = name.trim();
+  // Sealing throws when BETTER_AUTH_SECRET is missing, so no key is stored that its owner could not copy again.
+  const sealed = sealAgentToken(credential.token);
   // One statement: the row is inserted only when no live key of this profile has the name.
   const rows = await prisma.$queryRaw<CalorieAgentKeyView[]>(Prisma.sql`
-    INSERT INTO "CalorieAgentKey" (id, "profileId", "lookupId", "secretHash", name)
-    SELECT ${id}, ${profileId}, ${credential.lookupId}, ${credential.secretHash}, ${trimmed}
+    INSERT INTO "CalorieAgentKey" (id, "profileId", "lookupId", "secretHash", name, "sealedToken")
+    SELECT ${id}, ${profileId}, ${credential.lookupId}, ${credential.secretHash}, ${trimmed}, ${sealed}
     WHERE NOT EXISTS (
       SELECT 1 FROM "CalorieAgentKey"
       WHERE "profileId" = ${profileId} AND "revokedAt" IS NULL AND lower(btrim(name)) = lower(${trimmed})
@@ -71,13 +76,35 @@ export async function createCalorieAgentKey(profileId: number, name: string): Pr
 }
 
 /** The profile's keys, newest first. A key the owner deleted is gone; a key revoked by an older version is not listed either. */
-export async function listCalorieAgentKeys(profileId: number): Promise<CalorieAgentKeyView[]> {
-  return prisma.$queryRaw<CalorieAgentKeyView[]>(Prisma.sql`
-    SELECT id, name, "createdAt", "lastUsedAt", "revokedAt"
+export async function listCalorieAgentKeys(profileId: number): Promise<CalorieAgentKeyListItem[]> {
+  return prisma.$queryRaw<CalorieAgentKeyListItem[]>(Prisma.sql`
+    SELECT id, name, "createdAt", "lastUsedAt", "revokedAt", "sealedToken" IS NOT NULL AS "canCopy"
     FROM "CalorieAgentKey"
     WHERE "profileId" = ${profileId} AND "revokedAt" IS NULL
     ORDER BY "createdAt" DESC
   `);
+}
+
+export type RevealedCalorieAgentKey =
+  | { status: "ok"; token: string }
+  | { status: "not_found" }
+  | { status: "not_copyable" }
+  | { status: "unreadable" };
+
+/**
+ * The full token of one of the caller's live keys, for copying again. A key made before sealing has no copy (not_copyable).
+ * A copy that no longer opens was sealed with another BETTER_AUTH_SECRET (unreadable).
+ */
+export async function revealCalorieAgentKey(profileId: number, id: string): Promise<RevealedCalorieAgentKey> {
+  const rows = await prisma.$queryRaw<Array<{ sealedToken: string | null }>>(Prisma.sql`
+    SELECT "sealedToken" FROM "CalorieAgentKey"
+    WHERE id = ${id} AND "profileId" = ${profileId} AND "revokedAt" IS NULL
+  `);
+  const row = rows[0];
+  if (!row) return { status: "not_found" };
+  if (!row.sealedToken) return { status: "not_copyable" };
+  const token = openAgentToken(row.sealedToken);
+  return token === null ? { status: "unreadable" } : { status: "ok", token };
 }
 
 /** Deletes the caller's own key. The key stops working at once: the next request finds no row. */

@@ -3,13 +3,13 @@ import { buildAgentPrompt, buildConnectorUrl } from "./agent-prompt";
 import { DiaryDialog, localizedError, responseJson } from "./diary-shared";
 import styles from "./diary.module.css";
 
-type AgentKey = { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null };
+type AgentKey = { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; canCopy?: boolean };
 
 // Keys for an AI agent. A key is shown once; only its hash is kept. The page never shows the agent instruction or the key:
 // a button makes a key when there is none yet and copies either the instruction together with the key (an agent that runs
 // code) or the connector link (an app that adds a remote MCP server, such as Claude on the free plan).
-// The connector prompt has no key, so it never makes one. "promptWithoutKey" is the instruction with a placeholder for a key
-// the person saved earlier: a key that already exists cannot be copied again.
+// The connector prompt has no key, so it never makes one. A key made before sealed copies existed has none to copy, so its
+// instruction goes out with a placeholder ("promptWithoutKey") for the key the person saved.
 type CopyKind = "prompt" | "connector" | "connectorPrompt" | "promptWithoutKey";
 type KeyKind = Exclude<CopyKind, "promptWithoutKey">;
 const SAVED_KEY_HINT = "<збережений ключ bc_agent_…>";
@@ -20,6 +20,26 @@ function freeName(wanted: string, keys: AgentKey[]): string {
   const taken = (candidate: string) => keys.some((key) => sameName(key.name, candidate));
   if (!taken(wanted)) return wanted;
   for (let number = 2; ; number += 1) if (!taken(`${wanted} ${number}`)) return `${wanted} ${number}`;
+}
+
+// The dialog's "No" line: what the person gets without a new key.
+function noText(kind: KeyKind | null, reusedName: string | null, uk: boolean): string {
+  if (kind === "prompt") {
+    return reusedName !== null
+      ? (uk
+        ? `Ні: буде скопійовано промпт із вашим ключем «${reusedName}». Нового ключа не створюється.`
+        : `No: the prompt is copied with your key “${reusedName}”. No new key is made.`)
+      : (uk
+        ? "Ні: буде скопійовано лише промпт без ключа. Ключ, створений до цього оновлення, не можна скопіювати знову, тож вставте в промпт ключ, який ви зберегли."
+        : "No: only the prompt is copied, with no key. A key made before this update cannot be copied again, so put the key you saved into the prompt.");
+  }
+  return reusedName !== null
+    ? (uk
+      ? `Ні: буде скопійовано посилання конектора з вашим ключем «${reusedName}». Нового ключа не створюється.`
+      : `No: the connector link is copied with your key “${reusedName}”. No new key is made.`)
+    : (uk
+      ? "Ні: посилання не копіюється. Воно містить ключ, а ключ, створений до цього оновлення, не можна скопіювати знову."
+      : "No: the link is not copied. It contains a key, and a key made before this update cannot be copied again.");
 }
 
 export function AgentKeysPanel({ uk }: { uk: boolean }) {
@@ -52,11 +72,23 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     return () => { current = false; };
   }, [uk]);
 
-  async function obtainText(kind: CopyKind): Promise<string> {
+  // The sealed copy of one of the person's keys, read again on demand. Nothing is kept on the page.
+  async function revealToken(id: string): Promise<string> {
+    const body = await responseJson<{ token: string }>(await fetch("/api/v1/calorie-agent-keys/reveal", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
+    }));
+    return body.token;
+  }
+
+  async function obtainText(kind: CopyKind, reuseId?: string): Promise<string> {
     // The connector's own instruction carries no key: the link already does, and a key in the chat would serve nothing.
     // It makes no key either, so pressing it never adds one to the list.
     if (kind === "connectorPrompt") return buildAgentPrompt(window.location.origin, null);
     if (kind === "promptWithoutKey") return buildAgentPrompt(window.location.origin, SAVED_KEY_HINT);
+    if (reuseId !== undefined) {
+      const existing = await revealToken(reuseId);
+      return kind === "connector" ? buildConnectorUrl(window.location.origin, existing) : buildAgentPrompt(window.location.origin, existing);
+    }
     if (!token.current) {
       const body = await responseJson<{ key: AgentKey & { token: string } }>(await fetch("/api/v1/calorie-agent-keys", {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.trim() }),
@@ -87,11 +119,11 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     setConfirming(kind);
   }
 
-  async function copyText(kind: CopyKind) {
+  async function copyText(kind: CopyKind, reuseId?: string) {
     if (!name.trim()) return;
     setBusy(true); setError(""); setCopied(null); setFallback(null);
     // The clipboard write starts inside the click and receives its text later, so Safari still accepts it after the request.
-    const prompt = obtainText(kind);
+    const prompt = obtainText(kind, reuseId);
     prompt.catch(() => undefined);
     try {
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
@@ -103,7 +135,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       }
       setCopied(kind);
     } catch (caught) {
-      // The key is shown once, so when only the copying failed the text is put on the page instead of being lost.
+      // When only the copying failed, the text is put on the page so the person can select and copy it by hand.
       const text = await prompt.catch(() => null);
       if (text) {
         setFallback(text);
@@ -130,6 +162,9 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       setBusy(false);
     }
   }
+
+  // The keys come newest first. The newest one with a sealed copy is the one a "No" reuses.
+  const copyable = keys?.find((key) => key.canCopy) ?? null;
 
   return (
     <details className={styles.agentPanel}>
@@ -168,19 +203,15 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
               ? "Так: буде створено новий ключ, вставлено в посилання і скопійовано. Старий ключ лишається дійсним, доки ви його не видалите в списку нижче."
               : "Yes: a new key is made, put into the link and copied. The old key stays valid until you delete it in the list below.")}
           </p>
-          <p className={styles.hint}>{confirming === "prompt"
-            ? (uk
-              ? "Ні: буде скопійовано лише промпт, без нового ключа. Старий ключ показується один раз, тому його текст не можна скопіювати знову. Вставте в промпт ключ, який ви зберегли."
-              : "No: only the prompt is copied, with no new key. The old key was shown once, so its text cannot be copied again. Put the key you saved into the prompt.")
-            : (uk
-              ? "Ні: посилання не копіюється. Воно містить старий ключ, а старий ключ не можна скопіювати знову."
-              : "No: the link is not copied. It contains the old key, and the old key cannot be copied again.")}
-          </p>
+          <p className={styles.hint}>{noText(confirming, copyable?.name ?? null, uk)}</p>
           <div className={styles.dialogActions}>
             <button type="button" className={styles.secondaryButton} onClick={() => {
               const kind = confirming;
               setConfirming(null);
-              if (kind === "prompt") void copyText("promptWithoutKey");
+              // No new key: copy with the newest key that has a sealed copy. Without one (keys made before sealing), the prompt
+              // goes out with a placeholder; the link cannot be made without its key, so nothing is copied.
+              if (copyable !== null) void copyText(kind, copyable.id);
+              else if (kind === "prompt") void copyText("promptWithoutKey");
             }}>{uk ? "Ні" : "No"}</button>
             <button type="button" className={styles.primaryButton} data-autofocus onClick={() => {
               const kind = confirming;
@@ -193,7 +224,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       <p className={styles.hint}>{uk
         ? "Посилання конектора містить ключ: кому його дали, той читає й змінює ваш щоденник. Нікому його не показуйте. Видалення ключа вимикає і посилання, і промпт."
         : "The connector link contains the key: whoever has it reads and edits your diary. Do not share it. Deleting the key switches off both the link and the prompt."}</p>
-      {copied === "prompt" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано. Вставте в чат агента. Ключ більше не показується; повторне натискання копіює той самий ключ, доки сторінка відкрита." : "Prompt copied. Paste it into the agent’s chat. The key is not shown again; pressing a button again copies the same key while this page stays open."}</p>}
+      {copied === "prompt" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано. Вставте його в чат агента." : "Prompt copied. Paste it into the agent’s chat."}</p>}
       {copied === "promptWithoutKey" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано без нового ключа. Замість «збережений ключ» вставте ключ, який ви зберегли раніше." : "Prompt copied with no new key. Put the key you saved earlier in place of “saved key”."}</p>}
       {copied === "connectorPrompt" &&<p className={styles.agentCopied} role="status">{uk ? "Промпт для конектора скопійовано (без ключа). Вставте його в чат після того, як додали конектор." : "Connector prompt copied (no key). Paste it into the chat after you added the connector."}</p>}
       {copied === "connector" && <p className={styles.agentCopied} role="status">{uk ? "Посилання конектора скопійовано. Вставте його в Claude: Налаштування → Конектори → Додати користувацький конектор." : "Connector link copied. Paste it into Claude: Settings → Connectors → Add custom connector."}</p>}

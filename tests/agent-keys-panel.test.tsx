@@ -6,8 +6,9 @@ import { AgentKeysPanel } from "@/app/calorie-diary/diary-agent-keys";
 const TOKEN = "bc_agent_look.secretvalue";
 const written: string[] = [];
 let posts = 0;
-let listed: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }> = [];
+let listed: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; canCopy?: boolean }> = [];
 const deletes: string[] = [];
+const revealed: string[] = [];
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -18,7 +19,13 @@ beforeEach(() => {
   posts = 0;
   listed = [];
   deletes.length = 0;
-  vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+  revealed.length = 0;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/reveal")) {
+      const { id } = JSON.parse(String(init?.body)) as { id: string };
+      revealed.push(id);
+      return respond({ token: TOKEN });
+    }
     if (init?.method === "DELETE") {
       const { id } = JSON.parse(String(init.body)) as { id: string };
       deletes.push(id);
@@ -193,6 +200,31 @@ describe("AgentKeysPanel", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(posts).toBe(0);
       expect(written).toHaveLength(0);
+    });
+
+    it("no: with a sealed copy, copies the prompt with that key again and makes no key", async () => {
+      listed = [{ ...existing, canCopy: true }];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
+      expect((await screen.findByRole("dialog")).textContent).toContain("«Coach»");
+      fireEvent.click(screen.getByRole("button", { name: "Ні" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(revealed).toEqual(["k9"]);
+      expect(written[0]).toContain(TOKEN);
+      expect(posts).toBe(0);
+    });
+
+    it("no: with a sealed copy, copies the connector link with that key and makes no key", async () => {
+      listed = [{ ...existing, canCopy: true }];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати посилання конектора" }));
+      await screen.findByRole("dialog");
+      fireEvent.click(screen.getByRole("button", { name: "Ні" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(written[0]).toBe(`${window.location.origin}/mcp/${TOKEN}`);
+      expect(posts).toBe(0);
     });
 
     it("the connector prompt never asks and never makes a key", async () => {

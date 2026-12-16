@@ -2,6 +2,7 @@ import { z } from "zod";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { CalorieAgentKeyNameTakenError, createCalorieAgentKey, deleteCalorieAgentKey, listCalorieAgentKeys } from "@/modules/calorie-diary/calorie-agent-keys";
+import { AgentKeySealingUnavailableError } from "@/modules/calorie-diary/calorie-agent-key-seal";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ key }, { status: 201, headers: { "cache-control": "no-store" } });
   } catch (error) {
     if (error instanceof CalorieAgentKeyNameTakenError) return Response.json({ error: "key_name_taken" }, { status: 409 });
+    if (error instanceof AgentKeySealingUnavailableError) return Response.json({ error: "sealing_unavailable" }, { status: 503 });
     throw error;
   }
 }

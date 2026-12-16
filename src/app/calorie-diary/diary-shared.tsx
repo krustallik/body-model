@@ -10,7 +10,7 @@ export type NutrientText = Record<keyof Nutrients, string>;
 export type Targets = { calorieKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null };
 
 import { type Unit, unitLabel } from "@/modules/calorie-diary/units";
-import { localizePortionLabel, portionUnitName } from "@/modules/food-catalog/portion-units";
+import { portionUnitName } from "@/modules/food-catalog/portion-units";
 export type { Unit };
 export { isUnit, scaleNutrients, UNITS, unitBasis, unitLabel, unitName } from "@/modules/calorie-diary/units";
 

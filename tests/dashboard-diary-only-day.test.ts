@@ -37,7 +37,6 @@ vi.mock("@/modules/health/sleep.repository", () => ({
 import { GET } from "@/app/api/v1/dashboard/route";
 
 const url = "http://localhost/api/v1/dashboard?date=2026-08-22";
-const emptyTrainingDay = (date: string) => ({ date, eventCount: 0, durationMinutes: 0, hiddenEventCount: 0, events: [] });
 
 /**
  * Stands in for the real selection: every day keeps its phone values, and a

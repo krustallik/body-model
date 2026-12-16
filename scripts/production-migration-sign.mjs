@@ -60,6 +60,7 @@ export async function createSignedAuthorization({ evidence, report, restore, run
     confirmation,
     releaseSha: evidence.releaseSha,
     pendingMigrationNames: report.pending,
+    manifestId: evidence.manifestId,
   });
   if (report.pendingSetDigest !== pendingSetDigest
     || evidence.pendingSetDigest !== pendingSetDigest

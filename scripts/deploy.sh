@@ -789,8 +789,7 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" && "$marker_status" -ne 1 ]]; 
           echo "Schema-ready Training serving requires a valid V2 migration origin or V3 handoff marker." >&2
           release_failure 1
         }
-      elif [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" \
-        && ( "$BODYCAST_MARKER_STATE" == "schema-applied" || "$BODYCAST_MARKER_STATE" == "app-ready" ) ]]; then
+      elif [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" ]]; then
         # Migrated V2 origin serving a different exact candidate. The handoff
         # validator must admit this candidate before any app work starts; the
         # --apply after candidate health advances the marker to V3 before cutover.
@@ -798,6 +797,15 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" && "$marker_status" -ne 1 ]]; 
           echo "Migration-free Training serving cannot use its own migration origin as the candidate." >&2
           release_failure 1
         }
+        node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check \
+          "$BODYCAST_MARKER_FILE_PATH" "$DEPLOY_SHA" "$ROOT_DIR" || {
+          echo "Migration-free Training handoff check did not admit the exact candidate." >&2
+          release_failure 1
+        }
+      elif [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "app-ready" \
+        && "$BODYCAST_MARKER_RELEASE_SHA" != "$DEPLOY_SHA" ]]; then
+        # A healthy candidate over the reviewed schema-applied lineage of another SHA. The same
+        # exact handoff check admits this candidate; same-SHA app-ready stays rejected by the else.
         node "$ROOT_DIR/scripts/production-schema-deploy-handoff.mjs" --check \
           "$BODYCAST_MARKER_FILE_PATH" "$DEPLOY_SHA" "$ROOT_DIR" || {
           echo "Migration-free Training handoff check did not admit the exact candidate." >&2

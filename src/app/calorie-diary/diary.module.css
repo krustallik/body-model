@@ -165,7 +165,7 @@
 
 /* One diary row. Phones: the row slides left over the actions. Desktop: the actions are always shown. */
 .entryShell { position: relative; display: flex; align-items: center; gap: .5rem; overflow: hidden; padding: .65rem 0; border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent); }
-.entryBody { position: relative; order: 1; display: grid; flex: 1 1 auto; grid-template-columns: minmax(7rem, 1fr) minmax(7rem, .7fr); align-items: center; gap: .8rem; min-width: 0; background: var(--bg); touch-action: pan-y; transition: transform 160ms ease; }
+.entryBody { position: relative; order: 1; display: grid; flex: 1 1 auto; grid-template-columns: minmax(0, 1fr) 11rem; align-items: center; gap: .8rem; min-width: 0; background: var(--bg); touch-action: pan-y; transition: transform 160ms ease; }
 .entryBody[data-dragging] { transition: none; }
 .entryActions { order: 2; display: flex; gap: .35rem; }
 .entryMain { display: grid; min-width: 0; gap: .12rem; }
@@ -173,7 +173,7 @@
 .entryMain span { color: var(--text-secondary); font-size: .84rem; }
 .entryMain small { color: var(--text-muted); font-size: .78rem; }
 .quickTag { color: var(--primary-strong); font-size: .8rem; font-weight: 620; }
-.entryEnergy { display: grid; gap: .15rem; font-variant-numeric: tabular-nums; }
+.entryEnergy { display: grid; gap: .15rem; justify-items: end; text-align: right; font-variant-numeric: tabular-nums; }
 .entryEnergy > strong { color: var(--primary-strong); font-size: .95rem; font-weight: 620; }
 .entryEnergy > strong small { color: var(--text-muted); font-size: .75rem; font-weight: 500; }
 .entryEnergy > span { color: var(--text-secondary); font-size: .78rem; white-space: nowrap; }
@@ -336,7 +336,7 @@
   .mealHeading::before { left: -1.45rem; }
   .mealGroup::before { left: .3rem; }
   .entryShell { display: block; padding: 0; }
-  .entryBody { padding: .7rem 0; grid-template-columns: minmax(0, 1fr) auto; gap: .45rem .7rem; }
+  .entryBody { padding: .7rem 0; grid-template-columns: minmax(0, 1fr) 11rem; gap: .45rem .7rem; }
   .entryEnergy { grid-column: 2; }
   .entryActions { position: absolute; top: 0; right: 0; bottom: 0; width: 112px; justify-content: flex-end; gap: 0; background: var(--surface-2); }
   .entryActions .iconButton { width: 56px; min-width: 56px; height: 100%; min-height: 100%; border: 0; border-radius: 0; }

@@ -241,7 +241,15 @@ export function nutrientsOf(text: NutrientText): Nutrients {
 export function gramsFor(editor: Editor): number | null {
   const typed = numberOf(editor.amount);
   if (typed === null || typed <= 0) return null;
-  if (editor.mode === "edit" && editor.portionLabel) return editor.portionGrams ? editor.portionGrams * typed : null;
+  if (editor.mode === "edit") {
+    // A food with its portions: the chosen measure decides (none chosen means grams or millilitres).
+    if (editor.product.portions) {
+      const chosen = editor.portion === null ? undefined : editor.product.portions.find((item) => item.sortOrder === editor.portion);
+      return chosen ? chosen.amount * typed : typed;
+    }
+    // A stored portion the food no longer has: its own grams per portion.
+    if (editor.portionLabel) return editor.portionGrams ? editor.portionGrams * typed : null;
+  }
   if (editor.mode === "add" && editor.portion !== null) {
     const portion = editor.product.portions?.find((item) => item.sortOrder === editor.portion);
     return portion ? portion.amount * typed : null;
@@ -259,6 +267,8 @@ export function localizedError(error: unknown, uk: boolean): string {
   if (/fetch|network/i.test(message)) return uk ? "Не вдалося з’єднатися із сервером. Перевірте мережу й повторіть." : "Could not reach the server. Check your connection and try again.";
   if (message === "key_name_taken") return uk ? "Ключ з такою назвою вже є. Змініть назву." : "A key with this name already exists. Change the name.";
   if (message === "unauthorized") return uk ? "Увійдіть в обліковий запис, щоб переглянути щоденник." : "Sign in to view your diary.";
+  if (message === "catalog_portion_unavailable") return uk ? "Цієї порції вже немає в продукті. Оберіть іншу міру або залиште грами." : "That portion is no longer in the food. Choose another measure or keep grams.";
+  if (message === "conflicting_patch") return uk ? "Не вдалося змінити міру й кількість разом. Спробуйте ще раз." : "The measure and the amount could not change together. Try again.";
   if (message === "catalog_product_unavailable") return uk ? "Продукт з каталогу більше недоступний. Знайдіть його ще раз." : "That catalog product is no longer available. Search for it again.";
   if (message === "quick_entry_amount_locked") return uk ? "Швидкий запис змінити не можна. Видаліть його й додайте знову." : "A quick entry cannot be resized. Remove it and add it again.";
   if (message === "entry_variant_locked") return uk ? "Цей запис не можна перемкнути на інше джерело." : "This entry cannot switch to another source.";

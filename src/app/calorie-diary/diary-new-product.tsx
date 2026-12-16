@@ -91,8 +91,13 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
         <label>{uk ? "Назва" : "Name"}<input name="name" required maxLength={200} defaultValue={initialName} data-autofocus /></label>
         <label>{uk ? "Марка або виробник" : "Brand"}<input name="brand" maxLength={120} /></label>
         <div className={styles.barcodeField}>
-          <label>{uk ? "Штрихкод (необов'язково)" : "Barcode (optional)"}<input name="barcode" inputMode="numeric" pattern="\d{8,14}" placeholder={uk ? "8–14 цифр" : "8–14 digits"} value={barcode} onChange={(event) => setBarcode(event.target.value.replace(/[^\d]/g, ""))} /></label>
-          <button type="button" className={styles.secondaryButton} onClick={() => setScanning(true)}><BarcodeIcon /><span>{uk ? "Сканувати" : "Scan"}</span></button>
+          <label htmlFor="new-product-barcode">{uk ? "Штрихкод (необов'язково)" : "Barcode (optional)"}</label>
+          <div className={styles.searchField}>
+            <input id="new-product-barcode" name="barcode" inputMode="numeric" pattern="\d{8,14}" placeholder={uk ? "8–14 цифр" : "8–14 digits"} value={barcode} onChange={(event) => setBarcode(event.target.value.replace(/[^\d]/g, ""))} />
+            <button className={styles.scanButton} type="button" onClick={() => setScanning(true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"} title={uk ? "Сканувати штрихкод" : "Scan barcode"}>
+              <BarcodeIcon />
+            </button>
+          </div>
         </div>
         <fieldset className={styles.nutrientFields}>
           <legend>{uk ? "Харчова цінність на" : "Nutrition per"}</legend>

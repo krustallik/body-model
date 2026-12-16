@@ -39,6 +39,10 @@ export class CalorieDiaryService {
   update(profileId: number, id: number, patch: DiaryPatchInput) {
     return this.repository.update(profileId, id, patch);
   }
+  // The catalog portions this entry can switch to (empty for a quick entry or a food without portions); null when it does not exist.
+  portionsForEntry(profileId: number, id: number) {
+    return this.repository.portionsForEntry(profileId, id);
+  }
   delete(profileId: number, id: number) { return this.repository.delete(profileId, id); }
   recentAgentEntries(profileId: number, date: string, since: Date) { return this.repository.recentAgentEntries(profileId, date, since); }
   hasOperation(profileId: number, idempotencyKey: string) { return this.repository.hasOperation(profileId, idempotencyKey); }

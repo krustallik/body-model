@@ -236,6 +236,24 @@ export function CalorieDiaryClient() {
       per100: nutrientTextOf(entry.per100),
       fibre: fibreText(entry.per100.fibreG),
     });
+    if (!entry.quick) void loadEntryPortions(entry);
+  }
+
+  // The catalog portions the entry can switch to. A stored portion that the food no longer has keeps the count-only editor.
+  async function loadEntryPortions(entry: Entry) {
+    try {
+      const response = await fetch(`/api/v1/calorie-diary/${encodeURIComponent(String(entry.id))}/portions`, { cache: "no-store" });
+      if (!response.ok) return;
+      const body = await response.json() as { portions: NonNullable<Product["portions"]> };
+      setEditor((previous) => {
+        if (!previous || previous.mode !== "edit" || previous.entryId !== entry.id || previous.quick) return previous;
+        const matched = previous.portionLabel ? body.portions.find((portion) => portion.label === previous.portionLabel) : undefined;
+        if (previous.portionLabel && !matched) return previous;
+        return { ...previous, product: { ...previous.product, portions: body.portions }, portion: matched ? matched.sortOrder : null };
+      });
+    } catch {
+      // Without the list the editor keeps what it has: a stored portion stays count-only, grams stay grams.
+    }
   }
 
   async function saveEditor(event: FormEvent<HTMLFormElement>) {
@@ -277,14 +295,22 @@ export function CalorieDiaryClient() {
       return;
     }
     if (editor.mode === "edit" && editor.entryId !== undefined) {
-      const portionEntry = Boolean(editor.portionLabel);
-      if (typed === null || typed <= 0 || typed > (portionEntry ? 1000 : 1_000_000)) {
-        setActionError(portionEntry
+      const wasPortion = Boolean(editor.portionLabel);
+      // The measure the user picked. Without a loaded list, the entry keeps the measure it has (count-only or grams).
+      const chosen = editor.product.portions && editor.portion !== null ? editor.product.portions.find((portion) => portion.sortOrder === editor.portion) : undefined;
+      const change: { portionCount: number } | { amount: number } | { portion: { sortOrder: number; count: number } } | { portion: null; amount: number } =
+        editor.product.portions === undefined
+          ? (wasPortion ? { portionCount: typed ?? 0 } : { amount: typed ?? 0 })
+          : chosen
+            ? (wasPortion && chosen.label === editor.portionLabel ? { portionCount: typed ?? 0 } : { portion: { sortOrder: chosen.sortOrder, count: typed ?? 0 } })
+            : (wasPortion ? { portion: null, amount: typed ?? 0 } : { amount: typed ?? 0 });
+      const portionMeasure = ("portion" in change && change.portion !== null) || "portionCount" in change;
+      if (typed === null || typed <= 0 || typed > (portionMeasure ? 1000 : 1_000_000)) {
+        setActionError(portionMeasure
           ? (uk ? "Кількість порцій має бути більшою за нуль." : "Portion count must be greater than zero.")
           : (uk ? "Кількість має бути більшою за нуль." : "Amount must be greater than zero."));
         return;
       }
-      const change = portionEntry ? { portionCount: typed } : { amount: typed };
       setSaving(true); setActionError("");
       try {
         await responseJson(await fetch(`/api/v1/calorie-diary/${encodeURIComponent(editor.entryId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...change, mealSlot: selectedMeal }) }));
@@ -497,14 +523,13 @@ export function CalorieDiaryClient() {
             <Icon path={ICON_SEARCH} />
             <span>{uk ? "Знайти продукт…" : "Find a food…"}</span>
           </button>
+          <button className={styles.scanButton} type="button" onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"} title={uk ? "Сканувати штрихкод" : "Scan barcode"}>
+            <BarcodeIcon />
+          </button>
         </div>
         <button type="button" className={styles.newProductButton} onClick={() => { setSearch(null); setNewProduct({ name: "", barcode: null }); }}>
           <Icon path={ICON_PLUS} />
           <span>{uk ? "Новий продукт" : "New food"}</span>
-        </button>
-        <button type="button" className={styles.scanAction} onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"}>
-          <BarcodeIcon />
-          <span>{uk ? "Сканувати штрихкод" : "Scan barcode"}</span>
         </button>
         <button type="button" className={styles.quickMacroButton} onClick={() => { setQuickError(""); setQuickOpen(true); }}>
           <Icon path={ICON_BOLT} />
@@ -626,10 +651,10 @@ export function CalorieDiaryClient() {
             <label>{uk ? "Марка" : "Brand"}<input name="brand" maxLength={120} defaultValue={editor.product.brand ?? ""} /></label>
             </> : <div className={styles.editingProduct}><strong>{editor.product.name}{editor.product.verified && <VerifiedMark uk={uk} />}</strong>{editor.product.brand && <span>{editor.product.brand}</span>}<ProductFacts product={editor.product} uk={uk} /></div>}
             <label>{uk ? "Прийом їжі" : "Meal"}<select name="mealSlot" defaultValue={editor.mealSlot}>{MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}</select></label>
-            {editor.mode === "add" && !editor.custom && editor.product.portions && editor.product.portions.length > 0 && (
-              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? "100" : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${localizePortionLabel(portion.label, uk)} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
+            {(editor.mode === "add" ? !editor.custom : !editor.quick) && editor.product.portions && editor.product.portions.length > 0 && (
+              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? (editor.mode === "edit" ? String(Math.round(gramsFor(editor) ?? 100)) : "100") : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${localizePortionLabel(portion.label, uk)} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
             )}
-            {editor.quick ? null : (editor.mode === "edit" && editor.portionLabel) || (editor.mode === "add" && !editor.custom && editor.portion !== null) ? (
+            {editor.quick ? null : (editor.mode === "edit" ? (editor.product.portions ? editor.portion !== null : Boolean(editor.portionLabel)) : (!editor.custom && editor.portion !== null)) ? (
               <label>{uk ? "Кількість порцій" : "Portions"}<input name="count" type="text" inputMode="decimal" autoComplete="off" required value={editor.amount} onFocus={(event) => placeCaretAtEnd(event.currentTarget)} onChange={(event) => setEditor({ ...editor, amount: sanitizeAmountText(event.target.value) })} /></label>
             ) : (
               <label>{uk ? "Кількість" : "Amount"}<div className={styles.amountInput}><input name="amount" type="text" inputMode="decimal" autoComplete="off" required value={editor.amount} onFocus={(event) => placeCaretAtEnd(event.currentTarget)} onChange={(event) => setEditor({ ...editor, amount: sanitizeAmountText(event.target.value) })} />{!(editor.mode === "add" && editor.custom && !editor.correct) ? <span className={styles.unitReadOnly}>{unitName(editor.product.unit, uk)}</span> : <select name="unit" value={editor.product.unit} onChange={(event) => setEditor((previous) => previous && ({ ...previous, product: { ...previous.product, unit: event.target.value as Unit } }))} aria-label={uk ? "Одиниця" : "Unit"}>{UNITS.map((item) => <option key={item} value={item}>{unitName(item, uk)}</option>)}</select>}</div></label>

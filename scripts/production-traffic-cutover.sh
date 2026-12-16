@@ -127,6 +127,27 @@ require_ready_release_marker() {
   }
 }
 
+# A stopped container keeps its network setting, and the writer drain counts a setting as a live member. Detach the
+# stopped worker from PostgreSQL the same way the Training drain does, so maintenance sees only approved live clients.
+detach_stopped_maintenance_worker() {
+  local names worker_networks
+  if ! names="$(docker ps --all --filter 'name=^/bodycast-app-worker-prod$' --format '{{.Names}}')"; then
+    echo "The fixed worker listing failed; detaching it cannot be confirmed." >&2
+    return 1
+  fi
+  [[ -n "$names" ]] || return 0
+  worker_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' bodycast-app-worker-prod \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  if [[ ",$worker_networks," == *",bodycast-backend-prod,"* ]]; then
+    docker network disconnect bodycast-backend-prod bodycast-app-worker-prod >/dev/null || return 1
+  fi
+  worker_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' bodycast-app-worker-prod \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
+  [[ ",$worker_networks," != *",bodycast-backend-prod,"* ]] || {
+    echo "The background worker remains connected to PostgreSQL after stop; maintenance is blocked." >&2; return 1;
+  }
+}
+
 stop_old_app() {
   local existing_app app_state app_restart remaining_app stop_failed=0
   if ! existing_app="$(docker ps --all --filter "name=^/${APP_CONTAINER}$" --format '{{.Names}}')"; then
@@ -135,8 +156,9 @@ stop_old_app() {
   fi
   if [[ -n "$existing_app" ]]; then
     [[ "$existing_app" == "$APP_CONTAINER" ]] || { echo "App container identity is ambiguous." >&2; return 1; }
+    bodycast_blue_green_slot_values "$APP_CONTAINER" || { echo "The serving app slot is not approved." >&2; return 1; }
     if ! docker update --restart=no "$APP_CONTAINER" >/dev/null; then stop_failed=1; fi
-    if ! compose stop app >/dev/null 2>&1; then stop_failed=1; fi
+    if ! docker compose "${BODYCAST_SLOT_COMPOSE_FILES[@]}" stop "$BODYCAST_SLOT_SERVICE" >/dev/null 2>&1; then stop_failed=1; fi
     # Attempt a direct stop even if the Compose operation failed. This path is
     # also be used if Caddy retained its prior active config.
     if ! docker stop --time 0 "$APP_CONTAINER" >/dev/null 2>&1; then stop_failed=1; fi
@@ -151,7 +173,7 @@ stop_old_app() {
       stop_failed=1
     fi
     if [[ "$app_state" == "exited" && "$app_restart" == "no" ]]; then
-      if ! compose rm --force app >/dev/null 2>&1; then stop_failed=1; fi
+      if ! docker compose "${BODYCAST_SLOT_COMPOSE_FILES[@]}" rm --force "$BODYCAST_SLOT_SERVICE" >/dev/null 2>&1; then stop_failed=1; fi
     else
       echo "Old BodyCast app did not stop with automatic restart disabled." >&2
       stop_failed=1
@@ -917,8 +939,9 @@ bodycast_assert_blue_green_container() {
 }
 
 select_training_migration_app_slot() {
-  [[ "$MODE" == maintenance && "${BODYCAST_PRODUCTION_MIGRATION_MANIFEST_ID:-}" == "training-session-context-v1" \
-    && "${BODYCAST_PRESERVE_PRIOR_APP:-0}" == "1" ]] || return 0
+  # Every maintenance run must stop the slot that actually serves traffic. Without this, a release served from
+  # bodycast-app-candidate would leave APP_CONTAINER on the absent bodycast-app-prod, and nothing would be stopped.
+  [[ "$MODE" == maintenance ]] || return 0
   local upstream capture_path verified_capture captured_id captured_name
   if upstream="$(bodycast_current_serving_upstream 2>/dev/null)"; then
     APP_CONTAINER="$upstream"
@@ -2047,7 +2070,11 @@ enter_maintenance() {
     bodycast_drain_training_migration_worker || return 1
     bash "$ROOT_DIR/scripts/production-writer-drain.sh" --isolate-preserved-app
   else
-    stop_old_app
+    # The background worker writes to PostgreSQL, so it stops with restart disabled and is detached before the serving
+    # app is removed. The serve step recreates it from compose, which reattaches the declared networks.
+    stop_old_app || return 1
+    bodycast_stop_worker_owner || { echo "The background worker could not be stopped for maintenance." >&2; return 1; }
+    detach_stopped_maintenance_worker || return 1
   fi
 }
 

@@ -112,7 +112,10 @@ if [[ "$blue_green_serving" == "true" ]]; then
     bodycast_verify_exact_maintenance_route
     maintenance_marker="$(bodycast_maintenance_marker_from_route)"
     bodycast_probe_public_maintenance "$maintenance_marker"
-    previous_upstream="$(bodycast_captured_prior_slot)" || release_failure 1
+    previous_upstream="$(bodycast_captured_prior_slot)" || {
+      echo "Schema-change slot selection failed before any candidate or route change; traffic remains in maintenance." >&2
+      exit 1
+    }
     marker_status=1
     if read_release_marker; then marker_status=0; else marker_status=$?; fi
     # The migration marker can identify the SHA that applied DDL. The exact

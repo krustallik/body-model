@@ -789,7 +789,8 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" && "$marker_status" -ne 1 ]]; 
           echo "Schema-ready Training serving requires a valid V2 migration origin or V3 handoff marker." >&2
           release_failure 1
         }
-      elif [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" && "$BODYCAST_MARKER_STATE" == "schema-applied" ]]; then
+      elif [[ "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" \
+        && ( "$BODYCAST_MARKER_STATE" == "schema-applied" || "$BODYCAST_MARKER_STATE" == "app-ready" ) ]]; then
         # Migrated V2 origin serving a different exact candidate. The handoff
         # validator must admit this candidate before any app work starts; the
         # --apply after candidate health advances the marker to V3 before cutover.

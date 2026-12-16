@@ -340,11 +340,14 @@ function trainingMutationSourceMarkerMatches(marker) {
     && marker.spawnState === "started";
 }
 
-function trainingSessionContextSourceMarkerMatches(marker) {
+function trainingSessionContextSourceMarkerMatches(marker, { allowAppReady = false } = {}) {
+  // app-ready is admitted only for a candidate other than the migration SHA: a
+  // healthy candidate writes it over the same schema-applied lineage. Same-SHA
+  // app-ready markers stay rejected (acknowledged contract).
   return marker.schemaVersion === 2
     && marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID
     && SHA.test(String(marker.releaseSha ?? ""))
-    && marker.state === "schema-applied"
+    && (marker.state === "schema-applied" || (allowAppReady && marker.state === "app-ready"))
     && /^[1-9][0-9]{0,19}$/.test(String(marker.workflowRunId ?? ""))
     && Number.isSafeInteger(marker.workflowRunAttempt) && marker.workflowRunAttempt > 0
     && /^[A-Za-z0-9-]{16,80}$/.test(String(marker.authorizationId ?? ""))
@@ -574,7 +577,7 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
   const observed = parseSchemaDeployMarker(markerText);
   const marker = observed.marker;
   if (marker.schemaVersion === 2 && marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID) {
-    if (!trainingSessionContextSourceMarkerMatches(marker)) {
+    if (!trainingSessionContextSourceMarkerMatches(marker, { allowAppReady: marker.releaseSha !== deploySha })) {
       reject("training session-context migration marker lineage or state is not admitted");
     }
     if (marker.releaseSha === deploySha) {
@@ -1114,7 +1117,7 @@ function readCompatibilityForMarker(repo, marker, deploySha) {
     return readGitCompatibility(repo, deploySha, marker.migrationOriginSha, TRAINING_MUTATION_LEDGER_MANIFEST_ID);
   }
   if (marker.schemaVersion === 2 && marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID
-    && trainingSessionContextSourceMarkerMatches(marker)) {
+    && trainingSessionContextSourceMarkerMatches(marker, { allowAppReady: marker.releaseSha !== deploySha })) {
     return readGitCompatibility(repo, deploySha, marker.releaseSha, TRAINING_SESSION_CONTEXT_MANIFEST_ID);
   }
   if (marker.schemaVersion === 3 && marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID

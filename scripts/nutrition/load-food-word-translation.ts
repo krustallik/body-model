@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, PrismaClient } from '@prisma/client';
 import {
-  hasCyrillic,
+  isUkrainianPhrase,
   storedTranslations,
   ukrainianVocabulary,
   type GlossaryRow,
@@ -27,7 +27,6 @@ if (!dir) {
 }
 
 const STATUSES = new Set(['ok', 'check', 'skip']);
-const UA_LETTERS = /^[а-яіїєґ' ʼ’\-]+$/i;
 
 function readTsv(path: string): string[][] {
   return readFileSync(path, 'utf8').split('\n').slice(1).filter(Boolean).map((line) => line.split('\t'));
@@ -47,8 +46,9 @@ function loadGlossary(glossaryDir: string): { rows: GlossaryRow[]; problems: str
     for (const [word, lang, ua, status] of readTsv(join(glossaryDir, name))) {
       if (!word || !lang || !status) { problems.push(`${name}: short row ${word ?? ''}`); continue; }
       if (!STATUSES.has(status)) { problems.push(`${name}: status ${status} for ${word}`); continue; }
-      // An `ok` row without a usable Ukrainian phrase is not a translation: it is loaded as skip and counted, never guessed.
-      const usable = status !== 'ok' || (UA_LETTERS.test(ua ?? '') && hasCyrillic(ua));
+      // An `ok` row without a usable Ukrainian phrase (empty, Latin, or with Russian-only letters) is not a translation:
+      // it is loaded as skip and counted, never guessed.
+      const usable = status !== 'ok' || isUkrainianPhrase(ua ?? '');
       if (!usable) downgraded++;
       const finalStatus = usable ? (status as GlossaryRow['status']) : 'skip';
       rows.push({ word, lang, ua: usable ? (ua ?? '') : '', status: finalStatus, freq: counts.get(word) ?? 0 });

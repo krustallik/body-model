@@ -1,11 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { hasCyrillic, storedTranslations, translationKey, ukrainianVocabulary } from "@/modules/food-catalog/food-word-translation";
+import { hasCyrillic, isUkrainianPhrase, storedTranslations, translationKey, ukrainianVocabulary } from "@/modules/food-catalog/food-word-translation";
 
 describe("food word translation", () => {
   it("detects Cyrillic tokens and leaves Latin ones alone", () => {
     expect(hasCyrillic("шоколад")).toBe(true);
     expect(hasCyrillic("chocolate")).toBe(false);
     expect(hasCyrillic("")).toBe(false);
+  });
+
+  it("accepts only Ukrainian letters in an ok phrase, so Russian-only letters downgrade the row", () => {
+    expect(isUkrainianPhrase("яйце")).toBe(true);
+    expect(isUkrainianPhrase("цільні продукти")).toBe(true);
+    expect(isUkrainianPhrase("з'їсти")).toBe(true);
+    expect(isUkrainianPhrase("кефір ґанок їжак єдиний")).toBe(true);
+    // ы, э, ъ and ё are Russian letters; Ukrainian has none of them.
+    expect(isUkrainianPhrase("локшина сомэн")).toBe(false);
+    expect(isUkrainianPhrase("тандырний")).toBe(false);
+    expect(isUkrainianPhrase("рамунэ")).toBe(false);
+    expect(isUkrainianPhrase("съесть")).toBe(false);
+    expect(isUkrainianPhrase("ёж")).toBe(false);
+    // A phrase without any Cyrillic letter is not a Ukrainian translation either.
+    expect(isUkrainianPhrase("")).toBe(false);
+    expect(isUkrainianPhrase("chocolate")).toBe(false);
   });
 
   it("stores keys the way the catalog normalizes text, so a typed word and a stored word compare equal", () => {

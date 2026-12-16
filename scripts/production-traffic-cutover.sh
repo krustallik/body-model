@@ -1868,6 +1868,10 @@ serve_training_release() {
     # Keep the Auth schema handoff as durable lineage. The next migration-free
     # app release must validate and advance this marker before replacing the app.
     echo "Auth schema handoff retained at app-ready for the next compatible app-only release."
+  elif [[ "$migration_free_marker_mode" == "glossary" ]]; then
+    # The glossary import marker is durable schema lineage at schema-applied. It is not an
+    # app-ready handoff, so the serving commit neither clears nor advances it.
+    echo "Glossary schema lineage retained at schema-applied; no app handoff marker is cleared."
   elif [[ "$schema_change_blue_green" == "1" ]]; then
     # Keep the Training schema handoff as durable lineage. It is the proof that
     # this app is the first compatible release after the reviewed DDL boundary.

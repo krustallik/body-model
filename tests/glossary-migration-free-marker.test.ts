@@ -35,6 +35,15 @@ describe("glossary-import-v1 migration-free marker gate", () => {
     expect(branch).toContain('route_marker_state_arg=""');
   });
 
+  it("cutover retains the glossary marker after serving instead of clearing it", () => {
+    const retain = cutover.slice(cutover.indexOf('elif [[ "$migration_free_marker_mode" == "glossary" ]]; then\n    # The glossary import marker'));
+    expect(retain).toContain("Glossary schema lineage retained at schema-applied");
+    const glossaryAt = cutover.indexOf('elif [[ "$migration_free_marker_mode" == "glossary" ]]; then\n    # The glossary import marker');
+    const clearCallAt = cutover.indexOf('if ! clear_bodycast_release_marker "$expected_release_sha" "app-ready" "$marker_digest"');
+    expect(glossaryAt).toBeGreaterThan(-1);
+    expect(clearCallAt).toBeGreaterThan(glossaryAt);
+  });
+
   it("cutover publishes with the app-ready candidate compare for auth, training, and none, and with no compare for glossary", () => {
     expect(cutover).toContain('local route_marker_sha_arg="$expected_release_sha" route_marker_state_arg="app-ready"');
     expect(cutover).toContain('publish_candidate_route "$route_marker_sha_arg" "$marker_digest" "$route_marker_state_arg"');

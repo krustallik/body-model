@@ -219,7 +219,10 @@ def format_amount(value: float) -> str:
     return f"{value:g}"
 
 
-US_ONLY_MEASURE_RE = re.compile(r"\b(?:fl\.?\s*oz|fluid\s+ounces?|oz|ounces?|lbs?|pounds?|gallons?|quarts?|pints?)\b", re.IGNORECASE)
+# Same rule as US_ONLY_MEASURE in src/modules/food-catalog/portion-units.ts. USDA writes fluid ounces as OZA, fl, FL OZ;
+# ounces as ONZ, OZS, OZZ; open-food-facts entries add misspellings such as OZI, ozes, ozzie. Any word starting with
+# oz/onz is an ounce here. Pints are PT, gallons GAL. Whole words only, so gyoza and mozzarella are kept.
+US_ONLY_MEASURE_RE = re.compile(r"\b(?:fl\.?\s*oz[a-z]*|fluid\s+(?:oz[a-z]*|ounces?)|oz[a-z]*|ounces?|onz[a-z]*|lbs?|pounds?|gallons?|gal|quarts?|qts?|pints?|pts?|fl)\b", re.IGNORECASE)
 
 
 def clean_portions(raw: list[dict[str, Any]], unit: str) -> list[dict[str, Any]]:

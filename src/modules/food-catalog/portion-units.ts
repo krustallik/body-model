@@ -3,7 +3,10 @@
 // known unit is shown in the app language (English or Ukrainian) while the stored label stays as the source wrote it.
 
 // Measures that exist only in US customary units. They are dropped from the catalog, never converted.
-const US_ONLY_MEASURE = /\b(?:fl\.?\s*oz|fluid\s+ounces?|oz|ounces?|lbs?|pounds?|gallons?|quarts?|pints?)\b/i;
+// USDA writes fluid ounces as "OZA", "fl", "FL OZ"; ounces as "ONZ", "OZS", "OZZ"; open-food-facts entries add misspellings
+// such as "OZI", "ozes", "ozzie". Any word starting with oz/onz is an ounce here. Pints are "PT", gallons "GAL".
+// "gyoza" and "mozzarella" do not match (whole words only).
+const US_ONLY_MEASURE = /\b(?:fl\.?\s*oz[a-z]*|fluid\s+(?:oz[a-z]*|ounces?)|oz[a-z]*|ounces?|onz[a-z]*|lbs?|pounds?|gallons?|gal|quarts?|qts?|pints?|pts?|fl)\b/i;
 
 export function isUsOnlyPortionLabel(label: string): boolean {
   return US_ONLY_MEASURE.test(label);

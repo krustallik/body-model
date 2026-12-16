@@ -8,6 +8,18 @@ describe("isUsOnlyPortionLabel", () => {
     }
   });
 
+  it("drops the USDA spellings of the same measures", () => {
+    for (const label of ["1 ONZ (28 g)", "2 ONZ", "8 OZA (240 ml)", "12 OZA", "4 ozs (112 g)", "4 ozz (112 g)", "12 fl (355 ml)", "8 FL OZ", "1 PT", "1.25 PT", "16 gal", "1 fluid oz", "1 ozl (28 g)", "4 ozes (112 g)", "4 ozzie (112 g)", "1.6 ozi (46 g)"]) {
+      expect(isUsOnlyPortionLabel(label), label).toBe(true);
+    }
+  });
+
+  it("keeps words that only contain those letters", () => {
+    for (const label of ["1 gyoza (28 g)", "1 cup mozzarella", "1 pot", "1 link"]) {
+      expect(isUsOnlyPortionLabel(label), label).toBe(false);
+    }
+  });
+
   it("keeps the measures the app still uses", () => {
     for (const label of ["1 cup (240 ml)", "1 tbsp", "1 tsp", "1 large", "1 extra large", "1 can (355 ml)", "1 bottle", "30 g", "1 slice"]) {
       expect(isUsOnlyPortionLabel(label), label).toBe(false);

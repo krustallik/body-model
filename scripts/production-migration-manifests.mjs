@@ -2147,6 +2147,39 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
 });
 
 
+// Data-import mode (docs/architecture/glossary-import-data-mode.md): the glossary tables are loaded into a schema that is
+// already at the training-session-context postflight state. No migration runs, so the schema expectations are that
+// state's postflight expectations, and the tables the loader writes are required to exist before the import.
+export const GLOSSARY_IMPORT_MIGRATIONS = Object.freeze([
+  Object.freeze({ name: "20261215190000_food_word_translation", sha256: "8a17028690830f1c7d6a78216f427f5cedbceca496e33bc48be11e093d6a667f" }),
+  Object.freeze({ name: "20261215190100_food_word_translation_ua_index", sha256: "00073594a1d51ca0a1c397d93e3541beb9fd6dbf826939389232222408503f96" }),
+  Object.freeze({ name: "20261215190200_food_word_translation_ua_vocab_index", sha256: "d0081a169d194b333ad78dc266560a68eca760f58bcae1df1af50eef546b685f" }),
+]);
+
+export const GLOSSARY_IMPORT_MANIFEST = Object.freeze({
+  id: "glossary-import-v1",
+  dataImport: true,
+  cutbackSupported: false,
+  dynamicMigrationSet: true,
+  requireCompleteReleaseTree: false,
+  requiredAppliedMigrations: GLOSSARY_IMPORT_MIGRATIONS,
+  migrations: Object.freeze([]),
+  requiredTablesBefore: Object.freeze([
+    ...TRAINING_SESSION_CONTEXT_MANIFEST.requiredTablesBefore,
+    "food_word_translation", "food_word_translation_ua_vocab",
+  ].sort()),
+  requiredObjectsBefore: TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects,
+  requiredObjectSignatureIncludes: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes,
+  requiredObjectSignatureEquals: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals,
+  partialObjects: Object.freeze([]),
+  requiredAbsentObjectsBefore: TRAINING_SESSION_CONTEXT_MANIFEST.postflightAbsentObjects,
+  postflightAbsentObjects: TRAINING_SESSION_CONTEXT_MANIFEST.postflightAbsentObjects,
+  postflightSignatureIncludes: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureIncludes,
+  postflightSignatureEquals: TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals,
+  postflightObjects: TRAINING_SESSION_CONTEXT_MANIFEST.postflightObjects,
+  ddlLockTargets: Object.freeze([]),
+});
+
 export const PRODUCTION_MIGRATION_MANIFESTS = Object.freeze({
   [ACTIVE_ENERGY_UNIFIED_MANIFEST.id]: ACTIVE_ENERGY_UNIFIED_MANIFEST,
   [V4_REPUBLICATION_MANIFEST.id]: V4_REPUBLICATION_MANIFEST,
@@ -2154,6 +2187,7 @@ export const PRODUCTION_MIGRATION_MANIFESTS = Object.freeze({
   [TRAINING_MUTATION_LEDGER_MANIFEST.id]: TRAINING_MUTATION_LEDGER_MANIFEST,
   [AUTH_MULTIUSER_MANIFEST.id]: AUTH_MULTIUSER_MANIFEST,
   [TRAINING_SESSION_CONTEXT_MANIFEST.id]: TRAINING_SESSION_CONTEXT_MANIFEST,
+  [GLOSSARY_IMPORT_MANIFEST.id]: GLOSSARY_IMPORT_MANIFEST,
 });
 
 export function getProductionMigrationManifest(id) {

@@ -22,7 +22,8 @@ describe("schema-change slots follow the captured prior app, not a fixed slot na
   });
 
   it("deploy schema-change branch derives the previous slot from the capture", () => {
-    expect(deploy).toContain('previous_upstream="$(bodycast_captured_prior_slot)" || release_failure 1');
+    expect(deploy).toContain('previous_upstream="$(bodycast_captured_prior_slot)" || {');
+    expect(deploy).not.toContain('previous_upstream="$(bodycast_captured_prior_slot)" || release_failure 1');
     expect(deploy).not.toMatch(/bodycast_probe_public_maintenance "\$maintenance_marker"\n\s+previous_upstream="bodycast-app-prod"/);
   });
 

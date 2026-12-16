@@ -82,3 +82,20 @@ describe("glossary signature exclusions", () => {
     }
   });
 });
+
+import { getExpectedSchemaObjectNames } from "../scripts/production-db-preflight.mjs";
+import { POST_AUTH_STAGE02_NAMES_OUTSIDE_INVENTORY } from "../scripts/production-migration-preflight.mjs";
+
+describe("glossary inventory matches the production capture", () => {
+  it("reads the same object list as the default previous-app capture, so their schema digests agree", () => {
+    expect(getExpectedSchemaObjectNames("glossary-import-v1")).toEqual(getExpectedSchemaObjectNames());
+  });
+
+  it("leaves out of the presence check only names that auth_multiuser renames", () => {
+    expect(POST_AUTH_STAGE02_NAMES_OUTSIDE_INVENTORY.length).toBeGreaterThan(0);
+    for (const name of POST_AUTH_STAGE02_NAMES_OUTSIDE_INVENTORY) {
+      const renamed = [...authMigration.matchAll(/RENAME CONSTRAINT "[^"]+" TO "([^"]+)";/g)].map((match) => match[1]);
+      expect(renamed, name).toContain(name);
+    }
+  });
+});

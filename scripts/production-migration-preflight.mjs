@@ -29,8 +29,17 @@ export const EXPECTED_MIGRATION_OBJECTS = Object.freeze([
 // The same objects under the names auth_multiuser gave them. Only manifests that run on the post-auth schema use these
 // (manifest.postAuthSchemaNames); the earlier manifests keep the pre-auth names their schema had when they ran.
 const EXPECTED_MIGRATION_OBJECTS_POST_AUTH = Object.freeze(currentSchemaObjectNames(EXPECTED_MIGRATION_OBJECTS));
+// Two post-auth names are not in the reviewed inventory that the production capture also reads, so a post-auth manifest
+// cannot check them through the inventory. auth_multiuser renames both constraints (RENAME CONSTRAINT), and the applied
+// migration history attests that rename, so these two are left out of the object-presence check for post-auth manifests.
+export const POST_AUTH_STAGE02_NAMES_OUTSIDE_INVENTORY = Object.freeze([
+  "StrengthDiarySession_id_currentSnapshotRevision_fkey",
+  "StrengthSessionAccountingOperation_sessionId_resultSnapsho_fkey",
+]);
 function stage02ObjectNamesFor(manifest) {
-  return manifest.postAuthSchemaNames === true ? EXPECTED_MIGRATION_OBJECTS_POST_AUTH : EXPECTED_MIGRATION_OBJECTS;
+  if (manifest.postAuthSchemaNames !== true) return EXPECTED_MIGRATION_OBJECTS;
+  const outside = new Set(POST_AUTH_STAGE02_NAMES_OUTSIDE_INVENTORY);
+  return EXPECTED_MIGRATION_OBJECTS_POST_AUTH.filter((name) => !outside.has(name));
 }
 
 export const ALL_REVIEWED_MIGRATIONS = [...new Map([
@@ -47,8 +56,6 @@ export function getProductionSchemaInventoryObjectNames(manifestId = ACTIVE_ENER
     ...manifest.requiredObjectsBefore,
     ...manifest.postflightObjects,
     ...(manifest.partialObjects ?? []),
-    // A post-auth manifest also reads the Stage 02 objects under their post-auth names.
-    ...(manifest.postAuthSchemaNames === true ? EXPECTED_MIGRATION_OBJECTS_POST_AUTH : []),
   ])].sort();
 }
 export const ALL_REVIEWED_OBJECTS = [...new Set([

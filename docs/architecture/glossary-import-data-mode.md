@@ -24,6 +24,7 @@ The three migrations below add the glossary tables and their indexes. They were 
 - `requiredAppliedMigrationNames` is exactly the three migrations above. The preflight blocks the import if any of them is not in the completed history.
 - The glossary objects must be present before and after (`postflightObjects`). They are created by the applied migrations, so nothing forbids them beforehand.
 - The schema before the import is the `training-session-context-v1` postflight state, with names translated through `scripts/production-migration-manifests.mjs`. That translation covers the renames and drops made by the auth_multiuser migration (timestamp 20261027120000), and the 63-byte PostgreSQL identifier limit. Signatures from the pre-auth baseline are not required for this manifest, because they no longer describe the migrated objects.
+- Two post-auth constraint names (`StrengthDiarySession_id_currentSnapshotRevision_fkey`, `StrengthSessionAccountingOperation_sessionId_resultSnapsho_fkey`) are not in the reviewed inventory that the production previous-app capture reads. The glossary inventory matches that capture list exactly, so the two schema digests agree. These two are left out of the Stage 02 presence check; auth_multiuser renames both constraints, and the applied history attests it.
 
 The owner confirmation, the signed authorization, the writer drain, the backup and restore check, and the final guard are the existing maintenance gates. They are unchanged.
 

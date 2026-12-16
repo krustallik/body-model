@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CANDIDATE_IMAGE_ID, PREVIOUS_SHA, PREVIOUS_IMAGE_ID, WRONG_IMAGE_ID, bashAvailable, createFixture, maintenanceRoute, runFixture, appState, toBashPath } from "./helpers/production-release-cutover-fixture";
+import { CANDIDATE_IMAGE_ID, PREVIOUS_SHA, PREVIOUS_IMAGE_ID, WRONG_IMAGE_ID, bashAvailable, createFixture, maintenanceRoute, runFixture, servingRoute, appState, toBashPath } from "./helpers/production-release-cutover-fixture";
 import { capturePreviousAppProvenance, parsePreviousAppProvenance, serializePreviousAppProvenance } from "../scripts/production-previous-app-provenance.mjs";
 
 function seedCapturedPreviousRelease(fixture: ReturnType<typeof createFixture>, options: {
@@ -679,6 +679,40 @@ describe("maintenance-first deploy fail-closed checks", () => {
     expect(events).not.toContain("live-route-mutation:maintenance");
     expect(events).not.toContain("compose-stop-app");
     expect(events).not.toContain(`image-tag:${PREVIOUS_IMAGE_ID}:bodycast-app:rollback`);
+  }, 30_000);
+
+  it.skipIf(!bashAvailable)("stops the serving candidate and background worker before maintenance when the candidate is the serving slot", () => {
+    const fixture = createFixture();
+    // Traffic is served from bodycast-app-candidate and bodycast-app-prod is absent. Before this fix, maintenance
+    // looked only at bodycast-app-prod, stopped nothing, and left the candidate and its worker on the database network.
+    writeFileSync(path.join(fixture.routes, "bodycast.caddy"), servingRoute("bodycast-app-candidate"));
+    writeFileSync(path.join(fixture.root, "caddy-loaded-upstream"), "bodycast-app-candidate\n");
+    writeFileSync(path.join(fixture.root, "app-present"), "false\n");
+    writeFileSync(path.join(fixture.root, "candidate-app-present"), "true\n");
+    writeFileSync(path.join(fixture.root, "candidate-app-status"), "healthy\n");
+    writeFileSync(path.join(fixture.root, "worker-present"), "true\n");
+    writeFileSync(path.join(fixture.root, "worker-status"), "running\n");
+    writeFileSync(path.join(fixture.root, "worker-restart"), "unless-stopped\n");
+    writeFileSync(path.join(fixture.root, "worker-networks"), "bodycast-backend-prod\n");
+
+    const result = runFixture(fixture, "bash scripts/production-traffic-cutover.sh maintenance", {
+      BODYCAST_DEPLOY_SHA: fixture.candidateSha,
+    });
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const events = readFileSync(path.join(fixture.root, "events.log"), "utf8").trim().split("\n");
+    expect(events).toContain("worker-restart-disabled");
+    expect(events).toContain("worker-stop-confirmed");
+    expect(events).toContain("compose-stop-app-candidate");
+    expect(events).toContain("worker-network-disconnected");
+    expect(events.indexOf("worker-stop-confirmed")).toBeLessThan(events.indexOf("worker-network-disconnected"));
+    expect(events.indexOf("compose-stop-app-candidate")).toBeLessThan(events.indexOf("worker-stop-confirmed"));
+    expect(readFileSync(path.join(fixture.root, "worker-networks"), "utf8").trim()).toBe("");
+    expect(events).not.toContain("compose-stop-app");
+    expect(readFileSync(path.join(fixture.root, "candidate-app-present"), "utf8").trim()).toBe("false");
+    expect(readFileSync(path.join(fixture.root, "worker-status"), "utf8").trim()).toBe("exited");
+    expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
+    expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).not.toContain("reverse_proxy");
   }, 30_000);
 
   it.skipIf(!bashAvailable)("keeps maintenance and fails closed when another DB-network client remains after stopping the old app", () => {

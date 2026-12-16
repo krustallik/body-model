@@ -683,6 +683,7 @@ if [[ "$1" == "inspect" ]]; then
         ;;
       *"{{.Id}}"*) cat "$WORKER_CONTAINER_ID_FILE" ;;
       *"{{.State.Status}}|{{if .State.Health}}"*) printf '%s|%s\n' "$(worker_container_state)" "$(worker_health_status)" ;;
+      *"NetworkSettings.Networks"*) cat "$WORKER_NETWORKS_FILE" ;;
       *"HostConfig.RestartPolicy.Name"*) cat "$WORKER_RESTART_FILE" ;;
       *"{{.State.Status}}"*) worker_container_state ;;
       *) exit 91 ;;
@@ -843,6 +844,15 @@ if [[ "$1" == "stop" && "$2" == "--time" && "$4" == "bodycast-app-candidate" ]];
   exit 0
 fi
 if [[ "$1" == "info" || "$1" == "port" ]]; then exit 0; fi
+if [[ "$1" == "network" && "$2" == "disconnect" ]]; then
+  if [[ "$4" == "bodycast-app-worker-prod" ]]; then
+    : > "$WORKER_NETWORKS_FILE"
+    event "worker-network-disconnected"
+    exit 0
+  fi
+  echo "unhandled docker network disconnect fixture target: $*" >&2
+  exit 92
+fi
 if [[ "$1" == "network" && "$2" == "inspect" ]]; then
   event "writer-drain-topology-check"
   printf '%s\n' bodycast-db-prod
@@ -1278,6 +1288,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
     CANDIDATE_APP_ROLE_FILE: path.join(root, "candidate-app-role"),
     CANDIDATE_APP_WORKERS_DISABLED_FILE: path.join(root, "candidate-app-workers-disabled"),
     WORKER_PRESENT_FILE: path.join(root, "worker-present"),
+    WORKER_NETWORKS_FILE: path.join(root, "worker-networks"),
     WORKER_IMAGE_FILE: path.join(root, "worker-image-id"),
     WORKER_SHA_FILE: path.join(root, "worker-sha"),
     WORKER_CONTAINER_ID_FILE: path.join(root, "worker-container-id"),
@@ -1346,6 +1357,7 @@ printf '%s\n' health-wait-sleep >> "$EVENT_LOG"
   writeFileSync(paths.APP_ROLE_FILE, "\n");
   writeFileSync(paths.APP_WORKERS_DISABLED_FILE, "0\n");
   writeFileSync(paths.WORKER_PRESENT_FILE, "false\n");
+  writeFileSync(paths.WORKER_NETWORKS_FILE, "");
   writeFileSync(paths.WORKER_IMAGE_FILE, "\n");
   writeFileSync(paths.WORKER_SHA_FILE, "\n");
   writeFileSync(paths.WORKER_CONTAINER_ID_FILE, `${WORKER_CONTAINER_ID}\n`);

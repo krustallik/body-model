@@ -1,12 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Prisma, PrismaClient } from '@prisma/client';
-import {
-  isUkrainianPhrase,
-  storedTranslations,
-  ukrainianVocabulary,
-  type GlossaryRow,
-} from '../../src/modules/food-catalog/food-word-translation';
+import { parseGlossaryFiles, type ParsedGlossary } from '../../src/modules/food-catalog/glossary-archive';
+import { storedTranslations, ukrainianVocabulary } from '../../src/modules/food-catalog/food-word-translation';
 
 /**
  * Loads the reviewed food glossary into food_word_translation and rebuilds food_word_translation_ua_vocab.
@@ -26,35 +22,12 @@ if (!dir) {
   process.exit(2);
 }
 
-const STATUSES = new Set(['ok', 'check', 'skip']);
-
-function readTsv(path: string): string[][] {
-  return readFileSync(path, 'utf8').split('\n').slice(1).filter(Boolean).map((line) => line.split('\t'));
-}
-
-function loadGlossary(glossaryDir: string): { rows: GlossaryRow[]; problems: string[]; downgraded: number } {
-  let downgraded = 0;
-  const counts = new Map<string, number>();
-  for (const name of readdirSync(glossaryDir).filter((n) => /^input-batch-\d+\.tsv$/.test(n))) {
-    for (const [word, count] of readTsv(join(glossaryDir, name))) {
-      if (count && /^\d+$/.test(count)) counts.set(word, (counts.get(word) ?? 0) + Number(count));
-    }
-  }
-  const rows: GlossaryRow[] = [];
-  const problems: string[] = [];
-  for (const name of readdirSync(glossaryDir).filter((n) => /^batch-\d+\.tsv$/.test(n)).sort()) {
-    for (const [word, lang, ua, status] of readTsv(join(glossaryDir, name))) {
-      if (!word || !lang || !status) { problems.push(`${name}: short row ${word ?? ''}`); continue; }
-      if (!STATUSES.has(status)) { problems.push(`${name}: status ${status} for ${word}`); continue; }
-      // An `ok` row without a usable Ukrainian phrase (empty, Latin, or with Russian-only letters) is not a translation:
-      // it is loaded as skip and counted, never guessed.
-      const usable = status !== 'ok' || isUkrainianPhrase(ua ?? '');
-      if (!usable) downgraded++;
-      const finalStatus = usable ? (status as GlossaryRow['status']) : 'skip';
-      rows.push({ word, lang, ua: usable ? (ua ?? '') : '', status: finalStatus, freq: counts.get(word) ?? 0 });
-    }
-  }
-  return { rows, problems, downgraded };
+// The parsing rules live in the food-catalog module, so the local loader and the production import read the archive alike.
+function loadGlossary(glossaryDir: string): ParsedGlossary {
+  const files = readdirSync(glossaryDir)
+    .filter((name) => /^(input-)?batch-\d+\.tsv$/.test(name))
+    .map((name) => ({ name, text: readFileSync(join(glossaryDir, name), 'utf8') }));
+  return parseGlossaryFiles(files);
 }
 
 async function main(): Promise<void> {

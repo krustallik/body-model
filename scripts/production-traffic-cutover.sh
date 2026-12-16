@@ -1036,10 +1036,18 @@ bodycast_assert_blue_green_worker_topology() {
     worker_role="$(bodycast_container_role bodycast-app-worker-prod "")" || {
       echo "The fixed worker role is unknown." >&2; return 1;
     }
-    [[ "$worker_role" == "owner" && "$worker_id" =~ ^[a-f0-9]{64}$ \
-      && "$worker_image" == "$previous_image_id" && "$worker_sha" == "$previous_sha" ]] || {
-      echo "The fixed worker does not match the previous active slot's exact image/SHA owner." >&2; return 1;
+    [[ "$worker_role" == "owner" && "$worker_id" =~ ^[a-f0-9]{64}$ ]] || {
+      echo "The fixed worker is not a valid owner container." >&2; return 1;
     }
+    if [[ "$worker_image" != "$previous_image_id" || "$worker_sha" != "$previous_sha" ]]; then
+      # A healthy sidecar left on an earlier release, while the serving app is worker-disabled web,
+      # is a stale owner, not the rollback target. The handoff stops it and starts the candidate
+      # worker; a failed handoff restores the serving app's exact image, never this stale image.
+      [[ "$previous_role" == "web" && "$worker_state" == "running" && "$worker_health" == "healthy" ]] || {
+        echo "The fixed worker does not match the previous active slot's exact image/SHA owner." >&2; return 1;
+      }
+      echo "The fixed worker runs a stale release; the handoff replaces it with the serving app's exact image." >&2
+    fi
     if [[ "$worker_state" == "running" && "$worker_health" == "healthy" ]]; then
       running_owners=$((running_owners + 1))
       BODYCAST_PREVIOUS_WORKER_OWNER_KIND=sidecar

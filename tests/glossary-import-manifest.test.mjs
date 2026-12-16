@@ -21,8 +21,9 @@ describe("glossary-import-v1 manifest", () => {
     expect(GLOSSARY_IMPORT_MANIFEST.ddlLockTargets).toEqual([]);
   });
 
-  it("admits exactly the three glossary migrations as the pending set", () => {
-    expect(GLOSSARY_IMPORT_MANIFEST.exactPendingMigrations).toEqual(GLOSSARY_IMPORT_MIGRATIONS);
+  it("adds no migration: the three glossary migrations must already be applied", () => {
+    expect(GLOSSARY_IMPORT_MANIFEST.exactPendingMigrations).toEqual([]);
+    expect(GLOSSARY_IMPORT_MANIFEST.requiredAppliedMigrationNames).toEqual(GLOSSARY_IMPORT_MIGRATIONS);
     expect(GLOSSARY_IMPORT_MIGRATIONS).toHaveLength(3);
   });
 
@@ -32,13 +33,14 @@ describe("glossary-import-v1 manifest", () => {
     }
   });
 
-  it("requires the glossary objects to be absent before and present after", () => {
-    const absent = GLOSSARY_IMPORT_MANIFEST.requiredAbsentObjectsBefore;
-    expect(absent).toEqual(expect.arrayContaining([
+  it("expects the glossary tables and indexes to exist before and after the import", () => {
+    const glossary = [
       "food_word_translation", "food_word_translation_ua_vocab",
       "food_word_translation_ua_idx", "food_word_translation_ua_vocab_gist_idx",
-    ]));
-    expect(GLOSSARY_IMPORT_MANIFEST.postflightObjects).toEqual(expect.arrayContaining(absent));
+    ];
+    // Applied by the three migrations, so they must be present before the data import, not absent.
+    expect(GLOSSARY_IMPORT_MANIFEST.requiredAbsentObjectsBefore).toEqual([]);
+    expect(GLOSSARY_IMPORT_MANIFEST.postflightObjects).toEqual(expect.arrayContaining(glossary));
   });
 
   it("pins the import file hashes to the reviewed counts", () => {

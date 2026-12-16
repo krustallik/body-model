@@ -8,7 +8,7 @@ Load the reviewed Ukrainian food glossary into `food_word_translation` and `food
 
 ## What is pending on production
 
-The three migrations below add the glossary tables and their indexes. They are not yet applied on production; the preflight confirms this before anything runs.
+The three migrations below add the glossary tables and their indexes. They were applied on production on 2026-12-15 (21:32 UTC, `_prisma_migrations` finished, no rollback). The glossary tables exist and are empty, so this import adds no migration and no DDL. The preflight confirms this state before anything runs.
 
 | Migration | Objects |
 | --- | --- |
@@ -20,9 +20,10 @@ The three migrations below add the glossary tables and their indexes. They are n
 
 `glossary-import-v1` (`scripts/production-migration-manifests.mjs`) is a dynamic maintenance manifest:
 
-- `exactPendingMigrations` is exactly the three migrations above. Any other pending migration blocks the import (`evaluateProductionPreflight`).
-- The glossary objects must be absent before and present after the migrations (`requiredAbsentObjectsBefore`, `postflightObjects`).
-- The schema before the migrations is the `training-session-context-v1` postflight state.
+- `exactPendingMigrations` is empty. Any pending migration blocks the import (`evaluateProductionPreflight`).
+- `requiredAppliedMigrationNames` is exactly the three migrations above. The preflight blocks the import if any of them is not in the completed history.
+- The glossary objects must be present before and after (`postflightObjects`). They are created by the applied migrations, so nothing forbids them beforehand.
+- The schema before the import is the `training-session-context-v1` postflight state, with names translated through `scripts/production-migration-manifests.mjs`. That translation covers the renames and drops made by the auth_multiuser migration (timestamp 20261027120000), and the 63-byte PostgreSQL identifier limit. Signatures from the pre-auth baseline are not required for this manifest, because they no longer describe the migrated objects.
 
 The owner confirmation, the signed authorization, the writer drain, the backup and restore check, and the final guard are the existing maintenance gates. They are unchanged.
 

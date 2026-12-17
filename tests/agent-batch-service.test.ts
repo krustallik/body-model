@@ -199,3 +199,29 @@ it("creates and uses an ml product", async () => {
   expect(foodCatalogService.createAiProduct).toHaveBeenCalledWith(expect.objectContaining({ unit: "ml" }));
   expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ unit: "ml" }), expect.any(String));
 });
+
+
+it("checks new product portions and units before creating a product", async () => {
+  const product = { name: "Apple", caloriesPer100: 52, proteinPer100: 0.3, fatPer100: 0.2, carbsPer100: 14, fibrePer100: 2, portions: [{ label: "small", amount: 80 }] };
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
+    { product, mealSlot: "snack", amount: { unit: "pc", value: 1, portion: "large" } },
+    { product, mealSlot: "snack", amount: { unit: "ml", value: 1 } },
+    { product: { ...product, caloriesPer100: 300 }, mealSlot: "snack", amount: { unit: "g", value: 100 } },
+  ]) });
+  expect(result).toMatchObject({ results: [
+    { error: { code: "portion_not_found", availablePortions: ["small"] } },
+    { error: { code: "unit_mismatch" } },
+    { reason: "consistency", productCreated: false },
+  ] });
+  expect(foodCatalogService.createAiProduct).not.toHaveBeenCalled();
+});
+
+it("returns the product ID if the subsequent diary write fails", async () => {
+  vi.mocked(foodCatalogService.createAiProduct).mockResolvedValue({ ...cucumber, id: "ai:orphan" });
+  vi.mocked(calorieDiaryService.create).mockRejectedValue(new Error("database failure"));
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
+    product: { name: "Apple", caloriesPer100: 52, proteinPer100: 0.3, fatPer100: 0.2, carbsPer100: 14, fibrePer100: 2 },
+    mealSlot: "snack", amount: { unit: "g", value: 100 },
+  }]) });
+  expect(result).toMatchObject({ results: [{ error: { code: "internal_error", message: expect.stringContaining("ai:orphan") } }] });
+});

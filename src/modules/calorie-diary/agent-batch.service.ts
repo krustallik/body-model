@@ -168,11 +168,11 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
     return writeCatalogEntry({ profileId, date, key, index, product: linked, mealSlot, amount, status: "linked" });
   }
   if (amount.unit !== "pc" && amount.unit !== (product.unit ?? "g")) return failed(index, "unit_mismatch", { unit: product.unit ?? "g" });
+  const choice = amount.unit === "pc" ? choosePortion(amount, product.portions) : null;
+  if (typeof choice === "string") return failed(index, choice, { availablePortions: (product.portions ?? []).map(p => p.label), portion: amount.portion });
   if (!isKcalConsistent({ caloriesPer100: product.caloriesPer100, proteinPer100: product.proteinPer100, fatPer100: product.fatPer100, carbsPer100: product.carbsPer100 })) {
     // The values disagree with each other, so no catalog product is added. The entry is written as a one-off intake with the
     // per-100 values scaled to the amount the user stated.
-    const choice = amount.unit === "pc" ? choosePortion(amount, product.portions) : null;
-    if (typeof choice === "string") return failed(index, choice, { availablePortions: (product.portions ?? []).map(p => p.label), portion: amount.portion });
     const grams = choice ? choice.amount * amount.value : amount.value;
     const factor = grams / 100;
     const quick = await calorieDiaryService.createQuick(profileId, {
@@ -200,7 +200,11 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
     portions: product.portions ?? [],
   });
   if (!created) return failed(index, "internal_error");
-  return writeCatalogEntry({ profileId, date, key, index, product: created, mealSlot, amount, status: "created", productCreated: true });
+  try {
+    return await writeCatalogEntry({ profileId, date, key, index, product: created, mealSlot, amount, status: "created", productCreated: true });
+  } catch {
+    return { index, status: "error", error: { code: "internal_error", message: `The entry could not be saved; try again later. Product ID: ${created.id}` } };
+  }
 }
 
 function choosePortion<T extends { label: string }>(amount: AgentAmount, portions: T[] | undefined): T | "unit_needs_portion" | "portion_required" | "portion_not_found" {

@@ -133,3 +133,28 @@ it("uses the same operation key for the same batch and position on every attempt
   expect(keys).toEqual([derivedOperationKey(BATCH, 0), derivedOperationKey(BATCH, 0)]);
   expect(derivedOperationKey(BATCH, 0)).toHaveLength(36);
 });
+
+
+it("selects a named portion and rejects ambiguous or unknown portions", async () => {
+  vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, portions: [
+    { sortOrder: 0, label: "small", amount: 80 }, { sortOrder: 1, label: "large", amount: 150 },
+  ] });
+  const entry = { productId: "p-cucumber", mealSlot: "snack" as const };
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
+    { ...entry, amount: { unit: "pc", value: 1, portion: " LARGE " } },
+    { ...entry, amount: { unit: "pc", value: 1 } },
+    { ...entry, amount: { unit: "pc", value: 1, portion: "missing" } },
+  ]) });
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ portion: { position: 1, count: 1 } }), expect.any(String));
+  expect(result).toMatchObject({ results: [{ status: "created" }, { error: { code: "portion_required" } }, { error: { code: "portion_not_found" } }] });
+});
+
+
+it("uses the named portion to scale an inconsistent product", async () => {
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
+    product: { name: "Cheese", caloriesPer100: 300, proteinPer100: 1, fatPer100: 1, carbsPer100: 1, fibrePer100: 0, portions: [{ label: "small", amount: 50 }, { label: "large", amount: 150 }] },
+    mealSlot: "dinner", amount: { unit: "pc", value: 2, portion: "large" },
+  }]) });
+  expect(calorieDiaryService.createQuick).toHaveBeenCalledWith(1, expect.objectContaining({ caloriesKcal: 900 }), expect.any(String), { aiAssisted: true });
+  expect(result).toMatchObject({ results: [{ status: "created", reason: "consistency" }] });
+});

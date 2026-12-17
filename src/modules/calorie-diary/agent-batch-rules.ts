@@ -23,7 +23,7 @@ export function derivedOperationKey(batchKey: string, index: number): string {
 }
 
 // A piece count is a portion count, which the diary accepts up to 1000; grams are an amount up to 100 kg.
-export const AgentAmountSchema = z.object({ unit: z.enum(["g", "pc"]), value: z.number().finite().positive().max(100000) })
+export const AgentAmountSchema = z.object({ unit: z.enum(["g", "pc"]), value: z.number().finite().positive().max(100000), portion: z.string().trim().min(1).max(60).optional() })
   .superRefine((amount, context) => {
     if (amount.unit === "pc" && amount.value > 1000) context.addIssue({ code: "custom", path: ["value"], message: "At most 1000 pieces" });
   });

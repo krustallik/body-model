@@ -125,3 +125,5 @@ over delete and add, delete only on request, never invent norms.
 The path holds the key, so nothing in the application logs the request path or URL, and the connector code has no logging
 call (a test pins that). The reverse proxy must not log it either: Caddy writes no access log for this site, and the proxy
 error log must redact `/mcp/*`; see the deployment notes.
+
+Batch entries using `amount: { unit: "pc", value, portion }` select a product portion by its trimmed, case-insensitive label. `portion` is optional when exactly one portion exists. Multiple portions without a label return `portion_required`; an unknown label returns `portion_not_found`. A product without portions returns `unit_needs_portion`. Gram amounts do not require a label.

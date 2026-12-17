@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
-import type { FoodCatalogPortion, FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
+import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
 import {
   derivedOperationKey,
   isKcalConsistent,
@@ -19,6 +19,8 @@ export type AgentBatchErrorCode =
   | "product_not_found"
   | "name_not_specific"
   | "unit_needs_portion"
+  | "portion_required"
+  | "portion_not_found"
   | "idempotency_key_payload_mismatch"
   | "internal_error";
 
@@ -128,8 +130,9 @@ async function writeCatalogEntry(write: CatalogWrite): Promise<AgentBatchResult>
   if (amount.unit === "g") {
     input = { ...base, amount: amount.value };
   } else {
-    const portion = sortedPortions(product.portions)[0];
-    if (!portion) return failed(write.index, "unit_needs_portion");
+    const choice = choosePortion(amount, product.portions);
+    if (typeof choice === "string") return failed(write.index, choice);
+    const portion = choice;
     input = { ...base, portion: { position: portion.sortOrder, count: amount.value } };
   }
   const entry = await calorieDiaryService.create(write.profileId, input, write.key);
@@ -162,8 +165,9 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
   if (!isKcalConsistent({ caloriesPer100: product.caloriesPer100, proteinPer100: product.proteinPer100, fatPer100: product.fatPer100, carbsPer100: product.carbsPer100 })) {
     // The values disagree with each other, so no catalog product is added. The entry is written as a one-off intake with the
     // per-100 values scaled to the amount the user stated.
-    const grams = gramsFor(amount, product.portions);
-    if (grams === null) return failed(index, "unit_needs_portion");
+    const choice = amount.unit === "pc" ? choosePortion(amount, product.portions) : null;
+    if (typeof choice === "string") return failed(index, choice);
+    const grams = choice ? choice.amount * amount.value : amount.value;
     const factor = grams / 100;
     const quick = await calorieDiaryService.createQuick(profileId, {
       date,
@@ -192,15 +196,12 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
   return writeCatalogEntry({ profileId, date, key, index, product: created, mealSlot, amount, status: "created", productCreated: true });
 }
 
-function sortedPortions(portions: FoodCatalogPortion[] | undefined): FoodCatalogPortion[] {
-  return [...(portions ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
-}
-
-/** Grams of the amount: grams as sent, or the first portion's grams times the piece count. null when there is no portion. */
-function gramsFor(amount: AgentAmount, portions: Array<{ amount: number }> | undefined): number | null {
-  if (amount.unit === "g") return amount.value;
-  const first = portions?.[0];
-  return first ? first.amount * amount.value : null;
+function choosePortion<T extends { label: string }>(amount: AgentAmount, portions: T[] | undefined): T | "unit_needs_portion" | "portion_required" | "portion_not_found" {
+  const available = portions ?? [];
+  if (amount.portion) return available.find((portion) => portion.label.trim().toLocaleLowerCase() === amount.portion!.trim().toLocaleLowerCase()) ?? "portion_not_found";
+  if (available.length === 0) return "unit_needs_portion";
+  if (available.length > 1) return "portion_required";
+  return available[0];
 }
 
 function failed(index: number, code: AgentBatchErrorCode): AgentBatchResult {

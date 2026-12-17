@@ -60,4 +60,25 @@ describe('rankUkrainianNameMatches', () => {
     const ranked = names('яловичий фарш', ['Фарш яловичий сирий', 'Яловичий фарш сирий']);
     expect(ranked[0]).toBe('Яловичий фарш сирий');
   });
+
+  it('puts a name that has every query word before one that has only some', () => {
+    const ranked = names('брюссельська капуста', ['Капуста білоголова сира', 'Брюссельська сира', 'Капуста брюссельська варена']);
+    expect(ranked[0]).toBe('Капуста брюссельська варена');
+    expect(ranked.indexOf('Капуста білоголова сира')).toBeGreaterThan(ranked.indexOf('Брюссельська сира'));
+  });
+
+  it('keeps the head word first when a query word is missing from the name', () => {
+    const ranked = names('буряк столовий', ['Сир столовий', 'Буряк сирий']);
+    expect(ranked[0]).toBe('Буряк сирий');
+  });
+
+  it('puts the name that starts with the typed word before a name that only contains its prefix', () => {
+    const ranked = names('персики', ['Персиковий пиріг', 'Персики жовті сирі']);
+    expect(ranked[0]).toBe('Персики жовті сирі');
+  });
+
+  it('puts the name that is the typed word before a longer name with a synonym word', () => {
+    const ranked = names('тиква', ['Гарбуз сирий зі шкіркою', 'Гарбуз сирий']);
+    expect(ranked[0]).toBe('Гарбуз сирий');
+  });
 });

@@ -83,8 +83,9 @@ export async function searchFoodCatalogPage<Product>(
   query: string,
   offset: number,
   limit = 20,
+  options: { translateUa?: boolean } = {},
 ): Promise<{ products: Product[]; hasMore: boolean }> {
-  const window = await searchFoodCatalog(repository, query, Math.min(MAX_SEARCH_WINDOW, offset + limit + 1));
+  const window = await searchFoodCatalog(repository, query, Math.min(MAX_SEARCH_WINDOW, offset + limit + 1), false, false, options);
   return { products: window.slice(offset, offset + limit), hasMore: window.length > offset + limit };
 }
 
@@ -94,6 +95,7 @@ export async function searchFoodCatalog<Product>(
   limit = 20,
   alreadyCorrected = false,
   alreadyTranslated = false,
+  options: { translateUa?: boolean } = {},
 ): Promise<Product[]> {
   const plan = buildFoodCatalogSearchPlan(query, limit);
   if (plan.textMode === 'empty' || plan.textMode === 'too-short') return [];
@@ -102,10 +104,10 @@ export async function searchFoodCatalog<Product>(
   }
   // A Ukrainian query is searched as its source words first. When the translated search finds nothing, the query goes on
   // as typed, so a Cyrillic product name in the catalog is still found.
-  if (!alreadyTranslated && repository.translateUaTokens && plan.tokens.some(hasCyrillic)) {
+  if (options.translateUa !== false && !alreadyTranslated && repository.translateUaTokens && plan.tokens.some(hasCyrillic)) {
     const translated = (await repository.translateUaTokens(plan.tokens)).join(' ');
     if (translated !== plan.normalizedQuery) {
-      const viaGlossary = await searchFoodCatalog(repository, translated, plan.limit, alreadyCorrected, true);
+      const viaGlossary = await searchFoodCatalog(repository, translated, plan.limit, alreadyCorrected, true, options);
       if (viaGlossary.length > 0) return viaGlossary;
     }
   }

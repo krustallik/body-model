@@ -29,13 +29,22 @@ export class FoodCatalogService {
       candidates.sort((a, b) => (matchOrder.get(a.name) ?? Infinity) - (matchOrder.get(b.name) ?? Infinity));
       named = rankUkrainianNameMatches(query, candidates.map((product) => ({ ...product, nameUa: ukrainianNameForProduct(product) })));
     }
-    const text = await searchFoodCatalogPage(repository, query, 0, window);
+    if (hasCyrillic(query) && named.length >= window) {
+      const page = named.slice(offset, offset + limit);
+      const portions = await repository.portionsFor(page.map((product) => product.id));
+      return { products: page.map((product) => ({ ...product, nameUa: ukrainianNameForProduct(product), portions: (portions.get(product.id) ?? []).filter((portion) => !isUsOnlyPortionLabel(portion.label)) })), hasMore: named.length > offset + limit };
+    }
+    let text = await searchFoodCatalogPage(repository, query, 0, window, hasCyrillic(query) ? { translateUa: false } : {});
     const seen = new Set<string>();
     const merged: FoodCatalogProduct[] = [];
     for (const product of [...named, ...text.products]) {
       if (seen.has(product.id)) continue;
       seen.add(product.id);
       merged.push(product);
+    }
+    if (hasCyrillic(query) && merged.length === 0) {
+      text = await searchFoodCatalogPage(repository, query, 0, window);
+      merged.push(...text.products);
     }
     const page = merged.slice(offset, offset + limit);
     const ids = page.map((product) => product.id);

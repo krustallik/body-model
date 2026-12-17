@@ -1,3 +1,4 @@
+import { queryMatchesName, uaTokens } from './food-name-ua-match';
 /**
  * Orders Ukrainian-name matches so the plain base product comes first.
  *
@@ -32,36 +33,21 @@ const ALTERNATIVE_STEMS = [
 
 /** Lowercased words of a Ukrainian name. Apostrophes are dropped (м'ясо → мясо); digits and punctuation split words. */
 export function ukrainianNameTokens(text: string): string[] {
-  return text.toLowerCase().replace(/['’ʼ`]/g, "").split(/[^\p{L}]+/u).filter(Boolean);
+  return uaTokens(text).words;
 }
 
 function startsWithAny(token: string, stems: readonly string[]): boolean {
   return stems.some((stem) => token.startsWith(stem));
 }
 
-/** 0 exact name, 1 name starts with the query words, 2 the query words start the last word or appear inside, 3 other. */
-function matchTier(tokens: string[], query: string[]): number {
-  const n = query.length;
-  if (tokens.length === n && query.every((word, i) => tokens[i] === word)) return 0;
-  if (tokens.length >= n && query.every((word, i) => tokens[i] === word)) return 1;
-  if (tokens.length >= n && query.slice(0, -1).every((word, i) => tokens[i] === word)
-    && tokens[n - 1].startsWith(query[n - 1])) return 2;
-  for (let start = 0; start + n <= tokens.length; start += 1) {
-    if (query.every((word, i) => tokens[start + i] === word)) return 2;
-  }
-  return 3;
-}
-
 function isBaseWord(token: string): boolean {
   return BASE_WORDS.has(token) || startsWithAny(token, BASE_STEMS);
 }
 
-/** Words beyond the query, not counting the base marker: "Морква сира" adds none, "Морква зріла сира" adds one. */
 function modifierCount(tokens: string[], query: string[]): number {
   return tokens.filter((token) => !query.includes(token) && !isBaseWord(token)).length;
 }
 
-/** 0 plain or raw, 1 variant, 2 processed, 3 alternative source. Words of the query itself do not count. */
 function variantRank(tokens: string[], query: string[]): number {
   let rank = 0;
   for (const token of tokens) {
@@ -74,17 +60,13 @@ function variantRank(tokens: string[], query: string[]): number {
 }
 
 export function rankUkrainianNameMatches<T extends { nameUa?: string | null }>(query: string, matches: T[]): T[] {
-  const words = ukrainianNameTokens(query);
-  if (words.length === 0) return matches;
-  return matches
-    .map((match, index) => {
-      const tokens = ukrainianNameTokens(match.nameUa ?? "");
-      return {
-        match,
-        index,
-        key: [matchTier(tokens, words), variantRank(tokens, words), modifierCount(tokens, words)],
-      };
-    })
-    .sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1] || a.key[2] - b.key[2] || a.index - b.index)
-    .map((entry) => entry.match);
+  const queryWords = uaTokens(query);
+  const words = queryWords.words;
+  if (words.length === 0 || !words.some((word) => /[\u0400-\u04ff]/u.test(word))) return matches;
+  return matches.map((match, index) => {
+    const name = uaTokens(match.nameUa ?? '');
+    const tokens = name.words;
+    const score = queryMatchesName(queryWords, name);
+    return { match, index, key: [-score.coverage, Number(!score.headMatched), score.tier, variantRank(tokens, words), modifierCount(tokens, words)] };
+  }).sort((a, b) => a.key[0]-b.key[0] || a.key[1]-b.key[1] || a.key[2]-b.key[2] || a.key[3]-b.key[3] || a.key[4]-b.key[4] || a.index-b.index).map(({match}) => match);
 }

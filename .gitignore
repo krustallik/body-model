@@ -49,3 +49,6 @@ coverage/
 /artifacts/
 .playwright-mcp/
 
+
+# generated Ukrainian lemma table (GPLv3-derived; never committed, see scripts/nutrition/build-ua-lemma-table.py)
+src/modules/food-catalog/data/food-lemma-ua-v1.json

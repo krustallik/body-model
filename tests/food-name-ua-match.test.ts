@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest';
-import { normalizeUaWord, queryMatchesName, uaStem, uaTokens } from '../src/modules/food-catalog/food-name-ua-match';
+import { lemmaTableLoaded, normalizeUaWord, queryMatchesName, uaStem, uaTokens } from '../src/modules/food-catalog/food-name-ua-match';
 import names from '../src/modules/food-catalog/data/food-name-ua-v1.json';
 import synonyms from '../src/modules/food-catalog/data/food-name-ua-synonyms-v1.json';
 
@@ -18,6 +18,16 @@ describe('Ukrainian name matching', () => {
     expect(uaStem('сиром')).toBe(uaStem('сир'));
     expect(uaStem('верхньої')).toBe(uaStem('верхній'));
     expect(uaStem('плечова')).toBe(uaStem('плечовий'));
+  });
+
+  // Needs the generated lemma table (not committed). Runs locally when the table is present; skipped in a clean checkout.
+  it.skipIf(!lemmaTableLoaded)('maps forms with a moving vowel or a consonant change to their dictionary lemma', () => {
+    // Fleeting vowels and alternations that the endings rules cannot reach; the table holds them.
+    expect(uaStem('сіллю')).toBe(uaStem('сіль'));
+    expect(uaStem('цукру')).toBe(uaStem('цукор'));
+    expect(uaStem('соку')).toBe(uaStem('сік'));
+    expect(uaStem('кістці')).toBe(uaStem('кістка'));
+    expect(uaStem('ягняти')).toBe(uaStem('ягня'));
   });
 
   it('normalizes and splits tokens', () => {

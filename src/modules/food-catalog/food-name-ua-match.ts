@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import synonymFile from './data/food-name-ua-synonyms-v1.json';
 
 // Inflection endings removed to reach a word's stem. They are normalized like the words (ї→і, й→и), so "ої" and "ій"
@@ -14,8 +16,29 @@ export function normalizeUaWord(word: string): string {
   return word.toLowerCase().replace(/['’ʼ`]/g, '').replace(/ї/g, 'і').replace(/й/g, 'и');
 }
 
-export function uaStem(word: string): string {
-  const normalized = normalizeUaWord(word);
+// The lemma table is generated locally by scripts/nutrition/build-ua-lemma-table.py and is NOT committed: its dictionary
+// source is GPLv3 (see that script). It is read from BODYCAST_FOOD_LEMMA_TABLE when that is set (a missing file then
+// fails at startup), otherwise from the default generated path. Without a table the endings rules alone are used.
+const DEFAULT_LEMMA_TABLE = path.join(process.cwd(), 'src', 'modules', 'food-catalog', 'data', 'food-lemma-ua-v1.json');
+
+function loadLemmaTable(): Map<string, string> {
+  const configured = process.env.BODYCAST_FOOD_LEMMA_TABLE;
+  const file = configured || DEFAULT_LEMMA_TABLE;
+  if (!existsSync(file)) {
+    if (configured) throw new Error(`BODYCAST_FOOD_LEMMA_TABLE points to a missing file: ${configured}`);
+    return new Map();
+  }
+  const parsed = JSON.parse(readFileSync(file, 'utf8')) as { forms: Record<string, string> };
+  return new Map(Object.entries(parsed.forms));
+}
+
+// Word form → lemma. Keys and values are normalized the same way. A form without an entry is its own lemma.
+const lemmaByForm = loadLemmaTable();
+/** True when a lemma table is loaded; table-only behaviour is then exercised. */
+export const lemmaTableLoaded = lemmaByForm.size > 0;
+
+/** The stem of a normalized lemma or unknown word, by the endings rules. */
+function ruleStem(normalized: string): string {
   if (normalized.endsWith('ии') && normalized.length - 2 >= 3) return normalized.slice(0, -2);
   for (const ending of ENDINGS) {
     if (normalized.endsWith(ending) && normalized.length - ending.length >= 3) {
@@ -25,6 +48,12 @@ export function uaStem(word: string): string {
     }
   }
   return normalized;
+}
+
+/** The stem key of a word: its dictionary lemma when the table has one, else the endings rules on the word. */
+export function uaStem(word: string): string {
+  const normalized = normalizeUaWord(word);
+  return ruleStem(lemmaByForm.get(normalized) ?? normalized);
 }
 
 /** Splits a Ukrainian text into normalized words and their stems. Digits and punctuation separate words. */

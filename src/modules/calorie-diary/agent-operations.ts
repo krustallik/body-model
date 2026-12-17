@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasCombinedName } from "./agent-batch-rules";
+import { validateNewProductName } from "./agent-batch-rules";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { agentFibreInstruction } from "./agent-fibre-instruction";
 import { agentNormsService } from "./agent-norms.service";
@@ -14,7 +14,7 @@ export type AgentOutcome = { status: number; body: unknown };
 
 const out = (status: number, body: unknown): AgentOutcome => ({ status, body });
 const NOT_FOUND = out(404, { error: "not_found" });
-const INTERNAL = out(500, { error: "internal_error" });
+const INTERNAL = out(500, { error: "internal_error", message: "The entry could not be saved; try again later." });
 
 /** How long an identical entry from the same profile is refused as a probable double send (MCP add_entry). */
 export const AGENT_DUPLICATE_WINDOW_MS = 2 * 60 * 1000;
@@ -80,10 +80,12 @@ export const agentOperations = {
   async add(profileId: number, body: unknown, options: AddOptions): Promise<AgentOutcome> {
     const parsed = AgentQuickEntrySchema.safeParse(body);
     if (!parsed.success) return validation(parsed.error);
-    if (hasCombinedName(parsed.data.name)) return out(422, { error: "name_not_specific" });
+    const rawName = typeof body === "object" && body !== null && "name" in body && typeof body.name === "string" ? body.name : parsed.data.name;
+    const name = validateNewProductName(rawName);
+    if (!name.ok) return out(422, { error: "name_not_specific", reason: name.reason, message: "The name is not specific to one food; use a single food name without a size." });
     const { fibreG } = parsed.data;
     if (fibreG === undefined || fibreG === null) return out(200, agentFibreInstruction());
-    if (options.idempotencyKey === null) return out(428, { error: "idempotency_key_required" });
+    if (options.idempotencyKey === null) return out(428, { error: "idempotency_key_required", message: "The idempotency key is missing; send a UUID key." });
     const idempotencyKey = z.string().uuid().safeParse(options.idempotencyKey);
     if (!idempotencyKey.success) return out(400, { error: "invalid_idempotency_key" });
     const { date, ...intake } = parsed.data;
@@ -105,7 +107,7 @@ export const agentOperations = {
       const entry = await calorieDiaryService.createQuick(profileId, { ...intake, fibreG, date: day }, idempotencyKey.data, { aiAssisted: true });
       return out(201, { written: true, entry });
     } catch (error) {
-      if (error instanceof Error && error.name === "DiaryIdempotencyConflictError") return out(409, { error: "idempotency_key_payload_mismatch" });
+      if (error instanceof Error && error.name === "DiaryIdempotencyConflictError") return out(409, { error: "idempotency_key_payload_mismatch", message: "The key was used with different data; use a new key." });
       return INTERNAL;
     }
   },
@@ -118,8 +120,8 @@ export const agentOperations = {
       const updated = await calorieDiaryService.agentUpdate(profileId, id, parsed.data);
       return updated ? out(200, { updated: true, ...updated }) : NOT_FOUND;
     } catch (error) {
-      if (error instanceof Error && error.name === "DiaryQuickEntryAmountError") return out(422, { error: "quick_entry_amount_locked" });
-      if (error instanceof Error && error.name === "DiaryPortionAmountError") return out(422, { error: "portion_entry_amount_locked" });
+      if (error instanceof Error && error.name === "DiaryQuickEntryAmountError") return out(422, { error: "quick_entry_amount_locked", message: "The amount cannot be changed for a quick entry; update its nutrients instead." });
+      if (error instanceof Error && error.name === "DiaryPortionAmountError") return out(422, { error: "portion_entry_amount_locked", message: "The amount cannot be changed for a portion entry; update its nutrients instead." });
       return INTERNAL;
     }
   },

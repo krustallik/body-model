@@ -33,7 +33,7 @@ beforeEach(() => {
 it("rejects size words in product and free-form names before writing", async () => {
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
     { product: { name: "Банан великий", caloriesPer100: 100, proteinPer100: 1, fatPer100: 1, carbsPer100: 20, fibrePer100: 1 }, mealSlot: "lunch", amount: { unit: "g", value: 100 } },
-    { name: "Яйце M", mealSlot: "snack", caloriesKcal: 100, proteinG: 1, fatG: 1, carbsG: 1, fibreG: 0 },
+    { name: "Яйце мале", mealSlot: "snack", caloriesKcal: 100, proteinG: 1, fatG: 1, carbsG: 1, fibreG: 0 },
   ]) });
   expect(result).toMatchObject({ results: [
     { status: "error", error: { code: "name_not_specific" } },
@@ -103,7 +103,7 @@ it("writes a new product whose kcal and macros disagree as a one-off intake, sca
 
 it("refuses a name that is too generic to add a product", async () => {
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
-    product: { name: "м'ясо та овочі раз два три чотири п'ять шість", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 },
+    product: { name: "a".repeat(61), caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 },
     mealSlot: "lunch", amount: { unit: "g", value: 100 },
   }]) });
   expect(result).toMatchObject({ results: [{ index: 0, status: "error", error: { code: "name_not_specific" } }] });
@@ -159,7 +159,7 @@ it("selects a named portion and rejects ambiguous or unknown portions", async ()
     { ...entry, amount: { unit: "pc", value: 1, portion: "missing" } },
   ]) });
   expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ portion: { position: 1, count: 1 } }), expect.any(String));
-  expect(result).toMatchObject({ results: [{ status: "created" }, { error: { code: "portion_required" } }, { error: { code: "portion_not_found" } }] });
+  expect(result).toMatchObject({ results: [{ status: "created" }, { error: { code: "portion_required", availablePortions: ["small", "large"] } }, { error: { code: "portion_not_found", availablePortions: ["small", "large"] } }] });
 });
 
 
@@ -176,4 +176,26 @@ it("rejects a combined free-form name without stopping the batch", async () => {
   const entry = { name: "Kiwi + banana", mealSlot: "lunch" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 1 };
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([entry, { ...entry, name: "Kiwi" }]) });
   expect(result).toMatchObject({ results: [{ index: 0, status: "error", error: { code: "name_not_specific" } }, { index: 1, status: "created" }] });
+});
+
+
+it("rejects combined product names and mismatched units", async () => {
+  const product = { name: "Kiwi + banana", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 };
+  vi.mocked(foodCatalogService.productById).mockImplementation(async (id) => ({ ...cucumber, unit: id === "liquid" ? "ml" : "g" }));
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
+    { product, mealSlot: "lunch", amount: { unit: "g", value: 100 } },
+    { productId: "liquid", mealSlot: "lunch", amount: { unit: "g", value: 100 } },
+    { productId: "solid", mealSlot: "lunch", amount: { unit: "ml", value: 100 } },
+  ]) });
+  expect(result).toMatchObject({ results: [{ error: { code: "name_not_specific", reason: "combined_items", message: expect.any(String) } }, { error: { code: "unit_mismatch" } }, { error: { code: "unit_mismatch" } }] });
+});
+
+it("creates and uses an ml product", async () => {
+  vi.mocked(foodCatalogService.createAiProduct).mockResolvedValue({ ...cucumber, unit: "ml" });
+  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
+    product: { name: "Milk", unit: "ml", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 },
+    mealSlot: "lunch", amount: { unit: "ml", value: 100 },
+  }]) });
+  expect(foodCatalogService.createAiProduct).toHaveBeenCalledWith(expect.objectContaining({ unit: "ml" }));
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ unit: "ml" }), expect.any(String));
 });

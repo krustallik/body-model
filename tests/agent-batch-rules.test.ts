@@ -4,12 +4,9 @@ import { AgentBatchBodySchema, derivedOperationKey, isKcalConsistent, validateNe
 describe("agent batch rules", () => {
   it("validates specific product names", () => {
     expect(validateNewProductName("Малина")).toEqual({ ok: true, name: "Малина" });
-    for (const word of ["великий", "великого", "середній", "середнього", "малий", "малого", "розмір", "S", "M", "L", "XL"]) {
-      expect(validateNewProductName(`Банан ${word}`)).toEqual({ ok: false, reason: "name_not_specific" });
-    }
-    for (const name of ["Огірок", "Куряче філе, варене", "Яловичина, сира"]) expect(validateNewProductName(name)).toEqual({ ok: true, name });
-    expect(validateNewProductName("  Огірок  ")).toEqual({ ok: true, name: "Огірок" });
-    for (const name of ["", "   ", "one two three four five six", "a".repeat(61), "a\nb"]) expect(validateNewProductName(name)).toEqual({ ok: false, reason: "name_not_specific" });
+    for (const name of ["Огірок", "Куряче філе, варене", "Яловичина, стейк", "Малина", "Сир м'який", "L-карнітин", "one two three four five six"]) expect(validateNewProductName(name)).toEqual({ ok: true, name });
+    for (const [name, reason] of [["Kiwi + banana", "combined_items"], ["Курка x3", "combined_items"], ["Яйце/перепілчине", "combined_items"], ["Банан великий", "size_word"], ["", "empty"], ["a".repeat(61), "too_long"], ["a\nb", "too_long"]]) expect(validateNewProductName(name)).toEqual({ ok: false, reason });
+
   });
   it("checks calorie consistency including the boundary", () => {
     expect(isKcalConsistent({ caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6 })).toBe(true);
@@ -31,10 +28,12 @@ describe("agent batch rules", () => {
     const free = { name: "meal", mealSlot: "dinner", caloriesKcal: 100, proteinG: 1, fatG: 2, carbsG: 3, fibreG: 4 };
     const body = { date: "2026-01-05", entries: [catalog, product, free] };
     expect(AgentBatchBodySchema.safeParse(body).success).toBe(true);
+    expect(AgentBatchBodySchema.safeParse({ ...body, entries: [{ ...product, product: { ...product.product, unit: "ml" }, amount: { unit: "ml", value: 1 } }] }).success).toBe(true);
+    expect(validateNewProductName("Kiwi + banana").ok).toBe(false);
     for (const invalid of [
       { ...body, date: "2026-1-5" }, { ...body, entries: [] }, { ...body, entries: Array(31).fill(catalog) },
       { ...body, entries: [{ ...catalog, extra: true }] }, { ...body, entries: [{ ...product, product: { ...product.product, extra: true } }] },
-      { ...body, entries: [{ ...catalog, amount: { unit: "ml", value: 1 } }] },
+
       { ...body, entries: [{ ...free, proteinG: Infinity }] }, { ...body, entries: [{ ...catalog, amount: { unit: "g", value: -1 } }] },
     ]) expect(AgentBatchBodySchema.safeParse(invalid).success).toBe(false);
   });

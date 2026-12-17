@@ -118,7 +118,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", minLength: 1, maxLength: 200, description: "What was eaten, e.g. 'Oatmeal with banana'." },
+        name: { type: "string", minLength: 1, maxLength: 200, description: "What was eaten, e.g. 'Oatmeal'." },
         mealSlot: MEAL_SLOT,
         date: { ...DATE, description: "Calendar day YYYY-MM-DD in the diary's time zone. Default: today." },
         caloriesKcal: NUTRIENT("Energy in kcal"),
@@ -150,7 +150,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "add_entries",
     title: "Add several diary entries for one day",
-    description: "Adds up to 30 entries of ONE day in one call. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g' or 'pc', value}} for a product from search_products (pc = pieces, using the product's first portion); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
+    description: "Adds up to 30 entries of ONE day in one call. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g', 'ml' or 'pc', value}} for a product from search_products (pc takes a portion label from availablePortions; ml is allowed for ml products); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
     inputSchema: {
       type: "object",
       properties: {

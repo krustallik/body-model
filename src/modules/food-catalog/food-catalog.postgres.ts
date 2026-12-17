@@ -18,6 +18,7 @@ const VERIFIED = Prisma.sql`(source_id NOT IN ('user', 'ai-agent') AND NOT ('use
 
 /** One product the agent named, stored per 100 g and shared with every profile. */
 export type AiProductInput = {
+  unit: "g" | "ml";
   id: string;
   name: string;
   caloriesKcal: number;
@@ -306,7 +307,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
         source_id, source_record_id, source_version, source_updated_at,
         countries, source_barcode, quality_flags, search_text, profile_id
       ) VALUES (
-        ${input.id}, ${input.name.trim()}, NULL, NULL, 'g',
+        ${input.id}, ${input.name.trim()}, NULL, NULL, ${input.unit},
         ${input.caloriesKcal}, ${input.proteinG}, ${input.fatG}, ${input.carbsG}, ${input.fibreG}, FALSE,
         'ai-agent', ${randomUUID()}, 'ai-agent-v1', NOW(),
         ARRAY[]::TEXT[], NULL, ARRAY['ai-added']::TEXT[], ${searchText}, NULL

@@ -5,8 +5,6 @@ import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.typ
 import {
   derivedOperationKey,
   isKcalConsistent,
-  hasSizeWord,
-  hasCombinedName,
   validateNewProductName,
   type AgentAmount,
   type AgentBatchBody,
@@ -20,6 +18,7 @@ import { calorieDiaryService } from "./calorie-diary.service";
 export type AgentBatchErrorCode =
   | "product_not_found"
   | "name_not_specific"
+  | "unit_mismatch"
   | "unit_needs_portion"
   | "portion_required"
   | "portion_not_found"
@@ -35,7 +34,8 @@ export type AgentBatchResult = {
   productCreated?: boolean;
   /** "consistency": the product was not added because its kcal and macros disagree; the entry was written as a one-off intake. */
   reason?: "consistency";
-  error?: { code: AgentBatchErrorCode };
+  message?: string;
+  error?: { code: AgentBatchErrorCode; message: string; reason?: string; availablePortions?: string[] };
 };
 
 export type AgentBatchOutcome =
@@ -79,7 +79,8 @@ async function writeEntry({ profileId, date, batchKey, index, entry }: EntryWrit
       return await writeCatalogEntry({ profileId, date, key, index, product, mealSlot: entry.mealSlot, amount: entry.amount, status: "created" });
     }
     if ("product" in entry) return await writeNewProductEntry({ profileId, date, key, index, entry });
-    if (hasSizeWord(entry.name) || hasCombinedName(entry.name)) return failed(index, "name_not_specific");
+    const name = validateNewProductName(entry.name);
+    if (!name.ok) return failed(index, "name_not_specific", { reason: name.reason });
     const quick = await calorieDiaryService.createQuick(profileId, {
       date,
       name: entry.name,
@@ -130,11 +131,12 @@ async function writeCatalogEntry(write: CatalogWrite): Promise<AgentBatchResult>
     fibreG: product.fibreG ?? null,
   };
   let input: DiaryCreateInput;
-  if (amount.unit === "g") {
+  if (amount.unit !== "pc" && amount.unit !== base.unit) return failed(write.index, "unit_mismatch", { unit: base.unit });
+  if (amount.unit !== "pc") {
     input = { ...base, amount: amount.value };
   } else {
     const choice = choosePortion(amount, product.portions);
-    if (typeof choice === "string") return failed(write.index, choice);
+    if (typeof choice === "string") return failed(write.index, choice, { availablePortions: (product.portions ?? []).map(p => p.label), portion: amount.portion });
     const portion = choice;
     input = { ...base, portion: { position: portion.sortOrder, count: amount.value } };
   }
@@ -156,7 +158,8 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
   entry: AgentNewProductEntry;
 }): Promise<AgentBatchResult> {
   const { product, mealSlot, amount } = entry;
-  if (hasSizeWord(product.name)) return failed(index, "name_not_specific");
+  const name = validateNewProductName(product.name);
+  if (!name.ok) return failed(index, "name_not_specific", { reason: name.reason });
   // A product with this name already exists (in any profile): the entry is linked to it, nothing is added.
   const existing = await foodCatalogService.findExactProductByName(profileId, product.name);
   if (existing) {
@@ -164,13 +167,12 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
     if (!linked) return failed(index, "product_not_found");
     return writeCatalogEntry({ profileId, date, key, index, product: linked, mealSlot, amount, status: "linked" });
   }
-  const name = validateNewProductName(product.name);
-  if (!name.ok) return failed(index, name.reason);
+  if (amount.unit !== "pc" && amount.unit !== (product.unit ?? "g")) return failed(index, "unit_mismatch", { unit: product.unit ?? "g" });
   if (!isKcalConsistent({ caloriesPer100: product.caloriesPer100, proteinPer100: product.proteinPer100, fatPer100: product.fatPer100, carbsPer100: product.carbsPer100 })) {
     // The values disagree with each other, so no catalog product is added. The entry is written as a one-off intake with the
     // per-100 values scaled to the amount the user stated.
     const choice = amount.unit === "pc" ? choosePortion(amount, product.portions) : null;
-    if (typeof choice === "string") return failed(index, choice);
+    if (typeof choice === "string") return failed(index, choice, { availablePortions: (product.portions ?? []).map(p => p.label), portion: amount.portion });
     const grams = choice ? choice.amount * amount.value : amount.value;
     const factor = grams / 100;
     const quick = await calorieDiaryService.createQuick(profileId, {
@@ -183,11 +185,12 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
       carbsG: product.carbsPer100 * factor,
       fibreG: product.fibrePer100 * factor,
     }, key, { aiAssisted: true });
-    return { index, status: "created", entryId: quick.id, productId: null, productCreated: false, reason: "consistency" };
+    return { index, status: "created", entryId: quick.id, productId: null, productCreated: false, reason: "consistency", message: "The calories and macros disagree; check calories, protein, fat and carbs." };
   }
   // The id is derived from the operation key, so a retry that reaches this line again inserts no second product.
   const created = await foodCatalogService.createAiProduct({
     id: `ai:${key}`,
+    unit: product.unit ?? "g",
     name: name.name,
     caloriesKcal: product.caloriesPer100,
     proteinG: product.proteinPer100,
@@ -208,8 +211,18 @@ function choosePortion<T extends { label: string }>(amount: AgentAmount, portion
   return available[0];
 }
 
-function failed(index: number, code: AgentBatchErrorCode): AgentBatchResult {
-  return { index, status: "error", error: { code } };
+function failed(index: number, code: AgentBatchErrorCode, extra: { reason?: string; availablePortions?: string[]; portion?: string; unit?: string } = {}): AgentBatchResult {
+  const messages: Record<AgentBatchErrorCode, string> = {
+    name_not_specific: "The name is not specific to one food; use a single food name without a size.",
+    unit_needs_portion: "This product has no portions; send the amount in g or ml.",
+    portion_required: "This product has several portions; choose one from availablePortions.",
+    portion_not_found: `Portion '${extra.portion ?? ""}' is not a portion of this product; choose one from availablePortions or send g or ml.`,
+    unit_mismatch: `The amount unit does not match the product; use ${extra.unit}.`,
+    product_not_found: "The product was not found; search for an available product.",
+    idempotency_key_payload_mismatch: "The key was used with different data; use a new key.",
+    internal_error: "The entry could not be saved; try again later.",
+  };
+  return { index, status: "error", error: { code, message: messages[code], ...(extra.reason ? { reason: extra.reason } : {}), ...((code === "portion_required" || code === "portion_not_found") ? { availablePortions: extra.availablePortions ?? [] } : {}) } };
 }
 
 function errorCode(error: unknown): AgentBatchErrorCode {

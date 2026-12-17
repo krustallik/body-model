@@ -1,0 +1,4 @@
+# Pinned for a reproducible Ukrainian lemma table (scripts/nutrition/build-ua-lemma-table.py).
+# pymorphy3-dicts-uk is GPLv3 data; the generated table is never committed.
+pymorphy3==2.0.6
+pymorphy3-dicts-uk==2.4.1.1.1663094765

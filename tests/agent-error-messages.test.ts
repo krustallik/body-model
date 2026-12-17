@@ -25,3 +25,15 @@ it("returns a message when a batch key belongs to a different payload", async ()
   expect(response.status).toBe(409);
   expect((await response.json()).message).toMatch(/\S/);
 });
+
+it("returns messages for malformed JSON and internal errors", async () => {
+  const key = "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f";
+  const malformed = await POST(request(key, "{"));
+  expect(malformed.status).toBe(400);
+  expect((await malformed.json()).message).toMatch(/\S/);
+  mocks.batch.mockRejectedValueOnce(new Error("failure"));
+  const body = JSON.stringify({ date: "2026-12-17", entries: [{ productId: "p", mealSlot: "lunch", amount: { unit: "g", value: 100 } }] });
+  const failed = await POST(request(key, body));
+  expect(failed.status).toBe(500);
+  expect((await failed.json()).message).toMatch(/\S/);
+});

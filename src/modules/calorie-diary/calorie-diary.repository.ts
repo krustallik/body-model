@@ -555,7 +555,14 @@ export class CalorieDiaryRepository {
       await this.client.calorieDiaryOperation.create({ data: { profileId, idempotencyKey, requestDigest, response: { inProgress: true } } });
       return true;
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false;
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        const now = new Date();
+        const taken = await this.client.calorieDiaryOperation.updateMany({
+          where: { profileId, idempotencyKey, requestDigest, createdAt: { lt: new Date(now.getTime() - 60_000) }, response: { equals: { inProgress: true } } },
+          data: { createdAt: now },
+        });
+        return taken.count === 1;
+      }
       throw error;
     }
   }

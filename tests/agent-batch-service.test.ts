@@ -4,6 +4,8 @@ import { derivedOperationKey, type AgentBatchBody } from "@/modules/calorie-diar
 import { calorieDiaryService } from "@/modules/calorie-diary/calorie-diary.service";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
 import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
+import { Prisma, type PrismaClient } from "@prisma/client";
+import { CalorieDiaryRepository } from "@/modules/calorie-diary/calorie-diary.repository";
 
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({
   calorieDiaryService: { create: vi.fn(), createQuick: vi.fn(), getBatchOperation: vi.fn(), claimBatchOperation: vi.fn(), recordBatchOperation: vi.fn() },
@@ -19,6 +21,35 @@ const cucumber: FoodCatalogProduct = {
   caloriesKcal: 15, proteinG: 0.7, fatG: 0.1, carbsG: 3.6, fibreG: 0.5, portions: [],
 };
 const body = (entries: AgentBatchBody["entries"]): AgentBatchBody => ({ date: DATE, entries });
+
+it("atomically takes over only an old unfinished claim with the same digest", async () => {
+  const now = new Date("2026-12-17T12:00:00Z");
+  vi.useFakeTimers();
+  vi.setSystemTime(now);
+  try {
+    const row = { profileId: 1, idempotencyKey: BATCH, requestDigest: "same", response: { inProgress: true }, createdAt: new Date(now.getTime() - 61_000) };
+    const updateMany = vi.fn(async ({ where, data }) => {
+      if (row.profileId !== where.profileId || row.idempotencyKey !== where.idempotencyKey || row.requestDigest !== where.requestDigest || row.createdAt >= where.createdAt.lt || JSON.stringify(row.response) !== JSON.stringify(where.response.equals)) return { count: 0 };
+      row.createdAt = data.createdAt;
+      return { count: 1 };
+    });
+    const create = vi.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError("duplicate", { code: "P2002", clientVersion: "test" }));
+    const repository = new CalorieDiaryRepository({ calorieDiaryOperation: { create, updateMany } } as unknown as PrismaClient);
+    expect(await repository.claimBatchOperation(1, BATCH, "different")).toBe(false);
+    expect(row.createdAt.getTime()).toBe(now.getTime() - 61_000);
+    expect(await repository.claimBatchOperation(1, BATCH, "same")).toBe(true);
+    expect(await repository.claimBatchOperation(1, BATCH, "same")).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+it("runs entries after a stale claim is taken over and reports a fresh claim in progress", async () => {
+  const entries = [{ name: "Apple", mealSlot: "snack" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 2 }];
+  vi.mocked(calorieDiaryService.claimBatchOperation).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue({ requestDigest: agentBatchDigest(body(entries)), response: { inProgress: true } } as never);
+  expect(await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) })).toMatchObject({ status: "created", results: [{ entryId: 8 }] });
+  expect(await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) })).toEqual({ status: "in_progress" });
+  expect(calorieDiaryService.createQuick).toHaveBeenCalledTimes(1);
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

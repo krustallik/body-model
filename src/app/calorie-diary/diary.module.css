@@ -379,6 +379,9 @@
 /* Green tick next to products from the verified database. */
 .verifiedMark { display: inline-grid; place-items: center; width: 1.05rem; height: 1.05rem; margin-inline-start: .4rem; color: var(--primary-ink); background: var(--primary); border-radius: 50%; vertical-align: -.12em; }
 .verifiedMark svg { display: block; }
+/* The AI badge sits beside the name like the verified tick, in the quiet secondary style of the fact badges. */
+.aiMark { display: inline-flex; align-items: center; margin-inline-start: .4rem; padding: 0 .4rem; color: var(--text-secondary); font-size: .68rem; font-weight: 700; letter-spacing: .04em; line-height: 1.5; border: 1px solid var(--border); border-radius: 999px; background: var(--inset); vertical-align: .12em; white-space: nowrap; }
+.editingProduct .aiMark { margin-inline-start: .5rem; }
 .basisRow { grid-column: 1 / -1; }
 .previewValues [data-macro="protein"] strong { color: #d4a017; }
 .previewValues [data-macro="fat"] strong { color: #b45f9b; }

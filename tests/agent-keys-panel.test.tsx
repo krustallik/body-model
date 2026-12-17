@@ -52,7 +52,7 @@ describe("AgentKeysPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
     await waitFor(() => expect(written).toHaveLength(1));
     expect(written[0]).toContain(TOKEN);
-    expect(written[0]).toContain("fibre_required");
+    expect(written[0]).toContain("Authorization: Bearer");
     expect(posts).toBe(1);
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(document.body.textContent).not.toContain(TOKEN);
@@ -135,8 +135,18 @@ describe("AgentKeysPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт для конектора" }));
     await waitFor(() => expect(written).toHaveLength(1));
     expect(written[0]).not.toContain(TOKEN);
-    expect(written[0]).toContain("РЕЖИМИ РОБОТИ");
+    expect(written[0]).toContain("РЕЖИМИ");
     // The connector prompt has no key, so pressing it never makes one.
+    expect(posts).toBe(0);
+  });
+
+  it("copies the AI rules with no key, makes no key and sends no create request", async () => {
+    render(<AgentKeysPanel uk />);
+    fireEvent.click(screen.getByRole("button", { name: "Скопіювати правила для штучного інтелекту" }));
+    await waitFor(() => expect(written).toHaveLength(1));
+    expect(written[0]).toContain("ПРАВИЛА ЗАПИСУ В ЩОДЕННИК BODYCAST");
+    expect(written[0]).not.toContain(TOKEN);
+    expect(written[0]).not.toContain("bc_agent_");
     expect(posts).toBe(0);
   });
 

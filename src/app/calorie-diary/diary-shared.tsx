@@ -16,7 +16,7 @@ export { isUnit, scaleNutrients, UNITS, unitBasis, unitLabel, unitName } from "@
 
 export type Portion = { sortOrder: number; label: string; amount: number };
 
-export type Product = Nutrients & { id?: string; name: string; nameUa?: string | null; brand: string | null; barcode: string | null; unit: Unit; portions?: Portion[]; verified?: boolean;
+export type Product = Nutrients & { id?: string; name: string; nameUa?: string | null; brand: string | null; barcode: string | null; unit: Unit; portions?: Portion[]; verified?: boolean; aiAdded?: boolean;
   // Fibre per 100 (null is unknown, 0 a stated zero); fibreUntracked: made by someone who was not tracking fibre.
   fibreG?: number | null; fibreUntracked?: boolean;
   // Facts that tell similar products apart (from the source datasets); every one is optional.
@@ -374,6 +374,17 @@ export function ProductDetails({ product, uk }: { product: Product; uk: boolean 
       <dl>{rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     </details>
   );
+}
+
+/** Marks a product an AI agent added to the shared catalog. Its text is the badge; nothing is shown for a product without the flag. */
+export function AiMark({ uk }: { uk: boolean }) {
+  const label = uk ? "Додано ШІ-агентом" : "Added by an AI agent";
+  return <span className={styles.aiMark} title={label}>{uk ? "ШІ" : "AI"}</span>;
+}
+
+/** The AI badge for a catalog product, or nothing when the product was not added by an agent (or the flag is missing). */
+export function AiMarkFor({ product, uk }: { product: { aiAdded?: boolean }; uk: boolean }) {
+  return product.aiAdded === true ? <AiMark uk={uk} /> : null;
 }
 
 export function VerifiedMark({ uk }: { uk: boolean }) {

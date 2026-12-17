@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { buildAgentPrompt, buildConnectorUrl } from "./agent-prompt";
+import { buildAgentPrompt, buildAgentRules, buildConnectorUrl } from "./agent-prompt";
 import { DiaryDialog, localizedError, responseJson } from "./diary-shared";
 import styles from "./diary.module.css";
 
@@ -10,7 +10,8 @@ type AgentKey = { id: string; name: string; createdAt: string; lastUsedAt: strin
 // code) or the connector link (an app that adds a remote MCP server, such as Claude on the free plan).
 // The connector prompt has no key, so it never makes one. A key made before sealed copies existed has none to copy, so its
 // instruction goes out with a placeholder ("promptWithoutKey") for the key the person saved.
-type CopyKind = "prompt" | "connector" | "connectorPrompt" | "promptWithoutKey";
+// "rules" copies the diary rules: no key, no address, no request, so it never makes a key.
+type CopyKind = "prompt" | "connector" | "connectorPrompt" | "promptWithoutKey" | "rules";
 type KeyKind = Exclude<CopyKind, "promptWithoutKey">;
 const SAVED_KEY_HINT = "<збережений ключ bc_agent_…>";
 
@@ -83,6 +84,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
   async function obtainText(kind: CopyKind, reuseId?: string): Promise<string> {
     // The connector's own instruction carries no key: the link already does, and a key in the chat would serve nothing.
     // It makes no key either, so pressing it never adds one to the list.
+    if (kind === "rules") return buildAgentRules();
     if (kind === "connectorPrompt") return buildAgentPrompt(window.location.origin, null);
     if (kind === "promptWithoutKey") return buildAgentPrompt(window.location.origin, SAVED_KEY_HINT);
     if (reuseId !== undefined) {
@@ -120,7 +122,8 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
   }
 
   async function copyText(kind: CopyKind, reuseId?: string) {
-    if (!name.trim()) return;
+    // The rules need no key name: they are the same text for everyone.
+    if (kind !== "rules" && !name.trim()) return;
     setBusy(true); setError(""); setCopied(null); setFallback(null);
     // The clipboard write starts inside the click and receives its text later, so Safari still accepts it after the request.
     const prompt = obtainText(kind, reuseId);
@@ -185,6 +188,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
         <button type="submit" className={styles.primaryButton} disabled={busy || !name.trim()}>{uk ? "Скопіювати промпт з ключем" : "Copy prompt with key"}</button>
         <button type="button" className={styles.secondaryButton} disabled={busy || !name.trim()} onClick={() => void request("connector")}>{uk ? "Скопіювати посилання конектора" : "Copy connector link"}</button>
         <button type="button" className={styles.secondaryButton} disabled={busy || !name.trim()} onClick={() => void request("connectorPrompt")}>{uk ? "Скопіювати промпт для конектора" : "Copy connector prompt"}</button>
+        <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => void copyText("rules")}>{uk ? "Скопіювати правила для штучного інтелекту" : "Copy AI rules"}</button>
       </form>
       {confirming && (
         <DiaryDialog
@@ -227,6 +231,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       {copied === "prompt" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано. Вставте його в чат агента." : "Prompt copied. Paste it into the agent’s chat."}</p>}
       {copied === "promptWithoutKey" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано без нового ключа. Замість «збережений ключ» вставте ключ, який ви зберегли раніше." : "Prompt copied with no new key. Put the key you saved earlier in place of “saved key”."}</p>}
       {copied === "connectorPrompt" &&<p className={styles.agentCopied} role="status">{uk ? "Промпт для конектора скопійовано (без ключа). Вставте його в чат після того, як додали конектор." : "Connector prompt copied (no key). Paste it into the chat after you added the connector."}</p>}
+      {copied === "rules" && <p className={styles.agentCopied} role="status">{uk ? "Правила скопійовано. Вставте їх у чат агента перед першим записом." : "Rules copied. Paste them into the agent’s chat before the first entry."}</p>}
       {copied === "connector" && <p className={styles.agentCopied} role="status">{uk ? "Посилання конектора скопійовано. Вставте його в Claude: Налаштування → Конектори → Додати користувацький конектор." : "Connector link copied. Paste it into Claude: Settings → Connectors → Add custom connector."}</p>}
       {fallback && <textarea className={styles.agentFallback} readOnly rows={5} value={fallback} aria-label={uk ? "Промпт для агента" : "Agent prompt"} onFocus={(event) => event.currentTarget.select()} />}
       {error && <p className={styles.error} role="alert">{error}</p>}

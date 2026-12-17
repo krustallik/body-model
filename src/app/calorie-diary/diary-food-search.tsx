@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
 import { BarcodeScanner } from "./scanner";
 import { FibreInline } from "./diary-fibre";
-import { BarcodeIcon, DiaryDialog, Icon, ICON_CHECK, ICON_PLUS, ICON_SEARCH, lastEntryText, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, writeRecentFoodsCache } from "./diary-shared";
+import { BarcodeIcon, DiaryDialog, Icon, ICON_CHECK, ICON_PLUS, ICON_SEARCH, lastEntryText, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, AiMarkFor, writeRecentFoodsCache } from "./diary-shared";
 import styles from "./diary.module.css";
 import { unitBasis, unitLabel } from "./diary-shared";
 import { displayFoodName } from "@/modules/food-catalog/food-name-ua";
@@ -49,7 +49,7 @@ export function ProductList({ products, uk, intlLocale, onPick, showFibre = fals
         return (
         <li key={product.id ?? `${product.name}-${product.brand ?? ""}-${index}`}>
           <div className={styles.productText}>
-            <strong className={shown.original ? styles.originalName : undefined}>{shown.text}{product.verified && <VerifiedMark uk={uk} />}</strong>
+            <strong className={shown.original ? styles.originalName : undefined}>{shown.text}{product.verified && <VerifiedMark uk={uk} />}<AiMarkFor product={product} uk={uk} /></strong>
             {shown.original && <span className={styles.originalMark}>{uk ? "оригінал" : "original"}</span>}
             {product.brand && <span>{product.brand}</span>}
             <ProductFacts product={product} uk={uk} />
@@ -353,7 +353,7 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
                   </>
                 )}
                 {results.some((product) => product.verified) && results.some((product) => product.verified === false) && (
-                  <p className={styles.hint}>{uk ? "Зелена галочка — продукт із перевіреної бази. Без галочки — додано користувачами." : "Green tick: from the verified database. No tick: added by users."}</p>
+                  <p className={styles.hint}>{uk ? "Зелена галочка — продукт із перевіреної бази. Без галочки — додано користувачами або ШІ-агентом (позначка «ШІ»)." : "Green tick: from the verified database. No tick: added by users or an AI agent (marked AI)."}</p>
                 )}
                 <div className={styles.noResults}>
                   <p>{uk ? "Немає потрібного?" : "Not what you need?"}</p>

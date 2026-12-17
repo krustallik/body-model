@@ -1,44 +1,65 @@
 import { describe, expect, it } from "vitest";
-import { buildAgentPrompt, buildConnectorUrl } from "../src/app/calorie-diary/agent-prompt";
+import { buildAgentPrompt, buildAgentRules, buildConnectorUrl } from "../src/app/calorie-diary/agent-prompt";
 
-describe("agent prompt", () => {
-  const prompt = buildAgentPrompt("https://example.test/", "bc_agent_abc.secret");
+const KEY = "bc_agent_abc.secret";
+
+describe("agent connection prompt", () => {
+  const prompt = buildAgentPrompt("https://example.test/", KEY);
 
   it("carries the site address and the key, and no placeholder", () => {
-    expect(prompt).toContain("БАЗОВА АДРЕСА: https://example.test\n");
-    expect(prompt).toContain("ТВІЙ КЛЮЧ (збережи в пам'яті, у відповідях не показуй): bc_agent_abc.secret");
+    expect(prompt).toContain("Базова адреса: https://example.test.");
+    expect(prompt).toContain(`КЛЮЧ ДЛЯ РЕЖИМУ Б: ${KEY}`);
     expect(prompt).not.toContain("{{");
-    expect(prompt).toContain("https://example.test/api/v1/agent/calorie-diary");
   });
 
-  it("names every agent route, the required fibre field and the limits the API enforces", () => {
-    for (const piece of [
-      "POST /api/v1/agent/calorie-diary", "GET ...?from=", "GET /entries/{id}", "PATCH /entries/{id}",
-      "DELETE /entries/{id}", "GET /norms", "Idempotency-Key", "fibreG", "fibre_required",
-      "60 запитів на хвилину", "retry-after", "366 днів", "quick_entry_amount_locked", "portion_entry_amount_locked",
-    ]) expect(prompt).toContain(piece);
+  it("names the three modes and points to the rules button, and holds no endpoint list", () => {
+    for (const piece of ["РЕЖИМИ", "А) MCP-конектор BodyCast", "Б) HTTP API", "В) Якщо немає ні інструментів", "Скопіювати правила для штучного інтелекту"]) {
+      expect(prompt).toContain(piece);
+    }
+    expect(prompt).not.toContain("/api/v1/agent/");
+    expect(prompt).not.toContain("ПРАВИЛА ЗАПИСУ");
   });
 
   it("keeps the key out of the shared instruction text", () => {
     expect(buildAgentPrompt("https://example.test", "K1").split("K1")).toHaveLength(2);
   });
 
-  it("tells a free agent without code how to work: the MCP tools, the connector steps, and what to do with no tools", () => {
-    for (const piece of [
-      "РЕЖИМИ РОБОТИ", "get_norms, read_diary, get_entry, add_entry, update_entry, delete_entry", "confirm=true", "duplicate_entry",
-      "force=true", "isError", "httpStatus", "Конектори (Connectors)", "Додати користувацький конектор", "Streamable HTTP",
-    ]) expect(prompt).toContain(piece);
-  });
-
   it("makes a keyless prompt for the connector: no key, no placeholder, still the MCP mode", () => {
     const keyless = buildAgentPrompt("https://example.test", null);
     expect(keyless).not.toContain("{{");
-    expect(keyless).not.toContain("ТВІЙ КЛЮЧ");
+    expect(keyless).not.toContain("КЛЮЧ ДЛЯ РЕЖИМУ Б");
     expect(keyless).toContain("КЛЮЧА в цьому повідомленні немає");
     expect(keyless).toContain("get_norms, read_diary");
   });
 
   it("builds the connector URL from the site address and the key", () => {
-    expect(buildConnectorUrl("https://example.test/", "bc_agent_abc.secret")).toBe("https://example.test/mcp/bc_agent_abc.secret");
+    expect(buildConnectorUrl("https://example.test/", KEY)).toBe("https://example.test/mcp/bc_agent_abc.secret");
+  });
+});
+
+describe("agent rules", () => {
+  const rules = buildAgentRules();
+
+  it("has the approved sections and names every endpoint by its real path", () => {
+    for (const piece of [
+      "ПРАВИЛА ЗАПИСУ В ЩОДЕННИК BODYCAST", "ЯК ПРАЦЮЄШ", "ТОЧНІСТЬ НАЗВ", "ENDPOINT-И", "ПОМИЛКИ",
+      "POST /api/v1/agent/food-catalog/search", "POST /api/v1/agent/calorie-diary/batch",
+      "GET /api/v1/agent/calorie-diary?from=", "POST /api/v1/agent/calorie-diary —",
+      "GET /api/v1/agent/calorie-diary/entries/{id}", "PATCH /api/v1/agent/calorie-diary/entries/{id}",
+      "DELETE /api/v1/agent/calorie-diary/entries/{id}", "GET /api/v1/agent/calorie-diary/norms",
+      "Idempotency-Key", "fibre_required", "retry-after", "422",
+    ]) {
+      expect(rules).toContain(piece);
+    }
+  });
+
+  it("holds no key, no address and no connection secret", () => {
+    expect(rules).not.toContain("{{");
+    expect(rules).not.toContain("bc_agent_");
+    expect(rules).not.toContain("https://");
+  });
+
+  it("does not name the old norms path, which the server does not serve", () => {
+    expect(rules).not.toContain("/api/v1/agent/norms");
   });
 });

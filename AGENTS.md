@@ -12,18 +12,22 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 Shared project instructions for Cursor, Codex, and other coding agents. Keep this file portable: repository-relative paths only; no machine-specific absolute paths.
 
-## Working mode: minimum checks (owner's pet project)
+## Working mode: simple, minimum checks (owner's pet project)
 
-This is a single-owner pet project. Ordinary work uses the smallest check that proves the change, not the full formal process.
+This is a single-owner pet project. Priority: simplicity, minimum checks, one simple flow.
 
-- Keep the plan in the chat. Write a design or plan file only for changes that touch schema, auth, health or money data, or production.
-- Run the test files that cover what you changed, and `npx tsc --noEmit` when types changed. Do not run the whole suite locally; CI runs it.
-- Do not add architecture or boundary tests, documentation guards, reviewer or adversarial passes, or new scripts unless the owner asks. Update docs only where behavior the owner relies on changed.
-- A visual change gets one look in a browser at 390 px and 1280 px, with one screenshot in the report. The full 360/390/768/1280 pass is for when the owner asks.
-- Commit and push straight to `main`, with no branch, PR, or worktree, unless the owner asks for one.
+- Keep the plan in the chat. Write a plan file only when a change touches schema, auth, or production.
+- Run the test files that cover what you changed, and `npx tsc --noEmit` when types changed. CI runs the full suite.
+- Do not add architecture or boundary tests, documentation guards, reviewer passes, or new scripts unless the owner asks.
+- A visual change gets one look in a browser at 390 px and 1280 px, with one screenshot in the report.
+- Commit and push straight to `main`, with no branch, PR, or worktree, unless the owner asks.
 - Finish with a short report: what changed, what you ran and its result, and what you did not run.
 
-This section lowers only the optional checks. These stay in full force: the production database, migrations, deploys, release markers, routes, and backups need an explicit order in the chat for each action, and a yes to one step does not cover the next; secrets and credential files are never printed, read, or committed; applied migrations stay immutable; no force-push or destructive git; auth stays deny by default; UI deletions keep their confirmation. This section does not change the CI workflows or their gates; changing those is a separate, explicit change.
+Two things are never skipped:
+- Back up the database before any schema change, and check the dump with `pg_restore --list`.
+- Tooling never deletes user data without an explicit order from the owner.
+
+Everything else in the release path is optional. Production DDL, deploy, replay, and activation still need an explicit order in the chat for each action; a yes to one step does not cover the next. Secrets and credential files are never printed, read, or committed. Applied migrations stay immutable. No force-push or destructive git. Auth stays deny by default. UI deletions keep their confirmation. CI workflows are not changed by this section.
 
 ## Architecture
 

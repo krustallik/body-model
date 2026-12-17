@@ -1,5 +1,14 @@
 # Production release operations
 
+Simplification note (2026-12-17, owner decision, pet project): the release
+path no longer enforces these blocking checks: the pre-maintenance topology
+blocker, the Training predecessor requirement, the refusal to write a marker
+when one already exists, the exact app-ready shape requirement at cutover,
+and the no-migrations rule for glossary serving. Where the sections below
+describe them as required, the code does not enforce them. Still required:
+a database backup before any schema change, checked with `pg_restore --list`,
+and an explicit order in the chat for each production operation.
+
 Production serving after the imported-data V4 recovery was accepted on
 2026-11-27 at exact main SHA ec204ed5ce6ac3a7c90cacb698577aa3f5fd9061.
 Treat this as dated evidence. Before a future operation, verify the current

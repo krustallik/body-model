@@ -11,6 +11,7 @@ export type FoodCatalogPortion = {
 /** API-facing, normalized values are expressed per 100 g or 100 ml. */
 export type FoodCatalogProduct = {
   id: string;
+  aiAdded?: boolean;
   name: string;
   /** Ukrainian display name from the reviewed translation file; null or absent when none is stored. The name stays the original. */
   nameUa?: string | null;

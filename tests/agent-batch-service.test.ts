@@ -1,0 +1,135 @@
+import { beforeEach, expect, it, vi } from "vitest";
+import { agentBatchDigest, runAgentBatch } from "@/modules/calorie-diary/agent-batch.service";
+import { derivedOperationKey, type AgentBatchBody } from "@/modules/calorie-diary/agent-batch-rules";
+import { calorieDiaryService } from "@/modules/calorie-diary/calorie-diary.service";
+import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
+import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
+
+vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({
+  calorieDiaryService: { create: vi.fn(), createQuick: vi.fn(), getBatchOperation: vi.fn(), recordBatchOperation: vi.fn() },
+}));
+vi.mock("@/modules/food-catalog/food-catalog.service", () => ({
+  foodCatalogService: { productById: vi.fn(), findExactProductByName: vi.fn(), createAiProduct: vi.fn() },
+}));
+
+const BATCH = "6f1c2a3e-9b7d-4c1a-8e2f-0123456789ab";
+const DATE = "2026-12-17";
+const cucumber: FoodCatalogProduct = {
+  id: "p-cucumber", name: "Огірок", brand: null, barcode: null, unit: "g",
+  caloriesKcal: 15, proteinG: 0.7, fatG: 0.1, carbsG: 3.6, fibreG: 0.5, portions: [],
+};
+const body = (entries: AgentBatchBody["entries"]): AgentBatchBody => ({ date: DATE, entries });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue(null);
+  vi.mocked(calorieDiaryService.recordBatchOperation).mockResolvedValue(undefined);
+  vi.mocked(calorieDiaryService.create).mockResolvedValue({ id: 7 } as never);
+  vi.mocked(calorieDiaryService.createQuick).mockResolvedValue({ id: 8 } as never);
+  vi.mocked(foodCatalogService.findExactProductByName).mockResolvedValue(null);
+  vi.mocked(foodCatalogService.productById).mockResolvedValue(cucumber);
+});
+
+it("writes a catalog entry against the stored product, with its own operation key", async () => {
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "lunch", amount: { unit: "g", value: 150 } }]) });
+  expect(result).toMatchObject({ status: "created", date: DATE, results: [{ index: 0, status: "created", entryId: 7, productId: "p-cucumber" }] });
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({
+    catalogProductId: "p-cucumber", amount: 150, unit: "g", basisAmount: 100, mealSlot: "lunch", caloriesKcal: 15,
+  }), derivedOperationKey(BATCH, 0));
+  expect(calorieDiaryService.recordBatchOperation).toHaveBeenCalledWith(1, BATCH, agentBatchDigest(body([{ productId: "p-cucumber", mealSlot: "lunch", amount: { unit: "g", value: 150 } }])), expect.any(Array));
+});
+
+it("counts pieces by the product's first portion", async () => {
+  vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, portions: [{ sortOrder: 0, label: "1 шт", amount: 120 }] });
+  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "snack", amount: { unit: "pc", value: 2 } }]) });
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ portion: { position: 0, count: 2 } }), expect.any(String));
+});
+
+it("refuses pieces when the product has no portion", async () => {
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "snack", amount: { unit: "pc", value: 2 } }]) });
+  expect(result).toMatchObject({ status: "created", results: [{ index: 0, status: "error", error: { code: "unit_needs_portion" } }] });
+  expect(calorieDiaryService.create).not.toHaveBeenCalled();
+});
+
+it("answers product_not_found for a product that does not exist", async () => {
+  vi.mocked(foodCatalogService.productById).mockResolvedValue(null);
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "missing", mealSlot: "snack", amount: { unit: "g", value: 50 } }]) });
+  expect(result).toMatchObject({ results: [{ index: 0, status: "error", error: { code: "product_not_found" } }] });
+});
+
+it("links a new product to an existing exact name and adds nothing", async () => {
+  vi.mocked(foodCatalogService.findExactProductByName).mockResolvedValue({ ...cucumber });
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
+    product: { name: "Огірок", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 },
+    mealSlot: "lunch", amount: { unit: "g", value: 100 },
+  }]) });
+  expect(result).toMatchObject({ results: [{ index: 0, status: "linked", productId: "p-cucumber" }] });
+  expect(foodCatalogService.createAiProduct).not.toHaveBeenCalled();
+});
+
+it("adds a new product when no name matches and the values agree", async () => {
+  const id = `ai:${derivedOperationKey(BATCH, 0)}`;
+  vi.mocked(foodCatalogService.createAiProduct).mockResolvedValue({ ...cucumber, id, aiAdded: true });
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
+    product: { name: "Огірок", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 },
+    mealSlot: "lunch", amount: { unit: "g", value: 100 },
+  }]) });
+  expect(foodCatalogService.createAiProduct).toHaveBeenCalledWith(expect.objectContaining({ id, name: "Огірок", caloriesKcal: 15 }));
+  expect(result).toMatchObject({ results: [{ index: 0, status: "created", productCreated: true, productId: id }] });
+});
+
+it("writes a new product whose kcal and macros disagree as a one-off intake, scaled to the amount", async () => {
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
+    product: { name: "Сир", caloriesPer100: 300, proteinPer100: 1, fatPer100: 1, carbsPer100: 1, fibrePer100: 0 },
+    mealSlot: "dinner", amount: { unit: "g", value: 200 },
+  }]) });
+  expect(calorieDiaryService.createQuick).toHaveBeenCalledWith(1, expect.objectContaining({ caloriesKcal: 600, proteinG: 2, fatG: 2, carbsG: 2 }), derivedOperationKey(BATCH, 0), { aiAssisted: true });
+  expect(foodCatalogService.createAiProduct).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ results: [{ index: 0, status: "created", productCreated: false, reason: "consistency" }] });
+});
+
+it("refuses a name that is too generic to add a product", async () => {
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{
+    product: { name: "м'ясо та овочі раз два три чотири п'ять шість", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 },
+    mealSlot: "lunch", amount: { unit: "g", value: 100 },
+  }]) });
+  expect(result).toMatchObject({ results: [{ index: 0, status: "error", error: { code: "name_not_specific" } }] });
+  expect(foodCatalogService.createAiProduct).not.toHaveBeenCalled();
+});
+
+it("writes one-off intakes as given and keeps going after a failed entry", async () => {
+  vi.mocked(foodCatalogService.productById).mockResolvedValue(null);
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
+    { productId: "missing", mealSlot: "snack", amount: { unit: "g", value: 50 } },
+    { name: "Кефір", mealSlot: "breakfast", caloriesKcal: 120, proteinG: 6, fatG: 4, carbsG: 9, fibreG: 0 },
+  ]) });
+  expect(result).toMatchObject({ results: [
+    { index: 0, status: "error", error: { code: "product_not_found" } },
+    { index: 1, status: "created", entryId: 8 },
+  ] });
+  expect(calorieDiaryService.createQuick).toHaveBeenCalledWith(1, expect.objectContaining({ name: "Кефір" }), derivedOperationKey(BATCH, 1), { aiAssisted: true });
+});
+
+it("replays a batch whose body is already recorded, and writes nothing", async () => {
+  const entries = [{ productId: "p-cucumber", mealSlot: "lunch" as const, amount: { unit: "g" as const, value: 150 } }];
+  vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue({ requestDigest: agentBatchDigest(body(entries)), response: [{ index: 0, status: "created", entryId: 7 }] } as never);
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) });
+  expect(result).toMatchObject({ status: "replayed", results: [{ index: 0, status: "created", entryId: 7 }] });
+  expect(calorieDiaryService.create).not.toHaveBeenCalled();
+});
+
+it("reports a conflict when the same batch key carries another body", async () => {
+  vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue({ requestDigest: "different", response: [] } as never);
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "lunch", amount: { unit: "g", value: 150 } }]) });
+  expect(result).toEqual({ status: "conflict" });
+  expect(calorieDiaryService.create).not.toHaveBeenCalled();
+});
+
+it("uses the same operation key for the same batch and position on every attempt", async () => {
+  const entries = [{ productId: "p-cucumber", mealSlot: "lunch" as const, amount: { unit: "g" as const, value: 150 } }];
+  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) });
+  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) });
+  const keys = vi.mocked(calorieDiaryService.create).mock.calls.map((call) => call[2]);
+  expect(keys).toEqual([derivedOperationKey(BATCH, 0), derivedOperationKey(BATCH, 0)]);
+  expect(derivedOperationKey(BATCH, 0)).toHaveLength(36);
+});

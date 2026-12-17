@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/db/prisma";
 import { readFibreTracking } from "@/modules/calorie-diary/fibre-tracking";
-import { type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-catalog.postgres";
+import { type AiProductInput, type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-catalog.postgres";
 import { searchFoodCatalogPage } from "./food-catalog-search";
 import { hasCyrillic } from "./food-word-translation";
 import { rankUkrainianNameMatches } from "./food-name-ua-rank";
@@ -16,6 +16,22 @@ export type CreateProfileFoodProduct = Omit<FoodCatalogProduct, "id">;
 const NAMED_MATCH_CANDIDATES = 400;
 
 export class FoodCatalogService {
+  async findExactProductByName(profileId: number, name: string): Promise<FoodCatalogProduct | null> {
+    const repository = new PrismaFoodCatalogRepository(prisma, profileId);
+    const products = await repository.productsByExactSearchText(normalizeText(name), 1);
+    return products[0] ?? null;
+  }
+
+  /** One product with its portions, whoever added it: user and agent products are shared with every profile. */
+  async productById(id: string): Promise<FoodCatalogProduct | null> {
+    return new PrismaFoodCatalogRepository(prisma).productById(id);
+  }
+
+  /** Adds a product the agent named, per 100 g, shared with every profile. */
+  async createAiProduct(input: AiProductInput): Promise<FoodCatalogProduct | null> {
+    return new PrismaFoodCatalogRepository(prisma).insertAiProduct(input);
+  }
+
   async search(profileId: number, query: string, limit = 20, offset = 0): Promise<{ products: FoodCatalogProduct[]; hasMore: boolean }> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
     const window = offset + limit + 1;

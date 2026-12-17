@@ -528,6 +528,22 @@ export class CalorieDiaryRepository {
     }
   }
 
+  async getBatchOperation(profileId: number, idempotencyKey: string) {
+    return this.client.calorieDiaryOperation.findUnique({
+      where: { profileId_idempotencyKey: { profileId, idempotencyKey } },
+      select: { requestDigest: true, response: true },
+    });
+  }
+
+  async recordBatchOperation(profileId: number, idempotencyKey: string, requestDigest: string, results: Prisma.InputJsonValue) {
+    try {
+      await this.client.calorieDiaryOperation.create({ data: { profileId, idempotencyKey, requestDigest, response: results } });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return;
+      throw error;
+    }
+  }
+
   // Replays a repeated key with the stored response and rejects a changed payload under the same key.
   private async runIdempotent(
     profileId: number,

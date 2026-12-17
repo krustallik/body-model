@@ -3,6 +3,7 @@ import type { AgentDiaryRangeQuery, AgentEntryPatchInput } from "./calorie-diary
 import type { DiaryActivityQuery, DiaryCreateInput, DiaryPatchInput, DiaryQuickCreateInput } from "./calorie-diary.schema";
 import { agentEntry, buildDiaryRange } from "./calorie-diary.range";
 import { streakStatus } from "./calorie-diary.streak";
+import type { Prisma } from "@prisma/client";
 
 export class CalorieDiaryService {
   constructor(private readonly repository = calorieDiaryRepository) {}
@@ -46,6 +47,10 @@ export class CalorieDiaryService {
   delete(profileId: number, id: number) { return this.repository.delete(profileId, id); }
   recentAgentEntries(profileId: number, date: string, since: Date) { return this.repository.recentAgentEntries(profileId, date, since); }
   hasOperation(profileId: number, idempotencyKey: string) { return this.repository.hasOperation(profileId, idempotencyKey); }
+  getBatchOperation(profileId: number, batchKey: string) { return this.repository.getBatchOperation(profileId, batchKey); }
+  recordBatchOperation(profileId: number, batchKey: string, requestDigest: string, results: Prisma.InputJsonValue) {
+    return this.repository.recordBatchOperation(profileId, batchKey, requestDigest, results);
+  }
 }
 
 export const calorieDiaryService = new CalorieDiaryService();

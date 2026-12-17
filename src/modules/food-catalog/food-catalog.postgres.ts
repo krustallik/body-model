@@ -13,12 +13,26 @@ type Queryable = Pick<PrismaClient, '$queryRaw'>;
 
 
 // A product counts as verified while it comes from a reference dataset and nobody has corrected it.
-const VERIFIED = Prisma.sql`(source_id <> 'user' AND NOT ('user-corrected' = ANY(quality_flags)))`;
+// An agent-added product is not a reference dataset row, so it is never shown as verified.
+const VERIFIED = Prisma.sql`(source_id NOT IN ('user', 'ai-agent') AND NOT ('user-corrected' = ANY(quality_flags)))`;
+
+/** One product the agent named, stored per 100 g and shared with every profile. */
+export type AiProductInput = {
+  id: string;
+  name: string;
+  caloriesKcal: number;
+  proteinG: number;
+  fatG: number;
+  carbsG: number;
+  fibreG: number;
+  /** Named portions in order; the amount is in grams. The first one is portion position 0. */
+  portions: Array<{ label: string; amount: number }>;
+};
 const PRODUCT_COLUMNS = Prisma.sql`id, name, brand, barcode, unit,
   calories_kcal AS "caloriesKcal", protein_g AS "proteinG", fat_g AS "fatG", carbs_g AS "carbsG",
   fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked"`;
 /** The columns a search result carries; the same list serves the text search and the Ukrainian-name search. */
-const SEARCH_PROJECTION = Prisma.sql`id, name, brand, barcode, unit,
+const SEARCH_PROJECTION = Prisma.sql`id, name, brand, barcode, unit, (source_id = 'ai-agent') AS "aiAdded",
   calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
   fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked", ${VERIFIED} AS verified,
   category, food_group AS "foodGroup", description, package_quantity AS "packageQuantity", labels, ingredients, nutriscore, nova_group AS "novaGroup", popularity`;
@@ -55,7 +69,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
   async findByBarcodes(barcodes: string[], limit: number): Promise<FoodCatalogProduct[]> {
     if (barcodes.length === 0) return [];
     return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
-      SELECT id, name, brand, barcode, unit,
+      SELECT id, name, brand, barcode, unit, (source_id = 'ai-agent') AS "aiAdded",
              calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
              fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked", ${VERIFIED} AS verified,
              category, food_group AS "foodGroup", description, package_quantity AS "packageQuantity", labels, ingredients, nutriscore, nova_group AS "novaGroup"
@@ -192,7 +206,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
         SELECT id, name, brand, barcode, unit,
                "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG", "fibreUntracked", verified,
-               category, "foodGroup", description, "packageQuantity", labels, ingredients, nutriscore, "novaGroup"
+               category, "foodGroup", description, "packageQuantity", labels, ingredients, nutriscore, "novaGroup", "aiAdded"
         FROM (
           (SELECT ${projection}, 0 AS rank
            FROM food_catalog_products
@@ -264,6 +278,51 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       byProduct.set(productId, list);
     }
     return byProduct;
+  }
+
+  async productById(id: string): Promise<FoodCatalogProduct | null> {
+    const rows = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+      SELECT ${SEARCH_PROJECTION}
+      FROM food_catalog_products
+      WHERE id = ${id}
+      LIMIT 1
+    `);
+    const product = rows[0];
+    if (!product) return null;
+    const portions = (await this.portionsFor([id])).get(id) ?? [];
+    return { ...product, portions };
+  }
+
+  /**
+   * Adds one agent-named product, shared with every profile (profile_id NULL). The id is deterministic, so a retried batch
+   * inserts nothing twice: a row with the same id is left exactly as it was.
+   */
+  async insertAiProduct(input: AiProductInput): Promise<FoodCatalogProduct | null> {
+    const searchText = normalizeText(input.name);
+    // RETURNING with ON CONFLICT: an empty result means the row already existed, which is the retry case.
+    await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      INSERT INTO food_catalog_products (
+        id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g, fibre_g, fibre_untracked,
+        source_id, source_record_id, source_version, source_updated_at,
+        countries, source_barcode, quality_flags, search_text, profile_id
+      ) VALUES (
+        ${input.id}, ${input.name.trim()}, NULL, NULL, 'g',
+        ${input.caloriesKcal}, ${input.proteinG}, ${input.fatG}, ${input.carbsG}, ${input.fibreG}, FALSE,
+        'ai-agent', ${randomUUID()}, 'ai-agent-v1', NOW(),
+        ARRAY[]::TEXT[], NULL, ARRAY['ai-added']::TEXT[], ${searchText}, NULL
+      )
+      ON CONFLICT (id) DO NOTHING
+      RETURNING id
+    `);
+    for (const [index, portion] of input.portions.entries()) {
+      await this.prisma.$queryRaw<Array<{ sortOrder: number }>>(Prisma.sql`
+        INSERT INTO food_catalog_portions (product_id, sort_order, label, amount)
+        VALUES (${input.id}, ${index}, ${portion.label.trim()}, ${portion.amount})
+        ON CONFLICT (product_id, sort_order) DO NOTHING
+        RETURNING sort_order AS "sortOrder"
+      `);
+    }
+    return this.productById(input.id);
   }
 
   async createProfileProduct(

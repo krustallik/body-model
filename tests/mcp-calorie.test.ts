@@ -74,17 +74,23 @@ describe("MCP protocol", () => {
     expect(result.protocolVersion).toBe(MCP_PROTOCOL_VERSIONS[0]);
   });
 
-  it("lists the six tools with annotations: reads are read-only, delete is destructive", async () => {
+  it("lists the eight tools with annotations: reads are read-only, delete is destructive", async () => {
     const { result } = await (await post(rpc("tools/list"))).json() as { result: { tools: Array<{ name: string; annotations: Record<string, boolean>; inputSchema: { required?: string[]; additionalProperties: boolean } }> } };
     const byName = Object.fromEntries(result.tools.map((tool) => [tool.name, tool]));
-    expect(Object.keys(byName).sort()).toEqual(["add_entry", "delete_entry", "get_entry", "get_norms", "read_diary", "update_entry"]);
-    for (const name of ["get_norms", "read_diary", "get_entry"]) expect(byName[name]!.annotations.readOnlyHint).toBe(true);
-    for (const name of ["add_entry", "update_entry", "delete_entry"]) expect(byName[name]!.annotations.readOnlyHint).toBe(false);
+    expect(Object.keys(byName).sort()).toEqual(["add_entries", "add_entry", "delete_entry", "get_entry", "get_norms", "read_diary", "search_products", "update_entry"]);
+    for (const name of ["get_norms", "read_diary", "get_entry", "search_products"]) expect(byName[name]!.annotations.readOnlyHint).toBe(true);
+    for (const name of ["add_entry", "add_entries", "update_entry", "delete_entry"]) expect(byName[name]!.annotations.readOnlyHint).toBe(false);
     expect(byName.delete_entry!.annotations.destructiveHint).toBe(true);
     expect(byName.add_entry!.annotations.destructiveHint).toBe(false);
     expect(byName.add_entry!.inputSchema.required).toEqual(["name", "mealSlot", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"]);
+    expect(byName.add_entries!.inputSchema.required).toEqual(["date", "entries"]);
     expect(byName.delete_entry!.inputSchema.required).toEqual(["id", "confirm"]);
     expect(result.tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
+  });
+
+  it("add_entries refuses a batch it cannot validate, before anything is written", async () => {
+    const response = await (await post(rpc("tools/call", { name: "add_entries", arguments: { date: "2026-1-5", entries: [] } }))).json() as { result: { isError?: boolean } };
+    expect(response.result.isError).toBe(true);
   });
 
   it("accepts notifications without an answer, answers ping, and refuses unknown methods and tools", async () => {

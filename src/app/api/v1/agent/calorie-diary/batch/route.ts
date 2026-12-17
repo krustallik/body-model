@@ -1,0 +1,32 @@
+import { z } from "zod";
+import { agentJson, agentPreflight, authorizeAgent } from "@/app/api/v1/agent/calorie-diary/agent-http";
+import { runAgentBatch } from "@/modules/calorie-diary/agent-batch.service";
+import { AgentBatchBodySchema } from "@/modules/calorie-diary/agent-batch-rules";
+import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
+import { readJson } from "@/modules/days/day.http";
+
+export const dynamic = "force-dynamic";
+export function OPTIONS(): Response { return agentPreflight(); }
+
+/** Adds up to 30 diary entries of one day. Each entry is written on its own; the Idempotency-Key makes a retry safe. */
+export async function POST(request: Request): Promise<Response> {
+  const auth = await authorizeAgent(request, resolveCalorieAgentKey);
+  if (auth instanceof Response) return auth;
+  const header = request.headers.get("idempotency-key");
+  if (header === null) return agentJson({ error: "idempotency_key_required" }, 428);
+  const batchKey = z.string().uuid().safeParse(header.trim());
+  if (!batchKey.success) return agentJson({ error: "invalid_idempotency_key" }, 400);
+  const body = await readJson(request);
+  if (body instanceof Response) return agentJson({ error: "validation_error" }, 400);
+  const parsed = AgentBatchBodySchema.safeParse(body);
+  if (!parsed.success) {
+    return agentJson({ error: "validation_error", details: parsed.error.issues.map(({ path, message, code }) => ({ path, message, code })) }, 400);
+  }
+  try {
+    const outcome = await runAgentBatch({ profileId: auth.profileId, batchKey: batchKey.data, body: parsed.data });
+    if (outcome.status === "conflict") return agentJson({ error: "idempotency_key_payload_mismatch" }, 409);
+    return agentJson({ date: outcome.date, results: outcome.results }, 201);
+  } catch {
+    return agentJson({ error: "internal_error" }, 500);
+  }
+}

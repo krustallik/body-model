@@ -1,7 +1,10 @@
+import { AgentFoodSearchBody, searchAgentCatalog } from "@/modules/food-catalog/agent-food-search";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { agentEntryId, agentOperations, type AgentOutcome } from "./agent-operations";
 import { AgentEntryPatchSchema, AgentQuickEntrySchema, MealSlotSchema } from "./calorie-diary.schema";
+import { AgentBatchBodySchema } from "./agent-batch-rules";
+import { runAgentBatch } from "./agent-batch.service";
 import type { McpServerDefinition, McpTool, McpToolResult } from "./mcp-protocol";
 
 export type CalorieMcpContext = { profileId: number; now: () => Date };
@@ -10,7 +13,7 @@ export type CalorieMcpContext = { profileId: number; now: () => Date };
 export const CALORIE_MCP_INSTRUCTIONS = [
   "You keep the calorie diary of ONE person, through the tools of this server. Answer in the language the user writes in, briefly and plainly.",
   "",
-  "Tools: get_norms, read_diary, get_entry, add_entry, update_entry, delete_entry.",
+  "Tools: get_norms, read_diary, get_entry, search_products, add_entry, add_entries, update_entry, delete_entry.",
   "",
   "Rules:",
   "1. Nutrition values (caloriesKcal, proteinG, fatG, carbsG, fibreG) are for the WHOLE entry as eaten, never per 100 g.",
@@ -60,6 +63,22 @@ const AddArgs = z.object({
 const DeleteArgs = z.object({ id: IdSchema, confirm: z.unknown().optional() }).strict();
 
 const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
+  {
+    name: "search_products",
+    title: "Search food products",
+    description: "Search the food catalog for up to 20 queries.",
+    inputSchema: { type: "object", properties: { queries: { type: "array", items: { type: "string", minLength: 1, maxLength: 200 }, minItems: 1, maxItems: 20 } }, required: ["queries"], additionalProperties: false },
+    annotations: { ...READ_ONLY },
+    run: async (args, context) => {
+      const parsed = AgentFoodSearchBody.safeParse(args);
+      if (!parsed.success) return invalidArguments(parsed.error);
+      try {
+        return toolResult({ status: 200, body: { results: await searchAgentCatalog(context.profileId, parsed.data.queries) } });
+      } catch {
+        return toolResult({ status: 500, body: { error: "internal_error" } });
+      }
+    },
+  },
   {
     name: "get_norms",
     title: "Get the owner's daily norms",
@@ -126,6 +145,39 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
       });
       // Returned whatever the outcome, so a retry after a failure can repeat the same entry under the same key.
       return toolResult(outcome, { idempotencyKey: key });
+    },
+  },
+  {
+    name: "add_entries",
+    title: "Add several diary entries for one day",
+    description: "Adds up to 30 entries of ONE day in one call. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g' or 'pc', value}} for a product from search_products (pc = pieces, using the product's first portion); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        date: { ...DATE, description: "Calendar day YYYY-MM-DD in the diary's time zone." },
+        entries: { type: "array", minItems: 1, maxItems: 30, items: { type: "object" }, description: "The entries of the day, each in one of the three shapes described above." },
+        idempotencyKey: { type: "string", format: "uuid", description: "UUID. Leave out for a new batch; reuse only to retry the same batch." },
+      },
+      required: ["date", "entries"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run: async (args, context) => {
+      const meta = z.object({ idempotencyKey: z.string().optional() }).safeParse(args);
+      if (!meta.success) return invalidArguments(meta.error);
+      const parsed = AgentBatchBodySchema.safeParse(args);
+      if (!parsed.success) return invalidArguments(parsed.error);
+      // Models often send "" for an optional text field: that means no key.
+      const text = meta.data.idempotencyKey?.trim() ?? "";
+      const key = text ? text : randomUUID();
+      if (!z.string().uuid().safeParse(key).success) return toolResult({ status: 400, body: { error: "invalid_idempotency_key" } });
+      try {
+        const outcome = await runAgentBatch({ profileId: context.profileId, batchKey: key, body: parsed.data });
+        if (outcome.status === "conflict") return toolResult({ status: 409, body: { error: "idempotency_key_payload_mismatch" } }, { idempotencyKey: key });
+        return toolResult({ status: 201, body: { date: outcome.date, results: outcome.results } }, { idempotencyKey: key });
+      } catch {
+        return toolResult({ status: 500, body: { error: "internal_error" } }, { idempotencyKey: key });
+      }
     },
   },
   {

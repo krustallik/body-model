@@ -33,7 +33,7 @@ export const CALORIE_MCP_INSTRUCTIONS = [
   "15. Use ml only for an ml product; pc needs a portion label or the product's only portion. Never create a portion on an existing shared product; send grams instead.",
   "16. Names must have no +, /, x3-style counts or size words. add_entries can refuse these with name_not_specific and a reason; correct the name.",
   "17. On an error, read message and the code and act: unit_mismatch: use the product's unit; unit_needs_portion: use g or ml; portion_required: choose from availablePortions; portion_not_found: choose an available portion or use g or ml; product_not_found: search again.",
-  "18. For consistency, check the values and do not guess; for idempotency_key_payload_mismatch use a new key; for internal_error retry later.",
+  "18. consistency: calories must match 4·protein + 4·carbs + 9·fat within 15%; check the values and send again. Do not write it as a one-off. For idempotency_key_payload_mismatch use a new key; for internal_error retry later.",
   "19. If the food or quantity is unclear, ask one short question before writing.",
 ].join("\n");
 
@@ -167,7 +167,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "add_entries",
     title: "Add several diary entries for one day",
-    description: "Adds up to 30 entries of ONE day in one call, one food per entry. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g', 'ml' or 'pc', value}} for a product from search_products (pc takes a portion label from availablePortions, or uses the only portion; ml is allowed for ml products); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
+    description: "Adds up to 30 entries of ONE day in one call, one food per entry. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g', 'ml' or 'pc', value}} for a product from search_products (pc takes a portion label from availablePortions, or uses the only portion; ml is allowed for ml products); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree within 15%); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
     inputSchema: {
       type: "object",
       properties: {

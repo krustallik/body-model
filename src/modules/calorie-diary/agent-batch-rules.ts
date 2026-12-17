@@ -15,7 +15,7 @@ export function validateNewProductName(name: string): { ok: true; name: string }
 }
 
 export function isKcalConsistent(input: { caloriesPer100: number; proteinPer100: number; fatPer100: number; carbsPer100: number }): boolean {
-  return Math.abs(input.caloriesPer100 - (4 * input.proteinPer100 + 4 * input.carbsPer100 + 9 * input.fatPer100)) <= 0.25 * Math.max(input.caloriesPer100, 1);
+  return Math.abs(input.caloriesPer100 - (4 * input.proteinPer100 + 4 * input.carbsPer100 + 9 * input.fatPer100)) <= 0.15 * Math.max(input.caloriesPer100, 1);
 }
 
 export function derivedOperationKey(batchKey: string, index: number): string {

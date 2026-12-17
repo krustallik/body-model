@@ -9,9 +9,9 @@ describe("agent batch rules", () => {
 
   });
   it("checks calorie consistency including the boundary", () => {
-    expect(isKcalConsistent({ caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6 })).toBe(true);
-    expect(isKcalConsistent({ caloriesPer100: 100, proteinPer100: 25, fatPer100: 0, carbsPer100: 6.25 })).toBe(true);
-    expect(isKcalConsistent({ caloriesPer100: 100, proteinPer100: 25, fatPer100: 0, carbsPer100: 6.26 })).toBe(false);
+    expect(isKcalConsistent({ caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.0 })).toBe(true);
+    expect(isKcalConsistent({ caloriesPer100: 100, proteinPer100: 25, fatPer100: 0, carbsPer100: 3.75 })).toBe(true);
+    expect(isKcalConsistent({ caloriesPer100: 100, proteinPer100: 25, fatPer100: 0, carbsPer100: 3.76 })).toBe(false);
     expect(isKcalConsistent({ caloriesPer100: 0, proteinPer100: 0, fatPer100: 0, carbsPer100: 0 })).toBe(true);
   });
   it("derives stable distinct 36-character keys", () => {
@@ -24,7 +24,7 @@ describe("agent batch rules", () => {
   });
   it("validates batch entry shapes and limits", () => {
     const catalog = { productId: "id", mealSlot: "lunch", amount: { unit: "g", value: 100 } };
-    const product = { product: { name: "Огірок", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 1, portions: [{ label: "piece", amount: 100 }] }, mealSlot: "snack", amount: { unit: "pc", value: 1 } };
+    const product = { product: { name: "Огірок", caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.0, fibrePer100: 1, portions: [{ label: "piece", amount: 100 }] }, mealSlot: "snack", amount: { unit: "pc", value: 1 } };
     const free = { name: "meal", mealSlot: "dinner", caloriesKcal: 100, proteinG: 1, fatG: 2, carbsG: 3, fibreG: 4 };
     const body = { date: "2026-01-05", entries: [catalog, product, free] };
     expect(AgentBatchBodySchema.safeParse(body).success).toBe(true);

@@ -16,6 +16,7 @@ import type { DiaryCreateInput } from "./calorie-diary.schema";
 import { calorieDiaryService } from "./calorie-diary.service";
 
 export type AgentBatchErrorCode =
+  | "consistency"
   | "product_not_found"
   | "name_not_specific"
   | "unit_mismatch"
@@ -32,10 +33,8 @@ export type AgentBatchResult = {
   entryId?: number;
   productId?: string | null;
   productCreated?: boolean;
-  /** "consistency": the product was not added because its kcal and macros disagree; the entry was written as a one-off intake. */
-  reason?: "consistency";
   message?: string;
-  error?: { code: AgentBatchErrorCode; message: string; reason?: string; availablePortions?: string[] };
+  error?: { code: AgentBatchErrorCode; message: string; reason?: string; availablePortions?: string[]; statedKcal?: number; macroKcal?: number };
 };
 
 export type AgentBatchOutcome =
@@ -175,21 +174,9 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
   const choice = amount.unit === "pc" ? choosePortion(amount, product.portions) : null;
   if (typeof choice === "string") return failed(index, choice, { availablePortions: (product.portions ?? []).map(p => p.label), portion: amount.portion });
   if (!isKcalConsistent({ caloriesPer100: product.caloriesPer100, proteinPer100: product.proteinPer100, fatPer100: product.fatPer100, carbsPer100: product.carbsPer100 })) {
-    // The values disagree with each other, so no catalog product is added. The entry is written as a one-off intake with the
-    // per-100 values scaled to the amount the user stated.
-    const grams = choice ? choice.amount * amount.value : amount.value;
-    const factor = grams / 100;
-    const quick = await calorieDiaryService.createQuick(profileId, {
-      date,
-      name: name.name,
-      mealSlot,
-      caloriesKcal: product.caloriesPer100 * factor,
-      proteinG: product.proteinPer100 * factor,
-      fatG: product.fatPer100 * factor,
-      carbsG: product.carbsPer100 * factor,
-      fibreG: product.fibrePer100 * factor,
-    }, key, { aiAssisted: true });
-    return { index, status: "created", entryId: quick.id, productId: null, productCreated: false, reason: "consistency", message: "The calories and macros disagree; check calories, protein, fat and carbs." };
+    const statedKcal = product.caloriesPer100;
+    const macroKcal = Math.round(4 * product.proteinPer100 + 4 * product.carbsPer100 + 9 * product.fatPer100);
+    return { index, status: "error", error: { code: "consistency", statedKcal, macroKcal, message: `The calories and macros disagree by more than 15%: calories from the macros are about ${macroKcal}, stated ${statedKcal}. Check the values and send the entry again.` } };
   }
   // The id is derived from the operation key, so a retry that reaches this line again inserts no second product.
   const created = await foodCatalogService.createAiProduct({
@@ -221,6 +208,7 @@ function choosePortion<T extends { label: string }>(amount: AgentAmount, portion
 
 function failed(index: number, code: AgentBatchErrorCode, extra: { reason?: string; availablePortions?: string[]; portion?: string; unit?: string } = {}): AgentBatchResult {
   const messages: Record<AgentBatchErrorCode, string> = {
+    consistency: "The calories and macros disagree by more than 15%.",
     name_not_specific: "The name is not specific to one food; use a single food name without a size.",
     unit_needs_portion: "This product has no portions; send the amount in g or ml.",
     portion_required: "This product has several portions; choose one from availablePortions.",

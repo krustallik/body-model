@@ -27,7 +27,7 @@ Missing or null fibre returns 200 with `written: false`, `status: fibre_required
 - New product: `{product: {name, unit?, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?: [{label, amount}]}, mealSlot, amount}`. Product unit is `g` (default) or `ml`; nutrients are per 100 units. Up to 10 portions are allowed.
 - Free form: `{name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG}`; nutrients are for the whole entry.
 
-Amount unit is `g`, `ml`, or `pc`; `sv` is not accepted. `g` and `ml` must match the product unit. `pc` selects a portion by its trimmed, case-insensitive label; the label may be omitted only when there is exactly one portion. No portion gives `unit_needs_portion`, multiple portions without a label give `portion_required`, and an unknown label gives `portion_not_found`. Results are in input order and each can succeed or fail independently. A `consistency` result can create a free-form entry without creating a catalog product. Reuse an idempotency key only for the same payload.
+Amount unit is `g`, `ml`, or `pc`; `sv` is not accepted. `g` and `ml` must match the product unit. `pc` selects a portion by its trimmed, case-insensitive label; the label may be omitted only when there is exactly one portion. No portion gives `unit_needs_portion`, multiple portions without a label give `portion_required`, and an unknown label gives `portion_not_found`. Results are in input order and each can succeed or fail independently. For a new product, calories must match 4·protein + 4·carbs + 9·fat within 15% of stated calories (using max(stated calories, 1) as the denominator). Otherwise the entry is refused with `consistency`; neither a product nor a one-off entry is created. Reuse an idempotency key only for the same payload.
 
 For names on new products and free-form entries, and the single REST write, the server checks `+`, `/`, standalone `x` or `×` followed by a number (`combined_items`), specified whole Cyrillic size words (`size_word`), then empty names (`empty`) and names over 60 characters or containing line breaks (`too_long`). These checks are minimal; the agent must judge whether the name describes one food.
 
@@ -47,7 +47,7 @@ Batch item errors have `error.code` and `error.message`; REST errors use `error`
 | portion_required | This product has several portions; choose one from availablePortions. |
 | portion_not_found | Portion '{portion}' is not a portion of this product; choose one from availablePortions or send g or ml. |
 | product_not_found | The product was not found; search for an available product. |
-| consistency | The calories and macros disagree; check calories, protein, fat and carbs. |
+| consistency | The calories and macros disagree by more than 15%: calories from the macros are about {macroKcal}, stated {statedKcal}. Check the values and send the entry again. |
 | idempotency_key_payload_mismatch | The key was used with different data; use a new key. |
 | idempotency_key_required | The idempotency key is missing; send a UUID key. |
 | invalid_idempotency_key | The idempotency key is invalid; send a UUID key. |
@@ -60,7 +60,7 @@ Batch item errors have `error.code` and `error.message`; REST errors use `error`
 | unauthorized | Authentication failed; check your key and try again. |
 | rate_limited | Too many requests; wait and try again. |
 
-An `internal_error` after product creation can append `Product ID: {id}`. `consistency` is a successful result reason, not an error code.
+An `internal_error` after product creation can append `Product ID: {id}`. `consistency` is an error code; its error includes `statedKcal` and `macroKcal` (rounded to whole kcal).
 
 ## Read: the diary for a period
 

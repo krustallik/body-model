@@ -3,6 +3,10 @@ import { AgentBatchBodySchema, derivedOperationKey, isKcalConsistent, validateNe
 
 describe("agent batch rules", () => {
   it("validates specific product names", () => {
+    expect(validateNewProductName("Малина")).toEqual({ ok: true, name: "Малина" });
+    for (const word of ["великий", "великого", "середній", "середнього", "малий", "малого", "розмір", "S", "M", "L", "XL"]) {
+      expect(validateNewProductName(`Банан ${word}`)).toEqual({ ok: false, reason: "name_not_specific" });
+    }
     for (const name of ["Огірок", "Куряче філе, варене", "Яловичина, сира"]) expect(validateNewProductName(name)).toEqual({ ok: true, name });
     expect(validateNewProductName("  Огірок  ")).toEqual({ ok: true, name: "Огірок" });
     for (const name of ["", "   ", "one two three four five six", "a".repeat(61), "a\nb"]) expect(validateNewProductName(name)).toEqual({ ok: false, reason: "name_not_specific" });

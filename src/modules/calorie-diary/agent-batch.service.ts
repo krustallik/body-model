@@ -5,6 +5,7 @@ import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.typ
 import {
   derivedOperationKey,
   isKcalConsistent,
+  hasSizeWord,
   validateNewProductName,
   type AgentAmount,
   type AgentBatchBody,
@@ -77,6 +78,7 @@ async function writeEntry({ profileId, date, batchKey, index, entry }: EntryWrit
       return await writeCatalogEntry({ profileId, date, key, index, product, mealSlot: entry.mealSlot, amount: entry.amount, status: "created" });
     }
     if ("product" in entry) return await writeNewProductEntry({ profileId, date, key, index, entry });
+    if (hasSizeWord(entry.name)) return failed(index, "name_not_specific");
     const quick = await calorieDiaryService.createQuick(profileId, {
       date,
       name: entry.name,
@@ -153,6 +155,7 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
   entry: AgentNewProductEntry;
 }): Promise<AgentBatchResult> {
   const { product, mealSlot, amount } = entry;
+  if (hasSizeWord(product.name)) return failed(index, "name_not_specific");
   // A product with this name already exists (in any profile): the entry is linked to it, nothing is added.
   const existing = await foodCatalogService.findExactProductByName(profileId, product.name);
   if (existing) {

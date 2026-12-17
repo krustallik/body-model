@@ -30,6 +30,19 @@ beforeEach(() => {
   vi.mocked(foodCatalogService.productById).mockResolvedValue(cucumber);
 });
 
+it("rejects size words in product and free-form names before writing", async () => {
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
+    { product: { name: "Банан великий", caloriesPer100: 100, proteinPer100: 1, fatPer100: 1, carbsPer100: 20, fibrePer100: 1 }, mealSlot: "lunch", amount: { unit: "g", value: 100 } },
+    { name: "Яйце M", mealSlot: "snack", caloriesKcal: 100, proteinG: 1, fatG: 1, carbsG: 1, fibreG: 0 },
+  ]) });
+  expect(result).toMatchObject({ results: [
+    { status: "error", error: { code: "name_not_specific" } },
+    { status: "error", error: { code: "name_not_specific" } },
+  ] });
+  expect(foodCatalogService.findExactProductByName).not.toHaveBeenCalled();
+  expect(calorieDiaryService.createQuick).not.toHaveBeenCalled();
+});
+
 it("writes a catalog entry against the stored product, with its own operation key", async () => {
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "lunch", amount: { unit: "g", value: 150 } }]) });
   expect(result).toMatchObject({ status: "created", date: DATE, results: [{ index: 0, status: "created", entryId: 7, productId: "p-cucumber" }] });

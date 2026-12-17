@@ -40,6 +40,14 @@ describe("agent connection prompt", () => {
 describe("agent rules", () => {
   const rules = buildAgentRules();
 
+  it("puts size in the portion and keeps the food name alone", () => {
+    expect(rules).toContain("Назва — це продукт, розмір — назва порції; одна штука — це 1 шт цієї порції");
+    expect(rules).toContain("Розмір, стан і кількість не входять до назви");
+    expect(rules).toContain('"label": "розмір M"');
+    expect(rules).not.toContain('"label": "1 шт, розмір M"');
+    expect(rules).not.toContain("bc_agent_");
+  });
+
   it("has the approved sections and names every endpoint by its real path", () => {
     for (const piece of [
       "ПРАВИЛА ЗАПИСУ В ЩОДЕННИК BODYCAST", "ЯК ПРАЦЮЄШ", "ТОЧНІСТЬ НАЗВ", "ENDPOINT-И", "ПОМИЛКИ",

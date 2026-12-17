@@ -5,9 +5,13 @@ import { DiaryDateSchema } from "./calorie-diary.schema";
 export const AGENT_MEAL_SLOTS = ["breakfast", "lunch", "dinner", "snack"] as const;
 export type AgentMealSlot = (typeof AGENT_MEAL_SLOTS)[number];
 
+export function hasSizeWord(name: string): boolean {
+  return /(?:^|[^\p{L}\p{N}])(?:великий|великого|середній|середнього|малий|малого|розмір|s|m|l|xl)(?=$|[^\p{L}\p{N}])/iu.test(name);
+}
+
 export function validateNewProductName(name: string): { ok: true; name: string } | { ok: false; reason: "name_not_specific" } {
   const trimmed = name.trim();
-  if (!trimmed || trimmed.length > 60 || /[\r\n]/.test(name) || trimmed.split(/\s+/).length > 5) {
+  if (hasSizeWord(trimmed) || !trimmed || trimmed.length > 60 || /[\r\n]/.test(name) || trimmed.split(/\s+/).length > 5) {
     return { ok: false, reason: "name_not_specific" };
   }
   return { ok: true, name: trimmed };

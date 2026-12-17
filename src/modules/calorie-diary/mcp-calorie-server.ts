@@ -41,7 +41,16 @@ function toolResult(outcome: AgentOutcome, extra: Record<string, unknown> = {}):
   const body = typeof outcome.body === "object" && outcome.body !== null && !Array.isArray(outcome.body) ? outcome.body as Record<string, unknown> : { value: outcome.body };
   // The REST answer for a call without fibre is a 200 that says nothing was written; for a tool it is an error.
   const failed = outcome.status >= 400 || body.written === false;
-  const payload = failed ? { httpStatus: outcome.status, ...body, ...extra } : { ...body, ...extra };
+  const messages: Record<string, string> = {
+    validation_error: "The request is invalid; correct the details and try again.",
+    invalid_idempotency_key: "The idempotency key is invalid; send a UUID key.",
+    not_found: "The entry was not found; check the entry ID and try again.",
+    idempotency_key_payload_mismatch: "The key was used with different data; use a new key.",
+    internal_error: "The entry could not be saved; try again later.",
+  };
+  const message = typeof body.error === "string" && typeof body.message !== "string"
+    ? { message: messages[body.error] ?? "The request failed; check the error and try again." } : {};
+  const payload = failed ? { httpStatus: outcome.status, ...body, ...message, ...extra } : { ...body, ...extra };
   return { isError: failed || undefined, content: [{ type: "text", text: JSON.stringify(payload) }] };
 }
 

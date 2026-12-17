@@ -116,7 +116,7 @@ export async function handleMcpMessage<Context>(
         return { jsonrpc: "2.0", id: requestId, result: await tool.run(params.arguments ?? {}, context) };
       } catch {
         // No detail: a failure message must never carry a request path or a key.
-        return { jsonrpc: "2.0", id: requestId, result: { isError: true, content: [{ type: "text", text: JSON.stringify({ httpStatus: 500, error: "internal_error" }) }] } };
+        return { jsonrpc: "2.0", id: requestId, result: { isError: true, content: [{ type: "text", text: JSON.stringify({ httpStatus: 500, error: "internal_error", message: "The entry could not be saved; try again later." }) }] } };
       }
     }
     default:

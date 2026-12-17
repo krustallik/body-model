@@ -88,6 +88,15 @@ describe("MCP protocol", () => {
     expect(result.tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
   });
 
+  it("includes a message on add tool errors", async () => {
+    for (const [name, args] of [["add_entries", { date: "bad", entries: [] }], ["add_entry", { ...meal, idempotencyKey: "bad" }]] as const) {
+      const result = await call(name, args);
+      expect(result.isError).toBe(true);
+      expect(result.body.message).toEqual(expect.any(String));
+      expect((result.body.message as string).trim()).not.toBe("");
+    }
+  });
+
   it("add_entries refuses a batch it cannot validate, before anything is written", async () => {
     const response = await (await post(rpc("tools/call", { name: "add_entries", arguments: { date: "2026-1-5", entries: [] } }))).json() as { result: { isError?: boolean } };
     expect(response.result.isError).toBe(true);

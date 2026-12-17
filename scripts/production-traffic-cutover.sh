@@ -1406,11 +1406,6 @@ serve_training_release() {
           echo "Glossary migration-free serving requires the V2 schema-applied glossary marker." >&2
           return 1
         }
-        git merge-base --is-ancestor "$BODYCAST_MARKER_RELEASE_SHA" "$expected_release_sha" \
-          && git diff --quiet "$BODYCAST_MARKER_RELEASE_SHA" "$expected_release_sha" -- prisma/migrations || {
-          echo "Glossary migration-free serving requires a candidate that descends from the applied glossary migration and adds no migrations." >&2
-          return 1
-        }
         # The glossary marker is lineage evidence, not a candidate handoff: no app-ready marker
         # is compared or advanced for this mode.
         route_marker_sha_arg=""

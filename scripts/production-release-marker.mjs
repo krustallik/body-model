@@ -196,9 +196,7 @@ export async function writeDdlStartingMarker({ markerDirectory, releaseSha, mani
     const existing = expectedPriorMode === "app-ready-to-training-session-context"
       ? await readTrainingPredecessorMarker(markerPath)
       : await readProductionReleaseMarker(markerPath);
-    if (expectedPriorDigest === null) {
-      if (existing) throw new Error("release marker appeared before DDL handoff");
-    } else if (expectedPriorMode === "app-ready-to-training-session-context") {
+    if (expectedPriorDigest !== null && expectedPriorMode === "app-ready-to-training-session-context") {
       assertTrainingPredecessorMarker(existing, expectedPriorDigest, expectedPriorMarker, releaseSha);
     } else if (expectedPriorDigest !== null) throw new Error("unsupported production marker predecessor transition");
     const marker = { manifestId, releaseSha, state: "ddl-starting", workflowRunId, workflowRunAttempt, authorizationId, lineageDigest, spawnState: "not-started" };

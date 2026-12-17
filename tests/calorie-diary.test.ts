@@ -137,12 +137,20 @@ describe("calorie diary recent foods", () => {
         .mockResolvedValueOnce([{ productId: "usda-sr-legacy:9003", sortOrder: 0, label: "1 medium", amount: 182 }]),
     };
     const recent = await new CalorieDiaryRepository(client as never).recent(17);
-    expect(client.calorieDiaryEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 17, source: { not: "ai-quick" } }, orderBy: { id: "desc" } }));
+    expect(client.calorieDiaryEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { profileId: 17 }, orderBy: { id: "desc" } }));
     expect(recent).toEqual([
       { id: "usda-sr-legacy:9003", name: "Apple", brand: null, barcode: null, unit: "g", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, verified: true, portions: [{ sortOrder: 0, label: "1 medium", amount: 182 }] },
       { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcal: 380, proteinG: 13, fatG: 7, carbsG: 68 },
       { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcal: 999, proteinG: 13, fatG: 7, carbsG: 68 },
     ]);
+  });
+
+  it("shows a quick AI food in recents with its mark", async () => {
+    const row = { source: "ai-quick", name: "Kiwi", brand: null, barcode: null, unit: "g", caloriesKcalPer100: 50, proteinGPer100: 1, fatGPer100: 0, carbsGPer100: 10 };
+    const client = { calorieDiaryEntry: { findMany: vi.fn().mockResolvedValueOnce([row, row]).mockResolvedValueOnce([]) }, $queryRaw: vi.fn().mockResolvedValueOnce([]) };
+    const recent = await new CalorieDiaryRepository(client as never).recent(17);
+    expect(recent).toHaveLength(1);
+    expect(recent[0]).toMatchObject({ name: "Kiwi", aiAdded: true, verified: false });
   });
 
   it("lists a catalog product once when two snapshots of it differ only in fibre", async () => {
@@ -203,7 +211,7 @@ describe("calorie diary recent foods", () => {
     };
     const recent = await new CalorieDiaryRepository(client as never).recent(17);
     expect(client.calorieDiaryEntry.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
-      where: { profileId: 17, name: { in: ["Yogurt", "Oats"] }, source: { not: "ai-quick" } },
+      where: { profileId: 17, name: { in: ["Yogurt", "Oats"] } },
       distinct: ["name", "brand", "barcode"],
       orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
     }));

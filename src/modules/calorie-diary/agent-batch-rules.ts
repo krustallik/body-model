@@ -5,6 +5,10 @@ import { DiaryDateSchema } from "./calorie-diary.schema";
 export const AGENT_MEAL_SLOTS = ["breakfast", "lunch", "dinner", "snack"] as const;
 export type AgentMealSlot = (typeof AGENT_MEAL_SLOTS)[number];
 
+export function hasCombinedName(name: string): boolean {
+  return /[+,]|\s(?:\u0442\u0430|\u0456|and)\s|[x\u00d7]\s*\d/iu.test(name);
+}
+
 export function hasSizeWord(name: string): boolean {
   return /(?:^|[^\p{L}\p{N}])(?:великий|великого|середній|середнього|малий|малого|розмір|s|m|l|xl)(?=$|[^\p{L}\p{N}])/iu.test(name);
 }

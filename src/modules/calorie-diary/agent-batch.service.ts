@@ -6,6 +6,7 @@ import {
   derivedOperationKey,
   isKcalConsistent,
   hasSizeWord,
+  hasCombinedName,
   validateNewProductName,
   type AgentAmount,
   type AgentBatchBody,
@@ -78,7 +79,7 @@ async function writeEntry({ profileId, date, batchKey, index, entry }: EntryWrit
       return await writeCatalogEntry({ profileId, date, key, index, product, mealSlot: entry.mealSlot, amount: entry.amount, status: "created" });
     }
     if ("product" in entry) return await writeNewProductEntry({ profileId, date, key, index, entry });
-    if (hasSizeWord(entry.name)) return failed(index, "name_not_specific");
+    if (hasSizeWord(entry.name) || hasCombinedName(entry.name)) return failed(index, "name_not_specific");
     const quick = await calorieDiaryService.createQuick(profileId, {
       date,
       name: entry.name,

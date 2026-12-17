@@ -171,10 +171,10 @@ export class CalorieDiaryRepository {
   // amount follows them, so the amount is always the one the person typed last.
   async recent(profileId: number, limit = 30): Promise<DiaryRecentProduct[]> {
     const rows = await this.client.calorieDiaryEntry.findMany({
-      where: { profileId, source: { not: AI_QUICK_SOURCE } },
+      where: { profileId },
       orderBy: { id: "desc" },
       take: 300,
-      select: { name: true, brand: true, barcode: true, unit: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true, fibreGPer100: true, fibreUntracked: true },
+      select: { source: true, name: true, brand: true, barcode: true, unit: true, caloriesKcalPer100: true, proteinGPer100: true, fatGPer100: true, carbsGPer100: true, fibreGPer100: true, fibreUntracked: true },
     });
     const seen = new Set<string>();
     const picked: typeof rows = [];
@@ -199,7 +199,7 @@ export class CalorieDiaryRepository {
         candidate.name === row.name && (candidate.brand ?? null) === (row.brand ?? null) && (candidate.barcode ?? null) === (row.barcode ?? null)
         && candidate.unit === row.unit && same(candidate.caloriesKcal, row.caloriesKcalPer100) && same(candidate.proteinG, row.proteinGPer100)
         && same(candidate.fatG, row.fatGPer100) && same(candidate.carbsG, row.carbsGPer100));
-      return { row, id: found?.id ?? null, verified: found ? isVerifiedCatalogProduct(found) : false, aiAdded: found?.sourceId === AI_AGENT_SOURCE, nameUa: found ? ukrainianNameForProduct(found) : null };
+      return { row, id: found?.id ?? null, verified: row.source === AI_QUICK_SOURCE ? false : found ? isVerifiedCatalogProduct(found) : false, aiAdded: row.source === AI_QUICK_SOURCE || found?.sourceId === AI_AGENT_SOURCE, nameUa: found ? ukrainianNameForProduct(found) : null };
     });
     const ids = matched.flatMap((item) => (item.id ? [item.id] : []));
     const portions = ids.length === 0 ? [] : await this.client.$queryRaw<Array<{ productId: string; sortOrder: number; label: string; amount: number }>>(Prisma.sql`
@@ -212,7 +212,7 @@ export class CalorieDiaryRepository {
     // One row per (name, brand, barcode) is enough, since the newest entry of a food is the newest of its own combination.
     // The row order is not relied on: each food keeps the entry that ranks highest.
     const lastRows = await this.client.calorieDiaryEntry.findMany({
-      where: { profileId, name: { in: names }, source: { not: AI_QUICK_SOURCE } },
+      where: { profileId, name: { in: names } },
       distinct: ["name", "brand", "barcode"],
       orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       select: { id: true, date: true, createdAt: true, name: true, brand: true, barcode: true, unit: true, amount: true, portionLabel: true, portionCount: true },
@@ -240,7 +240,8 @@ export class CalorieDiaryRepository {
     return unique.map(({ row, id, verified, aiAdded, nameUa }) => {
       const lastEntry = lastByFood.get(foodIdentity(row));
       return {
-        ...(id ? { id, verified, ...(aiAdded ? { aiAdded: true } : {}), ...(nameUa ? { nameUa } : {}) } : {}),
+        ...(id ? { id, verified, ...(nameUa ? { nameUa } : {}) } : {}),
+        ...(aiAdded ? { aiAdded: true, verified: false } : {}),
         name: row.name,
         brand: row.brand,
         barcode: row.barcode,

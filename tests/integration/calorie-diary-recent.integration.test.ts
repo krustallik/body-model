@@ -24,7 +24,7 @@ describe("recent foods and the last amount", () => {
     await prisma.$disconnect();
   });
 
-  it("keeps the amount the person typed last, and ignores entries an AI agent wrote", async () => {
+  it("uses the latest amount including entries an AI agent wrote", async () => {
     await prisma.calorieDiaryEntry.create({ data: { ...egg, profileId, date: "2043-07-01", amount: 30, source: "manual" } });
     const afterTyping = (await diary.recent(profileId)).find((p) => p.name === "Egg Albumin");
     expect(afterTyping?.lastEntry).toMatchObject({ amount: 30, unit: "g" });
@@ -32,11 +32,11 @@ describe("recent foods and the last amount", () => {
     // An agent writes the same food with its own amount, the next day and later in the day.
     await prisma.calorieDiaryEntry.create({ data: { ...egg, profileId, date: "2043-07-02", amount: 100, source: "ai-quick" } });
     const afterAgent = (await diary.recent(profileId)).find((p) => p.name === "Egg Albumin");
-    expect(afterAgent?.lastEntry).toMatchObject({ amount: 30, unit: "g" });
+    expect(afterAgent?.lastEntry).toMatchObject({ amount: 100, unit: "g" });
 
-    // A food that only an agent logged does not appear in the recent list at all.
+    // A food logged only by an agent appears with its AI mark.
     await prisma.calorieDiaryEntry.create({ data: { ...egg, profileId, name: "Agent only", brand: null, date: "2043-07-02", amount: 50, source: "ai-quick" } });
-    expect((await diary.recent(profileId)).map((p) => p.name)).not.toContain("Agent only");
+    expect((await diary.recent(profileId)).find((p) => p.name === "Agent only")).toMatchObject({ aiAdded: true, verified: false });
 
     // The person types 30 g again on the next day: that is the amount they see.
     await prisma.calorieDiaryEntry.create({ data: { ...egg, profileId, date: "2043-07-03", amount: 30, source: "manual" } });

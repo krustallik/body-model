@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasCombinedName } from "./agent-batch-rules";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { agentFibreInstruction } from "./agent-fibre-instruction";
 import { agentNormsService } from "./agent-norms.service";
@@ -79,6 +80,7 @@ export const agentOperations = {
   async add(profileId: number, body: unknown, options: AddOptions): Promise<AgentOutcome> {
     const parsed = AgentQuickEntrySchema.safeParse(body);
     if (!parsed.success) return validation(parsed.error);
+    if (hasCombinedName(parsed.data.name)) return out(422, { error: "name_not_specific" });
     const { fibreG } = parsed.data;
     if (fibreG === undefined || fibreG === null) return out(200, agentFibreInstruction());
     if (options.idempotencyKey === null) return out(428, { error: "idempotency_key_required" });

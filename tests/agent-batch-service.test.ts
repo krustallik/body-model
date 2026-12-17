@@ -171,3 +171,9 @@ it("uses the named portion to scale an inconsistent product", async () => {
   expect(calorieDiaryService.createQuick).toHaveBeenCalledWith(1, expect.objectContaining({ caloriesKcal: 900 }), expect.any(String), { aiAssisted: true });
   expect(result).toMatchObject({ results: [{ status: "created", reason: "consistency" }] });
 });
+
+it("rejects a combined free-form name without stopping the batch", async () => {
+  const entry = { name: "Kiwi + banana", mealSlot: "lunch" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 1 };
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([entry, { ...entry, name: "Kiwi" }]) });
+  expect(result).toMatchObject({ results: [{ index: 0, status: "error", error: { code: "name_not_specific" } }, { index: 1, status: "created" }] });
+});

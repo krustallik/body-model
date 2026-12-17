@@ -47,6 +47,13 @@ describe("agent calorie-diary endpoint", () => {
     expect(service.createQuick).not.toHaveBeenCalled();
   });
 
+  it.each(["Kiwi + banana", "\u044f\u0431\u043b\u0443\u043a\u043e \u0442\u0430 \u0431\u0430\u043d\u0430\u043d", "\u044f\u0431\u043b\u0443\u043a\u043e \u0456 \u0431\u0430\u043d\u0430\u043d", "apple and banana", "apple, banana", "Kiwi X3", "Kiwi \u00d73"])("rejects combined name %s", async (name) => {
+    const response = await POST(post({ ...intake, name }));
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({ error: "name_not_specific" });
+    expect(service.createQuick).not.toHaveBeenCalled();
+  });
+
   it("writes one quick entry marked as AI-written, for the key's profile", async () => {
     const response = await POST(post({ ...intake, mealSlot: "lunch", date: "2026-12-10" }));
     expect(response.status).toBe(201);

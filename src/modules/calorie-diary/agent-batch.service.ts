@@ -40,6 +40,7 @@ export type AgentBatchResult = {
 
 export type AgentBatchOutcome =
   | { status: "conflict" }
+  | { status: "in_progress" }
   | { status: "created" | "replayed"; date: string; results: AgentBatchResult[] };
 
 /** SHA-256 of the canonical body: the same key with another body is a conflict, not a replay. */
@@ -55,16 +56,19 @@ export function agentBatchDigest(body: AgentBatchBody): string {
 export async function runAgentBatch(input: { profileId: number; batchKey: string; body: AgentBatchBody }): Promise<AgentBatchOutcome> {
   const { profileId, batchKey, body } = input;
   const digest = agentBatchDigest(body);
-  const stored = await calorieDiaryService.getBatchOperation(profileId, batchKey);
-  if (stored) {
+  const claimed = await calorieDiaryService.claimBatchOperation(profileId, batchKey, digest);
+  if (!claimed) {
+    const stored = await calorieDiaryService.getBatchOperation(profileId, batchKey);
+    if (!stored) throw new Error("Batch claim disappeared");
     if (stored.requestDigest !== digest) return { status: "conflict" };
+    if (!Array.isArray(stored.response)) return { status: "in_progress" };
     return { status: "replayed", date: body.date, results: stored.response as unknown as AgentBatchResult[] };
   }
   const results: AgentBatchResult[] = [];
   for (const [index, entry] of body.entries.entries()) {
     results.push(await writeEntry({ profileId, date: body.date, batchKey, index, entry }));
   }
-  await calorieDiaryService.recordBatchOperation(profileId, batchKey, digest, results as unknown as Prisma.InputJsonValue);
+  await calorieDiaryService.recordBatchOperation(profileId, batchKey, results as unknown as Prisma.InputJsonValue);
   return { status: "created", date: body.date, results };
 }
 

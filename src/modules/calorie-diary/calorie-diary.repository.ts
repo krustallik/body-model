@@ -550,13 +550,18 @@ export class CalorieDiaryRepository {
     });
   }
 
-  async recordBatchOperation(profileId: number, idempotencyKey: string, requestDigest: string, results: Prisma.InputJsonValue) {
+  async claimBatchOperation(profileId: number, idempotencyKey: string, requestDigest: string) {
     try {
-      await this.client.calorieDiaryOperation.create({ data: { profileId, idempotencyKey, requestDigest, response: results } });
+      await this.client.calorieDiaryOperation.create({ data: { profileId, idempotencyKey, requestDigest, response: { inProgress: true } } });
+      return true;
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return;
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return false;
       throw error;
     }
+  }
+
+  async recordBatchOperation(profileId: number, idempotencyKey: string, results: Prisma.InputJsonValue) {
+    await this.client.calorieDiaryOperation.update({ where: { profileId_idempotencyKey: { profileId, idempotencyKey } }, data: { response: results } });
   }
 
   // Replays a repeated key with the stored response and rejects a changed payload under the same key.

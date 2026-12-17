@@ -48,8 +48,9 @@ export class CalorieDiaryService {
   recentAgentEntries(profileId: number, date: string, since: Date) { return this.repository.recentAgentEntries(profileId, date, since); }
   hasOperation(profileId: number, idempotencyKey: string) { return this.repository.hasOperation(profileId, idempotencyKey); }
   getBatchOperation(profileId: number, batchKey: string) { return this.repository.getBatchOperation(profileId, batchKey); }
-  recordBatchOperation(profileId: number, batchKey: string, requestDigest: string, results: Prisma.InputJsonValue) {
-    return this.repository.recordBatchOperation(profileId, batchKey, requestDigest, results);
+  claimBatchOperation(profileId: number, batchKey: string, requestDigest: string) { return this.repository.claimBatchOperation(profileId, batchKey, requestDigest); }
+  recordBatchOperation(profileId: number, batchKey: string, results: Prisma.InputJsonValue) {
+    return this.repository.recordBatchOperation(profileId, batchKey, results);
   }
 }
 

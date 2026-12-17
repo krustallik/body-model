@@ -6,7 +6,7 @@ import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service"
 import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
 
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({
-  calorieDiaryService: { create: vi.fn(), createQuick: vi.fn(), getBatchOperation: vi.fn(), recordBatchOperation: vi.fn() },
+  calorieDiaryService: { create: vi.fn(), createQuick: vi.fn(), getBatchOperation: vi.fn(), claimBatchOperation: vi.fn(), recordBatchOperation: vi.fn() },
 }));
 vi.mock("@/modules/food-catalog/food-catalog.service", () => ({
   foodCatalogService: { productById: vi.fn(), findExactProductByName: vi.fn(), createAiProduct: vi.fn() },
@@ -23,6 +23,7 @@ const body = (entries: AgentBatchBody["entries"]): AgentBatchBody => ({ date: DA
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue(null);
+  vi.mocked(calorieDiaryService.claimBatchOperation).mockResolvedValue(true);
   vi.mocked(calorieDiaryService.recordBatchOperation).mockResolvedValue(undefined);
   vi.mocked(calorieDiaryService.create).mockResolvedValue({ id: 7 } as never);
   vi.mocked(calorieDiaryService.createQuick).mockResolvedValue({ id: 8 } as never);
@@ -49,7 +50,7 @@ it("writes a catalog entry against the stored product, with its own operation ke
   expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({
     catalogProductId: "p-cucumber", amount: 150, unit: "g", basisAmount: 100, mealSlot: "lunch", caloriesKcal: 15,
   }), derivedOperationKey(BATCH, 0));
-  expect(calorieDiaryService.recordBatchOperation).toHaveBeenCalledWith(1, BATCH, agentBatchDigest(body([{ productId: "p-cucumber", mealSlot: "lunch", amount: { unit: "g", value: 150 } }])), expect.any(Array));
+  expect(calorieDiaryService.recordBatchOperation).toHaveBeenCalledWith(1, BATCH, expect.any(Array));
 });
 
 it("counts pieces by the product's first portion", async () => {
@@ -125,6 +126,7 @@ it("writes one-off intakes as given and keeps going after a failed entry", async
 
 it("replays a batch whose body is already recorded, and writes nothing", async () => {
   const entries = [{ productId: "p-cucumber", mealSlot: "lunch" as const, amount: { unit: "g" as const, value: 150 } }];
+  vi.mocked(calorieDiaryService.claimBatchOperation).mockResolvedValue(false);
   vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue({ requestDigest: agentBatchDigest(body(entries)), response: [{ index: 0, status: "created", entryId: 7 }] } as never);
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) });
   expect(result).toMatchObject({ status: "replayed", results: [{ index: 0, status: "created", entryId: 7 }] });
@@ -132,6 +134,7 @@ it("replays a batch whose body is already recorded, and writes nothing", async (
 });
 
 it("reports a conflict when the same batch key carries another body", async () => {
+  vi.mocked(calorieDiaryService.claimBatchOperation).mockResolvedValue(false);
   vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue({ requestDigest: "different", response: [] } as never);
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "lunch", amount: { unit: "g", value: 150 } }]) });
   expect(result).toEqual({ status: "conflict" });
@@ -224,4 +227,24 @@ it("returns the product ID if the subsequent diary write fails", async () => {
     mealSlot: "snack", amount: { unit: "g", value: 100 },
   }]) });
   expect(result).toMatchObject({ results: [{ error: { code: "internal_error", message: expect.stringContaining("ai:orphan") } }] });
+});
+
+
+it("claims before writing and replays or rejects subsequent requests", async () => {
+  const entries = [{ name: "Apple", mealSlot: "snack" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 2 }];
+  let saved: { requestDigest: string; response: unknown } | null = null;
+  vi.mocked(calorieDiaryService.claimBatchOperation).mockImplementation(async (_profile, _key, digest) => {
+    if (saved) return false;
+    saved = { requestDigest: digest, response: { inProgress: true } };
+    return true;
+  });
+  vi.mocked(calorieDiaryService.getBatchOperation).mockImplementation(async () => saved as never);
+  vi.mocked(calorieDiaryService.recordBatchOperation).mockImplementation(async (_profile, _key, result) => { saved!.response = result; });
+  vi.mocked(calorieDiaryService.createQuick).mockResolvedValue({ id: 7 } as never);
+  const first = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) });
+  const retry = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) });
+  const conflict = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ ...entries[0], name: "Pear" }]) });
+  expect(retry).toEqual({ ...first, status: "replayed" });
+  expect(conflict).toEqual({ status: "conflict" });
+  expect(calorieDiaryService.createQuick).toHaveBeenCalledTimes(1);
 });

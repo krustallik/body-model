@@ -182,6 +182,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
       if (!z.string().uuid().safeParse(key).success) return toolResult({ status: 400, body: { error: "invalid_idempotency_key" } });
       try {
         const outcome = await runAgentBatch({ profileId: context.profileId, batchKey: key, body: parsed.data });
+        if (outcome.status === "in_progress") return toolResult({ status: 409, body: { error: "idempotency_key_in_progress", message: "The batch is in progress; retry the same request later." } }, { idempotencyKey: key });
         if (outcome.status === "conflict") return toolResult({ status: 409, body: { error: "idempotency_key_payload_mismatch" } }, { idempotencyKey: key });
         return toolResult({ status: 201, body: { date: outcome.date, results: outcome.results } }, { idempotencyKey: key });
       } catch {

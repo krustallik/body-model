@@ -24,6 +24,7 @@ export async function POST(request: Request): Promise<Response> {
   }
   try {
     const outcome = await runAgentBatch({ profileId: auth.profileId, batchKey: batchKey.data, body: parsed.data });
+    if (outcome.status === "in_progress") return agentJson({ error: "idempotency_key_in_progress", message: "The batch is in progress; retry the same request later." }, 409);
     if (outcome.status === "conflict") return agentJson({ error: "idempotency_key_payload_mismatch" }, 409);
     return agentJson({ date: outcome.date, results: outcome.results }, 201);
   } catch {

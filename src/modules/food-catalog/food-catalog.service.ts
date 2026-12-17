@@ -3,18 +3,26 @@ import { readFibreTracking } from "@/modules/calorie-diary/fibre-tracking";
 import { type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-catalog.postgres";
 import { searchFoodCatalogPage } from "./food-catalog-search";
 import { hasCyrillic } from "./food-word-translation";
+import { rankUkrainianNameMatches } from "./food-name-ua-rank";
 import { isUsOnlyPortionLabel } from "./portion-units";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
 export type CreateProfileFoodProduct = Omit<FoodCatalogProduct, "id">;
 
+// Enough Ukrainian-name candidates to rank the whole group for a common word before the page is cut.
+const NAMED_MATCH_CANDIDATES = 400;
+
 export class FoodCatalogService {
   async search(profileId: number, query: string, limit = 20, offset = 0): Promise<{ products: FoodCatalogProduct[]; hasMore: boolean }> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
     const window = offset + limit + 1;
-    // A Ukrainian name stored for a reference product is the most direct match, so those come first. The text search
-    // (catalog names, then the glossary for Ukrainian words) fills the rest, and a product already listed is not repeated.
-    const named = hasCyrillic(query) ? await repository.searchUkrainianNames(query, window) : [];
+    // A Ukrainian name stored for a reference product is the most direct match. The matches are ranked so the plain base
+    // food comes first ("молоко" → the ordinary milk, not soy or coconut); the text search (catalog names, then the glossary
+    // for Ukrainian words) fills the rest, and a product already listed is not repeated. The candidate cap is wider than
+    // the page so a plain base food is not cut off before the ranking sees it.
+    const named = hasCyrillic(query)
+      ? rankUkrainianNameMatches(query, await repository.searchUkrainianNames(query, NAMED_MATCH_CANDIDATES))
+      : [];
     const text = await searchFoodCatalogPage(repository, query, 0, window);
     const seen = new Set<string>();
     const merged: FoodCatalogProduct[] = [];

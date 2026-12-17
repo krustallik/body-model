@@ -149,8 +149,18 @@ export function evaluateProductionPreMaintenanceTopology(input) {
   const appAbsent = app?.state === "absent";
   const worker = input?.worker ?? null;
   const workerPresent = worker !== null;
+  const prior = input?.priorApp ?? null;
+  const validAttachedPrior = prior !== null && route?.verified === true && route?.servingResponse === true
+    && route?.maintenanceResponse === false && route?.containsReverseProxy === true && appPresent
+    && EXPECTED_PRODUCTION_APP_CONTAINERS.includes(prior.name) && prior.name !== app?.name
+    && prior.name !== worker?.name && prior.databaseNetworkAttached === true
+    && prior.state === "running" && prior.health === "healthy" && prior.restartPolicy === "unless-stopped"
+    && /^[a-f0-9]{64}$/.test(String(prior.containerId ?? ""))
+    && /^sha256:[a-f0-9]{64}$/.test(String(prior.imageId ?? ""))
+    && /^[a-f0-9]{40}$/.test(String(prior.releaseSha ?? ""));
   const expectedContainers = [
     ...(appPresent ? [app?.name] : []),
+    ...(validAttachedPrior ? [prior.name] : []),
     ...(workerPresent && worker.databaseNetworkAttached === true ? [worker.name] : []),
     EXPECTED_PRODUCTION_DB_CONTAINER,
   ];
@@ -195,6 +205,7 @@ export function evaluateProductionPreMaintenanceTopology(input) {
   "The reviewed private PostgreSQL container is not healthy or its identity/topology is unknown."));
   checks.push(check("backend-network-membership", network?.name === EXPECTED_PRODUCTION_DB_NETWORK
     && (!appPresent || EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name))
+    && (prior === null || validAttachedPrior)
     && JSON.stringify([...(network?.containers ?? [])].sort()) === JSON.stringify(expectedContainers), blockers,
   "The PostgreSQL network contains an unknown or unapproved client container."));
   checks.push(check("caddy-state", caddy?.name === EXPECTED_PRODUCTION_CADDY_CONTAINER

@@ -293,3 +293,43 @@ describe("production writer drain and topology gate", () => {
     expect(evaluateProductionPreMaintenanceReadiness(staleTopology, { now }).blockers.join(" ")).toContain("topology snapshot is stale");
   });
 });
+
+
+describe("pre-maintenance attached non-serving slot", () => {
+  const serving = { name: "bodycast-app-candidate", containerId: "a".repeat(64), imageId: `sha256:${"b".repeat(64)}`,
+    releaseSha: "c".repeat(40), state: "running", health: "healthy", restartPolicy: "unless-stopped", role: "web" };
+  const prior = { ...serving, name: "bodycast-app-prod", databaseNetworkAttached: true };
+  const sample = () => ({ schemaVersion: 1, contract: PRODUCTION_PRE_MAINTENANCE_TOPOLOGY_CONTRACT,
+    ready: true, blockers: [], observedAt: new Date(now).toISOString(), app: { ...serving }, priorApp: { ...prior },
+    worker: { ...serving, name: "bodycast-app-worker-prod", role: "owner", databaseNetworkAttached: true },
+    database: { name: "bodycast-db-prod", containerId: "d".repeat(64), state: "running", health: "healthy",
+      publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
+    backendNetwork: { name: "bodycast-backend-prod", containers: ["bodycast-app-candidate", "bodycast-app-prod", "bodycast-app-worker-prod", "bodycast-db-prod"] },
+    caddy: { name: "gymbeam-caddy", state: "running", configValidated: true },
+    routeFile: { verified: true, servingResponse: true, maintenanceResponse: false, containsReverseProxy: true, sha256: "e".repeat(64) } });
+  it("accepts only the healthy, identified other slot behind a verified serving route", () => {
+    expect(evaluateProductionPreMaintenanceTopology(sample()).ready).toBe(true);
+    for (const change of [
+      (x) => { x.priorApp.name = x.app.name; },
+      (x) => { x.priorApp.health = "unhealthy"; },
+      (x) => { x.priorApp.restartPolicy = "no"; },
+      (x) => { x.priorApp.releaseSha = "unknown"; },
+      (x) => { x.routeFile.verified = false; },
+      (x) => { x.priorApp.databaseNetworkAttached = false; },
+    ]) {
+      const x = sample(); change(x);
+      expect(evaluateProductionPreMaintenanceTopology(x).ready).toBe(false);
+    }
+    const unknown = sample(); unknown.backendNetwork.containers.push("unknown-client");
+    expect(evaluateProductionPreMaintenanceTopology(unknown).blockers).toContain("The PostgreSQL network contains an unknown or unapproved client container.");
+  });
+  it("still rejects an attached app in the isolated maintenance contract", () => {
+    const isolated = topology({ contract: PRODUCTION_ISOLATED_APP_TOPOLOGY_CONTRACT,
+      app: { ...prior, state: "running-isolated", preMaintenanceHealth: "healthy" },
+      backendNetwork: { name: "bodycast-backend-prod", containers: ["bodycast-db-prod", prior.name] },
+      routeFile: { verified: true, servingResponse: false, maintenanceResponse: true, containsReverseProxy: false, sha256: "e".repeat(64) },
+      postgresActivity: { otherClientBackendCount: 0 } });
+    expect(evaluateProductionWriterTopology(isolated).ready).toBe(false);
+    expect(evaluateProductionWriterTopology(isolated).checks.find((x) => x.id === "old-app-isolated").passed).toBe(false);
+  });
+});

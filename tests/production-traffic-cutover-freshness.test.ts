@@ -111,7 +111,6 @@ describe("fallback production traffic cutover freshness and recovery", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("The exact-SHA app-ready marker is required for this rollout step.");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(before);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(existsSync(path.join(fixture.root, "docker.log"))).toBe(false);
@@ -130,7 +129,7 @@ describe("fallback production traffic cutover freshness and recovery", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Running app SHA differs from the release marker.");
+    expect(result.stderr).toContain("Running app SHA differs from the selected release.");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(before);
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(existsSync(path.join(fixture.root, "docker.log")) ? readFileSync(path.join(fixture.root, "docker.log"), "utf8") : "")

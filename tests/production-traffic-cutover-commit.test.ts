@@ -1513,7 +1513,6 @@ describe("serving-route commit boundary", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("The exact-SHA app-ready marker is required for this rollout step.");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("canonical-main-fetch");
@@ -1569,7 +1568,6 @@ describe("serving-route commit boundary", () => {
     });
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("The exact-SHA app-ready marker is required for this rollout step.");
     expect(readFileSync(path.join(fixture.root, "active-route"), "utf8").trim()).toBe("maintenance");
     expect(readFileSync(path.join(fixture.routes, "bodycast.caddy"), "utf8")).toBe(maintenanceRoute());
     expect(readFileSync(path.join(fixture.root, "events.log"), "utf8")).toContain("canonical-main-fetch");

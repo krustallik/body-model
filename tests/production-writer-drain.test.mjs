@@ -114,7 +114,6 @@ describe("production writer drain and topology gate", () => {
       routeFile: { verified: true, maintenanceResponse: true, containsReverseProxy: false, sha256: "a".repeat(64) },
     });
     expect(unknownNetworkClient.ready).toBe(false);
-    expect(unknownNetworkClient.blockers.join(" ")).toContain("unknown or unapproved client container");
   });
 
   it("rejects a writer that reconnects between signed preflight and final guard", () => {

@@ -67,6 +67,21 @@ export function uaTokens(text: string): UaWords {
   return { words, stems: words.map(uaStem) };
 }
 
+// State and preparation words. Matched as whole normalized words, not by stem: the stem of "сира" is "сир" (cheese).
+const STATE_FORMS = new Set(
+  [
+    'свіжий', 'свіжа', 'свіже', 'свіжі',
+    'сушений', 'сушена', 'сушене', 'сушені', 'сухий', 'суха', 'сухе', 'сухі',
+    'сирий', 'сира', 'сире',
+    'варений', 'варена', 'варене', 'варені', 'приготований', 'приготована', 'приготоване', 'приготовані',
+    'запечений', 'запечена', 'запечене', 'запечені', 'смажений', 'смажена', 'смажене', 'смажені',
+    'відварений', 'відварена', 'відварені', 'консервований', 'консервована', 'консервоване', 'консервовані',
+    'копчений', 'копчена', 'копчене', 'копчені', 'маринований', 'маринована', 'мариноване', 'мариновані',
+    'солоний', 'солона', 'солоне', 'солоні', 'квашений', 'квашена', 'квашене', 'квашені',
+    'заморожений', 'заморожена', 'заморожене', 'заморожені',
+  ].map(normalizeUaWord),
+);
+
 let synonymStems: Map<string, Set<string>> | undefined;
 function getSynonymStems(): Map<string, Set<string>> {
   if (!synonymStems) {
@@ -89,6 +104,8 @@ export type NameMatch = {
    * 2 the query words are together in a window of the name (in any order), 3 otherwise.
    */
   tier: number;
+  /** At least one query word that is not a state word is matched. Only such a name is a candidate. */
+  contentMatched: boolean;
 };
 
 /**
@@ -104,6 +121,9 @@ export function queryMatchesName(query: UaWords, name: UaWords): NameMatch {
   const matches = (qi: number, ni: number) => ns[ni] === qs[qi] || (synonyms.get(qs[qi])?.has(ns[ni]) ?? false);
   const matched = q.map((_, qi) => n.some((__, ni) => matches(qi, ni)
     || (qi === q.length - 1 && q[qi].length >= 3 && n[ni].startsWith(q[qi]))));
+  // A state word ("свіжі", "сушені") describes the food. It still ranks (coverage, tier), but a name is only a candidate
+  // when one content word matches: "Грузді свіжі" must not find "Кінза свіжа" through "свіжа" alone.
+  const content = q.map((word) => !STATE_FORMS.has(word));
   let tier = 3;
   if (q.length === n.length && q.every((_, i) => matches(i, i))) {
     tier = 0;
@@ -115,5 +135,10 @@ export function queryMatchesName(query: UaWords, name: UaWords): NameMatch {
       else if (q.every((_, qi) => ns.slice(start, start + q.length).some((__, ci) => matches(qi, start + ci)))) tier = 2;
     }
   }
-  return { coverage: matched.filter(Boolean).length, headMatched: matched[0] ?? false, tier };
+  return {
+    coverage: matched.filter(Boolean).length,
+    headMatched: matched[0] ?? false,
+    tier,
+    contentMatched: matched.some((hit, i) => hit && content[i]),
+  };
 }

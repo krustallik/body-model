@@ -32,7 +32,7 @@ export function ukrainianNameMatches(query: string, limit: number): Array<{ engl
   const queryWords = uaTokens(normalized);
   return indexedNames()
     .map((entry) => ({ entry, score: queryMatchesName(queryWords, entry.words) }))
-    .filter(({ score }) => score.coverage > 0)
+    .filter(({ score }) => score.contentMatched)
     .sort((a, b) => b.score.coverage - a.score.coverage
       || Number(b.score.headMatched) - Number(a.score.headMatched)
       || a.score.tier - b.score.tier

@@ -77,4 +77,22 @@ describe('Ukrainian name matching', () => {
       vi.resetModules();
     }
   });
+
+  it('does not count a state word alone as a match', () => {
+    const score = (query: string, name: string) => queryMatchesName(uaTokens(query), uaTokens(name));
+    // The food is missing from the catalog; only "свіжа" or "сушені" in the name matches. Not a candidate.
+    expect(score('грузді свіжі', 'Кінза свіжа').contentMatched).toBe(false);
+    expect(score('мойва свіжа', 'Кінза свіжа').contentMatched).toBe(false);
+    expect(score('підберезники сушені', 'Лічі сушені').contentMatched).toBe(false);
+    // A query of state words only has nothing to match.
+    expect(score('свіжі', 'Кінза свіжа').contentMatched).toBe(false);
+    // The food word matches: a candidate, and the state word still counts toward the coverage used for ranking.
+    expect(score('гриби шиїтаке свіжі', 'Гриби шиїтаке').contentMatched).toBe(true);
+    expect(score('гриби шиїтаке свіжі', 'Гриби шиїтаке').coverage).toBe(2);
+    expect(score('кінза свіжа', 'Кінза свіжа').contentMatched).toBe(true);
+    // Ranking keeps the state word: a full match on the food and the state beats a food-only partial match.
+    expect(score('кулінарний банан сирий', 'Банани перестиглі сирі').coverage).toBeGreaterThan(
+      score('кулінарний банан сирий', 'Вино кулінарне').coverage,
+    );
+  });
 });

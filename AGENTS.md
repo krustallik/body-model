@@ -89,7 +89,7 @@ Migrations and release tooling:
 Enforcement:
 
 - `tests/module-boundary-architecture.test.ts` enforces the dependency, route, cycle, and size rules above. It records existing debt as exact lists. Fixing a recorded item means deleting its entry in the same change. Raising a size or workflow baseline needs a reviewed reason.
-- Other boundary tests: `tests/training-route-architecture.test.ts` and `tests/client-ui-architecture.test.ts`. When you introduce a new boundary, add a matching `tests/*-architecture.test.ts`.
+- Other boundary tests: `tests/training-route-architecture.test.ts` and `tests/client-ui-architecture.test.ts`. When you introduce a new boundary, add a matching `tests/*-architecture.test.ts` only if the owner asks (see Working mode); existing boundary tests keep running in CI.
 
 ## Authentication and route protection (deny by default)
 

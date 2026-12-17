@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db/prisma";
 import { readFibreTracking } from "@/modules/calorie-diary/fibre-tracking";
 import { type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-catalog.postgres";
 import { searchFoodCatalogPage } from "./food-catalog-search";
+import { hasCyrillic } from "./food-word-translation";
 import { isUsOnlyPortionLabel } from "./portion-units";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
@@ -10,11 +11,29 @@ export type CreateProfileFoodProduct = Omit<FoodCatalogProduct, "id">;
 export class FoodCatalogService {
   async search(profileId: number, query: string, limit = 20, offset = 0): Promise<{ products: FoodCatalogProduct[]; hasMore: boolean }> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
-    const page = await searchFoodCatalogPage(repository, query, offset, limit);
-    const portions = await repository.portionsFor(page.products.map((product) => product.id));
+    const window = offset + limit + 1;
+    // A Ukrainian name stored for a reference product is the most direct match, so those come first. The text search
+    // (catalog names, then the glossary for Ukrainian words) fills the rest, and a product already listed is not repeated.
+    const named = hasCyrillic(query) ? await repository.searchUkrainianNames(query, window) : [];
+    const text = await searchFoodCatalogPage(repository, query, 0, window);
+    const seen = new Set<string>();
+    const merged: FoodCatalogProduct[] = [];
+    for (const product of [...named, ...text.products]) {
+      if (seen.has(product.id)) continue;
+      seen.add(product.id);
+      merged.push(product);
+    }
+    const page = merged.slice(offset, offset + limit);
+    const ids = page.map((product) => product.id);
+    const portions = await repository.portionsFor(ids);
+    const namesUa = await repository.ukrainianNamesFor(ids);
     return {
-      products: page.products.map((product) => ({ ...product, portions: (portions.get(product.id) ?? []).filter((portion) => !isUsOnlyPortionLabel(portion.label)) })),
-      hasMore: page.hasMore,
+      products: page.map((product) => ({
+        ...product,
+        nameUa: namesUa.get(product.id) ?? null,
+        portions: (portions.get(product.id) ?? []).filter((portion) => !isUsOnlyPortionLabel(portion.label)),
+      })),
+      hasMore: merged.length > offset + limit || text.hasMore,
     };
   }
 

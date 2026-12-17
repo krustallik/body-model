@@ -230,6 +230,9 @@
 .productText strong { overflow-wrap: anywhere; }
 .productText span { color: var(--text-secondary); font-size: .86rem; }
 .productText small { color: var(--text-muted); font-size: .8rem; }
+/* A product without a reviewed Ukrainian name: the original name in grey, with a short marker. */
+.originalName { color: var(--text-muted); }
+.productText .originalMark { color: var(--text-muted); font-size: .76rem; }
 .noResults { margin-top: .5rem; padding: .8rem; color: var(--text-secondary); background: var(--inset); border-radius: .55rem; }
 .noResults p { margin: 0 0 .35rem; font-size: .88rem; }
 .editorForm { display: grid; gap: .85rem; }

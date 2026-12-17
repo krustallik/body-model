@@ -4,6 +4,7 @@ import { FibreInline } from "./diary-fibre";
 import { BarcodeIcon, DiaryDialog, Icon, ICON_CHECK, ICON_PLUS, ICON_SEARCH, lastEntryText, localizedError, normalizeSearch, readRecentFoodsCache, type Product, type ProductsResponse, ProductFacts, responseJson, VerifiedMark, writeRecentFoodsCache } from "./diary-shared";
 import styles from "./diary.module.css";
 import { unitBasis, unitLabel } from "./diary-shared";
+import { displayFoodName } from "@/modules/food-catalog/food-name-ua";
 
 // Protein, fat and carbs per 100 g or ml, in the same compact form on every width, in the diary's colours.
 function MacroLine({ product, uk, intlLocale }: { product: Product; uk: boolean; intlLocale: string }) {
@@ -43,10 +44,13 @@ function AddButton({ name, uk, flashToken, onClick }: { name: string; uk: boolea
 export function ProductList({ products, uk, intlLocale, onPick, showFibre = false, flash = null }: { products: Product[]; uk: boolean; intlLocale: string; onPick: (product: Product) => void; showFibre?: boolean; flash?: FlashState | null }) {
   return (
     <ul className={styles.productList}>
-      {products.map((product, index) => (
+      {products.map((product, index) => {
+        const shown = displayFoodName(product);
+        return (
         <li key={product.id ?? `${product.name}-${product.brand ?? ""}-${index}`}>
           <div className={styles.productText}>
-            <strong>{product.name}{product.verified && <VerifiedMark uk={uk} />}</strong>
+            <strong className={shown.original ? styles.originalName : undefined}>{shown.text}{product.verified && <VerifiedMark uk={uk} />}</strong>
+            {shown.original && <span className={styles.originalMark}>{uk ? "оригінал" : "original"}</span>}
             {product.brand && <span>{product.brand}</span>}
             <ProductFacts product={product} uk={uk} />
             {product.lastEntry && <span className={styles.lastEntry}>{lastEntryText(product.lastEntry, uk, intlLocale)}</span>}
@@ -54,9 +58,10 @@ export function ProductList({ products, uk, intlLocale, onPick, showFibre = fals
               ? (uk ? "Калорійність не вказана" : "Calories unavailable")
               : <span>{new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(product.caloriesKcal)} {uk ? "ккал" : "kcal"} / {unitBasis(product.unit)} {unitLabel(product.unit, uk)}</span>} · <MacroLine product={product} uk={uk} intlLocale={intlLocale} />{showFibre && <> · <FibreInline value={product.fibreG} untracked={product.fibreUntracked} locale={intlLocale} uk={uk} /></>}</small>
           </div>
-          <AddButton name={product.name} uk={uk} flashToken={flash && flash.key === productKey(product) ? flash.token : 0} onClick={() => onPick(product)} />
+          <AddButton name={shown.text} uk={uk} flashToken={flash && flash.key === productKey(product) ? flash.token : 0} onClick={() => onPick(product)} />
         </li>
-      ))}
+        );
+      })}
     </ul>
   );
 }

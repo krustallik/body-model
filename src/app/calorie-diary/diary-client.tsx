@@ -6,6 +6,7 @@ import { useI18n } from "@/i18n/i18n-provider";
 import { MEAL_SLOTS, MEAL_SLOT_LABELS, type MealSlot } from "@/modules/calorie-diary/meal-slots";
 import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { fibreCoverage } from "@/modules/calorie-diary/calorie-diary.totals";
+import { displayFoodName } from "@/modules/food-catalog/food-name-ua";
 import { DayCalendar } from "./diary-calendar";
 import { FibreInline, FibreSummary, useFibrePreference } from "./diary-fibre";
 import { EntryRow } from "./diary-entry-row";
@@ -649,7 +650,7 @@ export function CalorieDiaryClient() {
             {editor.quick ? <label>{uk ? "Назва" : "Name"}<input name="name" required maxLength={200} defaultValue={editor.product.name} /></label> : editor.mode === "add" && editor.custom ? <>
             <label>{uk ? "Назва" : "Name"}<input name="name" required maxLength={200} defaultValue={editor.product.name} /></label>
             <label>{uk ? "Марка" : "Brand"}<input name="brand" maxLength={120} defaultValue={editor.product.brand ?? ""} /></label>
-            </> : <div className={styles.editingProduct}><strong>{editor.product.name}{editor.product.verified && <VerifiedMark uk={uk} />}</strong>{editor.product.brand && <span>{editor.product.brand}</span>}<ProductFacts product={editor.product} uk={uk} /></div>}
+            </> : <div className={styles.editingProduct}><strong className={displayFoodName(editor.product).original ? styles.originalName : undefined}>{displayFoodName(editor.product).text}{editor.product.verified && <VerifiedMark uk={uk} />}</strong>{editor.product.brand && <span>{editor.product.brand}</span>}<ProductFacts product={editor.product} uk={uk} /></div>}
             <label>{uk ? "Прийом їжі" : "Meal"}<select name="mealSlot" defaultValue={editor.mealSlot}>{MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}</select></label>
             {(editor.mode === "add" ? !editor.custom : !editor.quick) && editor.product.portions && editor.product.portions.length > 0 && (
               <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? (editor.mode === "edit" ? String(Math.round(gramsFor(editor) ?? 100)) : "100") : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${localizePortionLabel(portion.label, uk)} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>

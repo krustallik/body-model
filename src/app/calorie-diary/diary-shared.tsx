@@ -16,7 +16,7 @@ export { isUnit, scaleNutrients, UNITS, unitBasis, unitLabel, unitName } from "@
 
 export type Portion = { sortOrder: number; label: string; amount: number };
 
-export type Product = Nutrients & { id?: string; name: string; brand: string | null; barcode: string | null; unit: Unit; portions?: Portion[]; verified?: boolean;
+export type Product = Nutrients & { id?: string; name: string; nameUa?: string | null; brand: string | null; barcode: string | null; unit: Unit; portions?: Portion[]; verified?: boolean;
   // Fibre per 100 (null is unknown, 0 a stated zero); fibreUntracked: made by someone who was not tracking fibre.
   fibreG?: number | null; fibreUntracked?: boolean;
   // Facts that tell similar products apart (from the source datasets); every one is optional.

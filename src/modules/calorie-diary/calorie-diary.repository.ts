@@ -60,6 +60,8 @@ export type DiaryLastEntry = {
 
 export type DiaryRecentProduct = {
   id?: string;
+  /** Ukrainian display name of the catalog product, when a reviewed one is stored. The name stays the logged name. */
+  nameUa?: string;
   name: string;
   brand: string | null;
   barcode: string | null;
@@ -179,9 +181,10 @@ export class CalorieDiaryRepository {
     }
     if (picked.length === 0) return [];
     const names = [...new Set(picked.map((row) => row.name))];
-    const candidates = await this.client.$queryRaw<Array<{ id: string; sourceId: string; name: string; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
+    const candidates = await this.client.$queryRaw<Array<{ id: string; sourceId: string; name: string; nameUa: string | null; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
       SELECT id, source_id AS "sourceId", name, brand, barcode, unit, calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
-             fat_g AS "fatG", carbs_g AS "carbsG"
+             fat_g AS "fatG", carbs_g AS "carbsG",
+             (SELECT n.name_ua FROM food_catalog_product_name_ua n WHERE n.product_id = food_catalog_products.id) AS "nameUa"
       FROM food_catalog_products
       WHERE name IN (${Prisma.join(names)})
     `);
@@ -191,7 +194,7 @@ export class CalorieDiaryRepository {
         candidate.name === row.name && (candidate.brand ?? null) === (row.brand ?? null) && (candidate.barcode ?? null) === (row.barcode ?? null)
         && candidate.unit === row.unit && same(candidate.caloriesKcal, row.caloriesKcalPer100) && same(candidate.proteinG, row.proteinGPer100)
         && same(candidate.fatG, row.fatGPer100) && same(candidate.carbsG, row.carbsGPer100));
-      return { row, id: found?.id ?? null, verified: found ? found.sourceId !== "user" : false };
+      return { row, id: found?.id ?? null, verified: found ? found.sourceId !== "user" : false, nameUa: found?.nameUa ?? null };
     });
     const ids = matched.flatMap((item) => (item.id ? [item.id] : []));
     const portions = ids.length === 0 ? [] : await this.client.$queryRaw<Array<{ productId: string; sortOrder: number; label: string; amount: number }>>(Prisma.sql`
@@ -220,10 +223,10 @@ export class CalorieDiaryRepository {
       }
     }
     const lastByFood = new Map([...newest].map(([key, value]) => [key, value.last]));
-    return matched.map(({ row, id, verified }) => {
+    return matched.map(({ row, id, verified, nameUa }) => {
       const lastEntry = lastByFood.get(foodIdentity(row));
       return {
-        ...(id ? { id, verified } : {}),
+        ...(id ? { id, verified, ...(nameUa ? { nameUa } : {}) } : {}),
         name: row.name,
         brand: row.brand,
         barcode: row.barcode,

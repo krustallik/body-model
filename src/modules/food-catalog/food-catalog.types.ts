@@ -12,6 +12,8 @@ export type FoodCatalogPortion = {
 export type FoodCatalogProduct = {
   id: string;
   name: string;
+  /** Ukrainian display name from the reviewed translation file; null or absent when none is stored. The name stays the original. */
+  nameUa?: string | null;
   brand: string | null;
   barcode: string | null;
   unit: FoodCatalogUnit;

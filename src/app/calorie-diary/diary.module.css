@@ -142,7 +142,7 @@
 .error { margin: .8rem 1.2rem; padding: .65rem .75rem; color: #ffd2d2; background: color-mix(in srgb, var(--danger) 12%, var(--surface-1)); border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent); border-radius: .55rem; }
 .textButton { min-height: 2.75rem; padding: .2rem .25rem; color: var(--primary-strong); background: none; border: 0; text-decoration: underline; text-underline-offset: .15em; }
 .primaryButton { padding: .55rem .9rem; color: var(--primary-ink); background: var(--primary); border: 1px solid color-mix(in srgb, var(--primary-strong) 35%, transparent); }
-.secondaryButton { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; flex: 0 0 auto; padding: .5rem .8rem; color: var(--text); background: var(--elevated); border: 1px solid var(--border-strong); }
+.secondaryButton { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; flex: 0 0 auto; max-width: 100%; padding: .5rem .8rem; color: var(--text); background: var(--elevated); border: 1px solid var(--border-strong); }
 .secondaryButton:hover { background: var(--surface-2); }
 .primaryButton:hover { background: var(--primary-strong); }
 

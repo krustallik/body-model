@@ -2131,6 +2131,7 @@ if [[ "$MODE" == "full-history-recalculate" ]]; then
     exit 1
   }
   require_ready_release_marker
+  read_bodycast_release_marker || { echo "Full-history recalculation could not read the release marker." >&2; exit 1; }
   [[ "$BODYCAST_MARKER_RELEASE_SHA" == "$expected_release_sha" ]] || {
     echo "Full-history recalculation is blocked because the app-ready marker belongs to another SHA." >&2
     exit 1

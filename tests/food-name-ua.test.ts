@@ -1,52 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { displayFoodName, NAME_UA_MAX_LENGTH, parseNameUaFile } from '../src/modules/food-catalog/food-name-ua';
+import nameUaFile from '../src/modules/food-catalog/data/food-name-ua-v1.json';
+import { displayFoodName } from '../src/modules/food-catalog/food-name-ua';
+import { ukrainianNameForProduct, ukrainianNameMatches } from '../src/modules/food-catalog/food-name-ua-index';
 
-const row = (fields: Record<string, unknown>) => JSON.stringify(fields);
+describe('food-name-ua-v1 data', () => {
+  it('has a complete, usable versioned glossary', () => {
+    expect(nameUaFile.version).toBe(1);
+    expect(nameUaFile.source.trim()).not.toBe('');
+    expect(Object.keys(nameUaFile.names).length).toBeGreaterThan(6000);
+    for (const [englishName, nameUa] of Object.entries(nameUaFile.names)) {
+      expect(englishName.trim()).not.toBe('');
+      expect(nameUa.trim()).not.toBe('');
+      expect(/[\u0400-\u04ff]/.test(nameUa)).toBe(true);
+      expect(nameUa).not.toContain('?');
+      expect(nameUa.length).toBeLessThanOrEqual(200);
+    }
+  });
+});
 
-describe('parseNameUaFile', () => {
-  it('keeps every usable row and trims the names', () => {
-    const text = [
-      row({ name_en: 'Carrots, raw', name_uk: '  Морква сира ', source: 'llm:x' }),
-      row({ name_en: 'Milk, whole', name_uk: 'Молоко цільне', source: 'llm:x' }),
-    ].join('\n');
-    const { records, rejected } = parseNameUaFile(text);
-    expect(rejected).toEqual([]);
-    expect(records).toEqual([
-      { nameEn: 'Carrots, raw', nameUk: 'Морква сира', source: 'llm:x' },
-      { nameEn: 'Milk, whole', nameUk: 'Молоко цільне', source: 'llm:x' },
-    ]);
+describe('ukrainianNameForProduct', () => {
+  it('returns a glossary name only for supported generic USDA products', () => {
+    const [name, nameUa] = Object.entries(nameUaFile.names)[0];
+    expect(ukrainianNameForProduct({ id: `usda-sr-legacy:${name}`, name })).toBe(nameUa);
+    expect(ukrainianNameForProduct({ id: 'openfoodfacts:123', name })).toBeNull();
+    expect(ukrainianNameForProduct({ id: 'usda-foundation:123', name: 'Unknown food name' })).toBeNull();
+  });
+});
+
+describe('ukrainianNameMatches', () => {
+  it('matches a Ukrainian prefix or a word after a space', () => {
+    const matches = ukrainianNameMatches('сир', 500);
+    expect(matches.length).toBeGreaterThan(0);
+    expect(matches.every(({ nameUa }) => {
+      const lower = nameUa.toLowerCase();
+      return lower.startsWith('сир') || lower.includes(' сир');
+    })).toBe(true);
   });
 
-  it('rejects a row with a reason and a line number instead of loading it', () => {
-    const text = [
-      'not json',
-      row({ name_en: '', name_uk: 'Морква', source: 'llm:x' }),
-      row({ name_en: 'Carrots', name_uk: '', source: 'llm:x' }),
-      row({ name_en: 'Carrots', name_uk: 'Carrots', source: 'llm:x' }),
-      row({ name_en: 'Apple', name_uk: 'Яблуко?', source: 'llm:x' }),
-      row({ name_en: 'Pear', name_uk: 'Груша', source: '' }),
-      row({ name_en: 'Plum', name_uk: 'Слива', source: 'llm:x' }),
-      row({ name_en: 'Plum', name_uk: 'Слива солодка', source: 'llm:x' }),
-      row({ name_en: 'Long', name_uk: 'я'.repeat(NAME_UA_MAX_LENGTH + 1), source: 'llm:x' }),
-    ].join('\n');
-    const { records, rejected } = parseNameUaFile(text);
-    expect(records.map((r) => r.nameEn)).toEqual(['Plum']);
-    expect(rejected.map((r) => [r.line, r.reason])).toEqual([
-      [1, 'not JSON'],
-      [2, 'no English name'],
-      [3, 'no Ukrainian name'],
-      [4, 'Ukrainian name has no Cyrillic letters'],
-      [5, 'question mark in the Ukrainian name (characters were lost)'],
-      [6, 'no source'],
-      [8, 'English name appears twice'],
-      [9, 'Ukrainian name is too long'],
-    ]);
-  });
-
-  it('accepts Latin vitamin letters inside a Ukrainian name', () => {
-    const { records, rejected } = parseNameUaFile(row({ name_en: 'Milk, with vitamin D', name_uk: 'Молоко з вітаміном D', source: 'llm:x' }));
-    expect(rejected).toEqual([]);
-    expect(records[0].nameUk).toBe('Молоко з вітаміном D');
+  it('requires three characters and respects the limit', () => {
+    expect(ukrainianNameMatches('си', 20)).toEqual([]);
+    expect(ukrainianNameMatches('сир', 3)).toHaveLength(3);
   });
 });
 

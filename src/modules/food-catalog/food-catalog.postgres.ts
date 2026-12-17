@@ -155,22 +155,15 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     return rows[0]?.word ?? null;
   }
 
-  /**
-   * Reference products whose stored Ukrainian name starts with the query or has it as a whole word. The match is on the
-   * lowercased text only: the search normalizer would turn й into и and ї into і, and the stored names keep them.
-   */
-  async searchUkrainianNames(query: string, limit: number): Promise<FoodCatalogProduct[]> {
-    const text = query.trim().toLowerCase().replace(/\s+/g, ' ');
-    if (text.length < 3) return [];
-    const escaped = text.replace(/[\\%_]/g, (character) => `\\${character}`);
+  /** Reference products matching English names selected from the Ukrainian name index. */
+  async productsByEnglishNames(names: string[]): Promise<FoodCatalogProduct[]> {
+    if (names.length === 0) return [];
     return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
-      SELECT ${SEARCH_PROJECTION}, n.name_ua AS "nameUa"
-      FROM food_catalog_product_name_ua AS n
-      JOIN food_catalog_products AS p ON p.id = n.product_id
-      WHERE p.duplicate_of IS NULL
-        AND (lower(n.name_ua) LIKE ${`${escaped}%`} OR lower(n.name_ua) LIKE ${`% ${escaped}%`})
-      ORDER BY (lower(n.name_ua) = ${text}) DESC, length(n.name_ua), p.name, p.id
-      LIMIT ${limit}
+      SELECT ${SEARCH_PROJECTION}
+      FROM food_catalog_products
+      WHERE source_id IN ('usda-sr-legacy', 'usda-foundation')
+        AND duplicate_of IS NULL
+        AND name IN (${Prisma.join(names)})
     `);
   }
 
@@ -257,19 +250,6 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       byProduct.set(productId, list);
     }
     return byProduct;
-  }
-
-  /** Ukrainian display names by product id. Only reference products that have a reviewed translation appear. */
-  async ukrainianNamesFor(productIds: string[]): Promise<Map<string, string>> {
-    const names = new Map<string, string>();
-    if (productIds.length === 0) return names;
-    const rows = await this.prisma.$queryRaw<Array<{ productId: string; nameUa: string }>>(Prisma.sql`
-      SELECT product_id AS "productId", name_ua AS "nameUa"
-      FROM food_catalog_product_name_ua
-      WHERE product_id IN (${Prisma.join(productIds)})
-    `);
-    for (const row of rows) names.set(row.productId, row.nameUa);
-    return names;
   }
 
   async createProfileProduct(

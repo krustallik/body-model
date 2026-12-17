@@ -4,6 +4,7 @@ import { type FoodProductCorrection, PrismaFoodCatalogRepository } from "./food-
 import { searchFoodCatalogPage } from "./food-catalog-search";
 import { hasCyrillic } from "./food-word-translation";
 import { rankUkrainianNameMatches } from "./food-name-ua-rank";
+import { ukrainianNameForProduct, ukrainianNameMatches } from "./food-name-ua-index";
 import { isUsOnlyPortionLabel } from "./portion-units";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
@@ -20,9 +21,14 @@ export class FoodCatalogService {
     // food comes first ("молоко" → the ordinary milk, not soy or coconut); the text search (catalog names, then the glossary
     // for Ukrainian words) fills the rest, and a product already listed is not repeated. The candidate cap is wider than
     // the page so a plain base food is not cut off before the ranking sees it.
-    const named = hasCyrillic(query)
-      ? rankUkrainianNameMatches(query, await repository.searchUkrainianNames(query, NAMED_MATCH_CANDIDATES))
-      : [];
+    let named: FoodCatalogProduct[] = [];
+    if (hasCyrillic(query)) {
+      const matches = ukrainianNameMatches(query, NAMED_MATCH_CANDIDATES);
+      const matchOrder = new Map(matches.map((match, index) => [match.englishName, index]));
+      const candidates = await repository.productsByEnglishNames(matches.map((match) => match.englishName));
+      candidates.sort((a, b) => (matchOrder.get(a.name) ?? Infinity) - (matchOrder.get(b.name) ?? Infinity));
+      named = rankUkrainianNameMatches(query, candidates.map((product) => ({ ...product, nameUa: ukrainianNameForProduct(product) })));
+    }
     const text = await searchFoodCatalogPage(repository, query, 0, window);
     const seen = new Set<string>();
     const merged: FoodCatalogProduct[] = [];
@@ -34,11 +40,10 @@ export class FoodCatalogService {
     const page = merged.slice(offset, offset + limit);
     const ids = page.map((product) => product.id);
     const portions = await repository.portionsFor(ids);
-    const namesUa = await repository.ukrainianNamesFor(ids);
     return {
       products: page.map((product) => ({
         ...product,
-        nameUa: namesUa.get(product.id) ?? null,
+        nameUa: ukrainianNameForProduct(product),
         portions: (portions.get(product.id) ?? []).filter((portion) => !isUsOnlyPortionLabel(portion.label)),
       })),
       hasMore: merged.length > offset + limit || text.hasMore,

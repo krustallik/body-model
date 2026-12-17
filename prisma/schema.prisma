@@ -1827,16 +1827,6 @@ model food_catalog_portions {
   @@id([product_id, sort_order])
 }
 
-/// Ukrainian display name of a reference catalog product, from a reviewed translation file. A product without a row
-/// keeps its original name. This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
-model food_catalog_product_name_ua {
-  product_id            String                @id
-  name_ua               String
-  source                String
-  created_at            DateTime              @default(now()) @db.Timestamptz(6)
-  food_catalog_products food_catalog_products @relation(fields: [product_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
-}
-
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 
 model food_catalog_products {
@@ -1878,7 +1868,6 @@ model food_catalog_products {
   search_tags                 String?
   food_catalog_corrections    food_catalog_corrections[]
   food_catalog_portions       food_catalog_portions[]
-  food_catalog_product_name_ua food_catalog_product_name_ua?
   food_catalog_products       food_catalog_products?     @relation("food_catalog_productsTofood_catalog_products", fields: [duplicate_of], references: [id], onUpdate: NoAction)
   other_food_catalog_products food_catalog_products[]    @relation("food_catalog_productsTofood_catalog_products")
   Profile                     Profile?                   @relation(fields: [profile_id], references: [id], onDelete: Cascade, onUpdate: NoAction)

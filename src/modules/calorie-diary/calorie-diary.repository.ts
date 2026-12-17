@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { PrismaFoodCatalogRepository } from "@/modules/food-catalog/food-catalog.postgres";
+import { ukrainianNameForProduct } from "@/modules/food-catalog/food-name-ua-index";
 import { readFibreTracking } from "./fibre-tracking";
 import { isMealSlot } from "./meal-slots";
 import type { AgentEntryPatchInput, DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
@@ -181,10 +182,9 @@ export class CalorieDiaryRepository {
     }
     if (picked.length === 0) return [];
     const names = [...new Set(picked.map((row) => row.name))];
-    const candidates = await this.client.$queryRaw<Array<{ id: string; sourceId: string; name: string; nameUa: string | null; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
+    const candidates = await this.client.$queryRaw<Array<{ id: string; sourceId: string; name: string; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
       SELECT id, source_id AS "sourceId", name, brand, barcode, unit, calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
-             fat_g AS "fatG", carbs_g AS "carbsG",
-             (SELECT n.name_ua FROM food_catalog_product_name_ua n WHERE n.product_id = food_catalog_products.id) AS "nameUa"
+             fat_g AS "fatG", carbs_g AS "carbsG"
       FROM food_catalog_products
       WHERE name IN (${Prisma.join(names)})
     `);
@@ -194,7 +194,7 @@ export class CalorieDiaryRepository {
         candidate.name === row.name && (candidate.brand ?? null) === (row.brand ?? null) && (candidate.barcode ?? null) === (row.barcode ?? null)
         && candidate.unit === row.unit && same(candidate.caloriesKcal, row.caloriesKcalPer100) && same(candidate.proteinG, row.proteinGPer100)
         && same(candidate.fatG, row.fatGPer100) && same(candidate.carbsG, row.carbsGPer100));
-      return { row, id: found?.id ?? null, verified: found ? found.sourceId !== "user" : false, nameUa: found?.nameUa ?? null };
+      return { row, id: found?.id ?? null, verified: found ? found.sourceId !== "user" : false, nameUa: found ? ukrainianNameForProduct(found) : null };
     });
     const ids = matched.flatMap((item) => (item.id ? [item.id] : []));
     const portions = ids.length === 0 ? [] : await this.client.$queryRaw<Array<{ productId: string; sortOrder: number; label: string; amount: number }>>(Prisma.sql`

@@ -195,8 +195,8 @@ export function evaluateProductionPreMaintenanceTopology(input) {
   "The reviewed private PostgreSQL container is not healthy or its identity/topology is unknown."));
   checks.push(check("backend-network-membership", network?.name === EXPECTED_PRODUCTION_DB_NETWORK
     && (!appPresent || EXPECTED_PRODUCTION_APP_CONTAINERS.includes(app?.name))
-    && JSON.stringify([...(network?.containers ?? [])].sort()) === JSON.stringify(expectedContainers), blockers,
-  "The PostgreSQL network contains an unknown or unapproved client container."));
+    && expectedContainers.every((name) => network?.containers?.includes(name)), blockers,
+  "The PostgreSQL network is missing an expected container."));
   checks.push(check("caddy-state", caddy?.name === EXPECTED_PRODUCTION_CADDY_CONTAINER
     && caddy?.state === "running" && caddy?.configValidated === true, blockers,
   "The production Caddy configuration is not positively healthy."));

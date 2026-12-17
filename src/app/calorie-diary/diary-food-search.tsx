@@ -304,7 +304,7 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
 
         <div className={styles.searchScroll}>
         {searchError && <p className={styles.error} role="alert">{searchError}</p>}
-        {searching && <p className={styles.status} role="status">{uk ? "Шукаємо в усій базі…" : "Searching the whole database…"}</p>}
+        {searching && <p className={`${styles.status} ${styles.loadingStatus}`} role="status"><span className={styles.searchSpinner} aria-hidden="true" />{uk ? "Шукаємо в усій базі…" : "Searching the whole database…"}</p>}
 
         {showingRecent && (
           <section className={styles.resultSection} aria-labelledby="recent-title">
@@ -341,7 +341,9 @@ export function FoodSearchDialog({ locale, uk, intlLocale, mealLabel, startScann
                   <>
                     <div ref={sentinel} aria-hidden="true" />
                     <button type="button" className={styles.secondaryButton} onClick={() => void loadMore()} disabled={loadingMore}>
-                      {loadingMore ? (uk ? "Завантаження…" : "Loading…") : (uk ? "Показати ще" : "Show more")}
+                      {loadingMore
+                        ? <><span className={styles.searchSpinner} aria-hidden="true" />{uk ? "Завантаження…" : "Loading…"}</>
+                        : (uk ? "Показати ще" : "Show more")}
                     </button>
                   </>
                 )}

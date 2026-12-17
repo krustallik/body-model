@@ -20,6 +20,18 @@ describe("isUsOnlyPortionLabel", () => {
     }
   });
 
+  it("keeps words in other languages that start with those letters", () => {
+    for (const label of ["1 flødeboller (18 g)", "3 flûtes 23 g", "une flûte de 12cl", "1 Wing / Flügel (79 g)", "1 fläsklägg (400 g)", "1 hálf flök (542 g)"]) {
+      expect(isUsOnlyPortionLabel(label), label).toBe(false);
+    }
+  });
+
+  it("drops a measure next to punctuation or brackets", () => {
+    for (const label of ["1 oz·(28 g)", "4 oz. (112 g)", "(1 ONZ)", "28 g (1 ONZ)"]) {
+      expect(isUsOnlyPortionLabel(label), label).toBe(true);
+    }
+  });
+
   it("keeps the measures the app still uses", () => {
     for (const label of ["1 cup (240 ml)", "1 tbsp", "1 tsp", "1 large", "1 extra large", "1 can (355 ml)", "1 bottle", "30 g", "1 slice"]) {
       expect(isUsOnlyPortionLabel(label), label).toBe(false);

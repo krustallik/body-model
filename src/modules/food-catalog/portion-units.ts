@@ -5,8 +5,11 @@
 // Measures that exist only in US customary units. They are dropped from the catalog, never converted.
 // USDA writes fluid ounces as "OZA", "fl", "FL OZ"; ounces as "ONZ", "OZS", "OZZ"; open-food-facts entries add misspellings
 // such as "OZI", "ozes", "ozzie". Any word starting with oz/onz is an ounce here. Pints are "PT", gallons "GAL".
-// "gyoza" and "mozzarella" do not match (whole words only).
-const US_ONLY_MEASURE = /\b(?:fl\.?\s*oz[a-z]*|fluid\s+(?:oz[a-z]*|ounces?)|oz[a-z]*|ounces?|onz[a-z]*|lbs?|pounds?|gallons?|gal|quarts?|qts?|pints?|pts?|fl)\b/i;
+// "gyoza" and "mozzarella" do not match (whole words only). A letter from any language is part of a word, so
+// "flødeboller" (Danish) and "flûtes" (French) do not match "fl". The boundaries are Unicode-aware, as in
+// normalize_food_data.py, so the read-time filter and the write-time filter agree.
+const US_ONLY_MEASURE =
+  /(?<![\p{L}\p{N}_])(?:fl\.?\s*oz[a-z]*|fluid\s+(?:oz[a-z]*|ounces?)|oz[a-z]*|ounces?|onz[a-z]*|lbs?|pounds?|gallons?|gal|quarts?|qts?|pints?|pts?|fl)(?![\p{L}\p{N}_])/iu;
 
 export function isUsOnlyPortionLabel(label: string): boolean {
   return US_ONLY_MEASURE.test(label);

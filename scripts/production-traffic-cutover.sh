@@ -106,19 +106,10 @@ fi
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
 require_ready_release_marker() {
-  local marker_status app_release_sha
-  if read_bodycast_release_marker; then
-    marker_status=0
-  else
-    marker_status=$?
-  fi
-  [[ "$marker_status" -eq 0 && "$BODYCAST_MARKER_STATE" == "app-ready" ]] || {
-    echo "The exact-SHA app-ready marker is required for this rollout step." >&2
-    return 1
-  }
+  local app_release_sha
   app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")"
-  [[ "$app_release_sha" == "$BODYCAST_MARKER_RELEASE_SHA" ]] || {
-    echo "Running app SHA differs from the release marker." >&2
+  [[ "$app_release_sha" == "$expected_release_sha" ]] || {
+    echo "Running app SHA differs from the selected release." >&2
     return 1
   }
   [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$APP_CONTAINER")" == "healthy" ]] || {

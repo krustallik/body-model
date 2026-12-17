@@ -1,3 +1,4 @@
+import { withAgentErrorMessage } from "@/modules/calorie-diary/agent-error";
 import { AGENT_LIMIT_PER_MINUTE, authorizeAgentToken, type AgentKey } from "@/modules/calorie-diary/agent-access";
 
 // The agent authenticates with its own bearer key, never with a cookie, so any origin may call it.
@@ -11,7 +12,7 @@ export { AGENT_LIMIT_PER_MINUTE };
 export type { AgentKey };
 
 export function agentJson(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
-  return Response.json(body, { status, headers: { ...AGENT_CORS, "cache-control": "no-store", ...extra } });
+  return Response.json(withAgentErrorMessage(body), { status, headers: { ...AGENT_CORS, "cache-control": "no-store", ...extra } });
 }
 
 export function agentPreflight(): Response {

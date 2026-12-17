@@ -24,7 +24,7 @@ export function mcpPreflight(): Response {
 
 /** No server-to-client stream and no sessions: a GET or a DELETE is not served. */
 export function mcpMethodNotAllowed(): Response {
-  return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
+  return json({ error: "method_not_allowed", message: "This method is not allowed; use POST." }, 405, { allow: "POST" });
 }
 
 /**

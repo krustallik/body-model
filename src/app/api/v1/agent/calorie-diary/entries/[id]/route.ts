@@ -1,3 +1,4 @@
+import { agentErrorResponse } from "@/modules/calorie-diary/agent-error";
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
 import { agentEntryId, agentOperations } from "@/modules/calorie-diary/agent-operations";
 import { readJson } from "@/modules/days/day.http";
@@ -30,7 +31,7 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
   // An unknown entry answers 404 before the body is read, as the route always did.
   if (id === null) return agentJson({ error: "not_found" }, 404);
   const body = await readJson(request);
-  if (body instanceof Response) return body;
+  if (body instanceof Response) return agentErrorResponse(body);
   const outcome = await agentOperations.update(auth.profileId, id, body);
   return agentJson(outcome.body, outcome.status);
 }

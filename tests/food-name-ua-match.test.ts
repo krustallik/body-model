@@ -1,4 +1,4 @@
-﻿import { describe, expect, it } from 'vitest';
+﻿import { describe, expect, it, vi } from 'vitest';
 import { lemmaTableLoaded, normalizeUaWord, queryMatchesName, uaStem, uaTokens } from '../src/modules/food-catalog/food-name-ua-match';
 import names from '../src/modules/food-catalog/data/food-name-ua-v1.json';
 import synonyms from '../src/modules/food-catalog/data/food-name-ua-synonyms-v1.json';
@@ -61,6 +61,20 @@ describe('Ukrainian name matching', () => {
       expect(group.length).toBeGreaterThanOrEqual(2);
       expect(group.every((word) => word === word.toLowerCase() && /^[Ѐ-ӿ]+$/.test(word))).toBe(true);
       expect(group.some((word) => nameStems.has(uaStem(word)))).toBe(true);
+    }
+  });
+
+  it('falls back to the endings rules when the configured lemma table is missing', async () => {
+    vi.stubEnv('BODYCAST_FOOD_LEMMA_TABLE', '/nonexistent/food-lemma-ua-v1.json');
+    vi.resetModules();
+    try {
+      const fresh = await import('../src/modules/food-catalog/food-name-ua-match');
+      expect(fresh.lemmaTableLoaded).toBe(false);
+      // Endings rules alone give the same stem for the plural and the base adjective.
+      expect(fresh.uaStem('рисові')).toBe('рисов');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
     }
   });
 });

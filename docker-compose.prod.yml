@@ -15,8 +15,14 @@ services:
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       IOS_SHORTCUT_API_KEY: ${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}
       BODYCAST_DISABLE_BACKGROUND_WORKERS:
+      # Optional Ukrainian lemma table (read-only mount). Empty means the endings rules only. To enable it, set
+      # BODYCAST_FOOD_LEMMA_TABLE=/run/bodycast-lemma/food-lemma-ua-v1.json and place the generated file in
+      # BODYCAST_LEMMA_TABLE_HOST_DIR on the host. See scripts/nutrition/build-ua-lemma-table.py.
+      BODYCAST_FOOD_LEMMA_TABLE: ${BODYCAST_FOOD_LEMMA_TABLE:-}
       HOSTNAME: 0.0.0.0
       PORT: 3000
+    volumes:
+      - ${BODYCAST_LEMMA_TABLE_HOST_DIR:-/var/lib/bodycast/lemma}:/run/bodycast-lemma:ro
     expose:
       - "3000"
     depends_on:

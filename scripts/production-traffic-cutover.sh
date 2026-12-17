@@ -106,7 +106,24 @@ fi
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
 
 require_ready_release_marker() {
-  local app_release_sha
+  local marker_status app_release_sha
+  # Read the marker so BODYCAST_MARKER_* is set for the serve path. The app-ready state requirement is removed.
+  if read_bodycast_release_marker; then
+    marker_status=0
+  else
+    marker_status=$?
+  fi
+  [[ "$marker_status" -eq 0 ]] || {
+    echo "A readable release marker is required for this rollout step." >&2
+    return 1
+  }
+  # Unfinished marker states are never served, whatever the release shape.
+  case "${BODYCAST_MARKER_STATE:-}" in
+    ddl-starting|ddl-started|v4-ready)
+      echo "The release marker is unfinished (${BODYCAST_MARKER_STATE}); serving is blocked." >&2
+      return 1
+      ;;
+  esac
   app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")"
   [[ "$app_release_sha" == "$expected_release_sha" ]] || {
     echo "Running app SHA differs from the selected release." >&2

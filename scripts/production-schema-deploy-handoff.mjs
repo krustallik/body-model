@@ -845,9 +845,15 @@ export function validateTrainingMigrationSourceMarkerForHandoff(markerText, { li
     });
   }
   const marker = parsed.marker;
-  if (marker.schemaVersion !== 3 || marker.manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST_ID
-      || marker.state !== "app-ready" || marker.deploySha !== liveAppSha || !admittedV3Marker(marker)) {
+  const retainedTrainingV3AppReady = marker.schemaVersion === 3
+    && marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID && marker.state === "app-ready";
+  if (!retainedTrainingV3AppReady) {
+    // No retained Training V3 app-ready predecessor: nothing to bind, so no predecessor gate applies.
     return null;
+  }
+  // A retained Training V3 app-ready marker must bind to the exact live app. A stale one is never silently skipped.
+  if (marker.deploySha !== liveAppSha || !admittedV3Marker(marker)) {
+    reject("Training migration predecessor is not the exact live app-ready schema handoff");
   }
   if (typeof repositoryPath !== "string" || repositoryPath.length === 0) {
     reject("Training app-ready predecessor compatibility requires the exact release repository");

@@ -435,31 +435,3 @@ describe("preserved isolated app writer drain", { timeout: 60_000 }, () => {
     expect(existsSync(f.networkStatePath)).toBe(false);
   }, 15_000);
 });
-
-
-describe("pre-maintenance shell membership allowance", () => {
-  it.skipIf(!bashAvailable)("allows only the verified healthy non-serving slot and rejects unknown clients", () => {
-    const script = readFileSync(path.resolve("scripts/production-writer-drain.sh"), "utf8");
-    const start = script.indexOf("  # The other reviewed slot may remain attached");
-    const end = script.indexOf("  if (( ${#blockers[@]} > 0 )); then", start);
-    expect(start).toBeGreaterThan(0);
-    expect(end).toBeGreaterThan(start);
-    const block = script.slice(start, end);
-    const run = (health, restart, extra = "", upstream = "bodycast-app-candidate") => spawnSync(bashExecutable, ["-c", `
-      APP_CONTAINER=bodycast-app-candidate; route_upstream="$1"; DB_CONTAINER=bodycast-db-prod; DB_NETWORK=bodycast-backend-prod
-      app_state=running; worker_networks=bodycast-backend-prod; serving_response=true; maintenance_response=false; contains_reverse_proxy=true
-      backend_containers="bodycast-app-candidate,bodycast-app-prod,bodycast-app-worker-prod,bodycast-db-prod$4"; blockers=()
-      docker() { case "$3" in
-        *'.Id'* ) printf '%064d' 0;; *'.Image'* ) printf 'sha256:%064d' 0;; *'release-sha'* ) printf '%040d' 0;;
-        *'.State.Status'* ) printf running;; *'.State.Health'* ) printf '%s' "$HEALTH";; *'RestartPolicy'* ) printf '%s' "$RESTART";; esac; }
-      HEALTH="$2"; RESTART="$3"
-      ${block}
-      if (( \${#blockers[@]} )); then printf '%s\\n' "\${blockers[@]}"; exit 1; fi
-    `, "fixture", upstream, health, restart, extra], { encoding: "utf8" });
-    expect(run("healthy", "unless-stopped").status).toBe(0);
-    for (const result of [run("unhealthy", "unless-stopped"), run("healthy", "no"), run("healthy", "unless-stopped", "", "bodycast-app-prod"), run("healthy", "unless-stopped", ",unknown-client")]) {
-      expect(result.status).not.toBe(0);
-      expect(result.stdout).toContain("unknown or unapproved client container");
-    }
-  });
-});

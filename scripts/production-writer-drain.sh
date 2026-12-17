@@ -628,6 +628,17 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     || blockers+=("The reviewed private PostgreSQL container is not healthy or its identity/topology is unknown.")
 
   backend_containers="$(docker network inspect --format '{{range $id, $container := .Containers}}{{println $container.Name}}{{end}}' "$DB_NETWORK" 2>/dev/null | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
+  expected_backend_containers="$DB_CONTAINER"
+  [[ "$app_state" == running ]] && expected_backend_containers="$expected_backend_containers,$APP_CONTAINER" || true
+  [[ ",$worker_networks," != *",$DB_NETWORK,"* ]] || expected_backend_containers="$expected_backend_containers,bodycast-app-worker-prod"
+  expected_backend_containers="$(printf '%s\n' "$expected_backend_containers" | tr ',' '\n' | sort | paste -sd, -)"
+  if [[ "$backend_containers" != "$expected_backend_containers" ]]; then
+    safe_backend_observed=unavailable
+    safe_backend_expected=unavailable
+    [[ ! "$backend_containers" =~ ^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$ ]] || safe_backend_observed="$backend_containers"
+    [[ ! "$expected_backend_containers" =~ ^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$ ]] || safe_backend_expected="$expected_backend_containers"
+    blockers+=("The PostgreSQL network contains an unknown or unapproved client container (observed members: ${safe_backend_observed}; expected members: ${safe_backend_expected}).")
+  fi
   if [[ "$app_state" == running && "$app_role" == web && "$worker_state" != running \
     && -n "${route_upstream:-}" ]]; then
     blockers+=("The serving web app has no healthy background worker owner.")
@@ -672,38 +683,6 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
   fi
   [[ "$route_sha" =~ ^[a-f0-9]{64}$ ]] || blockers+=("The BodyCast route digest is unavailable.")
 
-  # The other reviewed slot may remain attached only behind the verified serving route.
-  prior_name=""; prior_id=""; prior_image=""; prior_sha=""; prior_state=""; prior_health=""; prior_restart=""
-  if [[ "$APP_CONTAINER" == bodycast-app-candidate ]]; then other_slot=bodycast-app-prod
-  elif [[ "$APP_CONTAINER" == bodycast-app-prod ]]; then other_slot=bodycast-app-candidate
-  else other_slot=""; fi
-  if [[ -n "$other_slot" && ",$backend_containers," == *",$other_slot,"* ]]; then
-    prior_name="$other_slot"
-    prior_id="$(docker inspect --format '{{.Id}}' "$prior_name" 2>/dev/null || true)"
-    prior_image="$(docker inspect --format '{{.Image}}' "$prior_name" 2>/dev/null || true)"
-    prior_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$prior_name" 2>/dev/null || true)"
-    prior_state="$(docker inspect --format '{{.State.Status}}' "$prior_name" 2>/dev/null || true)"
-    prior_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$prior_name" 2>/dev/null || true)"
-    prior_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$prior_name" 2>/dev/null || true)"
-  fi
-  expected_backend_containers="$DB_CONTAINER"
-  [[ "$app_state" == running ]] && expected_backend_containers="$expected_backend_containers,$APP_CONTAINER" || true
-  [[ ",$worker_networks," != *",$DB_NETWORK,"* ]] || expected_backend_containers="$expected_backend_containers,bodycast-app-worker-prod"
-  if [[ "$serving_response" == true && "$maintenance_response" == false && "$contains_reverse_proxy" == true
-    && -n "${route_upstream:-}" && "$route_upstream" == "$APP_CONTAINER" && "$prior_name" == "$other_slot" && -n "$prior_name"
-    && "$prior_id" =~ ^[a-f0-9]{64}$ && "$prior_image" =~ ^sha256:[a-f0-9]{64}$ && "$prior_sha" =~ ^[a-f0-9]{40}$
-    && "$prior_state" == running && "$prior_health" == healthy && "$prior_restart" == unless-stopped ]]; then
-    expected_backend_containers="$expected_backend_containers,$prior_name"
-  fi
-  expected_backend_containers="$(printf '%s\n' "$expected_backend_containers" | tr ',' '\n' | sort | paste -sd, -)"
-  if [[ "$backend_containers" != "$expected_backend_containers" ]]; then
-    safe_backend_observed=unavailable
-    safe_backend_expected=unavailable
-    [[ ! "$backend_containers" =~ ^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$ ]] || safe_backend_observed="$backend_containers"
-    [[ ! "$expected_backend_containers" =~ ^[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*$ ]] || safe_backend_expected="$expected_backend_containers"
-    blockers+=("The PostgreSQL network contains an unknown or unapproved client container (observed members: ${safe_backend_observed}; expected members: ${safe_backend_expected}).")
-  fi
-
   if (( ${#blockers[@]} > 0 )); then
     printf '%s\n' "${blockers[@]}" >&2
     exit 1
@@ -711,8 +690,6 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
 
   APP_ID="$app_id" APP_IMAGE_ID="$app_image_id" APP_STATE="$app_state" APP_HEALTH="$app_health" APP_NAME="$APP_CONTAINER" \
     APP_RELEASE_SHA="$app_release_sha" APP_RESTART="$app_restart" APP_ROLE="$app_role" \
-    PRIOR_NAME="$prior_name" PRIOR_ID="$prior_id" PRIOR_IMAGE="$prior_image" PRIOR_SHA="$prior_sha" \
-    PRIOR_STATE="$prior_state" PRIOR_HEALTH="$prior_health" PRIOR_RESTART="$prior_restart" \
     WORKER_ID="$worker_id" WORKER_IMAGE_ID="$worker_image_id" WORKER_RELEASE_SHA="$worker_release_sha" \
     WORKER_STATE="$worker_state" WORKER_HEALTH="$worker_health" WORKER_RESTART="$worker_restart" \
     WORKER_ROLE="$worker_role" WORKER_NETWORK_ATTACHED="$([[ ",$worker_networks," == *",$DB_NETWORK,"* ]] && echo true || echo false)" \
@@ -737,9 +714,6 @@ const worker = process.env.WORKER_STATE === "absent" ? null : {
 const topology = {
   schemaVersion: 1, contract: process.env.PRE_MAINTENANCE_CONTRACT, ready: true, blockers: [], observedAt: process.env.OBSERVED_AT,
   app, worker,
-  priorApp: process.env.PRIOR_NAME ? { name: process.env.PRIOR_NAME, containerId: process.env.PRIOR_ID,
-    imageId: process.env.PRIOR_IMAGE, releaseSha: process.env.PRIOR_SHA, state: process.env.PRIOR_STATE,
-    health: process.env.PRIOR_HEALTH, restartPolicy: process.env.PRIOR_RESTART, databaseNetworkAttached: true } : null,
   database: { name: "bodycast-db-prod", containerId: process.env.DB_ID, state: process.env.DB_STATE,
     health: process.env.DB_HEALTH, publishedPostgresPort: false, networks: ["bodycast-backend-prod"] },
   backendNetwork: { name: "bodycast-backend-prod", containers: process.env.BACKEND_CONTAINERS.split(",") },

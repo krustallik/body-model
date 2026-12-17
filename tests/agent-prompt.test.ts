@@ -40,19 +40,8 @@ describe("agent connection prompt", () => {
 describe("agent rules", () => {
   const rules = buildAgentRules();
 
-  it("splits several foods into separate entries without a key", () => {
-    expect(rules).toContain("запиши кожен окремим записом зі своєю назвою та кількістю");
-    expect(rules).toContain("Ківі ×3 і банан — це два окремі записи: «Ківі», 3 шт; «Банан», 1 шт (порція «великий»)");
-    expect(rules).toContain("Не пиши одну назву з кількома стравами");
-    expect(rules).not.toContain("bc_agent_");
-  });
-
-  it("puts size in the portion and keeps the food name alone", () => {
-    expect(rules).toContain("Назва — це продукт, розмір — назва порції; одна штука — це 1 шт цієї порції");
-    expect(rules).toContain("Розмір, стан і кількість не входять до назви");
-    expect(rules).toContain('"label": "розмір M"');
-    expect(rules).not.toContain('"label": "1 шт, розмір M"');
-    expect(rules).not.toContain("bc_agent_");
+  it("explains independent judgment, food, sizes, units and errors", () => {
+    for (const piece of ["Один запис = один продукт", "Розмір належить конкретному продукту", "ml — лише", "не покладайся на сервер", "Читай message кожної помилки", "combined_items", "size_word", "too_long", "name_not_specific", "unit_mismatch", "unit_needs_portion", "portion_required", "portion_not_found", "product_not_found", "consistency", "idempotency_key_payload_mismatch", "idempotency_key_required", "internal_error", "quick_entry_amount_locked", "portion_entry_amount_locked"]) expect(rules).toContain(piece);
   });
 
   it("has the approved sections and names every endpoint by its real path", () => {

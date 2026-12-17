@@ -35,7 +35,7 @@ it("authenticates before anything else", async () => {
 it("requires an Idempotency-Key header", async () => {
   const response = await POST(request(GOOD_BODY, {}));
   expect(response.status).toBe(428);
-  expect(await response.json()).toEqual({ error: "idempotency_key_required" });
+  expect(await response.json()).toEqual({ error: "idempotency_key_required", message: "The idempotency key is missing; send a UUID key." });
   expect(runAgentBatch).not.toHaveBeenCalled();
 });
 
@@ -61,5 +61,5 @@ it("answers 409 when the key was used with another body", async () => {
   vi.mocked(runAgentBatch).mockResolvedValue({ status: "conflict" });
   const response = await POST(request(GOOD_BODY));
   expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({ error: "idempotency_key_payload_mismatch" });
+  expect(await response.json()).toEqual({ error: "idempotency_key_payload_mismatch", message: "The key was used with different data; use a new key." });
 });

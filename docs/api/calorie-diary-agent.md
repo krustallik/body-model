@@ -14,8 +14,53 @@ verified.
 
 Adds one quick entry (a one-off intake) and marks it as AI-written. Requires an
 `Idempotency-Key` header with a UUID. Body: `name`, `caloriesKcal`, `proteinG`, `fatG`,
-`carbsG` (each 0–100 000), optional `mealSlot` (`breakfast`, `lunch`, `dinner`,
+`carbsG`, `fibreG` (each 0–100 000), optional `mealSlot` (`breakfast`, `lunch`, `dinner`,
 `snack`; default `snack`), optional `date` (`YYYY-MM-DD`; default today).
+
+Missing or null fibre returns 200 with `written: false`, `status: fibre_required` and an instruction; nothing is stored. Success returns 201 with `written: true` and the entry. Values describe the whole entry.
+
+## Search and batch
+
+`POST /api/v1/agent/food-catalog/search` accepts `{ "queries": ["banana"] }`, up to 20 queries. `POST /api/v1/agent/calorie-diary/batch` requires a UUID `Idempotency-Key` and `{date, entries}` with 1–30 entries for one day. Each entry has `mealSlot` and one of these forms:
+
+- Catalog: `{productId, mealSlot, amount: {unit, value, portion?}}`.
+- New product: `{product: {name, unit?, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?: [{label, amount}]}, mealSlot, amount}`. Product unit is `g` (default) or `ml`; nutrients are per 100 units. Up to 10 portions are allowed.
+- Free form: `{name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG}`; nutrients are for the whole entry.
+
+Amount unit is `g`, `ml`, or `pc`; `sv` is not accepted. `g` and `ml` must match the product unit. `pc` selects a portion by its trimmed, case-insensitive label; the label may be omitted only when there is exactly one portion. No portion gives `unit_needs_portion`, multiple portions without a label give `portion_required`, and an unknown label gives `portion_not_found`. Results are in input order and each can succeed or fail independently. A `consistency` result can create a free-form entry without creating a catalog product. Reuse an idempotency key only for the same payload.
+
+For names on new products and free-form entries, and the single REST write, the server checks `+`, `/`, standalone `x` or `×` followed by a number (`combined_items`), specified whole Cyrillic size words (`size_word`), then empty names (`empty`) and names over 60 characters or containing line breaks (`too_long`). These checks are minimal; the agent must judge whether the name describes one food.
+
+## Entry operations and norms
+
+`GET /api/v1/agent/calorie-diary/entries/{id}` reads an owned entry. `PATCH` at the same path accepts name, date, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG and amount. Nutrients are whole-entry values; amount can change only on plain g/ml entries. `DELETE` removes an owned entry; a missing or previously deleted entry is 404. `GET /api/v1/agent/calorie-diary/norms` returns the owner's calorie and macro goals (null if unset) and computed fibre norm, including `shownToOwner`.
+
+## Write messages
+
+Batch item errors have `error.code` and `error.message`; REST errors use `error` and `message`. Dynamic placeholders below identify the actual value.
+
+| Code | message |
+| --- | --- |
+| name_not_specific | The name is not specific to one food; use a single food name without a size. |
+| unit_mismatch | The amount unit does not match the product; use {unit}. |
+| unit_needs_portion | This product has no portions; send the amount in g or ml. |
+| portion_required | This product has several portions; choose one from availablePortions. |
+| portion_not_found | Portion '{portion}' is not a portion of this product; choose one from availablePortions or send g or ml. |
+| product_not_found | The product was not found; search for an available product. |
+| consistency | The calories and macros disagree; check calories, protein, fat and carbs. |
+| idempotency_key_payload_mismatch | The key was used with different data; use a new key. |
+| idempotency_key_required | The idempotency key is missing; send a UUID key. |
+| invalid_idempotency_key | The idempotency key is invalid; send a UUID key. |
+| idempotency_key_in_progress | The batch is in progress; retry the same request later. |
+| internal_error | The entry could not be saved; try again later. |
+| quick_entry_amount_locked | The amount cannot be changed for a quick entry; update its nutrients instead. |
+| portion_entry_amount_locked | The amount cannot be changed for a portion entry; update its nutrients instead. |
+| validation_error | The request is invalid; correct the details and try again. |
+| not_found | The entry was not found; check the entry ID and try again. |
+| unauthorized | Authentication failed; check your key and try again. |
+| rate_limited | Too many requests; wait and try again. |
+
+An `internal_error` after product creation can append `Product ID: {id}`. `consistency` is a successful result reason, not an error code.
 
 ## Read: the diary for a period
 
@@ -80,10 +125,10 @@ Errors:
 
 | Status | Body | Meaning |
 | --- | --- | --- |
-| 400 | `{ "error": "validation_error", "details": [...] }` | Bad or impossible date, reversed range, range over 366 days, unknown or repeated parameter |
-| 401 | `{ "error": "unauthorized" }` | Key unknown, deleted, or the owner's email is not verified |
-| 429 | `{ "error": "rate_limited" }` with `Retry-After` | Too many calls for this key |
-| 500 | `{ "error": "internal_error" }` | Unexpected server error |
+| 400 | `{ "error": "validation_error", "message": "The request is invalid; correct the details and try again.", "details": [...] }` | Bad or impossible date, reversed range, range over 366 days, unknown or repeated parameter |
+| 401 | `{ "error": "unauthorized", "message": "Authentication failed; check your key and try again." }` | Key unknown, deleted, or the owner's email is not verified |
+| 429 | `{ "error": "rate_limited", "message": "Too many requests; wait and try again." }` with `Retry-After` | Too many calls for this key |
+| 500 | `{ "error": "internal_error", "message": "The entry could not be saved; try again later." }` | Unexpected server error |
 
 ## Limits
 
@@ -104,6 +149,8 @@ connector**: a remote MCP server that Anthropic's cloud calls. BodyCast serves o
 
 | Tool | What it does | Hints |
 | --- | --- | --- |
+| `search_products` | searches up to 20 product queries | read-only |
+| `add_entries` | adds up to 30 entries for one day | writes |
 | `get_norms` | the owner's goals as set (null when not set) and the computed fibre norm | read-only |
 | `read_diary(from, to)` | days, entries, totals; inclusive, at most 366 days, `from <= to` | read-only |
 | `get_entry(id)` | one entry of the owner | read-only |

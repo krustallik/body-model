@@ -12,6 +12,19 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 Shared project instructions for Cursor, Codex, and other coding agents. Keep this file portable: repository-relative paths only; no machine-specific absolute paths.
 
+## Working mode: minimum checks (owner's pet project)
+
+This is a single-owner pet project. Ordinary work uses the smallest check that proves the change, not the full formal process.
+
+- Keep the plan in the chat. Write a design or plan file only for changes that touch schema, auth, health or money data, or production.
+- Run the test files that cover what you changed, and `npx tsc --noEmit` when types changed. Do not run the whole suite locally; CI runs it.
+- Do not add architecture or boundary tests, documentation guards, reviewer or adversarial passes, or new scripts unless the owner asks. Update docs only where behavior the owner relies on changed.
+- A visual change gets one look in a browser at 390 px and 1280 px, with one screenshot in the report. The full 360/390/768/1280 pass is for when the owner asks.
+- Commit and push straight to `main`, with no branch, PR, or worktree, unless the owner asks for one.
+- Finish with a short report: what changed, what you ran and its result, and what you did not run.
+
+This section lowers only the optional checks. These stay in full force: the production database, migrations, deploys, release markers, routes, and backups need an explicit order in the chat for each action, and a yes to one step does not cover the next; secrets and credential files are never printed, read, or committed; applied migrations stay immutable; no force-push or destructive git; auth stays deny by default; UI deletions keep their confirmation. This section does not change the CI workflows or their gates; changing those is a separate, explicit change.
+
 ## Architecture
 
 - Next.js App Router, TypeScript, CSS Modules, Prisma/PostgreSQL.
@@ -121,8 +134,8 @@ Every page and API route requires a signed-in user unless it is on the public li
 1. Inspect the target route, neighboring screens, spacing/hierarchy, and desktop/mobile behavior before editing.
 2. State CURRENT / APPROVED / PROPOSED / UNKNOWN when changing design contracts.
 3. Implement only the requested scope; no unsolicited global redesign.
-4. For visual work, verify in a real browser at 360 / 390 / 768 / 1280 px. TypeScript/unit tests alone are not UI acceptance.
-5. Check labels, contrast, focus, touch targets, reduced motion, loading/error/empty states, and localization.
+4. For visual work, take one look in a real browser at 390 and 1280 px and put one screenshot in the report (see Working mode). TypeScript/unit tests alone are not UI acceptance.
+5. Check only what the change touches, such as labels, the states it affects, and focus on its controls.
 
 For BodyMap iPhone QA, use the test-only `/qa/body-map-iphone` route guarded by the exact `BODYCAST_B2_IPHONE_QA_ENABLED=1` flag. Keep the 3D asset unrequested until the explicit Start action; compare only the paired first/repeat requests for the same digest-versioned URL and per-run key. Capture responsive screenshots in fresh viewport contexts; Playwright WebKit dynamic-resize screenshot stability is unavailable while its context and R3F frames remain healthy. Mark missing browser cache/memory metrics unavailable, and never infer CDN hit/miss or physical iPhone behavior from Chromium/WebKit mobile emulation. Preserve the proxy allowlist and profile-scoped analytics API auth.
 
@@ -144,7 +157,7 @@ For BodyMap iPhone QA, use the test-only `/qa/body-map-iphone` route guarded by 
 
 ## Git and worktrees
 
-- Respect Git worktree isolation. Do not modify `main`, other agents' occupied worktrees, or unfinished feature branches unless explicitly assigned.
+- Default for this repo: commit and push straight to `main` with no PR or feature branch (the owner's direct-push rule). Fetch and rebase onto `origin/main` before pushing. Do not modify other agents' occupied worktrees or unfinished feature branches unless explicitly assigned.
 - No force-push to main/master. No destructive git rewrites unless the user explicitly orders them.
 - Unfinished BodyParts3D work is out of scope unless the user explicitly assigns that branch/worktree.
 
@@ -153,7 +166,7 @@ For BodyMap iPhone QA, use the test-only `/qa/body-map-iphone` route guarded by 
 - Prefer targeted unit/integration tests for the changed surface, then broader suites when risk warrants it.
 - Authenticated browser-to-Next.js-to-PostgreSQL lifecycle checks live in focused `tests/integration/*-browser.integration.test.ts` files. Keep them on synthetic data with the loopback `*_test` database guard and deterministic cleanup; the retrospective Training browser check runs once in CI's Auth PostgreSQL job after Chromium installation and is excluded from generic integration shards.
 - Prisma validate / migrate only against isolated test databases unless production operations are separately authorized.
-- Browser interaction QA is required for UI acceptance when the task is visual.
+- Browser check for visual changes follows the Working mode section above (one look at 390 and 1280 px).
 - A new executable file under `src/app/body-map`, `src/components/body-map`, `src/modules/activity`, `src/modules/auth`, or `src/modules/training` needs its own tests at 85% lines, functions, and statements and 80% branches (`tests/refactor-comparator/module-coverage-v1.json`, `docs/architecture/ci-unit-coverage.md`), or the "Unit coverage merge" CI job fails. A three-line layout counts. A new guarded `layout.tsx` is covered by `tests/protected-layouts.test.ts`.
 - After a transient CI failure (for example an apt or Chromium install error), rerun the whole workflow run (`gh run rerun <run-id>`), not `--failed`. A partial rerun leaves the latest attempt without the image artifact, and the production deploy gate then fails.
 - On Windows, a `node_modules` junction inside a worktree must be removed with `cmd /c rmdir` before `git worktree remove`, so Git cannot follow it into the real `node_modules`. Do not put a junction inside a folder that is bind-mounted into Docker: Next reports "Symlink node_modules is invalid, it points out of the filesystem root". Let the container create an empty `node_modules` instead.

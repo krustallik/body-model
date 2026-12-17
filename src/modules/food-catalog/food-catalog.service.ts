@@ -5,6 +5,8 @@ import { searchFoodCatalogPage } from "./food-catalog-search";
 import { hasCyrillic } from "./food-word-translation";
 import { rankUkrainianNameMatches } from "./food-name-ua-rank";
 import { ukrainianNameForProduct, ukrainianNameMatches } from "./food-name-ua-index";
+import { normalizeText } from "./food-catalog-normalization";
+import { withExactMatchesFirst } from "./food-search-exact-first";
 import { isUsOnlyPortionLabel } from "./portion-units";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
@@ -23,11 +25,14 @@ export class FoodCatalogService {
     // the page so a plain base food is not cut off before the ranking sees it.
     let named: FoodCatalogProduct[] = [];
     if (hasCyrillic(query)) {
+      // A query equal to a product's own name is that product's direct match and leads the page, before the ranking below.
+      const exact = await repository.productsByExactSearchText(normalizeText(query), NAMED_MATCH_CANDIDATES);
       const matches = ukrainianNameMatches(query, NAMED_MATCH_CANDIDATES);
       const matchOrder = new Map(matches.map((match, index) => [match.englishName, index]));
       const candidates = await repository.productsByEnglishNames(matches.map((match) => match.englishName));
       candidates.sort((a, b) => (matchOrder.get(a.name) ?? Infinity) - (matchOrder.get(b.name) ?? Infinity));
-      named = rankUkrainianNameMatches(query, candidates.map((product) => ({ ...product, nameUa: ukrainianNameForProduct(product) })));
+      const ranked = rankUkrainianNameMatches(query, candidates.map((product) => ({ ...product, nameUa: ukrainianNameForProduct(product) })));
+      named = withExactMatchesFirst(exact, ranked);
     }
     if (hasCyrillic(query) && named.length >= window) {
       const page = named.slice(offset, offset + limit);

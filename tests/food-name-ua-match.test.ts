@@ -5,15 +5,24 @@ import synonyms from '../src/modules/food-catalog/data/food-name-ua-synonyms-v1.
 
 describe('Ukrainian name matching', () => {
   it('stems expected inflections', () => {
-    for (const [words, stem] of [[['каші', 'каша', 'каш'], 'каш'], [['персики', 'персик'], 'персик'], [['сира', 'сирий', 'сирі', 'сире'], 'сир'], [['рисові'], 'рис'], [['редиска'], 'редиск'], [['маслини', 'маслина'], 'маслин'], [['гранат', 'граната'], 'гранат'], [['помідорів', 'помідори'], 'помідор']] as [string[], string][]) {
+    for (const [words, stem] of [[['каші', 'каша', 'каш'], 'каш'], [['персики', 'персик'], 'персик'], [['сира', 'сирий', 'сирі', 'сире'], 'сир'], [['рисові', 'рисовий', 'рисова', 'рисове'], 'рисов'], [['редиска'], 'редиск'], [['маслини', 'маслина'], 'маслин'], [['гранат', 'граната'], 'гранат'], [['помідорів', 'помідори'], 'помідор']] as [string[], string][]) {
       for (const word of words) expect(uaStem(word)).toBe(stem);
     }
     expect(uaStem('персиковий')).toBe('персиков');
   });
 
+  it('reduces forms of the same word to one stem, including the endings that were missed before', () => {
+    // "ої" and "ій" endings, instrumental -ом, and a soft sign before the ending.
+    expect(uaStem('яловичої')).toBe(uaStem('яловичий'));
+    expect(uaStem('молоком')).toBe(uaStem('молоко'));
+    expect(uaStem('сиром')).toBe(uaStem('сир'));
+    expect(uaStem('верхньої')).toBe(uaStem('верхній'));
+    expect(uaStem('плечова')).toBe(uaStem('плечовий'));
+  });
+
   it('normalizes and splits tokens', () => {
     expect(normalizeUaWord("Їж'якʼй")).toBe('іжяки');
-    expect(uaTokens('Каша 3, рисова!')).toEqual({ words: ['каша', 'рисова'], stems: ['каш', 'рис'] });
+    expect(uaTokens('Каша 3, рисова!')).toEqual({ words: ['каша', 'рисова'], stems: ['каш', 'рисов'] });
   });
 
   it('counts coverage in any order and reports the head word and the tier', () => {

@@ -1,7 +1,11 @@
 import synonymFile from './data/food-name-ua-synonyms-v1.json';
 
-// Inflection endings removed to reach a word's stem, longest first. Only a stem of at least three letters is kept.
-const ENDINGS = ['ями','ами','ових','евих','ого','ому','ими','іми','ові','еві','ська','ський','ське','ські','ова','ове','ий','ій','ої','ів','ей','ах','ях','ам','ям','ою','ею','ую','юю','их','іх','у','ю','а','я','и','і','е','є','о','ь'];
+// Inflection endings removed to reach a word's stem. They are normalized like the words (ї→і, й→и), so "ої" and "ій"
+// match, and sorted longest first. Only a stem of at least three letters is kept.
+// "-ов-" adjectives (рисовий, рисова, рисові) keep their "ов" in the stem: the feminine and plural endings are one letter.
+const ENDINGS = ['ями','ами','ових','евих','ого','ому','ими','іми','еві','ська','ський','ське','ські','ий','ій','ої','ів','ей','ах','ях','ам','ям','ом','ем','ою','ею','ую','юю','их','іх','у','ю','а','я','и','і','е','є','о','ь']
+  .map((ending) => normalizeUaWord(ending))
+  .sort((a, b) => b.length - a.length);
 
 /** Words of one text, with their stems, in the same order. */
 export type UaWords = { words: string[]; stems: string[] };
@@ -14,7 +18,11 @@ export function uaStem(word: string): string {
   const normalized = normalizeUaWord(word);
   if (normalized.endsWith('ии') && normalized.length - 2 >= 3) return normalized.slice(0, -2);
   for (const ending of ENDINGS) {
-    if (normalized.endsWith(ending) && normalized.length - ending.length >= 3) return normalized.slice(0, -ending.length);
+    if (normalized.endsWith(ending) && normalized.length - ending.length >= 3) {
+      const stem = normalized.slice(0, -ending.length);
+      // A soft sign left before the ending goes too: верхньої and верхній share "верхн".
+      return stem.endsWith('ь') && stem.length - 1 >= 3 ? stem.slice(0, -1) : stem;
+    }
   }
   return normalized;
 }

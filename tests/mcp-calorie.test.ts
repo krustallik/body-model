@@ -67,6 +67,9 @@ describe("MCP protocol", () => {
     for (const rule of ["WHOLE entry", "fibre", "Never invent norms", "plan", "update_entry, not delete_entry", "confirm=true", "retry in a loop"]) {
       expect(result.instructions.toLowerCase()).toContain(rule.toLowerCase());
     }
+    for (const rule of ["One entry is one food", "Estimate grams for THAT product in that size", "Use ml only for an ml product", "name_not_specific and a reason", "read message and the code"]) {
+      expect(result.instructions).toContain(rule);
+    }
   });
 
   it("falls back to the newest version for one it does not know", async () => {

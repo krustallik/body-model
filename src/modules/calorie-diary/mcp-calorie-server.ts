@@ -27,6 +27,14 @@ export const CALORIE_MCP_INSTRUCTIONS = [
   "9. On an error, do not retry in a loop. Tell the user the status and the error body in plain words. 429 means too many requests: wait the number of seconds given.",
   "10. Keep the idempotencyKey that add_entry returns: send it again only to repeat the SAME entry after a failure. A new meal gets a new key (leave it out and the server makes one).",
   "11. After a success, confirm briefly: name, kcal, fibre, meal slot, date.",
+  "12. One entry is one food; the name is the food alone. Send several foods as separate entries in one add_entries call.",
+  "13. Never put a size word (small, medium, large, extra-large) in the name; size belongs to the amount of that product.",
+  "14. Estimate grams for THAT product in that size and send unit: 'g'. There is no universal gram table: a small banana and a small egg differ. Use a portion label only when it is in the product's availablePortions.",
+  "15. Use ml only for an ml product; pc needs a portion label or the product's only portion. Never create a portion on an existing shared product; send grams instead.",
+  "16. Names must have no +, /, x3-style counts or size words. add_entries can refuse these with name_not_specific and a reason; correct the name.",
+  "17. On an error, read message and the code and act: unit_mismatch: use the product's unit; unit_needs_portion: use g or ml; portion_required: choose from availablePortions; portion_not_found: choose an available portion or use g or ml; product_not_found: search again.",
+  "18. For consistency, check the values and do not guess; for idempotency_key_payload_mismatch use a new key; for internal_error retry later.",
+  "19. If the food or quantity is unclear, ask one short question before writing.",
 ].join("\n");
 
 const DATE = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Calendar day YYYY-MM-DD in the diary's time zone." };
@@ -159,7 +167,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "add_entries",
     title: "Add several diary entries for one day",
-    description: "Adds up to 30 entries of ONE day in one call. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g', 'ml' or 'pc', value}} for a product from search_products (pc takes a portion label from availablePortions, or uses the only portion; ml is allowed for ml products); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
+    description: "Adds up to 30 entries of ONE day in one call, one food per entry. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g', 'ml' or 'pc', value}} for a product from search_products (pc takes a portion label from availablePortions, or uses the only portion; ml is allowed for ml products); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
     inputSchema: {
       type: "object",
       properties: {

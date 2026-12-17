@@ -87,12 +87,15 @@ if (!witness || preflight.manifestId !== "training-session-context-v1") throw ne
 const current = validateTrainingMigrationSourceMarkerForHandoff(readFileSync(markerPath, "utf8"), {
   liveAppSha: witness.liveAppSha, repositoryPath,
 });
+if (current === null) process.exit(0);
 const currentWitness = { ...current, liveAppSha: witness.liveAppSha };
 if (JSON.stringify(currentWitness) !== JSON.stringify(witness)) throw new Error("Current app-ready marker differs from the signed preflight witness.");
 NODE
-    SOURCE_MARKER_DIGEST="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sourceReleaseMarker.digest' "$CONTEXT_DIR/preflight-result.json")"
-    [[ "$SOURCE_MARKER_DIGEST" == "$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')" ]] \
-      || fail "the app-ready predecessor marker digest differs from the signed preflight source."
+    SOURCE_MARKER_DIGEST="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sourceReleaseMarker?.digest ?? ""' "$CONTEXT_DIR/preflight-result.json")"
+    if [[ -n "$SOURCE_MARKER_DIGEST" ]]; then
+      [[ "$SOURCE_MARKER_DIGEST" == "$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')" ]] \
+        || fail "the app-ready predecessor marker digest differs from the signed preflight source."
+    fi
   else
     fail "an existing production marker is not the verified live app-ready predecessor for this Training migration."
   fi

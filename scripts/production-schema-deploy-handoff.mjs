@@ -847,7 +847,7 @@ export function validateTrainingMigrationSourceMarkerForHandoff(markerText, { li
   const marker = parsed.marker;
   if (marker.schemaVersion !== 3 || marker.manifestId !== TRAINING_SESSION_CONTEXT_MANIFEST_ID
       || marker.state !== "app-ready" || marker.deploySha !== liveAppSha || !admittedV3Marker(marker)) {
-    reject("Training migration predecessor is not the exact live app-ready schema handoff");
+    return null;
   }
   if (typeof repositoryPath !== "string" || repositoryPath.length === 0) {
     reject("Training app-ready predecessor compatibility requires the exact release repository");

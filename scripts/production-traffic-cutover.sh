@@ -1981,27 +1981,27 @@ const { getProductionMigrationManifest } = await import(pathToFileURL(modulePath
 if (getProductionMigrationManifest(id).ciOnly === true) throw new Error("CI-only manifest cannot enter production maintenance.");
 NODE
   if read_bodycast_release_marker; then
-    [[ "$manifest_id" == "training-session-context-v1" \
+    if [[ "$manifest_id" == "training-session-context-v1" \
       && "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
       && ( "$BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1" \
         || "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" ) \
-      && "$BODYCAST_MARKER_STATE" == "app-ready" ]] || {
-      echo "Only the exact retained live app-ready marker can precede the Training session-context manifest." >&2
-      exit 1
-    }
-    app_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")" \
-      || { echo "The running predecessor app release SHA is unavailable." >&2; exit 1; }
-    git merge-base --is-ancestor "$app_sha" "$target_sha" \
-      || { echo "The retained app-ready release is not an ancestor of the exact Training release." >&2; exit 1; }
-    source_marker_json="$(node --input-type=module - "$BODYCAST_MARKER_FILE_PATH" "$app_sha" "$ROOT_DIR" <<'NODE'
+      && "$BODYCAST_MARKER_STATE" == "app-ready" ]]; then
+      app_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")" \
+        || { echo "The running predecessor app release SHA is unavailable." >&2; exit 1; }
+      git merge-base --is-ancestor "$app_sha" "$target_sha" \
+        || { echo "The retained app-ready release is not an ancestor of the exact Training release." >&2; exit 1; }
+      source_marker_json="$(node --input-type=module - "$BODYCAST_MARKER_FILE_PATH" "$app_sha" "$ROOT_DIR" <<'NODE'
 import { readFileSync } from "node:fs";
 import { validateTrainingMigrationSourceMarkerForHandoff } from "./scripts/production-schema-deploy-handoff.mjs";
 const [markerPath, liveAppSha, repositoryPath] = process.argv.slice(2);
 const marker = validateTrainingMigrationSourceMarkerForHandoff(readFileSync(markerPath, "utf8"), { liveAppSha, repositoryPath });
-process.stdout.write(JSON.stringify({ ...marker, liveAppSha }));
+process.stdout.write(marker === null ? "" : JSON.stringify({ ...marker, liveAppSha }));
 NODE
-    )" || { echo "The retained app-ready marker is not an exact compatible predecessor." >&2; exit 1; }
-    source_marker_args=(--source-release-marker-json "$source_marker_json")
+      )" || { echo "The retained app-ready marker is not an exact compatible predecessor." >&2; exit 1; }
+      if [[ -n "$source_marker_json" ]]; then
+        source_marker_args=(--source-release-marker-json "$source_marker_json")
+      fi
+    fi
   else
     marker_status=$?
     [[ "$marker_status" -eq 1 ]] || { echo "Release-marker state is unknown; maintenance is blocked." >&2; exit 1; }

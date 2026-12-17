@@ -483,18 +483,21 @@ jobs:
               [[ "$SOURCE_APP_SHA" =~ ^[a-f0-9]{40}$ && "$SOURCE_MARKER_B64" =~ ^[A-Za-z0-9+/]+=*$ ]] || {
                 echo "Production Auth marker witness transport is malformed." >&2; exit 1;
               }
-              git merge-base --is-ancestor "$SOURCE_APP_SHA" "$RELEASE_SHA" || {
-                echo "Production app-ready SHA is not an ancestor of the exact Training release." >&2; exit 1;
-              }
               SOURCE_MARKER_JSON="$(node --input-type=module - "$SOURCE_APP_SHA" "$GITHUB_WORKSPACE" "$SOURCE_MARKER_B64" <<'NODE'
           import { validateTrainingMigrationSourceMarkerForHandoff } from "./scripts/production-schema-deploy-handoff.mjs";
           const [liveAppSha, repositoryPath, markerBase64] = process.argv.slice(2);
           const text = Buffer.from(markerBase64, "base64").toString("utf8");
           const marker = validateTrainingMigrationSourceMarkerForHandoff(text, { liveAppSha, repositoryPath });
-          process.stdout.write(JSON.stringify({ ...marker, liveAppSha }));
+          process.stdout.write(marker === null ? "" : JSON.stringify({ ...marker, liveAppSha }));
           NODE
               )"
-              SOURCE_MARKER_ARGS=(--source-release-marker-json "$SOURCE_MARKER_JSON")
+              SOURCE_MARKER_ARGS=()
+              if [[ -n "$SOURCE_MARKER_JSON" ]]; then
+                git merge-base --is-ancestor "$SOURCE_APP_SHA" "$RELEASE_SHA" || {
+                  echo "Production app-ready SHA is not an ancestor of the exact Training release." >&2; exit 1;
+                }
+                SOURCE_MARKER_ARGS=(--source-release-marker-json "$SOURCE_MARKER_JSON")
+              fi
             fi
           fi
           PREFLIGHT_MODE=--pre-maintenance

@@ -35,6 +35,12 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (error instanceof Error && error.name === "DiaryVariantEntryError") {
       return Response.json({ error: "entry_variant_locked" }, { status: 422 });
     }
+    if (error instanceof Error && error.name === "DiaryPatchConflictError") {
+      return Response.json({ error: "conflicting_patch" }, { status: 422 });
+    }
+    if (error instanceof Error && error.name === "DiaryCatalogPortionUnavailableError") {
+      return Response.json({ error: "catalog_portion_unavailable" }, { status: 422 });
+    }
     if (error instanceof Error && error.name === "DiaryVariantUnitError") {
       return Response.json({ error: "catalog_unit_mismatch" }, { status: 422 });
     }

@@ -1796,6 +1796,7 @@ model CalorieAgentKey {
   createdAt  DateTime  @default(now()) @db.Timestamptz(3)
   lastUsedAt DateTime? @db.Timestamptz(3)
   revokedAt  DateTime? @db.Timestamptz(3)
+  sealedToken String?
   Profile    Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@index([profileId, revokedAt])

@@ -5,6 +5,7 @@ import { PrismaFoodCatalogRepository } from "@/modules/food-catalog/food-catalog
 import { readFibreTracking } from "./fibre-tracking";
 import { isMealSlot } from "./meal-slots";
 import type { AgentEntryPatchInput, DiaryCreateInput, DiaryEntryDto, DiaryPatchInput, DiaryQuickCreateInput, DiaryTotals } from "./calorie-diary.schema";
+import { isUsOnlyPortionLabel } from "@/modules/food-catalog/portion-units";
 import { unitBasis, type Unit } from "./units";
 
 import { diaryTotals as totals } from "./calorie-diary.totals";
@@ -45,6 +46,10 @@ export class DiaryPortionEntryError extends Error {
   constructor() { super("only a portion entry has a portion count"); this.name = "DiaryPortionEntryError"; }
 }
 
+export class DiaryPatchConflictError extends Error {
+  constructor() { super("a portion switch cannot be combined with an amount, a portion count or a catalog source"); this.name = "DiaryPatchConflictError"; }
+}
+
 // The newest entry of one food: what it was logged as. amount is grams (or millilitres) in total, portionCount is set for a portion.
 export type DiaryLastEntry = {
   amount: number;
@@ -82,6 +87,30 @@ export const isQuickSource = (source: string): boolean => source === "quick" || 
 
 function roundAmount(value: number): number {
   return Math.round(value * 100) / 100;
+}
+
+// The catalog product an entry was logged from. Entries keep no catalog id, so the match is the food's own identity:
+// its name and unit, with its barcode when it has one (one barcode is one product) or its brand when it has none.
+async function catalogProductForEntry(db: Prisma.TransactionClient, profileId: number, entry: { name: string; brand: string | null; barcode: string | null; unit: string }): Promise<string | null> {
+  const identity = entry.barcode === null
+    ? Prisma.sql`p.barcode IS NULL AND p.brand IS NOT DISTINCT FROM ${entry.brand}`
+    : Prisma.sql`p.barcode = ${entry.barcode}`;
+  const rows = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    SELECT p.id AS "id" FROM food_catalog_products p
+    WHERE p.duplicate_of IS NULL AND p.name = ${entry.name} AND p.unit = ${entry.unit}
+      AND (p.profile_id IS NULL OR p.profile_id = ${profileId}) AND ${identity}
+    ORDER BY (p.profile_id IS NULL) DESC, p.id
+    LIMIT 1
+  `);
+  return rows[0]?.id ?? null;
+}
+
+// The portions of the entry's own catalog product, in sort order. Only grams and millilitres foods have portions here.
+async function catalogPortionsOf(db: Prisma.TransactionClient, productId: string): Promise<Array<{ sortOrder: number; label: string; amount: number }>> {
+  const rows = await db.$queryRaw<Array<{ sortOrder: number; label: string; amount: number }>>(Prisma.sql`
+    SELECT sort_order AS "sortOrder", label, amount FROM food_catalog_portions WHERE product_id = ${productId} ORDER BY sort_order
+  `);
+  return rows.filter((portion) => !isUsOnlyPortionLabel(portion.label));
 }
 
 function amountValue(per: number | null, amount: number, basis: number): number | null {
@@ -205,7 +234,7 @@ export class CalorieDiaryRepository {
         carbsG: row.carbsGPer100,
         fibreG: row.fibreGPer100,
         fibreUntracked: row.fibreUntracked,
-        ...(id ? { portions: portions.filter((portion) => portion.productId === id).map(({ sortOrder, label, amount }) => ({ sortOrder, label, amount })) } : {}),
+        ...(id ? { portions: portions.filter((portion) => portion.productId === id && !isUsOnlyPortionLabel(portion.label)).map(({ sortOrder, label, amount }) => ({ sortOrder, label, amount })) } : {}),
         ...(lastEntry ? { lastEntry } : {}),
       };
     });
@@ -301,14 +330,40 @@ export class CalorieDiaryRepository {
       return await this.client.$transaction(async (tx) => {
         const current = await tx.calorieDiaryEntry.findUnique({
           where: { profileId_id: { profileId, id } },
-          select: { source: true, unit: true, portionAmount: true },
+          select: { source: true, unit: true, amount: true, portionAmount: true, name: true, brand: true, barcode: true },
         });
         if (!current) return null;
         const data: Prisma.CalorieDiaryEntryUpdateInput = {};
         if (patch.mealSlot !== undefined) data.mealSlot = patch.mealSlot;
+        if (patch.portion !== undefined) {
+          // A portion switch sets the whole measure: only a grams amount may come with the switch back to grams.
+          if (patch.portion === null ? patch.portionCount !== undefined || patch.catalogProductId !== undefined : patch.amount !== undefined || patch.portionCount !== undefined || patch.catalogProductId !== undefined) {
+            throw new DiaryPatchConflictError();
+          }
+          if (isQuickSource(current.source)) throw new DiaryQuickEntryAmountError();
+          if (patch.portion === null) {
+            if (current.portionAmount !== null) {
+              // Back to grams: the entry keeps its total amount unless a new one is sent.
+              data.portionLabel = null;
+              data.portionAmount = null;
+              data.portionCount = null;
+              if (patch.amount === undefined) data.amount = current.amount;
+            }
+          } else {
+            if (current.unit !== "g" && current.unit !== "ml") throw new DiaryVariantUnitError();
+            const productId = await catalogProductForEntry(tx, profileId, { name: current.name, brand: current.brand, barcode: current.barcode, unit: current.unit });
+            const option = productId ? (await catalogPortionsOf(tx, productId)).find((portion) => portion.sortOrder === patch.portion?.sortOrder) : undefined;
+            if (!option) throw new DiaryCatalogPortionUnavailableError();
+            data.portionLabel = option.label;
+            data.portionAmount = option.amount;
+            data.portionCount = patch.portion.count;
+            data.amount = roundAmount(option.amount * patch.portion.count);
+          }
+        }
         if (patch.amount !== undefined) {
           if (isQuickSource(current.source)) throw new DiaryQuickEntryAmountError();
-          if (current.portionAmount !== null) throw new DiaryPortionAmountError();
+          // A portion entry keeps its amount from its portion count; only a switch back to grams may set it.
+          if (current.portionAmount !== null && patch.portion !== null) throw new DiaryPortionAmountError();
           data.amount = patch.amount;
         }
         if (patch.catalogProductId !== undefined) {
@@ -360,6 +415,18 @@ export class CalorieDiaryRepository {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") return null;
       throw error;
     }
+  }
+
+  // The portions an entry can switch to: its own catalog food's portions. null when the entry does not exist.
+  async portionsForEntry(profileId: number, id: number): Promise<Array<{ sortOrder: number; label: string; amount: number }> | null> {
+    const entry = await this.client.calorieDiaryEntry.findUnique({
+      where: { profileId_id: { profileId, id } },
+      select: { source: true, name: true, brand: true, barcode: true, unit: true },
+    });
+    if (!entry) return null;
+    if (isQuickSource(entry.source) || (entry.unit !== "g" && entry.unit !== "ml")) return [];
+    const productId = await catalogProductForEntry(this.client, profileId, entry);
+    return productId ? catalogPortionsOf(this.client, productId) : [];
   }
 
   async entryById(profileId: number, id: number): Promise<DiaryEntryDto | null> {

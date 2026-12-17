@@ -98,6 +98,9 @@ export const DiaryListQuerySchema = z.object({ date: DiaryDateSchema }).strict()
 export const DiaryPatchSchema = z.object({
   amount: z.number().finite().positive().max(1_000_000).optional(),
   portionCount: z.number().finite().positive().max(1000).optional(),
+  // Switches the entry to a catalog portion of its own food (sortOrder from the entry's portions) for this many portions,
+  // or with null back to grams or millilitres, keeping its total amount unless amount is sent with it.
+  portion: z.object({ sortOrder: z.number().int().min(0).max(1000), count: z.number().finite().positive().max(1000) }).strict().nullable().optional(),
   mealSlot: MealSlotSchema.optional(),
   catalogProductId: z.string().trim().min(1).max(240).optional(),
   name: z.string().trim().min(1).max(200).optional(),

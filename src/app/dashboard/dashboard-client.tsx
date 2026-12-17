@@ -332,7 +332,16 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
             <p className={styles.eyebrow}>{uk ? "Запис за день" : "Today’s record"}</p>
             <h2>{uk ? "Показники" : "Measurements"}</h2>
           </div>
-          <span>{uk ? "Дані здоров’я та активності" : "Health and activity data"}</span>
+          <div className={styles.ledgerMeta}>
+            <span>{uk ? "Дані здоров’я та активності" : "Health and activity data"}</span>
+            {dashboard.healthSyncPreferences?.healthSyncEnabled && (
+              <time dateTime={dashboard.lastSync.at ?? undefined}>
+                {dashboard.lastSync.at === null
+                  ? (uk ? "Синхронізація з телефоном ще не відбувалася" : "No phone sync yet")
+                  : (uk ? `Остання синхронізація з телефоном: ${formatDateTime(dashboard.lastSync.at, intlLocale)}` : `Last phone sync: ${formatDateTime(dashboard.lastSync.at, intlLocale)}`)}
+              </time>
+            )}
+          </div>
         </div>
         <div className={styles.metricGroups} role="group" aria-label={uk ? "Денні показники" : "Daily measurements"}>
           {groupedMetrics.map(({ key: groupKey, label: groupLabel, metrics }) => (

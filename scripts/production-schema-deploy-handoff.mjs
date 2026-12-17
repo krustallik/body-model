@@ -82,6 +82,9 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
       "dbbe9e8ef0ec884c4dc0155ee0eabfec66881f5f",
       // Reviewed origin: the schema of main before the food word translation tables (fibre release c7802394).
       "c7802394cabd922dd0c3d8668fb1fced63a95536",
+      // Reviewed origin: the schema of main with the food word translation tables (migrations 20261215190000-20261215190200);
+      // the sealed agent key migration 20261216120000 is applied from it.
+      "bc97ba6cbb3ceee580117fcc49a7d42a4af12e25",
     ]),
     deployBlob: Object.freeze([
       "23a066f6f29d621e3cfeb4141703357fef2c67fd",
@@ -92,6 +95,8 @@ const TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS = Object.freeze({
       "c7802394cabd922dd0c3d8668fb1fced63a95536",
       // Reviewed: adds the food word translation glossary tables and their indexes (migrations 20261215190000-20261215190200).
       "bc97ba6cbb3ceee580117fcc49a7d42a4af12e25",
+      // Reviewed: adds the sealed copy of each calorie agent key (migration 20261216120000_calorie_agent_key_sealed_token).
+      "af08b5239cf74f1063fd495e21d597e31390a109",
     ]),
   }),
   "src/app/training/exercise-images.ts": Object.freeze({

@@ -2,6 +2,7 @@ import { useRef, useState, PointerEvent as ReactPointerEvent } from "react";
 import { classifyPointerSwipe, isEditableSwipeTarget } from "@/app/training/horizontal-swipe";
 import { FibreInline } from "./diary-fibre";
 import { DisplayValue, type Entry, Icon, ICON_PENCIL, ICON_TRASH } from "./diary-shared";
+import { portionUnitName } from "@/modules/food-catalog/portion-units";
 import styles from "./diary.module.css";
 import { unitLabel } from "./diary-shared";
 
@@ -21,7 +22,7 @@ export function EntryRow({ entry, uk, intlLocale, unavailableLabel, open, onOpen
   const gesture = useRef<{ id: number; startX: number; startY: number; base: number; width: number; moved: boolean } | null>(null);
   const offset = drag ?? (open ? -ACTION_WIDTH : 0);
   const format = (value: number) => new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(value);
-  const amountText = `${entry.portionLabel ? `${format(entry.portionCount ?? 0)} × ${entry.portionLabel} · ` : ""}${format(entry.amount)} ${unitLabel(entry.unit, uk)}`;
+  const amountText = `${entry.portionLabel ? `${format(entry.portionCount ?? 0)} × ${portionUnitName(entry.portionLabel, uk)} · ` : ""}${format(entry.amount)} ${unitLabel(entry.unit, uk)}`;
 
   function travel(dx: number, current: { base: number; width: number }): number {
     return Math.max(-current.width, Math.min(0, current.base + dx));

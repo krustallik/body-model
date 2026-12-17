@@ -6,8 +6,9 @@ import { AgentKeysPanel } from "@/app/calorie-diary/diary-agent-keys";
 const TOKEN = "bc_agent_look.secretvalue";
 const written: string[] = [];
 let posts = 0;
-let listed: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null }> = [];
+let listed: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; canCopy?: boolean }> = [];
 const deletes: string[] = [];
+const revealed: string[] = [];
 
 function respond(body: unknown, status = 200) {
   return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -18,7 +19,13 @@ beforeEach(() => {
   posts = 0;
   listed = [];
   deletes.length = 0;
-  vi.stubGlobal("fetch", vi.fn((_url: string, init?: RequestInit) => {
+  revealed.length = 0;
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (url.endsWith("/reveal")) {
+      const { id } = JSON.parse(String(init?.body)) as { id: string };
+      revealed.push(id);
+      return respond({ token: TOKEN });
+    }
     if (init?.method === "DELETE") {
       const { id } = JSON.parse(String(init.body)) as { id: string };
       deletes.push(id);
@@ -129,7 +136,106 @@ describe("AgentKeysPanel", () => {
     await waitFor(() => expect(written).toHaveLength(1));
     expect(written[0]).not.toContain(TOKEN);
     expect(written[0]).toContain("РЕЖИМИ РОБОТИ");
-    expect(posts).toBe(1);
+    // The connector prompt has no key, so pressing it never makes one.
+    expect(posts).toBe(0);
+  });
+
+  describe("when a key already exists", () => {
+    const existing = { id: "k9", name: "Coach", createdAt: "2026-12-12T10:00:00Z", lastUsedAt: null, revokedAt: null };
+
+    it("makes no key without asking: the first key is made automatically when none exists", async () => {
+      render(<AgentKeysPanel uk />);
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(posts).toBe(1);
+    });
+
+    it("asks before making another key, and says what happens to the old one", async () => {
+      listed = [existing];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain("Створити ще один ключ?");
+      expect(dialog.textContent).toContain("Старий ключ");
+      expect(dialog.textContent).toContain("доки ви його не видалите");
+      expect(posts).toBe(0);
+      expect(written).toHaveLength(0);
+    });
+
+    it("yes: makes the new key and copies the prompt with it", async () => {
+      listed = [existing];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Так, створити новий" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(posts).toBe(1);
+      expect(written[0]).toContain(TOKEN);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("no: copies only the prompt with a placeholder and makes no key", async () => {
+      listed = [existing];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Ні" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(posts).toBe(0);
+      expect(written[0]).toContain("збережений ключ");
+      expect(written[0]).not.toContain(TOKEN);
+      expect(await screen.findByText(/Промпт скопійовано без нового ключа/)).toBeTruthy();
+    });
+
+    it("the connector link asks too, and no does not copy a link without its key", async () => {
+      listed = [existing];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати посилання конектора" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain("Створити ще один ключ?");
+      fireEvent.click(screen.getByRole("button", { name: "Ні" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(posts).toBe(0);
+      expect(written).toHaveLength(0);
+    });
+
+    it("no: with a sealed copy, copies the prompt with that key again and makes no key", async () => {
+      listed = [{ ...existing, canCopy: true }];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
+      expect((await screen.findByRole("dialog")).textContent).toContain("«Coach»");
+      fireEvent.click(screen.getByRole("button", { name: "Ні" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(revealed).toEqual(["k9"]);
+      expect(written[0]).toContain(TOKEN);
+      expect(posts).toBe(0);
+    });
+
+    it("no: with a sealed copy, copies the connector link with that key and makes no key", async () => {
+      listed = [{ ...existing, canCopy: true }];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати посилання конектора" }));
+      await screen.findByRole("dialog");
+      fireEvent.click(screen.getByRole("button", { name: "Ні" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(written[0]).toBe(`${window.location.origin}/mcp/${TOKEN}`);
+      expect(posts).toBe(0);
+    });
+
+    it("the connector prompt never asks and never makes a key", async () => {
+      listed = [existing];
+      render(<AgentKeysPanel uk />);
+      await screen.findByText("Coach");
+      fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт для конектора" }));
+      await waitFor(() => expect(written).toHaveLength(1));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(posts).toBe(0);
+    });
   });
 
   it("explains both ways to connect, for an agent with code and for free Claude without code", () => {

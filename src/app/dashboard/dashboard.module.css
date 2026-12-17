@@ -107,6 +107,11 @@
 .ledgerHeading .eyebrow { margin-bottom: 0.35rem; }
 .ledgerHeading h2 { margin: 0; font-size: clamp(1.45rem, 2.2vw, 2rem); letter-spacing: -0.015em; }
 .ledgerHeading > span { color: var(--muted); font-size: 0.8125rem; }
+.ledgerMeta { display: grid; justify-items: end; gap: 0.2rem; text-align: right; }
+.ledgerMeta span, .ledgerMeta time { color: var(--muted); font-size: 0.8125rem; }
+@media (max-width: 760px) {
+  .ledgerMeta { justify-items: start; text-align: left; }
+}
 .metricGroups {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

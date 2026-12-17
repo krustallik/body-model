@@ -119,10 +119,14 @@
 .searchTrigger svg { flex: 0 0 auto; }
 .scanButton { position: absolute; right: .3rem; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 2.75rem; min-height: 2.75rem; padding: 0; color: var(--text-secondary); background: transparent; border: 0; border-radius: .5rem; cursor: pointer; }
 .scanButton:hover { color: var(--text); background: var(--surface-2); }
-.scanAction { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 3.25rem; padding: .7rem 1.1rem; color: var(--primary-strong); background: color-mix(in srgb, var(--primary) 12%, var(--surface-1)); border: 1px solid var(--primary); border-radius: .8rem; font: inherit; font-size: 1rem; font-weight: 700; white-space: nowrap; cursor: pointer; }
-.scanAction:hover { background: color-mix(in srgb, var(--primary) 20%, var(--surface-1)); }
+.searchField .searchTrigger { padding-right: 3.4rem; }
 .quickMacroButton { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 3.25rem; padding: .7rem 1.1rem; white-space: nowrap; border-radius: .8rem; font: inherit; font-size: 1rem; font-weight: 700; text-align: center; cursor: pointer; color: var(--primary-strong); background: color-mix(in srgb, var(--primary) 12%, var(--surface-1)); border: 1px solid var(--primary); }
 .quickMacroButton:hover { background: color-mix(in srgb, var(--primary) 20%, var(--surface-1)); }
+.newProductButton { display: flex; align-items: center; justify-content: center; gap: .5rem; min-height: 3.25rem; padding: .7rem 1.1rem; white-space: nowrap; border-radius: .8rem; font: inherit; font-size: 1rem; font-weight: 700; text-align: center; cursor: pointer; color: var(--text); background: var(--elevated); border: 1px solid var(--border-strong); }
+.newProductButton:hover { border-color: var(--primary); color: var(--primary-strong); }
+.lastEntry { display: block; margin-top: .15rem; color: var(--text-muted); font-size: .84rem; }
+.barcodeField { display: grid; gap: .3rem; color: var(--text-secondary); font-size: .88rem; font-weight: 600; }
+.barcodeField input { padding-right: 3.2rem; }
 
 .content { display: grid; gap: 1rem; }
 .entriesPanel { min-width: 0; }
@@ -131,6 +135,9 @@
 .sectionHeading p { margin: .25rem 0 0; color: var(--text-muted); font-size: .87rem; }
 .fieldLabel { display: block; color: var(--text-secondary); font-size: .87rem; font-weight: 600; }
 .status { color: var(--text-secondary); font-size: .9rem; }
+.loadingStatus { display: flex; align-items: center; gap: .55rem; }
+.searchSpinner { display: inline-block; flex: 0 0 auto; width: 1rem; height: 1rem; border: .14rem solid var(--border-strong); border-top-color: var(--primary); border-radius: 50%; animation: searchSpinnerTurn .8s linear infinite; vertical-align: -.16em; }
+@keyframes searchSpinnerTurn { to { transform: rotate(360deg); } }
 .hint { margin: 0; color: var(--text-muted); font-size: .82rem; }
 .error { margin: .8rem 1.2rem; padding: .65rem .75rem; color: #ffd2d2; background: color-mix(in srgb, var(--danger) 12%, var(--surface-1)); border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent); border-radius: .55rem; }
 .textButton { min-height: 2.75rem; padding: .2rem .25rem; color: var(--primary-strong); background: none; border: 0; text-decoration: underline; text-underline-offset: .15em; }
@@ -305,6 +312,8 @@
 /* A small or medium screen keeps the title centred on top, with the streak and the date picker side by side under it,
    stretched over the full width like the day total below. */
 @media (min-width: 621px) and (max-width: 1099px) {
+  .actionBar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .actionBar .searchField { grid-column: 1 / -1; }
   .topTools { display: flex; align-items: stretch; gap: .75rem; width: 100%; margin-bottom: 1rem; }
   .topTools .streak { flex: 1 1 0; width: auto; max-width: none; min-width: 0; margin: 0; padding: .45rem .95rem; gap: .65rem; }
   .topTools .streak .flame { max-width: 2.6rem; max-height: 2.6rem; }
@@ -319,8 +328,9 @@
   .navRow { align-items: start; flex-direction: column; margin-bottom: 1.6rem; }
   .navRow > nav { align-self: stretch; }
   .streak { gap: .7rem; padding: .7rem .85rem; }
-  .actionBar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .actionBar { grid-template-columns: minmax(0, 1fr); }
   .searchField { grid-column: 1 / -1; }
+  .newProductButton { grid-column: 1 / -1; min-height: 3rem; }
   .dayBar { width: 100%; gap: .35rem; }
   .datePicker { flex: 1; min-width: 0; }
   .dateButton { width: 100%; min-width: 0; }
@@ -358,6 +368,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .page * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  .searchSpinner { animation: none; }
   .flame[data-flicker] svg,.flame[data-state="crying"] svg,.smoke,.ember { animation: none; }
   .tear { animation: none; opacity: 1; transform: translateY(1.5px); }
 }

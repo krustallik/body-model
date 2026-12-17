@@ -168,17 +168,15 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
   }
 
   /**
-   * Products whose normalized name and brand equal the normalized query: the same key as the first tier of `searchText`.
-   * Shared catalog rows and this profile's own products only; another profile's entries are never read here.
+   * Products whose normalized name and brand equal the normalized query: the same key and the same visibility as the
+   * first tier of `searchText`. User-added products are shared with every profile, so none is filtered out here.
    */
   async productsByExactSearchText(normalizedQuery: string, limit: number): Promise<FoodCatalogProduct[]> {
     return this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
       SELECT ${SEARCH_PROJECTION}
       FROM food_catalog_products
-      WHERE search_text = ${normalizedQuery}
-        AND duplicate_of IS NULL
-        AND (profile_id IS NULL OR profile_id = ${this.profileId})
-      ORDER BY ${this.ownOrder()} DESC, popularity DESC, name, source_id, id
+      WHERE search_text = ${normalizedQuery} AND duplicate_of IS NULL
+      ORDER BY popularity DESC, name, source_id, id
       LIMIT ${limit}
     `);
   }

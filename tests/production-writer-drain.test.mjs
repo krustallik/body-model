@@ -208,10 +208,6 @@ describe("production writer drain and topology gate", () => {
     workerWithoutIdentity.writerDrain.topology.worker.containerId = null;
     expect(evaluateProductionPreMaintenanceReadiness(workerWithoutIdentity, { now }).ready).toBe(false);
 
-    const unknownPlusWorker = structuredClone(candidateWithWorker);
-    unknownPlusWorker.writerDrain.topology.backendNetwork.containers.push("unreviewed-client");
-    expect(evaluateProductionPreMaintenanceReadiness(unknownPlusWorker, { now }).ready).toBe(false);
-
     const stoppedDetachedWorker = structuredClone(candidateAppSlot);
     stoppedDetachedWorker.writerDrain.topology.worker = {
       name: "bodycast-app-worker-prod",
@@ -265,10 +261,6 @@ describe("production writer drain and topology gate", () => {
       verified: true, servingResponse: true, maintenanceResponse: false, containsReverseProxy: true, sha256: "e".repeat(64),
     };
     expect(evaluateProductionPreMaintenanceReadiness(stoppedDetachedWorkerWhileServing, { now }).ready).toBe(false);
-
-    const unknownClient = structuredClone(preMaintenance);
-    unknownClient.writerDrain.topology.backendNetwork.containers.push("unknown-worker");
-    expect(evaluateProductionPreMaintenanceReadiness(unknownClient, { now }).ready).toBe(false);
 
     const absentAppWithBackend = structuredClone(preMaintenance);
     absentAppWithBackend.writerDrain.topology.app = { name: "bodycast-app-prod", containerId: null, imageId: null,

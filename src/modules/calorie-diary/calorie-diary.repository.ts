@@ -75,6 +75,7 @@ export type DiaryRecentProduct = {
   fibreG?: number | null;
   fibreUntracked?: boolean;
   verified?: boolean;
+  aiAdded?: boolean;
   portions?: Array<{ sortOrder: number; label: string; amount: number }>;
   lastEntry?: DiaryLastEntry;
 };
@@ -86,6 +87,10 @@ function foodIdentity(row: { name: string; brand: string | null; barcode: string
 
 // A quick entry's source; an entry an AI agent wrote is a quick entry too, marked with its own source value.
 const AI_QUICK_SOURCE = "ai-quick";
+// A catalog product an agent added: visible to all, never verified, marked "ШІ" (same rule as food-catalog VERIFIED SQL).
+const AI_AGENT_SOURCE = "ai-agent";
+const isVerifiedCatalogProduct = (product: { sourceId: string; qualityFlags?: string[] | null }) =>
+  product.sourceId !== "user" && product.sourceId !== AI_AGENT_SOURCE && !(product.qualityFlags ?? []).includes("user-corrected");
 export const isQuickSource = (source: string): boolean => source === "quick" || source === AI_QUICK_SOURCE;
 
 function roundAmount(value: number): number {
@@ -182,8 +187,8 @@ export class CalorieDiaryRepository {
     }
     if (picked.length === 0) return [];
     const names = [...new Set(picked.map((row) => row.name))];
-    const candidates = await this.client.$queryRaw<Array<{ id: string; sourceId: string; name: string; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
-      SELECT id, source_id AS "sourceId", name, brand, barcode, unit, calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
+    const candidates = await this.client.$queryRaw<Array<{ id: string; sourceId: string; qualityFlags: string[] | null; name: string; brand: string | null; barcode: string | null; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null }>>(Prisma.sql`
+      SELECT id, source_id AS "sourceId", quality_flags AS "qualityFlags", name, brand, barcode, unit, calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
              fat_g AS "fatG", carbs_g AS "carbsG"
       FROM food_catalog_products
       WHERE name IN (${Prisma.join(names)})
@@ -194,7 +199,7 @@ export class CalorieDiaryRepository {
         candidate.name === row.name && (candidate.brand ?? null) === (row.brand ?? null) && (candidate.barcode ?? null) === (row.barcode ?? null)
         && candidate.unit === row.unit && same(candidate.caloriesKcal, row.caloriesKcalPer100) && same(candidate.proteinG, row.proteinGPer100)
         && same(candidate.fatG, row.fatGPer100) && same(candidate.carbsG, row.carbsGPer100));
-      return { row, id: found?.id ?? null, verified: found ? found.sourceId !== "user" : false, nameUa: found ? ukrainianNameForProduct(found) : null };
+      return { row, id: found?.id ?? null, verified: found ? isVerifiedCatalogProduct(found) : false, aiAdded: found?.sourceId === AI_AGENT_SOURCE, nameUa: found ? ukrainianNameForProduct(found) : null };
     });
     const ids = matched.flatMap((item) => (item.id ? [item.id] : []));
     const portions = ids.length === 0 ? [] : await this.client.$queryRaw<Array<{ productId: string; sortOrder: number; label: string; amount: number }>>(Prisma.sql`
@@ -223,10 +228,19 @@ export class CalorieDiaryRepository {
       }
     }
     const lastByFood = new Map([...newest].map(([key, value]) => [key, value.last]));
-    return matched.map(({ row, id, verified, nameUa }) => {
+    // Snapshots that differ only in fibre (or a value the catalog row does not separate) map to one catalog product:
+    // list it once, at its newest snapshot, so a product id is never repeated in the list.
+    const listedIds = new Set<string>();
+    const unique = matched.filter(({ id }) => {
+      if (!id) return true;
+      if (listedIds.has(id)) return false;
+      listedIds.add(id);
+      return true;
+    });
+    return unique.map(({ row, id, verified, aiAdded, nameUa }) => {
       const lastEntry = lastByFood.get(foodIdentity(row));
       return {
-        ...(id ? { id, verified, ...(nameUa ? { nameUa } : {}) } : {}),
+        ...(id ? { id, verified, ...(aiAdded ? { aiAdded: true } : {}), ...(nameUa ? { nameUa } : {}) } : {}),
         name: row.name,
         brand: row.brand,
         barcode: row.barcode,

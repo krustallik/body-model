@@ -145,6 +145,43 @@ describe("calorie diary recent foods", () => {
     ]);
   });
 
+  it("lists a catalog product once when two snapshots of it differ only in fibre", async () => {
+    const egg = { name: "Egg, whole, raw, fresh", brand: null, barcode: null, unit: "g", caloriesKcalPer100: 143, proteinGPer100: 12.6, fatGPer100: 9.5, carbsGPer100: 0.7 };
+    const client = {
+      calorieDiaryEntry: { findMany: vi.fn()
+        .mockResolvedValueOnce([{ ...egg, id: 70, fibreGPer100: 0, fibreUntracked: false }, { ...egg, id: 69, fibreGPer100: null, fibreUntracked: true }])
+        .mockResolvedValueOnce([]) },
+      $queryRaw: vi.fn()
+        .mockResolvedValueOnce([{ id: "user:1:egg", sourceId: "user", qualityFlags: null, name: "Egg, whole, raw, fresh", brand: null, barcode: null, unit: "g", caloriesKcal: 143, proteinG: 12.6, fatG: 9.5, carbsG: 0.7 }])
+        .mockResolvedValueOnce([]),
+    };
+    const recent = await new CalorieDiaryRepository(client as never).recent(17);
+    expect(recent.map((product) => product.id)).toEqual(["user:1:egg"]);
+    expect(recent[0]).toMatchObject({ name: "Egg, whole, raw, fresh", verified: false });
+  });
+
+  it("marks an agent-added food as AI and not verified, and a user-corrected food as not verified", async () => {
+    const ai = { name: "Kefir QA", brand: null, barcode: null, unit: "g", caloriesKcalPer100: 60, proteinGPer100: 3, fatGPer100: 3, carbsGPer100: 4 };
+    const corrected = { name: "Milk", brand: null, barcode: null, unit: "g", caloriesKcalPer100: 64, proteinGPer100: 3.4, fatGPer100: 3.6, carbsGPer100: 4.8 };
+    const client = {
+      calorieDiaryEntry: { findMany: vi.fn()
+        .mockResolvedValueOnce([{ ...ai, id: 61 }, { ...corrected, id: 60 }])
+        .mockResolvedValueOnce([]) },
+      $queryRaw: vi.fn()
+        .mockResolvedValueOnce([
+          { id: "ai:abc", sourceId: "ai-agent", qualityFlags: ["ai-added"], name: "Kefir QA", brand: null, barcode: null, unit: "g", caloriesKcal: 60, proteinG: 3, fatG: 3, carbsG: 4 },
+          { id: "usda:1", sourceId: "usda-sr-legacy", qualityFlags: ["user-corrected"], name: "Milk", brand: null, barcode: null, unit: "g", caloriesKcal: 64, proteinG: 3.4, fatG: 3.6, carbsG: 4.8 },
+        ])
+        .mockResolvedValueOnce([]),
+    };
+    const recent = await new CalorieDiaryRepository(client as never).recent(17);
+    expect(recent).toEqual([
+      expect.objectContaining({ id: "ai:abc", name: "Kefir QA", verified: false, aiAdded: true }),
+      expect.objectContaining({ id: "usda:1", name: "Milk", verified: false }),
+    ]);
+    expect(recent[1]).not.toHaveProperty("aiAdded");
+  });
+
   it("prefills each recent food from its newest entry by diary day, then logging time, and matches by barcode or name and brand", async () => {
     const oats = { name: "Oats", brand: "Brand", barcode: null, unit: "g", caloriesKcalPer100: 380, proteinGPer100: 13, fatGPer100: 7, carbsGPer100: 68 };
     const yogurt = { name: "Yogurt", brand: null, barcode: "4820000000017", unit: "g", caloriesKcalPer100: 60, proteinGPer100: 4, fatGPer100: 2, carbsGPer100: 6 };

@@ -40,6 +40,13 @@ describe("agent connection prompt", () => {
 describe("agent rules", () => {
   const rules = buildAgentRules();
 
+  it("splits several foods into separate entries without a key", () => {
+    expect(rules).toContain("запиши кожен окремим записом зі своєю назвою та кількістю");
+    expect(rules).toContain("Ківі ×3 і банан — це два окремі записи: «Ківі», 3 шт; «Банан», 1 шт (порція «великий»)");
+    expect(rules).toContain("Не пиши одну назву з кількома стравами");
+    expect(rules).not.toContain("bc_agent_");
+  });
+
   it("puts size in the portion and keeps the food name alone", () => {
     expect(rules).toContain("Назва — це продукт, розмір — назва порції; одна штука — це 1 шт цієї порції");
     expect(rules).toContain("Розмір, стан і кількість не входять до назви");

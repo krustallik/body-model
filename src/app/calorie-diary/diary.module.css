@@ -418,8 +418,11 @@
   box-shadow: 0 0.5rem 1.7rem var(--shadow);
 }
 .agentPanel > summary { cursor: pointer; font-weight: 600; }
-.agentForm { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin-top: .8rem; }
-.agentForm label { display: grid; gap: .3rem; flex: 1 1 14rem; color: var(--text-secondary); font-size: .88rem; font-weight: 600; }
+/* Key name on its own row; the four copy buttons share one grid: equal width and height, two columns, one on narrow screens. */
+.agentForm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: .6rem; margin-top: .8rem; }
+@media (max-width: 30rem) { .agentForm { grid-template-columns: minmax(0, 1fr); } }
+.agentForm label { grid-column: 1 / -1; display: grid; gap: .3rem; color: var(--text-secondary); font-size: .88rem; font-weight: 600; }
+.agentForm > button { width: 100%; min-width: 0; min-height: 4rem; box-sizing: border-box; padding: .55rem .75rem; line-height: 1.25; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 .agentForm input { min-height: 2.6rem; padding: .5rem .7rem; color: var(--text); background: var(--inset); border: 1px solid var(--border-strong); border-radius: .55rem; }
 .agentSteps { display: grid; gap: .3rem; margin: .7rem 0 0; padding-left: 1.2rem; color: var(--text-secondary); font-size: .92rem; }
 .agentCopied { margin: .7rem 0 0; padding: .6rem .8rem; color: var(--text); font-size: .9rem; background: var(--inset); border: 1px solid var(--primary); border-radius: .55rem; }

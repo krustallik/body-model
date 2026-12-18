@@ -56,7 +56,7 @@ describe("AgentKeysPanel", () => {
     expect(posts).toBe(1);
     expect(await screen.findByRole("status")).toBeTruthy();
     expect(document.body.textContent).not.toContain(TOKEN);
-    expect(document.body.textContent).not.toContain("Idempotency-Key");
+    expect(screen.getByLabelText("Правила агента")).toHaveProperty("value", expect.stringContaining("/api/v1/agent/policy"));
   });
 
   it("offers Delete, not Revoke, and a deleted key disappears from the list", async () => {

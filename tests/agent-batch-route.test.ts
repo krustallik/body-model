@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { authorizeAgent } from "@/app/api/v1/agent/calorie-diary/agent-http";
 import { POST } from "@/app/api/v1/agent/calorie-diary/batch/route";
 import { runAgentBatch } from "@/modules/calorie-diary/agent-batch.service";
+import { AGENT_RESPONSE_POLICY } from "@/modules/calorie-diary/agent-response-policy";
 
 vi.mock("@/app/api/v1/agent/calorie-diary/agent-http", async (original) => ({
   ...await original<typeof import("@/app/api/v1/agent/calorie-diary/agent-http")>(),
@@ -35,7 +36,7 @@ it("authenticates before anything else", async () => {
 it("requires an Idempotency-Key header", async () => {
   const response = await POST(request(GOOD_BODY, {}));
   expect(response.status).toBe(428);
-  expect(await response.json()).toEqual({ error: "idempotency_key_required", message: "The idempotency key is missing; send a UUID key." });
+  expect(await response.json()).toEqual({ error: "idempotency_key_required", message: "The idempotency key is missing; send a UUID key.", agentPolicy: AGENT_RESPONSE_POLICY });
   expect(runAgentBatch).not.toHaveBeenCalled();
 });
 
@@ -53,7 +54,7 @@ it("answers 201 with one result per entry", async () => {
   vi.mocked(runAgentBatch).mockResolvedValue({ status: "created", date: "2026-12-17", results: [{ index: 0, status: "created", entryId: 9 }] });
   const response = await POST(request(GOOD_BODY));
   expect(response.status).toBe(201);
-  expect(await response.json()).toEqual({ date: "2026-12-17", results: [{ index: 0, status: "created", entryId: 9 }] });
+  expect(await response.json()).toEqual({ date: "2026-12-17", results: [{ index: 0, status: "created", entryId: 9 }], agentPolicy: AGENT_RESPONSE_POLICY });
   expect(runAgentBatch).toHaveBeenCalledWith(expect.objectContaining({ profileId: 1, batchKey: KEY }));
 });
 
@@ -61,5 +62,5 @@ it("answers 409 when the key was used with another body", async () => {
   vi.mocked(runAgentBatch).mockResolvedValue({ status: "conflict" });
   const response = await POST(request(GOOD_BODY));
   expect(response.status).toBe(409);
-  expect(await response.json()).toEqual({ error: "idempotency_key_payload_mismatch", message: "The key was used with different data; use a new key." });
+  expect(await response.json()).toEqual({ error: "idempotency_key_payload_mismatch", message: "The key was used with different data; use a new key.", agentPolicy: AGENT_RESPONSE_POLICY });
 });

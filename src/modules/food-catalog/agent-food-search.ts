@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isValidGtin } from "./product-barcode";
 import { foodCatalogService } from "./food-catalog.service";
 import type { FoodCatalogProduct } from "./food-catalog.types";
 
@@ -11,6 +12,11 @@ export async function searchAgentCatalog(profileId: number, queries: string[]): 
     while (next < queries.length) {
       const index = next++;
       const query = queries[index];
+      if (isValidGtin(query)) {
+        const product = await foodCatalogService.productByBarcode(query);
+        results[index] = { query, products: product ? [product] : [] };
+        continue;
+      }
       const { products } = await foodCatalogService.search(profileId, query, 10, 0);
       results[index] = { query, products };
     }

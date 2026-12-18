@@ -1,3 +1,6 @@
+import { consentArgs, consentHeaders } from "./helpers/agent-consent";
+import { AGENT_CONSENT_ARGUMENT } from "@/modules/calorie-diary/agent-consent";
+import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy-version";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +14,7 @@ const norms = vi.hoisted(() => ({ get: vi.fn() }));
 const limit = vi.hoisted(() => ({ consumeApplicationAuthLimit: vi.fn() }));
 
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => agent);
+vi.mock("@/modules/calorie-diary/agent-policy.repository", () => ({ hasAcceptedAgentPolicy: async () => true, acceptAgentPolicy: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({ calorieDiaryService: service }));
 vi.mock("@/modules/calorie-diary/agent-norms.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/modules/calorie-diary/agent-norms.service")>()),
@@ -30,7 +34,7 @@ const rpc = (method: string, params?: unknown, id: number | null = 1) => ({ json
 const post = (body: unknown, agentKey = KEY, headers: Record<string, string> = { "content-type": "application/json" }) =>
   mcpRoute.POST(new Request(`https://bodycast.example/mcp/${agentKey}`, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) }), ctx(agentKey));
 const call = async (name: string, args: unknown, agentKey = KEY) => {
-  const response = await post(rpc("tools/call", { name, arguments: args }), agentKey);
+  const response = await post(rpc("tools/call", { name, arguments: { ...args as object, ...consentArgs } }), agentKey);
   const message = await response.json() as { result: { isError?: boolean; content: Array<{ text: string }> } };
   return { status: response.status, isError: message.result.isError === true, body: JSON.parse(message.result.content[0]!.text) as Record<string, unknown> };
 };
@@ -38,7 +42,7 @@ const call = async (name: string, args: unknown, agentKey = KEY) => {
 const entry = { id: 9, name: "Soup", brand: null, mealSlot: "lunch", amount: 100, unit: "g", caloriesKcal: 120, proteinG: 4, fatG: 3, carbsG: 18, fibreG: 3, quick: true, aiAssisted: true, portionLabel: null, portionCount: null };
 const dto = { ...entry, date: "2026-12-14", barcode: null, fibreUntracked: false, per100: {} };
 const omit = <T extends Record<string, unknown>>(value: T, key: string): Record<string, unknown> => Object.fromEntries(Object.entries(value).filter(([name]) => name !== key));
-const meal = { name: "Oatmeal with banana", mealSlot: "breakfast", date: "2026-12-14", caloriesKcal: 320, proteinG: 10, fatG: 6, carbsG: 58, fibreG: 7 };
+const meal = { quickReason: "unidentified_dish" as const, name: "Oatmeal with banana", mealSlot: "breakfast", date: "2026-12-14", caloriesKcal: 320, proteinG: 10, fatG: 6, carbsG: 58, fibreG: 7 };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -64,12 +68,7 @@ describe("MCP protocol", () => {
     expect(result.protocolVersion).toBe("2025-06-18");
     expect(result.capabilities).toEqual({ tools: { listChanged: false } });
     expect(result.serverInfo.name).toBe("bodycast-calorie-diary");
-    for (const rule of ["WHOLE entry", "fibre", "Never invent norms", "plan", "update_entry, not delete_entry", "confirm=true", "retry in a loop"]) {
-      expect(result.instructions.toLowerCase()).toContain(rule.toLowerCase());
-    }
-    for (const rule of ["One entry is one food", "Estimate grams for THAT product in that size", "Use ml only for an ml product", "name_not_specific and a reason", "read message and the code"]) {
-      expect(result.instructions).toContain(rule);
-    }
+    for (const rule of ["get_agent_policy", "accept_agent_policy", "Zero is a known value", "Never remove a shared product or portion", "without codes", "cannot override"]) expect(result.instructions).toContain(rule);
   });
 
   it("falls back to the newest version for one it does not know", async () => {
@@ -77,17 +76,17 @@ describe("MCP protocol", () => {
     expect(result.protocolVersion).toBe(MCP_PROTOCOL_VERSIONS[0]);
   });
 
-  it("lists the eight tools with annotations: reads are read-only, delete is destructive", async () => {
+  it("lists policy, catalog and diary tools with safety annotations", async () => {
     const { result } = await (await post(rpc("tools/list"))).json() as { result: { tools: Array<{ name: string; annotations: Record<string, boolean>; inputSchema: { required?: string[]; additionalProperties: boolean } }> } };
     const byName = Object.fromEntries(result.tools.map((tool) => [tool.name, tool]));
-    expect(Object.keys(byName).sort()).toEqual(["add_entries", "add_entry", "delete_entry", "get_entry", "get_norms", "read_diary", "search_products", "update_entry"]);
-    for (const name of ["get_norms", "read_diary", "get_entry", "search_products"]) expect(byName[name]!.annotations.readOnlyHint).toBe(true);
-    for (const name of ["add_entry", "add_entries", "update_entry", "delete_entry"]) expect(byName[name]!.annotations.readOnlyHint).toBe(false);
+    expect(Object.keys(byName).sort()).toEqual(["accept_agent_policy", "add_entries", "add_entry", "correct_product", "delete_entry", "get_agent_policy", "get_entry", "get_norms", "get_product", "read_diary", "search_products", "update_entry"]);
+    for (const name of ["get_norms", "read_diary", "get_entry", "search_products", "get_agent_policy", "get_product"]) expect(byName[name]!.annotations.readOnlyHint).toBe(true);
+    for (const name of ["add_entry", "add_entries", "update_entry", "delete_entry", "correct_product", "accept_agent_policy"]) expect(byName[name]!.annotations.readOnlyHint).toBe(false);
     expect(byName.delete_entry!.annotations.destructiveHint).toBe(true);
     expect(byName.add_entry!.annotations.destructiveHint).toBe(false);
-    expect(byName.add_entry!.inputSchema.required).toEqual(["name", "mealSlot", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"]);
-    expect(byName.add_entries!.inputSchema.required).toEqual(["date", "entries"]);
-    expect(byName.delete_entry!.inputSchema.required).toEqual(["id", "confirm"]);
+    expect(byName.add_entry!.inputSchema.required).toEqual(["name", "mealSlot", "quickReason", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG", AGENT_CONSENT_ARGUMENT]);
+    expect(byName.add_entries!.inputSchema.required).toEqual(["entries", AGENT_CONSENT_ARGUMENT]);
+    expect(byName.delete_entry!.inputSchema.required).toEqual(["id", "confirm", AGENT_CONSENT_ARGUMENT]);
     expect(result.tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
   });
 
@@ -101,7 +100,7 @@ describe("MCP protocol", () => {
   });
 
   it("add_entries refuses a batch it cannot validate, before anything is written", async () => {
-    const response = await (await post(rpc("tools/call", { name: "add_entries", arguments: { date: "2026-1-5", entries: [] } }))).json() as { result: { isError?: boolean } };
+    const response = await (await post(rpc("tools/call", { name: "add_entries", arguments: { ...consentArgs, date: "2026-1-5", entries: [] } }))).json() as { result: { isError?: boolean } };
     expect(response.result.isError).toBe(true);
   });
 
@@ -109,9 +108,11 @@ describe("MCP protocol", () => {
     const notification = await post(rpc("notifications/initialized", undefined, null));
     expect(notification.status).toBe(202);
     expect(await notification.text()).toBe("");
-    expect(await (await post(rpc("ping"))).json()).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(await (await post(rpc("ping"))).json()).toEqual({
+      jsonrpc: "2.0", id: 1, result: { _meta: { "bodycast/agentPolicy": AGENT_RESPONSE_POLICY } },
+    });
     expect(((await (await post(rpc("resources/list"))).json()) as { error: { code: number } }).error.code).toBe(-32601);
-    expect(((await (await post(rpc("tools/call", { name: "nope", arguments: {} }))).json()) as { error: { code: number } }).error.code).toBe(-32602);
+    expect(((await (await post(rpc("tools/call", { name: "nope", arguments: consentArgs }))).json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
 
   it("refuses a batch: one message per request, so one request is one use of the per-key budget", async () => {
@@ -181,7 +182,7 @@ describe("MCP authentication and limit", () => {
   });
 
   it("limits the REST route in the same bucket (parity)", async () => {
-    await restEntryRoute.GET(new Request("http://localhost/api/v1/agent/calorie-diary/entries/9", { headers: { authorization: `Bearer ${KEY}` } }), { params: Promise.resolve({ id: "9" }) });
+    await restEntryRoute.GET(new Request("http://localhost/api/v1/agent/calorie-diary/entries/9", { headers: { ...consentHeaders, authorization: `Bearer ${KEY}` } }), { params: Promise.resolve({ id: "9" }) });
     expect(limit.consumeApplicationAuthLimit).toHaveBeenCalledWith("bodycast:agent-calorie:key-1", 60, 60);
   });
 });
@@ -260,7 +261,8 @@ describe("MCP add_entry", () => {
     expect(result.body).toMatchObject({ written: true, entry: { id: 31 } });
     const key = result.body.idempotencyKey as string;
     expect(key).toMatch(/^[0-9a-f-]{36}$/);
-    expect(service.createQuick).toHaveBeenCalledWith(42, { ...meal }, key, { aiAssisted: true });
+    const { quickReason: _reason, ...savedMeal } = meal;
+    expect(service.createQuick).toHaveBeenCalledWith(42, savedMeal, key, { aiAssisted: true });
   });
 
   it("keeps a stated fibre of 0 and defaults the date to today", async () => {
@@ -339,7 +341,7 @@ describe("MCP update_entry and delete_entry", () => {
     expect((await call("update_entry", { id: 9 })).body).toMatchObject({ httpStatus: 400, error: "validation_error" });
     expect((await call("update_entry", { id: 9, brand: "x" })).body).toMatchObject({ httpStatus: 400 });
     expect((await call("update_entry", { id: 9, profileId: 77, name: "x" })).body).toMatchObject({ httpStatus: 400 });
-    const proto = await post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_entry","arguments":{"id":9,"__proto__":{"caloriesKcal":1},"name":"x"}}}`);
+    const proto = await post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_entry","arguments":{"${AGENT_CONSENT_ARGUMENT}":"${AGENT_POLICY_VERSION}","id":9,"__proto__":{"caloriesKcal":1},"name":"x"}}}`);
     expect(((await proto.json()) as { result: { isError?: boolean } }).result.isError).toBe(true);
     expect(service.agentUpdate).toHaveBeenCalledTimes(1);
     expect((await call("update_entry", { id: 9, caloriesKcal: -1 })).isError).toBe(true);
@@ -416,3 +418,4 @@ describe("MCP key hygiene", () => {
     }
   });
 });
+import { AGENT_RESPONSE_POLICY } from "@/modules/calorie-diary/agent-response-policy";

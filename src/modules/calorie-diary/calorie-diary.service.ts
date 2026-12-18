@@ -31,8 +31,8 @@ export class CalorieDiaryService {
     const { streak, state, daysSinceLastEntry } = streakStatus(recentDates, query.today);
     return { streak, streakState: state, daysSinceLastEntry, days };
   }
-  create(profileId: number, input: DiaryCreateInput, idempotencyKey: string) {
-    return this.repository.create(profileId, input, idempotencyKey);
+  create(profileId: number, input: DiaryCreateInput, idempotencyKey: string, options: { aiAssisted?: boolean } = {}) {
+    return this.repository.create(profileId, input, idempotencyKey, options);
   }
   createQuick(profileId: number, input: DiaryQuickCreateInput, idempotencyKey: string, options: { aiAssisted?: boolean } = {}) {
     return this.repository.createQuick(profileId, input, idempotencyKey, options);

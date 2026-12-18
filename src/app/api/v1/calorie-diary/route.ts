@@ -34,6 +34,7 @@ export async function POST(request: Request): Promise<Response> {
     const entry = await calorieDiaryService.create(principal.profileId, parsed.data, idempotencyKey.data);
     return Response.json({ entry }, { status: 201, headers: { "cache-control": "no-store" } });
   } catch (error) {
+    if (error instanceof Error && error.name === "FoodCatalogValuesError") return Response.json({ error: "invalid_product_values" }, { status: 422 });
     if (error instanceof Error && error.name === "DiaryIdempotencyConflictError") {
       return Response.json({ error: "idempotency_key_payload_mismatch" }, { status: 409 });
     }

@@ -1,5 +1,6 @@
 import nameUaFile from './data/food-name-ua-v1.json';
 import { queryMatchesName, uaTokens, type UaWords } from './food-name-ua-match';
+import { normalizeText } from './food-catalog-normalization';
 
 // A Map, not a plain object: a product named like an Object.prototype member must not read a prototype value.
 const namesByEnglish = new Map<string, string>(Object.entries(nameUaFile.names));
@@ -20,6 +21,15 @@ export function ukrainianNameForProduct(product: { id: string; name: string }): 
   return GENERIC_PRODUCT_PREFIXES.some((prefix) => product.id.startsWith(prefix))
     ? namesByEnglish.get(product.name) ?? null
     : null;
+}
+
+/** English catalog names whose stored Ukrainian name is an exact normalized match for the input. */
+export function englishNamesForExactUkrainianName(name: string): string[] {
+  const normalized = normalizeText(name);
+  if (!normalized) return [];
+  return [...namesByEnglish.entries()]
+    .filter(([, nameUa]) => normalizeText(nameUa) === normalized)
+    .map(([englishName]) => englishName);
 }
 
 /**

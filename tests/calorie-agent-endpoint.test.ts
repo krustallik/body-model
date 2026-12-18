@@ -1,3 +1,4 @@
+import { consentHeaders } from "./helpers/agent-consent";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const agent = vi.hoisted(() => ({ resolveCalorieAgentKey: vi.fn() }));
@@ -5,6 +6,7 @@ const service = vi.hoisted(() => ({ createQuick: vi.fn(), range: vi.fn() }));
 const limit = vi.hoisted(() => ({ consumeApplicationAuthLimit: vi.fn() }));
 
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => agent);
+vi.mock("@/modules/calorie-diary/agent-policy.repository", () => ({ hasAcceptedAgentPolicy: async () => true, acceptAgentPolicy: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({ calorieDiaryService: service }));
 vi.mock("@/modules/auth/rate-limit", () => limit);
 
@@ -13,14 +15,14 @@ import { AgentQuickEntrySchema, DiaryPatchSchema } from "@/modules/calorie-diary
 
 const url = "http://localhost/api/v1/agent/calorie-diary";
 const key = "bc_agent_abcdefghijklmnopqrst.secretSECRETsecret_value-123";
-const intake = { name: "Яблуко 100 г", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, fibreG: 2.4 };
+const intake = { name: "Яблуко", quickReason: "unidentified_dish", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, fibreG: 2.4 };
 // What an agent that still calls the endpoint the old way sends: no fibre.
 const { fibreG: _fibre, ...oldWayIntake } = intake;
 
 function post(body: unknown, headers: Record<string, string> = {}): Request {
   return new Request(url, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${key}`, "Idempotency-Key": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f", ...headers },
+    headers: { ...consentHeaders, "content-type": "application/json", authorization: `Bearer ${key}`, "Idempotency-Key": "6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f", ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -118,7 +120,7 @@ describe("agent calorie-diary endpoint", () => {
   });
 
   it("requires an Idempotency-Key and rejects malformed nutrition", async () => {
-    const withoutKey = new Request(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(intake) });
+    const withoutKey = new Request(url, { method: "POST", headers: { ...consentHeaders, "content-type": "application/json", authorization: `Bearer ${key}` }, body: JSON.stringify(intake) });
     expect((await POST(withoutKey)).status).toBe(428);
     expect((await POST(post({ ...intake, caloriesKcal: -1 }))).status).toBe(400);
     expect((await POST(post({ ...intake, unexpected: true }))).status).toBe(400);
@@ -136,7 +138,7 @@ describe("agent calorie-diary endpoint", () => {
 
 describe("agent calorie-diary read endpoint", () => {
   const range = `${url}?from=2026-12-10&to=2026-12-11`;
-  const auth = { authorization: `Bearer ${key}` };
+  const auth = { ...consentHeaders, authorization: `Bearer ${key}` };
 
   beforeEach(() => {
     vi.clearAllMocks();

@@ -1,8 +1,7 @@
-import { agentErrorResponse } from "@/modules/calorie-diary/agent-error";
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
 import { agentEntryId, agentOperations } from "@/modules/calorie-diary/agent-operations";
 import { readJson } from "@/modules/days/day.http";
-import { agentJson, agentPreflight, authorizeAgent } from "../../agent-http";
+import { agentJson, agentJsonErrorResponse, agentPreflight, authorizeAgent, agentUnsupported } from "../../agent-http";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +30,7 @@ export async function PATCH(request: Request, context: Context): Promise<Respons
   // An unknown entry answers 404 before the body is read, as the route always did.
   if (id === null) return agentJson({ error: "not_found" }, 404);
   const body = await readJson(request);
-  if (body instanceof Response) return agentErrorResponse(body);
+  if (body instanceof Response) return agentJsonErrorResponse(body);
   const outcome = await agentOperations.update(auth.profileId, id, body);
   return agentJson(outcome.body, outcome.status);
 }
@@ -43,3 +42,7 @@ export async function DELETE(request: Request, context: Context): Promise<Respon
   const outcome = await agentOperations.remove(auth.profileId, agentEntryId((await context.params).id));
   return agentJson(outcome.body, outcome.status);
 }
+
+const unsupported = agentUnsupported("GET, HEAD, PATCH, DELETE, OPTIONS");
+export const POST = unsupported;
+export const PUT = unsupported;

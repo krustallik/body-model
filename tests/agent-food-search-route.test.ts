@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { authorizeAgent } from "@/app/api/v1/agent/calorie-diary/agent-http";
 import { searchAgentCatalog } from "@/modules/food-catalog/agent-food-search";
 import { POST } from "@/app/api/v1/agent/food-catalog/search/route";
+import { AGENT_RESPONSE_POLICY } from "@/modules/calorie-diary/agent-response-policy";
 vi.mock("@/app/api/v1/agent/calorie-diary/agent-http", async (original) => ({ ...await original<typeof import("@/app/api/v1/agent/calorie-diary/agent-http")>(), authorizeAgent: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => ({ resolveCalorieAgentKey: vi.fn() }));
 vi.mock("@/modules/food-catalog/food-catalog.service", () => ({ foodCatalogService: { search: vi.fn() } }));
@@ -23,5 +24,5 @@ it("returns search results", async () => {
   vi.mocked(searchAgentCatalog).mockResolvedValue([{ query: "milk", products: [] }]);
   const response = await POST(request({ queries: ["milk"] }));
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ results: [{ query: "milk", products: [] }] });
+  expect(await response.json()).toEqual({ results: [{ query: "milk", products: [] }], agentPolicy: AGENT_RESPONSE_POLICY });
 });

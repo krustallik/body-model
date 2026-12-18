@@ -1,8 +1,7 @@
-import { agentErrorResponse } from "@/modules/calorie-diary/agent-error";
 import { agentOperations } from "@/modules/calorie-diary/agent-operations";
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
 import { readJson } from "@/modules/days/day.http";
-import { agentJson, agentPreflight, authorizeAgent } from "./agent-http";
+import { agentJson, agentJsonErrorResponse, agentPreflight, authorizeAgent, agentUnsupported } from "./agent-http";
 
 export const dynamic = "force-dynamic";
 
@@ -36,8 +35,13 @@ export async function POST(request: Request): Promise<Response> {
   const auth = await authorizeAgent(request, resolveCalorieAgentKey);
   if (auth instanceof Response) return auth;
   const body = await readJson(request);
-  if (body instanceof Response) return agentErrorResponse(body);
+  if (body instanceof Response) return agentJsonErrorResponse(body);
   // Fibre is required here. A call made the old way gets an instruction, not an error, and nothing is written.
   const outcome = await agentOperations.add(auth.profileId, body, { idempotencyKey: request.headers.get("Idempotency-Key") });
   return json(outcome.body, outcome.status);
 }
+
+const unsupported = agentUnsupported("GET, HEAD, POST, OPTIONS");
+export const PUT = unsupported;
+export const PATCH = unsupported;
+export const DELETE = unsupported;

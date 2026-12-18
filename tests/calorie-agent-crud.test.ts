@@ -1,3 +1,4 @@
+import { consentHeaders } from "./helpers/agent-consent";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const agent = vi.hoisted(() => ({ resolveCalorieAgentKey: vi.fn() }));
@@ -6,6 +7,7 @@ const norms = vi.hoisted(() => ({ get: vi.fn() }));
 const limit = vi.hoisted(() => ({ consumeApplicationAuthLimit: vi.fn() }));
 
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => agent);
+vi.mock("@/modules/calorie-diary/agent-policy.repository", () => ({ hasAcceptedAgentPolicy: async () => true, acceptAgentPolicy: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({ calorieDiaryService: service }));
 vi.mock("@/modules/calorie-diary/agent-norms.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/modules/calorie-diary/agent-norms.service")>()),
@@ -17,6 +19,7 @@ import * as entryRoute from "@/app/api/v1/agent/calorie-diary/entries/[id]/route
 import * as normsRoute from "@/app/api/v1/agent/calorie-diary/norms/route";
 import { OPTIONS } from "@/app/api/v1/agent/calorie-diary/route";
 import { AgentEntryPatchSchema } from "@/modules/calorie-diary/calorie-diary.schema";
+import { AGENT_RESPONSE_POLICY } from "@/modules/calorie-diary/agent-response-policy";
 import { AgentNormsService, toAgentNorms } from "@/modules/calorie-diary/agent-norms.service";
 
 const base = "http://localhost/api/v1/agent/calorie-diary";
@@ -24,7 +27,7 @@ const key = "bc_agent_abcdefghijklmnopqrst.secretSECRETsecret_value-123";
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const send = (method: string, path: string, body?: unknown, auth: string | null = `Bearer ${key}`) => new Request(`${base}${path}`, {
   method,
-  headers: { ...(auth ? { authorization: auth } : {}), "content-type": "application/json" },
+  headers: { ...consentHeaders, ...(auth ? { authorization: auth } : {}), "content-type": "application/json" },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 const entry = { id: 9, name: "Soup", brand: null, mealSlot: "lunch", amount: 100, unit: "g", caloriesKcal: 120, proteinG: 4, fatG: 3, carbsG: 18, fibreG: 3, quick: true, aiAssisted: true, portionLabel: null, portionCount: null };
@@ -69,7 +72,7 @@ describe("agent entry read, change and delete", () => {
   it("reads one entry of the key's own profile, with its day", async () => {
     const response = await entryRoute.GET(send("GET", "/entries/9"), ctx("9"));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ date: "2026-12-14", entry });
+    expect(await response.json()).toEqual({ date: "2026-12-14", entry, agentPolicy: AGENT_RESPONSE_POLICY });
     expect(service.agentEntry).toHaveBeenCalledWith(42, 9);
   });
   it("answers 404 for an entry that is not the owner's and for an id that is not a positive integer", async () => {
@@ -82,7 +85,7 @@ describe("agent entry read, change and delete", () => {
     expect(service.delete).not.toHaveBeenCalled();
   });
   it("changes any field of an entry, fibre included, scoped to the key's profile", async () => {
-    const patch = { name: "Soup, bigger", date: "2026-12-13", mealSlot: "dinner", caloriesKcal: 300, proteinG: 10, fatG: 8, carbsG: 40, fibreG: 0 };
+    const patch = { name: "Soup bigger", date: "2026-12-13", mealSlot: "dinner", caloriesKcal: 300, proteinG: 10, fatG: 8, carbsG: 40, fibreG: 0 };
     const response = await entryRoute.PATCH(send("PATCH", "/entries/9", patch), ctx("9"));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ updated: true, date: "2026-12-14", entry: { id: 9 } });
@@ -107,7 +110,7 @@ describe("agent entry read, change and delete", () => {
   it("deletes an entry once and answers 404 the second time", async () => {
     const first = await entryRoute.DELETE(send("DELETE", "/entries/9"), ctx("9"));
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ deleted: true, id: 9 });
+    expect(await first.json()).toEqual({ deleted: true, id: 9, agentPolicy: AGENT_RESPONSE_POLICY });
     expect(service.delete).toHaveBeenCalledWith(42, 9);
     service.delete.mockResolvedValue(false);
     expect((await entryRoute.DELETE(send("DELETE", "/entries/9"), ctx("9"))).status).toBe(404);

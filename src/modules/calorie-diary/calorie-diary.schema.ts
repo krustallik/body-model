@@ -63,6 +63,7 @@ export const DiaryQuickCreateSchema = z.object({
 
 // What an AI agent sends: the same one-off intake as a quick entry, optionally for another day or meal.
 export const AgentQuickEntrySchema = z.object({
+  quickReason: z.literal("unidentified_dish").optional(),
   name: z.string().trim().min(1).max(200),
   date: DiaryDateSchema.optional(),
   mealSlot: MealSlotSchema.default("snack"),

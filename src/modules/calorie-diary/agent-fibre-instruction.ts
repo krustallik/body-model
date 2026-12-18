@@ -15,9 +15,10 @@ export function agentFibreInstruction(): Record<string, unknown> {
       "Estimate it the way you estimate calories, protein, fat and carbs. Use 0 only when the food really has no fibre.",
       "Do not leave it out, and do not send null: both get this answer again. Keep your Idempotency-Key: nothing was stored for this call.",
     ].join(" "),
-    required: ["name", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"],
+    required: ["name", "quickReason", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"],
     optional: ["date (YYYY-MM-DD, default today)", "mealSlot (breakfast | lunch | dinner | snack, default snack)"],
     example: {
+      quickReason: "unidentified_dish",
       name: "Oatmeal with banana",
       mealSlot: "breakfast",
       caloriesKcal: 320,

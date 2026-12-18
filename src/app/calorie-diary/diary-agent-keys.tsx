@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { buildAgentPrompt, buildAgentRules, buildConnectorUrl } from "./agent-prompt";
+import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy-version";
 import { DiaryDialog, localizedError, responseJson } from "./diary-shared";
 import styles from "./diary.module.css";
 
 type AgentKey = { id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; canCopy?: boolean };
 
-// Keys for an AI agent. A key is shown once; only its hash is kept. The page never shows the agent instruction or the key:
+// Keys for an AI agent. The page shows rules without exposing the key.
 // a button makes a key when there is none yet and copies either the instruction together with the key (an agent that runs
 // code) or the connector link (an app that adds a remote MCP server, such as Claude on the free plan).
 // The connector prompt has no key, so it never makes one. A key made before sealed copies existed has none to copy, so its
@@ -175,6 +176,13 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       <p className={styles.hint}>{uk
         ? "Агент із ключем читає, додає, змінює й видаляє записи щоденника та бачить ваші норми КБЖУ й клітковини. Ключ можна видалити в будь-який час."
         : "An agent with the key reads, adds, changes and deletes diary entries and sees your calorie, macro and fibre norms. You can delete the key at any time."}</p>
+      <p className={styles.hint}>{uk
+        ? "Чинні правила BodyCast, версія " + AGENT_POLICY_VERSION + ". Перед роботою агент має прочитати правила й підтвердити їх. Сервер перевіряє дозволені дії та журналює зміни каталогу."
+        : "Current BodyCast rules, version " + AGENT_POLICY_VERSION + ". Before working, the agent must read and accept the rules. The server checks permitted actions and audits catalog changes."}</p>
+      <details>
+        <summary>{uk ? "Переглянути інструкції агента" : "View agent instructions"}</summary>
+        <textarea className={`${styles.agentFallback} ${styles.agentRulesPreview}`} readOnly rows={8} value={buildAgentRules()} aria-label={uk ? "Правила агента" : "Agent rules"} />
+      </details>
       <ol className={styles.agentSteps}>
         <li>{uk
           ? "Агент із кодом і мережею (Claude з виконанням коду, свій бот): натисніть «Скопіювати промпт з ключем» і вставте в чат."
@@ -231,7 +239,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       {copied === "prompt" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано. Вставте його в чат агента." : "Prompt copied. Paste it into the agent’s chat."}</p>}
       {copied === "promptWithoutKey" && <p className={styles.agentCopied} role="status">{uk ? "Промпт скопійовано без нового ключа. Замість «збережений ключ» вставте ключ, який ви зберегли раніше." : "Prompt copied with no new key. Put the key you saved earlier in place of “saved key”."}</p>}
       {copied === "connectorPrompt" &&<p className={styles.agentCopied} role="status">{uk ? "Промпт для конектора скопійовано (без ключа). Вставте його в чат після того, як додали конектор." : "Connector prompt copied (no key). Paste it into the chat after you added the connector."}</p>}
-      {copied === "rules" && <p className={styles.agentCopied} role="status">{uk ? "Правила скопійовано. Вставте їх у чат агента перед першим записом." : "Rules copied. Paste them into the agent’s chat before the first entry."}</p>}
+      {copied === "rules" && <p className={styles.agentCopied} role="status">{uk ? "Правила скопійовано. Вставте їх у чат агента." : "Rules copied. Paste them into the agent’s chat before the first entry."}</p>}
       {copied === "connector" && <p className={styles.agentCopied} role="status">{uk ? "Посилання конектора скопійовано. Вставте його в Claude: Налаштування → Конектори → Додати користувацький конектор." : "Connector link copied. Paste it into Claude: Settings → Connectors → Add custom connector."}</p>}
       {fallback && <textarea className={styles.agentFallback} readOnly rows={5} value={fallback} aria-label={uk ? "Промпт для агента" : "Agent prompt"} onFocus={(event) => event.currentTarget.select()} />}
       {error && <p className={styles.error} role="alert">{error}</p>}

@@ -1,4 +1,8 @@
+import { withConsentToolSchema } from "./agent-consent";
+import { AGENT_BATCH_ENTRY_JSON_SCHEMA } from "./agent-batch-json-schema";
 import { AgentFoodSearchBody, searchAgentCatalog } from "@/modules/food-catalog/agent-food-search";
+import { agentPolicyTools } from "./mcp-agent-policy-tools";
+import { AGENT_POLICY } from "./agent-policy";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { agentEntryId, agentOperations, type AgentOutcome } from "./agent-operations";
@@ -7,35 +11,10 @@ import { AgentBatchBodySchema } from "./agent-batch-rules";
 import { runAgentBatch } from "./agent-batch.service";
 import type { McpServerDefinition, McpTool, McpToolResult } from "./mcp-protocol";
 
-export type CalorieMcpContext = { profileId: number; now: () => Date };
+export type CalorieMcpContext = { profileId: number; keyId?: string; now: () => Date };
 
 // The rules every agent must follow. They are the server instructions and are repeated, short, in the tool descriptions.
-export const CALORIE_MCP_INSTRUCTIONS = [
-  "You keep the calorie diary of ONE person, through the tools of this server. Answer in the language the user writes in, briefly and plainly.",
-  "",
-  "Tools: get_norms, read_diary, get_entry, search_products, add_entry, add_entries, update_entry, delete_entry.",
-  "",
-  "Rules:",
-  "1. Nutrition values (caloriesKcal, proteinG, fatG, carbsG, fibreG) are for the WHOLE entry as eaten, never per 100 g.",
-  "2. Fibre is mandatory. Estimate fibreG in grams the same way you estimate calories and macros, for every entry you add. Use 0 only when the food truly has no fibre. Never skip it and never send null: add_entry refuses an entry without it and stores nothing.",
-  "3. null or 'no data' means unknown, never zero. A day without entries is 'no data', not 0 kcal. A total that includes an unknown value is partial: say so.",
-  "4. Before add_entry, update_entry or delete_entry (also several at once) show a short plan: name, kcal, protein/fat/carbs, fibre, meal slot, date. Run it only after the user clearly says yes.",
-  "5. To correct a mistake use update_entry, not delete_entry plus add_entry. A new meal is a new add_entry.",
-  "6. Use delete_entry only when the user asked to delete, for an id you just read with read_diary or get_entry, and with confirm=true. A delete cannot be undone. Never guess an id.",
-  "7. Never invent norms or targets. get_norms returns the owner's goals as set; null means not set. Fibre is the only computed norm, and it is null when the date of birth is missing.",
-  "8. Estimates from a photo or a description are approximate (about 15%); say so. If you cannot estimate reliably (unknown recipe or portion), ask the user.",
-  "9. On an error, do not retry in a loop. Tell the user the status and the error body in plain words. 429 means too many requests: wait the number of seconds given.",
-  "10. Keep the idempotencyKey that add_entry returns: send it again only to repeat the SAME entry after a failure. A new meal gets a new key (leave it out and the server makes one).",
-  "11. After a success, confirm briefly: name, kcal, fibre, meal slot, date.",
-  "12. One entry is one food; the name is the food alone. Send several foods as separate entries in one add_entries call.",
-  "13. Never put a size word (small, medium, large, extra-large) in the name; size belongs to the amount of that product.",
-  "14. Estimate grams for THAT product in that size and send unit: 'g'. There is no universal gram table: a small banana and a small egg differ. Use a portion label only when it is in the product's availablePortions.",
-  "15. Use ml only for an ml product; pc needs a portion label or the product's only portion. Never create a portion on an existing shared product; send grams instead.",
-  "16. Names must have no +, /, x3-style counts or size words. add_entries can refuse these with name_not_specific and a reason; correct the name.",
-  "17. On an error, read message and the code and act: unit_mismatch: use the product's unit; unit_needs_portion: use g or ml; portion_required: choose from availablePortions; portion_not_found: choose an available portion or use g or ml; product_not_found: search again.",
-  "18. consistency: calories must match 4·protein + 4·carbs + 9·fat within 15%; check the values and send again. Do not write it as a one-off. For idempotency_key_payload_mismatch use a new key; for internal_error retry later.",
-  "19. If the food or quantity is unclear, ask one short question before writing.",
-].join("\n");
+export const CALORIE_MCP_INSTRUCTIONS = ["Read get_agent_policy, then call accept_agent_policy with its version and challenge. Send the required named consent argument with the current version on every other tool call.", ...AGENT_POLICY.rules].join("\n");
 
 const DATE = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Calendar day YYYY-MM-DD in the diary's time zone." };
 const NUTRIENT = (label: string) => ({ type: "number", minimum: 0, maximum: 100000, description: `${label} for the WHOLE entry as eaten (not per 100 g).` });
@@ -131,10 +110,11 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "add_entry",
     title: "Add a diary entry",
-    description: "Adds ONE food entry as eaten to the diary. WRITES DATA: first show the user the plan (name, kcal, protein/fat/carbs, fibre, meal slot, date) and call this only after a clear yes. All nutrition values are for the WHOLE entry, and ALL are required, fibreG included: estimate fibre in grams like the macros, 0 only if the food truly has none; without it nothing is stored. `date` defaults to today. Optional `idempotencyKey` (a UUID): leave it out for a new meal (the server makes one and returns it); repeat the SAME key only to retry the SAME entry. The same key with different values is rejected (409). An identical entry (same name, meal, day and values) written in the last 2 minutes is refused as a double send (409 duplicate_entry) unless `force` is true, which you set only when the user really ate it twice. Returns {written:true, entry, idempotencyKey}.",
+    description: "Write a quick entry only for an unidentified dish that cannot reasonably be represented as a product. Supply quickReason=unidentified_dish and whole-entry nutrients including fibre. Report the saved result.",
     inputSchema: {
       type: "object",
       properties: {
+        quickReason: { type: "string", const: "unidentified_dish" },
         name: { type: "string", minLength: 1, maxLength: 200, description: "What was eaten, e.g. 'Oatmeal'." },
         mealSlot: MEAL_SLOT,
         date: { ...DATE, description: "Calendar day YYYY-MM-DD in the diary's time zone. Default: today." },
@@ -146,7 +126,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
         idempotencyKey: { type: "string", format: "uuid", description: "UUID. Leave out for a new entry; reuse only to retry the same entry." },
         force: { type: "boolean", description: "true only when the user really ate the same thing twice within 2 minutes." },
       },
-      required: ["name", "mealSlot", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"],
+      required: ["name", "mealSlot", "quickReason", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -166,16 +146,16 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   },
   {
     name: "add_entries",
-    title: "Add several diary entries for one day",
-    description: "Adds up to 30 entries of ONE day in one call, one food per entry. WRITES DATA: show the user the whole plan first and call this only after a clear yes. Each entry is one of: {productId, mealSlot, amount:{unit:'g', 'ml' or 'pc', value}} for a product from search_products (pc takes a portion label from availablePortions, or uses the only portion; ml is allowed for ml products); {product:{name, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?}, mealSlot, amount} for a product not in the catalog (added to the shared catalog only when no product has the exact name and the kcal and macros agree within 15%); {name, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG} for a one-off intake. Returns {date, results}, one result per entry in order: created, linked, or error with a code. Optional idempotencyKey (UUID): repeat it only to retry the same batch.",
+    title: "Add several diary entries",
+    description: "Write up to 30 entries across dates and meals. Search first and use a matching productId with displayName and amount. Create or reuse a product with name, optional separate brand and labelSource=package, values per 100 units and useful portions when needed. For a clearly readable package barcode, search it first and include barcode as a string only when all digits are certain. Use a quick entry only for an unidentified dish with quickReason=unidentified_dish. Read and accept the current policy first. Report actual results in plain language.",
     inputSchema: {
       type: "object",
       properties: {
-        date: { ...DATE, description: "Calendar day YYYY-MM-DD in the diary's time zone." },
-        entries: { type: "array", minItems: 1, maxItems: 30, items: { type: "object" }, description: "The entries of the day, each in one of the three shapes described above." },
+        date: { ...DATE, description: "Optional default day; individual entries may have their own date." },
+        entries: { type: "array", minItems: 1, maxItems: 30, items: AGENT_BATCH_ENTRY_JSON_SCHEMA, description: "Entries may have different dates. Each uses productId and amount, product and amount, or name, quickReason and whole-entry nutrients." },
         idempotencyKey: { type: "string", format: "uuid", description: "UUID. Leave out for a new batch; reuse only to retry the same batch." },
       },
-      required: ["date", "entries"],
+      required: ["entries"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
@@ -192,7 +172,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
         const outcome = await runAgentBatch({ profileId: context.profileId, batchKey: key, body: parsed.data });
         if (outcome.status === "in_progress") return toolResult({ status: 409, body: { error: "idempotency_key_in_progress", message: "The batch is in progress; retry the same request later." } }, { idempotencyKey: key });
         if (outcome.status === "conflict") return toolResult({ status: 409, body: { error: "idempotency_key_payload_mismatch" } }, { idempotencyKey: key });
-        return toolResult({ status: 201, body: { date: outcome.date, results: outcome.results } }, { idempotencyKey: key });
+        return toolResult({ status: outcome.results.every(result => result.status === "error") ? 422 : 201, body: { date: outcome.date, results: outcome.results } }, { idempotencyKey: key });
       } catch {
         return toolResult({ status: 500, body: { error: "internal_error" } }, { idempotencyKey: key });
       }
@@ -201,7 +181,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "update_entry",
     title: "Update a diary entry",
-    description: "Changes any entry of the owner (also one made in the app). WRITES DATA: read the entry first, show the user the plan of what changes, and call this only after a clear yes. Send any of name, date, mealSlot, caloriesKcal, proteinG, fatG, carbsG, fibreG, amount (at least one). Nutrition values are the final values for the WHOLE entry, so repeating the call changes nothing more. `amount` works only for a plain grams or millilitres entry; for a quick entry or a portion entry it answers 422 (quick_entry_amount_locked / portion_entry_amount_locked): change its calories, macros and fibre instead. Setting fibre on an old entry makes it a counted value. Prefer this over delete_entry plus add_entry.",
+    description: "Read the entry first and update it when the user requests a correction. Nutrients are whole-entry values. Use update for corrections. Report the saved result.",
     inputSchema: {
       type: "object",
       properties: {
@@ -231,7 +211,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "delete_entry",
     title: "Delete a diary entry",
-    description: "PERMANENTLY deletes one entry of the owner. It cannot be undone. Call it only when the user explicitly asked to delete, for an id you just read with read_diary or get_entry, after showing which entry will go (name, kcal, meal, date), and with confirm=true (without it nothing is deleted). Never delete to fix a mistake: use update_entry. A second delete of the same id answers 404.",
+    description: "Delete a diary entry only after the user explicitly requests deletion. Read the entry first and set confirm=true. Catalog products and portions cannot be deleted.",
     inputSchema: {
       type: "object",
       properties: {
@@ -258,5 +238,6 @@ export const calorieMcpServer: McpServerDefinition<CalorieMcpContext> = {
   title: "BodyCast calorie diary",
   version: "1.0.0",
   instructions: CALORIE_MCP_INSTRUCTIONS,
-  tools,
+  tools: [...agentPolicyTools, ...tools].map(tool => tool.name === "get_agent_policy"
+    ? tool : { ...tool, inputSchema: withConsentToolSchema(tool.inputSchema) }),
 };

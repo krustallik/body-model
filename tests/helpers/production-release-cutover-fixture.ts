@@ -855,9 +855,15 @@ if [[ "$1" == "network" && "$2" == "disconnect" ]]; then
 fi
 if [[ "$1" == "network" && "$2" == "inspect" ]]; then
   if [[ "$3" == "gymbeam-internal" ]]; then
-    cat <<'JSON'
+    if [[ -f "$CANDIDATE_APP_PRESENT_FILE" && "$(cat "$CANDIDATE_APP_PRESENT_FILE")" == "true" ]]; then
+      cat <<'JSON'
 [{"Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","Aliases":["bodycast-app-prod","app"]},"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff":{"Name":"bodycast-app-candidate","Aliases":["bodycast-app-candidate","app-candidate"]}}}]
 JSON
+    else
+      cat <<'JSON'
+[{"Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","Aliases":["bodycast-app-prod","app"]}}}]
+JSON
+    fi
     exit 0
   fi
   event "writer-drain-topology-check"

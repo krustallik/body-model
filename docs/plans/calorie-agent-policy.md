@@ -69,3 +69,11 @@ success returns 201 with per-entry results.
 The additive migration introduces policy acceptance and the catalog reference
 for diary portion selection. Apply it only as part of a separately authorized
 deployment. Historical diary snapshots are unchanged.
+
+
+A clearly readable package barcode may be supplied as a string on the batch
+product, with labelSource: "package". The server validates the GTIN checksum,
+looks up equivalent zero-padded codes, and prevents duplicate assignments.
+An exact name and brand match without a barcode can receive the code with an
+audit entry. Existing different barcodes are never overwritten by the agent.
+The server cannot verify what was visible in the photograph.

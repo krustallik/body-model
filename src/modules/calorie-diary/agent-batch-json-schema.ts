@@ -9,7 +9,7 @@ const amount = {
 const product = {
   type: "object",
   properties: {
-    name: text, brand: text, labelSource: { const: "package" }, unit: { type: "string", enum: ["g", "ml"] },
+    name: text, brand: text, barcode: { type: "string", pattern: "^([0-9]{8}|[0-9]{12,14})$" }, labelSource: { const: "package" }, unit: { type: "string", enum: ["g", "ml"] },
     caloriesPer100: number, proteinPer100: number, fatPer100: number, carbsPer100: number, fibrePer100: number,
     portions: { type: "array", maxItems: 10, items: { type: "object", properties: { label: text, amount: { type: "number", exclusiveMinimum: 0 } }, required: ["label", "amount"], additionalProperties: false } },
   },

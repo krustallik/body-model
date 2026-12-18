@@ -28,6 +28,12 @@ export class FoodCatalogService {
   }
 
   /** One product with its portions, whoever added it: user and agent products are shared with every profile. */
+  async productByBarcode(barcode: string): Promise<FoodCatalogProduct | null> {
+    const repository = new PrismaFoodCatalogRepository(prisma);
+    const product = await repository.productByBarcode(barcode);
+    return product ? this.productById(product.id) : null;
+  }
+
   async productById(id: string): Promise<FoodCatalogProduct | null> {
     const product = await new PrismaFoodCatalogRepository(prisma).productById(id);
     return product ? { ...product, nameUa: ukrainianNameForProduct(product) } : null;

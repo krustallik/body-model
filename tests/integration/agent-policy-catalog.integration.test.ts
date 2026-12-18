@@ -10,7 +10,7 @@ import { createCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-key
 import { acceptAgentPolicy, hasAcceptedAgentPolicy } from "@/modules/calorie-diary/agent-policy.repository";
 import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
-import { getAgentProduct, patchAgentProduct } from "@/modules/food-catalog/agent-product.repository";
+import { attachAgentProductBarcode, getAgentProduct, patchAgentProduct } from "@/modules/food-catalog/agent-product.repository";
 import { calorieDiaryService } from "@/modules/calorie-diary/calorie-diary.service";
 
 const db = new PrismaClient({ datasourceUrl: requireLoopbackTestDatabaseUrl(process.env.DATABASE_URL) });
@@ -112,4 +112,20 @@ describe("agent catalog and policy on PostgreSQL", () => {
     expect(await repository.correctProduct(profileId, productId, { ...correction, caloriesKcal: 100000 })).toEqual({ status: "invalid" });
     expect((await repository.correctProduct(profileId, productId, { ...correction, fibreG: 0 })).status).toBe("ok");
   });
+  it("stores and deduplicates confirmed package barcodes without replacing another product", async () => {
+  const first = "qa-barcode:" + randomUUID(), second = "qa-barcode:" + randomUUID();
+  const values = { unit: "g" as const, caloriesKcal: 100, proteinG: 5, fatG: 0, carbsG: 20, fibreG: 1, portions: [] };
+  try {
+    await foodCatalogService.createAiProduct({ ...values, id: first, name: "Synthetic Penne", brand: "QA" });
+    await foodCatalogService.createAiProduct({ ...values, id: second, name: "Synthetic Rice", brand: "QA" });
+    expect(await attachAgentProductBarcode(profileId, first, "2999999999915", "Synthetic Penne", "QA")).toBe(true);
+    expect(await attachAgentProductBarcode(profileId, second, "2999999999915", "Synthetic Rice", "QA")).toBe(false);
+    expect(await attachAgentProductBarcode(profileId, first, "2999999999922", "Synthetic Penne", "QA")).toBe(false);
+    expect((await foodCatalogService.productByBarcode("02999999999915"))?.id).toBe(first);
+    expect(await foodCatalogService.createAiProduct({ ...values, id: "qa-barcode:" + randomUUID(), name: "Duplicate", barcode: "2999999999915" })).toBeNull();
+    expect(await db.food_catalog_corrections.count({ where: { product_id: first, profile_id: profileId } })).toBe(1);
+  } finally {
+    await db.$executeRaw`DELETE FROM food_catalog_products WHERE id IN (${first}, ${second})`;
+  }
+});
 });

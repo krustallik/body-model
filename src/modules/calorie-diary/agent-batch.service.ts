@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { associateAgentBarcode } from "@/modules/food-catalog/agent-product.service";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
 
 import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
@@ -20,6 +21,7 @@ export type AgentBatchErrorCode =
   | "product_needs_correction"
   | "quick_reason_required"
   | "consistency"
+  | "barcode_conflict"
   | "product_not_found"
   | "name_not_specific"
   | "unit_mismatch"
@@ -180,10 +182,12 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
   entry: AgentNewProductEntry;
 }): Promise<AgentBatchResult> {
   const { product, mealSlot, amount } = entry;
-  const name = validateNewProductName(product.name, product.labelSource === "package" && Boolean(product.brand));
+  const name = validateNewProductName(product.name, product.labelSource === "package");
   if (!name.ok) return failed(index, "name_not_specific", { reason: name.reason });
   // A product with this name already exists (in any profile): the entry is linked to it, nothing is added.
-  const existing = await foodCatalogService.findExactProductByName(profileId, product.name, product.brand);
+  const byBarcode = product.barcode ? await foodCatalogService.productByBarcode(product.barcode) : null;
+  if (byBarcode && (byBarcode.name !== name.name || byBarcode.brand !== (product.brand ?? null))) return failed(index, "barcode_conflict");
+  const existing = byBarcode ?? await foodCatalogService.findExactProductByName(profileId, product.name, product.brand);
   if (existing && (existing.brand ?? null) === (product.brand ?? null)) {
     const linked = await foodCatalogService.productById(existing.id);
     if (!linked) return failed(index, "product_not_found");
@@ -193,6 +197,15 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
       && linked.carbsG != null && Math.abs(linked.carbsG - product.carbsPer100) <= 1
       && linked.fibreG != null && Math.abs(linked.fibreG - product.fibrePer100) <= 1;
     if (!matches) return { index, status: "error", productId: linked.id, error: { code: "product_needs_correction", message: "A matching name has different or unknown nutrition. Read and correct the product before recording." } };
+    if (product.barcode && !byBarcode) {
+      if (linked.name !== name.name || (linked.brand ?? null) !== (product.brand ?? null)
+        || linked.barcode || !await associateAgentBarcode(profileId, linked.id, product.barcode, name.name, product.brand ?? null)) {
+        return failed(index, "barcode_conflict");
+      }
+      const refreshed = await foodCatalogService.productById(linked.id);
+      if (!refreshed) return failed(index, "product_not_found");
+      return writeCatalogEntry({ profileId, date, key, index, product: refreshed, mealSlot, amount, status: "linked" });
+    }
     return writeCatalogEntry({ profileId, date, key, index, product: linked, displayName: product.name === linked.nameUa ? linked.nameUa : undefined, mealSlot, amount, status: "linked" });
   }
   if ((amount.unit === "g" || amount.unit === "ml") && amount.unit !== (product.unit ?? "g")) return failed(index, "unit_mismatch", { unit: product.unit ?? "g" });
@@ -209,6 +222,7 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
     unit: product.unit ?? "g",
     name: name.name,
     brand: product.brand ?? null,
+    barcode: product.barcode ?? null,
     caloriesKcal: product.caloriesPer100,
     proteinG: product.proteinPer100,
     fatG: product.fatPer100,
@@ -216,7 +230,7 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
     fibreG: product.fibrePer100,
     portions: product.portions ?? [],
   });
-  if (!created) return failed(index, "internal_error");
+  if (!created) return failed(index, product.barcode ? "barcode_conflict" : "internal_error");
   try {
     return await writeCatalogEntry({ profileId, date, key, index, product: created, mealSlot, amount, status: "created", productCreated: true });
   } catch {
@@ -242,6 +256,7 @@ function failed(index: number, code: AgentBatchErrorCode, extra: { reason?: stri
     portion_required: "This product has several portions; choose one from availablePortions.",
     portion_not_found: `Portion '${extra.portion ?? ""}' is not a portion of this product; choose one from availablePortions or send g or ml.`,
     unit_mismatch: `The amount unit does not match the product; use ${extra.unit}.`,
+    barcode_conflict: "The barcode belongs to another or changed product. Read the existing product and verify the package before retrying.",
     product_not_found: "The product was not found; search for an available product.",
     idempotency_key_payload_mismatch: "The key was used with different data; use a new key.",
     internal_error: "The entry could not be saved; try again later.",

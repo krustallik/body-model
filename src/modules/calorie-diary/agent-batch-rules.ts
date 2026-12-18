@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { isValidGtin } from "../food-catalog/product-barcode";
 import { DiaryDateSchema } from "./calorie-diary.schema";
 
 export const AGENT_MEAL_SLOTS = ["breakfast", "lunch", "dinner", "snack"] as const;
@@ -29,10 +30,10 @@ const mealSlot = z.enum(AGENT_MEAL_SLOTS);
 const nutrient = z.number().finite().min(0).max(100);
 const portionSchema = z.object({ label: z.string().trim().min(1).max(60).refine(v => !/[\u0000-\u001f\u007f\p{Cf}]/u.test(v)), amount: z.number().finite().positive().max(10000) });
 const productSchema = z.object({
-  name: z.string(), brand: z.string().trim().min(1).max(120).refine(v => !/[\u0000-\u001f\u007f\p{Cf}]/u.test(v), "Invalid brand characters").optional(), labelSource: z.literal("package").optional(),
+  name: z.string(), barcode: z.string().refine(isValidGtin, "Invalid GTIN checksum or length").optional(), brand: z.string().trim().min(1).max(120).refine(v => !/[\u0000-\u001f\u007f\p{Cf}]/u.test(v), "Invalid brand characters").optional(), labelSource: z.literal("package").optional(),
   unit: z.enum(["g", "ml"]).optional(), caloriesPer100: z.number().finite().min(0).max(900),
   proteinPer100: nutrient, fatPer100: nutrient, carbsPer100: nutrient, fibrePer100: nutrient, portions: z.array(portionSchema).max(10).optional(),
-}).strict().refine(p => Boolean(p.labelSource) === Boolean(p.brand), "A package label and its brand must be supplied together.");
+}).strict().refine(p => !p.barcode || p.labelSource === "package", "Barcode requires a package label.").refine(p => !p.brand || p.labelSource === "package", "A brand requires a package label.");
 const date = DiaryDateSchema.optional();
 const catalogEntrySchema = z.object({ productId: z.string().min(1).max(64), displayName: z.string().trim().min(1).max(200).optional(), mealSlot, date, amount: AgentAmountSchema }).strict();
 const newProductEntrySchema = z.object({ product: productSchema, mealSlot, date, amount: AgentAmountSchema }).strict();

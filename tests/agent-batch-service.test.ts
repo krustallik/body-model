@@ -1,3 +1,4 @@
+import { associateAgentBarcode } from "@/modules/food-catalog/agent-product.service";
 import { beforeEach, expect, it, vi } from "vitest";
 import { agentBatchDigest, runAgentBatch } from "@/modules/calorie-diary/agent-batch.service";
 import { derivedOperationKey, type AgentBatchBody } from "@/modules/calorie-diary/agent-batch-rules";
@@ -10,8 +11,9 @@ import { CalorieDiaryRepository } from "@/modules/calorie-diary/calorie-diary.re
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({
   calorieDiaryService: { create: vi.fn(), createQuick: vi.fn(), getBatchOperation: vi.fn(), claimBatchOperation: vi.fn(), recordBatchOperation: vi.fn() },
 }));
+vi.mock("@/modules/food-catalog/agent-product.service", () => ({ associateAgentBarcode: vi.fn() }));
 vi.mock("@/modules/food-catalog/food-catalog.service", () => ({
-  foodCatalogService: { productById: vi.fn(), findExactProductByName: vi.fn(), createAiProduct: vi.fn() },
+  foodCatalogService: { productByBarcode: vi.fn(), productById: vi.fn(), findExactProductByName: vi.fn(), createAiProduct: vi.fn() },
 }));
 
 const BATCH = "6f1c2a3e-9b7d-4c1a-8e2f-0123456789ab";
@@ -321,4 +323,33 @@ it("records native servings and named servings with their correct basis", async 
   expect(result).toMatchObject({ results: [{ status: "created" }, { status: "created" }] });
   expect(calorieDiaryService.create).toHaveBeenNthCalledWith(1, 1, expect.objectContaining({ unit: "sv", basisAmount: 1, amount: 2 }), expect.any(String), { aiAssisted: true });
   expect(calorieDiaryService.create).toHaveBeenNthCalledWith(2, 1, expect.objectContaining({ unit: "g", basisAmount: 100, portion: { position: 0, count: 2 } }), expect.any(String), { aiAssisted: true });
+});
+
+it("reuses a matching barcode and refuses a different package with that barcode", async () => {
+  const packaged = { ...cucumber, name: "Penne 5", brand: "Marca", barcode: "4006381333931" };
+  vi.mocked(foodCatalogService.productByBarcode).mockResolvedValue(packaged);
+  vi.mocked(foodCatalogService.productById).mockResolvedValue(packaged);
+  const product = { name: "Penne 5", brand: "Marca", barcode: packaged.barcode, labelSource: "package" as const,
+    caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 };
+  const entry = { product, mealSlot: "lunch" as const, amount: { unit: "g" as const, value: 100 } };
+  expect(await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([entry]) }))
+    .toMatchObject({ results: [{ status: "linked", productId: cucumber.id }] });
+  expect(foodCatalogService.createAiProduct).not.toHaveBeenCalled();
+  vi.mocked(calorieDiaryService.create).mockClear();
+  expect(await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ ...entry, product: { ...product, name: "Other" } }]) }))
+    .toMatchObject({ results: [{ status: "error", error: { code: "barcode_conflict" } }] });
+  expect(calorieDiaryService.create).not.toHaveBeenCalled();
+});
+it("attaches a clear barcode to the exact existing product without creating a duplicate", async () => {
+  const packaged = { ...cucumber, name: "Penne 5", brand: "Marca" };
+  vi.mocked(foodCatalogService.productByBarcode).mockResolvedValue(null);
+  vi.mocked(foodCatalogService.findExactProductByName).mockResolvedValue(packaged);
+  vi.mocked(foodCatalogService.productById).mockResolvedValueOnce(packaged).mockResolvedValueOnce({ ...packaged, barcode: "4006381333931" });
+  vi.mocked(associateAgentBarcode).mockResolvedValue(true);
+  const product = { name: "Penne 5", brand: "Marca", barcode: "4006381333931", labelSource: "package" as const,
+    caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.6, fibrePer100: 0.5 };
+  expect(await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ product, mealSlot: "lunch", amount: { unit: "g", value: 100 } }]) }))
+    .toMatchObject({ results: [{ status: "linked" }] });
+  expect(associateAgentBarcode).toHaveBeenCalledWith(1, cucumber.id, "4006381333931", "Penne 5", "Marca");
+  expect(foodCatalogService.createAiProduct).not.toHaveBeenCalled();
 });

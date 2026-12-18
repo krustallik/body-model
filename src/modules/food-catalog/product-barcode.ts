@@ -1,4 +1,4 @@
-function isValidGtin(value: string): boolean {
+export function isValidGtin(value: string): boolean {
   if (!/^\d{8}$|^\d{12,14}$/.test(value)) return false;
   const expected = Number(value.at(-1));
   let sum = 0;

@@ -22,7 +22,7 @@ export const AGENT_API_DOCUMENTATION = {
   formats: {
     mealSlot: ["breakfast", "lunch", "dinner", "snack"],
     amount: "{unit: g|ml|pc|sv, value: positive number, portion: optional exact portion label for pc or sv}",
-    product: "{name, brand?, labelSource?: package, unit?: g|ml, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?: [{label,amount}]}",
+    product: "{name, brand?, labelSource?: package, barcode?: checksum-valid string from a clearly readable package, unit?: g|ml, caloriesPer100, proteinPer100, fatPer100, carbsPer100, fibrePer100, portions?: [{label,amount}]}",
     nutrients: "Calories in kcal; protein, fat, carbs and fibre in grams. Zero is known, null is unknown.",
   },
   mcp: "Use get_agent_policy and accept_agent_policy first. Other tools: search_products, get_product, correct_product, read_diary, get_entry, add_entries, add_entry, update_entry, delete_entry, get_norms.",

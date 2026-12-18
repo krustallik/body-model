@@ -1,3 +1,4 @@
+import { isValidGtin } from "./product-barcode";
 import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy-version";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -92,4 +93,36 @@ export async function patchAgentProduct(profileId: number, id: string, patch: Ag
     `);
     return { status: 200, product: agentProductView(after) } as const;
   });
+}
+
+export async function attachAgentProductBarcode(profileId: number, id: string, barcode: string, name: string, brand: string | null) {
+  if (!isValidGtin(barcode)) return false;
+  try {
+    return await prisma.$transaction(async tx => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM food_catalog_products WHERE id = ${id} FOR UPDATE`);
+      const product = await readProduct(tx, id);
+      if (!product || product.name !== name || product.brand !== brand) return false;
+      if (product.barcode === barcode) return true;
+      if (product.barcode) return false;
+      const key = barcode.replace(/^0+/, "");
+      const taken = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM food_catalog_products WHERE barcode IS NOT NULL AND ltrim(barcode, '0') = ${key} LIMIT 1
+      `);
+      if (taken.length) return false;
+      await tx.$executeRaw(Prisma.sql`UPDATE food_catalog_products SET barcode = ${barcode}, updated_at = NOW() WHERE id = ${id}`);
+      await tx.$executeRaw(Prisma.sql`
+        INSERT INTO food_catalog_corrections (product_id, profile_id, previous, changed)
+        VALUES (${id}, ${profileId}, '{"barcode":null}'::jsonb,
+          ${JSON.stringify({ barcode, _actor: "agent", _policyVersion: AGENT_POLICY_VERSION })}::jsonb)
+      `);
+      return true;
+    });
+  } catch (error) {
+    // A concurrent insert can win the unique barcode index after the lookup.
+    const taken = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM food_catalog_products WHERE barcode IS NOT NULL AND ltrim(barcode, '0') = ${barcode.replace(/^0+/, "")} LIMIT 1
+    `);
+    if (taken.length) return taken[0].id === id;
+    throw error;
+  }
 }

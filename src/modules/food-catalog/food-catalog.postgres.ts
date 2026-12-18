@@ -22,6 +22,7 @@ export type AiProductInput = {
   id: string;
   name: string;
   brand?: string | null;
+  barcode?: string | null;
   caloriesKcal: number;
   proteinG: number;
   fatG: number;
@@ -312,12 +313,12 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
         source_id, source_record_id, source_version, source_updated_at,
         countries, source_barcode, quality_flags, search_text, profile_id
       ) VALUES (
-        ${input.id}, ${input.name.trim()}, ${input.brand ?? null}, NULL, ${input.unit},
+        ${input.id}, ${input.name.trim()}, ${input.brand ?? null}, ${input.barcode ?? null}, ${input.unit},
         ${input.caloriesKcal}, ${input.proteinG}, ${input.fatG}, ${input.carbsG}, ${input.fibreG}, FALSE,
         'ai-agent', ${randomUUID()}, 'ai-agent-v1', NOW(),
-        ARRAY[]::TEXT[], NULL, ARRAY['ai-added']::TEXT[], ${searchText}, NULL
+        ARRAY[]::TEXT[], ${input.barcode ?? null}, ARRAY['ai-added']::TEXT[], ${searchText}, NULL
       )
-      ON CONFLICT (id) DO NOTHING
+      ON CONFLICT DO NOTHING
       RETURNING id
     `);
     if (!inserted.length) return this.productById(input.id);

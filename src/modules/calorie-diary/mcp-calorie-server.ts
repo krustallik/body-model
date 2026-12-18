@@ -146,7 +146,7 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
   {
     name: "add_entries",
     title: "Add several diary entries",
-    description: "Write up to 30 entries across dates and meals. Search first and use a matching productId with displayName and amount. Create a product with name, optional separate brand and labelSource=package, values per 100 units and useful portions when needed. Use a quick entry only for an unidentified dish with quickReason=unidentified_dish. Read and accept the current policy first. Report actual results in plain language.",
+    description: "Write up to 30 entries across dates and meals. Search first and use a matching productId with displayName and amount. Create or reuse a product with name, optional separate brand and labelSource=package, values per 100 units and useful portions when needed. For a clearly readable package barcode, search it first and include barcode as a string only when all digits are certain. Use a quick entry only for an unidentified dish with quickReason=unidentified_dish. Read and accept the current policy first. Report actual results in plain language.",
     inputSchema: {
       type: "object",
       properties: {

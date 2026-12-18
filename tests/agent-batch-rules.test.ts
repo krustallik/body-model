@@ -38,3 +38,18 @@ describe("agent batch rules", () => {
     ]) expect(AgentBatchBodySchema.safeParse(invalid).success).toBe(false);
   });
 });
+
+it("requires a complete checksum-valid package barcode as a string", () => {
+  const product = { name: "Penne 5", brand: "Marca", labelSource: "package", caloriesPer100: 100,
+    proteinPer100: 5, fatPer100: 0, carbsPer100: 20, fibrePer100: 1 };
+  const parse = (barcode: unknown, labelSource: unknown = "package") => AgentBatchBodySchema.safeParse({
+    date: "2026-12-18", entries: [{ product: { ...product, barcode, labelSource }, mealSlot: "lunch", amount: { unit: "g", value: 100 } }]
+  }).success;
+  expect(parse("4006381333931")).toBe(true);
+  expect(parse("04006381333931")).toBe(true);
+  expect(parse("4006381333932")).toBe(false);
+  expect(parse("40063813339")).toBe(false);
+  expect(parse(4006381333931)).toBe(false);
+  expect(parse("4006381333931", undefined)).toBe(true);
+  expect(parse("4006381333931", null)).toBe(false);
+});

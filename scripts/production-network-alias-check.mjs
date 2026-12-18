@@ -21,6 +21,6 @@ export function checkNetworkAlias(networks, alias, expectedId, inspect) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [alias, expectedId = ""] = process.argv.slice(2);
-  checkNetworkAlias(JSON.parse(readFileSync(0, "utf8")), alias, expectedId, id => JSON.parse(execFileSync("docker", ["inspect", id], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })));
+  checkNetworkAlias(JSON.parse(readFileSync(0, "utf8")), alias, expectedId, id => JSON.parse(execFileSync("bash", ["-c", 'exec docker inspect "$1"', "bodycast-docker-inspect", id], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 })));
   process.stdout.write("unique\n");
 }

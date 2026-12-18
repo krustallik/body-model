@@ -25,12 +25,14 @@ describe("glossary-import-v1 migration-free marker gate", () => {
     expect(deploy).toMatch(/\[\[ "\$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" \\\n  && \( "\$migration_free_marker_mode" == "auth" \|\| "\$migration_free_marker_mode" == "training" \) \]\]; then\n  if \[\[ "\$blue_green_serving" == "true" \]\]; then/);
   });
 
-  it("cutover admits the glossary mode only with the same lineage checks and no app-ready compare", () => {
+  it("deploy checks glossary lineage and cutover retains its schema-applied marker", () => {
     expect(cutover).toContain('"$migration_free_marker_mode" == "training" || "$migration_free_marker_mode" == "glossary" ]] || {');
+    const deployBranch = deploy.slice(deploy.indexOf("    glossary-import-v1)"), deploy.indexOf('    *)\n      echo "Migration-free serving is blocked'));
+    expect(deployBranch).toContain('git merge-base --is-ancestor "$BODYCAST_MARKER_RELEASE_SHA" "$DEPLOY_SHA"');
+    expect(deployBranch).toContain('git diff --quiet "$BODYCAST_MARKER_RELEASE_SHA" "$DEPLOY_SHA" -- prisma/migrations');
     const branch = cutover.slice(cutover.indexOf('elif [[ "$migration_free_marker_mode" == "glossary" ]]; then'));
     expect(branch).toContain('"$BODYCAST_MARKER_MANIFEST_ID" == "glossary-import-v1"');
-    expect(branch).toContain('git merge-base --is-ancestor "$BODYCAST_MARKER_RELEASE_SHA" "$expected_release_sha"');
-    expect(branch).toContain('git diff --quiet "$BODYCAST_MARKER_RELEASE_SHA" "$expected_release_sha" -- prisma/migrations');
+    expect(branch).toContain('"$BODYCAST_MARKER_STATE" == "schema-applied"');
     expect(branch).toContain('route_marker_sha_arg=""');
     expect(branch).toContain('route_marker_state_arg=""');
   });

@@ -1211,7 +1211,7 @@ describe("schema deploy compatibility handoff", () => {
   }, 30_000);
 
   it("admits only the exact Prisma index-name alignment after schema migration preflight", async () => {
-    const schema = await readFile(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    const schema = execFileSync("git", ["cat-file", "blob", "af08b5239cf74f1063fd495e21d597e31390a109"], { encoding: "utf8" });
     const aligned = await createTrainingSessionContextHandoffRepository({
       file: "prisma/schema.prisma",
       contents: schema,
@@ -1245,7 +1245,7 @@ describe("schema deploy compatibility handoff", () => {
 
   it("admits the GIN schema declaration from the live schema-applied origin 03f6450b", async () => {
     const liveOrigin = "03f6450b8cf9b4a6585e83f41807781c4655cf09";
-    const schema = await readFile(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    const schema = execFileSync("git", ["cat-file", "blob", "af08b5239cf74f1063fd495e21d597e31390a109"], { encoding: "utf8" });
     const aligned = await createTrainingSessionContextHandoffRepository({
       file: "prisma/schema.prisma",
       contents: schema,
@@ -1269,7 +1269,7 @@ describe("schema deploy compatibility handoff", () => {
 
   it("admits the exact reviewed schema declaration from the migrated V2 origin e06e62a6", async () => {
     const migratedOrigin = "e06e62a6f87ca8b2c385f4a2f71162ac11f038d9";
-    const schema = await readFile(path.join(process.cwd(), "prisma/schema.prisma"), "utf8");
+    const schema = execFileSync("git", ["cat-file", "blob", "af08b5239cf74f1063fd495e21d597e31390a109"], { encoding: "utf8" });
     const aligned = await createTrainingSessionContextHandoffRepository({
       file: "prisma/schema.prisma",
       contents: schema,

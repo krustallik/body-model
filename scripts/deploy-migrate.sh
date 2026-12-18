@@ -72,6 +72,30 @@ fi
 SOURCE_MARKER_DIGEST=""
 if [[ "$marker_status" -eq 0 ]]; then
   if [[ "$MANIFEST_ID" == "training-session-context-v1" \
+    && "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" \
+    && "$BODYCAST_MARKER_MANIFEST_ID" == "glossary-import-v1" \
+    && "$BODYCAST_MARKER_RELEASE_SHA" == "213752fe3e09aed75a5d67b8d9eb23622eeb1302" \
+    && "$BODYCAST_MARKER_STATE" == "schema-applied" ]]; then
+    node --input-type=module - "$CONTEXT_DIR/preflight-result.json" "$BODYCAST_MARKER_FILE_PATH" <<'NODE' \
+      || fail "the live glossary marker is not the exact signed Training preflight source."
+import { readFileSync } from "node:fs";
+import { validateGlossaryMigrationSourceMarker } from "./scripts/production-release-marker.mjs";
+const [preflightPath, markerPath] = process.argv.slice(2);
+const preflight = JSON.parse(readFileSync(preflightPath, "utf8"));
+const witness = preflight.sourceReleaseMarker;
+if (!witness || witness.schemaVersion !== 2 || witness.manifestId !== "glossary-import-v1") {
+  throw new Error("Training preflight does not carry the glossary source-marker witness.");
+}
+const current = validateGlossaryMigrationSourceMarker(readFileSync(markerPath, "utf8"));
+for (const key of ["schemaVersion", "manifestId", "releaseSha", "state", "workflowRunId", "workflowRunAttempt",
+  "authorizationId", "lineageDigest", "spawnState", "digest"]) {
+  if (current[key] !== witness[key]) throw new Error("Live glossary marker differs from the signed preflight witness.");
+}
+NODE
+    SOURCE_MARKER_DIGEST="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).sourceReleaseMarker.digest' "$CONTEXT_DIR/preflight-result.json")"
+    [[ "$SOURCE_MARKER_DIGEST" == "$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')" ]] \
+      || fail "the glossary predecessor marker digest differs from signed preflight evidence."
+  elif [[ "$MANIFEST_ID" == "training-session-context-v1" \
     && "$BODYCAST_MARKER_SCHEMA_VERSION" == "3" \
     && ( "$BODYCAST_MARKER_MANIFEST_ID" == "auth-multiuser-v1" \
       || "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" ) \
@@ -97,7 +121,7 @@ NODE
         || fail "the app-ready predecessor marker digest differs from the signed preflight source."
     fi
   else
-    fail "an existing production marker is not the verified live app-ready predecessor for this Training migration."
+    fail "an existing production marker is not the verified live app-ready predecessor or supported glossary source for this Training migration."
   fi
 elif [[ "$marker_status" -ne 1 ]]; then
   fail "production release marker state is unknown; migration is blocked."

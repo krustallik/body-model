@@ -1282,19 +1282,40 @@ async function main() {
         let sourceReleaseMarker;
         try { sourceReleaseMarker = JSON.parse(sourceReleaseMarkerJson); }
         catch { throw new Error("Source release-marker witness is malformed."); }
-        const fields = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
+        const trainingFields = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
           "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest",
-          "compatibilityDigest", "digest", "liveAppSha"];
-        if (!sourceReleaseMarker || typeof sourceReleaseMarker !== "object" || Array.isArray(sourceReleaseMarker)
-          || JSON.stringify(Object.keys(sourceReleaseMarker).sort()) !== JSON.stringify(fields.sort())
-          || sourceReleaseMarker.schemaVersion !== 3
-          || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(sourceReleaseMarker.manifestId)
-          || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.migrationOriginSha ?? ""))
-          || sourceReleaseMarker.state !== "app-ready" || sourceReleaseMarker.deploySha !== sourceReleaseMarker.liveAppSha
-          || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))
-          || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.digest ?? ""))
-          || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.compatibilityDigest ?? ""))
-          || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.sourceMarkerDigest ?? ""))) {
+          "compatibilityDigest", "digest", "liveAppSha"].sort();
+        const glossaryFields = ["schemaVersion", "manifestId", "releaseSha", "state", "workflowRunId", "workflowRunAttempt",
+          "authorizationId", "lineageDigest", "spawnState", "digest", "liveAppSha"].sort();
+        const isGlossarySource = sourceReleaseMarker?.schemaVersion === 2 && sourceReleaseMarker?.manifestId === "glossary-import-v1";
+        const expectedFields = isGlossarySource ? glossaryFields : trainingFields;
+        const commonValid = sourceReleaseMarker && typeof sourceReleaseMarker === "object" && !Array.isArray(sourceReleaseMarker)
+          && JSON.stringify(Object.keys(sourceReleaseMarker).sort()) === JSON.stringify(expectedFields)
+          && /^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.liveAppSha ?? ""))
+          && /^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.digest ?? ""));
+        const trainingValid = sourceReleaseMarker?.schemaVersion === 3
+          && new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(sourceReleaseMarker.manifestId)
+          && /^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.migrationOriginSha ?? ""))
+          && sourceReleaseMarker.state === "app-ready" && sourceReleaseMarker.deploySha === sourceReleaseMarker.liveAppSha
+          && /^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))
+          && /^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.compatibilityDigest ?? ""))
+          && /^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.sourceMarkerDigest ?? ""));
+        const glossaryMarkerText = isGlossarySource ? [
+          "schemaVersion=2", `manifestId=${sourceReleaseMarker.manifestId}`, `releaseSha=${sourceReleaseMarker.releaseSha}`,
+            `state=${sourceReleaseMarker.state}`, `workflowRunId=${sourceReleaseMarker.workflowRunId}`,
+            `workflowRunAttempt=${sourceReleaseMarker.workflowRunAttempt}`, `authorizationId=${sourceReleaseMarker.authorizationId}`,
+            `lineageDigest=${sourceReleaseMarker.lineageDigest}`, `spawnState=${sourceReleaseMarker.spawnState}`, "",
+        ].join("\n") : "";
+        const glossaryValid = isGlossarySource
+          && sourceReleaseMarker.releaseSha === "213752fe3e09aed75a5d67b8d9eb23622eeb1302"
+          && sourceReleaseMarker.state === "schema-applied"
+          && /^[1-9][0-9]*$/.test(String(sourceReleaseMarker.workflowRunId ?? ""))
+          && Number.isSafeInteger(sourceReleaseMarker.workflowRunAttempt) && sourceReleaseMarker.workflowRunAttempt > 0
+          && /^[A-Za-z0-9-]{16,80}$/.test(String(sourceReleaseMarker.authorizationId ?? ""))
+          && /^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.lineageDigest ?? ""))
+          && sourceReleaseMarker.spawnState === "started"
+          && sha256(glossaryMarkerText) === sourceReleaseMarker.digest;
+        if (!commonValid || (!trainingValid && !glossaryValid)) {
           throw new Error("Source release-marker witness is not bound to a valid exact live app-ready marker.");
         }
         result.sourceReleaseMarker = sourceReleaseMarker;

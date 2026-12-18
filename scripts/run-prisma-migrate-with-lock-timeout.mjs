@@ -6,7 +6,7 @@ import { isBackupFresh, withPrismaLockTimeout } from "./production-migration-rel
 import { verifyFinalGuardReceipt } from "./production-migration-final-guard.mjs";
 import { canonicalSha256, INBODY_ONLINE_EXPANSION_MIGRATIONS } from "./production-migration-authorization.mjs";
 import { isCanonicalPostgresDatabaseIdentity, matchesPostgresDatabaseIdentityDigest, normalizePostgresDatabaseIdentityRow } from "./postgres-database-identity.mjs";
-import { acknowledgePrismaSpawn, readTrainingPredecessorMarker, writeDdlStartingMarker } from "./production-release-marker.mjs";
+import { acknowledgePrismaSpawn, readProductionReleaseMarker, readTrainingPredecessorMarker, validateGlossaryMigrationSourceMarker, writeDdlStartingMarker } from "./production-release-marker.mjs";
 
 function reject(message) {
   throw new Error("Refusing Prisma DDL: " + message);
@@ -198,22 +198,35 @@ export async function assertPrismaMigrationAuthorized(environment = process.env,
   if (sourceReleaseMarker !== null) {
     if (verified.receipt.manifestId !== "training-session-context-v1"
       || verified.receipt.sourceReleaseMarkerDigest !== sourceReleaseMarker.digest
-      || sourceReleaseMarker.schemaVersion !== 3
-      || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(sourceReleaseMarker.manifestId)
-      || sourceReleaseMarker.state !== "app-ready" || sourceReleaseMarker.deploySha !== sourceReleaseMarker.liveAppSha
-      || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))
       || !/^[a-f0-9]{64}$/.test(String(sourceReleaseMarker.digest ?? ""))) {
-      reject("signed Training preflight does not bind a valid exact live app-ready predecessor marker.");
+      reject("signed Training preflight does not bind an exact supported predecessor marker.");
     }
-    const currentMarker = await readTrainingPredecessorMarker(path.join(environment.BODYCAST_RELEASE_MARKER_DIRECTORY, "marker"));
-    if (!currentMarker) reject("the live app-ready predecessor marker is missing before the Training DDL boundary.");
-    const parsedCurrentMarker = currentMarker.marker;
-    for (const key of ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
-      "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest", "compatibilityDigest"]) {
-      if (parsedCurrentMarker[key] !== sourceReleaseMarker[key]) reject("the live app-ready predecessor marker differs from signed preflight evidence.");
-    }
-    if (currentMarker.digest !== sourceReleaseMarker.digest) {
-      reject("the live app-ready predecessor marker digest differs from signed preflight evidence.");
+    if (sourceReleaseMarker.schemaVersion === 2 && sourceReleaseMarker.manifestId === "glossary-import-v1") {
+      const currentMarker = await readProductionReleaseMarker(path.join(environment.BODYCAST_RELEASE_MARKER_DIRECTORY, "marker"));
+      if (!currentMarker) reject("the glossary schema-applied predecessor marker is missing before the Training DDL boundary.");
+      let parsed;
+      try { parsed = validateGlossaryMigrationSourceMarker(currentMarker.bytes); }
+      catch { reject("the live glossary predecessor marker is not the exact supported import origin."); }
+      for (const key of ["schemaVersion", "manifestId", "releaseSha", "state", "workflowRunId", "workflowRunAttempt",
+        "authorizationId", "lineageDigest", "spawnState", "digest"]) {
+        if (parsed[key] !== sourceReleaseMarker[key]) reject("the live glossary predecessor marker differs from signed preflight evidence.");
+      }
+      if (currentMarker.digest !== sourceReleaseMarker.digest) reject("the live glossary predecessor digest differs from signed preflight evidence.");
+    } else {
+      if (sourceReleaseMarker.schemaVersion !== 3
+        || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(sourceReleaseMarker.manifestId)
+        || sourceReleaseMarker.state !== "app-ready" || sourceReleaseMarker.deploySha !== sourceReleaseMarker.liveAppSha
+        || !/^[a-f0-9]{40}$/.test(String(sourceReleaseMarker.deploySha ?? ""))) {
+        reject("signed Training preflight does not bind a valid exact live app-ready predecessor marker.");
+      }
+      const currentMarker = await readTrainingPredecessorMarker(path.join(environment.BODYCAST_RELEASE_MARKER_DIRECTORY, "marker"));
+      if (!currentMarker) reject("the live app-ready predecessor marker is missing before the Training DDL boundary.");
+      const parsedCurrentMarker = currentMarker.marker;
+      for (const key of ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
+        "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest", "compatibilityDigest"]) {
+        if (parsedCurrentMarker[key] !== sourceReleaseMarker[key]) reject("the live app-ready predecessor marker differs from signed preflight evidence.");
+      }
+      if (currentMarker.digest !== sourceReleaseMarker.digest) reject("the live app-ready predecessor marker digest differs from signed preflight evidence.");
     }
   } else if (verified.receipt.sourceReleaseMarkerDigest !== undefined) {
     reject("final guard receipt contains an unbound Training predecessor digest.");
@@ -287,12 +300,13 @@ export async function startPrismaMigrationAtDdlBoundary({
     workflowRunAttempt: Number(receipt.workflowRunAttempt),
   });
   if (authorized.preflightResult?.sourceReleaseMarker) {
-    if (receipt.manifestId !== "training-session-context-v1") reject("App-ready predecessor handoff is restricted to Training session-context migration.");
+    if (receipt.manifestId !== "training-session-context-v1") reject("Predecessor handoff is restricted to Training session-context migration.");
     const source = authorized.preflightResult.sourceReleaseMarker;
     if (expectedPriorDigest !== null) reject("multiple prior marker transitions were requested.");
     expectedPriorDigest = source.digest;
-    expectedPriorMode = "app-ready-to-training-session-context";
     expectedPriorMarker = source;
+    expectedPriorMode = source.schemaVersion === 2 && source.manifestId === "glossary-import-v1"
+      ? "glossary-schema-applied-to-training-session-context" : "app-ready-to-training-session-context";
     lineageDigest = canonicalSha256({
       authorizationId: receipt.authorizationId,
       releaseSha: receipt.releaseSha,

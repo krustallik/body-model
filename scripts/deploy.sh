@@ -920,6 +920,21 @@ if [[ "$BODYCAST_NON_SERVING_DEPLOY" == "1" && "$marker_status" -ne 0 \
 fi
 
 compose config --quiet
+if [[ "$blue_green_serving" == "true" ]]; then
+  case "$previous_upstream" in
+    bodycast-app-prod) previous_container="bodycast-app-prod" ;;
+    bodycast-app-candidate) previous_container="bodycast-app-candidate" ;;
+    *) echo "The active app slot is invalid for DNS verification." >&2; exit 1 ;;
+  esac
+  bodycast_assert_slot_alias "$previous_upstream" "$previous_container" || {
+    echo "The loaded serving slot has a conflicting Docker DNS alias; no release container was changed." >&2
+    exit 1
+  }
+  bodycast_assert_slot_alias "$candidate_upstream" "$candidate_container" || {
+    echo "The inactive app slot has a conflicting Docker DNS alias; no release container was changed." >&2
+    exit 1
+  }
+fi
 assert_existing_db_healthy
 if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
   database_identity_before="$(bodycast_capture_production_db_identity "$DB_CONTAINER")"

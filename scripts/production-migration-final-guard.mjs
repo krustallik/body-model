@@ -132,19 +132,30 @@ export function sourceReleaseMarkerDigest(preflightResult, manifestId) {
     return null;
   }
   if (witness === undefined) return null;
-  const fields = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
+  const trainingFields = ["schemaVersion", "manifestId", "migrationOriginSha", "deploySha", "state", "workflowRunId",
     "workflowRunAttempt", "authorizationId", "lineageDigest", "spawnState", "sourceMarkerDigest",
     "compatibilityDigest", "digest", "liveAppSha"].sort();
-  if (!witness || typeof witness !== "object" || Array.isArray(witness)
-    || JSON.stringify(Object.keys(witness).sort()) !== JSON.stringify(fields)
-    || witness.schemaVersion !== 3
-    || !new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(witness.manifestId)
-    || !/^[a-f0-9]{40}$/.test(String(witness.migrationOriginSha ?? ""))
-    || witness.state !== "app-ready" || witness.deploySha !== witness.liveAppSha
-    || !/^[a-f0-9]{40}$/.test(String(witness.deploySha ?? ""))
-    || !/^[a-f0-9]{64}$/.test(String(witness.digest ?? ""))
-    || !/^[a-f0-9]{64}$/.test(String(witness.compatibilityDigest ?? ""))
-    || !/^[a-f0-9]{64}$/.test(String(witness.sourceMarkerDigest ?? ""))) {
+  const glossaryFields = ["schemaVersion", "manifestId", "releaseSha", "state", "workflowRunId", "workflowRunAttempt",
+    "authorizationId", "lineageDigest", "spawnState", "digest", "liveAppSha"].sort();
+  const glossary = witness?.schemaVersion === 2 && witness?.manifestId === "glossary-import-v1";
+  const fields = glossary ? glossaryFields : trainingFields;
+  const shapeValid = witness && typeof witness === "object" && !Array.isArray(witness)
+    && JSON.stringify(Object.keys(witness).sort()) === JSON.stringify(fields)
+    && /^[a-f0-9]{40}$/.test(String(witness.liveAppSha ?? ""))
+    && /^[a-f0-9]{64}$/.test(String(witness.digest ?? ""));
+  const trainingValid = witness?.schemaVersion === 3
+    && new Set(["auth-multiuser-v1", "training-session-context-v1"]).has(witness.manifestId)
+    && /^[a-f0-9]{40}$/.test(String(witness.migrationOriginSha ?? ""))
+    && witness.state === "app-ready" && witness.deploySha === witness.liveAppSha
+    && /^[a-f0-9]{40}$/.test(String(witness.deploySha ?? ""))
+    && /^[a-f0-9]{64}$/.test(String(witness.compatibilityDigest ?? ""))
+    && /^[a-f0-9]{64}$/.test(String(witness.sourceMarkerDigest ?? ""));
+  const glossaryValid = glossary && witness.releaseSha === "213752fe3e09aed75a5d67b8d9eb23622eeb1302"
+    && witness.state === "schema-applied" && /^[1-9][0-9]*$/.test(String(witness.workflowRunId ?? ""))
+    && Number.isSafeInteger(witness.workflowRunAttempt) && witness.workflowRunAttempt > 0
+    && /^[A-Za-z0-9-]{16,80}$/.test(String(witness.authorizationId ?? ""))
+    && /^[a-f0-9]{64}$/.test(String(witness.lineageDigest ?? "")) && witness.spawnState === "started";
+  if (!shapeValid || (!trainingValid && !glossaryValid)) {
     throw new Error("Migration blocked: Training preflight lacks the exact retained live app-ready marker witness.");
   }
   return witness.digest;

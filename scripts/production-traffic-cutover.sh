@@ -854,6 +854,14 @@ publish_blue_green_candidate_route() {
     echo "Prevalidated candidate route stage is unavailable or unsafe." >&2
     return 1
   }
+  bodycast_assert_slot_alias "$candidate_upstream" "$candidate_container" || {
+    echo "The candidate Docker DNS alias is duplicated or belongs to a stale rollback container; route publication is blocked." >&2
+    return 1
+  }
+  bodycast_assert_slot_alias "$previous_upstream" "$previous_container" || {
+    echo "The prior app Docker DNS alias is duplicated or no longer identifies its rollback slot; route publication is blocked." >&2
+    return 1
+  }
   if [[ "$schema_change_blue_green" == "1" ]]; then
     bodycast_verify_exact_maintenance_route \
       && bodycast_probe_public_maintenance "$schema_change_maintenance_marker" || {
@@ -1402,6 +1410,19 @@ serve_training_release() {
           echo "Auth migration-free serving requires the Auth V3 handoff marker." >&2
           return 1
         }
+      elif [[ "$schema_change_blue_green" == "1" \
+        && "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" ]]; then
+        # A schema-ready cutover serves the exact SHA that applied DDL. Its
+        # V2 marker is advanced only to app-ready after that candidate passes
+        # health and schema checks; no descendant commit is needed.
+        [[ "$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1" \
+          && "$BODYCAST_MARKER_STATE" == "app-ready" \
+          && "$BODYCAST_MARKER_RELEASE_SHA" == "$expected_release_sha" ]] || {
+          echo "Schema-ready serving requires the exact V2 app-ready Training marker for the migration SHA." >&2
+          return 1
+        }
+        marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH" | awk '{print $1}')"
+        [[ "$marker_digest" =~ ^[a-f0-9]{64}$ ]] || { echo "Schema-ready handoff marker digest is invalid." >&2; return 1; }
       elif [[ "${BODYCAST_ONLINE_INBODY_EXPANSION:-0}" == "1" \
         && "$BODYCAST_MARKER_SCHEMA_VERSION" == "2" ]]; then
         # Online InBody expansion whose migration SHA is the candidate SHA: the reviewed

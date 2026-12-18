@@ -80,4 +80,6 @@ COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
 COPY --from=builder /app/prisma ./prisma
 USER nextjs
 EXPOSE 3000
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+  CMD wget --quiet --tries=1 --spider "http://$(hostname):3000/api/readiness" || exit 1
 CMD ["sh", "-c", ": \"${DATABASE_URL:?DATABASE_URL is required}\"; : \"${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}\"; exec node server.js"]

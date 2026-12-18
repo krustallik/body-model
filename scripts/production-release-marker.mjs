@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, open, readFile, rename, unlink } from "node:fs/promises";
+import { link, lstat, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
 import path from "node:path";
 import { PRODUCTION_MIGRATION_MANIFESTS } from "./production-migration-manifests.mjs";
 
@@ -7,6 +7,7 @@ const SHA = /^[a-f0-9]{40}$/;
 const DIGEST = /^[a-f0-9]{64}$/;
 const RUN_ID = /^[1-9][0-9]*$/;
 const MARKER_NAME = "marker";
+export const GLOSSARY_IMPORT_MIGRATION_ORIGIN_SHA = "213752fe3e09aed75a5d67b8d9eb23622eeb1302";
 const STATES = new Set([
   "ddl-starting", "ddl-started", "schema-applied", "app-ready", "v4-ready",
   "database-restored", "rollback-app-ready",
@@ -174,6 +175,52 @@ function assertTrainingPredecessorMarker(existing, expectedPriorDigest, expected
   }
 }
 
+export function validateGlossaryMigrationSourceMarker(text) {
+  const parsed = parseProductionReleaseMarker(text);
+  if (parsed.schemaVersion !== 2 || parsed.manifestId !== "glossary-import-v1"
+    || parsed.releaseSha !== GLOSSARY_IMPORT_MIGRATION_ORIGIN_SHA || parsed.state !== "schema-applied") {
+    throw new Error("glossary migration predecessor marker is not the exact applied import origin");
+  }
+  return Object.freeze({ ...parsed, digest: createHash("sha256").update(text).digest("hex") });
+}
+
+function assertGlossaryMigrationPredecessor(existing, expectedDigest, expected, releaseSha) {
+  const parsed = existing ? validateGlossaryMigrationSourceMarker(existing.bytes) : null;
+  const fields = ["schemaVersion", "manifestId", "releaseSha", "state", "workflowRunId", "workflowRunAttempt",
+    "authorizationId", "lineageDigest", "spawnState", "digest"];
+  if (!existing || existing.digest !== expectedDigest || !parsed
+    || fields.some((key) => parsed[key] !== expected?.[key]) || expected?.digest !== expectedDigest
+    || !SHA.test(String(releaseSha ?? ""))) {
+    throw new Error("glossary migration predecessor marker changed before DDL handoff");
+  }
+}
+
+async function preserveGlossaryPredecessor(directory, existing) {
+  const predecessorDirectory = path.join(directory, "predecessors");
+  await mkdir(predecessorDirectory, { mode: 0o700, recursive: true });
+  const directoryDetails = await lstat(predecessorDirectory);
+  if (!directoryDetails.isDirectory() || directoryDetails.isSymbolicLink() || (directoryDetails.mode & 0o077) !== 0) {
+    throw new Error("glossary predecessor archive directory is not private and canonical");
+  }
+  const target = path.join(predecessorDirectory, `${existing.digest}.marker`);
+  const targetDetails = await lstat(target).catch((error) => error?.code === "ENOENT" ? null : Promise.reject(error));
+  if (targetDetails && (!targetDetails.isFile() || targetDetails.isSymbolicLink())) {
+    throw new Error("preserved glossary predecessor marker is not a regular file");
+  }
+  const previous = targetDetails ? await readFile(target, "utf8") : null;
+  if (previous !== null) {
+    if (createHash("sha256").update(previous).digest("hex") !== existing.digest || previous !== existing.bytes) {
+      throw new Error("preserved glossary predecessor marker digest collision or content mismatch");
+    }
+    return;
+  }
+  const temporary = path.join(predecessorDirectory, `.predecessor.${process.pid}.${randomUUID()}`);
+  const handle = await open(temporary, "wx", 0o600);
+  try { await handle.writeFile(existing.bytes, "utf8"); await handle.sync(); } finally { await handle.close(); }
+  try { await link(temporary, target); } finally { await unlink(temporary).catch(() => {}); }
+  await fsyncDirectory(predecessorDirectory);
+}
+
 export async function writeDdlStartingMarker({ markerDirectory, releaseSha, manifestId = "active-energy-unified-v2", workflowRunId, workflowRunAttempt,
   authorizationId, lineageDigest, expectedPriorDigest = null, expectedPriorMarker = null, expectedPriorMode = null }) {
   const directory = path.resolve(markerDirectory);
@@ -186,18 +233,27 @@ export async function writeDdlStartingMarker({ markerDirectory, releaseSha, mani
     throw error;
   });
   try {
-    if (expectedPriorMode !== null && expectedPriorMode !== "app-ready-to-training-session-context") {
+    if (expectedPriorMode !== null && !new Set([
+      "app-ready-to-training-session-context", "glossary-schema-applied-to-training-session-context",
+    ]).has(expectedPriorMode)) {
       throw new Error("unsupported production marker predecessor transition");
     }
     if (expectedPriorMode === "app-ready-to-training-session-context"
       && (manifestId !== "training-session-context-v1" || expectedPriorDigest === null || !expectedPriorMarker)) {
       throw new Error("App-ready predecessor transition is restricted to the reviewed Training session-context manifest");
     }
+    if (expectedPriorMode === "glossary-schema-applied-to-training-session-context"
+      && (manifestId !== "training-session-context-v1" || expectedPriorDigest === null || !expectedPriorMarker)) {
+      throw new Error("Glossary predecessor transition is restricted to the reviewed Training session-context manifest");
+    }
     const existing = expectedPriorMode === "app-ready-to-training-session-context"
       ? await readTrainingPredecessorMarker(markerPath)
       : await readProductionReleaseMarker(markerPath);
     if (expectedPriorDigest !== null && expectedPriorMode === "app-ready-to-training-session-context") {
       assertTrainingPredecessorMarker(existing, expectedPriorDigest, expectedPriorMarker, releaseSha);
+    } else if (expectedPriorMode === "glossary-schema-applied-to-training-session-context") {
+      assertGlossaryMigrationPredecessor(existing, expectedPriorDigest, expectedPriorMarker, releaseSha);
+      await preserveGlossaryPredecessor(directory, existing);
     } else if (expectedPriorDigest !== null) throw new Error("unsupported production marker predecessor transition");
     const marker = { manifestId, releaseSha, state: "ddl-starting", workflowRunId, workflowRunAttempt, authorizationId, lineageDigest, spawnState: "not-started" };
     const bytes = serializeMarker(marker);
@@ -207,8 +263,13 @@ export async function writeDdlStartingMarker({ markerDirectory, releaseSha, mani
     try {
       if (expectedPriorDigest === null) await link(temporary, markerPath);
       else {
-        const latest = await readTrainingPredecessorMarker(markerPath);
-        assertTrainingPredecessorMarker(latest, expectedPriorDigest, expectedPriorMarker, releaseSha);
+        const latest = expectedPriorMode === "app-ready-to-training-session-context"
+          ? await readTrainingPredecessorMarker(markerPath) : await readProductionReleaseMarker(markerPath);
+        if (expectedPriorMode === "app-ready-to-training-session-context") {
+          assertTrainingPredecessorMarker(latest, expectedPriorDigest, expectedPriorMarker, releaseSha);
+        } else {
+          assertGlossaryMigrationPredecessor(latest, expectedPriorDigest, expectedPriorMarker, releaseSha);
+        }
         if (!latest || latest.digest !== expectedPriorDigest) throw new Error("release marker changed during DDL handoff");
         await rename(temporary, markerPath);
       }

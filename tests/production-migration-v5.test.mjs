@@ -171,6 +171,28 @@ describe("Auth migration data projection and pre-maintenance headroom", () => {
     expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, extra: true } }, "training-session-context-v1")).toThrow(/exact retained live app-ready/);
   });
 
+  it("binds the exact applied glossary V2 marker digest to the Training migration predecessor", () => {
+    const markerText = [
+      "schemaVersion=2", "manifestId=glossary-import-v1", "releaseSha=213752fe3e09aed75a5d67b8d9eb23622eeb1302",
+      "state=schema-applied", "workflowRunId=49860090342", "workflowRunAttempt=1",
+      "authorizationId=7079d374-39b1-4bc5-bd6a-62d9629631df",
+      "lineageDigest=229c5d646f77a93895e4cb00ec70a34a018a030dc0b22be427301690b487889a", "spawnState=started", "",
+    ].join("\n");
+    const witness = {
+      schemaVersion: 2, manifestId: "glossary-import-v1", releaseSha: "213752fe3e09aed75a5d67b8d9eb23622eeb1302",
+      state: "schema-applied", workflowRunId: "49860090342", workflowRunAttempt: 1,
+      authorizationId: "7079d374-39b1-4bc5-bd6a-62d9629631df",
+      lineageDigest: "229c5d646f77a93895e4cb00ec70a34a018a030dc0b22be427301690b487889a",
+      spawnState: "started", digest: createHash("sha256").update(markerText).digest("hex"),
+      liveAppSha: "14e5b0ae1c71f6808b3ac5e2a3a19bb93da362c1",
+    };
+    expect(sourceReleaseMarkerDigest({ sourceReleaseMarker: witness }, "training-session-context-v1")).toBe(witness.digest);
+    expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, releaseSha: "a".repeat(40) } }, "training-session-context-v1"))
+      .toThrow(/exact retained live app-ready/);
+    expect(() => sourceReleaseMarkerDigest({ sourceReleaseMarker: { ...witness, extra: true } }, "training-session-context-v1"))
+      .toThrow(/exact retained live app-ready/);
+  });
+
   it("requires correctly measured database, Docker, and runner capacity before maintenance", () => {
     expect(assertPreMaintenanceStorageHeadroom(validPreMaintenanceStorageHeadroom)).toBe(true);
     expect(assertPreMaintenanceStorageHeadroom({

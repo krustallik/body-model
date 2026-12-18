@@ -854,6 +854,18 @@ if [[ "$1" == "network" && "$2" == "disconnect" ]]; then
   exit 92
 fi
 if [[ "$1" == "network" && "$2" == "inspect" ]]; then
+  if [[ "$3" == "gymbeam-internal" ]]; then
+    if [[ -f "$CANDIDATE_APP_PRESENT_FILE" && "$(cat "$CANDIDATE_APP_PRESENT_FILE")" == "true" ]]; then
+      cat <<'JSON'
+[{"Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","Aliases":["bodycast-app-prod","app"]},"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff":{"Name":"bodycast-app-candidate","Aliases":["bodycast-app-candidate","app-candidate"]}}}]
+JSON
+    else
+      cat <<'JSON'
+[{"Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","Aliases":["bodycast-app-prod","app"]}}}]
+JSON
+    fi
+    exit 0
+  fi
   event "writer-drain-topology-check"
   printf '%s\n' bodycast-db-prod
   if [[ "\${FAIL_UNKNOWN_NETWORK_CLIENT:-0}" == "1" ]]; then printf '%s\n' unapproved-client; fi
@@ -1196,6 +1208,7 @@ export function createFixture(): Fixture {
     "production-db-identity.sh",
     "production-deploy-attestation.sh",
     "production-traffic-cutover.sh",
+    "production-network-alias-check.mjs",
     "production-caddy-upstream.mjs",
     "production-app-container-health-wait.sh",
     "production-writer-drain.sh",

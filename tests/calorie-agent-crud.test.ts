@@ -1,3 +1,4 @@
+import { consentHeaders } from "./helpers/agent-consent";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const agent = vi.hoisted(() => ({ resolveCalorieAgentKey: vi.fn() }));
@@ -26,7 +27,7 @@ const key = "bc_agent_abcdefghijklmnopqrst.secretSECRETsecret_value-123";
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 const send = (method: string, path: string, body?: unknown, auth: string | null = `Bearer ${key}`) => new Request(`${base}${path}`, {
   method,
-  headers: { ...(auth ? { authorization: auth } : {}), "content-type": "application/json" },
+  headers: { ...consentHeaders, ...(auth ? { authorization: auth } : {}), "content-type": "application/json" },
   body: body === undefined ? undefined : JSON.stringify(body),
 });
 const entry = { id: 9, name: "Soup", brand: null, mealSlot: "lunch", amount: 100, unit: "g", caloriesKcal: 120, proteinG: 4, fatG: 3, carbsG: 18, fibreG: 3, quick: true, aiAssisted: true, portionLabel: null, portionCount: null };

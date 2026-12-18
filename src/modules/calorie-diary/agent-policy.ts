@@ -1,11 +1,14 @@
+import { AGENT_CONSENT } from "./agent-consent";
 import { AGENT_POLICY_VERSION } from "./agent-policy-version";
 import { AGENT_API_DOCUMENTATION } from "./agent-policy-docs";
 export { AGENT_POLICY_VERSION } from "./agent-policy-version";
 
 export const AGENT_POLICY = {
   version: AGENT_POLICY_VERSION,
+  consent: AGENT_CONSENT,
   documentation: AGENT_API_DOCUMENTATION,
   rules: [
+    "Read GET /api/v1/agent/policy or MCP get_agent_policy first. Explicitly acknowledge the version and send the named consent field on every operation. Never claim consent before reading the rules.",
     "Use the language of the current conversation. Inspect the actual name and nameUa returned by search; a Ukrainian name may be in either field. For generic foods supply the translated name of the same food as displayName when linking a product. For a specific packaged product keep its printed name.",
     "For a specific package copy its full printed name and brand exactly, in the label's language, including digits and punctuation. Store the brand separately. Create a product if the exact name and brand do not match a catalog result. Do not store photos.",
     "Only submit a package barcode when the complete digits are clearly visible and you are certain you read them correctly. Preserve leading zeroes. Validate the checksum and search by barcode first. Inspect any existing product against the package name and brand; reuse the same product. For an exact name and brand match without a barcode, submit the full package product in the batch with its barcode to attach it. Never overwrite another barcode or link a different product. Omit an uncertain barcode and never guess missing digits.",

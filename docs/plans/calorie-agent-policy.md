@@ -77,3 +77,5 @@ looks up equivalent zero-padded codes, and prevents duplicate assignments.
 An exact name and brand match without a barcode can receive the code with an
 audit entry. Existing different barcodes are never overwritten by the agent.
 The server cannot verify what was visible in the photograph.
+
+Every REST operation requires the BodyCast-Policy-Read-And-Accepted-See-GET-Api-V1-Agent-Policy header containing the current policy version. GET /api/v1/agent/policy is the bootstrap exception. Policy acceptance POST also requires the header. MCP tool calls require bodyCastPolicyReadAndAcceptedSeeGetApiV1AgentPolicy with the same version, except get_agent_policy. MCP protocol messages such as initialize and tools/list remain available for discovery. The field is an assertion by the agent and cannot prove that it read or understood the rules.

@@ -1,3 +1,6 @@
+import { consentArgs, consentHeaders } from "./helpers/agent-consent";
+import { AGENT_CONSENT_ARGUMENT } from "@/modules/calorie-diary/agent-consent";
+import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy-version";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,7 +34,7 @@ const rpc = (method: string, params?: unknown, id: number | null = 1) => ({ json
 const post = (body: unknown, agentKey = KEY, headers: Record<string, string> = { "content-type": "application/json" }) =>
   mcpRoute.POST(new Request(`https://bodycast.example/mcp/${agentKey}`, { method: "POST", headers, body: typeof body === "string" ? body : JSON.stringify(body) }), ctx(agentKey));
 const call = async (name: string, args: unknown, agentKey = KEY) => {
-  const response = await post(rpc("tools/call", { name, arguments: args }), agentKey);
+  const response = await post(rpc("tools/call", { name, arguments: { ...args as object, ...consentArgs } }), agentKey);
   const message = await response.json() as { result: { isError?: boolean; content: Array<{ text: string }> } };
   return { status: response.status, isError: message.result.isError === true, body: JSON.parse(message.result.content[0]!.text) as Record<string, unknown> };
 };
@@ -81,9 +84,9 @@ describe("MCP protocol", () => {
     for (const name of ["add_entry", "add_entries", "update_entry", "delete_entry", "correct_product", "accept_agent_policy"]) expect(byName[name]!.annotations.readOnlyHint).toBe(false);
     expect(byName.delete_entry!.annotations.destructiveHint).toBe(true);
     expect(byName.add_entry!.annotations.destructiveHint).toBe(false);
-    expect(byName.add_entry!.inputSchema.required).toEqual(["name", "mealSlot", "quickReason", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"]);
-    expect(byName.add_entries!.inputSchema.required).toEqual(["entries"]);
-    expect(byName.delete_entry!.inputSchema.required).toEqual(["id", "confirm"]);
+    expect(byName.add_entry!.inputSchema.required).toEqual(["name", "mealSlot", "quickReason", "caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG", AGENT_CONSENT_ARGUMENT]);
+    expect(byName.add_entries!.inputSchema.required).toEqual(["entries", AGENT_CONSENT_ARGUMENT]);
+    expect(byName.delete_entry!.inputSchema.required).toEqual(["id", "confirm", AGENT_CONSENT_ARGUMENT]);
     expect(result.tools.every((tool) => tool.inputSchema.additionalProperties === false)).toBe(true);
   });
 
@@ -97,7 +100,7 @@ describe("MCP protocol", () => {
   });
 
   it("add_entries refuses a batch it cannot validate, before anything is written", async () => {
-    const response = await (await post(rpc("tools/call", { name: "add_entries", arguments: { date: "2026-1-5", entries: [] } }))).json() as { result: { isError?: boolean } };
+    const response = await (await post(rpc("tools/call", { name: "add_entries", arguments: { ...consentArgs, date: "2026-1-5", entries: [] } }))).json() as { result: { isError?: boolean } };
     expect(response.result.isError).toBe(true);
   });
 
@@ -109,7 +112,7 @@ describe("MCP protocol", () => {
       jsonrpc: "2.0", id: 1, result: { _meta: { "bodycast/agentPolicy": AGENT_RESPONSE_POLICY } },
     });
     expect(((await (await post(rpc("resources/list"))).json()) as { error: { code: number } }).error.code).toBe(-32601);
-    expect(((await (await post(rpc("tools/call", { name: "nope", arguments: {} }))).json()) as { error: { code: number } }).error.code).toBe(-32602);
+    expect(((await (await post(rpc("tools/call", { name: "nope", arguments: consentArgs }))).json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
 
   it("refuses a batch: one message per request, so one request is one use of the per-key budget", async () => {
@@ -179,7 +182,7 @@ describe("MCP authentication and limit", () => {
   });
 
   it("limits the REST route in the same bucket (parity)", async () => {
-    await restEntryRoute.GET(new Request("http://localhost/api/v1/agent/calorie-diary/entries/9", { headers: { authorization: `Bearer ${KEY}` } }), { params: Promise.resolve({ id: "9" }) });
+    await restEntryRoute.GET(new Request("http://localhost/api/v1/agent/calorie-diary/entries/9", { headers: { ...consentHeaders, authorization: `Bearer ${KEY}` } }), { params: Promise.resolve({ id: "9" }) });
     expect(limit.consumeApplicationAuthLimit).toHaveBeenCalledWith("bodycast:agent-calorie:key-1", 60, 60);
   });
 });
@@ -338,7 +341,7 @@ describe("MCP update_entry and delete_entry", () => {
     expect((await call("update_entry", { id: 9 })).body).toMatchObject({ httpStatus: 400, error: "validation_error" });
     expect((await call("update_entry", { id: 9, brand: "x" })).body).toMatchObject({ httpStatus: 400 });
     expect((await call("update_entry", { id: 9, profileId: 77, name: "x" })).body).toMatchObject({ httpStatus: 400 });
-    const proto = await post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_entry","arguments":{"id":9,"__proto__":{"caloriesKcal":1},"name":"x"}}}`);
+    const proto = await post(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"update_entry","arguments":{"${AGENT_CONSENT_ARGUMENT}":"${AGENT_POLICY_VERSION}","id":9,"__proto__":{"caloriesKcal":1},"name":"x"}}}`);
     expect(((await proto.json()) as { result: { isError?: boolean } }).result.isError).toBe(true);
     expect(service.agentUpdate).toHaveBeenCalledTimes(1);
     expect((await call("update_entry", { id: 9, caloriesKcal: -1 })).isError).toBe(true);

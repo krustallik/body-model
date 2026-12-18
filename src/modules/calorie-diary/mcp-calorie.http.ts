@@ -1,4 +1,5 @@
 import { readBoundedJson } from "@/lib/http/request-body";
+import { AGENT_CONSENT, AGENT_CONSENT_ARGUMENT, hasCurrentConsent } from "./agent-consent";
 import { authorizeAgentToken } from "./agent-access";
 import { hasAcceptedAgentPolicy } from "./agent-policy.repository";
 import { AGENT_POLICY_VERSION } from "./agent-policy";
@@ -73,15 +74,25 @@ export async function handleMcpRequest(request: Request, agentKey: string, now: 
   // One message per request, so one request is one use of the per-key budget. JSON-RPC batches were removed from the
   // protocol in 2025-06-18, and a batch would let one budget token run many writes.
   if (Array.isArray(body.value)) return rpcError(400, JSON_RPC_ERRORS.invalidRequest, "Batches are not supported: send one message per request");
-  const message = body.value;
+  let message = body.value;
   if (typeof message === "object" && message !== null && "method" in message && message.method === "tools/call") {
     const params = "params" in message && typeof message.params === "object" && message.params !== null ? message.params : null;
     const name = params && "name" in params ? params.name : null;
     if (name !== "get_agent_policy" && name !== "accept_agent_policy" && !(await hasAcceptedAgentPolicy(access.key.keyId))) {
       return rpcError(403, -32003, `Read and accept agent policy ${AGENT_POLICY_VERSION} first.`);
     }
+    if (name !== "get_agent_policy") {
+      const args = params && "arguments" in params && typeof params.arguments === "object" && params.arguments !== null && !Array.isArray(params.arguments)
+        ? params.arguments as Record<string, unknown> : {};
+      if (!hasCurrentConsent(args[AGENT_CONSENT_ARGUMENT])) {
+        return json({ jsonrpc: "2.0", id: typeof message === "object" && message !== null && "id" in message ? message.id : null,
+          error: { code: -32004, message: "Read the rules and provide the current consent argument.", data: { consent: AGENT_CONSENT } } }, 403);
+      }
+      const { [AGENT_CONSENT_ARGUMENT]: _consent, ...toolArgs } = args;
+      message = { ...message, params: { ...params, arguments: toolArgs } };
+    }
   }
-  const answer = await handleMcpMessage(calorieMcpServer, body.value, context);
+  const answer = await handleMcpMessage(calorieMcpServer, message, context);
   // A notification or a client response: accepted, nothing to say.
   if (!answer) return new Response(null, { status: 202, headers: BASE_HEADERS });
   return json(answer);

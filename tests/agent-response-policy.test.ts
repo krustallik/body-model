@@ -1,3 +1,4 @@
+import { consentArgs } from "./helpers/agent-consent";
 import { describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({ accepted: false }));
@@ -39,7 +40,7 @@ describe("agent response rules", () => {
     state.accepted = false;
     const call = (name: string) => handleMcpRequest(new Request("http://localhost/mcp", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: {} } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: consentArgs } }),
     }), "valid");
     const denied = await (await call("get_norms")).json();
     expect(denied.error.data.agentPolicy).toEqual(AGENT_RESPONSE_POLICY);

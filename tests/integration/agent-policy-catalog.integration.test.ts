@@ -1,3 +1,4 @@
+import { consentHeaders } from "../helpers/agent-consent";
 import { PrismaFoodCatalogRepository } from "@/modules/food-catalog/food-catalog.postgres";
 import { GET as readPolicy, POST as acceptPolicy } from "@/app/api/v1/agent/policy/route";
 import { GET as readProduct, PATCH as correctProduct } from "@/app/api/v1/agent/food-catalog/products/[id]/route";
@@ -70,15 +71,17 @@ describe("agent catalog and policy on PostgreSQL", () => {
     expect((await calorieDiaryService.portionsForEntry(profileId, entry.id))?.length).toBe(2);
   });  it("requires policy acceptance and supports an idempotent multi-day batch", async () => {
     const key = await createCalorieAgentKey(profileId, "HTTP QA");
-    const headers = { authorization: "Bearer " + key.token, "content-type": "application/json" };
+    const headers = { ...consentHeaders, authorization: "Bearer " + key.token, "content-type": "application/json" };
     const req = (path: string, method: string, body?: unknown, extra: Record<string, string> = {}) =>
       new Request("http://127.0.0.1" + path, { method, headers: { ...headers, ...extra }, body: body === undefined ? undefined : JSON.stringify(body) });
     const ctx = { params: Promise.resolve({ id: productId }) };
     expect((await readProduct(req("/product", "GET"), ctx)).status).toBe(403);
     const policy = await (await readPolicy(req("/policy", "GET"))).json();
     expect(policy.version).toBe(AGENT_POLICY_VERSION);
+    expect((await acceptPolicy(req("/policy", "POST", { version: policy.version, challenge: policy.challenge }, { "BodyCast-Policy-Read-And-Accepted-See-GET-Api-V1-Agent-Policy": "" }))).status).toBe(403);
     expect((await acceptPolicy(req("/policy", "POST", { version: policy.version, challenge: policy.challenge + "x" }))).status).toBe(403);
     expect((await acceptPolicy(req("/policy", "POST", { version: policy.version, challenge: policy.challenge }))).status).toBe(200);
+    expect((await readProduct(req("/product", "GET", undefined, { "BodyCast-Policy-Read-And-Accepted-See-GET-Api-V1-Agent-Policy": "old" }), ctx)).status).toBe(403);
     const response = await readProduct(req("/product", "GET"), ctx);
     expect(response.status).toBe(200);
     const product = (await response.json()).product;

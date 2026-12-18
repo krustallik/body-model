@@ -1,3 +1,4 @@
+import { withConsentToolSchema } from "./agent-consent";
 import { AGENT_BATCH_ENTRY_JSON_SCHEMA } from "./agent-batch-json-schema";
 import { AgentFoodSearchBody, searchAgentCatalog } from "@/modules/food-catalog/agent-food-search";
 import { agentPolicyTools } from "./mcp-agent-policy-tools";
@@ -13,7 +14,7 @@ import type { McpServerDefinition, McpTool, McpToolResult } from "./mcp-protocol
 export type CalorieMcpContext = { profileId: number; keyId?: string; now: () => Date };
 
 // The rules every agent must follow. They are the server instructions and are repeated, short, in the tool descriptions.
-export const CALORIE_MCP_INSTRUCTIONS = ["Read get_agent_policy, then call accept_agent_policy with its version and challenge before using other tools.", ...AGENT_POLICY.rules].join("\n");
+export const CALORIE_MCP_INSTRUCTIONS = ["Read get_agent_policy, then call accept_agent_policy with its version and challenge. Send the required named consent argument with the current version on every other tool call.", ...AGENT_POLICY.rules].join("\n");
 
 const DATE = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Calendar day YYYY-MM-DD in the diary's time zone." };
 const NUTRIENT = (label: string) => ({ type: "number", minimum: 0, maximum: 100000, description: `${label} for the WHOLE entry as eaten (not per 100 g).` });
@@ -237,5 +238,6 @@ export const calorieMcpServer: McpServerDefinition<CalorieMcpContext> = {
   title: "BodyCast calorie diary",
   version: "1.0.0",
   instructions: CALORIE_MCP_INSTRUCTIONS,
-  tools: [...agentPolicyTools, ...tools],
+  tools: [...agentPolicyTools, ...tools].map(tool => tool.name === "get_agent_policy"
+    ? tool : { ...tool, inputSchema: withConsentToolSchema(tool.inputSchema) }),
 };

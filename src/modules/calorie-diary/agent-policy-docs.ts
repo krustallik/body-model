@@ -1,6 +1,7 @@
 const HTTP_DELETE = "DELETE" as const;
 export const AGENT_API_DOCUMENTATION = {
   authentication: "Authorization: Bearer <agent key>. Never disclose the key.",
+  consent: "Every REST operation including policy POST requires the named consent HTTP header with the current version. Every MCP tool call except get_agent_policy requires the named consent argument. GET policy is the bootstrap exception.",
   policy: {
     read: "GET /api/v1/agent/policy",
     accept: "POST /api/v1/agent/policy",

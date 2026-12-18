@@ -1,3 +1,4 @@
+import { consentHeaders } from "./helpers/agent-consent";
 ﻿import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ key: vi.fn(), limit: vi.fn(), batch: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => ({ resolveCalorieAgentKey: mocks.key }));
@@ -11,7 +12,7 @@ beforeEach(() => {
   mocks.limit.mockResolvedValue({ allowed: true });
 });
 function request(key?: string, body = "{}", auth = true) {
-  return new Request("http://localhost/batch", { method: "POST", headers: { "content-type": "application/json", ...(auth ? { authorization: "Bearer token" } : {}), ...(key ? { "idempotency-key": key } : {}) }, body });
+  return new Request("http://localhost/batch", { method: "POST", headers: { ...consentHeaders, "content-type": "application/json", ...(auth ? { authorization: "Bearer token" } : {}), ...(key ? { "idempotency-key": key } : {}) }, body });
 }
 it("returns a message for authentication, key and body errors", async () => {
   for (const response of [await POST(request(undefined, "{}", false)), await POST(request()), await POST(request("bad")), await POST(request("6f1c2d3e-4a5b-4c6d-8e7f-9a0b1c2d3e4f"))]) {

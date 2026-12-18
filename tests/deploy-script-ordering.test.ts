@@ -20,6 +20,23 @@ const composeYaml = readFileSync(resolve("docker-compose.prod.yml"), "utf8");
 const modelForecastService = readFileSync(resolve("src/modules/model-forecast/model-forecast.service.ts"), "utf8");
 
 describe("production maintenance-first deploy safety contracts", () => {
+  it.skipIf(!bashExecutable)("does not mistake an image for a missing app slot", () => {
+    const harness = `
+      ROOT_DIR=.
+      docker() {
+        case "$1 $2" in
+          "container inspect") return 1 ;;
+          "network inspect") printf '{}\\n' ;;
+          *) printf 'sha256:%064d\\n' 0 ;;
+        esac
+      }
+      node() { [[ "$2" == bodycast-app-candidate && "$3" == "" ]]; }
+      source <(tr -d '\\r' < scripts/production-route-primitives.sh)
+      bodycast_assert_slot_alias bodycast-app-candidate bodycast-app-candidate
+    `;
+    const result = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness], { encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+  });
   it("rotates the candidate between the two slots resolved from the exact live route", () => {
     expect(deploySh).toContain('previous_upstream="$(bodycast_current_serving_upstream)"');
     expect(deploySh).toContain("bodycast-app-prod)");

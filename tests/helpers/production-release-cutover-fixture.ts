@@ -128,6 +128,7 @@ function shellScript(strings: TemplateStringsArray): string {
 const fakeDocker = shellScript`#!/usr/bin/env bash
 set -Eeuo pipefail
 printf '%s\n' "$*" >> "$DOCKER_LOG"
+if [[ "$1" == "container" && "$2" == "inspect" ]]; then shift; fi
 event() { printf '%s\n' "$*" >> "$EVENT_LOG"; }
 worker_container_state() {
   local worker_sha candidate_sha

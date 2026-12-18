@@ -55,6 +55,8 @@ describe("production writer drain and topology gate", () => {
       routeFile: { verified: true, servingResponse: false, maintenanceResponse: true, containsReverseProxy: false, sha256: "e".repeat(64) },
     });
     expect(evaluateProductionWriterTopology(isolated).ready).toBe(true);
+    expect(evaluateProductionWriterTopology({ ...isolated, app: { ...isolated.app, health: "none" } }).ready).toBe(true);
+    expect(evaluateProductionWriterTopology({ ...isolated, app: { ...isolated.app, health: "none", preMaintenanceHealth: "none" } }).ready).toBe(false);
     expect(evaluateProductionWriterDrain(report({ topology: isolated })).ready).toBe(true);
     expect(evaluateProductionWriterTopology({ ...isolated, app: { ...isolated.app, databaseNetworkAttached: true } }).ready).toBe(false);
     expect(evaluateProductionWriterTopology({ ...isolated, postgresActivity: { otherClientBackendCount: 1 } }).ready).toBe(false);

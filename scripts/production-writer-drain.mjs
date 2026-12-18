@@ -37,7 +37,7 @@ export function evaluateProductionWriterTopology(input) {
       && app?.state === "running-isolated" && /^[a-f0-9]{64}$/.test(String(app?.containerId ?? ""))
       && /^sha256:[a-f0-9]{64}$/.test(String(app?.imageId ?? ""))
       && /^[a-f0-9]{40}$/.test(String(app?.releaseSha ?? ""))
-      && app?.restartPolicy === "unless-stopped" && ["healthy", "unhealthy", "starting"].includes(app?.health)
+      && app?.restartPolicy === "unless-stopped" && ["healthy", "unhealthy", "starting", "none"].includes(app?.health)
       && app?.preMaintenanceHealth === "healthy" && app?.databaseNetworkAttached === false,
     blockers, "The exact captured prior app is not running with PostgreSQL access isolated."));
     checks.push(check("isolated-app-zero-db-sessions", input?.postgresActivity?.otherClientBackendCount === 0, blockers,

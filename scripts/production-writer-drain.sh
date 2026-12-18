@@ -78,7 +78,7 @@ assert_preserved_app_isolated() {
     | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
   [[ "$app_id" == "$expected_app_id" && "$app_image_id" == "$expected_image_id" \
     && "$app_release_sha" == "$expected_release_sha" && "$app_state" == running \
-    && "$app_restart" == unless-stopped && "$app_health" =~ ^(healthy|unhealthy|starting)$ ]] \
+    && "$app_restart" == unless-stopped && "$app_health" =~ ^(healthy|unhealthy|starting|none)$ ]] \
     || blockers+=("The preserved app is not the exact captured immutable running container.")
   if [[ ",$app_networks," == *",$DB_NETWORK,"* ]]; then
     blockers+=("The preserved app is still attached to the PostgreSQL network.")
@@ -472,7 +472,11 @@ NODE
   fi
   for ((attempt = 1; attempt <= 60; attempt++)); do
     app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
-    [[ "$app_identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] && {
+    IFS='|' read -r app_id app_image app_sha app_state app_health app_restart <<< "$app_identity"
+    if [[ "$app_health" == none && "$app_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID" ]]; then
+      app_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$app_id")" || app_health=none
+    fi
+    [[ "$app_id|$app_image|$app_sha|$app_state|$app_health|$app_restart" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] && {
       echo "The exact captured prior app is reattached and healthy behind confirmed maintenance; schema and migration digests match its recovery capture." >&2
       return 0
     }
@@ -495,7 +499,11 @@ isolate_captured_app() {
     echo "The old app cannot be isolated until the public maintenance response is confirmed." >&2; return 1;
   }
   app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
-  [[ "$app_identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] || {
+  IFS='|' read -r app_id app_image app_sha app_state app_health app_restart <<< "$app_identity"
+  if [[ "$app_health" == none && "$app_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID" ]]; then
+    app_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$app_id")" || return 1
+  fi
+  [[ "$app_id|$app_image|$app_sha|$app_state|$app_health|$app_restart" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] || {
     echo "The app changed from its captured healthy identity before PostgreSQL isolation." >&2; return 1;
   }
   IFS='|' read -r app_id app_image app_sha app_state app_health app_restart <<< "$app_identity"

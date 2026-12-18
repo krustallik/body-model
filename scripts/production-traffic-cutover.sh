@@ -777,7 +777,7 @@ assert_schema_change_previous_app_isolated() {
     && "$image_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID" \
     && "$release_sha" == "$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA" \
     && "$state" == "running" && "$restart" == "unless-stopped" \
-    && "$health" =~ ^(healthy|unhealthy|starting)$ ]] || {
+    && "$health" =~ ^(healthy|unhealthy|starting|none)$ ]] || {
     echo "The exact old app is not the captured still-running pre-DDL container." >&2; return 1;
   }
   networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$previous_container" \

@@ -44,9 +44,24 @@ describe("agent catalog corrections", () => {
     expect(agentProductChange(apple, { expectedVersion, portions: [{ sortOrder: 0, amount: 1000 }] }))
       .toEqual({ ok: false, error: "correction_requires_review" });
   });
+  it("applies the new review limits to calories and all gram nutrients", () => {
+    const base = { ...product, caloriesKcal: 100, proteinG: 15, fatG: 4, carbsG: 1 };
+    const expectedVersion = productVersion(base);
+    expect(agentProductChange(base, { expectedVersion, caloriesKcal: 300, proteinG: 35, fatG: 14, carbsG: 8.5 }).ok).toBe(true);
+    expect(agentProductChange(base, { expectedVersion, caloriesKcal: 301, proteinG: 35, fatG: 14, carbsG: 8.75 }))
+      .toEqual({ ok: false, error: "correction_requires_review" });
+    expect(agentProductChange(base, { expectedVersion, fibreG: 20 }).ok).toBe(true);
+    expect(agentProductChange(base, { expectedVersion, fibreG: 21 })).toEqual({ ok: false, error: "correction_requires_review" });
+    const ratio = { ...base, fibreG: 11 };
+    expect(agentProductChange(ratio, { expectedVersion: productVersion(ratio), fibreG: 33 }).ok).toBe(true);
+    expect(agentProductChange(ratio, { expectedVersion: productVersion(ratio), fibreG: 34 }))
+      .toEqual({ ok: false, error: "correction_requires_review" });
+    const missing = { ...base, fibreG: null };
+    expect(agentProductChange(missing, { expectedVersion: productVersion(missing), fibreG: 25 }).ok).toBe(true);
+  });
   it("checks the original value across successive agent changes", () => {
-    const changed = { ...product, fibreG: 9 };
-    expect(agentProductChange(changed, { expectedVersion: productVersion(changed), fibreG: 19 }, {
+    const changed = { ...product, fibreG: 15 };
+    expect(agentProductChange(changed, { expectedVersion: productVersion(changed), fibreG: 25 }, {
       nutrients: { fibreG: 0 }, portions: new Map(),
     })).toEqual({ ok: false, error: "correction_requires_review" });
   });

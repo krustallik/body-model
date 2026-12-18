@@ -15,6 +15,9 @@ export const AgentProductPatchSchema = z.object({
 export type AgentProductPatch = z.infer<typeof AgentProductPatchSchema>;
 export const NUTRIENT_KEYS = ["caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"] as const;
 
+const NUTRIENT_REVIEW_DIFFERENCE = { caloriesKcal: 200, grams: 20 } as const;
+const PORTION_REVIEW_DIFFERENCE = 100;
+
 // Large changes to known shared values need a person to review the product.
 function needsReview(before: number, after: number, minimumDifference: number): boolean {
   return Math.abs(before - after) > minimumDifference
@@ -56,8 +59,9 @@ export function agentProductChange(before: FoodCatalogProduct, patch: AgentProdu
     if (value === undefined || value === before[key]) continue;
     const old = before[key];
     const baseline = reference?.nutrients[key];
-    if ((old != null && needsReview(old, value, key === "caloriesKcal" ? 100 : 10))
-      || (baseline !== undefined && needsReview(baseline, value, key === "caloriesKcal" ? 100 : 10))) {
+    const reviewDifference = key === "caloriesKcal" ? NUTRIENT_REVIEW_DIFFERENCE.caloriesKcal : NUTRIENT_REVIEW_DIFFERENCE.grams;
+    if ((old != null && needsReview(old, value, reviewDifference))
+      || (baseline !== undefined && needsReview(baseline, value, reviewDifference))) {
       return { ok: false, error: "correction_requires_review" };
     }
     // Preserve known values unless the correction is materially different.
@@ -78,7 +82,7 @@ export function agentProductChange(before: FoodCatalogProduct, patch: AgentProdu
       if (existing.amount === portion.amount) continue;
       if (Math.abs(existing.amount - portion.amount) <= existing.amount * 0.25) return { ok: false, error: "correction_too_small" };
       const baseline = reference?.portions.get(portion.sortOrder);
-      if (needsReview(existing.amount, portion.amount, 100) || (baseline !== undefined && needsReview(baseline, portion.amount, 100))) return { ok: false, error: "correction_requires_review" };
+      if (needsReview(existing.amount, portion.amount, PORTION_REVIEW_DIFFERENCE) || (baseline !== undefined && needsReview(baseline, portion.amount, PORTION_REVIEW_DIFFERENCE))) return { ok: false, error: "correction_requires_review" };
       existing.amount = portion.amount;
     } else {
       if (product.portions.some(p => p.label.trim().toLocaleLowerCase() === portion.label.toLocaleLowerCase())) return { ok: false, error: "duplicate_portion" };

@@ -41,7 +41,7 @@ cleared by corrections.
 
 An agent correction to a known value requires human review when the larger
 value exceeds three times the smaller and the absolute difference exceeds
-100 kcal or 10 g. Existing portion amounts use the same ratio with a difference
+200 kcal or 20 g. Existing portion amounts use the same ratio with a difference
 over 100 g/ml. The server cannot establish the true nutrition of a food from
 numbers alone. These limits reduce the impact of extreme incorrect updates.
 

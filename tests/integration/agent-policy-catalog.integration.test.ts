@@ -101,11 +101,11 @@ describe("agent catalog and policy on PostgreSQL", () => {
   it("rejects a sequence of agent changes that exceeds the original value limit", async () => {
     const initial = await getAgentProduct(productId);
     if (!initial) throw Error("Missing test product");
-    const first = await patchAgentProduct(profileId, productId, { expectedVersion: initial.version, fibreG: 9 });
+    const first = await patchAgentProduct(profileId, productId, { expectedVersion: initial.version, fibreG: 15 });
     expect(first.status).toBe(200);
     const next = await getAgentProduct(productId);
     if (!next) throw Error("Missing test product");
-    expect(await patchAgentProduct(profileId, productId, { expectedVersion: next.version, fibreG: 19 }))
+    expect(await patchAgentProduct(profileId, productId, { expectedVersion: next.version, fibreG: 25 }))
       .toEqual({ status: 422, error: "correction_requires_review" });
   });
   it("protects the website correction path against impossible values", async () => {

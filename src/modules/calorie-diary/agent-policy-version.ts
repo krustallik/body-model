@@ -1,1 +1,1 @@
-export const AGENT_POLICY_VERSION = "2026-12-18.7";
+export const AGENT_POLICY_VERSION = "2026-12-18.8";

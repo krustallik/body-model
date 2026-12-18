@@ -20,6 +20,9 @@ const composeYaml = readFileSync(resolve("docker-compose.prod.yml"), "utf8");
 const modelForecastService = readFileSync(resolve("src/modules/model-forecast/model-forecast.service.ts"), "utf8");
 
 describe("production maintenance-first deploy safety contracts", () => {
+  it("uses the captured immutable image for an isolated schema-change predecessor", () => {
+    expect(cutoverSh.replace(/\r\n/g, "\n")).toContain('if [[ "$schema_change_blue_green" == "1" ]]; then\n      # The isolated prior container may predate the current mutable slot tag.\n      # Its captured image ID is already pinned for rollback by deploy.sh.\n      previous_image_ref="$previous_app_image_id"\n    fi');
+  });
   it.skipIf(!bashExecutable)("does not mistake an image for a missing app slot", () => {
     const harness = `
       ROOT_DIR=.

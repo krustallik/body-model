@@ -1550,6 +1550,11 @@ serve_training_release() {
     fi
     bodycast_blue_green_slot_values "$previous_upstream" || return 1
     previous_image_ref="$BODYCAST_SLOT_IMAGE"
+    if [[ "$schema_change_blue_green" == "1" ]]; then
+      # The isolated prior container may predate the current mutable slot tag.
+      # Its captured image ID is already pinned for rollback by deploy.sh.
+      previous_image_ref="$previous_app_image_id"
+    fi
     BODYCAST_PREVIOUS_SLOT_IMAGE="$previous_image_ref"
     if [[ "$schema_change_blue_green" == "1" ]]; then
       [[ "$(docker image inspect --format '{{.Id}}' "$previous_image_ref")" == "$previous_app_image_id" ]] || {

@@ -1,40 +1,26 @@
-import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-
-const script = new URL("../scripts/production-network-alias-check.mjs", import.meta.url);
-const app = "a".repeat(64);
-const stale = "b".repeat(64);
-const network = (containers) => JSON.stringify([{ Containers: containers }]);
-
-function check(alias, expectedId, containers) {
-  return spawnSync(process.execPath, [script.pathname, alias, expectedId], {
-    input: network(containers), encoding: "utf8",
-  });
+import { checkNetworkAlias } from "../scripts/production-network-alias-check.mjs";
+const app = "a".repeat(64), stale = "b".repeat(64), net = "c".repeat(64);
+function setup(entries) {
+  const containers = Object.fromEntries(entries.map(([id, name, aliases]) => [id, { Name: name, EndpointID: id, IPv4Address: "172.18.0.8/16" }]));
+  const details = Object.fromEntries(entries.map(([id, name, aliases]) => [id, [{ Id: id, Name: `/${name}`, NetworkSettings: { Networks: { "gymbeam-internal": { NetworkID: net, EndpointID: id, Aliases: aliases, DNSNames: [name] } } } }]]));
+  return { network: [{ Name: "gymbeam-internal", Id: net, Containers: containers }], inspect: id => details[id] };
 }
-
-describe("production app-slot DNS alias guard", () => {
-  it("accepts only the requested alias on its exact Compose slot", () => {
-    const result = check("bodycast-app-prod", app, {
-      [app]: { Name: "bodycast-app-prod", Aliases: ["bodycast-app-prod", "app"] },
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout.trim()).toBe("unique");
+describe("production network alias guard", () => {
+  it("accepts a matching slot using real network inspect shape", () => {
+    const s = setup([[app, "bodycast-app-prod", null]]);
+    expect(() => checkNetworkAlias(s.network, "bodycast-app-prod", app, s.inspect)).not.toThrow();
   });
-
-  it("blocks stale rollback aliases, including an alias on the wrong container", () => {
-    expect(check("bodycast-app-prod", app, {
-      [app]: { Name: "bodycast-app-prod", Aliases: ["bodycast-app-prod"] },
-      [stale]: { Name: "bodycast-app-rollback-old", Aliases: ["bodycast-app-prod"] },
-    }).status).not.toBe(0);
-    expect(check("bodycast-app-candidate", "", {
-      [stale]: { Name: "bodycast-app-rollback-old", Aliases: ["bodycast-app-candidate"] },
-    }).status).not.toBe(0);
+  it("rejects stale duplicate and candidate aliases", () => {
+    const s = setup([[app, "bodycast-app-prod", null], [stale, "rollback", ["bodycast-app-prod", "bodycast-app-candidate"]]]);
+    expect(() => checkNetworkAlias(s.network, "bodycast-app-prod", app, s.inspect)).toThrow();
+    expect(() => checkNetworkAlias(s.network, "bodycast-app-candidate", "", s.inspect)).toThrow();
   });
-
-  it("fails closed when the expected rollback slot is missing or inspection is malformed", () => {
-    expect(check("bodycast-app-prod", app, {}).status).not.toBe(0);
-    expect(spawnSync(process.execPath, [script.pathname, "bodycast-app-prod", ""], {
-      input: "{}", encoding: "utf8",
-    }).status).not.toBe(0);
+  it("rejects missing slot and changed network endpoint", () => {
+    const s = setup([[app, "bodycast-app-prod", null]]);
+    expect(() => checkNetworkAlias(s.network, "bodycast-app-prod", stale, s.inspect)).toThrow();
+    s.network[0].Containers[app].EndpointID = "changed";
+    expect(() => checkNetworkAlias(s.network, "bodycast-app-prod", app, s.inspect)).toThrow();
+    expect(() => checkNetworkAlias({}, "bodycast-app-prod", app, s.inspect)).toThrow();
   });
 });

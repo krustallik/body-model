@@ -638,6 +638,14 @@ if [[ "$compose_action" == "up" && "$compose_service" == "app-candidate" ]]; the
   echo "unhandled docker compose fixture command: $*" >&2
   exit 90
 fi
+if [[ "$1" == "inspect" && "$2" == "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" ]]; then
+  printf '%s\n' '[{"Id":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","Name":"/bodycast-app-prod","NetworkSettings":{"Networks":{"gymbeam-internal":{"NetworkID":"test-network","EndpointID":"app-endpoint","Aliases":null,"DNSNames":["bodycast-app-prod"]}}}}]'
+  exit 0
+fi
+if [[ "$1" == "inspect" && "$2" == "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" ]]; then
+  printf '%s\n' '[{"Id":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","Name":"/bodycast-app-candidate","NetworkSettings":{"Networks":{"gymbeam-internal":{"NetworkID":"test-network","EndpointID":"candidate-endpoint","Aliases":["bodycast-app-candidate"],"DNSNames":["bodycast-app-candidate"]}}}}]'
+  exit 0
+fi
 if [[ "$1" == "inspect" ]]; then
   if [[ "\${4:-}" == "gymbeam-caddy" && "\${3:-}" == *"{{range .Mounts}}"* ]]; then
     printf '%s\n' "$CADDY_ADMIN_SOURCE"
@@ -857,11 +865,11 @@ if [[ "$1" == "network" && "$2" == "inspect" ]]; then
   if [[ "$3" == "gymbeam-internal" ]]; then
     if [[ -f "$CANDIDATE_APP_PRESENT_FILE" && "$(cat "$CANDIDATE_APP_PRESENT_FILE")" == "true" ]]; then
       cat <<'JSON'
-[{"Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","Aliases":["bodycast-app-prod","app"]},"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff":{"Name":"bodycast-app-candidate","Aliases":["bodycast-app-candidate","app-candidate"]}}}]
+[{"Name":"gymbeam-internal","Id":"test-network","Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","EndpointID":"app-endpoint"},"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff":{"Name":"bodycast-app-candidate","EndpointID":"candidate-endpoint"}}}]
 JSON
     else
       cat <<'JSON'
-[{"Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","Aliases":["bodycast-app-prod","app"]}}}]
+[{"Name":"gymbeam-internal","Id":"test-network","Containers":{"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee":{"Name":"bodycast-app-prod","EndpointID":"app-endpoint"}}}]
 JSON
     fi
     exit 0

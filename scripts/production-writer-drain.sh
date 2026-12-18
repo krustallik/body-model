@@ -593,6 +593,9 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_role="$(container_role "$APP_CONTAINER" owner 2>/dev/null || true)"
+    if [[ "$app_health" == none && "$app_id" =~ ^[a-f0-9]{64}$ ]]; then
+      app_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$app_id")" || app_health=none
+    fi
     [[ "$app_id" =~ ^[a-f0-9]{64}$ && "$app_image_id" =~ ^sha256:[a-f0-9]{64}$ \
       && "$app_state" == running && "$app_health" == healthy && "$app_restart" == unless-stopped \
       && ( "$app_release_sha" =~ ^[a-f0-9]{40}$ || "$app_release_sha" == unknown ) \
@@ -600,10 +603,6 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
       || blockers+=("The prior app is not a healthy immutable running container with the reviewed restart policy.")
   else
     app_state="absent"
-  fi
-
-  if [[ "$app_health" == none && "$app_id" =~ ^[a-f0-9]{64}$ ]]; then
-    app_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$app_id")" || app_health=none
   fi
 
   worker_id=""; worker_image_id=""; worker_release_sha=""; worker_state="absent"; worker_health=""; worker_restart=""; worker_role=""; worker_networks=""

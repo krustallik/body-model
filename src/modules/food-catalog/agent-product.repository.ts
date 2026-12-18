@@ -1,0 +1,66 @@
+import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy-version";
+import { Prisma } from "@prisma/client";
+import { prisma } from "@/lib/db/prisma";
+import type { FoodCatalogProduct } from "./food-catalog.types";
+import { agentProductChange, productAuditDiff, productVersion, type AgentProductPatch } from "./agent-product-rules";
+import { ukrainianNameForProduct } from "./food-name-ua-index";
+
+type Db = Pick<Prisma.TransactionClient, "$queryRaw">;
+async function readProduct(db: Db, id: string): Promise<FoodCatalogProduct | null> {
+  const rows = await db.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
+    SELECT id, name, brand, barcode, unit, calories_kcal AS "caloriesKcal", protein_g AS "proteinG",
+           fat_g AS "fatG", carbs_g AS "carbsG", fibre_g AS "fibreG", fibre_untracked AS "fibreUntracked"
+    FROM food_catalog_products WHERE id = ${id} AND duplicate_of IS NULL
+  `);
+  const product = rows[0];
+  if (!product) return null;
+  const portions = await db.$queryRaw<NonNullable<FoodCatalogProduct["portions"]>>(Prisma.sql`
+    SELECT sort_order AS "sortOrder", label, amount FROM food_catalog_portions
+    WHERE product_id = ${id} ORDER BY sort_order
+  `);
+  return { ...product, nameUa: ukrainianNameForProduct(product), portions };
+}
+
+export function agentProductView(product: FoodCatalogProduct) {
+  return { ...product, fibreUnknown: product.fibreG == null, version: productVersion(product) };
+}
+export async function getAgentProduct(id: string) {
+  const product = await readProduct(prisma, id);
+  return product ? agentProductView(product) : null;
+}
+
+export async function patchAgentProduct(profileId: number, id: string, patch: AgentProductPatch) {
+  return prisma.$transaction(async tx => {
+    // All changes and the audit share the product lock and transaction.
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM food_catalog_products WHERE id = ${id} FOR UPDATE`);
+    const before = await readProduct(tx, id);
+    if (!before) return { status: 404, error: "not_found" } as const;
+    if (productVersion(before) !== patch.expectedVersion) return { status: 409, error: "product_changed" } as const;
+    const result = agentProductChange(before, patch);
+    if (!result.ok) return { status: 422, error: result.error } as const;
+    const after = result.product;
+    const diff = productAuditDiff(before, after);
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE food_catalog_products SET calories_kcal = ${after.caloriesKcal}::double precision,
+        protein_g = ${after.proteinG}::double precision, fat_g = ${after.fatG}::double precision,
+        carbs_g = ${after.carbsG}::double precision, fibre_g = ${after.fibreG ?? null}::double precision,
+        fibre_untracked = CASE WHEN ${patch.fibreG !== undefined} THEN FALSE ELSE fibre_untracked END,
+        quality_flags = CASE WHEN 'user-corrected' = ANY(quality_flags) THEN quality_flags ELSE array_append(quality_flags, 'user-corrected') END,
+        updated_at = NOW() WHERE id = ${id}
+    `);
+    if ("portions" in diff.changed) {
+      for (const portion of after.portions ?? []) {
+        await tx.$executeRaw(Prisma.sql`
+          INSERT INTO food_catalog_portions (product_id, sort_order, label, amount)
+          VALUES (${id}, ${portion.sortOrder}, ${portion.label}, ${portion.amount})
+          ON CONFLICT (product_id, sort_order) DO UPDATE SET amount = EXCLUDED.amount
+        `);
+      }
+    }
+    await tx.$executeRaw(Prisma.sql`
+      INSERT INTO food_catalog_corrections (product_id, profile_id, previous, changed)
+      VALUES (${id}, ${profileId}, ${JSON.stringify(diff.previous)}::jsonb, ${JSON.stringify({ ...diff.changed, _actor: "agent", _policyVersion: AGENT_POLICY_VERSION })}::jsonb)
+    `);
+    return { status: 200, product: agentProductView(after) } as const;
+  });
+}

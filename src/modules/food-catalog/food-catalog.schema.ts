@@ -16,8 +16,8 @@ export const CreateFoodProductSchema = z.object({
 
 // A correction changes what the product is called and what it contains; its unit, barcode and source stay.
 export const CorrectFoodProductSchema = z.object({
-  name: z.string().trim().min(1).max(200),
-  brand: z.string().trim().max(120).nullable(),
+  name: z.string().trim().min(1).max(200).refine(v => !/[\u0000-\u001f\u007f\p{Cf}]/u.test(v)),
+  brand: z.string().trim().max(120).refine(v => !/[\u0000-\u001f\u007f\p{Cf}]/u.test(v)).nullable(),
   caloriesKcal: z.number().finite().min(0).max(100_000),
   proteinG: z.number().finite().min(0).max(100_000),
   fatG: z.number().finite().min(0).max(100_000),

@@ -21,6 +21,7 @@ export type AiProductInput = {
   unit: "g" | "ml";
   id: string;
   name: string;
+  brand?: string | null;
   caloriesKcal: number;
   proteinG: number;
   fatG: number;
@@ -44,6 +45,10 @@ export function gtinKey(barcode: string): string {
 }
 
 /** One barcode, one product: raised when a barcode already belongs to a product in the catalog. */
+export class FoodCatalogValuesError extends Error {
+  constructor() { super('Invalid catalog values'); this.name = 'FoodCatalogValuesError'; }
+}
+
 export class FoodBarcodeTakenError extends Error {
   constructor(readonly existing: FoodCatalogProduct) {
     super('barcode already belongs to a catalog product');
@@ -299,15 +304,15 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
    * inserts nothing twice: a row with the same id is left exactly as it was.
    */
   async insertAiProduct(input: AiProductInput): Promise<FoodCatalogProduct | null> {
-    const searchText = normalizeText(input.name);
+    const searchText = normalizeText(`${input.name} ${input.brand ?? ""}`);
     // RETURNING with ON CONFLICT: an empty result means the row already existed, which is the retry case.
-    await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+    const inserted = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       INSERT INTO food_catalog_products (
         id, name, brand, barcode, unit, calories_kcal, protein_g, fat_g, carbs_g, fibre_g, fibre_untracked,
         source_id, source_record_id, source_version, source_updated_at,
         countries, source_barcode, quality_flags, search_text, profile_id
       ) VALUES (
-        ${input.id}, ${input.name.trim()}, NULL, NULL, ${input.unit},
+        ${input.id}, ${input.name.trim()}, ${input.brand ?? null}, NULL, ${input.unit},
         ${input.caloriesKcal}, ${input.proteinG}, ${input.fatG}, ${input.carbsG}, ${input.fibreG}, FALSE,
         'ai-agent', ${randomUUID()}, 'ai-agent-v1', NOW(),
         ARRAY[]::TEXT[], NULL, ARRAY['ai-added']::TEXT[], ${searchText}, NULL
@@ -315,6 +320,7 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       ON CONFLICT (id) DO NOTHING
       RETURNING id
     `);
+    if (!inserted.length) return this.productById(input.id);
     for (const [index, portion] of input.portions.entries()) {
       await this.prisma.$queryRaw<Array<{ sortOrder: number }>>(Prisma.sql`
         INSERT INTO food_catalog_portions (product_id, sort_order, label, amount)
@@ -337,6 +343,9 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     if (!input.name.trim() || !UNITS.includes(input.unit)) {
       throw new Error('A product name and supported unit are required');
     }
+    const values = [input.caloriesKcal, input.proteinG, input.fatG, input.carbsG, input.fibreG ?? null];
+    const limits = [900, 100, 100, 100, 100];
+    if (/[\u0000-\u001f\u007f\p{Cf}]/u.test(input.name + (input.brand ?? "")) || values.some((value, i) => value !== null && (!Number.isFinite(value) || value < 0 || ((input.unit === "g" || input.unit === "ml") && value > limits[i]!)))) throw new FoodCatalogValuesError();
     const id = `user:${profileId}:${randomUUID()}`;
     const sourceRecordId = randomUUID();
     const searchText = normalizeText(`${input.name} ${input.brand ?? ''}`);
@@ -414,10 +423,12 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
     profileId: number,
     id: string,
     correction: FoodProductCorrection,
-  ): Promise<{ status: 'ok'; product: FoodCatalogProduct } | { status: 'not-found' | 'not-allowed'; product?: undefined }> {
+  ): Promise<{ status: 'ok'; product: FoodCatalogProduct } | { status: 'not-found' | 'not-allowed' | 'invalid'; product?: undefined }> {
     const searchText = normalizeText(`${correction.name} ${correction.brand ?? ''}`);
     const setsFibre = correction.fibreG !== undefined;
     const fibreG = correction.fibreG ?? null;
+    const validValues = [correction.caloriesKcal, correction.proteinG, correction.fatG, correction.carbsG].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0);
+    const validPer100 = (correction.caloriesKcal ?? Infinity) <= 900 && (correction.proteinG ?? Infinity) <= 100 && (correction.fatG ?? Infinity) <= 100 && (correction.carbsG ?? Infinity) <= 100 && (fibreG === null || (Number.isFinite(fibreG) && fibreG >= 0 && fibreG <= 100));
     const rows = await this.prisma.$queryRaw<FoodCatalogProduct[]>(Prisma.sql`
       WITH old AS (
         SELECT * FROM food_catalog_products WHERE id = ${id} FOR UPDATE
@@ -428,12 +439,15 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
           fat_g = ${correction.fatG}, carbs_g = ${correction.carbsG},
           fibre_g = CASE WHEN ${setsFibre} THEN ${fibreG}::double precision ELSE p.fibre_g END,
           fibre_untracked = CASE WHEN ${setsFibre} THEN FALSE ELSE p.fibre_untracked END,
-          search_text = ${searchText}, duplicate_of = NULL,
+          search_text = ${searchText},
           quality_flags = CASE WHEN 'user-corrected' = ANY(p.quality_flags) THEN p.quality_flags
                                ELSE array_append(p.quality_flags, 'user-corrected') END,
           updated_at = NOW()
         FROM old
         WHERE p.id = old.id AND (old.barcode IS NOT NULL OR old.profile_id = ${profileId})
+          AND old.duplicate_of IS NULL
+          AND ${validValues}
+          AND (old.unit NOT IN ('g', 'ml') OR ${validPer100})
         RETURNING p.*
       ), audit AS (
         INSERT INTO food_catalog_corrections (product_id, profile_id, previous, changed)
@@ -450,7 +464,9 @@ export class PrismaFoodCatalogRepository implements FoodCatalogSearchRepository<
       FROM updated
     `);
     if (rows[0]) return { status: 'ok', product: rows[0] };
-    const exists = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`SELECT id FROM food_catalog_products WHERE id = ${id}`);
-    return { status: exists.length === 0 ? 'not-found' : 'not-allowed' };
+    const exists = await this.prisma.$queryRaw<Array<{ id: string; barcode: string | null; profileId: number | null }>>(Prisma.sql`SELECT id, barcode, profile_id AS "profileId" FROM food_catalog_products WHERE id = ${id}`);
+    if (!exists[0]) return { status: 'not-found' };
+    if (exists[0].barcode == null && exists[0].profileId !== profileId) return { status: 'not-allowed' };
+    return { status: 'invalid' };
   }
 }

@@ -2,11 +2,11 @@
 import { AgentBatchBodySchema, derivedOperationKey, isKcalConsistent, validateNewProductName } from "@/modules/calorie-diary/agent-batch-rules";
 
 describe("agent batch rules", () => {
-  it("validates specific product names", () => {
-    expect(validateNewProductName("Малина")).toEqual({ ok: true, name: "Малина" });
-    for (const name of ["Огірок", "Куряче філе, варене", "Яловичина, стейк", "Малина", "Сир м'який", "L-карнітин", "one two three four five six"]) expect(validateNewProductName(name)).toEqual({ ok: true, name });
-    for (const [name, reason] of [["Kiwi + banana", "combined_items"], ["Курка x3", "combined_items"], ["Яйце/перепілчине", "combined_items"], ["Банан великий", "size_word"], ["", "empty"], ["a".repeat(61), "too_long"], ["a\nb", "too_long"]]) expect(validateNewProductName(name)).toEqual({ ok: false, reason });
-
+  it("validates ordinary names and exact package labels separately", () => {
+    for (const name of ["Малина", "Куряче філе варене", "Сир мякий", "Banana"]) expect(validateNewProductName(name)).toEqual({ ok: true, name });
+    for (const [name, reason] of [["Kiwi + banana", "combined_items"], ["Курка x3", "combined_items"], ["Яйце/перепілчине", "combined_items"], ["Сир м'який", "combined_items"], ["Банан великий", "size_word"], ["", "empty"], ["a".repeat(61), "too_long"], ["a\nb", "too_long"]]) expect(validateNewProductName(name)).toEqual({ ok: false, reason });
+    expect(validateNewProductName("Penne No. 5", true)).toEqual({ ok: true, name: "Penne No. 5" });
+    expect(validateNewProductName("Bad\u0000label", true).ok).toBe(false);
   });
   it("checks calorie consistency including the boundary", () => {
     expect(isKcalConsistent({ caloriesPer100: 15, proteinPer100: 0.7, fatPer100: 0.1, carbsPer100: 3.0 })).toBe(true);

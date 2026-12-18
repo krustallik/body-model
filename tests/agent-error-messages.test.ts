@@ -1,6 +1,7 @@
 ﻿import { beforeEach, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ key: vi.fn(), limit: vi.fn(), batch: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => ({ resolveCalorieAgentKey: mocks.key }));
+vi.mock("@/modules/calorie-diary/agent-policy.repository", () => ({ hasAcceptedAgentPolicy: async () => true }));
 vi.mock("@/modules/auth/rate-limit", () => ({ consumeApplicationAuthLimit: mocks.limit }));
 vi.mock("@/modules/calorie-diary/agent-batch.service", () => ({ runAgentBatch: mocks.batch }));
 import { POST } from "@/app/api/v1/agent/calorie-diary/batch/route";

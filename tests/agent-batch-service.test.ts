@@ -43,7 +43,7 @@ it("atomically takes over only an old unfinished claim with the same digest", as
 });
 
 it("runs entries after a stale claim is taken over and reports a fresh claim in progress", async () => {
-  const entries = [{ name: "Apple", mealSlot: "snack" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 2 }];
+  const entries = [{ quickReason: "unidentified_dish" as const, name: "Apple", mealSlot: "snack" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 2 }];
   vi.mocked(calorieDiaryService.claimBatchOperation).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   vi.mocked(calorieDiaryService.getBatchOperation).mockResolvedValue({ requestDigest: agentBatchDigest(body(entries)), response: { inProgress: true } } as never);
   expect(await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body(entries) })).toMatchObject({ status: "created", results: [{ entryId: 8 }] });
@@ -85,8 +85,8 @@ it("writes a catalog entry against the stored product, with its own operation ke
 });
 
 it("snapshots the mapped Ukrainian name for a catalog product and keeps the entry AI-marked", async () => {
-  vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, id: "usda-sr-legacy:123", name: "Bananas, raw" });
-  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "usda-sr-legacy:123", mealSlot: "snack", amount: { unit: "g", value: 100 } }]) });
+  vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, id: "usda-sr-legacy:123", name: "Bananas, raw", nameUa: "Банани свіжі" });
+  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "usda-sr-legacy:123", displayName: "Банани свіжі", mealSlot: "snack", amount: { unit: "g", value: 100 } }]) });
   expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ name: "Банани свіжі" }), expect.any(String), { aiAssisted: true });
 });
 
@@ -153,7 +153,7 @@ it("writes one-off intakes as given and keeps going after a failed entry", async
   vi.mocked(foodCatalogService.productById).mockResolvedValue(null);
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
     { productId: "missing", mealSlot: "snack", amount: { unit: "g", value: 50 } },
-    { name: "Кефір", mealSlot: "breakfast", caloriesKcal: 120, proteinG: 6, fatG: 4, carbsG: 9, fibreG: 0 },
+    { quickReason: "unidentified_dish", name: "Кефір", mealSlot: "breakfast", caloriesKcal: 120, proteinG: 6, fatG: 4, carbsG: 9, fibreG: 0 },
   ]) });
   expect(result).toMatchObject({ results: [
     { index: 0, status: "error", error: { code: "product_not_found" } },
@@ -214,7 +214,7 @@ it("refuses an inconsistent product with a valid named portion", async () => {
 });
 
 it("rejects a combined free-form name without stopping the batch", async () => {
-  const entry = { name: "Kiwi + banana", mealSlot: "lunch" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 1 };
+  const entry = { quickReason: "unidentified_dish" as const, name: "Kiwi + banana", mealSlot: "lunch" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 1 };
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([entry, { ...entry, name: "Kiwi" }]) });
   expect(result).toMatchObject({ results: [{ index: 0, status: "error", error: { code: "name_not_specific" } }, { index: 1, status: "created" }] });
 });
@@ -269,7 +269,7 @@ it("returns the product ID if the subsequent diary write fails", async () => {
 
 
 it("claims before writing and replays or rejects subsequent requests", async () => {
-  const entries = [{ name: "Apple", mealSlot: "snack" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 2 }];
+  const entries = [{ quickReason: "unidentified_dish" as const, name: "Apple", mealSlot: "snack" as const, caloriesKcal: 50, proteinG: 1, fatG: 1, carbsG: 10, fibreG: 2 }];
   let saved: { requestDigest: string; response: unknown } | null = null;
   vi.mocked(calorieDiaryService.claimBatchOperation).mockImplementation(async (_profile, _key, digest) => {
     if (saved) return false;
@@ -298,4 +298,16 @@ it("accepts 14% disagreement and refuses 16% without a one-off", async () => {
   expect(foodCatalogService.createAiProduct).toHaveBeenCalledTimes(1);
   expect(calorieDiaryService.create).toHaveBeenCalledTimes(1);
   expect(calorieDiaryService.createQuick).not.toHaveBeenCalled();
+});
+
+it("records native servings and named servings with their correct basis", async () => {
+  vi.mocked(foodCatalogService.productById).mockResolvedValueOnce({ ...cucumber, unit: "sv" })
+    .mockResolvedValueOnce({ ...cucumber, portions: [{ sortOrder: 0, label: "Порція", amount: 150 }] });
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([
+    { productId: "native", mealSlot: "lunch", amount: { unit: "sv", value: 2 } },
+    { productId: "named", mealSlot: "lunch", amount: { unit: "sv", value: 2, portion: "Порція" } },
+  ]) });
+  expect(result).toMatchObject({ results: [{ status: "created" }, { status: "created" }] });
+  expect(calorieDiaryService.create).toHaveBeenNthCalledWith(1, 1, expect.objectContaining({ unit: "sv", basisAmount: 1, amount: 2 }), expect.any(String), { aiAssisted: true });
+  expect(calorieDiaryService.create).toHaveBeenNthCalledWith(2, 1, expect.objectContaining({ unit: "g", basisAmount: 100, portion: { position: 0, count: 2 } }), expect.any(String), { aiAssisted: true });
 });

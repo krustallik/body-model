@@ -126,6 +126,7 @@ model CalorieDiaryEntry {
   portionLabel       String?  @db.VarChar(120)
   portionAmount      Float?
   portionCount       Float?
+  catalogProductId   String? @db.VarChar(240)
   createdAt          DateTime @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
   profile            Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
@@ -1797,6 +1798,8 @@ model CalorieAgentKey {
   lastUsedAt DateTime? @db.Timestamptz(3)
   revokedAt  DateTime? @db.Timestamptz(3)
   sealedToken String?
+  policyVersion String?
+  policyAcceptedAt DateTime? @db.Timestamptz(3)
   Profile    Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
 
   @@index([profileId, revokedAt])

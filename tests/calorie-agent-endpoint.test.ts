@@ -5,6 +5,7 @@ const service = vi.hoisted(() => ({ createQuick: vi.fn(), range: vi.fn() }));
 const limit = vi.hoisted(() => ({ consumeApplicationAuthLimit: vi.fn() }));
 
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => agent);
+vi.mock("@/modules/calorie-diary/agent-policy.repository", () => ({ hasAcceptedAgentPolicy: async () => true, acceptAgentPolicy: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({ calorieDiaryService: service }));
 vi.mock("@/modules/auth/rate-limit", () => limit);
 
@@ -13,7 +14,7 @@ import { AgentQuickEntrySchema, DiaryPatchSchema } from "@/modules/calorie-diary
 
 const url = "http://localhost/api/v1/agent/calorie-diary";
 const key = "bc_agent_abcdefghijklmnopqrst.secretSECRETsecret_value-123";
-const intake = { name: "Яблуко 100 г", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, fibreG: 2.4 };
+const intake = { name: "Яблуко", quickReason: "unidentified_dish", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 14, fibreG: 2.4 };
 // What an agent that still calls the endpoint the old way sends: no fibre.
 const { fibreG: _fibre, ...oldWayIntake } = intake;
 

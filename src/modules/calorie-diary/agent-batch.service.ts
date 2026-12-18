@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
-import { ukrainianNameForProduct } from "@/modules/food-catalog/food-name-ua-index";
+
 import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
 import {
   derivedOperationKey,
@@ -17,6 +17,8 @@ import type { DiaryCreateInput } from "./calorie-diary.schema";
 import { calorieDiaryService } from "./calorie-diary.service";
 
 export type AgentBatchErrorCode =
+  | "product_needs_correction"
+  | "quick_reason_required"
   | "consistency"
   | "product_not_found"
   | "name_not_specific"
@@ -30,6 +32,7 @@ export type AgentBatchErrorCode =
 /** One result per entry, in the order the entries were sent. */
 export type AgentBatchResult = {
   index: number;
+  date?: string;
   status: "created" | "linked" | "error";
   entryId?: number;
   productId?: string | null;
@@ -55,6 +58,7 @@ export function agentBatchDigest(body: AgentBatchBody): string {
  */
 export async function runAgentBatch(input: { profileId: number; batchKey: string; body: AgentBatchBody }): Promise<AgentBatchOutcome> {
   const { profileId, batchKey, body } = input;
+  const date = body.date ?? body.entries[0].date!;
   const digest = agentBatchDigest(body);
   const claimed = await calorieDiaryService.claimBatchOperation(profileId, batchKey, digest);
   if (!claimed) {
@@ -62,14 +66,15 @@ export async function runAgentBatch(input: { profileId: number; batchKey: string
     if (!stored) throw new Error("Batch claim disappeared");
     if (stored.requestDigest !== digest) return { status: "conflict" };
     if (!Array.isArray(stored.response)) return { status: "in_progress" };
-    return { status: "replayed", date: body.date, results: stored.response as unknown as AgentBatchResult[] };
+    return { status: "replayed", date, results: stored.response as unknown as AgentBatchResult[] };
   }
   const results: AgentBatchResult[] = [];
   for (const [index, entry] of body.entries.entries()) {
-    results.push(await writeEntry({ profileId, date: body.date, batchKey, index, entry }));
+    const result = await writeEntry({ profileId, date: entry.date ?? date, batchKey, index, entry });
+    results.push(entry.date ? { ...result, date: entry.date } : result);
   }
   await calorieDiaryService.recordBatchOperation(profileId, batchKey, results as unknown as Prisma.InputJsonValue);
-  return { status: "created", date: body.date, results };
+  return { status: "created", date, results };
 }
 
 type EntryWrite = { profileId: number; date: string; batchKey: string; index: number; entry: AgentBatchEntry };
@@ -80,11 +85,12 @@ async function writeEntry({ profileId, date, batchKey, index, entry }: EntryWrit
     if ("productId" in entry) {
       const product = await foodCatalogService.productById(entry.productId);
       if (!product) return failed(index, "product_not_found");
-      return await writeCatalogEntry({ profileId, date, key, index, product, mealSlot: entry.mealSlot, amount: entry.amount, status: "created" });
+      return await writeCatalogEntry({ profileId, date, key, index, product, displayName: entry.displayName, mealSlot: entry.mealSlot, amount: entry.amount, status: "created" });
     }
     if ("product" in entry) return await writeNewProductEntry({ profileId, date, key, index, entry });
     const name = validateNewProductName(entry.name);
     if (!name.ok) return failed(index, "name_not_specific", { reason: name.reason });
+    if (entry.quickReason !== "unidentified_dish") return failed(index, "quick_reason_required");
     const quick = await calorieDiaryService.createQuick(profileId, {
       date,
       name: entry.name,
@@ -107,6 +113,7 @@ type CatalogWrite = {
   key: string;
   index: number;
   product: FoodCatalogProduct;
+  displayName?: string;
   mealSlot: AgentMealSlot;
   amount: AgentAmount;
   status: "created" | "linked";
@@ -119,13 +126,18 @@ type CatalogWrite = {
  */
 async function writeCatalogEntry(write: CatalogWrite): Promise<AgentBatchResult> {
   const { product, amount } = write;
+  if (!validateNewProductName(write.displayName ?? product.name, true).ok) return failed(write.index, "name_not_specific");
+  if ([product.caloriesKcal, product.proteinG, product.fatG, product.carbsG, product.fibreG].some(value => value == null)) {
+    return { index: write.index, status: "error", productId: product.id, error: { code: "product_needs_correction", message: "Read and complete the product nutrition before recording." } };
+  }
+  if (write.displayName && write.displayName !== product.name && write.displayName !== product.nameUa) return failed(write.index, "name_not_specific");
   const base = {
     date: write.date,
-    name: ukrainianNameForProduct(product) ?? product.name,
+    name: write.displayName ?? product.name,
     brand: product.brand,
     barcode: product.barcode,
-    unit: product.unit === "ml" ? ("ml" as const) : ("g" as const),
-    basisAmount: 100 as const,
+    unit: product.unit,
+    basisAmount: product.unit === "pc" || product.unit === "sv" ? (1 as const) : (100 as const),
     catalogProductId: product.id,
     mealSlot: write.mealSlot,
     caloriesKcal: product.caloriesKcal,
@@ -135,8 +147,8 @@ async function writeCatalogEntry(write: CatalogWrite): Promise<AgentBatchResult>
     fibreG: product.fibreG ?? null,
   };
   let input: DiaryCreateInput;
-  if (amount.unit !== "pc" && amount.unit !== base.unit) return failed(write.index, "unit_mismatch", { unit: base.unit });
-  if (amount.unit !== "pc") {
+  if ((amount.unit === "g" || amount.unit === "ml") && amount.unit !== base.unit) return failed(write.index, "unit_mismatch", { unit: base.unit });
+  if (amount.unit === base.unit && !amount.portion) {
     input = { ...base, amount: amount.value };
   } else {
     const choice = choosePortion(amount, product.portions);
@@ -162,17 +174,23 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
   entry: AgentNewProductEntry;
 }): Promise<AgentBatchResult> {
   const { product, mealSlot, amount } = entry;
-  const name = validateNewProductName(product.name);
+  const name = validateNewProductName(product.name, product.labelSource === "package" && Boolean(product.brand));
   if (!name.ok) return failed(index, "name_not_specific", { reason: name.reason });
   // A product with this name already exists (in any profile): the entry is linked to it, nothing is added.
-  const existing = await foodCatalogService.findExactProductByName(profileId, product.name);
-  if (existing) {
+  const existing = await foodCatalogService.findExactProductByName(profileId, product.name, product.brand);
+  if (existing && (existing.brand ?? null) === (product.brand ?? null)) {
     const linked = await foodCatalogService.productById(existing.id);
     if (!linked) return failed(index, "product_not_found");
-    return writeCatalogEntry({ profileId, date, key, index, product: linked, mealSlot, amount, status: "linked" });
+    const matches = linked.caloriesKcal != null && Math.abs(linked.caloriesKcal - product.caloriesPer100) <= Math.max(product.caloriesPer100, 1) * 0.1
+      && linked.proteinG != null && Math.abs(linked.proteinG - product.proteinPer100) <= 1
+      && linked.fatG != null && Math.abs(linked.fatG - product.fatPer100) <= 1
+      && linked.carbsG != null && Math.abs(linked.carbsG - product.carbsPer100) <= 1
+      && linked.fibreG != null && Math.abs(linked.fibreG - product.fibrePer100) <= 1;
+    if (!matches) return { index, status: "error", productId: linked.id, error: { code: "product_needs_correction", message: "A matching name has different or unknown nutrition. Read and correct the product before recording." } };
+    return writeCatalogEntry({ profileId, date, key, index, product: linked, displayName: product.name === linked.nameUa ? linked.nameUa : undefined, mealSlot, amount, status: "linked" });
   }
-  if (amount.unit !== "pc" && amount.unit !== (product.unit ?? "g")) return failed(index, "unit_mismatch", { unit: product.unit ?? "g" });
-  const choice = amount.unit === "pc" ? choosePortion(amount, product.portions) : null;
+  if ((amount.unit === "g" || amount.unit === "ml") && amount.unit !== (product.unit ?? "g")) return failed(index, "unit_mismatch", { unit: product.unit ?? "g" });
+  const choice = amount.unit === "pc" || amount.unit === "sv" ? choosePortion(amount, product.portions) : null;
   if (typeof choice === "string") return failed(index, choice, { availablePortions: (product.portions ?? []).map(p => p.label), portion: amount.portion });
   if (!isKcalConsistent({ caloriesPer100: product.caloriesPer100, proteinPer100: product.proteinPer100, fatPer100: product.fatPer100, carbsPer100: product.carbsPer100 })) {
     const statedKcal = product.caloriesPer100;
@@ -184,6 +202,7 @@ async function writeNewProductEntry({ profileId, date, key, index, entry }: {
     id: `ai:${key}`,
     unit: product.unit ?? "g",
     name: name.name,
+    brand: product.brand ?? null,
     caloriesKcal: product.caloriesPer100,
     proteinG: product.proteinPer100,
     fatG: product.fatPer100,
@@ -209,9 +228,11 @@ function choosePortion<T extends { label: string }>(amount: AgentAmount, portion
 
 function failed(index: number, code: AgentBatchErrorCode, extra: { reason?: string; availablePortions?: string[]; portion?: string; unit?: string } = {}): AgentBatchResult {
   const messages: Record<AgentBatchErrorCode, string> = {
+    product_needs_correction: "Read and correct the matching product first.",
+    quick_reason_required: "Use a product unless the dish cannot reasonably be identified.",
     consistency: "The calories and macros disagree by more than 15%.",
     name_not_specific: "The name is not specific to one food; use a single food name without a size.",
-    unit_needs_portion: "This product has no portions; send the amount in g or ml.",
+    unit_needs_portion: "This product has no matching portion; use its own unit or a named portion.",
     portion_required: "This product has several portions; choose one from availablePortions.",
     portion_not_found: `Portion '${extra.portion ?? ""}' is not a portion of this product; choose one from availablePortions or send g or ml.`,
     unit_mismatch: `The amount unit does not match the product; use ${extra.unit}.`,

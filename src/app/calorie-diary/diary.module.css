@@ -455,3 +455,9 @@
   80%, 100% { transform: scale(0); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .addDone { animation: none; } }
+
+.agentRulesPreview {
+  font-size: 1rem;
+  line-height: 1.5;
+  min-height: 14rem;
+}

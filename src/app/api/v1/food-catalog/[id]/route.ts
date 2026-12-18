@@ -19,6 +19,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   try {
     const result = await foodCatalogService.correctProduct(principal.profileId, decodeURIComponent(id), parsed.data);
     if (result.status === "not-found") return Response.json({ error: "not_found" }, { status: 404 });
+    if (result.status === "invalid") return Response.json({ error: "invalid_correction" }, { status: 422 });
     if (result.status === "not-allowed") return Response.json({ error: "not_allowed" }, { status: 403 });
     return Response.json({ product: result.product }, { headers: { "cache-control": "no-store" } });
   } catch {

@@ -16,25 +16,26 @@ export type CreateProfileFoodProduct = Omit<FoodCatalogProduct, "id">;
 const NAMED_MATCH_CANDIDATES = 400;
 
 export class FoodCatalogService {
-  async findExactProductByName(profileId: number, name: string): Promise<FoodCatalogProduct | null> {
+  async findExactProductByName(profileId: number, name: string, brand?: string): Promise<FoodCatalogProduct | null> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
-    const products = await repository.productsByExactSearchText(normalizeText(name), 1);
-    if (products[0]) return products[0];
-    for (const englishName of englishNamesForExactUkrainianName(name)) {
-      const byEnglishName = await repository.productsByExactSearchText(normalizeText(englishName), 1);
-      if (byEnglishName[0]) return byEnglishName[0];
+    const candidates = [brand ? name + " " + brand : name, name, ...englishNamesForExactUkrainianName(name)];
+    for (const candidate of candidates) {
+      const products = await repository.productsByExactSearchText(normalizeText(candidate), 20);
+      const found = products.find(p => (p.brand ?? null) === (brand ?? null));
+      if (found) return found;
     }
     return null;
   }
 
   /** One product with its portions, whoever added it: user and agent products are shared with every profile. */
   async productById(id: string): Promise<FoodCatalogProduct | null> {
-    return new PrismaFoodCatalogRepository(prisma).productById(id);
+    const product = await new PrismaFoodCatalogRepository(prisma).productById(id);
+    return product ? { ...product, nameUa: ukrainianNameForProduct(product) } : null;
   }
 
   /** Adds a product the agent named, per 100 g, shared with every profile. */
   async createAiProduct(input: AiProductInput): Promise<FoodCatalogProduct | null> {
-    return new PrismaFoodCatalogRepository(prisma).insertAiProduct(input);
+    return prisma.$transaction(tx => new PrismaFoodCatalogRepository(tx).insertAiProduct(input));
   }
 
   async search(profileId: number, query: string, limit = 20, offset = 0): Promise<{ products: FoodCatalogProduct[]; hasMore: boolean }> {

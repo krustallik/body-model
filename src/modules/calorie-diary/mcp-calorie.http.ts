@@ -1,5 +1,7 @@
 import { readBoundedJson } from "@/lib/http/request-body";
 import { authorizeAgentToken } from "./agent-access";
+import { hasAcceptedAgentPolicy } from "./agent-policy.repository";
+import { AGENT_POLICY_VERSION } from "./agent-policy";
 import { resolveCalorieAgentKey } from "./calorie-agent-keys";
 import { calorieMcpServer } from "./mcp-calorie-server";
 import { handleMcpMessage, JSON_RPC_ERRORS } from "./mcp-protocol";
@@ -47,10 +49,18 @@ export async function handleMcpRequest(request: Request, agentKey: string, now: 
       ? rpcError(413, JSON_RPC_ERRORS.invalidRequest, "Request body is too large")
       : rpcError(400, JSON_RPC_ERRORS.parse, "Invalid JSON");
   }
-  const context = { profileId: access.key.profileId, now };
+  const context = { profileId: access.key.profileId, keyId: access.key.keyId, now };
   // One message per request, so one request is one use of the per-key budget. JSON-RPC batches were removed from the
   // protocol in 2025-06-18, and a batch would let one budget token run many writes.
   if (Array.isArray(body.value)) return rpcError(400, JSON_RPC_ERRORS.invalidRequest, "Batches are not supported: send one message per request");
+  const message = body.value;
+  if (typeof message === "object" && message !== null && "method" in message && message.method === "tools/call") {
+    const params = "params" in message && typeof message.params === "object" && message.params !== null ? message.params : null;
+    const name = params && "name" in params ? params.name : null;
+    if (name !== "get_agent_policy" && name !== "accept_agent_policy" && !(await hasAcceptedAgentPolicy(access.key.keyId))) {
+      return rpcError(403, -32003, `Read and accept agent policy ${AGENT_POLICY_VERSION} first.`);
+    }
+  }
   const answer = await handleMcpMessage(calorieMcpServer, body.value, context);
   // A notification or a client response: accepted, nothing to say.
   if (!answer) return new Response(null, { status: 202, headers: BASE_HEADERS });

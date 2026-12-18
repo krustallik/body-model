@@ -85,10 +85,12 @@ export const agentOperations = {
     if (!name.ok) return out(422, { error: "name_not_specific", reason: name.reason, message: "The name is not specific to one food; use a single food name without a size." });
     const { fibreG } = parsed.data;
     if (fibreG === undefined || fibreG === null) return out(200, agentFibreInstruction());
+    if (parsed.data.quickReason !== "unidentified_dish") return out(422, { error: "quick_reason_required", message: "Use a catalog product unless the dish cannot reasonably be identified." });
+    if (parsed.data.quickReason !== "unidentified_dish") return out(422, { error: "quick_reason_required", message: "Use a catalog product unless the dish cannot reasonably be identified." });
     if (options.idempotencyKey === null) return out(428, { error: "idempotency_key_required", message: "The idempotency key is missing; send a UUID key." });
     const idempotencyKey = z.string().uuid().safeParse(options.idempotencyKey);
     if (!idempotencyKey.success) return out(400, { error: "invalid_idempotency_key" });
-    const { date, ...intake } = parsed.data;
+    const { date, quickReason: _reason, ...intake } = parsed.data;
     const day = date ?? todayInCalendarTimeZone();
     try {
       const guard = options.duplicateGuard;
@@ -117,6 +119,11 @@ export const agentOperations = {
     const parsed = AgentEntryPatchSchema.safeParse(body);
     if (!parsed.success) return validation(parsed.error);
     try {
+    if (parsed.data.name !== undefined && !validateNewProductName(parsed.data.name).ok) {
+      const current = await calorieDiaryService.agentEntry(profileId, id);
+      if (!current) return NOT_FOUND;
+      if (current.entry.name !== parsed.data.name) return out(422, { error: "name_not_specific", message: "Use a food name containing letters and spaces." });
+    }
       const updated = await calorieDiaryService.agentUpdate(profileId, id, parsed.data);
       return updated ? out(200, { updated: true, ...updated }) : NOT_FOUND;
     } catch (error) {

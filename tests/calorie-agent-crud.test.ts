@@ -6,6 +6,7 @@ const norms = vi.hoisted(() => ({ get: vi.fn() }));
 const limit = vi.hoisted(() => ({ consumeApplicationAuthLimit: vi.fn() }));
 
 vi.mock("@/modules/calorie-diary/calorie-agent-keys", () => agent);
+vi.mock("@/modules/calorie-diary/agent-policy.repository", () => ({ hasAcceptedAgentPolicy: async () => true, acceptAgentPolicy: vi.fn() }));
 vi.mock("@/modules/calorie-diary/calorie-diary.service", () => ({ calorieDiaryService: service }));
 vi.mock("@/modules/calorie-diary/agent-norms.service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/modules/calorie-diary/agent-norms.service")>()),
@@ -82,7 +83,7 @@ describe("agent entry read, change and delete", () => {
     expect(service.delete).not.toHaveBeenCalled();
   });
   it("changes any field of an entry, fibre included, scoped to the key's profile", async () => {
-    const patch = { name: "Soup, bigger", date: "2026-12-13", mealSlot: "dinner", caloriesKcal: 300, proteinG: 10, fatG: 8, carbsG: 40, fibreG: 0 };
+    const patch = { name: "Soup bigger", date: "2026-12-13", mealSlot: "dinner", caloriesKcal: 300, proteinG: 10, fatG: 8, carbsG: 40, fibreG: 0 };
     const response = await entryRoute.PATCH(send("PATCH", "/entries/9", patch), ctx("9"));
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ updated: true, date: "2026-12-14", entry: { id: 9 } });

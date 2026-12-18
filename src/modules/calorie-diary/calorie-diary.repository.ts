@@ -1,3 +1,4 @@
+import { englishNamesForExactUkrainianName } from "@/modules/food-catalog/food-name-ua-index";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
@@ -104,11 +105,12 @@ async function catalogProductForEntry(db: Prisma.TransactionClient, profileId: n
   const identity = entry.barcode === null
     ? Prisma.sql`p.barcode IS NULL AND p.brand IS NOT DISTINCT FROM ${entry.brand}`
     : Prisma.sql`p.barcode = ${entry.barcode}`;
+  const names = [entry.name, ...englishNamesForExactUkrainianName(entry.name)];
   const rows = await db.$queryRaw<Array<{ id: string }>>(Prisma.sql`
     SELECT p.id AS "id" FROM food_catalog_products p
-    WHERE p.duplicate_of IS NULL AND p.name = ${entry.name} AND p.unit = ${entry.unit}
+    WHERE p.duplicate_of IS NULL AND p.name IN (${Prisma.join(names)}) AND p.unit = ${entry.unit}
       AND (p.profile_id IS NULL OR p.profile_id = ${profileId}) AND ${identity}
-    ORDER BY (p.profile_id IS NULL) DESC, p.id
+    ORDER BY (p.name = ${entry.name}) DESC, (p.profile_id IS NULL) DESC, p.id
     LIMIT 1
   `);
   return rows[0]?.id ?? null;
@@ -268,12 +270,13 @@ export class CalorieDiaryRepository {
       let portionLabel: string | null = null;
       let portionAmount: number | null = null;
       let portionCount: number | null = null;
+      let caloriesKcalPer100 = input.caloriesKcal, proteinGPer100 = input.proteinG, fatGPer100 = input.fatG, carbsGPer100 = input.carbsG;
       let fibreGPer100: number | null = null;
       let fibreUntracked = true;
       if (input.catalogProductId) {
         const portion = input.portion;
-        const products = await tx.$queryRaw<Array<{ sourceId: string; unit: string; fibreG: number | null; fibreUntracked: boolean; portionLabel: string | null; portionAmount: number | null }>>(Prisma.sql`
-          SELECT p.source_id AS "sourceId", p.unit AS "unit", p.fibre_g AS "fibreG", p.fibre_untracked AS "fibreUntracked",
+        const products = await tx.$queryRaw<Array<{ sourceId: string; unit: string; caloriesKcal: number | null; proteinG: number | null; fatG: number | null; carbsG: number | null; fibreG: number | null; fibreUntracked: boolean; portionLabel: string | null; portionAmount: number | null }>>(Prisma.sql`
+          SELECT p.source_id AS "sourceId", p.unit AS "unit", p.calories_kcal AS "caloriesKcal", p.protein_g AS "proteinG", p.fat_g AS "fatG", p.carbs_g AS "carbsG", p.fibre_g AS "fibreG", p.fibre_untracked AS "fibreUntracked",
                  fp.label AS "portionLabel", fp.amount AS "portionAmount"
           FROM food_catalog_products p
           LEFT JOIN food_catalog_portions fp
@@ -285,12 +288,16 @@ export class CalorieDiaryRepository {
         if (!product) throw new DiaryCatalogProductUnavailableError();
         source = aiAssisted ? AI_CATALOG_SOURCE : product.sourceId;
         // The server takes fibre from the catalog row it is logging, whatever the client sent, like the other nutrients' source.
+        if (aiAssisted) {
+          caloriesKcalPer100 = product.caloriesKcal; proteinGPer100 = product.proteinG;
+          fatGPer100 = product.fatG; carbsGPer100 = product.carbsG;
+        }
         fibreGPer100 = product.fibreG;
         fibreUntracked = product.fibreUntracked;
         if (portion) {
           if (product.portionLabel === null || product.portionAmount === null) throw new DiaryCatalogPortionUnavailableError();
           // A portion is measured in the product's own unit, so the entry takes that unit whatever the client sent.
-          unit = product.unit === "ml" ? "ml" : "g";
+          unit = product.unit === "ml" || product.unit === "pc" || product.unit === "sv" ? product.unit : "g";
           portionLabel = product.portionLabel;
           portionAmount = product.portionAmount;
           portionCount = portion.count;
@@ -318,9 +325,8 @@ export class CalorieDiaryRepository {
       const row = await tx.calorieDiaryEntry.create({ data: {
         profileId, date: input.date, name: input.name, brand: input.brand, barcode: input.barcode,
         amount, unit, basisAmount: unitBasis(unit),
-        caloriesKcalPer100: input.caloriesKcal, proteinGPer100: input.proteinG,
-        fatGPer100: input.fatG, carbsGPer100: input.carbsG, fibreGPer100, fibreUntracked, source, mealSlot: input.mealSlot,
-        portionLabel, portionAmount, portionCount,
+        caloriesKcalPer100, proteinGPer100, fatGPer100, carbsGPer100, fibreGPer100, fibreUntracked, source, mealSlot: input.mealSlot,
+        portionLabel, portionAmount, portionCount, catalogProductId: input.catalogProductId ?? null,
       } });
       return toEntry(row);
     });
@@ -350,7 +356,7 @@ export class CalorieDiaryRepository {
       return await this.client.$transaction(async (tx) => {
         const current = await tx.calorieDiaryEntry.findUnique({
           where: { profileId_id: { profileId, id } },
-          select: { source: true, unit: true, amount: true, portionAmount: true, name: true, brand: true, barcode: true },
+          select: { source: true, unit: true, amount: true, portionAmount: true, name: true, brand: true, barcode: true, catalogProductId: true },
         });
         if (!current) return null;
         const data: Prisma.CalorieDiaryEntryUpdateInput = {};
@@ -371,7 +377,7 @@ export class CalorieDiaryRepository {
             }
           } else {
             if (current.unit !== "g" && current.unit !== "ml") throw new DiaryVariantUnitError();
-            const productId = await catalogProductForEntry(tx, profileId, { name: current.name, brand: current.brand, barcode: current.barcode, unit: current.unit });
+            const productId = current.catalogProductId ?? await catalogProductForEntry(tx, profileId, { name: current.name, brand: current.brand, barcode: current.barcode, unit: current.unit });
             const option = productId ? (await catalogPortionsOf(tx, productId)).find((portion) => portion.sortOrder === patch.portion?.sortOrder) : undefined;
             if (!option) throw new DiaryCatalogPortionUnavailableError();
             data.portionLabel = option.label;
@@ -402,6 +408,7 @@ export class CalorieDiaryRepository {
           data.brand = product.brand;
           data.barcode = product.barcode;
           data.source = product.sourceId;
+          data.catalogProductId = patch.catalogProductId;
           data.caloriesKcalPer100 = product.caloriesKcal;
           data.proteinGPer100 = product.proteinG;
           data.fatGPer100 = product.fatG;
@@ -441,11 +448,11 @@ export class CalorieDiaryRepository {
   async portionsForEntry(profileId: number, id: number): Promise<Array<{ sortOrder: number; label: string; amount: number }> | null> {
     const entry = await this.client.calorieDiaryEntry.findUnique({
       where: { profileId_id: { profileId, id } },
-      select: { source: true, name: true, brand: true, barcode: true, unit: true },
+      select: { source: true, name: true, brand: true, barcode: true, unit: true, catalogProductId: true },
     });
     if (!entry) return null;
     if (isQuickSource(entry.source) || (entry.unit !== "g" && entry.unit !== "ml")) return [];
-    const productId = await catalogProductForEntry(this.client, profileId, entry);
+    const productId = entry.catalogProductId ?? await catalogProductForEntry(this.client, profileId, entry);
     return productId ? catalogPortionsOf(this.client, productId) : [];
   }
 

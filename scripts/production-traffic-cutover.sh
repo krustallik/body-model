@@ -294,9 +294,11 @@ capture_pre_ddl_previous_release() {
         case "$field" in
           provenanceKind|previousSha|previousImageId|previousRuntimeConfigDigest|preDdlMigrationHistoryDigest|preDdlSchemaInventoryDigest|preDdlDatabaseCompatibilityDigest) ;;
           preDdlDatabaseIdentityDigest)
-            # The compatibility digest binds the complete identity as well. A matching
-            # digest proves only the historical identity projection changed.
-            [[ "$(sed -n 's/^preDdlDatabaseCompatibilityDigest=//p' "$record_path")" == "$(printf '%s\n' "$capture_text" | sed -n 's/^preDdlDatabaseCompatibilityDigest=//p')" ]] || unsafe_fields+=("$field")
+            # A capture for an earlier target can retain a previous container address.
+            # Refresh only after the current snapshot verifies the same schema/history.
+            [[ -n "$preflight_result_path" && "$(sed -n 's/^targetSha=//p' "$record_path")" != "$target_sha" \
+              && "$(sed -n 's/^preDdlMigrationHistoryDigest=//p' "$record_path")" == "$(printf '%s\n' "$capture_text" | sed -n 's/^preDdlMigrationHistoryDigest=//p')" \
+              && "$(sed -n 's/^preDdlSchemaInventoryDigest=//p' "$record_path")" == "$(printf '%s\n' "$capture_text" | sed -n 's/^preDdlSchemaInventoryDigest=//p')" ]] || unsafe_fields+=("$field")
             ;;
           schemaVersion) [[ "$existing_schema" == "2" ]] || unsafe_fields+=("$field") ;;
           *) unsafe_fields+=("$field") ;;

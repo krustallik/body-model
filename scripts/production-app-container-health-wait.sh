@@ -20,7 +20,7 @@ fail() {
 
 read_app_identity() {
   local fields
-  fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER")" \
+  fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$APP_CONTAINER")" \
     || fail 'container inspection was unavailable'
   IFS='|' read -r CONTAINER_ID IMAGE_ID RELEASE_SHA STATE HEALTH <<< "$fields"
   [[ "$CONTAINER_ID" =~ ^[a-f0-9]{64}$ ]] || fail 'container identity was invalid'

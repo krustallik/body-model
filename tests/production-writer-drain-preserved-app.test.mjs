@@ -71,7 +71,7 @@ if (args[0] === "inspect") {
     const connected = networkState === "connected";
     const values = ["${appId}", process.env.BODYCAST_FAKE_APP_IMAGE ?? "${appImage}", process.env.BODYCAST_FAKE_APP_SHA ?? "${releaseSha}",
       process.env.BODYCAST_FAKE_APP_STATUS ?? "running"];
-    if (format.includes("{{if .State.Health}}")) values.push(connected ? "healthy" : process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy");
+    if ((format.includes("{{if .State.Health}}") || format.includes('{{with index .State "Health"}}'))) values.push(connected ? "healthy" : process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy");
     if (format.includes("HostConfig.RestartPolicy.Name")) values.push("unless-stopped");
     emit(values.join("|"));
     process.exit(0);
@@ -82,6 +82,7 @@ if (args[0] === "inspect") {
     ["{{.State.Status}}", isDb ? "running" : process.env.BODYCAST_FAKE_APP_STATUS ?? "running"],
     ["{{.HostConfig.RestartPolicy.Name}}", "unless-stopped"],
     ["org.bodycast.release-sha", process.env.BODYCAST_FAKE_APP_SHA ?? "${releaseSha}"],
+    ['{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}', isDb ? process.env.BODYCAST_FAKE_DB_HEALTH ?? "healthy" : (networkState === "connected" ? "healthy" : process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy")],
     ["{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", isDb ? process.env.BODYCAST_FAKE_DB_HEALTH ?? "healthy" : (networkState === "connected" ? "healthy" : process.env.BODYCAST_FAKE_APP_HEALTH ?? "unhealthy")],
     ["{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}", isDb ? process.env.BODYCAST_FAKE_DB_NETWORKS ?? "bodycast-backend-prod\\n" : (networkState === "connected" ? "bodycast-backend-prod\\nbodycast-shared-proxy\\n" : networkState === "disconnected" || process.env.BODYCAST_FAKE_APP_DISCONNECTED === "1" ? "bodycast-shared-proxy\\n" : process.env.BODYCAST_FAKE_APP_NETWORKS ?? "bodycast-shared-proxy\\n")],
     ["{{with index .NetworkSettings.Networks \\\"bodycast-backend-prod\\\"}}{{.IPAddress}}{{end}}", process.env.BODYCAST_FAKE_APP_IP ?? "172.20.0.5"],

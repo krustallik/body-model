@@ -129,7 +129,7 @@ require_ready_release_marker() {
     echo "Running app SHA differs from the selected release." >&2
     return 1
   }
-  [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$APP_CONTAINER")" == "healthy" ]] || {
+  [[ "$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}{{.State.Status}}{{end}}' "$APP_CONTAINER")" == "healthy" ]] || {
     echo "The exact-SHA app is not healthy." >&2
     return 1
   }
@@ -764,7 +764,7 @@ load_schema_change_previous_app_identity() {
 assert_schema_change_previous_app_isolated() {
   local identity networks app_id image_id release_sha state health restart
   load_schema_change_previous_app_identity || return 1
-  identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$previous_container")" || return 1
+  identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$previous_container")" || return 1
   IFS='|' read -r app_id image_id release_sha state health restart <<< "$identity"
   [[ "$app_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID" \
     && "$image_id" == "$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID" \
@@ -945,7 +945,7 @@ bodycast_container_role() {
 bodycast_assert_blue_green_container() {
   local container="$1" expected_sha="$2" expected_image_id="$3" expected_role="$4" default_role="${5:-}"
   local fields container_id image_id release_sha state health role
-  fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container")" || return 1
+  fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$container")" || return 1
   IFS='|' read -r container_id image_id release_sha state health <<< "$fields"
   [[ "$container_id" =~ ^[a-f0-9]{64}$ && "$image_id" =~ ^sha256:[a-f0-9]{64}$ \
     && "$release_sha" == "$expected_sha" && "$image_id" == "$expected_image_id" \
@@ -1005,7 +1005,7 @@ bodycast_wait_blue_green_container() {
   fi
   for ((attempt = 1; attempt <= 30; attempt += 1)); do
     bodycast_assert_blue_green_container "$container" "$release_sha" "$image_id" "$role" "$default_role" && return 0
-    current_state="$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container" 2>/dev/null)" || return 1
+    current_state="$(docker inspect --format '{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$container" 2>/dev/null)" || return 1
     [[ "$current_state" == "running|starting" || "$current_state" == "running|unhealthy" ]] \
       && [[ "$attempt" -lt 30 ]] || break
     sleep 5
@@ -1045,7 +1045,7 @@ bodycast_assert_blue_green_worker_topology() {
     echo "The fixed worker container identity is ambiguous." >&2; return 1;
   }
   if [[ -n "$worker_names" ]]; then
-    worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || {
+    worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || {
       echo "The fixed worker identity could not be inspected." >&2; return 1;
     }
     IFS='|' read -r worker_id worker_image worker_sha worker_state worker_health worker_restart <<< "$worker_fields"
@@ -1173,7 +1173,7 @@ bodycast_drain_training_migration_worker() {
   IFS='|' read -r captured_app_id captured_app_image captured_app_sha <<< "$captured_fields"
   [[ "$captured_app_id" =~ ^[a-f0-9]{64}$ && "$captured_app_image" =~ ^sha256:[a-f0-9]{64}$ \
     && "$captured_app_sha" =~ ^[a-f0-9]{40}$ ]] || return 1
-  app_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+  app_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
   IFS='|' read -r app_id app_image app_sha app_state app_health app_restart <<< "$app_fields"
   if [[ "$app_health" == none ]]; then app_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$app_id")" || return 1; fi
   app_role="$(bodycast_container_role "$APP_CONTAINER" owner)" || return 1
@@ -1189,7 +1189,7 @@ bodycast_drain_training_migration_worker() {
     [[ "$app_role" == owner || "$app_role" == web ]] || { echo "The captured app's worker role is unknown." >&2; return 1; }
     return 0
   fi
-  worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || return 1
+  worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || return 1
   IFS='|' read -r worker_id worker_image worker_sha worker_state worker_health worker_restart <<< "$worker_fields"
   if [[ "$worker_state" == running && "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then worker_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$worker_id")" || return 1; fi
   worker_role="$(bodycast_container_role bodycast-app-worker-prod)" || return 1
@@ -1551,7 +1551,7 @@ serve_training_release() {
       previous_worker_owner_kind="isolated"
     else
       expected_previous_identity="${BODYCAST_EXPECTED_PREVIOUS_APP_CONTAINER_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_IMAGE_ID}|${BODYCAST_EXPECTED_PREVIOUS_APP_SHA}|running|healthy"
-      previous_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$previous_container")"
+      previous_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$previous_container")"
       [[ "$previous_app_identity" == "$expected_previous_identity" ]] || {
         echo "The prior app identity/health changed before the blue-green route transition." >&2; return 1;
       }
@@ -1564,7 +1564,7 @@ serve_training_release() {
   fi
   if [[ "$migration_free_serving" == "true" ]]; then
     app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$candidate_container")"
-    app_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$candidate_container")"
+    app_health="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}{{.State.Status}}{{end}}' "$candidate_container")"
     [[ "$app_release_sha" == "$expected_release_sha" && "$app_health" == "healthy" ]] || {
       echo "Migration-free serving requires the exact healthy candidate app SHA." >&2; return 1;
     }

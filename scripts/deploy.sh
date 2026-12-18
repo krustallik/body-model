@@ -323,7 +323,7 @@ assert_previous_app_still_serving() {
     echo "The prior app is absent or ambiguous during migration-free candidate preparation." >&2
     return 1
   }
-  app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER")"
+  app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$APP_CONTAINER")"
   IFS='|' read -r app_id app_image app_sha app_state app_health <<< "$app_identity"
   [[ "$app_id" == "$previous_app_container_id" && "$app_image" == "$previous_app_image_id" \
     && "$app_sha" == "$previous_app_sha" && "$app_state" == "running" && "$app_health" == "healthy" ]] || {
@@ -389,7 +389,7 @@ remove_stale_schema_change_candidate() {
     echo "Stale schema candidate cleanup blocked: candidate identity is ambiguous." >&2
     return 1
   }
-  if ! identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$candidate_container")"; then
+  if ! identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$candidate_container")"; then
     echo "Stale schema candidate cleanup blocked: candidate identity is UNKNOWN." >&2
     return 1
   fi
@@ -637,7 +637,7 @@ trap release_failure ERR
 
 assert_existing_db_healthy() {
   local db_status
-  if ! db_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$DB_CONTAINER")"; then
+  if ! db_status="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}{{.State.Status}}{{end}}' "$DB_CONTAINER")"; then
     echo "Existing production database is unavailable; deploy will not start it." >&2
     return 1
   fi
@@ -653,7 +653,7 @@ is_current_release_already_serving() {
       || [[ "$app_names" != "$APP_CONTAINER" ]]; then
     return 1
   fi
-  if ! app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER")"; then
+  if ! app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$APP_CONTAINER")"; then
     return 1
   fi
   IFS='|' read -r app_container_id app_image_id app_sha app_state app_health <<< "$app_identity"
@@ -732,7 +732,7 @@ capture_previous_release() {
   previous_app_container_id="$(docker inspect --format '{{.Id}}' "$APP_CONTAINER")"
   previous_app_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER")"
   previous_app_image_id="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER")"
-  app_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$APP_CONTAINER")"
+  app_status="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}{{.State.Status}}{{end}}' "$APP_CONTAINER")"
   [[ "$previous_app_container_id" =~ ^[a-f0-9]{64}$ \
     && "$previous_app_sha" =~ ^[a-f0-9]{40}$ \
     && "$previous_app_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || {
@@ -1037,7 +1037,7 @@ candidate_container_id="$(docker inspect --format '{{.Id}}' "$candidate_containe
 
 candidate_healthy=false
 for attempt in $(seq 1 30); do
-  app_status="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$candidate_container")"
+  app_status="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}{{.State.Status}}{{end}}' "$candidate_container")"
   if [[ "$app_status" == "healthy" ]]; then candidate_healthy=true; break; fi
   if [[ "$app_status" == "unhealthy" || "$app_status" == "exited" ]]; then
     compose_app_slot logs --tail=100 "$candidate_service"

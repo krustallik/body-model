@@ -690,7 +690,7 @@ if [[ "$1" == "inspect" ]]; then
         fi
         ;;
       *"{{.Id}}"*) cat "$WORKER_CONTAINER_ID_FILE" ;;
-      *"{{.State.Status}}|{{if .State.Health}}"*) printf '%s|%s\n' "$(worker_container_state)" "$(worker_health_status)" ;;
+      *"{{.State.Status}}|{{"*) printf '%s|%s\n' "$(worker_container_state)" "$(worker_health_status)" ;;
       *"NetworkSettings.Networks"*) cat "$WORKER_NETWORKS_FILE" ;;
       *"HostConfig.RestartPolicy.Name"*) cat "$WORKER_RESTART_FILE" ;;
       *"{{.State.Status}}"*) worker_container_state ;;
@@ -748,18 +748,18 @@ if [[ "$1" == "inspect" ]]; then
   fi
   case "$target:$format" in
     bodycast-db-prod:*State.Status*Health*) printf '%s\n' 'running|healthy' ;;
-    bodycast-db-prod:*Health.Status*|bodycast-db-prod:*State.Health*) printf '%s\n' healthy ;;
+    bodycast-db-prod:*Health.Status*|bodycast-db-prod:*State.Health*|bodycast-db-prod:*index*Health*) printf '%s\n' healthy ;;
     bodycast-db-prod:*NetworkSettings.Networks*) printf '%s\n' bodycast-backend-prod ;;
     bodycast-db-prod:*) printf '%s\n' running ;;
-    bodycast-app-prod:*State.Status*Health.Status*) printf '%s\n' "running|$(cat "$APP_STATUS_FILE")" ;;
+    bodycast-app-prod:*State.Status*index*Health*|bodycast-app-prod:*State.Status*Health.Status*) printf '%s\n' "running|$(cat "$APP_STATUS_FILE")" ;;
     bodycast-app-prod:*Image*) cat "$APP_IMAGE_ID_FILE" ;;
-    bodycast-app-prod:*Health.Status*|bodycast-app-prod:*State.Health*) cat "$APP_STATUS_FILE" ;;
+    bodycast-app-prod:*Health.Status*|bodycast-app-prod:*State.Health*|bodycast-app-prod:*index*Health*) cat "$APP_STATUS_FILE" ;;
     bodycast-app-prod:*org.bodycast.release-sha*) cat "$APP_SHA_FILE" ;;
     bodycast-app-prod:*HostConfig.RestartPolicy.Name*) cat "$APP_RESTART_FILE" ;;
     bodycast-app-prod:*State.Status*) cat "$APP_STATUS_FILE" ;;
-    bodycast-app-candidate:*State.Status*Health.Status*) printf '%s\n' "running|$(cat "$CANDIDATE_APP_STATUS_FILE")" ;;
+    bodycast-app-candidate:*State.Status*index*Health*|bodycast-app-candidate:*State.Status*Health.Status*) printf '%s\n' "running|$(cat "$CANDIDATE_APP_STATUS_FILE")" ;;
     bodycast-app-candidate:*Image*) cat "$CANDIDATE_APP_IMAGE_FILE" ;;
-    bodycast-app-candidate:*Health.Status*|bodycast-app-candidate:*State.Health*) cat "$CANDIDATE_APP_STATUS_FILE" ;;
+    bodycast-app-candidate:*Health.Status*|bodycast-app-candidate:*State.Health*|bodycast-app-candidate:*index*Health*) cat "$CANDIDATE_APP_STATUS_FILE" ;;
     bodycast-app-candidate:*org.bodycast.release-sha*) cat "$CANDIDATE_APP_SHA_FILE" ;;
     bodycast-app-candidate:*HostConfig.RestartPolicy.Name*) cat "$CANDIDATE_APP_RESTART_FILE" ;;
     bodycast-app-candidate:*State.Status*) cat "$CANDIDATE_APP_STATUS_FILE" ;;

@@ -71,7 +71,7 @@ assert_preserved_app_isolated() {
   app_id="$(docker inspect --format '{{.Id}}' "$APP_CONTAINER" 2>/dev/null || true)"
   app_image_id="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER" 2>/dev/null || true)"
   app_state="$(docker inspect --format '{{.State.Status}}' "$APP_CONTAINER" 2>/dev/null || true)"
-  app_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER" 2>/dev/null || true)"
+  app_health="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$APP_CONTAINER" 2>/dev/null || true)"
   app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER" 2>/dev/null || true)"
   app_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER" 2>/dev/null || true)"
   app_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$APP_CONTAINER" 2>/dev/null \
@@ -86,7 +86,7 @@ assert_preserved_app_isolated() {
 
   db_id="$(docker inspect --format '{{.Id}}' "$DB_CONTAINER" 2>/dev/null || true)"
   db_state="$(docker inspect --format '{{.State.Status}}' "$DB_CONTAINER" 2>/dev/null || true)"
-  db_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$DB_CONTAINER" 2>/dev/null || true)"
+  db_health="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$DB_CONTAINER" 2>/dev/null || true)"
   db_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$DB_CONTAINER" 2>/dev/null \
     | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
   db_ports="$(docker port "$DB_CONTAINER" 5432/tcp 2>/dev/null || true)"
@@ -471,7 +471,7 @@ NODE
     }
   fi
   for ((attempt = 1; attempt <= 60; attempt++)); do
-    app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+    app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
     [[ "$app_identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] && {
       echo "The exact captured prior app is reattached and healthy behind confirmed maintenance; schema and migration digests match its recovery capture." >&2
       return 0
@@ -494,7 +494,7 @@ isolate_captured_app() {
   bodycast_probe_public_maintenance "$maintenance_marker" || {
     echo "The old app cannot be isolated until the public maintenance response is confirmed." >&2; return 1;
   }
-  app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+  app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
   [[ "$app_identity" == "$BODYCAST_EXPECTED_ISOLATED_APP_CONTAINER_ID|$BODYCAST_EXPECTED_ISOLATED_APP_IMAGE_ID|$BODYCAST_EXPECTED_ISOLATED_APP_RELEASE_SHA|running|healthy|unless-stopped" ]] || {
     echo "The app changed from its captured healthy identity before PostgreSQL isolation." >&2; return 1;
   }
@@ -510,7 +510,7 @@ isolate_captured_app() {
   }
   wait_for_quiet_postgres_transactions || return 1
   BODYCAST_ISOLATED_APP_CLIENT_ADDRESS="$app_address" capture_idle_captured_app_sessions || return 1
-  current_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
+  current_app_identity="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER")" || return 1
   current_app_address="$(docker inspect --format "{{with index .NetworkSettings.Networks \"$DB_NETWORK\"}}{{.IPAddress}}{{end}}" "$APP_CONTAINER")" || return 1
   current_app_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$APP_CONTAINER" \
     | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || return 1
@@ -589,7 +589,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     app_id="$(docker inspect --format '{{.Id}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_image_id="$(docker inspect --format '{{.Image}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_state="$(docker inspect --format '{{.State.Status}}' "$APP_CONTAINER" 2>/dev/null || true)"
-    app_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$APP_CONTAINER" 2>/dev/null || true)"
+    app_health="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_release_sha="$(docker inspect --format '{{index .Config.Labels "org.bodycast.release-sha"}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_restart="$(docker inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$APP_CONTAINER" 2>/dev/null || true)"
     app_role="$(container_role "$APP_CONTAINER" owner 2>/dev/null || true)"
@@ -610,7 +610,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     blockers+=("The fixed worker container inventory is unavailable.")
   elif [[ -n "$worker_names" ]]; then
     [[ "$worker_names" == "bodycast-app-worker-prod" ]] || blockers+=("The fixed worker container identity is ambiguous.")
-    worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod 2>/dev/null || true)"
+    worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod 2>/dev/null || true)"
     IFS='|' read -r worker_id worker_image_id worker_release_sha worker_state worker_health worker_restart <<< "$worker_fields"
     if [[ "$worker_state" == running && "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then
       worker_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$worker_id")" || worker_health=none
@@ -626,7 +626,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
 
   db_id="$(docker inspect --format '{{.Id}}' "$DB_CONTAINER" 2>/dev/null || true)"
   db_state="$(docker inspect --format '{{.State.Status}}' "$DB_CONTAINER" 2>/dev/null || true)"
-  db_health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$DB_CONTAINER" 2>/dev/null || true)"
+  db_health="$(docker inspect --format '{{with index .State "Health"}}{{.Status}}{{else}}none{{end}}' "$DB_CONTAINER" 2>/dev/null || true)"
   db_networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$DB_CONTAINER" 2>/dev/null | sed '/^[[:space:]]*$/d' | sort | paste -sd, - || true)"
   db_ports="$(docker port "$DB_CONTAINER" 5432/tcp 2>/dev/null || true)"
   [[ "$db_id" =~ ^[a-f0-9]{64}$ && "$db_state" == running && "$db_health" == healthy \
@@ -751,7 +751,7 @@ else
   fi
 fi
 
-db_meta="$(docker inspect --format '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}unknown{{end}}' "$DB_CONTAINER" 2>/dev/null || true)"
+db_meta="$(docker inspect --format '{{.State.Status}}|{{with index .State "Health"}}{{.Status}}{{else}}unknown{{end}}' "$DB_CONTAINER" 2>/dev/null || true)"
 IFS='|' read -r db_state db_health <<< "$db_meta"
 [[ "$db_state" == "running" && "$db_health" == "healthy" ]] || blockers+=("The reviewed local PostgreSQL container is not healthy or its state is unknown.")
 db_ports="$(docker port "$DB_CONTAINER" 5432/tcp 2>/dev/null || true)"

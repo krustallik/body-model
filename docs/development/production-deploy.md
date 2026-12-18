@@ -648,3 +648,7 @@ unchanged, and the default log (startup, TLS, admin) is untouched. A site-level 
 only the access log and leaves the error log unfiltered. Do not add an access log to the BodyCast site without the same
 filter. After any change to the shared Caddy configuration, validate and reload it, and probe a failing upstream to confirm no
 `bc_agent_` string reaches `docker logs`.
+
+### Legacy containers without Docker healthchecks
+
+The release tooling can probe readiness for the pinned legacy image when Docker has no healthcheck. The probe checks the running container identity and its readiness response. New containers must provide Docker healthchecks. Keep release checks focused on actual release requirements and remove redundant gates as the supported paths change.

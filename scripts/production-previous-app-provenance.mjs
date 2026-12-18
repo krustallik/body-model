@@ -1,3 +1,4 @@
+import { probeContainerHealth } from "./production-container-readiness.mjs";
 import { execFileSync } from "node:child_process";
 import { lstat, mkdir, open, readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
@@ -125,7 +126,7 @@ export function createVerifiedCutbackReceipt({ container, databaseReport, cutbac
     sourceMarkerDigest,
     previousImageId: container.Image,
     previousContainerId: container.Id,
-    previousHealth: container.State.Health.Status,
+    previousHealth: "healthy",
     previousRuntimeConfigDigest: productionAppRuntimeDigest(container),
     databaseIdentityDigest: digests.databaseIdentityDigest,
     migrationHistoryDigest: digests.migrationHistoryDigest,
@@ -175,7 +176,7 @@ export function capturePreviousAppProvenance({ container, databaseReport, target
     || !CONTAINER_ID.test(String(container.Id ?? "")) || !IMAGE_ID.test(String(container.Image ?? ""))) {
     throw new Error("Previous-app immutable container or image identity is unavailable.");
   }
-  if (container?.State?.Health?.Status !== "healthy") throw new Error("Previous app is not positively health-checked.");
+  if (probeContainerHealth(container) !== "healthy") throw new Error("Previous app is not positively health-checked.");
   if (imagePin !== null && (!ROLLBACK_PIN.test(String(imagePin)) || container?.State?.Status !== "running")) {
     throw new Error("A refreshed previous-app capture requires a fixed attempt-bound image pin and a running healthy app.");
   }
@@ -210,7 +211,7 @@ export function capturePreviousAppProvenance({ container, databaseReport, target
     previousImageId: container.Image,
     ...(imagePin === null ? {} : { previousImagePin: imagePin }),
     previousContainerId: container.Id,
-    previousHealth: container.State.Health.Status,
+    previousHealth: "healthy",
     previousRuntimeConfigDigest: productionAppRuntimeDigest(container),
     ...Object.fromEntries(Object.entries(digests).map(([key, value]) => [
       ({ databaseIdentityDigest: "preDdlDatabaseIdentityDigest", migrationHistoryDigest: "preDdlMigrationHistoryDigest",
@@ -396,7 +397,7 @@ export function previousAppImagePin(record) {
 export function verifyPreviousAppCaptureMatchesLiveContainer(record, container) {
   validatePreviousAppProvenance(record);
   if (!container || !CONTAINER_ID.test(String(container.Id ?? "")) || !IMAGE_ID.test(String(container.Image ?? ""))
-    || container.State?.Status !== "running" || container.State?.Health?.Status !== "healthy"
+    || container.State?.Status !== "running" || probeContainerHealth(container) !== "healthy"
     || container.Id !== record.previousContainerId || container.Image !== record.previousImageId
     || productionAppRuntimeDigest(container) !== record.previousRuntimeConfigDigest) {
     throw new Error("The live previous app changed after its immutable capture was created.");

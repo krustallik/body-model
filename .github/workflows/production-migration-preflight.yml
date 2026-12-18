@@ -294,6 +294,7 @@ jobs:
             scripts/production-db-target-url.mjs \
             scripts/production-db-data-fingerprint.sh \
             scripts/production-db-endpoint-binding.mjs \
+            scripts/production-container-readiness.mjs \
             scripts/production-previous-app-provenance.mjs \
             scripts/production-migration-authorization.mjs \
             scripts/postgres-database-identity.mjs \
@@ -765,6 +766,7 @@ jobs:
             scripts/production-db-target-url.mjs \
             scripts/production-db-data-fingerprint.sh \
             scripts/production-db-endpoint-binding.mjs \
+            scripts/production-container-readiness.mjs \
             scripts/production-previous-app-provenance.mjs \
             scripts/production-migration-authorization.mjs \
             scripts/postgres-database-identity.mjs \

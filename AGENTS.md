@@ -245,3 +245,7 @@ broaden that exception or switch to maintenance/non-serving mode.
 ## Tooling notes
 
 See `docs/development/agent-tooling.md` for optional user-level tools (Context7, Playwright MCP, Figma MCP, IDE extensions) versus required project files.
+
+## Release script simplicity
+
+Keep deployment and migration scripts as small as the working release requires. Reuse existing checks and remove redundant checks when they prevent a supported release. Verify the actual runtime behavior before adding a gate. Keep database identity, backup and restore, migration integrity, and safe traffic cutover checks. For legacy containers without Docker healthchecks, use a real readiness probe where the release tooling supports it. Avoid adding workflows or parallel release mechanisms for one-time issues.

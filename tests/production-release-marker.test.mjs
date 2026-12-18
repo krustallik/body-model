@@ -2,7 +2,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { acknowledgePrismaSpawn, parseProductionReleaseMarker, readAuthPredecessorMarker, readProductionReleaseMarker, readTrainingPredecessorMarker, writeDdlStartingMarker } from "../scripts/production-release-marker.mjs";
+import { acknowledgePrismaSpawn, parseProductionReleaseMarker, readAuthPredecessorMarker, readProductionReleaseMarker, readTrainingPredecessorMarker, validateGlossaryMigrationSourceMarker, writeDdlStartingMarker } from "../scripts/production-release-marker.mjs";
 import {
   evaluateSchemaDeployHandoff,
   readGitCompatibility,
@@ -142,6 +142,36 @@ describe("durable Prisma DDL marker handoff", () => {
       expectedPriorMarker: witness, expectedPriorMode: "app-ready-to-training-session-context",
     })).rejects.toThrow();
   }, 30_000);
+
+  it.skipIf(process.platform === "win32")("preserves the exact applied glossary marker while transitioning to a Training migration", async () => {
+    const fixture = await markerFixture();
+    const sourceText = [
+      "schemaVersion=2", "manifestId=glossary-import-v1", "releaseSha=213752fe3e09aed75a5d67b8d9eb23622eeb1302",
+      "state=schema-applied", "workflowRunId=49860090342", "workflowRunAttempt=1",
+      "authorizationId=7079d374-39b1-4bc5-bd6a-62d9629631df",
+      "lineageDigest=229c5d646f77a93895e4cb00ec70a34a018a030dc0b22be427301690b487889a", "spawnState=started", "",
+    ].join("\n");
+    await writeFile(fixture.markerPath, sourceText, { flag: "wx", mode: 0o600 });
+    const witness = validateGlossaryMigrationSourceMarker(sourceText);
+    const next = await writeDdlStartingMarker({
+      markerDirectory: fixture.markerDirectory,
+      ...markerArguments,
+      manifestId: "training-session-context-v1",
+      expectedPriorDigest: witness.digest,
+      expectedPriorMarker: witness,
+      expectedPriorMode: "glossary-schema-applied-to-training-session-context",
+    });
+
+    expect(await readProductionReleaseMarker(fixture.markerPath)).toMatchObject({
+      marker: { manifestId: "training-session-context-v1", state: "ddl-starting" }, digest: next.digest,
+    });
+    expect(await readFile(path.join(fixture.markerDirectory, "predecessors", `${witness.digest}.marker`), "utf8")).toBe(sourceText);
+    await expect(writeDdlStartingMarker({
+      markerDirectory: fixture.markerDirectory, ...markerArguments,
+      manifestId: "training-session-context-v1", expectedPriorDigest: witness.digest,
+      expectedPriorMarker: witness, expectedPriorMode: "glossary-schema-applied-to-training-session-context",
+    })).rejects.toThrow();
+  });
 
   it.skipIf(process.platform === "win32")("atomically chains the exact Training app-ready marker into the next Training DDL start", async () => {
     const fixture = await markerFixture();

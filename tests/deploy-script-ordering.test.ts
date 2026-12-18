@@ -365,6 +365,16 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(candidateStartAt).toBeGreaterThan(handoffCheckAt);
   });
 
+  it("serves the same migration SHA from its exact V2 app-ready marker without a docs-only descendant", () => {
+    const schemaReadyStart = cutoverSh.indexOf("A schema-ready cutover serves the exact SHA that applied DDL");
+    const schemaReadyCutover = cutoverSh.slice(schemaReadyStart, cutoverSh.indexOf('elif [[ "${BODYCAST_ONLINE_INBODY_EXPANSION:-0}" == "1"', schemaReadyStart));
+    expect(schemaReadyStart).toBeGreaterThan(-1);
+    expect(schemaReadyCutover).toContain('"$BODYCAST_MARKER_MANIFEST_ID" == "training-session-context-v1"');
+    expect(schemaReadyCutover).toContain('"$BODYCAST_MARKER_STATE" == "app-ready"');
+    expect(schemaReadyCutover).toContain('"$BODYCAST_MARKER_RELEASE_SHA" == "$expected_release_sha"');
+    expect(schemaReadyCutover).toContain('marker_digest="$(sha256sum "$BODYCAST_MARKER_FILE_PATH"');
+  });
+
   it("reserves a bounded route window after the observed production fence verification time", () => {
     const transactionTimeoutMs = Number(trafficCheck.match(/const transactionTimeoutMs = (\d+)_000;/)?.[1]) * 1_000;
     const routeSafetyMarginMs = Number(trafficCheck.match(/const routeSafetyMarginMs = (\d+)_000;/)?.[1]) * 1_000;

@@ -54,6 +54,17 @@ bodycast_route_state_known() {
   fi
 }
 
+bodycast_assert_slot_alias() {
+  local alias="$1" container="$2" expected_id=""
+  if expected_id="$(docker inspect --format '{{.Id}}' "$container" 2>/dev/null)"; then
+    [[ "$expected_id" =~ ^[a-f0-9]{64}$ ]] || { echo "The expected app slot identity is malformed." >&2; return 1; }
+  else
+    expected_id=""
+  fi
+  docker network inspect gymbeam-internal \
+    | node "$ROOT_DIR/scripts/production-network-alias-check.mjs" "$alias" "$expected_id"
+}
+
 bodycast_mark_route_state_unknown() {
   local marker_dir="$(dirname "$CADDY_ROUTES_PATH")" marker temporary
   bodycast_assert_safe_routes_location || return 1

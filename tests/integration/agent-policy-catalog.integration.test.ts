@@ -1,6 +1,7 @@
 import { consentHeaders } from "../helpers/agent-consent";
 import { PrismaFoodCatalogRepository } from "@/modules/food-catalog/food-catalog.postgres";
 import { GET as readPolicy, POST as acceptPolicy } from "@/app/api/v1/agent/policy/route";
+import { POST as searchProducts } from "@/app/api/v1/agent/food-catalog/search/route";
 import { GET as readProduct, PATCH as correctProduct } from "@/app/api/v1/agent/food-catalog/products/[id]/route";
 import { POST as batch } from "@/app/api/v1/agent/calorie-diary/batch/route";
 import { randomUUID } from "node:crypto";
@@ -86,8 +87,14 @@ describe("agent catalog and policy on PostgreSQL", () => {
     expect(response.status).toBe(200);
     const product = (await response.json()).product;
     expect((await correctProduct(req("/product", "PATCH", { expectedVersion: product.version, delete: true }), ctx)).status).toBe(400);
+    const searchResponse = await searchProducts(req("/search", "POST", { queries: ["Яйце"] }));
+    expect(searchResponse.status).toBe(200);
+    const search = await searchResponse.json();
+    const found = search.results.flatMap((result: { products: Array<{ id: string; name: string; nameUa: string | null }> }) => result.products)
+      .find((item: { id: string }) => item.id === productId);
+    expect(found).toMatchObject({ id: productId, name: "Яйце" });
     const body = { entries: ["2043-06-16", "2043-06-17"].map(date => ({
-      date, mealSlot: "breakfast", productId, displayName: "Яйце", amount: { unit: "g", value: 100 },
+      date, mealSlot: "breakfast", productId: found?.id ?? productId, displayName: "Яйце", amount: { unit: "g", value: 100 },
     })) };
     const batchKey = randomUUID();
     const send = () => batch(req("/batch", "POST", body, { "idempotency-key": batchKey }));

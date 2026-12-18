@@ -4,6 +4,14 @@ import { describe, expect, it } from "vitest";
 import { PREVIOUS_SHA, PREVIOUS_IMAGE_ID, CANDIDATE_IMAGE_ID, bashAvailable, createFixture, runFixture, appState } from "./helpers/production-release-cutover-fixture";
 
 describe("maintenance-first candidate startup and identity failures", () => {
+  it("embeds the readiness healthcheck in the production image as well as Compose", () => {
+    const dockerfile = readFileSync(path.resolve(process.cwd(), "Dockerfile"), "utf8");
+    const compose = readFileSync(path.resolve(process.cwd(), "docker-compose.prod.yml"), "utf8");
+    expect(dockerfile).toMatch(/HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5[\s\\]*\n\s*CMD wget --quiet --tries=1 --spider "http:\/\/\$\(hostname\):3000\/api\/readiness"/);
+    expect(compose.match(/healthcheck:/g)).toHaveLength(3);
+    expect(compose.match(/http:\/\/\$\$\(hostname\):3000\/api\/readiness/g)).toHaveLength(2);
+  });
+
   it.skipIf(!bashAvailable)("keeps the prior release stopped and maintenance active when candidate startup fails after a release marker appears", () => {
     const fixture = createFixture();
     const result = runFixture(fixture, "bash scripts/deploy.sh", {

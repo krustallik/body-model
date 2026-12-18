@@ -16,6 +16,11 @@ A challenge proves possession of a valid response, not that a model read or
 understood the text. The server independently enforces allowed operations.
 Keys remain profile-scoped and revocable.
 
+The policy response includes the diary calendar's today, yesterday,
+day-before-yesterday, tomorrow and day-after-tomorrow dates and time zone.
+Agents prefer these natural expressions in user-facing replies when clear.
+API requests continue to use ISO calendar dates.
+
 Every JSON response from the agent REST API includes `agentPolicy` with the
 current rules and the documentation path. Unknown operations return 404 and
 unsupported methods return 405 with the rules. Authentication failures also

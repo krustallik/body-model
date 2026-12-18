@@ -6,6 +6,7 @@ import type { McpTool, McpToolResult } from "./mcp-protocol";
 import { readAgentProduct, correctAgentProduct } from "@/modules/food-catalog/agent-product.service";
 import { AgentProductPatchSchema } from "@/modules/food-catalog/agent-product-rules";
 import type { CalorieMcpContext } from "./mcp-calorie-server";
+import { agentCalendarContext } from "./agent-calendar";
 
 const result = (body: unknown, isError = false): McpToolResult => ({ isError: isError || undefined, content: [{ type: "text", text: JSON.stringify(body) }] });
 const no = (error: string) => result({ error }, true);
@@ -15,7 +16,7 @@ export const agentPolicyTools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
     name: "get_agent_policy", title: "Read current agent rules", description: "Read all current rules and the challenge before accepting them.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false }, annotations: read,
     run: async (_args, context) => context.keyId
-      ? result({ ...AGENT_POLICY, accepted: await hasAcceptedAgentPolicy(context.keyId), challenge: issuePolicyChallenge(context.keyId) }) : no("unauthorized"),
+      ? result({ ...AGENT_POLICY, calendar: agentCalendarContext(context.now()), accepted: await hasAcceptedAgentPolicy(context.keyId), challenge: issuePolicyChallenge(context.keyId) }) : no("unauthorized"),
   },
   {
     name: "accept_agent_policy", title: "Accept current agent rules", description: "After reading and agreeing to all rules, send the version and challenge returned by get_agent_policy.",

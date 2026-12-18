@@ -33,4 +33,7 @@ describe("agent rules", () => {
     for (const text of ["/api/v1/agent/policy", "get_agent_policy", "accept_agent_policy", "/api/v1/agent/food-catalog/search", "/api/v1/agent/food-catalog/products/{id}", "/api/v1/agent/calorie-diary/batch", "/api/v1/agent/calorie-diary/entries/{id}", "/api/v1/agent/calorie-diary/norms", "Idempotency-Key"]) expect(rules).toContain(text);
     expect(rules).not.toContain("/api/v1/agent/norms");
   });
+  it("prefers relative dates in the conversation language", () => {
+    for (const word of ["сьогодні", "вчора", "позавчора", "завтра", "післязавтра", "YYYY-MM-DD"]) expect(rules).toContain(word);
+  });
 });

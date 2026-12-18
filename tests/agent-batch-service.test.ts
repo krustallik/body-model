@@ -79,15 +79,21 @@ it("writes a catalog entry against the stored product, with its own operation ke
   const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "lunch", amount: { unit: "g", value: 150 } }]) });
   expect(result).toMatchObject({ status: "created", date: DATE, results: [{ index: 0, status: "created", entryId: 7, productId: "p-cucumber" }] });
   expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({
-    catalogProductId: "p-cucumber", amount: 150, unit: "g", basisAmount: 100, mealSlot: "lunch", caloriesKcal: 15,
-  }), derivedOperationKey(BATCH, 0));
+    catalogProductId: "p-cucumber", name: "Огірок", amount: 150, unit: "g", basisAmount: 100, mealSlot: "lunch", caloriesKcal: 15,
+  }), derivedOperationKey(BATCH, 0), { aiAssisted: true });
   expect(calorieDiaryService.recordBatchOperation).toHaveBeenCalledWith(1, BATCH, expect.any(Array));
+});
+
+it("snapshots the mapped Ukrainian name for a catalog product and keeps the entry AI-marked", async () => {
+  vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, id: "usda-sr-legacy:123", name: "Bananas, raw" });
+  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "usda-sr-legacy:123", mealSlot: "snack", amount: { unit: "g", value: 100 } }]) });
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ name: "Банани свіжі" }), expect.any(String), { aiAssisted: true });
 });
 
 it("counts pieces by the product's first portion", async () => {
   vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, portions: [{ sortOrder: 0, label: "1 шт", amount: 120 }] });
   await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "snack", amount: { unit: "pc", value: 2 } }]) });
-  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ portion: { position: 0, count: 2 } }), expect.any(String));
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ portion: { position: 0, count: 2 } }), expect.any(String), { aiAssisted: true });
 });
 
 it("refuses pieces when the product has no portion", async () => {
@@ -193,7 +199,7 @@ it("selects a named portion and rejects ambiguous or unknown portions", async ()
     { ...entry, amount: { unit: "pc", value: 1 } },
     { ...entry, amount: { unit: "pc", value: 1, portion: "missing" } },
   ]) });
-  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ portion: { position: 1, count: 1 } }), expect.any(String));
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ portion: { position: 1, count: 1 } }), expect.any(String), { aiAssisted: true });
   expect(result).toMatchObject({ results: [{ status: "created" }, { error: { code: "portion_required", availablePortions: ["small", "large"] } }, { error: { code: "portion_not_found", availablePortions: ["small", "large"] } }] });
 });
 
@@ -232,7 +238,7 @@ it("creates and uses an ml product", async () => {
     mealSlot: "lunch", amount: { unit: "ml", value: 100 },
   }]) });
   expect(foodCatalogService.createAiProduct).toHaveBeenCalledWith(expect.objectContaining({ unit: "ml" }));
-  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ unit: "ml" }), expect.any(String));
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ unit: "ml" }), expect.any(String), { aiAssisted: true });
 });
 
 

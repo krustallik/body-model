@@ -240,7 +240,7 @@ export function CalorieDiaryClient() {
     if (!entry.quick) void loadEntryPortions(entry);
   }
 
-  // The catalog portions the entry can switch to. A stored portion that the food no longer has keeps the count-only editor.
+  // The catalog portions the entry can switch to. Keep a removed stored portion available as an option for this snapshot.
   async function loadEntryPortions(entry: Entry) {
     try {
       const response = await fetch(`/api/v1/calorie-diary/${encodeURIComponent(String(entry.id))}/portions`, { cache: "no-store" });
@@ -249,11 +249,21 @@ export function CalorieDiaryClient() {
       setEditor((previous) => {
         if (!previous || previous.mode !== "edit" || previous.entryId !== entry.id || previous.quick) return previous;
         const matched = previous.portionLabel ? body.portions.find((portion) => portion.label === previous.portionLabel) : undefined;
-        if (previous.portionLabel && !matched) return previous;
-        return { ...previous, product: { ...previous.product, portions: body.portions }, portion: matched ? matched.sortOrder : null };
+        const stored = previous.portionLabel && !matched && previous.portionGrams
+          ? [{ sortOrder: -1, label: previous.portionLabel, amount: previous.portionGrams }]
+          : [];
+        const portions = [...stored, ...body.portions];
+        return { ...previous, product: { ...previous.product, portions }, portion: matched?.sortOrder ?? (stored.length ? -1 : null) };
       });
     } catch {
-      // Without the list the editor keeps what it has: a stored portion stays count-only, grams stay grams.
+      // On a failed list request, keep the stored portion and still allow a switch back to grams.
+      setEditor((previous) => {
+        if (!previous || previous.mode !== "edit" || previous.entryId !== entry.id || previous.quick) return previous;
+        const portions = previous.portionLabel && previous.portionGrams
+          ? [{ sortOrder: -1, label: previous.portionLabel, amount: previous.portionGrams }]
+          : [];
+        return { ...previous, product: { ...previous.product, portions }, portion: portions.length ? -1 : null };
+      });
     }
   }
 
@@ -652,8 +662,8 @@ export function CalorieDiaryClient() {
             <label>{uk ? "Марка" : "Brand"}<input name="brand" maxLength={120} defaultValue={editor.product.brand ?? ""} /></label>
             </> : <div className={styles.editingProduct}><strong className={displayFoodName(editor.product).original ? styles.originalName : undefined}>{displayFoodName(editor.product).text}{editor.product.verified && <VerifiedMark uk={uk} />}<AiMarkFor product={editor.product} uk={uk} /></strong>{editor.product.brand && <span>{editor.product.brand}</span>}<ProductFacts product={editor.product} uk={uk} /></div>}
             <label>{uk ? "Прийом їжі" : "Meal"}<select name="mealSlot" defaultValue={editor.mealSlot}>{MEAL_SLOTS.map((slot) => <option key={slot} value={slot}>{mealLabel(slot)}</option>)}</select></label>
-            {(editor.mode === "add" ? !editor.custom : !editor.quick) && editor.product.portions && editor.product.portions.length > 0 && (
-              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? (editor.mode === "edit" ? String(Math.round(gramsFor(editor) ?? 100)) : "100") : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{editor.product.portions.map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${localizePortionLabel(portion.label, uk)} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
+            {(editor.mode === "edit" ? !editor.quick : !editor.custom && Boolean(editor.product.portions?.length)) && (
+              <label>{uk ? "Порція" : "Portion"}<select name="portion" value={editor.portion === null ? "" : String(editor.portion)} onChange={(event) => setEditor({ ...editor, portion: event.target.value === "" ? null : Number(event.target.value), amount: event.target.value === "" ? (editor.mode === "edit" ? String(Math.round(gramsFor(editor) ?? 100)) : "100") : "1" })}><option value="">{uk ? "Грамів або мілілітрів" : "Grams or milliliters"}</option>{(editor.product.portions ?? []).map((portion) => <option key={portion.sortOrder} value={String(portion.sortOrder)}>{`${localizePortionLabel(portion.label, uk)} · ${new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 }).format(portion.amount)} ${editorUnit}`}</option>)}</select></label>
             )}
             {editor.quick ? null : (editor.mode === "edit" ? (editor.product.portions ? editor.portion !== null : Boolean(editor.portionLabel)) : (!editor.custom && editor.portion !== null)) ? (
               <label>{uk ? "Кількість порцій" : "Portions"}<input name="count" type="text" inputMode="decimal" autoComplete="off" required value={editor.amount} onFocus={(event) => placeCaretAtEnd(event.currentTarget)} onChange={(event) => setEditor({ ...editor, amount: sanitizeAmountText(event.target.value) })} /></label>

@@ -87,6 +87,7 @@ function foodIdentity(row: { name: string; brand: string | null; barcode: string
 
 // A quick entry's source; an entry an AI agent wrote is a quick entry too, marked with its own source value.
 const AI_QUICK_SOURCE = "ai-quick";
+const AI_CATALOG_SOURCE = "ai-catalog";
 // A catalog product an agent added: visible to all, never verified, marked "ШІ" (same rule as food-catalog VERIFIED SQL).
 const AI_AGENT_SOURCE = "ai-agent";
 const isVerifiedCatalogProduct = (product: { sourceId: string; qualityFlags?: string[] | null }) =>
@@ -145,7 +146,7 @@ function toEntry(row: {
     per100: { caloriesKcal: row.caloriesKcalPer100, proteinG: row.proteinGPer100, fatG: row.fatGPer100, carbsG: row.carbsGPer100, fibreG: row.fibreGPer100 ?? null },
     mealSlot: isMealSlot(row.mealSlot) ? row.mealSlot : "snack",
     quick: isQuickSource(row.source),
-    aiAssisted: row.source === AI_QUICK_SOURCE,
+    aiAssisted: row.source === AI_QUICK_SOURCE || row.source === AI_CATALOG_SOURCE,
     portionLabel: row.portionLabel,
     portionCount: row.portionCount,
   };
@@ -258,8 +259,9 @@ export class CalorieDiaryRepository {
     });
   }
 
-  async create(profileId: number, input: DiaryCreateInput, idempotencyKey: string): Promise<DiaryEntryDto> {
-    return this.runIdempotent(profileId, idempotencyKey, digest(input), async (tx) => {
+  async create(profileId: number, input: DiaryCreateInput, idempotencyKey: string, options: { aiAssisted?: boolean } = {}): Promise<DiaryEntryDto> {
+    const aiAssisted = options.aiAssisted === true;
+    return this.runIdempotent(profileId, idempotencyKey, digest({ ...input, ...(aiAssisted ? { aiAssisted } : {}) }), async (tx) => {
       let source = "manual";
       let unit = input.unit;
       let amount = input.amount;
@@ -281,7 +283,7 @@ export class CalorieDiaryRepository {
         `);
         const product = products[0];
         if (!product) throw new DiaryCatalogProductUnavailableError();
-        source = product.sourceId;
+        source = aiAssisted ? AI_CATALOG_SOURCE : product.sourceId;
         // The server takes fibre from the catalog row it is logging, whatever the client sent, like the other nutrients' source.
         fibreGPer100 = product.fibreG;
         fibreUntracked = product.fibreUntracked;

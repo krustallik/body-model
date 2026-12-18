@@ -95,6 +95,20 @@ describe("calorie diary repository", () => {
     expect(tx.calorieDiaryEntry.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ source: "usda-branded" }) }));
   });
 
+  it("marks an agent catalog entry as AI-assisted while preserving the distinct catalog source", async () => {
+    const tx = {
+      calorieDiaryOperation: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue(undefined) },
+      calorieDiaryEntry: {
+        create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ ...data, id: 13, createdAt: new Date(), updatedAt: new Date() })),
+      },
+      $queryRaw: vi.fn().mockResolvedValue([{ sourceId: "usda-branded", unit: "g", fibreG: null, fibreUntracked: true, portionLabel: null, portionAmount: null }]),
+    };
+    const client = { $transaction: (action: (transaction: typeof tx) => unknown) => action(tx) };
+    const entry = await new CalorieDiaryRepository(client as never).create(17, { ...validInput, catalogProductId: "usda-branded:123" }, "00000000-0000-4000-8000-000000000006", { aiAssisted: true });
+    expect(tx.calorieDiaryEntry.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ source: "ai-catalog" }) }));
+    expect(entry).toMatchObject({ aiAssisted: true, quick: false });
+  });
+
   it("stores a one-off intake as a 100-unit snapshot with no catalog product", async () => {
     const tx = {
       calorieDiaryOperation: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue(undefined) },

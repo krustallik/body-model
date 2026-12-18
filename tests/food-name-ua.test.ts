@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import nameUaFile from '../src/modules/food-catalog/data/food-name-ua-v1.json';
 import { displayFoodName } from '../src/modules/food-catalog/food-name-ua';
-import { ukrainianNameForProduct, ukrainianNameMatches } from '../src/modules/food-catalog/food-name-ua-index';
+import { englishNamesForExactUkrainianName, ukrainianNameForProduct, ukrainianNameMatches } from '../src/modules/food-catalog/food-name-ua-index';
 
 describe('food-name-ua-v1 data', () => {
+  it('finds English names by exact normalized Ukrainian name', () => {
+    expect(englishNamesForExactUkrainianName(' банани   СВІЖІ ')).toContain('Bananas, raw');
+    expect(englishNamesForExactUkrainianName('not a Ukrainian catalog name')).toEqual([]);
+  });
+
   it('has a complete, usable versioned glossary', () => {
     expect(nameUaFile.version).toBe(1);
     expect(nameUaFile.source.trim()).not.toBe('');

@@ -4,7 +4,7 @@ import { type AiProductInput, type FoodProductCorrection, PrismaFoodCatalogRepos
 import { searchFoodCatalogPage } from "./food-catalog-search";
 import { hasCyrillic } from "./food-word-translation";
 import { rankUkrainianNameMatches } from "./food-name-ua-rank";
-import { ukrainianNameForProduct, ukrainianNameMatches } from "./food-name-ua-index";
+import { englishNamesForExactUkrainianName, ukrainianNameForProduct, ukrainianNameMatches } from "./food-name-ua-index";
 import { normalizeText } from "./food-catalog-normalization";
 import { withExactMatchesFirst } from "./food-search-exact-first";
 import { isUsOnlyPortionLabel } from "./portion-units";
@@ -19,7 +19,12 @@ export class FoodCatalogService {
   async findExactProductByName(profileId: number, name: string): Promise<FoodCatalogProduct | null> {
     const repository = new PrismaFoodCatalogRepository(prisma, profileId);
     const products = await repository.productsByExactSearchText(normalizeText(name), 1);
-    return products[0] ?? null;
+    if (products[0]) return products[0];
+    for (const englishName of englishNamesForExactUkrainianName(name)) {
+      const byEnglishName = await repository.productsByExactSearchText(normalizeText(englishName), 1);
+      if (byEnglishName[0]) return byEnglishName[0];
+    }
+    return null;
   }
 
   /** One product with its portions, whoever added it: user and agent products are shared with every profile. */

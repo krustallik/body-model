@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
+import { ukrainianNameForProduct } from "@/modules/food-catalog/food-name-ua-index";
 import type { FoodCatalogProduct } from "@/modules/food-catalog/food-catalog.types";
 import {
   derivedOperationKey,
@@ -120,7 +121,7 @@ async function writeCatalogEntry(write: CatalogWrite): Promise<AgentBatchResult>
   const { product, amount } = write;
   const base = {
     date: write.date,
-    name: product.name,
+    name: ukrainianNameForProduct(product) ?? product.name,
     brand: product.brand,
     barcode: product.barcode,
     unit: product.unit === "ml" ? ("ml" as const) : ("g" as const),
@@ -143,7 +144,7 @@ async function writeCatalogEntry(write: CatalogWrite): Promise<AgentBatchResult>
     const portion = choice;
     input = { ...base, portion: { position: portion.sortOrder, count: amount.value } };
   }
-  const entry = await calorieDiaryService.create(write.profileId, input, write.key);
+  const entry = await calorieDiaryService.create(write.profileId, input, write.key, { aiAssisted: true });
   return {
     index: write.index,
     status: write.status,

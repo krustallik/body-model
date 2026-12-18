@@ -613,7 +613,7 @@ if [[ "$MODE" == "--pre-maintenance-report" ]]; then
     [[ "$worker_names" == "bodycast-app-worker-prod" ]] || blockers+=("The fixed worker container identity is ambiguous.")
     worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod 2>/dev/null || true)"
     IFS='|' read -r worker_id worker_image_id worker_release_sha worker_state worker_health worker_restart <<< "$worker_fields"
-    if [[ "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then
+    if [[ "$worker_state" == running && "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then
       worker_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$worker_id")" || worker_health=none
     fi
     worker_role="$(container_role bodycast-app-worker-prod 2>/dev/null || true)"

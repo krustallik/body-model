@@ -1049,7 +1049,7 @@ bodycast_assert_blue_green_worker_topology() {
       echo "The fixed worker identity could not be inspected." >&2; return 1;
     }
     IFS='|' read -r worker_id worker_image worker_sha worker_state worker_health worker_restart <<< "$worker_fields"
-  if [[ "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then worker_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$worker_id")" || return 1; fi
+  if [[ "$worker_state" == running && "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then worker_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$worker_id")" || return 1; fi
     worker_role="$(bodycast_container_role bodycast-app-worker-prod "")" || {
       echo "The fixed worker role is unknown." >&2; return 1;
     }
@@ -1191,7 +1191,7 @@ bodycast_drain_training_migration_worker() {
   fi
   worker_fields="$(docker inspect --format '{{.Id}}|{{.Image}}|{{index .Config.Labels "org.bodycast.release-sha"}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}|{{.HostConfig.RestartPolicy.Name}}' bodycast-app-worker-prod)" || return 1
   IFS='|' read -r worker_id worker_image worker_sha worker_state worker_health worker_restart <<< "$worker_fields"
-  if [[ "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then worker_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$worker_id")" || return 1; fi
+  if [[ "$worker_state" == running && "$worker_health" == none && "$worker_id" =~ ^[a-f0-9]{64}$ ]]; then worker_health="$(node "$ROOT_DIR/scripts/production-container-readiness.mjs" "$worker_id")" || return 1; fi
   worker_role="$(bodycast_container_role bodycast-app-worker-prod)" || return 1
   [[ "$worker_id" =~ ^[a-f0-9]{64}$ && "$worker_image" == "$app_image" && "$worker_sha" == "$app_sha" \
     && "$worker_role" == owner ]] || { echo "The fixed worker does not match the captured prior app's exact image/SHA owner." >&2; return 1; }

@@ -2,7 +2,7 @@ import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy-versi
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import type { FoodCatalogProduct } from "./food-catalog.types";
-import { agentProductChange, productAuditDiff, productVersion, type AgentProductPatch } from "./agent-product-rules";
+import { agentProductChange, productAuditDiff, productVersion, NUTRIENT_KEYS, type AgentCorrectionReference, type AgentProductPatch } from "./agent-product-rules";
 import { ukrainianNameForProduct } from "./food-name-ua-index";
 
 type Db = Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -29,6 +29,35 @@ export async function getAgentProduct(id: string) {
   return product ? agentProductView(product) : null;
 }
 
+// Compare with the first agent change since the last human correction, so a
+// series of small agent changes cannot bypass the review threshold.
+async function correctionReference(db: Db, id: string): Promise<AgentCorrectionReference> {
+  const rows = await db.$queryRaw<Array<{ previous: Record<string, unknown>; changed: Record<string, unknown> }>>(Prisma.sql`
+    SELECT previous, changed FROM food_catalog_corrections
+    WHERE product_id = ${id} AND changed->>'_actor' = 'agent'
+      AND id > COALESCE((SELECT MAX(id) FROM food_catalog_corrections
+        WHERE product_id = ${id} AND changed->>'_actor' IS DISTINCT FROM 'agent'), 0)
+    ORDER BY id ASC
+  `);
+  const reference: AgentCorrectionReference = { nutrients: {}, portions: new Map() };
+  for (const { previous, changed } of rows) {
+    for (const key of NUTRIENT_KEYS) {
+      if (reference.nutrients[key] !== undefined) continue;
+      const value = typeof previous[key] === "number" ? previous[key] : changed[key];
+      if (typeof value === "number") reference.nutrients[key] = value;
+    }
+    for (const list of [previous.portions, changed.portions]) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (item && typeof item.sortOrder === "number" && typeof item.amount === "number" && !reference.portions.has(item.sortOrder)) {
+          reference.portions.set(item.sortOrder, item.amount);
+        }
+      }
+    }
+  }
+  return reference;
+}
+
 export async function patchAgentProduct(profileId: number, id: string, patch: AgentProductPatch) {
   return prisma.$transaction(async tx => {
     // All changes and the audit share the product lock and transaction.
@@ -36,7 +65,7 @@ export async function patchAgentProduct(profileId: number, id: string, patch: Ag
     const before = await readProduct(tx, id);
     if (!before) return { status: 404, error: "not_found" } as const;
     if (productVersion(before) !== patch.expectedVersion) return { status: 409, error: "product_changed" } as const;
-    const result = agentProductChange(before, patch);
+    const result = agentProductChange(before, patch, await correctionReference(tx, id));
     if (!result.ok) return { status: 422, error: result.error } as const;
     const after = result.product;
     const diff = productAuditDiff(before, after);

@@ -16,6 +16,15 @@ A challenge proves possession of a valid response, not that a model read or
 understood the text. The server independently enforces allowed operations.
 Keys remain profile-scoped and revocable.
 
+Every JSON response from the agent REST API includes `agentPolicy` with the
+current rules and the documentation path. Unknown operations return 404 and
+unsupported methods return 405 with the rules. Authentication failures also
+contain these public rules, without a challenge or profile information.
+MCP returns the same rules in result metadata, in an additional text block
+for tool results, and in `error.data.agentPolicy` for JSON-RPC errors.
+HTTP responses without a body, including preflight and MCP notifications,
+cannot carry the JSON rules.
+
 There is no agent operation to delete a catalog product or portion. Product
 updates accept only nutrients and portion additions or weight corrections.
 They require the current content version, lock the row and record the actor,
@@ -24,6 +33,12 @@ weights must change by more than 25%. Known calorie changes must exceed 10%
 and known gram values must change by more than 1 g. Missing values can be
 filled with zero. Website corrections retain an audit trail and reject implausible per-100 values. Duplicate links are never
 cleared by corrections.
+
+An agent correction to a known value requires human review when the larger
+value exceeds three times the smaller and the absolute difference exceeds
+100 kcal or 10 g. Existing portion amounts use the same ratio with a difference
+over 100 g/ml. The server cannot establish the true nutrition of a food from
+numbers alone. These limits reduce the impact of extreme incorrect updates.
 
 Diary entries are independent snapshots. Agents can change and delete entries
 only within the key's profile. The instructions require an explicit user request
@@ -35,6 +50,8 @@ the agent and are not independently verified against an image.
 ## Recording
 
 Search in the conversation language and inspect the actual returned names.
+For generic foods, send the same food's translated name as `displayName` when
+needed. The diary snapshots that name without changing the catalog.
 Use the printed name and separate brand for a specific package. Ordinary new
 names contain letters and spaces. Prefer a catalog product when calories match
 within 10% and each nutrient within 1 g. Unknown values require checking or

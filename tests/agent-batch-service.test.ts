@@ -90,6 +90,17 @@ it("snapshots the mapped Ukrainian name for a catalog product and keeps the entr
   expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ name: "Банани свіжі" }), expect.any(String), { aiAssisted: true });
 });
 
+it("allows a translated generic snapshot name while preserving branded labels", async () => {
+  const entry = { productId: "p-cucumber", displayName: "Pepino", mealSlot: "lunch" as const, amount: { unit: "g" as const, value: 100 } };
+  await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([entry]) });
+  expect(calorieDiaryService.create).toHaveBeenCalledWith(1, expect.objectContaining({ name: "Pepino", catalogProductId: cucumber.id }), expect.any(String), { aiAssisted: true });
+  vi.mocked(calorieDiaryService.create).mockClear();
+  vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, brand: "Marca" });
+  const result = await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([entry]) });
+  expect(result).toMatchObject({ results: [{ status: "error", error: { code: "name_not_specific" } }] });
+  expect(calorieDiaryService.create).not.toHaveBeenCalled();
+});
+
 it("counts pieces by the product's first portion", async () => {
   vi.mocked(foodCatalogService.productById).mockResolvedValue({ ...cucumber, portions: [{ sortOrder: 0, label: "1 шт", amount: 120 }] });
   await runAgentBatch({ profileId: 1, batchKey: BATCH, body: body([{ productId: "p-cucumber", mealSlot: "snack", amount: { unit: "pc", value: 2 } }]) });

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { agentJson, agentPreflight, authorizeAgent } from "@/app/api/v1/agent/calorie-diary/agent-http";
+import { agentJson, agentPreflight, authorizeAgent, agentUnsupported } from "@/app/api/v1/agent/calorie-diary/agent-http";
 import { runAgentBatch } from "@/modules/calorie-diary/agent-batch.service";
 import { AgentBatchBodySchema } from "@/modules/calorie-diary/agent-batch-rules";
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
@@ -31,3 +31,10 @@ export async function POST(request: Request): Promise<Response> {
     return agentJson({ error: "internal_error", message: "The entry could not be saved; try again later." }, 500);
   }
 }
+
+const unsupported = agentUnsupported("POST, OPTIONS");
+export const GET = unsupported;
+export const HEAD = unsupported;
+export const PUT = unsupported;
+export const PATCH = unsupported;
+export const DELETE = unsupported;

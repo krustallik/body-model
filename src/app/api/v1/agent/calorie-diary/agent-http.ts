@@ -2,6 +2,8 @@ import { hasAcceptedAgentPolicy } from "@/modules/calorie-diary/agent-policy.rep
 import { AGENT_POLICY_VERSION } from "@/modules/calorie-diary/agent-policy";
 import { withAgentErrorMessage } from "@/modules/calorie-diary/agent-error";
 import { AGENT_LIMIT_PER_MINUTE, authorizeAgentToken, type AgentKey } from "@/modules/calorie-diary/agent-access";
+import { AGENT_RESPONSE_POLICY } from "@/modules/calorie-diary/agent-response-policy";
+import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
 
 // The agent authenticates with its own bearer key, never with a cookie, so any origin may call it.
 export const AGENT_CORS = {
@@ -14,7 +16,25 @@ export { AGENT_LIMIT_PER_MINUTE };
 export type { AgentKey };
 
 export function agentJson(body: unknown, status = 200, extra: Record<string, string> = {}): Response {
-  return Response.json(withAgentErrorMessage(body), { status, headers: { ...AGENT_CORS, "cache-control": "no-store", ...extra } });
+  const message = withAgentErrorMessage(body);
+  const payload = typeof message === "object" && message !== null && !Array.isArray(message)
+    ? { ...message, agentPolicy: AGENT_RESPONSE_POLICY } : { data: message, agentPolicy: AGENT_RESPONSE_POLICY };
+  return Response.json(payload, { status, headers: { ...AGENT_CORS, "cache-control": "no-store", ...extra } });
+}
+
+/** Reject unsupported routes and methods without performing any diary operation. */
+export function agentUnsupported(allow?: string) {
+  return async (request: Request): Promise<Response> => {
+    const auth = await authorizeAgent(request, resolveCalorieAgentKey, { policyBootstrap: true });
+    if (auth instanceof Response) return auth;
+    return allow
+      ? agentJson({ error: "method_not_allowed" }, 405, { allow })
+      : agentJson({ error: "not_found", message: "This agent operation does not exist. Use an operation in the current rules." }, 404);
+  };
+}
+
+export async function agentJsonErrorResponse(response: Response): Promise<Response> {
+  return agentJson(await response.json(), response.status, Object.fromEntries(response.headers));
 }
 
 export function agentPreflight(): Response {

@@ -15,6 +15,12 @@ export const AgentProductPatchSchema = z.object({
 export type AgentProductPatch = z.infer<typeof AgentProductPatchSchema>;
 export const NUTRIENT_KEYS = ["caloriesKcal", "proteinG", "fatG", "carbsG", "fibreG"] as const;
 
+// Large changes to known shared values need a person to review the product.
+function needsReview(before: number, after: number, minimumDifference: number): boolean {
+  return Math.abs(before - after) > minimumDifference
+    && Math.max(before, after) > 3 * Math.max(Math.min(before, after), 1);
+}
+
 export function productVersion(product: FoodCatalogProduct): string {
   return createHash("sha256").update(JSON.stringify([
     product.id, product.name, product.brand, product.barcode, product.unit, product.fibreUntracked ?? false, ...NUTRIENT_KEYS.map(k => product[k] ?? null),
@@ -38,7 +44,9 @@ export function productAuditDiff(before: FoodCatalogProduct, after: FoodCatalogP
   return { previous, changed };
 }
 
-export function agentProductChange(before: FoodCatalogProduct, patch: AgentProductPatch):
+export type AgentCorrectionReference = { nutrients: Partial<Record<typeof NUTRIENT_KEYS[number], number>>; portions: Map<number, number> };
+
+export function agentProductChange(before: FoodCatalogProduct, patch: AgentProductPatch, reference?: AgentCorrectionReference):
   { ok: true; product: FoodCatalogProduct } | { ok: false; error: string } {
   if ((before.unit === "g" || before.unit === "ml") && NUTRIENT_KEYS.some(key => patch[key] !== undefined && patch[key]! > (key === "caloriesKcal" ? 900 : 100))) return { ok: false, error: "nutrient_out_of_range" };
   const product = { ...before, portions: (before.portions ?? []).map(p => ({ ...p })) };
@@ -47,6 +55,11 @@ export function agentProductChange(before: FoodCatalogProduct, patch: AgentProdu
     const value = patch[key];
     if (value === undefined || value === before[key]) continue;
     const old = before[key];
+    const baseline = reference?.nutrients[key];
+    if ((old != null && needsReview(old, value, key === "caloriesKcal" ? 100 : 10))
+      || (baseline !== undefined && needsReview(baseline, value, key === "caloriesKcal" ? 100 : 10))) {
+      return { ok: false, error: "correction_requires_review" };
+    }
     // Preserve known values unless the correction is materially different.
     const material = old == null || (key === "caloriesKcal" ? Math.abs(value - old) > Math.max(old, 1) * 0.1 : Math.abs(value - old) > 1);
     if (!material) return { ok: false, error: "correction_too_small" };
@@ -64,6 +77,8 @@ export function agentProductChange(before: FoodCatalogProduct, patch: AgentProdu
       if (!existing) return { ok: false, error: "portion_not_found" };
       if (existing.amount === portion.amount) continue;
       if (Math.abs(existing.amount - portion.amount) <= existing.amount * 0.25) return { ok: false, error: "correction_too_small" };
+      const baseline = reference?.portions.get(portion.sortOrder);
+      if (needsReview(existing.amount, portion.amount, 100) || (baseline !== undefined && needsReview(baseline, portion.amount, 100))) return { ok: false, error: "correction_requires_review" };
       existing.amount = portion.amount;
     } else {
       if (product.portions.some(p => p.label.trim().toLocaleLowerCase() === portion.label.toLocaleLowerCase())) return { ok: false, error: "duplicate_portion" };

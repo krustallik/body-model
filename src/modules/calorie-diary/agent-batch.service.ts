@@ -130,7 +130,13 @@ async function writeCatalogEntry(write: CatalogWrite): Promise<AgentBatchResult>
   if ([product.caloriesKcal, product.proteinG, product.fatG, product.carbsG, product.fibreG].some(value => value == null)) {
     return { index: write.index, status: "error", productId: product.id, error: { code: "product_needs_correction", message: "Read and complete the product nutrition before recording." } };
   }
-  if (write.displayName && write.displayName !== product.name && write.displayName !== product.nameUa) return failed(write.index, "name_not_specific");
+  if (write.displayName && write.displayName !== product.name) {
+    // Generic foods can be translated for the diary snapshot. A branded
+    // package keeps its printed name.
+    if (product.brand || (write.displayName !== product.nameUa && !validateNewProductName(write.displayName).ok)) {
+      return failed(write.index, "name_not_specific");
+    }
+  }
   const base = {
     date: write.date,
     name: write.displayName ?? product.name,

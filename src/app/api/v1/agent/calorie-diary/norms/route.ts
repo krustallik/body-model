@@ -1,6 +1,6 @@
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
 import { agentOperations } from "@/modules/calorie-diary/agent-operations";
-import { agentJson, agentPreflight, authorizeAgent } from "../agent-http";
+import { agentJson, agentPreflight, authorizeAgent, agentUnsupported } from "../agent-http";
 
 export const dynamic = "force-dynamic";
 
@@ -18,3 +18,9 @@ export async function GET(request: Request): Promise<Response> {
   const outcome = await agentOperations.norms(auth.profileId);
   return agentJson(outcome.body, outcome.status);
 }
+
+const unsupported = agentUnsupported("GET, HEAD, OPTIONS");
+export const POST = unsupported;
+export const PUT = unsupported;
+export const PATCH = unsupported;
+export const DELETE = unsupported;

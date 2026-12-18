@@ -2,6 +2,7 @@ import { readBoundedJson } from "@/lib/http/request-body";
 import { authorizeAgentToken } from "./agent-access";
 import { hasAcceptedAgentPolicy } from "./agent-policy.repository";
 import { AGENT_POLICY_VERSION } from "./agent-policy";
+import { AGENT_RESPONSE_POLICY } from "./agent-response-policy";
 import { resolveCalorieAgentKey } from "./calorie-agent-keys";
 import { calorieMcpServer } from "./mcp-calorie-server";
 import { handleMcpMessage, JSON_RPC_ERRORS } from "./mcp-protocol";
@@ -13,8 +14,27 @@ const BASE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "n
 /** A tool call is small: a few numbers and a name. Anything near this limit is not a diary request. */
 export const MCP_MAX_BODY_BYTES = 64 * 1024;
 
+function withResponsePolicy(body: unknown): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body;
+  const value = body as Record<string, unknown>;
+  if (value.jsonrpc === "2.0" && typeof value.error === "object" && value.error !== null) {
+    const error = value.error as Record<string, unknown>;
+    const data = typeof error.data === "object" && error.data !== null ? error.data : {};
+    return { ...value, error: { ...error, data: { ...data, agentPolicy: AGENT_RESPONSE_POLICY } } };
+  }
+  if (value.jsonrpc === "2.0" && typeof value.result === "object" && value.result !== null) {
+    const result = value.result as Record<string, unknown>;
+    // Tool text is visible to the model even when a client ignores MCP metadata.
+    const content = Array.isArray(result.content)
+      ? [...result.content, { type: "text", text: JSON.stringify({ agentPolicy: AGENT_RESPONSE_POLICY }) }]
+      : undefined;
+    return { ...value, result: { ...result, ...(content ? { content } : {}), _meta: { ...((result._meta as object | undefined) ?? {}), "bodycast/agentPolicy": AGENT_RESPONSE_POLICY } } };
+  }
+  return { ...value, agentPolicy: AGENT_RESPONSE_POLICY };
+}
+
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}): Response =>
-  Response.json(body, { status, headers: { ...BASE_HEADERS, ...extra } });
+  Response.json(withResponsePolicy(body), { status, headers: { ...BASE_HEADERS, ...extra } });
 
 const rpcError = (status: number, code: number, message: string, extra: Record<string, string> = {}): Response =>
   json({ jsonrpc: "2.0", id: null, error: { code, message } }, status, extra);

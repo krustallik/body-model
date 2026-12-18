@@ -36,4 +36,18 @@ describe("agent catalog corrections", () => {
     expect(agentProductChange(product, { expectedVersion: productVersion(product), caloriesKcal: 300 })).toEqual({ ok: false, error: "consistency" });
     expect(agentProductChange(product, { expectedVersion: productVersion(product), portions: [{ sortOrder: 8, amount: 10 }] })).toEqual({ ok: false, error: "portion_not_found" });
   });
+  it("requires human review for extreme changes even when macros agree", () => {
+    const apple = { ...product, name: "Яблуко", caloriesKcal: 52, proteinG: 0.3, fatG: 0.2, carbsG: 13.2 };
+    const expectedVersion = productVersion(apple);
+    expect(agentProductChange(apple, { expectedVersion, caloriesKcal: 900, proteinG: 0, fatG: 100, carbsG: 0 }))
+      .toEqual({ ok: false, error: "correction_requires_review" });
+    expect(agentProductChange(apple, { expectedVersion, portions: [{ sortOrder: 0, amount: 1000 }] }))
+      .toEqual({ ok: false, error: "correction_requires_review" });
+  });
+  it("checks the original value across successive agent changes", () => {
+    const changed = { ...product, fibreG: 9 };
+    expect(agentProductChange(changed, { expectedVersion: productVersion(changed), fibreG: 19 }, {
+      nutrients: { fibreG: 0 }, portions: new Map(),
+    })).toEqual({ ok: false, error: "correction_requires_review" });
+  });
 });

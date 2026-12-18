@@ -105,7 +105,9 @@ describe("MCP protocol", () => {
     const notification = await post(rpc("notifications/initialized", undefined, null));
     expect(notification.status).toBe(202);
     expect(await notification.text()).toBe("");
-    expect(await (await post(rpc("ping"))).json()).toEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect(await (await post(rpc("ping"))).json()).toEqual({
+      jsonrpc: "2.0", id: 1, result: { _meta: { "bodycast/agentPolicy": AGENT_RESPONSE_POLICY } },
+    });
     expect(((await (await post(rpc("resources/list"))).json()) as { error: { code: number } }).error.code).toBe(-32601);
     expect(((await (await post(rpc("tools/call", { name: "nope", arguments: {} }))).json()) as { error: { code: number } }).error.code).toBe(-32602);
   });
@@ -413,3 +415,4 @@ describe("MCP key hygiene", () => {
     }
   });
 });
+import { AGENT_RESPONSE_POLICY } from "@/modules/calorie-diary/agent-response-policy";

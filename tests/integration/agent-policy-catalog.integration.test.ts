@@ -94,7 +94,18 @@ describe("agent catalog and policy on PostgreSQL", () => {
     expect(saved.results.map((r: { status: string }) => r.status)).toEqual(["created", "created"]);
     expect(await (await send()).json()).toEqual(saved);
     expect(await db.calorieDiaryEntry.count({ where: { profileId, date: { in: ["2043-06-16", "2043-06-17"] } } })).toBe(2);
-  });  it("protects the website correction path against impossible values", async () => {
+  });
+  it("rejects a sequence of agent changes that exceeds the original value limit", async () => {
+    const initial = await getAgentProduct(productId);
+    if (!initial) throw Error("Missing test product");
+    const first = await patchAgentProduct(profileId, productId, { expectedVersion: initial.version, fibreG: 9 });
+    expect(first.status).toBe(200);
+    const next = await getAgentProduct(productId);
+    if (!next) throw Error("Missing test product");
+    expect(await patchAgentProduct(profileId, productId, { expectedVersion: next.version, fibreG: 19 }))
+      .toEqual({ status: 422, error: "correction_requires_review" });
+  });
+  it("protects the website correction path against impossible values", async () => {
     await db.food_catalog_products.update({ where: { id: productId }, data: { profile_id: profileId } });
     const repository = new PrismaFoodCatalogRepository(db, profileId);
     const correction = { name: "Яйце", brand: null, caloriesKcal: 140, proteinG: 12, fatG: 10, carbsG: 0.5 };

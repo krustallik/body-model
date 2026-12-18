@@ -18,6 +18,7 @@ import * as entryRoute from "@/app/api/v1/agent/calorie-diary/entries/[id]/route
 import * as normsRoute from "@/app/api/v1/agent/calorie-diary/norms/route";
 import { OPTIONS } from "@/app/api/v1/agent/calorie-diary/route";
 import { AgentEntryPatchSchema } from "@/modules/calorie-diary/calorie-diary.schema";
+import { AGENT_RESPONSE_POLICY } from "@/modules/calorie-diary/agent-response-policy";
 import { AgentNormsService, toAgentNorms } from "@/modules/calorie-diary/agent-norms.service";
 
 const base = "http://localhost/api/v1/agent/calorie-diary";
@@ -70,7 +71,7 @@ describe("agent entry read, change and delete", () => {
   it("reads one entry of the key's own profile, with its day", async () => {
     const response = await entryRoute.GET(send("GET", "/entries/9"), ctx("9"));
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ date: "2026-12-14", entry });
+    expect(await response.json()).toEqual({ date: "2026-12-14", entry, agentPolicy: AGENT_RESPONSE_POLICY });
     expect(service.agentEntry).toHaveBeenCalledWith(42, 9);
   });
   it("answers 404 for an entry that is not the owner's and for an id that is not a positive integer", async () => {
@@ -108,7 +109,7 @@ describe("agent entry read, change and delete", () => {
   it("deletes an entry once and answers 404 the second time", async () => {
     const first = await entryRoute.DELETE(send("DELETE", "/entries/9"), ctx("9"));
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ deleted: true, id: 9 });
+    expect(await first.json()).toEqual({ deleted: true, id: 9, agentPolicy: AGENT_RESPONSE_POLICY });
     expect(service.delete).toHaveBeenCalledWith(42, 9);
     service.delete.mockResolvedValue(false);
     expect((await entryRoute.DELETE(send("DELETE", "/entries/9"), ctx("9"))).status).toBe(404);

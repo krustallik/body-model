@@ -1,4 +1,4 @@
-import { agentJson, agentPreflight, authorizeAgent } from "@/app/api/v1/agent/calorie-diary/agent-http";
+import { agentJson, agentPreflight, authorizeAgent, agentUnsupported } from "@/app/api/v1/agent/calorie-diary/agent-http";
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
 import { readAgentPolicy, acknowledgeAgentPolicy } from "@/modules/calorie-diary/agent-policy.service";
 import { readBoundedJson } from "@/lib/http/request-body";
@@ -18,3 +18,7 @@ export async function POST(request: Request) {
   const result = await acknowledgeAgentPolicy(key.keyId, body.value);
   return agentJson(result, result.status);
 }
+const unsupported = agentUnsupported("GET, HEAD, POST, OPTIONS");
+export const PUT = unsupported;
+export const PATCH = unsupported;
+export const DELETE = unsupported;

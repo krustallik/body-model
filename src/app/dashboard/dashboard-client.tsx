@@ -9,6 +9,7 @@ import {
   BodyScaleIcon,
   MovementBarbellIcon,
   NutritionDonutIcon,
+  WorkBriefcaseIcon,
 } from "@/components/dashboard/dashboard-icons";
 import { AnimatedMetricValue, LiveElapsedTimer } from "@/components/dashboard/dashboard-motion";
 import {
@@ -174,12 +175,13 @@ export function DashboardClient({
   const showSteps = prefs?.stepsTracking ?? true;
   const showWalkingSpeed = showSteps && (prefs?.walkingSpeedSync ?? true);
   const showTraining = prefs?.trainingTracking ?? true;
+  const showWork = prefs?.workTracking ?? true;
   const showWatch = showTraining && (prefs?.watchForStrengthTraining ?? true);
   const showSleep = prefs?.sleepDuration ?? true;
   const showSleepPhases = showSleep && (prefs?.sleepPhases ?? true);
   const showRestingHeartRate = (prefs?.heartRate ?? true) && (prefs?.restingHeartRate ?? true);
   const showHealthSync = prefs?.healthSyncEnabled ?? false;
-  const showMovement = showSteps || showTraining || !demoMode;
+  const showMovement = showSteps || showTraining || (showWork && !demoMode);
 
   const groupedMetrics = useMemo(() => {
     const metricCards: Array<{ key: DailyMetricField | "totalWorkoutMinutes"; label: string; unit?: string }> = [
@@ -214,7 +216,7 @@ export function DashboardClient({
       {
         key: "movement",
         label: !showSteps && !showTraining
-          ? (uk ? "Активність" : "Activity")
+          ? (uk ? "Робота" : "Work")
           : !showTraining
             ? (uk ? "Рух" : "Movement")
             : !showSteps
@@ -654,7 +656,9 @@ export function DashboardClient({
                     <NutritionDonutIcon title={uk ? "Харчування: калорії, Б/Ж/В, виконання денної цілі та 7-денний тренд" : "Nutrition: calories, macros, daily goal progress, and 7-day trend"} />
                   )}
                   {groupKey === "movement" && (
-                    <MovementBarbellIcon title={uk ? "Рух і тренування: кроки, темп ходьби, тренування та робоча активність" : "Movement & training: steps, walking pace, workouts, and work activity"} />
+                    !showSteps && !showTraining && showWork
+                      ? <WorkBriefcaseIcon title={uk ? "Робоча активність за день" : "Daily work activity"} />
+                      : <MovementBarbellIcon title={uk ? "Рух і тренування: кроки, темп ходьби, тренування та робоча активність" : "Movement & training: steps, walking pace, workouts, and work activity"} />
                   )}
                   <h3>{groupLabel}</h3>
                 </div>
@@ -682,9 +686,9 @@ export function DashboardClient({
                       <Link
                         className={styles.groupActionLink}
                         href="/training"
-                        title={uk ? "Відкрити журнал силових тренувань і програми" : "Open strength training log and programs"}
+                        title={uk ? "Відкрити щоденник силових тренувань і програми" : "Open strength training diary and programs"}
                       >
-                        {uk ? "Журнал →" : "Workouts →"}
+                        {uk ? "Щоденник →" : "Diary →"}
                       </Link>
                       <Link
                         className={styles.groupActionLink}
@@ -811,38 +815,42 @@ export function DashboardClient({
                       onSelectDate={handleSelectDate}
                     />
                   )}
-                  <div className={styles.todayActivity}>
-                    {showTraining && (
-                      <>
-                        <h4>{isViewingToday ? (uk ? "Сьогоднішні тренування" : "Today’s workouts") : (uk ? "Тренування за день" : "Day’s workouts")}</h4>
-                        {selectedTrainingDay.events.length > 0 ? selectedTrainingDay.events.map((event) => (
-                          <details className={styles.todayWorkout} key={event.eventId}>
-                            <summary title={uk ? "Натисни, щоб переглянути джерело, тривалість та активну енергію тренування" : "Click to inspect workout source, duration, and active energy"}>
-                              <span>{displayWorkoutType({ type: event.type, canonicalType: null })}</span>
-                              {event.occurrenceAt === null
-                                ? <span>{eventTime(null, intlLocale, uk)}</span>
-                                : <time dateTime={event.occurrenceAt}>{eventTime(event.occurrenceAt, intlLocale, uk)}</time>}
-                            </summary>
-                            <dl>
-                              <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk, showWatch)}</dd></div>
-                              <div><dt>{uk ? "Тривалість" : "Duration"}</dt><dd>{event.durationMinutes === null ? (uk ? "Невідома" : "Unknown") : `${formatMetric(event.durationMinutes, intlLocale)} ${uk ? "хв" : "min"}`}</dd></div>
-                              <div><dt>{uk ? "Активна енергія" : "Active energy"}</dt><dd>{event.activeEnergyKcal === null ? "—" : `${formatMetric(event.activeEnergyKcal, intlLocale)} kcal`}</dd></div>
-                              {event.diarySessionId !== null && <div><dt>{uk ? "Запис" : "Diary"}</dt><dd><Link href={`/training/sessions/${event.diarySessionId}?returnTo=${encodeURIComponent("/dashboard")}`}>{uk ? "Відкрити деталі" : "Open details"}</Link></dd></div>}
-                            </dl>
-                          </details>
-                        )) : selectedTrainingDay.hiddenEventCount > 0
-                          ? <p>{uk ? `Є ${selectedTrainingDay.hiddenEventCount} прихованих подій тренування.` : `${selectedTrainingDay.hiddenEventCount} workout events are hidden.`}</p>
-                          : <p>{isViewingToday ? (uk ? "Тренувань за сьогодні ще немає." : "No workouts recorded today.") : (uk ? "Тренувань за цей день немає." : "No workouts recorded on this day.")}</p>}
-                      </>
-                    )}
-                    <DashboardWorkActivity
-                      selectedDate={selectedDate}
-                      isViewingToday={isViewingToday}
-                      demoMode={demoMode}
-                      uk={uk}
-                      refreshTick={refreshTick}
-                    />
-                  </div>
+                  {(showTraining || showWork) && (
+                    <div className={styles.todayActivity}>
+                      {showTraining && (
+                        <>
+                          <h4>{isViewingToday ? (uk ? "Сьогоднішні тренування" : "Today’s workouts") : (uk ? "Тренування за день" : "Day’s workouts")}</h4>
+                          {selectedTrainingDay.events.length > 0 ? selectedTrainingDay.events.map((event) => (
+                            <details className={styles.todayWorkout} key={event.eventId}>
+                              <summary title={uk ? "Натисни, щоб переглянути джерело, тривалість та активну енергію тренування" : "Click to inspect workout source, duration, and active energy"}>
+                                <span>{displayWorkoutType({ type: event.type, canonicalType: null })}</span>
+                                {event.occurrenceAt === null
+                                  ? <span>{eventTime(null, intlLocale, uk)}</span>
+                                  : <time dateTime={event.occurrenceAt}>{eventTime(event.occurrenceAt, intlLocale, uk)}</time>}
+                              </summary>
+                              <dl>
+                                <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk, showWatch)}</dd></div>
+                                <div><dt>{uk ? "Тривалість" : "Duration"}</dt><dd>{event.durationMinutes === null ? (uk ? "Невідома" : "Unknown") : `${formatMetric(event.durationMinutes, intlLocale)} ${uk ? "хв" : "min"}`}</dd></div>
+                                <div><dt>{uk ? "Активна енергія" : "Active energy"}</dt><dd>{event.activeEnergyKcal === null ? "—" : `${formatMetric(event.activeEnergyKcal, intlLocale)} kcal`}</dd></div>
+                                {event.diarySessionId !== null && <div><dt>{uk ? "Запис" : "Diary"}</dt><dd><Link href={`/training/sessions/${event.diarySessionId}?returnTo=${encodeURIComponent("/dashboard")}`}>{uk ? "Відкрити деталі" : "Open details"}</Link></dd></div>}
+                              </dl>
+                            </details>
+                          )) : selectedTrainingDay.hiddenEventCount > 0
+                            ? <p>{uk ? `Є ${selectedTrainingDay.hiddenEventCount} прихованих подій тренування.` : `${selectedTrainingDay.hiddenEventCount} workout events are hidden.`}</p>
+                            : <p>{isViewingToday ? (uk ? "Тренувань за сьогодні ще немає." : "No workouts recorded today.") : (uk ? "Тренувань за цей день немає." : "No workouts recorded on this day.")}</p>}
+                        </>
+                      )}
+                      {showWork && (
+                        <DashboardWorkActivity
+                          selectedDate={selectedDate}
+                          isViewingToday={isViewingToday}
+                          demoMode={demoMode}
+                          uk={uk}
+                          refreshTick={refreshTick}
+                        />
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </section>

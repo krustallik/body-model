@@ -27,7 +27,7 @@ Two things are never skipped:
 - Back up the database before any schema change, and check the dump with `pg_restore --list`.
 - Tooling never deletes user data without an explicit order from the owner.
 
-Everything else in the release path is optional. Production DDL, deploy, replay, and activation still need an explicit order in the chat for each action; a yes to one step does not cover the next. Secrets and credential files are never printed, read, or committed. Applied migrations stay immutable. No force-push or destructive git. Auth stays deny by default. UI deletions keep their confirmation. CI workflows are not changed by this section.
+Everything else in the release path is optional. Production DDL, deploy, replay, and activation still need an explicit order in the chat for each action; a yes to one step does not cover the next. Secrets and credential files are never printed, read, or committed (exception: local test/demo user credentials for local development/QA may be read and shared in chat on request, though still never committed). Applied migrations stay immutable. No force-push or destructive git. Auth stays deny by default. UI deletions keep their confirmation. CI workflows are not changed by this section.
 
 ## Architecture
 

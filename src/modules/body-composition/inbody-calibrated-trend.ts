@@ -134,6 +134,23 @@ export function calibrateSeriesToInBody(input: {
   return new Map([...trend.calibratedByDate].map(([date, point]) => [date, point.value]));
 }
 
+/**
+ * Latest calibrated value on or before `asOfDate`.
+ * Models complete through yesterday (never today), so dashboards read the
+ * most recent available calibrated day rather than querying today alone.
+ */
+export function latestCalibratedSeriesValue(
+  calibratedByDate: ReadonlyMap<string, number>,
+  asOfDate: string,
+): { date: string; value: number } | null {
+  let latest: { date: string; value: number } | null = null;
+  for (const [date, value] of calibratedByDate) {
+    if (date > asOfDate || !Number.isFinite(value)) continue;
+    if (latest === null || date > latest.date) latest = { date, value };
+  }
+  return latest;
+}
+
 export type ChartWeightBodyFatDay = {
   date: string;
   weightKg: number | null;

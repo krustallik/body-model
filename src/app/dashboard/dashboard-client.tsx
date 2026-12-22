@@ -8,7 +8,7 @@ import { useI18n } from "@/i18n/i18n-provider";
 import type { DailyMetricField } from "@/modules/days/day.types";
 import type { DashboardDto } from "@/modules/days/dashboard.types";
 import { dashboardRecentRows, dashboardTrainingMetricCaption } from "@/modules/days/dashboard-presentation";
-import { calibrateSeriesToInBody } from "@/modules/body-composition/inbody-calibrated-trend";
+import { calibrateSeriesToInBody, latestCalibratedSeriesValue } from "@/modules/body-composition/inbody-calibrated-trend";
 import { emptyTrainingDayFact } from "@/modules/days/training-day-fact-empty";
 import type { TrainingDayEventFact } from "@/modules/days/training-day-fact";
 import type { StrengthSessionSummaryDto } from "@/modules/training/training.types";
@@ -128,8 +128,8 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
   const [attentionLoading, setAttentionLoading] = useState(() => !demoMode);
   const [attentionError, setAttentionError] = useState(false);
   // Body fat from the InBody calibration (same rule as the history chart's "model from InBody" line).
-  // Null when there is no InBody report or no model value for today; never the scale reading.
-  const [inbodyBodyFatToday, setInbodyBodyFatToday] = useState<number | null>(null);
+  // Models complete through yesterday rather than today, so we display the latest available day on or before today.
+  const [inbodyBodyFatLatest, setInbodyBodyFatLatest] = useState<number | null>(null);
 
   useEffect(() => {
     if (demoMode) return;
@@ -139,23 +139,27 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
       const measurementsResponse = await fetch("/api/v1/profile/body-composition-reference-measurements", { cache: "no-store", signal: controller.signal });
       if (!measurementsResponse.ok) return null;
       const measurementsBody = await measurementsResponse.json() as { measurements?: Array<{ measuredOn: string; bodyFatPercent: number }> };
-      const anchors = (measurementsBody.measurements ?? []).map(({ measuredOn, bodyFatPercent }) => ({ measuredOn, value: bodyFatPercent }));
+      const anchors = (measurementsBody.measurements ?? [])
+        .filter(({ measuredOn }) => measuredOn <= today)
+        .map(({ measuredOn, bodyFatPercent }) => ({ measuredOn, value: bodyFatPercent }));
       if (anchors.length === 0) return null;
-      // Today always falls in the latest InBody segment, whose baseline sits within a few days of that report.
-      const lastAnchorDate = anchors.reduce((latest, anchor) => (anchor.measuredOn > latest ? anchor.measuredOn : latest), anchors[0].measuredOn);
-      const from = new Date(Date.parse(`${lastAnchorDate}T00:00:00Z`) - 3 * 86_400_000).toISOString().slice(0, 10);
-      const modelResponse = await fetch(`/api/v1/model/history?${new URLSearchParams({ from, to: today })}`, { cache: "no-store", signal: controller.signal });
-      if (!modelResponse.ok) return null;
+      // The latest modeled day falls in the latest InBody segment, whose baseline sits within a few days of that report.
+      const lastAnchor = anchors.reduce((latest, anchor) => (anchor.measuredOn > latest.measuredOn ? anchor : latest), anchors[0]);
+      const from = new Date(Date.parse(`${lastAnchor.measuredOn}T00:00:00Z`) - 3 * 86_400_000).toISOString().slice(0, 10);
+      const modelResponse = await fetch(`/api/v1/model/history?${new URLSearchParams({ from, to: today, includePending: "true" })}`, { cache: "no-store", signal: controller.signal });
+      if (!modelResponse.ok) return lastAnchor.measuredOn === today ? Math.round(lastAnchor.value * 10) / 10 : null;
       const modelBody = await modelResponse.json() as { days?: Array<{ date: string; fatMassKg: number | null; endWeightKg: number | null }> };
       const observations = (modelBody.days ?? []).map((day) => ({
         date: day.date,
         value: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0 ? (day.fatMassKg / day.endWeightKg) * 100 : null,
       }));
-      const calibrated = calibrateSeriesToInBody({ anchors, observations }).get(today);
-      return calibrated === undefined ? null : Math.round(calibrated * 10) / 10;
+      const calibrated = calibrateSeriesToInBody({ anchors, observations });
+      const latest = latestCalibratedSeriesValue(calibrated, today);
+      if (latest !== null) return Math.round(latest.value * 10) / 10;
+      return lastAnchor.measuredOn === today ? Math.round(lastAnchor.value * 10) / 10 : null;
     })()
-      .then((value) => { if (!controller.signal.aborted) setInbodyBodyFatToday(value); })
-      .catch(() => { if (!controller.signal.aborted) setInbodyBodyFatToday(null); });
+      .then((value) => { if (!controller.signal.aborted) setInbodyBodyFatLatest(value); })
+      .catch(() => { if (!controller.signal.aborted) setInbodyBodyFatLatest(null); });
     return () => controller.abort();
   }, [demoMode]);
   const [resolvingAttentionId, setResolvingAttentionId] = useState<number | null>(null);
@@ -354,7 +358,7 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                       ? dashboard.todayTrainingDay.durationMinutes
                       : dashboard.today?.totalWorkoutMinutes ?? 0)
                     : key === "bodyFatPercent"
-                      ? inbodyBodyFatToday
+                      ? inbodyBodyFatLatest
                       : dashboard.today?.[key] ?? null;
                   return (
                     <div className={styles.metricRow} key={key}>

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildInBodyCalibratedTrend,
   buildWeightBodyFatChartRows,
+  latestCalibratedSeriesValue,
   normalizeInBodyTrendAnchors,
 } from "@/modules/body-composition/inbody-calibrated-trend";
 
@@ -174,5 +175,19 @@ describe("weight and body-fat chart rows", () => {
       to: "2026-06-30",
     });
     expect(model.rows.filter((row) => row.inbodyBodyFatPercent !== null).map((row) => row.date)).toEqual(["2026-06-10"]);
+  });
+
+  it("picks the latest available calibrated date on or before asOfDate", () => {
+    const map = new Map<string, number>([
+      ["2026-12-19", 24.8],
+      ["2026-12-21", 24.4],
+      ["2026-12-20", 24.6],
+      ["2026-12-23", 24.1],
+    ]);
+    expect(latestCalibratedSeriesValue(map, "2026-12-22")).toEqual({
+      date: "2026-12-21",
+      value: 24.4,
+    });
+    expect(latestCalibratedSeriesValue(new Map([["2026-12-23", 24.1]]), "2026-12-22")).toBeNull();
   });
 });

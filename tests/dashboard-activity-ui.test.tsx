@@ -381,6 +381,45 @@ describe("Dashboard activity and priority cards", () => {
     expect(row()?.querySelector("strong")?.textContent).not.toBe(formatMetric(26.2, "en-US"));
   });
 
+  it("shows yesterday's latest available InBody-calibrated body fat when today has no modeled day", async () => {
+    const today = todayInCalendarTimeZone();
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const anchorDate = new Date(Date.parse(`${today}T00:00:00Z`) - 5 * 86_400_000).toISOString().slice(0, 10);
+    const modelUrls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/profile/body-composition-reference-measurements")) {
+        return Response.json({ measurements: [{ measuredOn: anchorDate, bodyFatPercent: 26 }] });
+      }
+      if (url.includes("/api/v1/model/history")) {
+        modelUrls.push(url);
+        // Model never models today; latest completed day is yesterday (25.0 -> 24.6 => 26.0 - 0.4 = 25.6).
+        return Response.json({ days: [
+          { date: anchorDate, fatMassKg: 20, endWeightKg: 80 },
+          { date: yesterday, fatMassKg: 19.68, endWeightKg: 80 },
+        ] });
+      }
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [], totalCount: 0 });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return Response.json({
+        today: { date: today, weightKg: 86.2, bodyFatPercent: 27.1, averageWalkingSpeedKmh: null },
+        todayTrainingDay: emptyTrainingDayFact(today),
+        recentDays: [],
+        recentTrainingDays: [],
+        hasToday: true,
+        lastSync: { at: null, status: null },
+        restingHeartRate: { latestBpm: null, timestamp: null },
+        sleep: null,
+      });
+    }));
+
+    render(<DashboardClient />);
+    const fatRow = () => screen.getByText("Body fat · InBody").closest("div");
+    await waitFor(() => expect(fatRow()?.querySelector("strong")?.textContent).toBe(formatMetric(25.6, "en-US")));
+    expect(modelUrls.some((url) => url.includes("includePending=true"))).toBe(true);
+  });
+
   it("lets the user stop waiting for Garmin from the Dashboard", async () => {
     const requests: Array<{ url: string; method: string; body: string | null }> = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

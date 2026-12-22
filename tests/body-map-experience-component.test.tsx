@@ -564,5 +564,41 @@ describe("BodyMapExperience component lifecycle", () => {
     fireEvent.click(screen.getByTestId("fallback-list-chest"));
     expect(await screen.findByTestId("subregion-pectoralis_major")).toBeTruthy();
     expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBe("chest");
+    fireEvent.click(screen.getByTestId("subregion-pectoralis_major"));
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-region")).toBe("pectoralis_major");
+    fireEvent.click(screen.getByRole("navigation", { name: "Навігація картою тіла" }).querySelectorAll("button")[0]!);
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-level")).toBe("OVERVIEW");
+  });
+
+  it("localizes public unauthorized, error, and manifest failure states in Ukrainian and restores deep URL state on popstate", async () => {
+    mocks.locale = "uk";
+    window.history.replaceState(null, "", "/body-map?group=hip_adductors&region=adductor_brevis&deep=1&view=back&side=left");
+    let analyticsStatus = 401;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/analytics?")) return { ok: false, status: analyticsStatus, json: async () => ({}) };
+      return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
+    }));
+
+    const { unmount } = render(<BodyMapExperience delivery="public" />);
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("ПОТРІБЕН ВХІД"));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-deep")).toBe("true"));
+
+    await act(async () => {
+      window.history.pushState(null, "", "/body-map?group=chest&view=left");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBe("chest"));
+    unmount();
+
+    analyticsStatus = 503;
+    window.history.replaceState(null, "", "/body-map");
+    const second = render(<BodyMapExperience delivery="public" />);
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("АНАЛІТИКА НЕДОСТУПНА"));
+    second.unmount();
+
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 500, text: async () => "boom" })));
+    render(<BodyMapExperience delivery="public" />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Карта тіла недоступна.");
   });
 });

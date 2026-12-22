@@ -82,6 +82,48 @@ export const MovementBarbellIcon = memo(function MovementBarbellIcon({ title }: 
   );
 });
 
+/** Alternating animated walking footprints icon for Steps (1:1 24px viewBox). */
+export const StepsFootprintsIcon = memo(function StepsFootprintsIcon({ title }: { title?: string } = {}) {
+  return (
+    <span className={`${styles.iconShell} ${styles.stepsIcon}`} title={title} aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" stroke="none">
+        {/* Left footprint */}
+        <g className={styles.stepLeft}>
+          <ellipse cx="8.1" cy="11.2" rx="2.35" ry="3.7" transform="rotate(-11 8.1 11.2)" />
+          <ellipse cx="8.9" cy="16.9" rx="1.65" ry="2.05" transform="rotate(-8 8.9 16.9)" opacity="0.88" />
+        </g>
+        {/* Right footprint (slightly ahead) */}
+        <g className={styles.stepRight}>
+          <ellipse cx="15.9" cy="7.9" rx="2.35" ry="3.7" transform="rotate(11 15.9 7.9)" />
+          <ellipse cx="15.1" cy="13.6" rx="1.65" ry="2.05" transform="rotate(8 15.1 13.6)" opacity="0.88" />
+        </g>
+      </svg>
+    </span>
+  );
+});
+
+/** Animated briefcase with a ticking clock badge for Work activity (1:1 24px viewBox). */
+export const WorkBriefcaseIcon = memo(function WorkBriefcaseIcon({ title }: { title?: string } = {}) {
+  return (
+    <span className={`${styles.iconShell} ${styles.workIcon}`} title={title} aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        {/* Handle */}
+        <path d="M9 7V5.4c0-.8.6-1.4 1.4-1.4h3.2c.8 0 1.4.6 1.4 1.4V7" />
+        {/* Briefcase body */}
+        <rect x="3" y="7" width="18" height="13" rx="2.6" fill="color-mix(in srgb, currentColor 12%, transparent)" />
+        {/* Mid clasp line */}
+        <path d="M3 12.2h18" opacity="0.55" />
+        {/* Animated center badge / clock hand */}
+        <circle cx="12" cy="12.2" r="2.6" fill="var(--surface-2, #171d1b)" stroke="currentColor" strokeWidth="1.4" />
+        <g className={styles.workClockHand}>
+          <line x1="12" y1="12.2" x2="12" y2="10.4" stroke="#8ad8d6" strokeWidth="1.5" />
+        </g>
+        <line x1="12" y1="12.2" x2="13.2" y2="12.2" stroke="currentColor" strokeWidth="1.4" />
+      </svg>
+    </span>
+  );
+});
+
 /** Gently rocking crescent moon with rising animated Zzz letters and sparkling star (1:1 24px viewBox). */
 export const SleepMoonIcon = memo(function SleepMoonIcon({ title }: { title?: string } = {}) {
   return (

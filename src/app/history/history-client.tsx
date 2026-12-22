@@ -1,45 +1,29 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { AppNav } from "@/components/app-nav";
 import { DemoDataBadge } from "@/components/demo-data-badge";
 import { useI18n } from "@/i18n/i18n-provider";
-import type { DailyMetricDto, DailyMetricField } from "@/modules/days/day.types";
-import { DAILY_METRIC_FIELDS } from "@/modules/days/day.types";
+import type { DailyMetricField } from "@/modules/days/day.types";
+import { isCalendarDate } from "@/modules/days/day.schema";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
-import { summarizeDayWorkouts } from "@/modules/days/day-workout-presentation";
-import type { TrainingDayFact } from "@/modules/days/training-day-fact";
-import { HISTORY_MAX_PAGE } from "@/modules/days/history-pagination";
 import {
   rangeStartDate,
-  sortDaysNewestFirst,
   type HistoryRange,
   type HistoryChartDay,
 } from "@/modules/days/history-chart-data";
-import { historyRecordCount } from "@/modules/days/history-card-presentation";
-import { formatDurationClock, formatMetric } from "@/modules/days/metric-format";
 import { HeartRateDayChart } from "./heart-rate-day-chart";
 import { HistoryCharts } from "./history-charts";
+import { HistoryPeriodSummary } from "./history-period-summary";
 import { SleepNightChart } from "./sleep-night-chart";
 import { WorkActivityDialog } from "./work-activity-dialog";
-import { WorkoutDetailsDialog } from "./workout-details-dialog";
 import { TrainingFinishPublicationNotice } from "@/app/training/training-finish-publication-notice";
 import { HEALTH_SYNC_PREFERENCE_DEFAULTS, type HealthSyncPreferences } from "@/modules/profile/profile.preferences";
-import { HistoryDayCard } from "./history-day-card";
+import { HistoryDayDialog, type HistoryMetricFieldDef } from "./history-day-dialog";
 import styles from "./history.module.css";
 
-type FormValues = Record<DailyMetricField, string> & { date: string };
-type EditorState = {
-  mode: "create" | "edit";
-  values: FormValues;
-} | null;
-
-const metricFields: Array<{
-  key: DailyMetricField;
-  label: string;
-  shortLabel: string;
-  placeholder?: string;
-}> = [
+const metricFields: HistoryMetricFieldDef[] = [
   { key: "weightKg", label: "Weight (kg)", shortLabel: "weightKg", placeholder: "89,4" },
   { key: "bodyFatPercent", label: "Body fat (%)", shortLabel: "bodyFatPercent", placeholder: "27,4" },
   { key: "caloriesKcal", label: "Calories (kcal)", shortLabel: "caloriesKcal" },
@@ -53,17 +37,33 @@ const metricFields: Array<{
   { key: "strengthTrainingMinutes", label: "Training (min)", shortLabel: "strengthTrainingMinutes" },
 ];
 
-const tableFields = metricFields.filter(({ key }) => key !== "activeEnergyKcal");
 const formMetricFields = metricFields.filter(({ key }) => (
   key !== "activeEnergyKcal" && key !== "strengthTrainingMinutes"
 ));
-/** Body fat off hides its column and entry field; a stored value is neither shown nor changed. */
-const withoutBodyFat = <T extends { key: string }>(fields: T[], show: boolean): T[] => (show ? fields : fields.filter(({ key }) => key !== "bodyFatPercent"));
-const compactTableKeys = new Set<DailyMetricField>([
-  "averageWalkingSpeedKmh",
-  "walkingDistanceKm",
-  "strengthTrainingMinutes",
-]);
+
+function filterFieldsByPreferences<T extends { key: DailyMetricField }>(
+  fields: T[],
+  prefs: HealthSyncPreferences,
+): T[] {
+  const showWeight = prefs.weightTracking !== false;
+  const showBodyFat = showWeight && prefs.bodyFatTracking !== false;
+  const showNutrition = prefs.nutritionTracking !== false;
+  const showSteps = prefs.stepsTracking !== false;
+  const showWalkingDistance = showSteps && prefs.walkingDistance !== false;
+  const showWalkingSpeed = showSteps && prefs.walkingSpeedSync !== false;
+  const showTraining = prefs.trainingTracking !== false;
+  return fields.filter(({ key }) => {
+    if (key === "weightKg") return showWeight;
+    if (key === "bodyFatPercent") return showBodyFat;
+    if (key === "caloriesKcal" || key === "proteinG" || key === "fatG" || key === "carbsG") return showNutrition;
+    if (key === "steps") return showSteps;
+    if (key === "walkingDistanceKm") return showWalkingDistance;
+    if (key === "averageWalkingSpeedKmh") return showWalkingSpeed;
+    if (key === "strengthTrainingMinutes") return showTraining;
+    return true;
+  });
+}
+
 const rangeOptions: Array<{ value: HistoryRange; label: string }> = [
   { value: 7, label: "7 days" },
   { value: 30, label: "30 days" },
@@ -72,93 +72,31 @@ const rangeOptions: Array<{ value: HistoryRange; label: string }> = [
 ];
 
 function localizedMetricLabel(key: DailyMetricField, uk: boolean): string {
-  const parts = headerParts(key, uk);
-  return parts.unit ? `${parts.main} (${parts.unit})` : parts.main;
-}
-
-function headerParts(key: DailyMetricField, uk: boolean): { main: string; unit: string } {
-  if (key === "weightKg") return { main: uk ? "Вага" : "Weight", unit: uk ? "кг" : "kg" };
-  if (key === "bodyFatPercent") return { main: uk ? "Жирова маса" : "Body fat", unit: "%" };
-  if (key === "caloriesKcal") return { main: uk ? "Калорії" : "Calories", unit: uk ? "ккал" : "kcal" };
-  if (key === "proteinG") return { main: uk ? "Білки" : "Protein", unit: uk ? "г" : "g" };
-  if (key === "fatG") return { main: uk ? "Жири" : "Fat", unit: uk ? "г" : "g" };
-  if (key === "carbsG") return { main: uk ? "Вуглеводи" : "Carbs", unit: uk ? "г" : "g" };
-  if (key === "steps") return { main: uk ? "Кроки" : "Steps", unit: "" };
-  if (key === "activeEnergyKcal") return { main: uk ? "Активна енергія" : "Active energy", unit: uk ? "ккал" : "kcal" };
-  if (key === "averageWalkingSpeedKmh") return { main: uk ? "Швидкість ходьби" : "Walking speed", unit: uk ? "км/год" : "km/h" };
-  if (key === "walkingDistanceKm") return { main: uk ? "Дистанція ходьби" : "Walking distance", unit: uk ? "км" : "km" };
-  return { main: uk ? "Тренування" : "Training", unit: uk ? "хв" : "min" };
-}
-
-function dayHasWorkoutDetail(day: DailyMetricDto): boolean {
-  return (day.trainingDayFact?.eventCount ?? day.workouts.length) > 0;
-}
-
-function tableMetricValue(day: DailyMetricDto, key: DailyMetricField): number | null {
-  if (key !== "strengthTrainingMinutes") return day[key];
-  if (day.trainingDayFact) return day.trainingDayFact.durationMinutes;
-  return day.workoutSource === "none" || day.workoutSource === "legacy-strength"
-    ? 0
-    : day.totalWorkoutMinutes;
+  if (key === "weightKg") return uk ? "Вага (кг)" : "Weight (kg)";
+  if (key === "bodyFatPercent") return uk ? "Жирова маса (%)" : "Body fat (%)";
+  if (key === "caloriesKcal") return uk ? "Калорії (ккал)" : "Calories (kcal)";
+  if (key === "proteinG") return uk ? "Білки (г)" : "Protein (g)";
+  if (key === "fatG") return uk ? "Жири (г)" : "Fat (g)";
+  if (key === "carbsG") return uk ? "Вуглеводи (г)" : "Carbs (g)";
+  if (key === "steps") return uk ? "Кроки" : "Steps";
+  if (key === "activeEnergyKcal") return uk ? "Активна енергія (ккал)" : "Active energy (kcal)";
+  if (key === "averageWalkingSpeedKmh") return uk ? "Швидкість ходьби (км/год)" : "Walking speed (km/h)";
+  if (key === "walkingDistanceKm") return uk ? "Дистанція ходьби (км)" : "Walking distance (km)";
+  return uk ? "Тренування (хв)" : "Training (min)";
 }
 
 function localToday(): string {
   return todayInCalendarTimeZone();
 }
 
-function eventOnlyHistoryDay(fact: TrainingDayFact): DailyMetricDto {
-  const summary = summarizeDayWorkouts({
-    workouts: fact.events.map((event) => ({
-      id: event.workoutId ?? undefined,
-      syncProtected: event.syncProtected,
-      type: event.type,
-      startAt: event.occurrenceAt,
-      endAt: event.endAt,
-      durationMinutes: event.durationMinutes,
-      activeEnergyKcal: event.activeEnergyKcal,
-      energySource: event.energySource,
-      diaryOnly: event.diaryOnly,
-      matchedDiarySession: event.diarySessionId === null ? null : {
-        id: event.diarySessionId,
-        program: event.diaryProgramName === null ? null : { name: event.diaryProgramName },
-      },
-      exerciseDetailAvailability: event.exerciseDetailAvailability,
-      loggedSetCount: event.loggedSetCount,
-    })),
-    legacyStrengthTrainingMinutes: null,
-    trainingDayFact: fact,
-  });
-  const emptyMetrics = Object.fromEntries(DAILY_METRIC_FIELDS.map((field) => [field, null])) as Record<DailyMetricField, number | null>;
-  return {
-    ...emptyMetrics,
-    date: fact.date,
-    updatedAt: null,
-    hasHealthRecord: false,
-    workouts: summary.workouts,
-    totalWorkoutMinutes: fact.durationMinutes,
-    workoutSource: fact.eventCount > 0 ? "workouts" : "none",
-    workoutFeedObserved: null,
-    trainingDayFact: fact,
-    heartRate: { sampleCount: 0, minBpm: null, maxBpm: null, avgBpm: null, latestBpm: null, latestTimestamp: null, samples: [] },
-    restingHeartRate: { sampleCount: 0, minBpm: null, maxBpm: null, avgBpm: null, latestBpm: null, latestTimestamp: null, samples: [] },
-    restingHeartRateBpm: null,
-    sleepMinutes: null,
-    sleep: null,
-  } as DailyMetricDto;
-}
-
-function emptyForm(): FormValues {
-  return Object.fromEntries([
-    ["date", localToday()],
-    ...metricFields.map(({ key }) => [key, ""]),
-  ]) as FormValues;
-}
-
-function editForm(day: DailyMetricDto): FormValues {
-  return Object.fromEntries([
-    ["date", day.date],
-    ...metricFields.map(({ key }) => [key, day[key] === null ? "" : String(day[key])]),
-  ]) as FormValues;
+function resolveInitialSignalState(initialSignalDate: string | undefined, todayDate: string): { date: string; explicit: boolean } {
+  let candidate = initialSignalDate;
+  if (!candidate && typeof window !== "undefined") {
+    const fromUrl = new URLSearchParams(window.location.search).get("signalDate");
+    if (fromUrl && isCalendarDate(fromUrl)) candidate = fromUrl;
+  }
+  if (!candidate || !isCalendarDate(candidate)) return { date: todayDate, explicit: false };
+  return { date: candidate > todayDate ? todayDate : candidate, explicit: true };
 }
 
 async function responseError(response: Response, uk = false): Promise<string> {
@@ -177,106 +115,61 @@ async function responseError(response: Response, uk = false): Promise<string> {
   }
 }
 
-async function fetchChartDays(range: HistoryRange, getUk: () => boolean, signal?: AbortSignal): Promise<HistoryChartDay[]> {
+async function fetchChartPayload(
+  range: HistoryRange,
+  getUk: () => boolean,
+  signal?: AbortSignal,
+): Promise<{ days: HistoryChartDay[]; healthSyncPreferences?: HealthSyncPreferences }> {
   const today = localToday();
   const query = new URLSearchParams({ to: today });
   if (range !== "all") query.set("from", rangeStartDate(range, today));
   const response = await fetch(`/api/v1/history/chart?${query}`, { cache: "no-store", signal });
   if (!response.ok) throw new Error(await responseError(response, getUk()));
-  const body = await response.json() as { days: HistoryChartDay[] };
-  return body.days;
+  const body = await response.json() as { days: HistoryChartDay[]; healthSyncPreferences?: HealthSyncPreferences };
+  return { days: body.days ?? [], healthSyncPreferences: body.healthSyncPreferences };
 }
 
-type HistoryPageResponse = {
-  days: DailyMetricDto[];
-  healthSyncPreferences?: HealthSyncPreferences;
-  trainingDays: TrainingDayFact[];
-  page: number;
-  pageCount: number;
-  totalDateKeys: number;
-  hasPrevious: boolean;
-  hasNext: boolean;
-};
-
-function updateHistoryUrl(range: HistoryRange, page: number, replace: boolean) {
+function updateHistoryUrl(range: HistoryRange, replace = false, signalDate?: string, todayDate?: string) {
   const url = new URL(window.location.href);
-  url.searchParams.set("range", String(range));
-  if (page > 1) url.searchParams.set("page", String(page));
-  else url.searchParams.delete("page");
+  if (range !== 30) url.searchParams.set("range", String(range));
+  else url.searchParams.delete("range");
+  url.searchParams.delete("page");
+  if (signalDate !== undefined && todayDate !== undefined) {
+    if (signalDate === todayDate) url.searchParams.delete("signalDate");
+    else url.searchParams.set("signalDate", signalDate);
+  }
   const next = `${url.pathname}${url.search}${url.hash}`;
   if (next === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
   window.history[replace ? "replaceState" : "pushState"](window.history.state, "", next);
 }
 
-async function fetchHistoryPage(range: HistoryRange, page: number, getUk: () => boolean, signal?: AbortSignal): Promise<{
-  days: DailyMetricDto[];
-  workActivityDates: Set<string> | null;
-  response: HistoryPageResponse;
-}> {
-  const today = localToday();
-  const query = new URLSearchParams({ to: today, page: String(page) });
-  if (range !== "all") query.set("from", rangeStartDate(range, today));
-  const response = await fetch(`/api/v1/history?${query}`, { cache: "no-store", signal });
-  if (!response.ok) throw new Error(await responseError(response, getUk()));
-  const body = await response.json() as HistoryPageResponse;
-  const daysByDate = new Map(body.days.map((day) => [day.date, day]));
-  for (const fact of body.trainingDays) {
-    if (fact.eventCount > 0 && !daysByDate.has(fact.date)) daysByDate.set(fact.date, eventOnlyHistoryDay(fact));
-  }
-  const days = sortDaysNewestFirst([...daysByDate.values()]);
-  const workActivityDates = await fetchWorkActivityDates(days.map(({ date }) => date), signal);
-  if (workActivityDates === null) return { days, workActivityDates: null, response: body };
-  const visibleDates = new Set(days.map(({ date }) => date));
-  return {
-    days,
-    workActivityDates: new Set([...workActivityDates].filter((date) => visibleDates.has(date))),
-    response: body,
-  };
-}
-
-async function fetchWorkActivityDates(dates: readonly string[], signal?: AbortSignal): Promise<Set<string> | null> {
-  const uniqueDates = [...new Set(dates)];
-  if (uniqueDates.length === 0) return new Set();
-  try {
-    const query = new URLSearchParams({ dates: uniqueDates.join(",") });
-    const response = await fetch(`/api/v1/work-intervals?${query}`, { cache: "no-store", signal });
-    if (!response.ok) return null;
-    const body = await response.json() as { dates?: unknown[] };
-    return new Set((body.dates ?? []).filter((date): date is string => typeof date === "string"));
-  } catch {
-    return null;
-  }
-}
-
-export function HistoryClient({ demoMode = false, initialRange = 30, initialPage = 1 }: {
+export function HistoryClient({
+  demoMode = false,
+  initialRange = 30,
+  initialSignalDate,
+}: {
   demoMode?: boolean;
   initialRange?: HistoryRange;
   initialPage?: number;
+  initialSignalDate?: string;
 } = {}) {
-  const { locale, intlLocale } = useI18n();
+  const { locale } = useI18n();
   const uk = locale === "uk";
-  const [days, setDays] = useState<DailyMetricDto[]>([]);
+  const todayDate = localToday();
   const [chartDays, setChartDays] = useState<HistoryChartDay[]>([]);
-  const [workActivityDates, setWorkActivityDates] = useState<Set<string> | null>(null);
-  const [loading, setLoading] = useState(true);
   const [chartLoading, setChartLoading] = useState(true);
-  const [tableError, setTableError] = useState<string | null>(null);
-  const [pageLoadFailed, setPageLoadFailed] = useState(false);
   const [chartError, setChartError] = useState<string | null>(null);
-  const [editor, setEditor] = useState<EditorState>(null);
   const [range, setRange] = useState<HistoryRange>(initialRange);
-  const [page, setPage] = useState(initialPage);
+  const [signalState, setSignalState] = useState<{ date: string; explicit: boolean }>(() => resolveInitialSignalState(initialSignalDate, todayDate));
+  const signalDate = signalState.date;
+  const signalDateExplicit = signalState.explicit;
   const [healthSyncPreferences, setHealthSyncPreferences] = useState<HealthSyncPreferences>(HEALTH_SYNC_PREFERENCE_DEFAULTS);
-  const [pageInfo, setPageInfo] = useState({ pageCount: 0, totalDateKeys: 0, hasPrevious: false, hasNext: false });
   const [refreshVersion, setRefreshVersion] = useState(0);
   const [workDate, setWorkDate] = useState<string | null>(null);
-  const [workoutDay, setWorkoutDay] = useState<DailyMetricDto | null>(null);
+  const [editDayDate, setEditDayDate] = useState<string | null>(null);
   const [publicationNotice, setPublicationNotice] = useState<string | null>(null);
-  const pageSequenceRef = useRef(0);
   const chartSequenceRef = useRef(0);
-  const workPresenceSequenceRef = useRef(0);
   const rangeRef = useRef(range);
-  const pageRef = useRef(page);
   const ukRef = useRef(uk);
 
   useEffect(() => {
@@ -285,19 +178,19 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
 
   useEffect(() => {
     rangeRef.current = range;
-    pageRef.current = page;
-  }, [range, page]);
+  }, [range]);
 
-  const refreshDays = useCallback(() => {
-    workPresenceSequenceRef.current += 1;
-    setLoading(true);
+  const refreshCharts = useCallback(() => {
     setChartLoading(true);
-    setTableError(null);
-    setPageLoadFailed(false);
     setChartError(null);
-    setChartDays([]);
     setRefreshVersion((current) => current + 1);
   }, []);
+
+  const selectSignalDate = useCallback((nextDate: string) => {
+    const clamped = nextDate > todayDate ? todayDate : nextDate;
+    setSignalState({ date: clamped, explicit: true });
+    updateHistoryUrl(rangeRef.current, true, clamped, todayDate);
+  }, [todayDate]);
 
   useEffect(() => {
     const readUrlState = () => {
@@ -307,510 +200,222 @@ export function HistoryClient({ demoMode = false, initialRange = 30, initialPage
         : rangeParam === "7" ? 7
           : rangeParam === "90" ? 90
             : 30;
-      const rawPage = Number(params.get("page") ?? "1");
-      const nextPage = Number.isSafeInteger(rawPage) && rawPage > 0 ? Math.min(rawPage, HISTORY_MAX_PAGE) : 1;
-      const rangeChanged = nextRange !== rangeRef.current;
-      const pageChanged = nextPage !== pageRef.current;
-      if (!rangeChanged && !pageChanged) return;
-      workPresenceSequenceRef.current += 1;
-      setLoading(true);
-      setWorkActivityDates(null);
-      setTableError(null);
-      setPageLoadFailed(false);
-      if (rangeChanged) {
+      const rawSignal = params.get("signalDate");
+      if (rawSignal && isCalendarDate(rawSignal)) {
+        setSignalState({ date: rawSignal > todayDate ? todayDate : rawSignal, explicit: true });
+      } else {
+        setSignalState({ date: todayDate, explicit: false });
+      }
+      if (nextRange !== rangeRef.current) {
         setChartLoading(true);
         setChartError(null);
-        setChartDays([]);
+        setRange(nextRange);
       }
-      setRange(nextRange);
-      setPage(nextPage);
     };
     window.addEventListener("popstate", readUrlState);
     return () => window.removeEventListener("popstate", readUrlState);
-  }, []);
-
-  useEffect(() => {
-    const sequence = ++pageSequenceRef.current;
-    const controller = new AbortController();
-    let correctingOutOfRangePage = false;
-    void fetchHistoryPage(range, page, () => ukRef.current, controller.signal).then((loaded) => {
-      if (sequence !== pageSequenceRef.current) return;
-      if (loaded.response.page !== page) {
-        correctingOutOfRangePage = true;
-        setLoading(true);
-        setPage(loaded.response.page);
-        pageRef.current = loaded.response.page;
-        updateHistoryUrl(range, loaded.response.page, true);
-        return;
-      }
-      setDays(loaded.days);
-      if (loaded.response.healthSyncPreferences) setHealthSyncPreferences(loaded.response.healthSyncPreferences);
-      setWorkActivityDates(loaded.workActivityDates);
-      setPageInfo({
-        pageCount: loaded.response.pageCount,
-        totalDateKeys: loaded.response.totalDateKeys,
-        hasPrevious: loaded.response.hasPrevious,
-        hasNext: loaded.response.hasNext,
-      });
-      setTableError(null);
-      setPageLoadFailed(false);
-    }).catch((loadError: unknown) => {
-      if (sequence === pageSequenceRef.current) {
-        setDays([]);
-        setWorkActivityDates(null);
-        setPageInfo({ pageCount: 0, totalDateKeys: 0, hasPrevious: false, hasNext: false });
-        setPageLoadFailed(true);
-        setTableError(loadError instanceof Error ? loadError.message : ukRef.current ? "Не вдалося завантажити історію" : "Could not load history");
-      }
-    }).finally(() => {
-      if (sequence === pageSequenceRef.current && !correctingOutOfRangePage) setLoading(false);
-    });
-    return () => {
-      controller.abort();
-      pageSequenceRef.current += 1;
-    };
-  }, [range, page, refreshVersion]);
+  }, [todayDate]);
 
   useEffect(() => {
     const sequence = ++chartSequenceRef.current;
     const controller = new AbortController();
-    void fetchChartDays(range, () => ukRef.current, controller.signal).then((loaded) => {
-      if (sequence === chartSequenceRef.current) { setChartDays(loaded); setChartError(null); }
+    void fetchChartPayload(range, () => ukRef.current, controller.signal).then((loaded) => {
+      if (sequence !== chartSequenceRef.current) return;
+      setChartDays(loaded.days);
+      if (loaded.healthSyncPreferences) setHealthSyncPreferences(loaded.healthSyncPreferences);
+      setChartError(null);
+      setChartLoading(false);
     }).catch((loadError: unknown) => {
-      if (sequence === chartSequenceRef.current) {
-        setChartDays([]);
-        setChartError(loadError instanceof Error ? loadError.message : ukRef.current ? "Не вдалося завантажити графіки" : "Could not load charts");
-      }
-    }).finally(() => {
-      if (sequence === chartSequenceRef.current) setChartLoading(false);
+      if (sequence !== chartSequenceRef.current || controller.signal.aborted) return;
+      setChartError(loadError instanceof Error ? loadError.message : (ukRef.current ? "Не вдалося завантажити графіки історії" : "Failed to load history charts"));
+      setChartLoading(false);
     });
-    return () => {
-      controller.abort();
-      chartSequenceRef.current += 1;
-    };
+    return () => controller.abort();
   }, [range, refreshVersion]);
 
   function selectRange(nextRange: HistoryRange) {
     if (nextRange === range) return;
-    workPresenceSequenceRef.current += 1;
-    updateHistoryUrl(nextRange, 1, false);
-    setLoading(true);
     setChartLoading(true);
-    setTableError(null);
-    setPageLoadFailed(false);
     setChartError(null);
-    setWorkActivityDates(null);
     setRange(nextRange);
-    setPage(1);
-    rangeRef.current = nextRange;
-    pageRef.current = 1;
+    updateHistoryUrl(nextRange, false);
   }
 
-  function selectPage(nextPage: number) {
-    if (nextPage < 1 || nextPage > pageInfo.pageCount || nextPage === page) return;
-    workPresenceSequenceRef.current += 1;
-    updateHistoryUrl(range, nextPage, false);
-    setLoading(true);
-    setTableError(null);
-    setPageLoadFailed(false);
-    setWorkActivityDates(null);
-    setPage(nextPage);
-    pageRef.current = nextPage;
-  }
+  const visibleFormFields = useMemo(
+    () => filterFieldsByPreferences(formMetricFields, healthSyncPreferences),
+    [healthSyncPreferences],
+  );
+  const canEditDay = visibleFormFields.length > 0 || healthSyncPreferences.trainingTracking;
 
-  async function deleteDay(date: string) {
-    if (!window.confirm(uk ? `Видалити денні показники за ${date}?` : `Delete daily metrics for ${date}?`)) return;
-    const sequence = pageSequenceRef.current;
-    setLoading(true);
-    setTableError(null);
-    try {
-      const response = await fetch(`/api/v1/days/${encodeURIComponent(date)}`, { method: "DELETE" });
-      if (!response.ok) {
-        setTableError(await responseError(response, uk));
-        if (sequence === pageSequenceRef.current) setLoading(false);
-        return;
-      }
-      refreshDays();
-    } catch {
-      setTableError(uk ? "Не вдалося видалити запис. Перевірте з’єднання та спробуйте ще раз." : "Could not delete the record. Check your connection and try again.");
-      if (sequence === pageSequenceRef.current) setLoading(false);
+  const showHeartRateSignal = healthSyncPreferences.heartRate;
+  const showSleepSignal = healthSyncPreferences.sleepDuration && healthSyncPreferences.sleepPhases;
+  const dailySignalCount = (showHeartRateSignal ? 1 : 0) + (showSleepSignal ? 1 : 0);
+
+  const openWorkForDate = useCallback((targetDate?: string) => {
+    if (targetDate && isCalendarDate(targetDate)) {
+      setWorkDate(targetDate > todayDate ? todayDate : targetDate);
+      return;
     }
-  }
-
-  function editDay(day: DailyMetricDto) {
-    setEditor({
-      mode: "edit",
-      values: editForm(day),
-    });
-  }
-
-  function renderDayActions(day: DailyMetricDto) {
-    return (
-      <div className={styles.actions}>
-        <button type="button" onClick={() => setWorkoutDay(day)}>{uk ? "Деталі" : "Details"}</button>
-        <button type="button" onClick={() => setWorkDate(day.date)}>{uk ? "Робота" : "Work"}</button>
-        {day.hasHealthRecord !== false && <button type="button" onClick={() => editDay(day)}>{uk ? "Редагувати" : "Edit"}</button>}
-        {day.hasHealthRecord !== false && <button className={styles.deleteButton} type="button" onClick={() => void deleteDay(day.date)}>{uk ? "Видалити" : "Delete"}</button>}
-      </div>
-    );
-  }
-
-  function renderPagination() {
-    if (pageInfo.pageCount < 2) return null;
-    const firstNumber = Math.max(1, Math.min(page - 2, pageInfo.pageCount - 4));
-    const pageNumbers = Array.from({ length: Math.min(5, pageInfo.pageCount) }, (_, index) => firstNumber + index);
-    return (
-      <nav className={styles.pagination} aria-label={uk ? "Сторінки історії" : "History pages"}>
-        <button type="button" onClick={() => selectPage(1)} disabled={!pageInfo.hasPrevious} aria-label={uk ? "Перша сторінка" : "First page"}>«</button>
-        <button type="button" onClick={() => selectPage(page - 1)} disabled={!pageInfo.hasPrevious} aria-label={uk ? "Попередня сторінка" : "Previous page"}>‹</button>
-        {pageNumbers.map((number) => (
-          <button key={number} type="button" onClick={() => selectPage(number)} aria-current={page === number ? "page" : undefined}>
-            {number}
-          </button>
-        ))}
-        <button type="button" onClick={() => selectPage(page + 1)} disabled={!pageInfo.hasNext} aria-label={uk ? "Наступна сторінка" : "Next page"}>›</button>
-        <button type="button" onClick={() => selectPage(pageInfo.pageCount)} disabled={!pageInfo.hasNext} aria-label={uk ? "Остання сторінка" : "Last page"}>»</button>
-      </nav>
-    );
-  }
+    setWorkDate(todayDate);
+  }, [todayDate]);
 
   return (
     <main className={styles.page}>
       <a className={styles.skipLink} href="#history-range">{uk ? "Перейти до історії" : "Skip to history data"}</a>
       <div className={styles.navRow}>
-        <strong>BodyCast</strong>
+        <Link className={styles.brand} href="/dashboard" title={uk ? "Перейти на головний огляд BodyCast" : "Open BodyCast Dashboard"}>
+          BodyCast<span>{uk ? "Панель здоров’я" : "Health console"}</span>
+        </Link>
         <AppNav active="history" />
       </div>
       <TrainingFinishPublicationNotice />
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "BodyCast · Денні показники" : "BodyCast · Daily metrics"}<DemoDataBadge active={demoMode} /></p>
+
+      <header className={styles.unifiedHeader}>
+        <div className={styles.headerTitleBlock}>
+          <p className={styles.eyebrow}>
+            {uk ? "Фактичні денні показники" : "Actual daily metrics"}
+            <DemoDataBadge active={demoMode} />
+          </p>
           <h1>{uk ? "Історія здоров’я" : "Health history"}</h1>
-          <p className={styles.intro}>{uk ? "Переглядайте записи Apple Health і обережно вносьте ручні виправлення." : "Review Apple Health records and make careful manual corrections."}</p>
         </div>
-        <button className={styles.primaryButton} type="button" onClick={() => {
-          const values = emptyForm();
-          setEditor({ mode: "create", values });
-        }}>
-          {uk ? "Додати день" : "Add day"}
-        </button>
+        <div className={styles.headerControls}>
+          <div
+            className={styles.rangeSwitch}
+            id="history-range"
+            tabIndex={-1}
+            role="group"
+            aria-label={uk ? "Діапазон дат історії" : "History date range"}
+          >
+            {rangeOptions.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                aria-pressed={range === option.value}
+                title={option.value === "all"
+                  ? (uk ? "Показати всю доступну історію" : "Show all available history")
+                  : (uk ? `Показати графіки за останні ${option.value} днів` : `Show charts for the last ${option.value} days`)}
+                onClick={() => selectRange(option.value)}
+              >
+                {uk ? (option.value === "all" ? "Усі" : `${option.value} дн`) : option.label}
+              </button>
+            ))}
+          </div>
+          {canEditDay && (
+            <button
+              className={styles.headerSubtleButton}
+              type="button"
+              title={uk ? "Вручну відредагувати або видалити показники за будь-який день" : "Manually edit or delete metrics for any day"}
+              onClick={() => setEditDayDate(signalDateExplicit ? signalDate : todayDate)}
+            >
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.6 12.6 2.5 13.5l.9-3.1 7.9-7.7Z" />
+              </svg>
+              <span>{uk ? "Редагувати день" : "Edit day"}</span>
+            </button>
+          )}
+          <button
+            className={styles.headerIconButton}
+            type="button"
+            onClick={refreshCharts}
+            disabled={chartLoading}
+            data-spinning={chartLoading ? "true" : undefined}
+            aria-label={uk ? "Оновити" : "Refresh"}
+            title={uk ? "Оновити графіки історії" : "Reload history charts"}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.68" />
+              <path d="M13.5 2.75v2.75h-2.75" />
+            </svg>
+          </button>
+        </div>
       </header>
 
       {chartError && <div className={styles.errorBanner} role="alert">{chartError}</div>}
-      {tableError && <div className={styles.errorBanner} role="alert">{tableError}</div>}
       {publicationNotice && <div className={styles.provenanceHint} role="status">{publicationNotice}</div>}
 
-      <section className={styles.rangeBar} id="history-range" tabIndex={-1} aria-label={uk ? "Діапазон дат історії" : "History date range"}>
-        <div>
-          <strong>{uk ? "Діапазон дат" : "Date range"}</strong>
-        </div>
-        <div className={styles.rangeSwitch}>
-          {rangeOptions.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={range === option.value}
-              onClick={() => selectRange(option.value)}
-            >
-              {uk ? (option.value === "all" ? "Усі" : `${option.value} днів`) : option.label}
-            </button>
-          ))}
-        </div>
-      </section>
+      <HistoryPeriodSummary days={chartDays} range={range} loading={chartLoading} preferences={healthSyncPreferences} />
 
-      <HistoryCharts days={chartLoading ? [] : chartDays} range={range} loading={chartLoading} preferences={healthSyncPreferences} />
-
-      {(healthSyncPreferences.heartRate || (healthSyncPreferences.sleepDuration && healthSyncPreferences.sleepPhases)) && <section className={styles.dailySignals} aria-label={uk ? "Пульс і сон за день" : "Daily heart rate and sleep"}>
-        {healthSyncPreferences.heartRate && (
-          <section className={styles.heartRateDaySection} aria-label={uk ? "Пульс за обраний день" : "Heart rate for selected day"}>
-            <HeartRateDayChart />
-          </section>
-        )}
-
-        {healthSyncPreferences.sleepDuration && healthSyncPreferences.sleepPhases && (
-          <section className={styles.heartRateDaySection} aria-label={uk ? "Сон за обрану ніч" : "Sleep for selected night"}>
-            <SleepNightChart />
-          </section>
-        )}
-      </section>}
-
-      <section className={styles.panel} aria-busy={loading}>
-        <div className={styles.panelHeader}>
-          <div>
-            <h2>{range === "all" ? (uk ? "Усі записи" : "All records") : (uk ? `Останні ${range} днів` : `Last ${range} days`)}</h2>
-            <p>{loading ? (uk ? "Оновлення…" : "Refreshing…") : historyRecordCount(pageInfo.totalDateKeys, uk)}</p>
+      {dailySignalCount > 0 && (
+        <section className={styles.bandContainer} data-band="signals" aria-label={uk ? "Пульс і сон за день" : "Daily heart rate and sleep"}>
+          <div className={styles.bandHeader}>
+            <div>
+              <p className={styles.bandEyebrow}>{uk ? "Добовий інспектор" : "Daily signal inspector"}</p>
+              <h2 className={styles.bandTitle}>
+                {showHeartRateSignal && showSleepSignal
+                  ? (uk ? "Пульс і фази сну" : "Heart rate & sleep stages")
+                  : showHeartRateSignal
+                    ? (uk ? "Пульс за день" : "Heart rate by day")
+                    : (uk ? "Фази сну" : "Sleep stages")}
+              </h2>
+            </div>
+            <span className={styles.bandHint}>
+              {signalDateExplicit
+                ? (uk ? `Обрана дата: ${signalDate}` : `Selected date: ${signalDate}`)
+                : (uk ? "Автоматично показано останні доступні дані" : "Automatically showing latest available data")}
+            </span>
           </div>
-          <button className={styles.secondaryButton} type="button" onClick={refreshDays} disabled={loading}>
-            {uk ? "Оновити" : "Refresh"}
-          </button>
-        </div>
+          <div className={styles.dailySignals} data-single={dailySignalCount === 1 ? "true" : undefined}>
+            {showHeartRateSignal && (
+              <section className={styles.heartRateDaySection} aria-label={uk ? "Пульс за обраний день" : "Heart rate for selected day"}>
+                <HeartRateDayChart
+                  selectedDate={signalDate}
+                  fallbackLatest={!signalDateExplicit}
+                  onSelectDate={selectSignalDate}
+                />
+              </section>
+            )}
 
-        {pageLoadFailed ? (
-          <div className={styles.emptyState}>{uk ? "Не вдалося завантажити цю сторінку історії." : "Could not load this history page."}</div>
-        ) : !loading && pageInfo.totalDateKeys === 0 ? (
-          <div className={styles.emptyState}>
-            <strong>{uk ? "Денних показників ще немає" : "No daily metrics yet"}</strong>
-            <span>{uk ? "Додайте день вручну або дочекайтеся наступної синхронізації iPhone." : "Add a day manually or wait for the next iPhone sync."}</span>
+            {showSleepSignal && (
+              <section className={styles.heartRateDaySection} aria-label={uk ? "Сон за обрану ніч" : "Sleep for selected night"}>
+                <SleepNightChart
+                  selectedDate={signalDate}
+                  fallbackLatest={!signalDateExplicit}
+                  onSelectDate={selectSignalDate}
+                />
+              </section>
+            )}
           </div>
-        ) : (
-          <>
-          {renderPagination()}
-          <div className={styles.desktopTable} data-testid="desktop-history-table">
-          <div className={styles.tableWrap}>
-            <table>
-              <thead>
-                <tr>
-                  <th>{uk ? "дата" : "date"}</th>
-                  {withoutBodyFat(tableFields, healthSyncPreferences.bodyFatTracking).map(({ key }) => {
-                    const parts = headerParts(key, uk);
-                    return (
-                      <th key={key} className={compactTableKeys.has(key) ? styles.compactCol : undefined}>
-                        <span className={styles.thStack}>
-                          <span className={styles.thMain}>{parts.main}</span>
-                          {parts.unit ? <span className={styles.thUnit}>{parts.unit}</span> : null}
-                        </span>
-                      </th>
-                    );
-                  })}
-                  {healthSyncPreferences.sleepDuration && (
-                    <th className={styles.compactCol}>
-                      <span className={styles.thStack}>
-                        <span className={styles.thMain}>{uk ? "Тривалість сну" : "Sleep duration"}</span>
-                        <span className={styles.thUnit}>{uk ? "год:хв" : "h:mm"}</span>
-                      </span>
-                    </th>
-                  )}
-                  {healthSyncPreferences.restingHeartRate && (
-                    <th className={styles.compactCol}>
-                      <span className={styles.thStack}>
-                        <span className={styles.thMain}>{uk ? "Пульс у спокої" : "Resting HR"}</span>
-                        <span className={styles.thUnit}>bpm</span>
-                      </span>
-                    </th>
-                  )}
-                  <th>{uk ? "дії" : "actions"}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {days.map((day) => (
-                  <tr key={day.date}>
-                    <td data-label="date"><strong>{day.date}</strong></td>
-                    {withoutBodyFat(tableFields, healthSyncPreferences.bodyFatTracking).map(({ key }) => {
-                      const value = tableMetricValue(day, key);
-                      const label = localizedMetricLabel(key, uk);
-                      const display = (key === "walkingDistanceKm" && day.walkingDistanceEstimated ? "≈ " : "") + formatMetric(value, intlLocale);
-                      const isWorkout = key === "strengthTrainingMinutes";
-                      const clickable = isWorkout && dayHasWorkoutDetail(day);
-                      return (
-                        <td
-                          key={key}
-                          data-label={label}
-                          className={compactTableKeys.has(key) ? styles.compactCol : undefined}
-                        >
-                          {clickable ? (
-                            <button
-                              type="button"
-                              className={styles.workoutLink}
-                              onClick={() => setWorkoutDay(day)}
-                            >
-                              {display}
-                            </button>
-                          ) : display}
-                          {key === "caloriesKcal" && day.nutritionSource === "diary" && (
-                            <small className={styles.provenanceHint}>{uk ? "щоденник" : "diary"}</small>
-                          )}
-                          {isWorkout && day.workoutSource === "workouts"
-                            && day.workouts.some((workout) => workout.activeEnergyKcal === null) && (
-                            <small className={styles.provenanceHint} data-tone="unavailable">
-                              {uk ? "енергія недоступна ≠ 0" : "energy unavailable ≠ 0"}
-                            </small>
-                          )}
-                        </td>
-                      );
-                    })}
-                    {healthSyncPreferences.sleepDuration && (
-                      <td data-label={uk ? "Тривалість сну" : "Sleep duration"} className={styles.compactCol}>
-                        {formatDurationClock(day.sleepMinutes ?? null)}
-                      </td>
-                    )}
-                    {healthSyncPreferences.restingHeartRate && (
-                      <td data-label={uk ? "Пульс у спокої" : "Resting HR"} className={styles.compactCol}>
-                        {day.restingHeartRateBpm == null
-                          ? "—"
-                          : formatMetric(day.restingHeartRateBpm, intlLocale)}
-                      </td>
-                    )}
-                    <td data-label="actions">
-                      {renderDayActions(day)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          </div>
-          <section className={styles.mobileDayCards} data-testid="mobile-history-cards" aria-label={uk ? "Денні записи" : "Daily entries"}>
-            {days.map((day) => (
-              <HistoryDayCard
-                key={day.date}
-                day={day}
-                intlLocale={intlLocale}
-                uk={uk}
-                workActivityPresent={workActivityDates === null ? null : workActivityDates.has(day.date)}
-                preferences={healthSyncPreferences}
-                onDetails={() => setWorkoutDay(day)}
-                onWork={() => setWorkDate(day.date)}
-                onEdit={() => editDay(day)}
-                onDelete={() => void deleteDay(day.date)}
-              />
-            ))}
-          </section>
-          {renderPagination()}
-          </>
-        )}
-      </section>
+        </section>
+      )}
 
-      {editor && (
-        <DayDialog
-          editor={editor}
-          showBodyFat={healthSyncPreferences.bodyFatTracking}
-          onClose={() => setEditor(null)}
-          onSaved={async (savedDay) => {
-            setEditor(null);
-            setTableError(null);
-            setPageLoadFailed(false);
-            setDays((current) => current.map((day) => day.date === savedDay.date ? savedDay : day));
+      <HistoryCharts
+        days={chartDays}
+        range={range}
+        loading={chartLoading}
+        preferences={healthSyncPreferences}
+        onOpenWork={healthSyncPreferences.workTracking ? openWorkForDate : undefined}
+      />
+
+      {editDayDate && (
+        <HistoryDayDialog
+          initialDate={editDayDate}
+          fields={visibleFormFields}
+          allFields={formMetricFields}
+          showTrainingEntry={healthSyncPreferences.trainingTracking}
+          localizedMetricLabel={localizedMetricLabel}
+          readResponseError={responseError}
+          onClose={() => setEditDayDate(null)}
+          onSaved={(savedDay) => {
+            setEditDayDate(null);
             setPublicationNotice(savedDay.modelPublicationStatus === "stale"
               ? (uk ? "Запис збережено. Публікація похідних модельних даних очікує оновлення." : "Saved. Derived model publication is waiting to refresh.")
               : null);
-            refreshDays();
+            refreshCharts();
+          }}
+          onDeleted={() => {
+            setEditDayDate(null);
+            refreshCharts();
           }}
         />
       )}
-      {workDate && <WorkActivityDialog date={workDate} onChanged={refreshDays} onClose={() => {
-        setWorkDate(null);
-        setWorkActivityDates(null);
-        const sequence = ++workPresenceSequenceRef.current;
-        const dates = days.map(({ date }) => date);
-        void fetchWorkActivityDates(dates).then((loaded) => {
-          if (sequence === workPresenceSequenceRef.current) setWorkActivityDates(loaded);
-        });
-      }} />}
-      {workoutDay && <WorkoutDetailsDialog day={workoutDay} onClose={() => setWorkoutDay(null)} />}
+      {workDate && (
+        <WorkActivityDialog
+          date={workDate}
+          onDateChange={(nextDate) => setWorkDate(nextDate)}
+          onChanged={() => refreshCharts()}
+          onClose={() => setWorkDate(null)}
+        />
+      )}
     </main>
-  );
-}
-
-function DayDialog({ editor, showBodyFat, onClose, onSaved }: {
-  editor: NonNullable<EditorState>;
-  showBodyFat: boolean;
-  onClose: () => void;
-  onSaved: (savedDay: DailyMetricDto) => Promise<void>;
-}) {
-  const { locale } = useI18n();
-  const uk = locale === "uk";
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const [values, setValues] = useState(editor.values);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
-
-  function setValue(key: keyof FormValues, value: string) {
-    setValues((current) => ({ ...current, [key]: value }));
-  }
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setSaving(true);
-    setFormError(null);
-
-    const metrics = Object.fromEntries([
-      ...formMetricFields.map(({ key }) => [key, values[key].trim() || null]),
-    ]);
-    const isCreate = editor.mode === "create";
-    const response = await fetch(
-      isCreate ? "/api/v1/days" : `/api/v1/days/${encodeURIComponent(values.date)}`,
-      {
-        method: isCreate ? "POST" : "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(isCreate ? { date: values.date, ...metrics } : { ...metrics }),
-      },
-    );
-
-    if (!response.ok) {
-      setFormError(await responseError(response, uk));
-      setSaving(false);
-      return;
-    }
-
-    const body = await response.json() as { day?: DailyMetricDto };
-    if (!body.day) {
-      setFormError(uk ? "Запис збережено, але сервер не повернув його для оновлення історії." : "Saved, but the server did not return the day to refresh History.");
-      setSaving(false);
-      return;
-    }
-    await onSaved(body.day);
-  }
-
-  return (
-    <dialog ref={dialogRef} className={styles.dialog} onCancel={onClose} onClose={onClose}>
-      <form onSubmit={(event) => void submit(event)}>
-        <div className={styles.dialogHeader}>
-          <div>
-            <p className={styles.eyebrow}>{editor.mode === "create" ? (uk ? "Новий запис" : "New record") : (uk ? "Ручне виправлення" : "Manual correction")}</p>
-            <h2>{editor.mode === "create" ? (uk ? "Додати день" : "Add a day") : (uk ? `Редагувати ${values.date}` : `Edit ${values.date}`)}</h2>
-          </div>
-          <button className={styles.closeButton} type="button" aria-label={uk ? "Закрити" : "Close"} onClick={onClose}>×</button>
-        </div>
-
-        {formError && <div className={styles.formError} role="alert">{formError}</div>}
-
-        <div className={styles.formGrid}>
-          <label className={styles.field}>
-            <span>{uk ? "Дата" : "Date"}</span>
-            <input type="date" value={values.date} disabled={editor.mode === "edit"} required onChange={(event) => setValue("date", event.target.value)} />
-          </label>
-          {withoutBodyFat(formMetricFields, showBodyFat).map(({ key, placeholder }) => (
-            <label className={styles.field} key={key}>
-              <span>{localizedMetricLabel(key, uk)}</span>
-              <input
-                type="text"
-                inputMode={key === "steps" ? "numeric" : "decimal"}
-                value={values[key]}
-                placeholder={placeholder ?? (uk ? "Необов’язково" : "Optional")}
-                onChange={(event) => setValue(key, event.target.value)}
-              />
-            </label>
-          ))}
-        </div>
-
-        <section className={styles.workoutEditor} aria-labelledby="manual-training-title">
-          <div className={styles.workoutEditorHeader}>
-            <div>
-              <strong id="manual-training-title">{uk ? "Запис тренування" : "Training entry"}</strong>
-              <p>{uk ? "Збережеться лише вибрана дата; невідомі час і тривалість не вигадуються." : "Only the selected date is stored; unknown time and duration are not inferred."}</p>
-            </div>
-          </div>
-          <div className={styles.dialogActions}>
-            <a className={styles.secondaryButton} href={`/training/manual-retrospective?date=${encodeURIComponent(values.date)}&mode=program`}>
-              {uk ? "Записати за програмою" : "Record by program"}
-            </a>
-            <a className={styles.secondaryButton} href={`/training/manual-retrospective?date=${encodeURIComponent(values.date)}&mode=none`}>
-              {uk ? "Записати без програми" : "Record without a program"}
-            </a>
-          </div>
-        </section>
-
-        <p className={styles.formHint}>{uk ? "Порожнє поле або 0 означає, що запису немає. У таблиці показується —." : "An empty field or 0 means no record. The table displays —."}</p>
-        <div className={styles.dialogActions}>
-          <button className={styles.secondaryButton} type="button" onClick={onClose} disabled={saving}>{uk ? "Скасувати" : "Cancel"}</button>
-          <button className={styles.primaryButton} type="submit" disabled={saving}>{saving ? (uk ? "Збереження…" : "Saving…") : (uk ? "Зберегти день" : "Save day")}</button>
-        </div>
-      </form>
-    </dialog>
   );
 }

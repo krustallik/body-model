@@ -1,12 +1,24 @@
+/** @vitest-environment jsdom */
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HistoryCharts } from "@/app/history/history-charts";
 import type { DailyMetricDto } from "@/modules/days/day.types";
 
 vi.mock("recharts", () => ({
   ResponsiveContainer: ({ children }: { children: React.ReactNode }) => <div data-testid="chart">{children}</div>,
-  LineChart: ({ children, data }: { children: React.ReactNode; data: unknown }) => (
-    <div data-chart={JSON.stringify(data)}>{children}</div>
+  LineChart: ({ children, data, onClick }: { children: React.ReactNode; data: unknown; onClick?: (state: { activeLabel?: string }) => void }) => (
+    <div
+      data-chart={JSON.stringify(data)}
+      onClick={() => {
+        const rows = Array.isArray(data) ? data as Array<{ date?: string }> : [];
+        const firstDate = rows[0]?.date;
+        if (firstDate && onClick) onClick({ activeLabel: firstDate });
+      }}
+    >
+      {children}
+    </div>
   ),
   Line: (props: Record<string, unknown>) => (
     <div
@@ -63,6 +75,11 @@ function day(date: string, overrides: Partial<DailyMetricDto> = {}): DailyMetric
 }
 
 describe("HistoryCharts workout series", () => {
+  afterEach(() => {
+    cleanup();
+    window.localStorage.clear();
+    vi.unstubAllGlobals();
+  });
   it("renders a resting-heart-rate trend from each day's latest sample", () => {
     const html = renderToStaticMarkup(<HistoryCharts days={[
       day("2026-09-01", { restingHeartRate: { sampleCount: 1, minBpm: 58, maxBpm: 58, avgBpm: 58, latestBpm: 58, latestTimestamp: "2026-09-01T00:00:00.000Z", samples: [] } }),
@@ -188,5 +205,155 @@ describe("HistoryCharts workout series", () => {
       />,
     );
     expect(html).toContain('data-line="totalWorkoutMinutes"');
+  });
+
+  it("hides disabled charts according to profile preferences and renders interactive series toggle chips", () => {
+    const sampleDays = [
+      day("2026-09-01", {
+        weightKg: 80,
+        bodyFatPercent: 18,
+        caloriesKcal: 2100,
+        proteinG: 140,
+        steps: 9000,
+        walkingDistanceKm: 6.5,
+        sleepMinutes: 460,
+        restingHeartRate: { sampleCount: 1, minBpm: 56, maxBpm: 56, avgBpm: 56, latestBpm: 56, latestTimestamp: "2026-09-01T00:00:00.000Z", samples: [] },
+      }),
+      day("2026-09-02", {
+        weightKg: 79.8,
+        bodyFatPercent: 17.9,
+        caloriesKcal: 2050,
+        proteinG: 135,
+        steps: 8500,
+        walkingDistanceKm: 6.1,
+        sleepMinutes: 470,
+        restingHeartRate: { sampleCount: 1, minBpm: 55, maxBpm: 55, avgBpm: 55, latestBpm: 55, latestTimestamp: "2026-09-02T00:00:00.000Z", samples: [] },
+      }),
+    ];
+
+    const fullHtml = renderToStaticMarkup(<HistoryCharts days={sampleDays} />);
+    expect(fullHtml).toContain('aria-pressed="true"');
+    expect(fullHtml).toContain("Вага і жир");
+    expect(fullHtml).toContain("Харчування");
+    expect(fullHtml).toContain("Кроки");
+
+    const filteredHtml = renderToStaticMarkup(
+      <HistoryCharts
+        days={sampleDays}
+        preferences={{
+          weightTracking: false,
+          bodyFatTracking: false,
+          nutritionTracking: false,
+          stepsTracking: false,
+          walkingDistance: false,
+          trainingTracking: false,
+          sleepDuration: false,
+          restingHeartRate: false,
+        }}
+      />,
+    );
+    expect(filteredHtml).not.toContain("Вага і жир");
+    expect(filteredHtml).not.toContain("Харчування");
+    expect(filteredHtml).not.toContain("Кроки");
+    expect(filteredHtml).not.toContain("Рух і тренування");
+    expect(filteredHtml).not.toContain("Тривалість сну");
+    expect(filteredHtml).not.toContain("Пульс у спокої");
+  });
+
+  it("persists hidden series toggles in localStorage across remounts", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ measurements: [], days: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })));
+    const sampleDays = [
+      day("2026-09-01", { weightKg: 80, bodyFatPercent: 18, caloriesKcal: 2100, proteinG: 140, fatG: 70, carbsG: 200 }),
+      day("2026-09-02", { weightKg: 79.8, bodyFatPercent: 17.9, caloriesKcal: 2000, proteinG: 135, fatG: 65, carbsG: 190 }),
+    ];
+
+    const user = userEvent.setup();
+    const { unmount } = render(<HistoryCharts days={sampleDays} />);
+
+    const scaleFatBtn = screen.getByRole("button", { name: "Жир з ваги" });
+    const caloriesBtn = screen.getByRole("button", { name: "Калорії" });
+    expect(scaleFatBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(caloriesBtn.getAttribute("aria-pressed")).toBe("true");
+
+    await user.click(scaleFatBtn);
+    await user.click(caloriesBtn);
+
+    expect(scaleFatBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(caloriesBtn.getAttribute("aria-pressed")).toBe("false");
+    const saved = JSON.parse(window.localStorage.getItem("bodycast:history-hidden-series:v1") ?? "{}") as Record<string, string[]>;
+    expect(saved["weight-body-fat"]).toContain("scaleBodyFatPercent");
+    expect(saved.nutrition).toContain("caloriesKcal");
+
+    unmount();
+
+    // Remount simulates page reload / returning weeks later
+    render(<HistoryCharts days={sampleDays} />);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Жир з ваги" }).getAttribute("aria-pressed")).toBe("false");
+      expect(screen.getByRole("button", { name: "Калорії" }).getAttribute("aria-pressed")).toBe("false");
+    });
+    expect(document.querySelector('[data-line="scaleBodyFatPercent"]')).toBeNull();
+    expect(document.querySelector('[data-line="caloriesKcal"]')).toBeNull();
+    expect(document.querySelector('[data-line="weightKg"]')).not.toBeNull();
+  });
+
+  it("renders walking speed alongside steps when enabled and hides it when walkingSpeedSync is off", () => {
+    const sampleDays = [
+      day("2026-09-01", { steps: 9500, averageWalkingSpeedKmh: 4.8 }),
+      day("2026-09-02", { steps: 11200, averageWalkingSpeedKmh: 5.1 }),
+    ];
+
+    const withSpeed = renderToStaticMarkup(<HistoryCharts days={sampleDays} />);
+    expect(withSpeed).toContain("Кроки і швидкість ходьби");
+    expect(withSpeed).toContain('data-line="steps"');
+    expect(withSpeed).toContain('data-line="averageWalkingSpeedKmh"');
+
+    const withoutSpeed = renderToStaticMarkup(
+      <HistoryCharts days={sampleDays} preferences={{ restingHeartRate: true, sleepDuration: true, walkingSpeedSync: false }} />,
+    );
+    expect(withoutSpeed).toContain(">Кроки</h3>");
+    expect(withoutSpeed).toContain('data-line="steps"');
+    expect(withoutSpeed).not.toContain('data-line="averageWalkingSpeedKmh"');
+  });
+
+  it("renders net work hours without an average line and opens Work modal from button or chart click", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ measurements: [], days: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })));
+    const onOpenWork = vi.fn();
+    const sampleDays = [
+      { ...day("2026-09-01"), workMinutes: 450 },
+      { ...day("2026-09-02"), workMinutes: 480 },
+    ];
+
+    const user = userEvent.setup();
+    render(<HistoryCharts days={sampleDays} onOpenWork={onOpenWork} />);
+
+    expect(screen.getByRole("heading", { name: "Робота" })).toBeTruthy();
+    expect(document.querySelector('[data-line="workHours"]')).not.toBeNull();
+    // Only net work hours — no period average line on the Work chart.
+    expect(document.querySelector('[data-line="workAverageHours"]')).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "+ Робота" }));
+    expect(onOpenWork).toHaveBeenCalledWith();
+
+    const workCard = document.getElementById("history-chart-work")!;
+    const workChart = workCard.querySelector("[data-chart]") as HTMLElement;
+    await user.click(workChart);
+    expect(onOpenWork).toHaveBeenCalledWith("2026-09-01");
+
+    cleanup();
+    const hiddenHtml = renderToStaticMarkup(
+      <HistoryCharts
+        days={sampleDays}
+        preferences={{ restingHeartRate: true, sleepDuration: true, workTracking: false }}
+        onOpenWork={onOpenWork}
+      />,
+    );
+    expect(hiddenHtml).not.toContain('id="history-chart-work"');
   });
 });

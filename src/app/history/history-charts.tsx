@@ -1,17 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   CartesianGrid,
-  Legend,
   Line,
   LineChart,
-  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import {
+  BeatingHeartIcon,
+  BodyScaleIcon,
+  MovementBarbellIcon,
+  NutritionDonutIcon,
+  SleepMoonIcon,
+  StepsFootprintsIcon,
+  WorkBriefcaseIcon,
+} from "@/components/dashboard/dashboard-icons";
+import { isCalendarDate } from "@/modules/days/day.schema";
 import {
   buildWeightBodyFatChartRows,
   type InBodyTrendAnchor,
@@ -41,6 +49,8 @@ function minutesToHours(value: number | null | undefined): number | null {
 
 type Series = {
   key: string;
+  /** Group key for interactive legend toggling (e.g. multiple modelBodyFat segments share one toggle). */
+  toggleGroup?: string;
   label: string;
   unit: string;
   color: string;
@@ -105,9 +115,63 @@ export function todayAgainstAverageNote(input: { todayValue: number | null; aver
     : `Today ${today} ${unit} · ${delta} ${unit} ${side} the period average of ${avg} ${unit}`;
 }
 
-function HistoryLineChart({
+const HIDDEN_SERIES_STORAGE_KEY = "bodycast:history-hidden-series:v1";
+const hiddenSeriesListeners = new Set<() => void>();
+
+function subscribeHiddenSeries(listener: () => void): () => void {
+  hiddenSeriesListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === HIDDEN_SERIES_STORAGE_KEY) listener();
+  };
+  if (typeof window !== "undefined") window.addEventListener("storage", onStorage);
+  return () => {
+    hiddenSeriesListeners.delete(listener);
+    if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
+}
+
+function readPersistedHiddenSnapshot(chartId: string): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_SERIES_STORAGE_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return "";
+    const list = (parsed as Record<string, unknown>)[chartId];
+    if (!Array.isArray(list)) return "";
+    const clean = list.filter((item): item is string => typeof item === "string");
+    return clean.length > 0 ? JSON.stringify(clean) : "";
+  } catch {
+    return "";
+  }
+}
+
+function writePersistedHiddenGroups(chartId: string, groups: ReadonlySet<string>) {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(HIDDEN_SERIES_STORAGE_KEY);
+    const current = raw ? (JSON.parse(raw) as unknown) : null;
+    const map: Record<string, string[]> = current && typeof current === "object" && !Array.isArray(current)
+      ? { ...(current as Record<string, string[]>) }
+      : {};
+    if (groups.size === 0) {
+      delete map[chartId];
+    } else {
+      map[chartId] = [...groups];
+    }
+    window.localStorage.setItem(HIDDEN_SERIES_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota/privacy mode failures.
+  }
+  for (const listener of hiddenSeriesListeners) listener();
+}
+
+const HistoryLineChart = memo(function HistoryLineChart({
+  chartId,
   title,
   description,
+  icon,
+  headerAction,
   days,
   series,
   tone,
@@ -115,55 +179,173 @@ function HistoryLineChart({
   loading = false,
   locale,
   footer = null,
+  onPointClick,
 }: {
+  chartId: string;
   title: string;
   description: string;
+  icon?: ReactNode;
+  headerAction?: ReactNode;
   days: Array<Record<string, unknown>>;
   series: Series[];
-  tone: "body" | "heart" | "nutrition" | "sleep" | "steps" | "movement";
+  tone: "body" | "heart" | "nutrition" | "sleep" | "steps" | "movement" | "work";
   dualAxis?: boolean;
   loading?: boolean;
   locale: Locale;
   footer?: string | null;
+  onPointClick?: (date: string) => void;
 }) {
-  const leftAxisSeries = series.find(({ yAxisId }) => yAxisId === "left")
-    ?? series.find(({ yAxisId }) => yAxisId === undefined)
+  const uk = locale === "uk";
+  const hiddenSnapshot = useSyncExternalStore(
+    subscribeHiddenSeries,
+    () => readPersistedHiddenSnapshot(chartId),
+    () => "",
+  );
+  const hiddenGroups = useMemo<ReadonlySet<string>>(() => {
+    if (!hiddenSnapshot) return new Set();
+    try {
+      const parsed = JSON.parse(hiddenSnapshot) as unknown;
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((item): item is string => typeof item === "string"))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  }, [hiddenSnapshot]);
+
+  const legendItems = useMemo(() => {
+    const seen = new Set<string>();
+    const items: Array<{ group: string; label: string; color: string; unit: string; dashed: boolean }> = [];
+    for (const item of series) {
+      if (item.legend === false) continue;
+      const group = item.toggleGroup ?? item.key;
+      if (seen.has(group)) continue;
+      seen.add(group);
+      items.push({
+        group,
+        label: item.label,
+        color: item.color,
+        unit: item.unit,
+        dashed: Boolean(item.strokeDasharray),
+      });
+    }
+    return items;
+  }, [series]);
+
+  const effectiveHiddenGroups = useMemo(() => {
+    if (hiddenGroups.size === 0 || legendItems.length <= 1) return new Set<string>();
+    const validHidden = new Set(
+      legendItems.filter((item) => hiddenGroups.has(item.group)).map((item) => item.group),
+    );
+    // Safety guard: never allow persisted preferences to hide every line in a chart.
+    if (validHidden.size >= legendItems.length) {
+      validHidden.delete(legendItems[0]!.group);
+    }
+    return validHidden;
+  }, [hiddenGroups, legendItems]);
+
+  const toggleSeriesGroup = (group: string) => {
+    const next = new Set(effectiveHiddenGroups);
+    if (next.has(group)) {
+      next.delete(group);
+      writePersistedHiddenGroups(chartId, next);
+      return;
+    }
+    // Keep at least one visible series so the chart never becomes blank by accident.
+    const visibleCount = legendItems.filter((item) => !next.has(item.group)).length;
+    if (visibleCount <= 1) return;
+    next.add(group);
+    writePersistedHiddenGroups(chartId, next);
+  };
+
+  const visibleSeries = useMemo(
+    () => series.filter((item) => !effectiveHiddenGroups.has(item.toggleGroup ?? item.key)),
+    [effectiveHiddenGroups, series],
+  );
+
+  const leftAxisSeries = visibleSeries.find(({ yAxisId }) => yAxisId === "left")
+    ?? visibleSeries.find(({ yAxisId }) => yAxisId === undefined)
+    ?? series.find(({ yAxisId }) => yAxisId === "left")
     ?? series[0];
-  const rightAxisSeries = series.find(({ yAxisId }) => yAxisId === "right");
-  if (loading) {
+  const rightAxisSeries = visibleSeries.find(({ yAxisId }) => yAxisId === "right")
+    ?? series.find(({ yAxisId }) => yAxisId === "right");
+  const hasAnyData = series.some(({ key }) => days.some((day) => typeof day[key] === "number"));
+
+  if (loading && !hasAnyData) {
     return (
-      <article className={styles.chartCard} data-tone={tone}>
-        <ChartHeading title={title} description={description} />
+      <article id={`history-chart-${chartId}`} className={styles.chartCard} data-tone={tone}>
+        <ChartHeading title={title} description={description} icon={icon} action={headerAction} />
         {dualAxis && <div className={styles.axisUnitsPlaceholder} aria-hidden="true" />}
-        <div className={styles.chartCanvasPlaceholder} aria-hidden="true" />
+        <div className={`${styles.chartCanvasPlaceholder} ${styles.shimmerBlock}`} aria-hidden="true" />
       </article>
     );
   }
-  if (!series.some(({ key }) => days.some((day) => typeof day[key] === "number"))) {
+  if (!hasAnyData) {
     return (
-      <article className={styles.chartCard} data-tone={tone}>
-        <ChartHeading title={title} description={description} />
-        <div className={styles.chartEmpty}>{locale === "uk" ? "За цей період даних немає" : "No data for this period"}</div>
+      <article id={`history-chart-${chartId}`} className={styles.chartCard} data-tone={tone}>
+        <ChartHeading title={title} description={description} icon={icon} action={headerAction} />
+        <div className={styles.chartEmpty}>{uk ? "За цей період даних немає" : "No data for this period"}</div>
       </article>
     );
   }
 
   return (
-    <article className={styles.chartCard} data-tone={tone}>
-      <ChartHeading title={title} description={description} />
+    <article
+      id={`history-chart-${chartId}`}
+      className={styles.chartCard}
+      data-tone={tone}
+      data-clickable={onPointClick ? "true" : undefined}
+      data-updating={loading ? "true" : undefined}
+    >
+      <ChartHeading title={title} description={description} icon={icon} action={headerAction} />
       {dualAxis && leftAxisSeries && rightAxisSeries && (
-        <div className={styles.axisUnits} aria-label={locale === "uk" ? "Одиниці лівої та правої осей" : "Left and right axis units"}>
-          <span>
-            <i aria-hidden="true" style={{ backgroundColor: leftAxisSeries.color }} />{locale === "uk" ? "Ліва вісь" : "Left axis"} · {leftAxisSeries.unit}
+        <div className={styles.axisUnits} aria-label={uk ? "Одиниці лівої та правої осей" : "Left and right axis units"}>
+          <span title={uk ? `Ліва вісь Y: ${leftAxisSeries.label} (${leftAxisSeries.unit})` : `Left Y axis: ${leftAxisSeries.label} (${leftAxisSeries.unit})`}>
+            <i aria-hidden="true" style={{ backgroundColor: leftAxisSeries.color }} />{uk ? "Ліва вісь" : "Left axis"} · {leftAxisSeries.unit}
           </span>
-          <span>
-            <i aria-hidden="true" style={{ backgroundColor: rightAxisSeries.color }} />{locale === "uk" ? "Права вісь" : "Right axis"} · {rightAxisSeries.unit}
+          <span title={uk ? `Права вісь Y: ${rightAxisSeries.label} (${rightAxisSeries.unit})` : `Right Y axis: ${rightAxisSeries.label} (${rightAxisSeries.unit})`}>
+            <i aria-hidden="true" style={{ backgroundColor: rightAxisSeries.color }} />{uk ? "Права вісь" : "Right axis"} · {rightAxisSeries.unit}
           </span>
+        </div>
+      )}
+      {legendItems.length > 1 && (
+        <div className={styles.seriesToggles} role="group" aria-label={uk ? `Лінії графіка «${title}»` : `${title} series toggles`}>
+          {legendItems.map((item) => {
+            const active = !effectiveHiddenGroups.has(item.group);
+            return (
+              <button
+                key={item.group}
+                type="button"
+                className={styles.seriesChip}
+                aria-pressed={active}
+                data-active={active ? "true" : "false"}
+                title={active
+                  ? (uk ? `Приховати лінію «${item.label}» (${item.unit}) — зберігається в браузері` : `Hide "${item.label}" (${item.unit}) — saved in browser`)
+                  : (uk ? `Показати лінію «${item.label}» (${item.unit})` : `Show "${item.label}" (${item.unit})`)}
+                onClick={() => toggleSeriesGroup(item.group)}
+              >
+                <i
+                  aria-hidden="true"
+                  className={item.dashed ? styles.seriesSwatchDashed : styles.seriesSwatch}
+                  style={{ ["--swatch-color" as string]: item.color }}
+                />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
         </div>
       )}
       <div className={styles.chartCanvas}>
         <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-          <LineChart data={days} margin={{ top: 10, right: dualAxis ? 6 : 4, left: 4, bottom: 4 }} accessibilityLayer>
+          <LineChart
+            data={days}
+            margin={{ top: 10, right: dualAxis ? 6 : 4, left: 4, bottom: 4 }}
+            accessibilityLayer
+            onClick={onPointClick ? (state) => {
+              const label = typeof state?.activeLabel === "string" ? state.activeLabel : null;
+              if (label && isCalendarDate(label)) onPointClick(label);
+            } : undefined}
+          >
             <CartesianGrid stroke="var(--line)" strokeDasharray="4 5" vertical={false} />
             <XAxis
               dataKey="date"
@@ -199,20 +381,14 @@ function HistoryLineChart({
               labelFormatter={(label) => longDate(String(label), locale)}
               formatter={(value, name) => {
                 const item = series.find(({ label }) => label === name);
-                const intlLocale = locale === "uk" ? "uk-UA" : "en-US";
+                const intlLocale = uk ? "uk-UA" : "en-US";
                 const formatted = typeof value === "number"
                   ? formatMetric(value, intlLocale)
                   : String(value);
                 return [`${formatted} ${item?.unit ?? ""}`.trim(), String(name)];
               }}
             />
-            {series.length > 1 && (
-              <Legend
-                wrapperStyle={{ color: "var(--text-secondary)", fontSize: "12px", paddingTop: "10px" }}
-                formatter={(value) => <span style={{ color: "var(--text-secondary)" }}>{value}</span>}
-              />
-            )}
-            {series.map(({
+            {visibleSeries.map(({
               key, label, color, yAxisId, strokeWidth = 2.4, strokeDasharray, dot = true,
               connectNulls = true, lineless = false, legend = true,
             }) => (
@@ -235,29 +411,75 @@ function HistoryLineChart({
           </LineChart>
         </ResponsiveContainer>
       </div>
-      {footer && <p className={styles.chartFooter}>{footer}</p>}
+      {footer && (
+        <p
+          className={styles.chartFooter}
+          title={uk ? "Порівняння сьогоднішнього значення із середнім за вибраний діапазон" : "Today's reading compared against the selected period average"}
+        >
+          {footer}
+        </p>
+      )}
     </article>
   );
-}
+});
 
-function ChartHeading({ title, description }: { title: string; description: string }) {
+function ChartHeading({ title, description, icon, action }: {
+  title: string;
+  description: string;
+  icon?: ReactNode;
+  action?: ReactNode;
+}) {
   return (
-    <div className={styles.chartHeading}>
-      <h3>{title}</h3>
-      <p>{description}</p>
+    <div className={styles.chartHeadingBar}>
+      <div className={styles.chartHeadingRow}>
+        {icon}
+        <div className={styles.chartHeading}>
+          <h3>{title}</h3>
+          <p>{description}</p>
+        </div>
+      </div>
+      {action && <div className={styles.chartHeadingAction}>{action}</div>}
     </div>
   );
 }
 
 const ALL_ON = HEALTH_SYNC_PREFERENCE_DEFAULTS;
 
-export function HistoryCharts({ days, range = 30, loading = false, preferences = ALL_ON }: { days: Array<HistoryChartDay | DailyMetricDto>; range?: HistoryRange; loading?: boolean; preferences?: Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration"> & Partial<Pick<HealthSyncPreferences, "bodyFatTracking">> }) {
+export type HistoryChartsPreferences = Pick<HealthSyncPreferences, "restingHeartRate" | "sleepDuration">
+  & Partial<Pick<HealthSyncPreferences, "weightTracking" | "bodyFatTracking" | "nutritionTracking" | "stepsTracking" | "walkingDistance" | "walkingSpeedSync" | "trainingTracking" | "workTracking" | "heartRate">>;
+
+export const HistoryCharts = memo(function HistoryCharts({
+  days,
+  range = 30,
+  loading = false,
+  preferences = ALL_ON,
+  onOpenWork,
+}: {
+  days: Array<HistoryChartDay | DailyMetricDto>;
+  range?: HistoryRange;
+  loading?: boolean;
+  preferences?: HistoryChartsPreferences;
+  onOpenWork?: (date?: string) => void;
+}) {
   const { locale } = useI18n();
   const uk = locale === "uk";
   const today = todayInCalendarTimeZone();
   const [inbodyAnchors, setInbodyAnchors] = useState<InBodyTrendAnchor[]>([]);
 
+  const showWeight = preferences.weightTracking !== false;
+  const showBodyFat = showWeight && preferences.bodyFatTracking !== false;
+  const showNutrition = preferences.nutritionTracking !== false;
+  const showSteps = preferences.stepsTracking !== false;
+  const showWalkingDistance = showSteps && preferences.walkingDistance !== false;
+  const showWalkingSpeed = showSteps && preferences.walkingSpeedSync !== false;
+  const showTraining = preferences.trainingTracking !== false;
+  const showMovement = showWalkingDistance || showTraining;
+  const showSleep = preferences.sleepDuration !== false;
+  const showRestingHeartRate = preferences.heartRate !== false && preferences.restingHeartRate !== false;
+  const showWorkPref = preferences.workTracking !== false;
+
   useEffect(() => {
+    if (!showBodyFat) return;
     const controller = new AbortController();
     fetch("/api/v1/profile/body-composition-reference-measurements", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
@@ -274,10 +496,11 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
         if (!controller.signal.aborted) setInbodyAnchors([]);
       });
     return () => controller.abort();
-  }, []);
+  }, [showBodyFat]);
 
   const [modelDays, setModelDays] = useState<ModelBodyFatDay[]>([]);
   useEffect(() => {
+    if (!showBodyFat) return;
     const controller = new AbortController();
     const modelToday = todayInCalendarTimeZone();
     const query = new URLSearchParams({ to: modelToday, includePending: "true" });
@@ -288,7 +511,6 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
         const body = await response.json() as {
           days?: Array<{ date: string; fatMassKg: number | null; endWeightKg: number | null }>;
         };
-        // Model fat percentage is the persisted fat-mass to weight ratio; a missing input stays null, not zero.
         return (body.days ?? []).map((day) => ({
           date: day.date,
           modelBodyFatPercent: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0
@@ -303,41 +525,52 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
         if (!controller.signal.aborted) setModelDays([]);
       });
     return () => controller.abort();
-  }, [range]);
-  const projectedDays: HistoryChartDay[] = days.map((day) => ({
-    date: day.date,
-    weightKg: day.weightKg,
-    bodyFatPercent: day.bodyFatPercent,
-    caloriesKcal: day.caloriesKcal,
-    proteinG: day.proteinG,
-    fatG: day.fatG,
-    carbsG: day.carbsG,
-    steps: day.steps,
-    walkingDistanceKm: day.walkingDistanceKm,
-    sleepMinutes: day.sleepMinutes ?? null,
-    restingHeartRateLatest: "restingHeartRateLatest" in day ? day.restingHeartRateLatest : day.restingHeartRate?.latestBpm ?? null,
-    totalWorkoutMinutes: day.totalWorkoutMinutes,
-    workoutEventCount: "workoutEventCount" in day ? day.workoutEventCount : day.trainingDayFact?.eventCount ?? (day.workoutSource === "workouts" ? day.workouts.length : 0),
-  }));
-  const chronologicalDays = projectedDays.sort((left, right) => left.date.localeCompare(right.date));
-  const sleepAverageHours = meanOfPresent(chronologicalDays.map((day) => minutesToHours(day.sleepMinutes)));
-  const restingAverageBpm = meanOfPresent(chronologicalDays.map((day) => day.restingHeartRateLatest));
-  const todayRow = chronologicalDays.find((day) => day.date === today);
+  }, [range, showBodyFat]);
+
+  const chronologicalDays = useMemo(() => (
+    days
+      .map((day): HistoryChartDay => ({
+        date: day.date,
+        weightKg: day.weightKg,
+        bodyFatPercent: day.bodyFatPercent,
+        caloriesKcal: day.caloriesKcal,
+        proteinG: day.proteinG,
+        fatG: day.fatG,
+        carbsG: day.carbsG,
+        steps: day.steps,
+        averageWalkingSpeedKmh: day.averageWalkingSpeedKmh ?? null,
+        walkingDistanceKm: day.walkingDistanceKm,
+        workMinutes: "workMinutes" in day ? (day.workMinutes ?? null) : null,
+        sleepMinutes: day.sleepMinutes ?? null,
+        restingHeartRateLatest: "restingHeartRateLatest" in day ? day.restingHeartRateLatest : day.restingHeartRate?.latestBpm ?? null,
+        totalWorkoutMinutes: day.totalWorkoutMinutes,
+        workoutEventCount: "workoutEventCount" in day ? day.workoutEventCount : day.trainingDayFact?.eventCount ?? (day.workoutSource === "workouts" ? day.workouts.length : 0),
+      }))
+      .sort((left, right) => left.date.localeCompare(right.date))
+  ), [days]);
+
+  const sleepAverageHours = useMemo(() => meanOfPresent(chronologicalDays.map((day) => minutesToHours(day.sleepMinutes))), [chronologicalDays]);
+  const restingAverageBpm = useMemo(() => meanOfPresent(chronologicalDays.map((day) => day.restingHeartRateLatest)), [chronologicalDays]);
+  const todayRow = useMemo(() => chronologicalDays.find((day) => day.date === today), [chronologicalDays, today]);
   const firstObservedDate = chronologicalDays[0]?.date ?? today;
   const from = range === "all" ? firstObservedDate : rangeStartDate(range, today);
-  const byDate = new Map(chronologicalDays.map((day) => [day.date, day]));
-  const movementTraining = [];
-  for (let date = from; date <= today; date = addCalendarDays(date, 1)) {
-    const day = byDate.get(date);
-    const eventCount = day?.workoutEventCount ?? 0;
-    movementTraining.push({
-      date,
-      walkingDistanceKm: day?.walkingDistanceKm ?? null,
-      totalWorkoutMinutes: day?.totalWorkoutMinutes ?? (eventCount === 0 ? 0 : null),
-    });
-  }
 
-  const bodyFat = buildWeightBodyFatChartRows({
+  const movementTraining = useMemo(() => {
+    const byDate = new Map(chronologicalDays.map((day) => [day.date, day]));
+    const rows = [];
+    for (let date = from; date <= today; date = addCalendarDays(date, 1)) {
+      const day = byDate.get(date);
+      const eventCount = day?.workoutEventCount ?? 0;
+      rows.push({
+        date,
+        walkingDistanceKm: day?.walkingDistanceKm ?? null,
+        totalWorkoutMinutes: day?.totalWorkoutMinutes ?? (eventCount === 0 ? 0 : null),
+      });
+    }
+    return rows;
+  }, [chronologicalDays, from, today]);
+
+  const bodyFat = useMemo(() => buildWeightBodyFatChartRows({
     days: chronologicalDays.map((day) => ({
       date: day.date,
       weightKg: day.weightKg,
@@ -347,14 +580,15 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
     anchors: inbodyAnchors,
     from,
     to: today,
-  });
+  }), [chronologicalDays, from, inbodyAnchors, modelDays, today]);
+
   const bodyFatRows = bodyFat.rows as Array<Record<string, unknown>>;
-  const showBodyFat = preferences.bodyFatTracking !== false;
-  const allBodyFatSeries: Series[] = [
+  const allBodyFatSeries: Series[] = useMemo(() => [
     { key: "weightKg", label: uk ? "Вага" : "Weight", unit: "kg", color: "#4db890", yAxisId: "left" },
     { key: "scaleBodyFatPercent", label: uk ? "Жир з ваги" : "Scale body fat", unit: "%", color: "#b45f45", yAxisId: "right", dot: false },
     ...bodyFat.modelSegmentIndexes.map((index, position) => ({
       key: `modelBodyFat${index}`,
+      toggleGroup: "modelBodyFat",
       label: uk ? "Модель від InBody" : "Model from InBody",
       unit: "%",
       color: "#6fb3d9",
@@ -372,43 +606,112 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
       lineless: true,
       connectNulls: false,
     },
-  ];
-  // Body fat off: only the weight line, on the left axis; the stored body fat and InBody points are not drawn.
+  ], [bodyFat.modelSegmentIndexes, uk]);
+
   const bodyFatSeries = showBodyFat ? allBodyFatSeries : allBodyFatSeries.slice(0, 1);
   const hasInBody = bodyFat.hasInBody;
 
+  const restingChartDays = useMemo(
+    () => chronologicalDays.map((day) => ({ ...day, restingAverageBpm })),
+    [chronologicalDays, restingAverageBpm],
+  );
+  const sleepChartDays = useMemo(
+    () => chronologicalDays.map((day) => ({
+      date: day.date,
+      sleepHours: minutesToHours(day.sleepMinutes),
+      sleepAverageHours,
+    })),
+    [chronologicalDays, sleepAverageHours],
+  );
+  const workChartDays = useMemo(
+    () => chronologicalDays.map((day) => ({
+      date: day.date,
+      workHours: minutesToHours(day.workMinutes),
+    })),
+    [chronologicalDays],
+  );
+  const stepsSeries = useMemo(() => {
+    const list: Series[] = [
+      { key: "steps", label: uk ? "Кроки" : "Steps", unit: uk ? "кроків" : "steps", color: "#5b69c9", yAxisId: showWalkingSpeed ? "left" : undefined },
+    ];
+    if (showWalkingSpeed) {
+      list.push({
+        key: "averageWalkingSpeedKmh",
+        label: uk ? "Швидкість ходьби" : "Walking speed",
+        unit: uk ? "км/год" : "km/h",
+        color: "#38b2ac",
+        yAxisId: "right",
+        strokeWidth: 2.2,
+        strokeDasharray: "6 4",
+        dot: false,
+      });
+    }
+    return list;
+  }, [showWalkingSpeed, uk]);
+  const movementSeries = useMemo(() => {
+    const list: Series[] = [];
+    if (showWalkingDistance) {
+      list.push({ key: "walkingDistanceKm", label: uk ? "Ходьба" : "Walking", unit: "km", color: "#168ca3", yAxisId: showTraining ? "left" : undefined });
+    }
+    if (showTraining) {
+      list.push({ key: "totalWorkoutMinutes", label: uk ? "Тренування" : "Training", unit: "min", color: "#bf5b45", yAxisId: showWalkingDistance ? "right" : undefined });
+    }
+    return list;
+  }, [showTraining, showWalkingDistance, uk]);
+
+  const showWorkChart = showWorkPref && (Boolean(onOpenWork) || workChartDays.some((row) => typeof row.workHours === "number"));
+  const visibleChartCount = [showWeight, showRestingHeartRate, showNutrition, showSleep, showSteps, showMovement, showWorkChart].filter(Boolean).length;
+  if (visibleChartCount === 0) return null;
+
   return (
-    <section className={styles.chartsSection} aria-labelledby="charts-heading" aria-busy={loading}>
-      <div className={styles.chartsTitle}>
+    <section
+      className={`${styles.chartsSection} ${styles.bandContainer}`}
+      data-band="trends"
+      aria-label={uk ? "Графіки історії" : "History charts"}
+      aria-busy={loading}
+    >
+      <div className={styles.bandHeader}>
         <div>
-          <p className={styles.eyebrow}>{uk ? "Лише фактичні дані" : "Actual data only"}</p>
-          <h2 id="charts-heading">{uk ? "Графіки" : "Charts"}</h2>
+          <p className={styles.bandEyebrow}>{uk ? "Динаміка показників" : "Metrics overview"}</p>
+          <h2 className={styles.bandTitle}>{uk ? "Тренди за період" : "Period trends"}</h2>
         </div>
+        <span
+          className={styles.bandHint}
+          title={uk ? "Натисніть на чіп у легенді графіка, щоб приховати або показати лінію; вибір зберігається в браузері" : "Click any legend chip to hide or show a series; saved in your browser"}
+        >
+          {uk ? "Клік по легенді зберігає видимість ліній" : "Legend toggles save automatically"}
+        </span>
       </div>
-      <div className={styles.chartsGrid}>
-        <HistoryLineChart
-          tone="body"
-          loading={loading}
-          title={showBodyFat ? (uk ? "Вага і жир" : "Weight & body fat") : (uk ? "Вага" : "Weight")}
-          description={!showBodyFat ? (uk ? "Маса тіла · кг" : "Body weight · kg") : hasInBody
-            ? (uk
-              ? "Маса тіла · кг; жир з ваги · % і модель від точки InBody · %"
-              : "Body weight · kg; scale body fat · % and the model from each InBody point · %")
-            : (uk
-              ? "Маса тіла · кг; жир з ваги · %. Лінія моделі з'явиться після InBody."
-              : "Body weight · kg; scale body fat · %. A model line appears after an InBody.")}
-          days={bodyFatRows}
-          dualAxis={showBodyFat}
-          locale={locale}
-          series={bodyFatSeries}
-        />
-        {preferences.restingHeartRate && (
+      <div className={styles.chartsGrid} data-single={visibleChartCount === 1 ? "true" : undefined}>
+        {showWeight && (
           <HistoryLineChart
+            chartId="weight-body-fat"
+            tone="body"
+            loading={loading}
+            icon={<BodyScaleIcon title={uk ? "Тіло: динаміка ваги та жирової маси" : "Body: weight and body fat trend"} />}
+            title={showBodyFat ? (uk ? "Вага і жир" : "Weight & body fat") : (uk ? "Вага" : "Weight")}
+            description={!showBodyFat ? (uk ? "Маса тіла · кг" : "Body weight · kg") : hasInBody
+              ? (uk
+                ? "Маса тіла · кг; жир з ваги · % і модель від точки InBody · %"
+                : "Body weight · kg; scale body fat · % and the model from each InBody point · %")
+              : (uk
+                ? "Маса тіла · кг; жир з ваги · %. Лінія моделі з'явиться після InBody."
+                : "Body weight · kg; scale body fat · %. A model line appears after an InBody.")}
+            days={bodyFatRows}
+            dualAxis={showBodyFat}
+            locale={locale}
+            series={bodyFatSeries}
+          />
+        )}
+        {showRestingHeartRate && (
+          <HistoryLineChart
+            chartId="resting-heart-rate"
             tone="heart"
             loading={loading}
+            icon={<BeatingHeartIcon bpm={restingAverageBpm} title={uk ? "Пульс у спокої за вибраний період" : "Resting heart rate trend"} />}
             title={uk ? "Пульс у спокої" : "Resting heart rate"}
             description={uk ? "Останнє значення кожного дня · bpm" : "Latest value on each day · bpm"}
-            days={chronologicalDays.map((day) => ({ ...day, restingAverageBpm }))}
+            days={restingChartDays}
             locale={locale}
             footer={todayAgainstAverageNote({ todayValue: todayRow?.restingHeartRateLatest ?? null, average: restingAverageBpm, unit: "bpm", uk })}
             series={[
@@ -417,41 +720,43 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
             ]}
           />
         )}
-        <HistoryLineChart
-          tone="nutrition"
-          loading={loading}
-          title={uk ? "Харчування" : "Nutrition"}
-          description={uk ? "Калорії · ккал та макронутрієнти · г" : "Calories · kcal and macros · g"}
-          days={chronologicalDays}
-          dualAxis
-          locale={locale}
-          series={[
-            {
-              key: "caloriesKcal",
-              label: uk ? "Калорії" : "Calories",
-              unit: "kcal",
-              color: "#e07a2f",
-              yAxisId: "right",
-              strokeWidth: 2.8,
-              strokeDasharray: "7 4",
-              dot: false,
-            },
-            { key: "proteinG", label: uk ? "Білки" : "Protein", unit: "g", color: "#d4a017", yAxisId: "left" },
-            { key: "fatG", label: uk ? "Жири" : "Fat", unit: "g", color: "#b45f9b", yAxisId: "left" },
-            { key: "carbsG", label: uk ? "Вуглеводи" : "Carbs", unit: "g", color: "#1aabb8", yAxisId: "left" },
-          ]}
-        />
-        {preferences.sleepDuration && (
+        {showNutrition && (
           <HistoryLineChart
+            chartId="nutrition"
+            tone="nutrition"
+            loading={loading}
+            icon={<NutritionDonutIcon title={uk ? "Харчування: калорії та макронутрієнти за період" : "Nutrition: calories and macros trend"} />}
+            title={uk ? "Харчування" : "Nutrition"}
+            description={uk ? "Калорії · ккал та макронутрієнти · г" : "Calories · kcal and macros · g"}
+            days={chronologicalDays}
+            dualAxis
+            locale={locale}
+            series={[
+              {
+                key: "caloriesKcal",
+                label: uk ? "Калорії" : "Calories",
+                unit: "kcal",
+                color: "#e07a2f",
+                yAxisId: "right",
+                strokeWidth: 2.8,
+                strokeDasharray: "7 4",
+                dot: false,
+              },
+              { key: "proteinG", label: uk ? "Білки" : "Protein", unit: "g", color: "#d4a017", yAxisId: "left" },
+              { key: "fatG", label: uk ? "Жири" : "Fat", unit: "g", color: "#b45f9b", yAxisId: "left" },
+              { key: "carbsG", label: uk ? "Вуглеводи" : "Carbs", unit: "g", color: "#1aabb8", yAxisId: "left" },
+            ]}
+          />
+        )}
+        {showSleep && (
+          <HistoryLineChart
+            chartId="sleep-duration"
             tone="sleep"
             loading={loading}
+            icon={<SleepMoonIcon title={uk ? "Тривалість сну за ночами" : "Nightly sleep duration trend"} />}
             title={uk ? "Тривалість сну" : "Sleep duration"}
             description={uk ? "Загальний сон за ніч · години (wake date)" : "Total sleep per night · hours (wake date)"}
-            days={chronologicalDays.map((day) => ({
-              date: day.date,
-              sleepHours: minutesToHours(day.sleepMinutes),
-              sleepAverageHours,
-            }))}
+            days={sleepChartDays}
             locale={locale}
             footer={todayAgainstAverageNote({ todayValue: minutesToHours(todayRow?.sleepMinutes), average: sleepAverageHours, unit: uk ? "год" : "h", uk })}
             series={[
@@ -473,35 +778,76 @@ export function HistoryCharts({ days, range = 30, loading = false, preferences =
             ]}
           />
         )}
-        <HistoryLineChart
-          tone="steps"
-          loading={loading}
-          title={uk ? "Кроки" : "Steps"}
-          description={uk ? "Кількість кроків за день" : "Daily step count"}
-          days={chronologicalDays}
-          locale={locale}
-          series={[{ key: "steps", label: uk ? "Кроки" : "Steps", unit: uk ? "кроків" : "steps", color: "#5b69c9" }]}
-        />
-        <HistoryLineChart
-          tone="movement"
-          loading={loading}
-          title={uk ? "Рух і тренування" : "Movement & training"}
-          description={uk ? "Дистанція ходьби (де немає вимірювання — оцінка за кроками) та сумарна тривалість тренувань" : "Walking distance (estimated from steps where not measured) and total workout duration"}
-          days={movementTraining}
-          dualAxis
-          locale={locale}
-          series={[
-            { key: "walkingDistanceKm", label: uk ? "Ходьба" : "Walking", unit: "km", color: "#168ca3", yAxisId: "left" },
-            {
-              key: "totalWorkoutMinutes",
-              label: uk ? "Тренування" : "Training",
-              unit: "min",
-              color: "#bf5b45",
-              yAxisId: "right",
-            },
-          ]}
-        />
+        {showSteps && (
+          <HistoryLineChart
+            chartId="steps"
+            tone="steps"
+            loading={loading}
+            icon={<StepsFootprintsIcon title={uk ? "Кроки та швидкість ходьби за період" : "Steps and walking speed trend"} />}
+            title={showWalkingSpeed ? (uk ? "Кроки і швидкість ходьби" : "Steps & walking speed") : (uk ? "Кроки" : "Steps")}
+            description={showWalkingSpeed
+              ? (uk ? "Кількість кроків за день та середня швидкість ходьби · км/год" : "Daily step count and average walking speed · km/h")
+              : (uk ? "Кількість кроків за день" : "Daily step count")}
+            days={chronologicalDays}
+            dualAxis={showWalkingSpeed}
+            locale={locale}
+            series={stepsSeries}
+          />
+        )}
+        {showMovement && (
+          <HistoryLineChart
+            chartId="movement-training"
+            tone="movement"
+            loading={loading}
+            icon={<MovementBarbellIcon title={uk ? "Рух і тренування за період" : "Movement and workout duration trend"} />}
+            title={showWalkingDistance && showTraining
+              ? (uk ? "Рух і тренування" : "Movement & training")
+              : showTraining
+                ? (uk ? "Тренування" : "Training")
+                : (uk ? "Ходьба" : "Walking")}
+            description={showWalkingDistance && showTraining
+              ? (uk ? "Дистанція ходьби (де немає вимірювання — оцінка за кроками) та сумарна тривалість тренувань" : "Walking distance (estimated from steps where not measured) and total workout duration")
+              : showTraining
+                ? (uk ? "Сумарна тривалість тренувань · хв" : "Total workout duration · min")
+                : (uk ? "Дистанція ходьби · км" : "Walking distance · km")}
+            days={movementTraining}
+            dualAxis={showWalkingDistance && showTraining}
+            locale={locale}
+            series={movementSeries}
+          />
+        )}
+        {showWorkChart && (
+          <HistoryLineChart
+            chartId="work"
+            tone="work"
+            loading={loading}
+            icon={<WorkBriefcaseIcon title={uk ? "Робоча активність за період" : "Occupational work hours trend"} />}
+            title={uk ? "Робота" : "Work"}
+            description={onOpenWork
+              ? (uk ? "Чисті робочі години за день (без перерв) · клік по дню відкриває редагування" : "Net work hours per day (excluding breaks) · click a day to edit")
+              : (uk ? "Чисті робочі години за день (без перерв)" : "Net work hours per day (excluding breaks)")}
+            headerAction={onOpenWork ? (
+              <button
+                type="button"
+                className={styles.chartActionButton}
+                title={uk ? "Додати або змінити робочі проміжки за будь-який день" : "Add or edit work intervals for any day"}
+                onClick={() => onOpenWork()}
+              >
+                {uk ? "+ Робота" : "+ Work"}
+              </button>
+            ) : undefined}
+            days={workChartDays}
+            locale={locale}
+            onPointClick={onOpenWork ? (date) => onOpenWork(date) : undefined}
+            series={[{
+              key: "workHours",
+              label: uk ? "Робота" : "Work",
+              unit: uk ? "год" : "h",
+              color: "#3fa7a3",
+            }]}
+          />
+        )}
       </div>
     </section>
   );
-}
+});

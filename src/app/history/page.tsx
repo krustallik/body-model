@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { HistoryClient } from "./history-client";
 import { isLocalDemoMode } from "@/modules/demo/local-demo-mode";
+import { isCalendarDate } from "@/modules/days/day.schema";
 import { HISTORY_MAX_PAGE } from "@/modules/days/history-pagination";
 
 export const metadata: Metadata = {
@@ -21,5 +22,14 @@ export default async function HistoryPage({ searchParams }: { searchParams: Hist
     ? Number(params.page)
     : 1;
   const initialPage = Number.isSafeInteger(pageValue) && pageValue > 0 ? Math.min(pageValue, HISTORY_MAX_PAGE) : 1;
-  return <HistoryClient demoMode={isLocalDemoMode()} initialRange={initialRange} initialPage={initialPage} />;
+  const rawSignalDate = typeof params.signalDate === "string" ? params.signalDate : undefined;
+  const initialSignalDate = rawSignalDate && isCalendarDate(rawSignalDate) ? rawSignalDate : undefined;
+  return (
+    <HistoryClient
+      demoMode={isLocalDemoMode()}
+      initialRange={initialRange}
+      initialPage={initialPage}
+      initialSignalDate={initialSignalDate}
+    />
+  );
 }

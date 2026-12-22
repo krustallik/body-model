@@ -13,6 +13,8 @@
 .bodyIcon { color: var(--health-body, #4db890); }
 .nutritionIcon { color: var(--health-nutrition, #d4a017); }
 .movementIcon { color: var(--health-movement, #8794ff); }
+.stepsIcon { color: var(--health-steps, #6b7be0); }
+.workIcon { color: #3fa7a3; }
 .sleepIcon { color: var(--health-sleep, #7b6cc9); }
 
 .heartIcon {
@@ -52,6 +54,26 @@
   transform-box: view-box;
   transform-origin: 12px 15px;
   animation: armsExtend 2.1s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+/* Walking steps: alternating left/right stride pulse */
+.stepLeft {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: footStride 1.8s ease-in-out infinite;
+}
+
+.stepRight {
+  transform-box: fill-box;
+  transform-origin: 50% 50%;
+  animation: footStride 1.8s ease-in-out 0.9s infinite;
+}
+
+/* Work briefcase: steady ticking minute hand */
+.workClockHand {
+  transform-box: view-box;
+  transform-origin: 12px 12.2px;
+  animation: donutRotate 6s linear infinite;
 }
 
 /* Sleep moon + rising Zzz */
@@ -130,6 +152,11 @@
   42%, 58% { transform: scaleY(2); }
 }
 
+@keyframes footStride {
+  0%, 100% { opacity: 0.42; transform: translateY(1.2px) scale(0.92); }
+  30%, 50% { opacity: 1; transform: translateY(-1.2px) scale(1.06); }
+}
+
 @keyframes moonRock {
   0%, 100% { transform: rotate(-10deg); }
   50% { transform: rotate(10deg); }
@@ -167,6 +194,9 @@
   .nutritionIcon:hover .donutSvg,
   .barbellGroup,
   .lifterArms,
+  .stepLeft,
+  .stepRight,
+  .workClockHand,
   .moonBody,
   .sleepZ1,
   .sleepZ2,

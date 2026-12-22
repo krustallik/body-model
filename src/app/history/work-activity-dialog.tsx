@@ -1,6 +1,8 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DashboardDatePicker } from "@/components/dashboard/dashboard-date-picker";
+import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { OccupationalCategoryDescriptions, WorkCategoryHelper } from "@/components/work-category-helper";
 import { useI18n } from "@/i18n/i18n-provider";
@@ -29,13 +31,15 @@ const emptyValues: WorkIntervalFormValues = {
   breakMinutes: 30,
 };
 
-export function WorkActivityDialog({ date, onClose, onChanged }: {
+export function WorkActivityDialog({ date, onDateChange, onClose, onChanged }: {
   date: string;
+  onDateChange?: (nextDate: string) => void;
   onClose: () => void;
   onChanged?: () => void | Promise<void>;
 }) {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
+  const today = todayInCalendarTimeZone();
   const number = new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 0 });
   const decimal = new Intl.NumberFormat(intlLocale, { maximumFractionDigits: 1 });
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -120,7 +124,21 @@ export function WorkActivityDialog({ date, onClose, onChanged }: {
             <h2>{uk ? "Робочі проміжки" : "Work intervals"}</h2>
             <p className={styles.workSubhead}>{intervals.length > 0 ? (uk ? `${formatDuration(totalMinutes, locale)} загалом` : `${formatDuration(totalMinutes, locale)} total`) : (uk ? "Підтвердженої робочої активності немає" : "No confirmed work activity")}</p>
           </div>
-          <button className={styles.closeButton} type="button" aria-label={uk ? "Закрити робочу активність" : "Close work activity"} onClick={onClose}>×</button>
+          <div className={styles.dialogHeaderRight}>
+            {onDateChange && (
+              <DashboardDatePicker
+                selectedDate={date}
+                todayDate={today}
+                intlLocale={intlLocale}
+                uk={uk}
+                onSelectDate={(nextDate) => {
+                  setEditor(null);
+                  onDateChange(nextDate);
+                }}
+              />
+            )}
+            <button className={styles.closeButton} type="button" aria-label={uk ? "Закрити робочу активність" : "Close work activity"} onClick={onClose}>×</button>
+          </div>
         </div>
 
         {error && <div className={styles.formError} role="alert">{error}</div>}

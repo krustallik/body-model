@@ -112,7 +112,7 @@
 
 .tableWrap table {
   width: 100%;
-  min-width: 78rem;
+  min-width: max-content;
   border-collapse: collapse;
   font-variant-numeric: tabular-nums;
 }
@@ -742,6 +742,7 @@
 .chartCard[data-tone="sleep"] { --chart-accent: var(--health-sleep); }
 .chartCard[data-tone="steps"] { --chart-accent: var(--health-steps); }
 .chartCard[data-tone="movement"] { --chart-accent: #168ca3; }
+.chartCard[data-tone="work"] { --chart-accent: #3fa7a3; }
 .chartCard:nth-child(3) { grid-column: auto; }
 .chartHeading h3 { font-size: 1.04rem; letter-spacing: -0.02em; }
 .chartHeading p { min-height: 1.25rem; margin-top: 0.35rem; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.45; }
@@ -901,3 +902,665 @@
 }
 
 .chartFooter { margin: 0.55rem 0 0; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.4; }
+
+/* Dynamic History polish aligned with Dashboard visual language */
+.brand { display: grid; color: var(--ink); font-size: 1.05rem; font-weight: 700; line-height: 1; text-decoration: none; }
+.brand span { margin-top: 0.3rem; color: var(--muted); font-size: 0.8125rem; font-weight: 600; letter-spacing: 0.06em; }
+
+.unifiedHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+  padding: 0.25rem 0 1.05rem;
+  margin-bottom: 1.15rem;
+  border-bottom: 1px solid var(--line);
+}
+.headerTitleBlock { display: grid; gap: 0.25rem; min-width: 0; }
+.unifiedHeader h1 {
+  margin: 0;
+  font-size: clamp(1.5rem, 2.5vw, 2.05rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.headerControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+.headerControls .rangeSwitch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  padding: 0.2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--surface-1);
+}
+.headerControls .rangeSwitch button {
+  min-width: 3.1rem;
+  min-height: 2.15rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 0.45rem;
+  font-size: 0.82rem;
+}
+.headerControls .primaryButton {
+  min-height: 2.55rem;
+  padding: 0.48rem 0.95rem;
+  border-radius: 0.65rem;
+  font-size: 0.85rem;
+}
+
+.chartsGrid[data-single="true"] { grid-template-columns: minmax(0, 1fr); }
+.chartHeadingRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.68rem;
+  min-width: 0;
+}
+.chartCard[data-updating="true"] .chartCanvas,
+.chartCard[data-updating="true"] .signalBody {
+  opacity: 0.55;
+  transition: opacity 180ms ease;
+}
+
+.seriesToggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.6rem;
+}
+.seriesChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  min-height: 1.75rem;
+  padding: 0.16rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity var(--ease), border-color var(--ease), background-color var(--ease), transform var(--ease);
+}
+.seriesChip:hover { border-color: var(--border-strong); }
+.seriesChip:active { transform: var(--press); }
+.seriesChip:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.seriesChip[data-active="false"] {
+  opacity: 0.44;
+  background: var(--inset);
+  color: var(--muted);
+}
+.seriesSwatch,
+.seriesSwatchDashed {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.16rem;
+  border-radius: 99px;
+  background: var(--swatch-color, var(--primary));
+}
+.seriesSwatchDashed {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--swatch-color, var(--primary)) 0 4px,
+    transparent 4px 7px
+  );
+}
+
+.shimmerBlock {
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--elevated) 50%, var(--surface-2) 75%);
+  background-size: 200% 100%;
+  animation: historyShimmer 1.25s ease-in-out infinite;
+}
+
+.signalBody {
+  min-height: 20rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  transition: opacity 180ms ease;
+}
+.signalContent {
+  animation: historyFade 200ms ease-out both;
+}
+.inlineEffBadge {
+  display: inline-block;
+  margin-inline-start: 0.45rem;
+  padding: 0.1rem 0.42rem;
+  border-radius: 99px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--health-sleep) 18%, var(--surface-1));
+  border: 1px solid color-mix(in srgb, var(--health-sleep) 35%, var(--border));
+  vertical-align: 0.08rem;
+}
+
+.panelHeader .secondaryButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.panelHeader .secondaryButton[data-spinning="true"] svg {
+  animation: historySpin 700ms linear infinite;
+}
+
+.tableDateCell,
+.dayCardDateGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.dateSelectBtn {
+  padding: 0.15rem 0.35rem;
+  margin-inline-start: -0.35rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+.dateSelectBtn:hover {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary-strong);
+}
+.dateSelectBtn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.dayDashboardLink {
+  display: inline-grid;
+  place-items: center;
+  width: 1.55rem;
+  height: 1.55rem;
+  border-radius: 0.4rem;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-decoration: none;
+  transition: color var(--ease), border-color var(--ease), background-color var(--ease);
+}
+.dayDashboardLink:hover {
+  color: var(--ink);
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+.dayDashboardLink:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.tableWrap tbody tr[data-selected-signal="true"] {
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface-2)) !important;
+}
+.tableWrap tbody tr[data-selected-signal="true"] td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.dayCard[data-selected-signal="true"] {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+@keyframes historyShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@keyframes historyFade {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+@keyframes historySpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@media (max-width: 620px) {
+  .unifiedHeader {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.7rem;
+    padding: 0.25rem 0 0.85rem;
+  }
+  .unifiedHeader h1 { font-size: clamp(1.38rem, 6.2vw, 1.7rem); }
+  .headerControls { width: 100%; }
+  .headerControls .rangeSwitch { width: 100%; }
+  .headerControls .rangeSwitch button { flex: 1; min-width: 0; padding-inline: 0.2rem; }
+  .headerControls .primaryButton { width: 100%; }
+  .heartRateDayHeader { flex-direction: column; align-items: stretch; gap: 0.65rem; }
+  .signalBody { min-height: 15rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmerBlock,
+  .signalContent,
+  .panelHeader .secondaryButton[data-spinning="true"] svg {
+    animation: none;
+  }
+  .seriesChip,
+  .dateSelectBtn,
+  .dayDashboardLink,
+  .signalBody,
+  .kpiTile {
+    transition: none;
+  }
+}
+
+/* Cohesive History Architecture: KPI Strip, Analytical Bands & Enriched Table */
+.kpiStrip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 1.25rem;
+  transition: opacity 180ms ease;
+}
+.kpiStrip[data-updating="true"] { opacity: 0.62; }
+
+.kpiTile {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.8rem 0.95rem;
+  text-align: left;
+  color: var(--ink);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: 0.78rem;
+  font: inherit;
+  cursor: pointer;
+  transition: border-color var(--ease), background-color var(--ease), transform var(--ease);
+}
+.kpiTile[data-tone="body"] { --tile-accent: var(--health-body); }
+.kpiTile[data-tone="nutrition"] { --tile-accent: #e07a2f; }
+.kpiTile[data-tone="steps"] { --tile-accent: var(--health-steps, #6b7be0); }
+.kpiTile[data-tone="sleep"] { --tile-accent: var(--health-sleep); }
+.kpiTile[data-tone="heart"] { --tile-accent: var(--health-heart); }
+.kpiTile[data-tone="movement"] { --tile-accent: #bf5b45; }
+
+.kpiTile:hover {
+  border-color: color-mix(in srgb, var(--tile-accent, var(--primary)) 45%, var(--border));
+  background: color-mix(in srgb, var(--tile-accent, var(--primary)) 7%, var(--surface-1));
+}
+.kpiTile:active { transform: var(--press); }
+.kpiTile:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.kpiLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.kpiLabel i {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--tile-accent, var(--primary));
+  flex: 0 0 auto;
+}
+.kpiValue {
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.kpiSub {
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bandContainer {
+  margin: 0 0 1.35rem;
+  padding: 1.05rem;
+  background: var(--inset, #0b0e0f);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 75%, var(--border));
+  border-radius: 0.95rem;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 3%, transparent);
+}
+.bandContainer[data-band="signals"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--health-sleep) 9%, var(--inset, #0b0e0f)) 0%,
+    var(--inset, #0b0e0f) 45%
+  );
+  border-color: color-mix(in srgb, var(--health-sleep) 28%, var(--border));
+}
+.bandContainer[data-band="trends"] {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--primary) 8%, var(--inset, #0b0e0f)) 0%,
+    var(--inset, #0b0e0f) 38%
+  );
+  border-color: color-mix(in srgb, var(--primary) 26%, var(--border));
+}
+.bandContainer .chartCard,
+.bandContainer .dailySignals .heartRateDayCard {
+  background: color-mix(in srgb, var(--surface-2) 72%, var(--surface-1));
+  border-color: color-mix(in srgb, var(--border-strong) 70%, var(--border));
+  border-top: 2px solid color-mix(in srgb, var(--chart-accent, var(--signal-accent, var(--primary))) 55%, var(--border));
+  box-shadow: 0 4px 16px rgb(0 0 0 / 26%);
+}
+.bandContainer .dailySignals {
+  margin: 0;
+}
+.dailySignals[data-single="true"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 821px) {
+  .chartsGrid > .chartCard:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+.chartHeadingBar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.chartHeadingAction {
+  flex: 0 0 auto;
+}
+.chartActionButton {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.68rem;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, #3fa7a3 45%, var(--border));
+  background: color-mix(in srgb, #3fa7a3 14%, var(--surface-2));
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease), transform var(--ease);
+}
+.chartActionButton:hover {
+  background: color-mix(in srgb, #3fa7a3 24%, var(--surface-2));
+  border-color: #3fa7a3;
+}
+.chartActionButton:active { transform: var(--press); }
+.chartActionButton:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.chartCard[data-clickable="true"] .chartCanvas {
+  cursor: pointer;
+}
+
+.headerSubtleButton,
+.headerIconButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 2.55rem;
+  padding: 0.4rem 0.78rem;
+  border: 1px solid var(--border);
+  border-radius: 0.65rem;
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color var(--ease), background-color var(--ease), border-color var(--ease), transform var(--ease);
+}
+.headerIconButton {
+  width: 2.55rem;
+  padding: 0;
+}
+.headerSubtleButton:hover,
+.headerIconButton:hover {
+  color: var(--ink);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+}
+.headerSubtleButton:active,
+.headerIconButton:active { transform: var(--press); }
+.headerSubtleButton:focus-visible,
+.headerIconButton:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.headerIconButton:disabled { opacity: 0.45; cursor: not-allowed; }
+.headerIconButton[data-spinning="true"] svg {
+  animation: historySpin 700ms linear infinite;
+}
+
+.dialogHeaderRight {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.dialogActionGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-inline-start: auto;
+}
+.deleteOutlineButton {
+  padding: 0.62rem 0.9rem;
+  border: 1px solid color-mix(in srgb, var(--danger-strong) 42%, var(--border));
+  border-radius: 0.7rem;
+  background: transparent;
+  color: var(--danger-strong);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease);
+}
+.deleteOutlineButton:hover {
+  background: var(--danger-soft);
+  border-color: var(--danger-strong);
+}
+.deleteOutlineButton:disabled { opacity: 0.45; cursor: not-allowed; }
+.formGrid[data-loading="true"] { opacity: 0.55; }
+.bandHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding-bottom: 0.85rem;
+  margin-bottom: 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+.bandEyebrow {
+  margin: 0 0 0.2rem;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.bandTitle {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.bandHint {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 99px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.signalTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.latestFallbackBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1rem 0.45rem;
+  border-radius: 99px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--primary-strong);
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface-2));
+  border: 1px solid color-mix(in srgb, var(--primary) 38%, var(--border));
+}
+
+.colDot {
+  display: inline-block;
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-inline-end: 0.32rem;
+  border-radius: 50%;
+  vertical-align: 0.06rem;
+  flex: 0 0 auto;
+}
+.weekdayTag {
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: lowercase;
+}
+.workPresenceDot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
+  flex: 0 0 auto;
+}
+
+.cellBarTrack {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 3.5rem;
+  height: 0.28rem;
+  margin-top: 0.32rem;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--border-strong) 55%, var(--inset));
+  overflow: hidden;
+}
+.cellBarFill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-radius: inherit;
+  background: #e07a2f;
+}
+.cellBarOverflow {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  border-radius: inherit;
+  background: #e5484d;
+  box-shadow: 0 0 6px color-mix(in srgb, #e5484d 55%, transparent);
+}
+
+.workoutPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.18rem 0.52rem;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 13%, var(--surface-2));
+  color: var(--primary-strong);
+  font: inherit;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease), transform var(--ease);
+}
+.workoutPill:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
+  border-color: var(--primary);
+}
+.workoutPill:active { transform: var(--press); }
+.workoutPill:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.tableWrap .actions button {
+  padding: 0.3rem 0.52rem;
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  background: var(--surface-2);
+  font-size: 0.78rem;
+}
+.tableWrap .actions button:hover {
+  border-color: var(--border-strong);
+  background: var(--elevated);
+}
+.tableWrap .actions .deleteButton {
+  border-color: color-mix(in srgb, var(--danger-strong) 28%, var(--border));
+}
+
+.tableSummaryBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 1rem;
+  padding: 0.85rem 1.25rem;
+  background: var(--surface-2);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.tableSummaryLabel {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.tableSummaryValues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+.tableSummaryChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.58rem;
+  border-radius: 99px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.tableSummaryChip i {
+  width: 0.42rem;
+  height: 0.42rem;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.tableSummaryChip strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.daySummary dt {
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (max-width: 620px) {
+  .kpiStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .kpiTile { padding: 0.68rem 0.78rem; }
+  .kpiValue { font-size: 1.08rem; }
+  .bandContainer { padding: 0.78rem; border-radius: 0.82rem; }
+  .bandHeader { padding-bottom: 0.65rem; margin-bottom: 0.7rem; }
+  .tableSummaryBar { padding: 0.75rem 0.85rem; }
+}

@@ -420,6 +420,34 @@ describe("Dashboard activity and priority cards", () => {
     expect(modelUrls.some((url) => url.includes("includePending=true"))).toBe(true);
   });
 
+  it("shows walking-speed fallback without extra labels when today has no speed record", async () => {
+    const today = todayInCalendarTimeZone();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/dashboard")) {
+        return Response.json({
+          today: { date: today, weightKg: 86.2, bodyFatPercent: null, averageWalkingSpeedKmh: null },
+          todayTrainingDay: emptyTrainingDayFact(today),
+          recentDays: [],
+          recentTrainingDays: [],
+          hasToday: true,
+          lastSync: { at: null, status: null },
+          restingHeartRate: { latestBpm: null, timestamp: null },
+          sleep: null,
+          walkingSpeedFallbackKmh: 5.15,
+        });
+      }
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response(null, { status: 404 });
+    }));
+
+    render(<DashboardClient demoMode />);
+    await screen.findByText("No work intervals recorded today.");
+    const speedRow = screen.getByText("Average Walking Speed").closest("div");
+    expect(speedRow?.querySelector("strong")?.textContent).toBe(formatMetric(5.15, "en-US"));
+    expect(speedRow?.querySelector("span")?.textContent).toBe("km/h");
+  });
+
   it("lets the user stop waiting for Garmin from the Dashboard", async () => {
     const requests: Array<{ url: string; method: string; body: string | null }> = [];
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

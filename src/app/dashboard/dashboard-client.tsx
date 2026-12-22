@@ -359,7 +359,9 @@ export function DashboardClient({ demoMode = false }: { demoMode?: boolean } = {
                       : dashboard.today?.totalWorkoutMinutes ?? 0)
                     : key === "bodyFatPercent"
                       ? inbodyBodyFatLatest
-                      : dashboard.today?.[key] ?? null;
+                      : key === "averageWalkingSpeedKmh"
+                        ? (dashboard.today?.averageWalkingSpeedKmh ?? dashboard.walkingSpeedFallbackKmh ?? null)
+                        : dashboard.today?.[key] ?? null;
                   return (
                     <div className={styles.metricRow} key={key}>
                       <dt>{label}</dt>

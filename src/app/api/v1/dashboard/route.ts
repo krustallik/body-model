@@ -12,6 +12,7 @@ import { maskDashboardForPreferences } from "@/modules/days/health-preferences-m
 import { applyNutritionSourceToDays } from "@/modules/nutrition-source/nutrition-source.service";
 import { diaryOnlyDailyMetric } from "@/modules/days/diary-only-day";
 import { loadDistanceEstimateContext, withWalkingDistanceEstimate } from "@/modules/days/walking-distance-estimate";
+import { resolveDashboardWalkingSpeedKmh } from "@/modules/days/dashboard-walking-speed";
 import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { profileRepository } from "@/modules/profile/profile.repository";
 
@@ -66,10 +67,29 @@ export async function GET(request: Request): Promise<Response> {
       masked.recentDays.map((day) => withWalkingDistanceEstimate(day, estimate)),
       { window: { from: recentFrom, to: date }, makeMissingDay: diaryOnlyDailyMetric });
     const selectedRecentDays = [...nutritionDays].sort((left, right) => right.date.localeCompare(left.date));
+    const selectedToday = selectedRecentDays.find((day) => day.date === date) ?? null;
+    const walkingSpeedEnabled = healthSyncPreferences.stepsTracking !== false
+      && healthSyncPreferences.walkingSpeedSync !== false;
+    let walkingSpeedFallbackKmh: number | null = null;
+    if (walkingSpeedEnabled
+      && (selectedToday?.averageWalkingSpeedKmh ?? null) === null
+      && typeof dailyMetricRepository.walkingSpeedHistory === "function") {
+      const speedContext = await dailyMetricRepository.walkingSpeedHistory(
+        addCalendarDays(date, -30),
+        addCalendarDays(date, -1),
+      );
+      walkingSpeedFallbackKmh = resolveDashboardWalkingSpeedKmh({
+        date,
+        todaySpeedKmh: null,
+        history: speedContext.observations,
+        earliestRecordedDate: speedContext.earliestRecordedDate,
+      });
+    }
     return Response.json({
       ...masked,
-      today: selectedRecentDays.find((day) => day.date === date) ?? null,
+      today: selectedToday,
       recentDays: selectedRecentDays,
+      ...(walkingSpeedFallbackKmh !== null ? { walkingSpeedFallbackKmh } : {}),
       healthSyncPreferences,
     });
   } catch {

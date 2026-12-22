@@ -544,6 +544,39 @@ export class DailyMetricRepository {
     return this.trainingFacts.forDate(date);
   }
 
+  async walkingSpeedHistory(from: string, to: string): Promise<{
+    observations: Array<{ date: string; averageWalkingSpeedKmh: number | null }>;
+    earliestRecordedDate: string | null;
+  }> {
+    const [rows, earliest] = await Promise.all([
+      this.client.dailyHealthData.findMany({
+        where: {
+          profileId: this.profileId,
+          date: { gte: from, lte: to },
+          averageWalkingSpeedKmh: { not: null },
+        },
+        select: { date: true, averageWalkingSpeedKmh: true },
+        orderBy: { date: "asc" },
+      }),
+      this.client.dailyHealthData.findFirst({
+        where: {
+          profileId: this.profileId,
+          date: { lte: to },
+          averageWalkingSpeedKmh: { not: null },
+        },
+        select: { date: true },
+        orderBy: { date: "asc" },
+      }),
+    ]);
+    return {
+      observations: rows.map((row) => ({
+        date: row.date,
+        averageWalkingSpeedKmh: decimalToNumber(row.averageWalkingSpeedKmh),
+      })),
+      earliestRecordedDate: earliest?.date ?? null,
+    };
+  }
+
   async trainingDayFactsForRange(from: string, to: string): Promise<TrainingDayFact[]> {
     const dayCount = inclusiveCalendarDayCount(from, to);
     if (dayCount === null || dayCount > MAX_MATERIALIZED_TRAINING_DAY_RANGE_DAYS) {

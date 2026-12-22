@@ -59,11 +59,15 @@ export function maskChartDayForPreferences(day: HistoryChartDay, preferences: Ma
 }
 
 export function maskDashboardForPreferences(dashboard: DashboardDto, preferences: MaskPreferences): DashboardDto {
+  const walkingSpeedAllowed = preferences.stepsTracking !== false && preferences.walkingSpeedSync !== false;
   return {
     ...dashboard,
     today: dashboard.today ? maskDayForPreferences(dashboard.today, preferences) : null,
     recentDays: dashboard.recentDays.map((day) => maskDayForPreferences(day, preferences)),
     restingHeartRate: preferences.restingHeartRate ? dashboard.restingHeartRate : { latestBpm: null, timestamp: null },
     sleep: maskSleepSummary(dashboard.sleep, preferences),
+    ...(dashboard.walkingSpeedFallbackKmh !== undefined
+      ? { walkingSpeedFallbackKmh: walkingSpeedAllowed ? dashboard.walkingSpeedFallbackKmh : null }
+      : {}),
   };
 }

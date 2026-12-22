@@ -9,6 +9,7 @@ const dailyMetricRepository = vi.hoisted(() => ({
   listWithTrainingFacts: vi.fn(),
   latestUpdatedAt: vi.fn(),
   latestRestingHeartRate: vi.fn(),
+  walkingSpeedHistory: vi.fn(),
   create: vi.fn(),
   update: vi.fn(),
   delete: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock("@/modules/days/day.repository", () => ({
     listWithTrainingFacts = dailyMetricRepository.listWithTrainingFacts;
     latestUpdatedAt = dailyMetricRepository.latestUpdatedAt;
     latestRestingHeartRate = dailyMetricRepository.latestRestingHeartRate;
+    walkingSpeedHistory = dailyMetricRepository.walkingSpeedHistory;
   },
 }));
 vi.mock("@/modules/health/sleep.repository", () => ({
@@ -66,6 +68,7 @@ describe("GET /api/v1/dashboard", () => {
     Object.values(sleepRepository).forEach((mock) => mock.mockReset());
     dailyMetricRepository.latestUpdatedAt.mockResolvedValue(null);
     dailyMetricRepository.latestRestingHeartRate.mockResolvedValue({ latestBpm: null, timestamp: null });
+    dailyMetricRepository.walkingSpeedHistory.mockResolvedValue({ observations: [], earliestRecordedDate: null });
     dailyMetricRepository.listWithTrainingFacts.mockResolvedValue({ days: [], trainingDays: [] });
     sleepRepository.latestCompleted.mockResolvedValue(null);
   });
@@ -184,5 +187,38 @@ describe("GET /api/v1/dashboard", () => {
     };
 
     expect(await read(unifiedRowsOn)).toEqual(await read(unifiedRowsOff));
+  });
+
+  it("computes walkingSpeedFallbackKmh from prior 30-day history when today has no speed", async () => {
+    dailyMetricRepository.listWithTrainingFacts.mockResolvedValue({
+      days: [day("2026-08-22", { averageWalkingSpeedKmh: null })],
+      trainingDays: [emptyTrainingDay("2026-08-22")],
+    });
+    dailyMetricRepository.walkingSpeedHistory.mockResolvedValue({
+      observations: [
+        { date: "2026-07-25", averageWalkingSpeedKmh: 4.8 },
+        { date: "2026-08-21", averageWalkingSpeedKmh: 5.2 },
+      ],
+      earliestRecordedDate: "2026-07-01",
+    });
+
+    const body = await (await GET(new Request(url))).json();
+
+    expect(dailyMetricRepository.walkingSpeedHistory).toHaveBeenCalledWith("2026-07-23", "2026-08-21");
+    expect(body.today.averageWalkingSpeedKmh).toBeNull();
+    expect(body.walkingSpeedFallbackKmh).toBe(5);
+  });
+
+  it("skips walkingSpeedHistory query when today already has a walking speed", async () => {
+    dailyMetricRepository.listWithTrainingFacts.mockResolvedValue({
+      days: [day("2026-08-22", { averageWalkingSpeedKmh: 5.1 })],
+      trainingDays: [emptyTrainingDay("2026-08-22")],
+    });
+
+    const body = await (await GET(new Request(url))).json();
+
+    expect(dailyMetricRepository.walkingSpeedHistory).not.toHaveBeenCalled();
+    expect(body.today.averageWalkingSpeedKmh).toBe(5.1);
+    expect(body.walkingSpeedFallbackKmh).toBeUndefined();
   });
 });

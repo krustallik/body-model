@@ -14,6 +14,8 @@ export interface DashboardDto {
   };
   restingHeartRate: { latestBpm: number | null; timestamp: string | null };
   sleep: NightlySleepSummaryDto | null;
+  /** Fallback average walking speed (km/h) over the recent 7/14/30-day window when today has no speed record. */
+  walkingSpeedFallbackKmh?: number | null;
   /** Which optional HealthSync fields are on; absent means all of them. */
   healthSyncPreferences?: HealthSyncPreferences;
 }

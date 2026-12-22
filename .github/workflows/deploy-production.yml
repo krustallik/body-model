@@ -508,9 +508,9 @@ jobs:
               echo "::error::A prior CI image transfer path already exists; inspect it before retrying."; exit 1;
             }
             CI_IMAGE_TRANSFER_ATTEMPTED=1
-            scp -P "$SSH_PORT" -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-              -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 "$BODYCAST_CI_IMAGE_TAR" \
-              "$SSH_USER@$SSH_HOST:$REMOTE_IMAGE_TAR"
+            scp -P "$SSH_PORT" -O -i "$BODYCAST_SSH_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$BODYCAST_KNOWN_HOSTS" -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+              "$BODYCAST_CI_IMAGE_TAR" "$SSH_USER@$SSH_HOST:$REMOTE_IMAGE_TAR"
           }
           if [[ "$DEPLOY_MODE" == "blue-green-serving" || "$DEPLOY_MODE" == "migration-free-serving" || "$DEPLOY_MODE" == "online-inbody-serving" || "$DEPLOY_MODE" == "schema-ready-serving" ]]; then
             upload_ci_image

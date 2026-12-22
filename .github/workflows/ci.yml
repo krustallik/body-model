@@ -573,7 +573,7 @@ jobs:
         continue-on-error: true
         env:
           RELEASE_SHA: ${{ github.sha }}
-        run: docker save "bodycast-app:$RELEASE_SHA" "bodycast-migrator:$RELEASE_SHA" --output "$RUNNER_TEMP/bodycast-app-$RELEASE_SHA.tar"
+        run: docker save "bodycast-app:$RELEASE_SHA" "bodycast-migrator:$RELEASE_SHA" | gzip -6 > "$RUNNER_TEMP/bodycast-app-$RELEASE_SHA.tar"
 
       - name: Retain exact-SHA production image
         if: github.event_name == 'push'

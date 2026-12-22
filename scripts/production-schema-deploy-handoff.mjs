@@ -542,12 +542,14 @@ function buildHandoffWrite({
   lineageDigest,
   spawnState,
   provenance,
+  criticalTrees,
+  criticalFiles,
 }) {
   assertChangedPathEvidence(changedPaths, changedPathObjects);
   const trainingSessionContextRelease = provenance.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID;
   assertCriticalObjects(criticalObjects,
-    trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES : CRITICAL_TREES,
-    trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES : CRITICAL_FILES);
+    criticalTrees ?? (trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES : CRITICAL_TREES),
+    criticalFiles ?? (trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES : CRITICAL_FILES));
   const digest = compatibilityDigest({
     migrationOriginSha,
     deploySha,
@@ -730,22 +732,27 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
     const dynamicWorkoutRelease = marker.manifestId === DYNAMIC_WORKOUT_MANIFEST_ID;
     const trainingRelease = marker.manifestId === TRAINING_MUTATION_LEDGER_MANIFEST_ID;
     const trainingSessionContextRelease = marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID;
-    const contentBoundPaths = trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS
-      : authMultiuserRelease || v4Release || dynamicWorkoutRelease || trainingRelease ? Object.freeze({}) : CONTENT_BOUND_PATHS;
+    const appOnlyV3Release = authMultiuserRelease
+      || (trainingSessionContextRelease && (marker.state === "app-ready" || marker.state === "schema-applied"));
+    const contentBoundPaths = appOnlyV3Release || v4Release || dynamicWorkoutRelease || trainingRelease
+      ? Object.freeze({})
+      : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS : CONTENT_BOUND_PATHS;
     const unboundNonRuntimePath = dynamicWorkoutRelease ? DYNAMIC_WORKOUT_NON_RUNTIME_PATH
       : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH
       : undefined;
-    if (!authMultiuserRelease && !v4Release) {
+    if (!appOnlyV3Release && !v4Release) {
       assertCompatibleChangedPaths(changedPaths, changedPathObjects, contentBoundPaths, unboundNonRuntimePath);
     }
     assertCriticalObjects(criticalObjects,
       dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_TREES
-        : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES
-        : CRITICAL_TREES,
+        : appOnlyV3Release ? CRITICAL_TREES
+          : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES
+            : CRITICAL_TREES,
       dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_FILES
-        : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES
-        : CRITICAL_FILES);
-    if (isAncestor !== true && !authMultiuserRelease && !v4Release) reject("deploy candidate is not a descendant of the migration origin");
+        : appOnlyV3Release ? CRITICAL_FILES
+          : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES
+            : CRITICAL_FILES);
+    if (isAncestor !== true && !appOnlyV3Release && !v4Release) reject("deploy candidate is not a descendant of the migration origin");
     if (trainingRelease && marker.migrationOriginSha !== deploySha) {
       reject("Training handoff replay requires the exact same migration and app deploy SHA");
     }
@@ -757,7 +764,7 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
         changedPathObjects,
         criticalObjects,
       });
-      if (marker.compatibilityDigest !== recomputed && !authMultiuserRelease && !v4Release) {
+      if (marker.compatibilityDigest !== recomputed && !appOnlyV3Release && !v4Release) {
         reject("existing handoff does not match this deploy candidate");
       }
       return { action: "replay", marker, sourceDigest: observed.digest, compatibilityDigest: recomputed };
@@ -779,6 +786,14 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
       authorizationId: marker.authorizationId,
       lineageDigest: marker.lineageDigest,
       spawnState: marker.spawnState,
+      criticalTrees: dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_TREES
+        : appOnlyV3Release ? CRITICAL_TREES
+          : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_TREES
+            : CRITICAL_TREES,
+      criticalFiles: dynamicWorkoutRelease ? DYNAMIC_WORKOUT_CRITICAL_FILES
+        : appOnlyV3Release ? CRITICAL_FILES
+          : trainingSessionContextRelease ? TRAINING_SESSION_CONTEXT_CRITICAL_FILES
+            : CRITICAL_FILES,
     });
   }
   if (!provenanceMatches(marker, SCHEMA_DEPLOY_HANDOFF_PROVENANCE)) reject("marker authorization, lineage, or migration provenance does not match the admitted release");
@@ -858,13 +873,28 @@ export function validateTrainingMigrationSourceMarkerForHandoff(markerText, { li
   if (typeof repositoryPath !== "string" || repositoryPath.length === 0) {
     reject("Training app-ready predecessor compatibility requires the exact release repository");
   }
-  const compatibility = readCompatibilityForMarker(repositoryPath, marker, liveAppSha);
-  const expectedCompatibilityDigest = compatibilityDigest({
+  const appOnlyCompatibility = readCompatibilityForMarker(repositoryPath, marker, liveAppSha);
+  const appOnlyDigest = compatibilityDigest({
     migrationOriginSha: marker.migrationOriginSha,
     deploySha: liveAppSha,
-    ...compatibility,
+    ...appOnlyCompatibility,
   });
-  if (marker.compatibilityDigest !== expectedCompatibilityDigest) {
+  let matchesDigest = marker.compatibilityDigest === appOnlyDigest;
+  if (!matchesDigest) {
+    try {
+      const legacyCompatibility = readGitCompatibility(
+        repositoryPath, liveAppSha, marker.migrationOriginSha, TRAINING_SESSION_CONTEXT_MANIFEST_ID,
+      );
+      matchesDigest = marker.compatibilityDigest === compatibilityDigest({
+        migrationOriginSha: marker.migrationOriginSha,
+        deploySha: liveAppSha,
+        ...legacyCompatibility,
+      });
+    } catch {
+      matchesDigest = false;
+    }
+  }
+  if (!matchesDigest) {
     reject("Training app-ready predecessor compatibility digest does not match the exact live release");
   }
   return Object.freeze({ ...marker, digest: parsed.digest });
@@ -1090,12 +1120,12 @@ export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEM
 }
 
 function readCompatibilityForMarker(repo, marker, deploySha) {
-  if (marker.schemaVersion === 3 && marker.manifestId === AUTH_MULTIUSER_MANIFEST_ID
+  if (marker.schemaVersion === 3
+    && (marker.manifestId === AUTH_MULTIUSER_MANIFEST_ID || marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID)
     && (marker.state === "app-ready" || marker.state === "schema-applied")) {
     // App-only deployment proves compatibility against the live database schema
-    // and candidate health. It must not depend on retaining the completed Auth
-    // migration's old Git origin; the Auth-to-Training migration validator keeps
-    // its exact predecessor check for that separate legacy DDL path.
+    // and candidate health. It must not depend on retaining a completed
+    // migration's old Git origin or freezing src/public across later app releases.
     return {
       changedPaths: [],
       changedPathObjects: {},

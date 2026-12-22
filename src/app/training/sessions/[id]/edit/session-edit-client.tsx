@@ -1142,7 +1142,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     }
     if (current.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
       const weight = parseTrainingDecimal(draft.weightKg);
-      if (!Number.isFinite(weight) || weight <= 0) {
+      if (!Number.isFinite(weight) || weight < 0) {
         setError(uk ? "Вкажіть вагу." : "Enter weight.");
         return;
       }
@@ -1152,7 +1152,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       const isUnspecified = draft.bandNominalResistanceKg.trim() === ""
         && bandResistanceMayBeUnspecified(current.stableKey);
       const band = isUnspecified ? null : parseTrainingDecimal(draft.bandNominalResistanceKg);
-      if (!isUnspecified && (!Number.isFinite(band) || band! <= 0)) {
+      if (!isUnspecified && (!Number.isFinite(band) || band! < 0)) {
         setError(resistanceRequiredMessage(uk, current.stableKey, current.snapshotExerciseName));
         return;
       }

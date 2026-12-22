@@ -11,6 +11,7 @@ import {
   RESISTANCE,
 } from "@/modules/training/training.constants";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
+import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
 import type {
   ExerciseCatalogDto,
   StrengthSessionDto,
@@ -151,8 +152,8 @@ export function ManualRetrospectiveClient() {
       comment: comment.trim() || null,
     };
     if (selectedExercise.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
-      const value = Number(loadKg);
-      if (!Number.isFinite(value) || value <= 0) {
+      const value = parseTrainingDecimal(loadKg);
+      if (!Number.isFinite(value) || value < 0) {
         setError(uk ? "Вкажіть вагу підходу." : "Enter the set weight.");
         return;
       }
@@ -160,8 +161,8 @@ export function ManualRetrospectiveClient() {
     } else if (selectedExercise.resistanceType === RESISTANCE.RESISTANCE_BAND) {
       const isUnspecified = loadKg.trim() === ""
         && bandResistanceMayBeUnspecified(selectedExercise.stableKey);
-      const value = isUnspecified ? null : Number(loadKg);
-      if (!isUnspecified && (!Number.isFinite(value) || value! <= 0)) {
+      const value = isUnspecified ? null : parseTrainingDecimal(loadKg);
+      if (!isUnspecified && (!Number.isFinite(value) || value! < 0)) {
         setError(uk ? "Вкажіть номінальний опір стрічки." : "Enter the band's nominal resistance.");
         return;
       }
@@ -262,7 +263,7 @@ export function ManualRetrospectiveClient() {
           </label>
           {showLoad && <label className={styles.field}>
             <span>{loadLabel}</span>
-            <input type="number" min="0.01" max="1000" step="0.01" required={!optionalBandLoad} value={loadKg} onChange={(event) => setLoadKg(event.target.value)} />
+            <input type="number" min="0" max="1000" step="0.01" required={!optionalBandLoad} value={loadKg} onChange={(event) => setLoadKg(event.target.value)} />
           </label>}
           <label className={styles.field}>
             <span>{uk ? "RIR (необов’язково)" : "RIR (optional)"}</span>

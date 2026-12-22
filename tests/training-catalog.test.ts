@@ -82,8 +82,9 @@ describe("SEEDED_EXERCISE_NAMES", () => {
   it("assigns bodyweight and assistance categories by stable catalog identity", () => {
     for (const stableKey of [
       "pushup_handles", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench",
-      "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
-      "chair_sit_to_stand", "supported_shallow_reverse_lunge", "supported_standing_calf_raise",
+      "bulgarian_split_squat", "forward_dumbbell_lunge", "goblet_squat", "front_foot_elevated_split_squat",
+      "chair_sit_to_stand", "supported_shallow_reverse_lunge",
+      "single_leg_standing_calf_raise", "supported_standing_calf_raise",
     ]) expect(recommendedResistanceTypeForCatalogStableKey(stableKey)).toBe(RESISTANCE.BODYWEIGHT);
     for (const stableKey of [
       "standing_hip_abduction_short_loop_band",

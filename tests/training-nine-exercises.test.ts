@@ -50,7 +50,7 @@ describe("nine new Training exercises", () => {
       expect(lookupExternalLoadAccountingV1(item.key)).not.toBeNull();
       expect(config.resistanceType).not.toBe("bodyweight");
       expect(recommendedResistanceTypeForCatalogStableKey(item.key)).toBe(
-        item.key === "front_foot_elevated_split_squat"
+        item.key === "front_foot_elevated_split_squat" || item.key === "single_leg_standing_calf_raise"
           ? RESISTANCE.BODYWEIGHT
           : item.resistance === "band-nominal" ? RESISTANCE.RESISTANCE_BAND : RESISTANCE.EXTERNAL_WEIGHT,
       );

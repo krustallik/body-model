@@ -877,10 +877,10 @@ export function ExercisePane(props: ExercisePaneProps) {
   const weightValue = parseTrainingDecimal(paneDraft.weightKg);
   const bandValue = parseTrainingDecimal(paneDraft.bandNominalResistanceKg);
   const weightOk = exercise.resistanceType !== RESISTANCE.EXTERNAL_WEIGHT
-    || (Number.isFinite(weightValue) && weightValue > 0);
+    || (Number.isFinite(weightValue) && weightValue >= 0);
   const bandOk = exercise.resistanceType !== RESISTANCE.RESISTANCE_BAND
     || (bandResistanceMayBeUnspecified(exercise.stableKey) && paneDraft.bandNominalResistanceKg.trim() === "")
-    || (Number.isFinite(bandValue) && bandValue > 0);
+    || (Number.isFinite(bandValue) && bandValue >= 0);
   const canSave = interactive && !busy && repsOk && weightOk && bandOk;
   const progressLabel = plannedSets > 0
     ? (uk

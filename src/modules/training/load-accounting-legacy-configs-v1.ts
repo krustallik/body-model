@@ -242,8 +242,13 @@ export const CATALOG_LOAD_CONFIGS_V2: Readonly<Partial<Record<
   knee_push_up_hands_bench: catalogBodyweight("bodyweight", "knees-floor-hands-bench"),
   incline_push_up_hands_bench: catalogBodyweight("bodyweight", "straight-leg-hands-bench"),
   bulgarian_split_squat: catalogBodyweightPerSide("bodyweight", "rear-foot-elevated-split-squat"),
+  forward_dumbbell_lunge: catalogBodyweightPerSide("bodyweight", "forward-lunge"),
   goblet_squat: catalogBodyweight("bodyweight", "goblet-squat"),
   front_foot_elevated_split_squat: catalogBodyweightPerSide("bodyweight", "front-foot-elevated-split-squat"),
+  chair_sit_to_stand: catalogBodyweight("bodyweight", "chair-sit-to-stand"),
+  supported_shallow_reverse_lunge: catalogBodyweightPerSide("bodyweight", "supported-shallow-reverse-lunge"),
+  single_leg_standing_calf_raise: catalogBodyweightPerSide("bodyweight", "single-leg-standing-calf-raise"),
+  supported_standing_calf_raise: catalogBodyweight("bodyweight", "supported-standing-calf-raise"),
   band_assisted_pull_up: catalogBodyweight("pull-up-bar", "band-assisted"),
 });
 

@@ -33,9 +33,9 @@ export function recommendedResistanceTypeForCatalogStableKey(
   if (stableKey === "band_assisted_pull_up") return RESISTANCE.ASSISTANCE;
   if ([
     "pull_up", "knee_push_up_floor", "knee_push_up_hands_bench", "incline_push_up_hands_bench", "pushup_handles",
-    "bulgarian_split_squat", "goblet_squat", "front_foot_elevated_split_squat",
+    "bulgarian_split_squat", "forward_dumbbell_lunge", "goblet_squat", "front_foot_elevated_split_squat",
     "chair_sit_to_stand", "supported_shallow_reverse_lunge",
-    "supported_standing_calf_raise",
+    "single_leg_standing_calf_raise", "supported_standing_calf_raise",
   ]
     .includes(stableKey ?? "")) return RESISTANCE.BODYWEIGHT;
   if ([

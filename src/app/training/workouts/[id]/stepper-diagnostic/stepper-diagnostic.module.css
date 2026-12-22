@@ -199,3 +199,17 @@
     transition-duration: 0ms;
   }
 }
+
+.headerTitleGroup {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.78rem;
+  min-width: 0;
+}
+
+.sectionHeadingRow {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-width: 0;
+}

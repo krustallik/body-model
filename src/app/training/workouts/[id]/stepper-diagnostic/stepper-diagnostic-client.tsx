@@ -5,10 +5,10 @@ import { fetchCurrentModelRead, ModelRefreshPendingError } from "@/lib/model-ref
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { AppNav } from "@/components/app-nav";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import type { StepperWorkoutDiagnosticV7 } from "@/modules/profile/stepper-workout-diagnostic";
 import { useI18n } from "@/i18n/i18n-provider";
+import { HeartPulseInlineIcon, StepperMotionIcon, TrainingSubpageNav } from "../../../training-icons";
 import { formatTrainingKcal } from "../../../training-labels";
 import styles from "./stepper-diagnostic.module.css";
 
@@ -103,15 +103,21 @@ function Interval({ value, intlLocale, uk }: {
   );
 }
 
-function Section({ title, subtitle, children, tone }: {
+function Section({ title, subtitle, icon, children, tone }: {
   title: string;
   subtitle?: string;
+  icon?: ReactNode;
   children: ReactNode;
   tone?: "info" | "neutral";
 }) {
   return (
     <section className={`${styles.panel} ${tone === "info" ? styles.panelInfo : ""}`}>
-      <header className={styles.panelHeader}><div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div></header>
+      <header className={styles.panelHeader}>
+        <div className={styles.sectionHeadingRow}>
+          {icon}
+          <div><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>
+        </div>
+      </header>
       <div className={styles.panelBody}>{children}</div>
     </section>
   );
@@ -178,12 +184,15 @@ export function StepperDiagnosticClient({ workoutId }: { workoutId: string }) {
 
   return (
     <main className={styles.page}>
-      <div className={styles.navRow}><strong>BodyCast</strong><AppNav active="training" /></div>
+      <TrainingSubpageNav uk={uk} />
       <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "Тренування · фактичні джерела" : "Workout · observed sources"}</p>
-          <h1>{uk ? "Діагностика степера" : "Stepper diagnostics"}</h1>
-          <p className={styles.intro}>{uk ? "Факти тренування, кроки за інтервалами активності, енергія пристрою та структура зразків пульсу." : "Workout facts, steps from activity intervals, device energy, and heart-rate sampling."}</p>
+        <div className={styles.headerTitleGroup}>
+          <StepperMotionIcon title={uk ? "Діагностика тренування на степері" : "Stepper workout diagnostics"} />
+          <div>
+            <p className={styles.eyebrow}>{uk ? "Тренування · фактичні джерела" : "Workout · observed sources"}</p>
+            <h1>{uk ? "Діагностика степера" : "Stepper diagnostics"}</h1>
+            <p className={styles.intro}>{uk ? "Факти тренування, кроки за інтервалами активності, енергія пристрою та структура зразків пульсу." : "Workout facts, steps from activity intervals, device energy, and heart-rate sampling."}</p>
+          </div>
         </div>
         <div className={styles.headerActions}>
           <Link className={styles.secondaryButton} href="/history">{uk ? "Історія" : "History"}</Link>
@@ -259,7 +268,7 @@ export function StepperDiagnosticClient({ workoutId }: { workoutId: string }) {
             </p>
           </Section>
 
-          <Section title={uk ? "Пульс" : "Heart rate"} subtitle={uk ? "Статистика описує лише наявні зразки; це не середній пульс за часом" : "Statistics describe observed samples only; this is not a time-weighted mean"}>
+          <Section title={uk ? "Пульс" : "Heart rate"} subtitle={uk ? "Статистика описує лише наявні зразки; це не середній пульс за часом" : "Statistics describe observed samples only; this is not a time-weighted mean"} icon={<HeartPulseInlineIcon />}>
             <div className={styles.statusRow}><span className={hr?.availability === "loaded" ? styles.badgeInfo : styles.badgeMuted}>{hr?.availability === "loaded" ? (uk ? "Завантажено" : "Loaded") : (uk ? "Недоступно" : "Unavailable")}</span></div>
             <dl className={styles.fieldGrid}>
               <Field label={uk ? "Середнє спостережених зразків · bpm" : "Observed sample mean · bpm"}>{hr?.summary === null || hr?.summary === undefined ? "—" : <NumberValue value={hr.summary.sampleMeanBpm} intlLocale={intlLocale} />}</Field>

@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
+import { BackfillWatchIcon, TrainingSubpageNav } from "../training-icons";
 import { DIARY_COMPLETENESS } from "@/modules/training/training.constants";
 import type {
   HistoricalStrengthWorkoutDto,
@@ -201,22 +201,22 @@ export function BackfillClient() {
 
   return (
     <main className={styles.page}>
-      <div className={styles.navRow}>
-        <strong>BodyCast</strong>
-        <AppNav active="training" />
-      </div>
+      <TrainingSubpageNav uk={uk} />
 
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "Ретроспектива" : "Retrospective"}</p>
-          <h1>{uk ? "Історичні силові" : "Historical strength"}</h1>
-          <p className={styles.intro}>
-            {uk
-              ? "Garmin workouts без підходів — додайте програму й сети. Джерело Garmin не змінюється."
-              : "Garmin workouts without sets — attach a program and fill sets. Garmin source stays untouched."}
-          </p>
+      <header className={styles.unifiedHeader}>
+        <div className={styles.headerTitleGroup}>
+          <BackfillWatchIcon title={uk ? "Історичні силові тренування Garmin" : "Historical Garmin strength workouts"} />
+          <div className={styles.headerTitleBlock}>
+            <p className={styles.eyebrow}>{uk ? "Ретроспектива" : "Retrospective"}</p>
+            <h1>{uk ? "Історичні силові" : "Historical strength"}</h1>
+            <p className={styles.subpageSubtitle}>
+              {uk
+                ? "Garmin workouts без підходів — додайте програму й сети. Джерело Garmin не змінюється."
+                : "Garmin workouts without sets — attach a program and fill sets. Garmin source stays untouched."}
+            </p>
+          </div>
         </div>
-        <Link className={styles.secondaryButton} href={backHref}>{uk ? "Назад" : "Back"}</Link>
+        <Link className={styles.headerSubtleLink} href={backHref}>{uk ? "Назад" : "Back"}</Link>
       </header>
 
       {error && <div className={styles.errorBanner} role="alert">{error}</div>}
@@ -349,6 +349,16 @@ export function BackfillClient() {
                     : `${workouts.length} on this page · checkbox is for bulk create only`)}
               </p>
             </div>
+            {!loading && (
+              <div className={styles.subpageStatStrip}>
+                <span className={styles.subpageStatChip}>
+                  <b>{totalCount}</b> {uk ? "усього" : "total"}
+                </span>
+                <span className={styles.subpageStatChip}>
+                  <b>{eligibleIds.length}</b> {uk ? "без запису" : "missing"}
+                </span>
+              </div>
+            )}
           </div>
           <div className={styles.panelBody}>
             {workouts.length === 0 ? (

@@ -3,8 +3,8 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
+import { BackfillWatchIcon, TrainingSubpageNav } from "../../../training-icons";
 import type {
   HistoricalStrengthWorkoutDto,
   StrengthSessionDto,
@@ -108,22 +108,22 @@ export function FromWorkoutClient({ workoutId }: { workoutId: number }) {
 
   return (
     <main className={styles.page}>
-      <div className={styles.navRow}>
-        <strong>BodyCast</strong>
-        <AppNav active="training" />
-      </div>
+      <TrainingSubpageNav uk={uk} />
 
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "Ретроспектива" : "Retrospective"}</p>
-          <h1>{uk ? "Додати запис тренування" : "Add training diary entry"}</h1>
-          <p className={styles.intro}>
-            {uk
-              ? "Оберіть актуальну програму. Час і ккал залишаються з Garmin."
-              : "Pick the current program. Garmin time and kcal stay authoritative."}
-          </p>
+      <header className={styles.unifiedHeader}>
+        <div className={styles.headerTitleGroup}>
+          <BackfillWatchIcon title={uk ? "Прив’язка програми до тренування Garmin" : "Attach program to Garmin workout"} />
+          <div className={styles.headerTitleBlock}>
+            <p className={styles.eyebrow}>{uk ? "Ретроспектива" : "Retrospective"}</p>
+            <h1>{uk ? "Додати запис тренування" : "Add training diary entry"}</h1>
+            <p className={styles.subpageSubtitle}>
+              {uk
+                ? "Оберіть актуальну програму. Час і ккал залишаються з Garmin."
+                : "Pick the current program. Garmin time and kcal stay authoritative."}
+            </p>
+          </div>
         </div>
-        <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
+        <Link className={styles.headerSubtleLink} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
       </header>
 
       {error && <div className={styles.errorBanner} role="alert">{error}</div>}

@@ -13,7 +13,14 @@
 .layoutFocused { grid-template-columns: minmax(0, 1.08fr) minmax(360px, .92fr); }
 .layoutViewerExpanded { grid-template-columns: minmax(0, 1.18fr) minmax(340px, .82fr); }
 .viewerColumn { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
+@media (min-width: 931px) {
+  .viewerColumn { position: sticky; top: 16px; }
+}
 .viewer { position: relative; flex: 0 0 auto; height: min(68svh, 680px); min-height: 540px; overflow: hidden; border: 1px solid var(--border-strong); border-radius: 14px; background: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--primary) 9%, var(--surface-1)), var(--bg) 68%); box-shadow: inset 0 1px 0 color-mix(in srgb, white 3%, transparent); }
+.viewerSpinnerOverlay { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: radial-gradient(ellipse at 50% 45%, color-mix(in srgb, var(--surface-1) 86%, transparent), color-mix(in srgb, var(--bg) 92%, transparent)); color: var(--text-secondary); font-size: 14px; font-weight: 500; pointer-events: none; }
+.viewerLoadingStage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; max-width: 1520px; height: clamp(340px, 54svh, 540px); margin: 0 auto; border: 1px solid var(--border-strong); border-radius: 14px; background: radial-gradient(ellipse at 50% 42%, color-mix(in srgb, var(--primary) 9%, var(--surface-1)), var(--bg) 68%); color: var(--text-secondary); font-size: 14px; font-weight: 500; }
+.viewerSpinnerRing { width: 42px; height: 42px; border: 3px solid color-mix(in srgb, var(--primary) 24%, var(--border)); border-top-color: var(--primary-strong); border-radius: 50%; animation: bodyMapSpin 0.85s linear infinite; }
+@keyframes bodyMapSpin { to { transform: rotate(360deg); } }
 .layoutFocused .viewer { height: min(68svh, 680px); min-height: 540px; max-height: 680px; }
 .layoutViewerExpanded .viewer { height: min(78svh, 780px); min-height: 600px; max-height: 780px; }
 .viewer canvas { display: block; width: 100%; height: 100%; touch-action: none !important; }
@@ -45,7 +52,9 @@
 .qualityControl select { min-height: 44px; padding: 7px 28px 7px 10px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text); background: var(--surface-2); }
 .hint { margin: 5px 2px 0; color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
 .panel { display: flex; min-width: 0; max-height: min(79svh, 840px); flex-direction: column; overflow: auto; padding: clamp(16px, 2vw, 24px); border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); box-shadow: 0 12px 32px color-mix(in srgb, black 14%, transparent); }
+.panelPublic { max-height: none; overflow: visible; }
 .layoutFocused .panel { max-height: min(79svh, 840px); }
+.layoutFocused .panelPublic { max-height: none; }
 .panelHeading { margin-bottom: 10px; }
 .panelHeading h2 { margin: 5px 0 0; font-size: clamp(23px, 2vw, 27px); letter-spacing: -.02em; }
 .panel h3 { margin: 17px 0 8px; color: var(--text-secondary); font-size: 14px; text-transform: uppercase; letter-spacing: .08em; }
@@ -96,7 +105,7 @@
 .fallbackGroupOption { min-height: 44px; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 7px; color: var(--text); background: var(--surface-2); text-align: left; font-size: 14px; cursor: pointer; }
 .fallbackNote { align-self: end; margin: 2px 0 0; line-height: 1.45; }
 .page :is(button, select, summary, a):focus-visible { outline: none; box-shadow: var(--focus-ring); }
-@media (prefers-reduced-motion: reduce) { .layout, .viewer, .viewerControls button, .groupButton, .subregionList button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .layout, .viewer, .viewerControls button, .groupButton, .subregionList button { transition: none; } .viewerSpinnerRing { animation-duration: 2.4s; } }
 @media (max-width: 930px) {
   .layout, .layoutFocused, .layoutViewerExpanded { grid-template-columns: minmax(0, 1fr); }
   .viewer { height: clamp(470px, 66svh, 650px); min-height: 470px; }
@@ -126,9 +135,9 @@
   .header h1 { font-size: 27px; }
   .badges { max-width: 100%; }
   .breadcrumbs { margin-bottom: 10px; }
-  .viewer { height: clamp(450px, 55svh, 560px); min-height: 450px; border-radius: 12px; }
-  .layoutFocused .viewer { height: clamp(450px, 55svh, 560px); min-height: 450px; max-height: 560px; }
-  .layoutViewerExpanded .viewer { height: min(78svh, 720px); min-height: 560px; max-height: 720px; }
+  .viewer { height: clamp(320px, 44svh, 420px); min-height: 320px; border-radius: 12px; }
+  .layoutFocused .viewer { height: clamp(320px, 44svh, 420px); min-height: 320px; max-height: 420px; }
+  .layoutViewerExpanded .viewer { height: min(72svh, 620px); min-height: 460px; max-height: 620px; }
   .viewerToolbar { gap: 6px; padding: 9px; border-radius: 10px; }
   .viewerToolbarHeading { align-items: flex-start; flex-direction: column; gap: 3px; }
   .viewerToolbarHeading > span:last-child { font-size: 13px; }

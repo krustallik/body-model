@@ -1,6 +1,6 @@
 "use client";
 
-import { Component, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import * as THREE from "three";
 import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from "three-mesh-bvh";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
@@ -24,9 +24,19 @@ import {
   type BodyMapUrlViewV1,
 } from "@/modules/training/body-map-url-state-v1";
 import { BODY_MAP_OVERVIEW_PADDING_FACTOR_V1, CameraTransitionControllerV1, frameBoundsV1 } from "./camera-transition-v1";
-import { BodyMapTrainingAnalyticsPanel } from "./body-map-training-analytics-panel";
-import { bodyMapAnatomyLabel, bodyMapGroupLabel, bodyMapGroupNote } from "./body-map-localization";
-import type { BodyMapAnalyticsMonthsV1, BodyMapTrainingAnalyticsResponseV1 } from "@/modules/training/body-map-training-analytics-v1";
+import { BodyMapStatsPanelV2 } from "./body-map-stats-panel-v2";
+import { exposureLabel, GroupList, SceneErrorBoundary, SubregionList, TwoDimensionalFallback } from "./body-map-dev-panels";
+import { bodyMapAnatomyLabel, bodyMapGroupLabel } from "./body-map-localization";
+import {
+  buildV2HeatmapByGroupId,
+  coarseGroupById,
+  coarseGroupForV2GroupId,
+  primaryV2GroupIdForCoarseGroup,
+  v2GroupIdsForCoarseGroup,
+  type BodyMapCoarseGroupIdV2,
+  type BodyMapPeriodV2,
+  type BodyMapStatsResponseV2,
+} from "@/modules/training/body-map-stats-v2";
 import type { BodyMapGroupExposureV2 } from "@/modules/training/body-map-training-exposure-v2";
 import styles from "./body-map-experience.module.css";
 
@@ -59,9 +69,9 @@ type ManifestRegion = {
   selectable: true;
 };
 
-type AnalyticsLoadState =
-  | { months: BodyMapAnalyticsMonthsV1; status: "loading" | "unauthorized" | "error" }
-  | { months: BodyMapAnalyticsMonthsV1; status: "ready"; analytics: BodyMapTrainingAnalyticsResponseV1 };
+type StatsLoadState =
+  | { period: BodyMapPeriodV2; status: "loading" | "unauthorized" | "error" }
+  | { period: BodyMapPeriodV2; status: "ready"; stats: BodyMapStatsResponseV2 };
 type ManifestSubregion = {
   anatomyId: AnatomyIdV2;
   label: string;
@@ -161,6 +171,8 @@ function urlStateFromPageState(state: BodyMapPageState): BodyMapUrlStateV1 {
 const GROUP_HOVER_COLOR = new THREE.Color(0x63c7a2);
 const GROUP_SELECTED_COLOR = new THREE.Color(0x4db890);
 const SUBREGION_SELECTED_COLOR = new THREE.Color(0x7ad2b2);
+const HEATMAP_LOW_COLOR = new THREE.Color(0x2d8a6d);
+const HEATMAP_HIGH_COLOR = new THREE.Color(0x52dfac);
 
 function directionForView(view: BodyMapUrlViewV1) {
   if (view === "back") return new THREE.Vector3(0, 0, -1);
@@ -200,15 +212,17 @@ function isMusclePickTarget(object: THREE.Object3D) { return isEffectivelyVisibl
 export default function BodyMapExperience({ delivery = "development", qaCacheKey }: { delivery?: "development" | "public"; qaCacheKey?: string }) {
   const { locale } = useI18n();
   const uk = locale === "uk";
+  const isPublic = delivery === "public";
   const [manifest, setManifest] = useState<PrototypeManifest | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [pageState, setPageState] = useState<BodyMapPageState>(() => pageStateFromUrlState(BODY_MAP_URL_OVERVIEW_V1));
-  const [analyticsMonths, setAnalyticsMonths] = useState<BodyMapAnalyticsMonthsV1>(1);
-  const [analyticsLoad, setAnalyticsLoad] = useState<AnalyticsLoadState>({ months: 1, status: "loading" });
-  const isAnalyticsCurrent = analyticsLoad.months === analyticsMonths;
-  const analytics = isAnalyticsCurrent && analyticsLoad.status === "ready" ? analyticsLoad.analytics : null;
-  const analyticsRequestState = delivery === "development" ? "ready" : isAnalyticsCurrent ? analyticsLoad.status : "loading";
+  const [statsPeriod, setStatsPeriod] = useState<BodyMapPeriodV2>("1m");
+  const [statsLoad, setStatsLoad] = useState<StatsLoadState>({ period: "1m", status: "loading" });
+  const [selectedExerciseKey, setSelectedExerciseKey] = useState<string | null>(null);
+  const isStatsCurrent = statsLoad.period === statsPeriod;
+  const stats = isStatsCurrent && statsLoad.status === "ready" ? statsLoad.stats : null;
+  const statsRequestState = !isPublic ? "ready" : isStatsCurrent ? statsLoad.status : "loading";
   const pageStateRef = useRef(pageState);
   const manifestRef = useRef<PrototypeManifest | null>(null);
   const navState = pageState.navigation;
@@ -261,29 +275,27 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
   }, [delivery]);
 
   useEffect(() => {
-    if (delivery !== "public") {
-      return;
-    }
+    if (!isPublic) return;
     const controller = new AbortController();
-    fetch(`/api/v1/training/body-map/analytics?months=${analyticsMonths}`, { cache: "no-store", signal: controller.signal })
+    fetch(`/api/v1/training/body-map/analytics?period=${statsPeriod}`, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (response.status === 401) return { kind: "unauthorized" as const };
         if (!response.ok) throw new Error("analytics_unavailable");
-        return { kind: "ready" as const, body: await response.json() as { analytics: BodyMapTrainingAnalyticsResponseV1 } };
+        return { kind: "ready" as const, body: await response.json() as { stats: BodyMapStatsResponseV2 } };
       })
       .then((result) => {
         if (controller.signal.aborted) return;
         if (result.kind === "unauthorized") {
-          setAnalyticsLoad({ months: analyticsMonths, status: "unauthorized" });
+          setStatsLoad({ period: statsPeriod, status: "unauthorized" });
           return;
         }
-        setAnalyticsLoad({ months: analyticsMonths, status: "ready", analytics: result.body.analytics });
+        setStatsLoad({ period: statsPeriod, status: "ready", stats: result.body.stats });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setAnalyticsLoad({ months: analyticsMonths, status: "error" });
+        if (!controller.signal.aborted) setStatsLoad({ period: statsPeriod, status: "error" });
       });
     return () => controller.abort();
-  }, [analyticsMonths, delivery]);
+  }, [isPublic, statsPeriod]);
 
   const selectedGroup = useMemo(() => manifest?.bodyMapGroups.find(({ groupId }) =>
     groupId === navState.groupId,
@@ -390,6 +402,7 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
   }, []);
   const setOverview = useCallback(() => {
     const next = commitPageState(pageStateFromUrlState(BODY_MAP_URL_OVERVIEW_V1));
+    setSelectedExerciseKey(null);
     setViewerExpanded(false);
     setHoveredGroupId(null);
     setPickedMessage(uk ? "Повернення до вигляду всього тіла…" : "Returning to the full-body view…");
@@ -397,22 +410,30 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
     if (fallbackNavigation) { setFocusReady(true); setPickedMessage(""); }
   }, [commitPageState, fallbackNavigation, requestFocus, uk]);
   const selectGroup = useCallback((groupId: BodyMapGroupIdV2) => {
-    if (!manifest?.bodyMapGroups.some((group) => group.groupId === groupId)) {
-      setPickedMessage(uk ? "Не вдалося відкрити цю групу." : `Unknown Body Map group: ${groupId}`);
+    const targetId = isPublic ? primaryV2GroupIdForCoarseGroup(coarseGroupForV2GroupId(groupId).id) : groupId;
+    if (!manifest?.bodyMapGroups.some((group) => group.groupId === targetId)) {
+      setPickedMessage(uk ? "Не вдалося відкрити цю групу." : `Unknown Body Map group: ${targetId}`);
       return;
     }
     const current = pageStateRef.current;
-    const navigation = transitionBodyMapNavigationV2(current.navigation, { type: "SELECT_GROUP", groupId });
+    const navigation = transitionBodyMapNavigationV2(current.navigation, { type: "SELECT_GROUP", groupId: targetId });
     const next = commitPageState({
-      ...current, navigation, view: defaultBodyMapGroupViewV1(groupId), mode: "muscle", deep: false,
+      ...current, navigation, view: defaultBodyMapGroupViewV1(targetId), mode: "muscle", deep: false,
     });
+    setSelectedExerciseKey(null);
     setViewerExpanded(false);
     setHoveredGroupId(null);
-    const label = manifest.bodyMapGroups.find((group) => group.groupId === groupId)?.label ?? (uk ? "групи м’язів" : "muscle group");
-    setPickedMessage(uk ? `Перехід до ${bodyMapGroupLabel(groupId, label, locale)}…` : `Moving to ${label}…`);
+    const coarse = isPublic ? coarseGroupForV2GroupId(targetId) : null;
+    const label = coarse
+      ? (uk ? coarse.labelUk : coarse.labelEn)
+      : manifest.bodyMapGroups.find((group) => group.groupId === targetId)?.label ?? (uk ? "групи м’язів" : "muscle group");
+    setPickedMessage(uk ? `Перехід до ${coarse ? label : bodyMapGroupLabel(targetId, label, locale)}…` : `Moving to ${label}…`);
     requestFocus(focusInputForPageState(next));
     if (fallbackNavigation) { setFocusReady(true); setPickedMessage(""); }
-  }, [commitPageState, fallbackNavigation, locale, manifest, requestFocus, uk]);
+  }, [commitPageState, fallbackNavigation, isPublic, locale, manifest, requestFocus, uk]);
+  const selectCoarseGroup = useCallback((coarseId: BodyMapCoarseGroupIdV2) => {
+    selectGroup(primaryV2GroupIdForCoarseGroup(coarseId));
+  }, [selectGroup]);
   const selectSubregion = useCallback((anatomyId: AnatomyIdV2) => {
     if (!selectedGroup) return;
     try {
@@ -498,12 +519,33 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
       .filter((region) => ids.has(region.meshId))
       .map(({ visualRegionId }) => visualRegionId);
   }, [manifest, navState.anatomyId, navState.level, selectedGroup]);
-  const analyticsGroup = selectedGroup ? analytics?.groups.find(({ groupId }) => groupId === selectedGroup.groupId) ?? null : null;
-  const exposureStates: readonly ExposureState[] = delivery === "public" && analytics
-    ? analytics.groups
-    : manifest?.trainingExposure.groups ?? [];
+  const selectedCoarseGroupId: BodyMapCoarseGroupIdV2 | null = isPublic && selectedGroup
+    ? coarseGroupForV2GroupId(selectedGroup.groupId).id
+    : null;
+  const selectedCoarseLabel = selectedCoarseGroupId
+    ? (uk ? coarseGroupById(selectedCoarseGroupId).labelUk : coarseGroupById(selectedCoarseGroupId).labelEn)
+    : null;
+  const selectedExerciseName = useMemo(() => {
+    if (!isPublic || !stats || !selectedCoarseGroupId || !selectedExerciseKey) return null;
+    const group = stats.groups.find((item) => item.groupId === selectedCoarseGroupId);
+    const ex = group?.exercises.find((item) => item.key === selectedExerciseKey);
+    return ex ? (uk ? ex.nameUk : ex.name) : null;
+  }, [isPublic, selectedCoarseGroupId, selectedExerciseKey, stats, uk]);
+  const highlightedGroupIds = useMemo<readonly BodyMapGroupIdV2[]>(() => {
+    if (isPublic && selectedCoarseGroupId) return v2GroupIdsForCoarseGroup(selectedCoarseGroupId);
+    return selectedGroup ? [selectedGroup.groupId] : [];
+  }, [isPublic, selectedCoarseGroupId, selectedGroup]);
+  const hoveredGroupIds = useMemo<readonly BodyMapGroupIdV2[]>(() => {
+    if (!hoveredGroupId) return [];
+    return isPublic ? coarseGroupForV2GroupId(hoveredGroupId).v2GroupIds : [hoveredGroupId];
+  }, [hoveredGroupId, isPublic]);
+  const groupHeatmapByV2Id = useMemo(
+    () => (isPublic && stats ? buildV2HeatmapByGroupId(stats.groups) : undefined),
+    [isPublic, stats],
+  );
+  const exposureStates: readonly ExposureState[] = manifest?.trainingExposure.groups ?? [];
   const activeExposure = selectedGroup
-    ? (delivery === "public" ? (analyticsGroup ?? exposureStates.find(({ groupId }) => groupId === selectedGroup.groupId)) : exposureStates.find(({ groupId }) => groupId === selectedGroup.groupId)) ?? null
+    ? exposureStates.find(({ groupId }) => groupId === selectedGroup.groupId) ?? null
     : null;
   const onCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     pointerGesture.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false };
@@ -538,19 +580,25 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
     setAssetError(error.message || "scene-render-error");
   }, []);
   const onSceneMetrics = useCallback((metrics: RuntimePerformance) => setRuntimePerformance(metrics), []);
-  const dataBadge = delivery === "development"
+  const dataBadge = !isPublic
     ? uk ? "ДЕМОНСТРАЦІЙНІ ДАНІ" : "DEMO DATA"
-    : analyticsRequestState === "loading" ? uk ? "ЗАВАНТАЖЕННЯ ЖУРНАЛУ" : "LOADING DIARY"
-      : analyticsRequestState === "unauthorized" ? uk ? "ПОТРІБЕН ВХІД" : "SIGN IN REQUIRED"
-        : analyticsRequestState === "error" ? uk ? "АНАЛІТИКА НЕДОСТУПНА" : "ANALYTICS UNAVAILABLE"
-          : analytics ? uk ? "ДАНІ З ЖУРНАЛУ" : "DIARY DATA"
-              : uk ? "ЗАПИСІВ НЕМАЄ" : "NO DIARY RECORDS";
+    : statsRequestState === "loading" ? uk ? "ЗАВАНТАЖЕННЯ ЖУРНАЛУ" : "LOADING DIARY"
+      : statsRequestState === "unauthorized" ? uk ? "ПОТРІБЕН ВХІД" : "SIGN IN REQUIRED"
+        : statsRequestState === "error" ? uk ? "АНАЛІТИКА НЕДОСТУПНА" : "ANALYTICS UNAVAILABLE"
+          : stats ? uk ? "ДАНІ З ЖУРНАЛУ" : "DIARY DATA"
+            : uk ? "ЗАПИСІВ НЕМАЄ" : "NO DIARY RECORDS";
+  const showModelSpinner = sceneRootUuid === null && !assetError && !fallbackActive;
 
   if (loadError || !manifest || !assetUrl) {
     return (
       <main className={styles.page} data-testid="body-map-prototype">
         <header className={styles.header}><div><h1>{uk ? "Карта тіла" : "Body Map"}</h1></div><span className={styles.demoBadge}>{dataBadge}</span></header>
-        {loadError ? <p className={styles.viewerError} role="alert">{uk ? "Карта тіла недоступна." : "Body Map is unavailable."}</p> : <p className={styles.loading}>{uk ? "Завантаження анатомії…" : "Loading anatomy…"}</p>}
+        {loadError ? <p className={styles.viewerError} role="alert">{uk ? "Карта тіла недоступна." : "Body Map is unavailable."}</p> : (
+          <div className={styles.viewerLoadingStage} role="status" data-testid="body-map-3d-spinner">
+            <span className={styles.viewerSpinnerRing} aria-hidden="true" />
+            <span>{uk ? "Завантаження 3D-моделі…" : "Loading 3D model…"}</span>
+          </div>
+        )}
       </main>
     );
   }
@@ -566,8 +614,9 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
 
       <nav className={styles.breadcrumbs} aria-label={uk ? "Навігація картою тіла" : "Body Map breadcrumb"}>
         <button onClick={setOverview} aria-current={navState.level === "OVERVIEW" ? "page" : undefined}>{uk ? "Карта тіла" : "Body Map"}</button>
-        {selectedGroup && <><span>›</span><button onClick={() => selectGroup(selectedGroup.groupId)} aria-current={navState.level === "GROUP_DETAIL" ? "page" : undefined}>{selectedGroupLabel}</button></>}
-        {selectedSubregion && <><span>›</span><span aria-current="page">{selectedSubregionLabel}</span></>}
+        {selectedGroup && <><span>›</span><button onClick={() => { setSelectedExerciseKey(null); selectGroup(selectedGroup.groupId); }} aria-current={(!isPublic && navState.level === "GROUP_DETAIL") || (isPublic && !selectedExerciseName) ? "page" : undefined}>{isPublic ? selectedCoarseLabel : selectedGroupLabel}</button></>}
+        {!isPublic && selectedSubregion && <><span>›</span><span aria-current="page">{selectedSubregionLabel}</span></>}
+        {isPublic && selectedExerciseName && <><span>›</span><span aria-current="page">{selectedExerciseName}</span></>}
       </nav>
 
       <section data-testid="body-map-layout" className={`${styles.layout}${hasMuscleSelection ? ` ${styles.layoutFocused}` : ""}${viewerExpanded ? ` ${styles.layoutViewerExpanded}` : ""}`}>
@@ -627,7 +676,9 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
                     manifest={manifest}
                     assetUrl={assetUrl}
                     selectedGroupId={selectedGroup?.groupId ?? null}
-                    hoveredGroupId={hoveredGroupId}
+                    highlightedGroupIds={highlightedGroupIds}
+                    hoveredGroupIds={hoveredGroupIds}
+                    groupHeatmapByV2Id={groupHeatmapByV2Id}
                     selectedVisualRegionIds={selectedVisualRegionIds}
                     layer={layer}
                     deepDetailAnatomyId={deepDetailAnatomyId}
@@ -648,7 +699,13 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
                 </SceneErrorBoundary>
               </Canvas>
             </SceneErrorBoundary>}
-            {pickedMessage && <div className={styles.viewerMessage} aria-live="polite">{pickedMessage}</div>}
+            {showModelSpinner && (
+              <div className={styles.viewerSpinnerOverlay} role="status" data-testid="body-map-3d-spinner">
+                <span className={styles.viewerSpinnerRing} aria-hidden="true" />
+                <span>{uk ? "Завантаження 3D-моделі…" : "Loading 3D model…"}</span>
+              </div>
+            )}
+            {pickedMessage && !showModelSpinner && <div className={styles.viewerMessage} aria-live="polite">{pickedMessage}</div>}
             {assetError && <div role="alert" className={styles.assetError}>{uk ? "3D-модель недоступна або не пройшла перевірку. Показано спрощену карту." : "The 3D model is unavailable or failed validation. A simplified map is shown."}</div>}
           </div>
           <div className={styles.viewerToolbar}>
@@ -694,11 +751,24 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
           </output>
         </div>
 
-        <aside className={styles.panel}>
+        <aside className={`${styles.panel}${isPublic ? ` ${styles.panelPublic}` : ""}`}>
+          {isPublic ? (
+            <BodyMapStatsPanelV2
+              period={statsPeriod}
+              onPeriodChange={setStatsPeriod}
+              stats={stats}
+              requestState={statsRequestState}
+              selectedGroupId={selectedCoarseGroupId}
+              selectedExerciseKey={selectedExerciseKey}
+              onSelectGroup={selectCoarseGroup}
+              onClearGroup={setOverview}
+              onSelectExercise={setSelectedExerciseKey}
+              onClearExercise={() => setSelectedExerciseKey(null)}
+            />
+          ) : <>
           {navState.level === "OVERVIEW" && <>
             <div className={styles.panelHeading}><p className={styles.kicker}>{uk ? "ОГЛЯД" : "OVERVIEW"}</p><h2>{uk ? "Групи м’язів" : "Muscle groups"}</h2></div>
             <p className={styles.muted}>{uk ? "Оберни тіло та вибери групу або натисни її у списку." : "Rotate the body, then choose a group or select it from the list."}</p>
-            {delivery === "public" && <BodyMapTrainingAnalyticsPanel key="overview" level="OVERVIEW" months={analyticsMonths} onMonthsChange={setAnalyticsMonths} analytics={analytics} requestState={analyticsRequestState} groupLabel={null} anatomyId={null} anatomyLabel={null} groupReport={null} />}
             <GroupList groups={manifest.bodyMapGroups} exposureStates={exposureStates} hoveredGroupId={hoveredGroupId} onHover={setHoveredGroupId} onSelect={selectGroup} locale={locale} />
           </>}
 
@@ -708,10 +778,9 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
 
           {navState.level === "GROUP_DETAIL" && selectedGroup && focusReady && <>
             <div className={styles.panelHeading}><p className={styles.kicker}>{uk ? "ГРУПА М’ЯЗІВ" : "MUSCLE GROUP"}</p><h2>{selectedGroupLabel}</h2></div>
-            {delivery === "public" && <BodyMapTrainingAnalyticsPanel key={`group:${selectedGroup.groupId}`} level="GROUP_DETAIL" months={analyticsMonths} onMonthsChange={setAnalyticsMonths} analytics={analytics} requestState={analyticsRequestState} groupLabel={selectedGroupLabel} anatomyId={null} anatomyLabel={null} groupReport={analyticsGroup} />}
-            {delivery === "development" && <div className={styles.metricCard} data-testid="group-report"><span>{uk ? "Демонстраційна експозиція" : "Demo exposure"}</span><strong>{exposureLabel(activeExposure, uk)}</strong><small>{uk ? "Фіктивні демодані; це не історія тренувань." : "Fixture data only; this is not training history."}</small></div>}
+            <div className={styles.metricCard} data-testid="group-report"><span>{uk ? "Демонстраційна експозиція" : "Demo exposure"}</span><strong>{exposureLabel(activeExposure, uk)}</strong><small>{uk ? "Фіктивні демодані; це не історія тренувань." : "Fixture data only; this is not training history."}</small></div>
             <h3>{uk ? "М’язи та частини" : "Muscles and regions"}</h3>
-            <SubregionList group={selectedGroup} manifest={manifest} locale={locale} onSelect={selectSubregion} />
+            <SubregionList group={selectedGroup} supportedRegions={manifest.visualIdentity.supportedRegions} locale={locale} onSelect={selectSubregion} />
             <details className={styles.otherGroups}><summary>{uk ? "Усі групи м’язів" : "All muscle groups"}</summary><GroupList groups={manifest.bodyMapGroups} exposureStates={exposureStates} hoveredGroupId={hoveredGroupId} onHover={setHoveredGroupId} onSelect={selectGroup} compact locale={locale} /></details>
           </>}
 
@@ -725,8 +794,7 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
               && deepDetailAnatomyId === selectedSubregion.anatomyId
               ? <p className={styles.coverageNotice} data-testid="deep-context-status">{uk ? "Показано вибрану глибоку структуру. Поверхневі м’язи цієї групи тимчасово приглушені; решта тіла залишається видимою." : "The selected deep structure is shown in place. Superficial muscles in this group are temporarily muted; the rest of the body remains visible."}</p>
               : null}
-            {delivery === "public" && <BodyMapTrainingAnalyticsPanel key={`subregion:${selectedGroup.groupId}:${selectedSubregion.anatomyId}`} level="SUBREGION_DETAIL" months={analyticsMonths} onMonthsChange={setAnalyticsMonths} analytics={analytics} requestState={analyticsRequestState} groupLabel={selectedGroupLabel} anatomyId={selectedSubregion.anatomyId} anatomyLabel={selectedSubregionLabel} groupReport={analyticsGroup} />}
-            {delivery === "development" && <div className={styles.metricCard}><span>{uk ? "Дані про цю частину" : "Subregion exposure"}</span><strong>{uk ? "Недоступно в деморежимі" : "Unavailable in demo mode"}</strong><small>{uk ? "Демодані не підміняють ваш журнал." : "Demo fixtures never replace your diary."}</small></div>}
+            <div className={styles.metricCard}><span>{uk ? "Дані про цю частину" : "Subregion exposure"}</span><strong>{uk ? "Недоступно в деморежимі" : "Unavailable in demo mode"}</strong><small>{uk ? "Демодані не підміняють ваш журнал." : "Demo fixtures never replace your diary."}</small></div>
           </>}
 
           <footer className={styles.footer}>
@@ -734,6 +802,7 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
             {navState.level !== "OVERVIEW" && <button className={styles.textButton} onClick={setOverview}>{uk ? "Огляд карти тіла" : "Body Map overview"}</button>}
             <small>{uk ? "Підрахунок показує зіставлені підходи з журналу, а не вимір активації чи росту м’язів." : "Counts show mapped diary sets, not measured muscle activation or growth."}</small>
           </footer>
+          </>}
         </aside>
       </section>
     <details className={styles.footnote}><summary>{uk ? "Модель та ліцензії" : "Assets & licenses"}</summary><p>{uk ? <>Версійна анатомічна модель BodyParts3D 4.0. <a href="https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/README_e.html" target="_blank" rel="noreferrer">Офіційний опис</a> зазначає ліцензію CC BY 4.0 та умови атрибуції. У заголовках архівних OBJ також залишилися старіші згадки CC BY-SA 2.1 Japan; цю розбіжність описано в повідомленні до моделі.</> : <>Versioned BodyParts3D 4.0 anatomy. The <a href="https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/README_e.html" target="_blank" rel="noreferrer">official documentation</a> states CC BY 4.0 and attribution terms. Archived OBJ headers also retain older CC BY-SA 2.1 Japan notices; this discrepancy is disclosed in the bundled notice.</>}</p></details>
@@ -741,90 +810,21 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
   );
 }
 
-function exposureLabel(exposure: ExposureState | null | undefined, uk: boolean) {
-  if (!exposure) return uk ? "Немає записаних підходів" : "No recorded sets";
-  if (exposure.status === "recorded-direct") return uk ? (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Основні й допоміжні підходи" : "Основні підходи") : (exposure.indirectUniqueSetCount && exposure.indirectUniqueSetCount > 0 ? "Primary and assisting sets" : "Primary sets");
-  if (exposure.status === "recorded-indirect") return uk ? "Допоміжні підходи" : "Assisting sets";
-  return uk ? "Немає записаних підходів" : "No recorded sets";
-}
-
-function exposureCountLabel(exposure: ExposureState | null | undefined, uk: boolean) {
-  if (!exposure) return null;
-  const { directUniqueSetCount, indirectUniqueSetCount, totalUniqueSetCount } = exposure;
-  if (directUniqueSetCount === null || indirectUniqueSetCount === null || totalUniqueSetCount === null) return null;
-  const format = (value: number) => new Intl.NumberFormat(uk ? "uk-UA" : "en-US").format(value);
-  return uk
-    ? `Основні: ${format(directUniqueSetCount)} · допоміжні: ${format(indirectUniqueSetCount)} · унікальні разом: ${format(totalUniqueSetCount)}`
-    : `Primary: ${format(directUniqueSetCount)} · assisting: ${format(indirectUniqueSetCount)} · unique total: ${format(totalUniqueSetCount)}`;
-}
-
 function selectedSubregionMeshIds(group: ManifestGroup, anatomyId: AnatomyIdV2): string[] {
   return group.subregions.find((subregion) => subregion.anatomyId === anatomyId)?.representedMeshIds ?? [];
 }
 
-function GroupList({ groups, exposureStates, hoveredGroupId, onHover, onSelect, locale, compact = false }: {
-  groups: readonly ManifestGroup[];
-  exposureStates: readonly ExposureState[];
-  hoveredGroupId: BodyMapGroupIdV2 | null;
-  onHover: (groupId: BodyMapGroupIdV2 | null) => void;
-  onSelect: (groupId: BodyMapGroupIdV2) => void;
-  locale: "uk" | "en";
-  compact?: boolean;
-}) {
-  const uk = locale === "uk";
-  const stateByGroup = new Map(exposureStates.map((state) => [state.groupId, state]));
-  const recorded = groups.filter((group) => ["recorded-direct", "recorded-indirect"].includes(stateByGroup.get(group.groupId)?.status ?? ""))
-    .sort((left, right) => Number(stateByGroup.get(left.groupId)?.status !== "recorded-direct") - Number(stateByGroup.get(right.groupId)?.status !== "recorded-direct"));
-  const withoutRecorded = groups.filter((group) => !["recorded-direct", "recorded-indirect"].includes(stateByGroup.get(group.groupId)?.status ?? ""));
-  const renderGroup = (group: ManifestGroup, muted = false) => {
-    const exposure = stateByGroup.get(group.groupId);
-    const counts = exposureCountLabel(exposure, uk);
-    return <button
-      className={`${styles.groupButton} ${hoveredGroupId === group.groupId ? styles.groupButtonHovered : ""} ${muted ? styles.groupButtonUnrecorded : ""}`}
-      data-testid={`group-select-${group.groupId}`}
-      data-exposure-status={exposure?.status ?? "unavailable"}
-      key={group.groupId}
-      title={bodyMapGroupNote(group.groupId, group.note, locale)}
-      onMouseEnter={() => onHover(group.groupId)}
-      onMouseLeave={() => onHover(null)}
-      onFocus={() => onHover(group.groupId)}
-      onBlur={() => onHover(null)}
-      onClick={() => onSelect(group.groupId)}
-    >
-      <span>{bodyMapGroupLabel(group.groupId, group.label, locale)}</span><small>{exposureLabel(exposure, uk)}</small>{counts && <small data-testid={`group-exposure-counts-${group.groupId}`}>{counts}</small>}<b>›</b>
-    </button>;
-  };
-  return <div className={`${styles.groupList} ${compact ? styles.groupListCompact : ""}`}>
-    {recorded.length > 0 && <section className={styles.exposureSection}><h3>{uk ? "Записані підходи" : "Recorded exposure"}</h3>{recorded.map((group) => renderGroup(group))}</section>}
-    {withoutRecorded.length > 0 && <section className={styles.exposureSection}><h3>{uk ? "Інші групи" : "Other muscles"}</h3>{withoutRecorded.map((group) => renderGroup(group, true))}</section>}
-    {groups.filter((group) => !stateByGroup.has(group.groupId)).map((group) => renderGroup(group, true))}
-  </div>;
-}
-
-function SubregionList({ group, manifest, locale, onSelect }: { group: ManifestGroup; manifest: PrototypeManifest; locale: "uk" | "en"; onSelect: (anatomyId: AnatomyIdV2) => void }) {
-  const uk = locale === "uk";
-  return <div className={styles.subregionList}>
-    {group.subregions.map((subregion) => {
-      const representedMeshIds = subregion.representedMeshIds;
-      const regionRows = manifest.visualIdentity.supportedRegions.filter(({ meshId }) => representedMeshIds.includes(meshId));
-      const hasDeepGeometry = regionRows.some(({ depthLayer }) => depthLayer === "deep");
-      const availability = hasDeepGeometry ? uk ? "Глибокий м’яз" : "Deep muscle" : uk ? "М’яз" : "Muscle";
-      return <button key={subregion.anatomyId} data-testid={`subregion-${subregion.anatomyId}`} onClick={() => onSelect(subregion.anatomyId)}>
-        <span>{bodyMapAnatomyLabel(subregion.anatomyId, subregion.label, locale)}</span><small>{availability}</small>
-      </button>;
-    })}
-  </div>;
-}
-
 function FullBodyScene({
-  manifest, assetUrl, selectedGroupId, hoveredGroupId, selectedVisualRegionIds, layer, deepDetailAnatomyId, showSurfaceSupport, showSkeletalContext,
+  manifest, assetUrl, selectedGroupId, highlightedGroupIds, hoveredGroupIds, groupHeatmapByV2Id, selectedVisualRegionIds, layer, deepDetailAnatomyId, showSurfaceSupport, showSkeletalContext,
   graphicsQuality, enableQaDebug,
   focusRequest, ignoreCanvasClick, onHoverGroup, onGroupPicked, onFocusComplete, onLoaded, onMetrics, onAssetError,
 }: {
   manifest: PrototypeManifest;
   assetUrl: string;
   selectedGroupId: BodyMapGroupIdV2 | null;
-  hoveredGroupId: BodyMapGroupIdV2 | null;
+  highlightedGroupIds: readonly BodyMapGroupIdV2[];
+  hoveredGroupIds: readonly BodyMapGroupIdV2[];
+  groupHeatmapByV2Id?: Partial<Record<BodyMapGroupIdV2, number>>;
   selectedVisualRegionIds: readonly string[];
   layer: LayerSelection;
   deepDetailAnatomyId: AnatomyIdV2 | null;
@@ -1216,6 +1216,9 @@ function FullBodyScene({
   useEffect(() => {
     const selected = new Set(selectedVisualRegionIds);
     const subregionSelected = selected.size > 0;
+    const highlightedSet = new Set(highlightedGroupIds);
+    const hoveredSet = new Set(hoveredGroupIds);
+    const heatColor = new THREE.Color();
     for (const mesh of [...selectableMeshes.values()].flat()) {
       const region = mesh.userData.bodyMapRegion as ManifestRegion | undefined;
       if (!region) continue;
@@ -1226,6 +1229,13 @@ function FullBodyScene({
         && region.bodyMapGroupIds.includes(selectedGroupId)
         && region.depthLayer === "superficial";
       mesh.visible = matchingDepth && !localDeepOccluder;
+      let heat = 0;
+      if (groupHeatmapByV2Id) {
+        for (const gid of region.bodyMapGroupIds) {
+          const val = groupHeatmapByV2Id[gid] ?? 0;
+          if (val > heat) heat = val;
+        }
+      }
       const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       materials.forEach((material) => {
         if (!(material instanceof THREE.MeshStandardMaterial)) return;
@@ -1234,11 +1244,17 @@ function FullBodyScene({
         if (baseColor instanceof THREE.Color) material.color.copy(baseColor);
         if (baseEmissive instanceof THREE.Color) material.emissive.copy(baseEmissive);
         material.emissiveIntensity = material.userData.bodyMapBaseEmissiveIntensity ?? 0;
-        const groupHovered = hoveredGroupId !== null
-          && region.bodyMapGroupIds.includes(hoveredGroupId)
+        if (heat > 0) {
+          heatColor.copy(HEATMAP_LOW_COLOR).lerp(HEATMAP_HIGH_COLOR, heat);
+          material.color.lerp(heatColor, 0.18 + heat * 0.44);
+          material.emissive.set(0x165e46);
+          material.emissiveIntensity = 0.06 + heat * 0.24;
+        }
+        const groupHovered = hoveredSet.size > 0
+          && region.bodyMapGroupIds.some((gid) => hoveredSet.has(gid))
           && (!subregionSelected || selectedChild);
-        const groupSelected = selectedGroupId !== null
-          && region.bodyMapGroupIds.includes(selectedGroupId)
+        const groupSelected = highlightedSet.size > 0
+          && region.bodyMapGroupIds.some((gid) => highlightedSet.has(gid))
           && (!subregionSelected || selectedChild);
         if (groupHovered && !groupSelected) {
           material.color.lerp(GROUP_HOVER_COLOR, 0.74);
@@ -1268,7 +1284,7 @@ function FullBodyScene({
     });
     visibleMeshesRef.current = sceneMeshes.filter(isMusclePickTarget);
     invalidate();
-  }, [deepDetailAnatomyId, hoveredGroupId, invalidate, layer, model, sceneMeshes, selectedGroupId, selectedVisualRegionIds, showSkeletalContext, showSurfaceSupport, selectableMeshes]);
+  }, [deepDetailAnatomyId, groupHeatmapByV2Id, highlightedGroupIds, hoveredGroupIds, invalidate, layer, model, sceneMeshes, selectedGroupId, selectedVisualRegionIds, showSkeletalContext, showSurfaceSupport, selectableMeshes]);
 
   useEffect(() => {
     if (!controls) return;
@@ -1410,35 +1426,3 @@ function FullBodyScene({
 }
 
 const frameSamples = { samples: [] as number[], lastReport: -1 };
-
-function TwoDimensionalFallback({ groups, locale, onSelectGroup, onReady }: {
-  groups: readonly ManifestGroup[];
-  locale: "uk" | "en";
-  onSelectGroup: (groupId: BodyMapGroupIdV2) => void;
-  onReady?: () => void;
-}) {
-  const uk = locale === "uk";
-  useEffect(() => { onReady?.(); }, [onReady]);
-  return <div className={styles.fallback2d} data-testid="body-map-2d-fallback">
-    <div className={styles.fallbackHeading}><p className={styles.kicker}>{uk ? "РЕЗЕРВНА 2D КАРТА ТІЛА" : "2D BODY MAP FALLBACK"}</p><strong>{uk ? "Вибери групу" : "Choose a group"}</strong><span>{uk ? "Спільна таксономія · WebGL недоступний" : "Shared taxonomy IDs · WebGL unavailable"}</span></div>
-    <div className={styles.fallbackBody} role="group" aria-label={uk ? "Схематичний вибір групи м’язів" : "Schematic anatomy group picker"}>
-      <svg viewBox="0 0 300 700" aria-hidden="true" className={styles.bodySilhouette}>
-        <circle cx="150" cy="56" r="35" /><path d="M132 91h36v29h-36zM117 119q33-20 66 0l24 22-10 123q-39 25-94 0l-10-123zM114 127 76 145 50 252l20 8 45-92M186 127l38 18 26 107-20 8-45-92M104 264q46 23 92 0l17 42-31 24h-64l-31-24zM118 326h27l-9 142-25 130-23-3 10-153zM155 326h27l20 116 9 153-23 3-25-130z" />
-      </svg>
-      {groups.map((group) => <button key={group.groupId} className={styles.fallbackHotspot} style={{ left: `${group.fallbackAnchor[0]}%`, top: `${group.fallbackAnchor[1]}%` } as CSSProperties} aria-label={`${uk ? "Вибрати" : "Select"} ${bodyMapGroupLabel(group.groupId, group.label, locale)}`} data-testid={`fallback-group-${group.groupId}`} onClick={() => onSelectGroup(group.groupId)}><span>{bodyMapGroupLabel(group.groupId, group.label, locale)}</span></button>)}
-    </div>
-    <div className={styles.fallbackGroupList} role="group" aria-label={uk ? "Список груп для вибору" : "Selectable muscle groups"}>
-      {groups.map((group) => <button key={group.groupId} type="button" className={styles.fallbackGroupOption} data-testid={`fallback-list-${group.groupId}`} onClick={() => onSelectGroup(group.groupId)}>{bodyMapGroupLabel(group.groupId, group.label, locale)}</button>)}
-    </div>
-    <p className={styles.fallbackNote}>{uk ? "Схематичні ділянки слугують для навігації, а не для анатомічної сегментації. Список груп і деталізація використовують ту саму версійну таксономію, що й 3D-сцена." : "Schematic regions are navigation aids, not anatomical segmentation. The group list and subregion detail use the same versioned taxonomy as the 3D scene."}</p>
-  </div>;
-}
-
-type SceneErrorBoundaryProps = { children: ReactNode; fallback: ReactNode; onError?: (error: Error) => void };
-type SceneErrorBoundaryState = { hasError: boolean };
-class SceneErrorBoundary extends Component<SceneErrorBoundaryProps, SceneErrorBoundaryState> {
-  state: SceneErrorBoundaryState = { hasError: false };
-  static getDerivedStateFromError(): SceneErrorBoundaryState { return { hasError: true }; }
-  componentDidCatch(error: Error) { this.props.onError?.(error); }
-  render() { return this.state.hasError ? this.props.fallback : this.props.children; }
-}

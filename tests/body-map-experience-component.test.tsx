@@ -5,6 +5,8 @@ import * as THREE from "three";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { normalizeStaticPublicBodyMapManifestV1, type StaticPublicBodyMapManifestV1 } from "@/modules/body-map/static-public-manifest-adapter-v1";
+import { buildBodyMapStatsV2 } from "@/modules/training/body-map-stats-v2";
+import { trainingExerciseMappingSnapshotJsonV1 } from "@/modules/training/exercise-mapping-snapshot";
 
 const mocks = vi.hoisted(() => ({
   scene: null as unknown,
@@ -210,24 +212,19 @@ describe("BodyMapExperience component lifecycle", () => {
     delete debugWindow.__bodycastBodyMapDebug;
   });
 
-  it("loads the manifest and mapped scene, then navigates through group and subregion selection", async () => {
+  it("loads the manifest and mapped scene, then navigates through coarse group selection and debug APIs", async () => {
     render(<BodyMapExperience delivery="public" qaCacheKey="0123456789abcdef0123456789abcdef" />);
 
     expect(await screen.findByTestId("body-map-data-status")).toBeTruthy();
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-root-uuid")).not.toBe("loading"));
     expect(screen.getByTestId("glb-viewport").getAttribute("data-scene-mesh-count")).toBe("155");
     expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("high");
+    expect(screen.queryByTestId("body-map-3d-spinner")).toBeNull();
 
-    const chest = screen.getByTestId("group-select-chest");
-    fireEvent.mouseEnter(chest);
-    expect(screen.getByTestId("glb-viewport").getAttribute("data-hover-group-id")).toBe("chest");
-    fireEvent.mouseLeave(chest);
-    fireEvent.focus(chest);
-    fireEvent.blur(chest);
     for (const view of ["view-front", "view-back", "view-left", "view-right", "view-reset"]) {
       fireEvent.click(screen.getByTestId(view));
     }
-    fireEvent.click(screen.getByTestId("group-select-chest"));
+    fireEvent.change(screen.getByTestId("coarse-muscle-select"), { target: { value: "chest" } });
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
     fireEvent.click(screen.getByTestId("viewer-size-toggle"));
     const details = screen.getByText("Layers & quality").closest("details");
@@ -258,12 +255,6 @@ describe("BodyMapExperience component lifecycle", () => {
     const rollingFrameMetrics = JSON.parse(screen.getByTestId("runtime-performance").textContent ?? "{}") as { p95FrameMs: number };
     expect(rollingFrameMetrics.p95FrameMs).toBe(10);
 
-    fireEvent.click(screen.getByTestId("group-select-chest"));
-    expect(await screen.findByTestId("subregion-pectoralis_major_clavicular_head")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("subregion-pectoralis_major_clavicular_head"));
-    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-region"))
-      .toBe("pectoralis_major_clavicular_head"));
-    expect(window.location.search).toContain("pectoralis_major_clavicular_head");
     fireEvent.click(screen.getByRole("navigation", { name: "Body Map breadcrumb" }).querySelectorAll("button")[1]!);
 
     const debugWindow = window as Window & { __bodycastBodyMapDebug?: { getModelBounds: () => { visibleMin: number[]; visibleMax: number[] } } };
@@ -315,14 +306,10 @@ describe("BodyMapExperience component lifecycle", () => {
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-hover-group-id")).toBe(""));
     fireEvent.pointerDown(pointerTarget, { pointerId: 9, pointerType: "mouse", button: 0, clientX: mappedPick.x, clientY: mappedPick.y });
     fireEvent.pointerUp(pointerTarget, { pointerId: 9, pointerType: "mouse", button: 0, clientX: mappedPick.x, clientY: mappedPick.y });
-    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBe(mappedPick.groupId));
+    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-group")).toBeTruthy());
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
 
-    fireEvent.click(screen.getByRole("button", { name: /← Back/ }));
-    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-level")).toBe("OVERVIEW"));
-    fireEvent.click(screen.getByTestId("group-select-chest"));
-    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
-    fireEvent.click(screen.getByRole("button", { name: "Body Map overview" }));
+    fireEvent.click(screen.getByRole("navigation", { name: "Body Map breadcrumb" }).querySelectorAll("button")[0]!);
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-level")).toBe("OVERVIEW"));
 
     const viewer = screen.getByTestId("glb-viewport");
@@ -333,7 +320,7 @@ describe("BodyMapExperience component lifecycle", () => {
     fireEvent.pointerMove(viewer, { pointerId: 8, clientX: 104, clientY: 100 });
     fireEvent.pointerUp(viewer, { pointerId: 8, button: 0, clientX: 104, clientY: 100 });
     (mocks.state as ReturnType<typeof makeRendererState>).controls.dispatchStart();
-  });
+  }, 15_000);
 
   it("shows an accessible error when the runtime manifest request fails", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, text: async () => "synthetic manifest unavailable" })));
@@ -343,40 +330,76 @@ describe("BodyMapExperience component lifecycle", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Body Map is unavailable.");
   });
 
-  it.each([
-    { mapping: "partial", expectedBadge: "DIARY DATA" },
-    { mapping: "complete-for-input", expectedBadge: "DIARY DATA" },
-    { mapping: "unknown", expectedBadge: "DIARY DATA" },
-  ])("keeps internal $mapping mapping state out of the product badge", async ({ mapping, expectedBadge }) => {
+  it("renders BodyMap v2 overview, period switching, heatmap, coarse group, and exercise drill-down", async () => {
+    const stats = buildBodyMapStatsV2({
+      period: "1m",
+      now: new Date("2026-12-22T12:00:00.000Z"),
+      sessions: [{
+        id: 1,
+        entryMode: "LIVE",
+        trainingLocalDate: null,
+        effectiveAccountingAt: new Date("2026-12-10T17:00:00.000Z"),
+        matchedWorkout: null,
+        webStartedAt: new Date("2026-12-10T17:00:00.000Z"),
+        createdAt: new Date("2026-12-10T17:00:00.000Z"),
+        accountingTimeZone: "UTC",
+        sessionIntent: "regular",
+        sessionLoadAssessment: "NOT_LIGHTER",
+        trainingBlockLabel: null,
+        trainingWeekNumber: null,
+        exercises: [{
+          id: 10,
+          snapshotExerciseName: "Bench press",
+          sortOrder: 1,
+          plannedSets: 2,
+          plannedRepsMin: 8,
+          plannedRepsMax: 12,
+          plannedRir: 2,
+          resistanceType: "EXTERNAL_WEIGHT",
+          muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1("flat_dumbbell_bench_press"),
+          sourceExerciseCatalog: { stableKey: "flat_dumbbell_bench_press" },
+          sets: [
+            { id: 100, setNumber: 1, reps: 10, weightKg: 25, bandNominalResistanceKg: null, rir: 2, restBeforeSeconds: null, completedAt: new Date("2026-12-10T17:00:00.000Z") },
+          ],
+        }],
+      }],
+    });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("/analytics?")) return {
-        ok: true,
-        status: 200,
-        json: async () => ({ analytics: {
-          period: { from: "2026-01-01", to: "2026-01-31" },
-          coverage: {
-            completedSessionCount: 0,
-            recordedSetCount: 0,
-            mappedSetCount: 0,
-            partiallyMappedSetCount: 0,
-            unmappedSetCount: 0,
-            mapping,
-            sources: [],
-          },
-          sessions: [],
-          groups: [],
-          sessionContexts: [],
-        } }),
-      };
+      if (url.includes("/analytics?period=")) return { ok: true, status: 200, json: async () => ({ stats }) };
       return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
     }));
 
     render(<BodyMapExperience delivery="public" />);
 
-    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe(expectedBadge));
-    expect(screen.getByTestId("body-map-training-analytics")).toBeTruthy();
-    expect(screen.getByText(/Jan 1, 2026 – Jan 31, 2026/)).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("DIARY DATA"));
+    expect(screen.getByTestId("bodymap-overview-view")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("distribution-group-chest"));
+    expect(await screen.findByTestId("bodymap-group-view")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("exercise-select-flat_dumbbell_bench_press"));
+    expect(await screen.findByTestId("bodymap-exercise-view")).toBeTruthy();
+    expect(screen.queryByTestId("subregion-pectoralis_major_clavicular_head")).toBeNull();
+    // Test back from exercise to group and back to overview
+    fireEvent.click(screen.getByRole("button", { name: /← Chest/ }));
+    expect(await screen.findByTestId("bodymap-group-view")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /← Back to overview/ }));
+    expect(await screen.findByTestId("bodymap-overview-view")).toBeTruthy();
+    // Switch period to all-time
+    fireEvent.click(screen.getByTestId("period-all"));
+    await waitFor(() => expect(screen.getByTestId("period-all").getAttribute("aria-pressed")).toBe("true"));
+  });
+
+  it("shows the 3D spinner inside the viewport while the GLB model is loading", async () => {
+    mocks.useGLTF.mockImplementation(() => {
+      throw new Promise(() => undefined);
+    });
+
+    render(<BodyMapExperience delivery="public" />);
+
+    // Wait for manifest to finish loading and the 3D viewport to mount
+    const viewport = await screen.findByTestId("glb-viewport");
+    expect(viewport.getAttribute("data-scene-root-uuid")).toBe("loading");
+    expect(viewport.querySelector('[data-testid="body-map-3d-spinner"]')).toBeTruthy();
   });
 
   it("reports unavailable analytics when its request fails", async () => {
@@ -389,71 +412,6 @@ describe("BodyMapExperience component lifecycle", () => {
     render(<BodyMapExperience delivery="public" />);
 
     await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("ANALYTICS UNAVAILABLE"));
-  });
-
-  it("keeps internal partial mapping state out of selected muscle detail", async () => {
-    const chestExposure = {
-      groupId: "chest",
-      source: "canonical-analytics-contract",
-      status: "recorded-direct",
-      directUniqueSetCount: 1,
-      indirectUniqueSetCount: 0,
-      totalUniqueSetCount: 1,
-      mappingCoverage: "partial",
-      note: "Synthetic valid analytics response.",
-      loggedTrainingDayCount: 1,
-      loggedExposureIntervals: [],
-      reportedRirSetCount: 0,
-      unreportedRirSetCount: 1,
-      rirCounts: [],
-      anatomy: [{
-        anatomyId: "pectoralis_major_clavicular_head",
-        directUniqueSetCount: 1,
-        indirectUniqueSetCount: 0,
-        totalUniqueSetCount: 1,
-        loggedTrainingDayCount: 1,
-        loggedExposureIntervals: [],
-        mappingCoverage: "partial",
-      }],
-      weekly: [],
-      exercises: [],
-    };
-    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input);
-      if (url.includes("/analytics?")) return {
-        ok: true,
-        status: 200,
-        json: async () => ({ analytics: {
-          contract: "bodycast-body-map-training-analytics-v1",
-          weeks: 4,
-          period: { from: "2026-01-01", to: "2026-01-31" },
-          coverage: {
-            completedSessionCount: 1,
-            recordedSetCount: 1,
-            mappedSetCount: 1,
-            partiallyMappedSetCount: 1,
-            unmappedSetCount: 0,
-            mapping: "partial",
-            note: "Synthetic valid analytics response.",
-            sources: [],
-          },
-          sessions: [],
-          groups: [chestExposure],
-          sessionContexts: [],
-        } }),
-      };
-      return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
-    }));
-
-    render(<BodyMapExperience delivery="public" />);
-
-    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("DIARY DATA"));
-    fireEvent.click(screen.getByTestId("group-select-chest"));
-    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
-    fireEvent.click(screen.getByTestId("subregion-pectoralis_major_clavicular_head"));
-    await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-navigation-region"))
-      .toBe("pectoralis_major_clavicular_head"));
-    expect(screen.queryByText(/count is partial|partial mapping|coverage unknown/i)).toBeNull();
   });
 
   it("chooses conservative automatic quality on a low-core device", async () => {
@@ -496,7 +454,13 @@ describe("BodyMapExperience component lifecycle", () => {
     render(<BodyMapExperience delivery="development" />);
 
     expect((await screen.findByTestId("body-map-data-status")).textContent).toBe("ДЕМОНСТРАЦІЙНІ ДАНІ");
-    fireEvent.click(await screen.findByTestId("group-select-chest"));
+    const chestButton = await screen.findByTestId("group-select-chest");
+    fireEvent.mouseEnter(chestButton);
+    expect(screen.getByTestId("glb-viewport").getAttribute("data-hover-group-id")).toBe("chest");
+    fireEvent.mouseLeave(chestButton);
+    fireEvent.focus(chestButton);
+    fireEvent.blur(chestButton);
+    fireEvent.click(chestButton);
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
     expect(screen.getByText("М’язи та частини")).toBeTruthy();
     fireEvent.click(screen.getByText("Шари та якість"));

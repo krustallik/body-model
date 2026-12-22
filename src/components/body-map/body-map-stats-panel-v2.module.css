@@ -1,0 +1,519 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.controlsBar {
+  display: grid;
+  gap: 10px;
+}
+
+.periodPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.periodPills button {
+  flex: 1 1 auto;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  background: var(--surface-2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--ease), background-color var(--ease), color var(--ease);
+}
+
+.periodPills button:hover {
+  border-color: var(--primary);
+  color: var(--text);
+}
+
+.periodPills button[aria-pressed="true"] {
+  border-color: var(--primary-strong);
+  color: var(--text);
+  background: var(--selected);
+}
+
+.muscleSelectWrap {
+  display: grid;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.muscleSelectWrap select {
+  min-height: 44px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface-2);
+  font-size: 14px;
+}
+
+.statusBox,
+.errorBox,
+.emptyCard {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.errorBox {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger-strong);
+}
+
+.emptyCard {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.emptyCard h2 {
+  margin: 0;
+  font-size: 18px;
+  color: var(--text);
+}
+
+.emptyCard p {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.inlineSpinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--primary-strong);
+  border-radius: 50%;
+  animation: bmSpin 0.8s linear infinite;
+}
+
+.stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.viewHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.viewHeader h2 {
+  margin: 4px 0 0;
+  font-size: clamp(20px, 2.2vw, 24px);
+  color: var(--text);
+  letter-spacing: -0.015em;
+}
+
+.kicker {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.backLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  color: var(--primary-strong);
+  background: none;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.summaryPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.summaryPills span {
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.halvesCard,
+.chartCard {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  min-width: 0;
+}
+
+.halvesHeading,
+.chartHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.halvesHeading h3,
+.chartHeader h3,
+.exerciseSection h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.chartHint {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.bestBadge {
+  padding: 3px 9px;
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, var(--border));
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.halvesGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.halfCell {
+  display: grid;
+  gap: 3px;
+  padding: 10px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+
+.halfLabel {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.halfCell strong {
+  font-size: 19px;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.halfCell small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.chartWrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.legendRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.legendRow span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legendRow i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.barList {
+  display: grid;
+  gap: 7px;
+}
+
+.barItem {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-1);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ease), background-color var(--ease);
+}
+
+.barItem:hover {
+  border-color: var(--primary);
+  background: var(--selected);
+}
+
+.barItemTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.barItemTop strong {
+  color: var(--primary-strong);
+}
+
+.barTrack {
+  display: flex;
+  height: 7px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg);
+}
+
+.barFillPrimary {
+  height: 100%;
+  background: var(--primary);
+}
+
+.barFillAssisting {
+  height: 100%;
+  background: var(--info);
+}
+
+.rirBar {
+  display: flex;
+  height: 12px;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--bg);
+  gap: 2px;
+}
+
+.rirStats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rirStats > div {
+  display: grid;
+  gap: 2px;
+  padding: 8px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  font-size: 12px;
+}
+
+.rirStats span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+}
+
+.rirStats i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.rirStats strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.smallMeta,
+.emptyNote {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.exerciseSection {
+  display: grid;
+  gap: 8px;
+}
+
+.exerciseList {
+  display: grid;
+  gap: 8px;
+}
+
+.exerciseCard {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  min-height: 60px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--ease), background-color var(--ease);
+}
+
+.exerciseCard:hover {
+  border-color: var(--primary);
+  background: var(--selected);
+}
+
+.exerciseCardTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.exerciseCardTop strong {
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.rolePrimary,
+.roleAssisting {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rolePrimary {
+  border: 1px solid color-mix(in srgb, var(--primary) 50%, var(--border));
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+
+.roleAssisting {
+  border: 1px solid color-mix(in srgb, var(--info) 50%, var(--border));
+  background: var(--info-soft);
+  color: var(--info-strong);
+}
+
+.exerciseCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.exerciseCardMedian {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.rawLog {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 10px 12px;
+}
+
+.rawLog summary {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.rawLogList {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.rawLogList li {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.rawLogList time {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.rawLogList span {
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+@keyframes bmSpin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inlineSpinner {
+    animation: none;
+  }
+}
+
+@media (max-width: 460px) {
+  .halvesGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .rirStats {
+    grid-template-columns: 1fr;
+  }
+}

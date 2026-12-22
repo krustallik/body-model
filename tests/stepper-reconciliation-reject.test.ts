@@ -108,4 +108,43 @@ describe("rejectStepperReconciliationV1", () => {
     });
     expect(invalidationInput.tx).toBe(transaction);
   });
+
+  it("handles an empty-candidate group and a missing group during invalidation without extra workout queries", async () => {
+    invalidationMock.invalidate.mockClear();
+    const executeRaw = vi.fn(async () => 1);
+    const findGroup = vi.fn()
+      .mockResolvedValueOnce({ id: 903 })
+      .mockResolvedValueOnce({ profileId: 17, candidates: [] });
+    const findCandidates = vi.fn().mockResolvedValue([]);
+    const updateCandidates = vi.fn().mockResolvedValue({ count: 0 });
+    const updateGroup = vi.fn().mockResolvedValue({ id: 903 });
+    const findWorkouts = vi.fn();
+    const transaction = {
+      $executeRaw: executeRaw,
+      stepperReconciliationGroup: { findUnique: findGroup, update: updateGroup },
+      stepperReconciliationCandidate: { findMany: findCandidates, updateMany: updateCandidates },
+      workout: { findMany: findWorkouts },
+    } as unknown as Prisma.TransactionClient;
+    const client = {
+      $connect: vi.fn(),
+      $transaction: vi.fn((work: (tx: Prisma.TransactionClient) => Promise<unknown>) => work(transaction)),
+    } as unknown as PrismaClient;
+
+    invalidationMock.invalidate.mockResolvedValueOnce(null);
+    await expect(rejectStepperReconciliationV1(client, { profileId: 17, groupId: 903 })).resolves.toEqual([]);
+    expect(findWorkouts).not.toHaveBeenCalled();
+    expect(invalidationMock.invalidate).toHaveBeenCalledWith(expect.objectContaining({
+      profileId: 17,
+      workoutIds: [],
+      affectedInstants: [],
+      staleMatchingAliasesOnly: true,
+    }));
+
+    invalidationMock.invalidate.mockClear();
+    findGroup.mockReset()
+      .mockResolvedValueOnce({ id: 904 })
+      .mockResolvedValueOnce(null);
+    await expect(rejectStepperReconciliationV1(client, { profileId: 17, groupId: 904 })).resolves.toEqual([]);
+    expect(invalidationMock.invalidate).not.toHaveBeenCalled();
+  });
 });

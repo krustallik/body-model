@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fmt, fmtRange, fmtShortDate, formatSetBrief } from "@/components/body-map/body-map-stats-panel-v2";
 import { BODY_MAP_GROUP_CATALOG_V2 } from "@/modules/training/body-map-catalog-v2";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
 import { trainingExerciseMappingSnapshotJsonV1 } from "@/modules/training/exercise-mapping-snapshot";
@@ -485,5 +486,16 @@ describe("buildBodyMapStatsV2", () => {
     expect(single.overview.halves.first.sessionCount).toBe(1);
     expect(single.overview.halves.second.sessionCount).toBe(0);
     expect(single.overview.halves.second.medianTonnageKg).toBeNull();
+  });
+
+  it("formats numbers, short dates, date ranges, and set briefs cleanly", () => {
+    expect(fmt(null, "en-US")).toBe("—");
+    expect(fmt(Number.NaN, "en-US")).toBe("—");
+    expect(fmt(1250.5, "en-US")).toBe("1,250.5");
+    expect(fmtShortDate("2026-12-20", "en-US")).toContain("20");
+    expect(fmtRange("2026-12-20", "2026-12-20", "en-US")).toBe(fmtShortDate("2026-12-20", "en-US"));
+    expect(fmtRange("2026-12-01", "2026-12-20", "en-US")).toContain("–");
+    expect(formatSetBrief({ weightKg: 0, reps: 12 }, "uk-UA", true)).toBe("0 кг × 12");
+    expect(formatSetBrief({ weightKg: null, reps: 8 }, "en-US", false)).toBe("8 reps");
   });
 });

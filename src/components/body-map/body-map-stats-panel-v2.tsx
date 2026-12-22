@@ -29,23 +29,23 @@ const PERIOD_OPTIONS: readonly { value: BodyMapPeriodV2; labelUk: string; labelE
   { value: "all", labelUk: "Увесь час", labelEn: "All time" },
 ];
 
-function fmt(value: number | null, intlLocale: string, maxDecimals = 1): string {
+export function fmt(value: number | null, intlLocale: string, maxDecimals = 1): string {
   if (value === null || !Number.isFinite(value)) return "—";
   return new Intl.NumberFormat(intlLocale, { maximumFractionDigits: maxDecimals }).format(value);
 }
 
-function fmtShortDate(iso: string, intlLocale: string): string {
+export function fmtShortDate(iso: string, intlLocale: string): string {
   return new Intl.DateTimeFormat(intlLocale, { day: "numeric", month: "short", timeZone: "UTC" }).format(
     new Date(`${iso}T00:00:00.000Z`),
   );
 }
 
-function fmtRange(from: string, to: string, intlLocale: string): string {
+export function fmtRange(from: string, to: string, intlLocale: string): string {
   if (from === to) return fmtShortDate(from, intlLocale);
   return `${fmtShortDate(from, intlLocale)} – ${fmtShortDate(to, intlLocale)}`;
 }
 
-function formatSetBrief(
+export function formatSetBrief(
   set: { weightKg: number | null; reps: number; rir?: number | null },
   intlLocale: string,
   uk: boolean,

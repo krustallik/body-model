@@ -149,11 +149,20 @@ const MODULES: readonly SwitchNode[] = [
       },
     ],
   },
+  {
+    key: "workTracking",
+    icon: "work",
+    label: ["Робота", "Work"],
+    hint: [
+      "Ручний облік робочих проміжків — не залежить від синхронізації з телефоном чи кроків. Якщо кроків або відстані немає, витрата енергії оцінюється за категорією роботи. Вимкнено: блок роботи прихований на Огляді та в Історії, збережені записи лишаються.",
+      "Manual log of work intervals, independent of phone sync or steps. Without steps or distance, work energy is estimated from the work category alone. Off: work is hidden on Overview and in History, and saved intervals are kept.",
+    ],
+  },
 ];
 
 const SYNC_HINT: Text = [
-  "Вимкнено: телефон більше не дає кроки, сон, пульс, годинник і степер. Вага, харчування й тренування лишаються ручними. Збережені дані не видаляються.",
-  "Off: the phone no longer provides steps, sleep, heart rate, watch or stepper. Weight, nutrition and training stay manual. Saved data is kept.",
+  "Вимкнено: телефон більше не дає кроки, сон, пульс, годинник і степер. Вага, харчування, тренування й робота лишаються ручними. Збережені дані не видаляються.",
+  "Off: the phone no longer provides steps, sleep, heart rate, watch or stepper. Weight, nutrition, training and work stay manual. Saved data is kept.",
 ];
 
 const SYNC_LABEL: Text = ["Синхронізація з телефоном", "Phone sync"];

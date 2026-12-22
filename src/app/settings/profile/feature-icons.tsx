@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-export type FeatureIconName = "phone" | "lock" | "scale" | "walk" | "moon" | "heart" | "food" | "barbell";
+export type FeatureIconName = "phone" | "lock" | "scale" | "walk" | "moon" | "heart" | "food" | "barbell" | "work";
 
 // Outline icons on a 24px grid. Decorative: the label next to each one carries the meaning.
 const PATHS: Record<FeatureIconName, ReactNode> = {
@@ -52,6 +52,13 @@ const PATHS: Record<FeatureIconName, ReactNode> = {
       <path d="M6 7v10a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1H7a1 1 0 0 0-1 1z" />
       <path d="M15 7v10a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-1a1 1 0 0 0-1 1z" />
       <path d="M18 8h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2" />
+    </>
+  ),
+  work: (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M9 7V5a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 5v2" />
+      <path d="M3 12h18" />
     </>
   ),
 };

@@ -537,7 +537,7 @@ export class ModelEpisodeRepository {
         orderBy: [{ date: "asc" }, { startAt: "asc" }, { id: "asc" }],
         select: { id: true, date: true, metric: true, startAt: true, endAt: true, value: true },
       }),
-      this.client.workInterval.findMany({
+      distanceSettings.preferences.workTracking ? this.client.workInterval.findMany({
         where: { profileId: this.profileId, date: { gte: contextFrom, lte: contextTo } },
         orderBy: [{ date: "asc" }, { startAt: "asc" }, { id: "asc" }],
         select: {
@@ -549,7 +549,7 @@ export class ModelEpisodeRepository {
           category: true,
           breakMinutes: true,
         },
-      }),
+      }) : Promise.resolve([]),
       this.client.workout.findMany({
         where: {
           profileId: this.profileId,

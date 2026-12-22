@@ -14,6 +14,7 @@ export const HealthSyncPreferencesSchema = z.object({
   stepsTracking: z.boolean(),
   nutritionTracking: z.boolean(),
   trainingTracking: z.boolean(),
+  workTracking: z.boolean(),
   watchForStrengthTraining: z.boolean(),
   stepperSync: z.boolean(),
   heartRate: z.boolean(),

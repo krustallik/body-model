@@ -25,6 +25,7 @@ describe("resolveHealthSyncPreferences dependencies", () => {
       weightTracking: true,
       nutritionTracking: true,
       trainingTracking: true,
+      workTracking: true,
     });
   });
 
@@ -40,9 +41,9 @@ describe("resolveHealthSyncPreferences dependencies", () => {
       .toMatchObject({ watchForStrengthTraining: false, stepperSync: false, trainingTracking: false });
   });
 
-  it("switching steps off turns off walking distance and walking speed only", () => {
+  it("switching steps off turns off walking distance and walking speed only, keeping work independent", () => {
     expect(resolveHealthSyncPreferences({ stepsTracking: false }))
-      .toMatchObject({ walkingDistance: false, walkingSpeedSync: false, stepsTracking: false, sleepDuration: true, heartRate: true });
+      .toMatchObject({ walkingDistance: false, walkingSpeedSync: false, stepsTracking: false, sleepDuration: true, heartRate: true, workTracking: true });
   });
 
   it("walking speed is its own switch: off keeps steps and distance", () => {
@@ -170,5 +171,23 @@ describe("body fat switch", () => {
   it("weight off takes body fat with it, and the stored choice comes back with the weight", () => {
     expect(resolveHealthSyncPreferences({ weightTracking: false })).toMatchObject({ bodyFatTracking: false });
     expect(resolveFeatureAvailability(resolveHealthSyncPreferences({ weightTracking: false, bodyFatTracking: true })).bodyFat).toBe(false);
+  });
+});
+
+describe("workTracking switch", () => {
+  it("is completely independent of phone sync, steps, and training", () => {
+    const syncAndStepsOff = resolveHealthSyncPreferences({
+      healthSyncEnabled: false,
+      stepsTracking: false,
+      trainingTracking: false,
+    });
+    expect(syncAndStepsOff.workTracking).toBe(true);
+    expect(resolveFeatureAvailability(syncAndStepsOff).work).toBe(true);
+
+    const workOff = resolveHealthSyncPreferences({ workTracking: false });
+    expect(workOff.workTracking).toBe(false);
+    expect(workOff.stepsTracking).toBe(true);
+    expect(workOff.trainingTracking).toBe(true);
+    expect(resolveFeatureAvailability(workOff).work).toBe(false);
   });
 });

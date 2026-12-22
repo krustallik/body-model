@@ -4,6 +4,7 @@ import {
   estimateWorkActivityForDay,
   getWorkActivityDiagnosticsForDay,
 } from "@/modules/work-intervals/work-activity.service";
+import { dailyActivityView } from "@/modules/work-intervals/work-activity-view";
 
 function clientFixture(options: { missingDay?: boolean; useReceivedAt?: boolean } = {}) {
   const times = ["08:05", "16:05", "22:00"];
@@ -209,5 +210,56 @@ describe("daily work activity orchestration", () => {
     await expect(getWorkActivityDiagnosticsForDay(
       "2026-08-23", 1, clientFixture({ missingDay: true }),
     )).resolves.toMatchObject({ diagnostics: null, unavailableReason: "profile-physiology-or-weight-missing" });
+  });
+
+  it("calculates category-only work kcal and summary totals even without steps, walking distance, or phone sync", async () => {
+    const client = {
+      profile: {
+        findUnique: vi.fn().mockResolvedValue({
+          sex: "male",
+          dateOfBirth: new Date("1990-05-12T00:00:00Z"),
+          heightCm: new Prisma.Decimal("180"),
+          healthSyncPreferences: { healthSyncEnabled: false, stepsTracking: false, walkingDistance: false, workTracking: true },
+        }),
+      },
+      dailyHealthData: {
+        findUnique: vi.fn().mockResolvedValue({
+          weightKg: 80,
+          walkingDistanceKm: null,
+          averageWalkingSpeedKmh: null,
+        }),
+      },
+      healthSyncSnapshot: { findMany: vi.fn().mockResolvedValue([]) },
+      healthActivityInterval: { findMany: vi.fn().mockResolvedValue([]) },
+      workInterval: {
+        findMany: vi.fn().mockResolvedValue([{
+          id: 10,
+          startAt: new Date("2026-08-23T08:00:00Z"),
+          endAt: new Date("2026-08-23T16:00:00Z"),
+          category: "manualLight",
+          breakMinutes: 30,
+        }]),
+      },
+    } as unknown as PrismaClient;
+
+    const result = await estimateWorkActivityForDay({
+      profileId: 1,
+      date: "2026-08-23",
+      weightKg: 80,
+      rmrKcalPerDay: 1_800,
+    }, client);
+
+    expect(result.occupationalIntervals[0]).toMatchObject({
+      id: 10,
+      method: "category-only-fallback",
+      fallbackReason: "work-walking-unavailable",
+      activeWorkMinutes: 450,
+    });
+    expect(result.occupationalIntervals[0]!.activityKcal).toBeGreaterThan(0);
+
+    const view = dailyActivityView(result);
+    expect(view.occupationalActivityKcal).toBeCloseTo(result.occupationalIntervals[0]!.activityKcal, 6);
+    expect(view.totalActivityKcal).toBeCloseTo(result.occupationalIntervals[0]!.activityKcal, 6);
+    expect(view.outsideWorkWalkingActivityKcal).toBeNull();
   });
 });

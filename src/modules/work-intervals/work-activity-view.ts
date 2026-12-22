@@ -78,10 +78,18 @@ export function dailyActivityView(diagnostics: WorkActivityDiagnosticsDto) {
     ?.map(({ walkingActivityKcal }) => walkingActivityKcal) ?? null;
   const residualComponents = diagnostics.occupationalIntervals
     ?.map(({ residualActivityKcal }) => residualActivityKcal) ?? null;
+  // When steps/walking are unavailable (category-only fallback), diagnostics.activity is null
+  // because outside-work walking cannot be computed, yet each work interval still has a valid
+  // category-based occupationalActivityKcal. Surface that occupational total cleanly.
+  const summedOccupationalKcal = diagnostics.occupationalIntervals.length > 0
+    ? diagnostics.occupationalIntervals.reduce((sum, interval) => sum + interval.activityKcal, 0)
+    : null;
+  const occupationalActivityKcal = diagnostics.activity?.occupationalActivityKcal ?? summedOccupationalKcal;
+  const totalActivityKcal = diagnostics.activity?.totalActivityKcal ?? occupationalActivityKcal;
   return {
     workWalkingDistanceKm: diagnostics.walking.workWalkingDistanceKm,
     outsideWorkWalkingDistanceKm: diagnostics.walking.outsideWorkWalkingDistanceKm,
-    occupationalActivityKcal: diagnostics.activity?.occupationalActivityKcal ?? null,
+    occupationalActivityKcal,
     workWalkingActivityKcal: workWalkingComponents === null
       || workWalkingComponents.some((value) => value === null)
       ? null
@@ -91,6 +99,6 @@ export function dailyActivityView(diagnostics: WorkActivityDiagnosticsDto) {
       ? null
       : residualComponents.reduce<number>((sum, value) => sum + value!, 0),
     outsideWorkWalkingActivityKcal: diagnostics.activity?.outsideWorkWalkingActivityKcal ?? null,
-    totalActivityKcal: diagnostics.activity?.totalActivityKcal ?? null,
+    totalActivityKcal,
   };
 }

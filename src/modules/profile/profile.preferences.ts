@@ -15,6 +15,7 @@ export const HEALTH_SYNC_PREFERENCE_DEFAULTS = {
   stepsTracking: true,
   nutritionTracking: true,
   trainingTracking: true,
+  workTracking: true,
   watchForStrengthTraining: true,
   stepperSync: true,
   heartRate: true,

@@ -1,4 +1,5 @@
 import { normalizeDailyMeasurements } from "@/modules/days/measurement-policy";
+import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { calculateAge } from "@/model/age";
@@ -27,7 +28,10 @@ export async function estimateWorkActivityForDay(
   },
   client: PrismaClient = prisma,
 ) {
-  const [rawDay, rawSnapshots, intervals, rawActivityIntervals] = await Promise.all([
+  const [profilePrefsRow, rawDay, rawSnapshots, intervals, rawActivityIntervals] = await Promise.all([
+    client.profile?.findUnique
+      ? client.profile.findUnique({ where: { id: input.profileId }, select: { healthSyncPreferences: true } })
+      : Promise.resolve(null),
     client.dailyHealthData.findUnique({
       where: { profileId_date: { profileId: input.profileId, date: input.date } },
       select: {
@@ -61,29 +65,38 @@ export async function estimateWorkActivityForDay(
     }),
   ]);
 
+  const prefs = resolveHealthSyncPreferences(profilePrefsRow?.healthSyncPreferences);
+  const useWalkingDistance = prefs.stepsTracking && prefs.walkingDistance;
+  const useWalkingSpeed = prefs.stepsTracking && prefs.walkingSpeedSync;
   const day = rawDay ? normalizeDailyMeasurements(rawDay) : null;
-  const snapshots = rawSnapshots.map(normalizeDailyMeasurements);
+  const snapshots = useWalkingDistance ? rawSnapshots.map(normalizeDailyMeasurements) : [];
   const cumulativeSnapshots: CumulativeSnapshot[] = snapshots.map((snapshot) => ({
     timestamp: snapshot.syncedAt ?? snapshot.receivedAt,
     steps: snapshot.steps,
     walkingDistanceKm: decimalToNumber(snapshot.walkingDistanceKm),
   }));
   const activityIntervals = {
-    steps: rawActivityIntervals
-      .filter((interval) => interval.metric === "steps")
-      .map((interval) => ({
-        startTime: interval.startAt,
-        endTime: interval.endAt,
-        value: interval.value.toNumber(),
-      })),
-    walkingDistanceKm: rawActivityIntervals
-      .filter((interval) => interval.metric === "walking-distance-km")
-      .map((interval) => ({
-        startTime: interval.startAt,
-        endTime: interval.endAt,
-        value: interval.value.toNumber(),
-      })),
+    steps: prefs.stepsTracking
+      ? rawActivityIntervals
+        .filter((interval) => interval.metric === "steps")
+        .map((interval) => ({
+          startTime: interval.startAt,
+          endTime: interval.endAt,
+          value: interval.value.toNumber(),
+        }))
+      : [],
+    walkingDistanceKm: useWalkingDistance
+      ? rawActivityIntervals
+        .filter((interval) => interval.metric === "walking-distance-km")
+        .map((interval) => ({
+          startTime: interval.startAt,
+          endTime: interval.endAt,
+          value: interval.value.toNumber(),
+        }))
+      : [],
   };
+  const effectiveWalkingDistanceKm = useWalkingDistance ? decimalToNumber(day?.walkingDistanceKm ?? null) : null;
+  const effectiveWalkingSpeedKmh = useWalkingSpeed ? decimalToNumber(day?.averageWalkingSpeedKmh ?? null) : null;
   const walking = estimateDailyWorkWalking({
     snapshots: cumulativeSnapshots,
     activityIntervals,
@@ -92,7 +105,7 @@ export async function estimateWorkActivityForDay(
       startTime: interval.startAt,
       endTime: interval.endAt,
     })),
-    dailyWalkingDistanceKm: decimalToNumber(day?.walkingDistanceKm ?? null),
+    dailyWalkingDistanceKm: effectiveWalkingDistanceKm,
     maxGapMinutes: input.maxGapMinutes,
   });
   const occupationalIntervals = intervals.map((interval) => {
@@ -105,7 +118,7 @@ export async function estimateWorkActivityForDay(
       durationHours,
       breakDurationHours: interval.breakMinutes === null ? null : interval.breakMinutes / 60,
       workWalkingDistanceKm,
-      walkingSpeedKmh: decimalToNumber(day?.averageWalkingSpeedKmh ?? null),
+      walkingSpeedKmh: effectiveWalkingSpeedKmh,
       weightKg: input.weightKg,
       rmrKcalPerDay: input.rmrKcalPerDay,
     });
@@ -130,7 +143,7 @@ export async function estimateWorkActivityForDay(
   const activity = calculateOverlapAwareActivity({
     occupationalActivityKcal,
     outsideWorkWalkingDistanceKm: walking.outsideWorkWalkingDistanceKm,
-    dailyAverageWalkingSpeedKmh: decimalToNumber(day?.averageWalkingSpeedKmh ?? null),
+    dailyAverageWalkingSpeedKmh: effectiveWalkingSpeedKmh,
     weightKg: input.weightKg,
     rmrKcalPerDay: input.rmrKcalPerDay,
   });
@@ -158,8 +171,16 @@ export async function getWorkActivityDiagnosticsForDay(
       select: { weightKg: true },
     }),
   ]);
+  const fallbackWeightRow = (!day?.weightKg && client.dailyHealthData.findFirst)
+    ? await client.dailyHealthData.findFirst({
+      where: { profileId, date: { lte: date }, weightKg: { not: null, gt: 0 } },
+      orderBy: { date: "desc" },
+      select: { weightKg: true },
+    })
+    : null;
+  const resolvedWeightKg = day?.weightKg && day.weightKg > 0 ? day.weightKg : fallbackWeightRow?.weightKg ?? null;
   if (!profile || profile.dateOfBirth === null || profile.heightCm === null
-      || day?.weightKg === 0 || day?.weightKg === null || day?.weightKg === undefined) {
+      || resolvedWeightKg === null || resolvedWeightKg <= 0) {
     return {
       date,
       diagnostics: null,
@@ -169,7 +190,7 @@ export async function getWorkActivityDiagnosticsForDay(
   const ageYears = calculateAge(profile.dateOfBirth.toISOString().slice(0, 10), date);
   const rmrKcalPerDay = calculateRmr({
     sex: profile.sex as "male" | "female",
-    weightKg: day.weightKg,
+    weightKg: resolvedWeightKg,
     heightCm: profile.heightCm.toNumber(),
     ageYears,
   });
@@ -178,7 +199,7 @@ export async function getWorkActivityDiagnosticsForDay(
     diagnostics: await estimateWorkActivityForDay({
       profileId,
       date,
-      weightKg: day.weightKg,
+      weightKg: resolvedWeightKg,
       rmrKcalPerDay,
     }, client),
     unavailableReason: null,

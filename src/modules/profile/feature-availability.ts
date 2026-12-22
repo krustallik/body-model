@@ -22,6 +22,7 @@ export type FeatureAvailability = {
   heartRate: boolean;
   nutrition: boolean;
   training: boolean;
+  work: boolean;
   /** Tabs in the main navigation. */
   tabs: {
     dashboard: boolean;
@@ -39,13 +40,14 @@ export type FeatureAvailability = {
 export type AvailabilityPreferences = Pick<
   HealthSyncPreferences,
   "healthSyncEnabled" | "weightTracking" | "bodyFatTracking" | "stepsTracking" | "nutritionTracking" | "trainingTracking" | "sleepDuration" | "heartRate"
->;
+> & Partial<Pick<HealthSyncPreferences, "workTracking">>;
 
 export function resolveFeatureAvailability(preferences: AvailabilityPreferences): FeatureAvailability {
   const sync = preferences.healthSyncEnabled;
   const weight = preferences.weightTracking;
   const training = preferences.trainingTracking;
   const nutrition = preferences.nutritionTracking;
+  const work = preferences.workTracking ?? true;
   return {
     sync,
     weight,
@@ -55,6 +57,7 @@ export function resolveFeatureAvailability(preferences: AvailabilityPreferences)
     heartRate: sync && preferences.heartRate,
     nutrition,
     training,
+    work,
     tabs: {
       // Dashboard and history stay on: without sync they still show diary and training data.
       // Diagnostics is the model view, which runs on weight.
@@ -82,6 +85,7 @@ export const SWITCH_PREREQUISITES = {
   stepsTracking: ["healthSyncEnabled"],
   nutritionTracking: [],
   trainingTracking: [],
+  workTracking: [],
   watchForStrengthTraining: ["healthSyncEnabled", "trainingTracking"],
   stepperSync: ["healthSyncEnabled", "trainingTracking"],
   heartRate: ["healthSyncEnabled"],

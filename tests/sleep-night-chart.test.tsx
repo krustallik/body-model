@@ -63,7 +63,7 @@ describe("SleepNightChart", () => {
     vi.stubGlobal("fetch", vi.fn(async () => jsonResponse({ date: "2026-09-17", sleep: null })));
     render(<SleepNightChart />);
     await waitFor(() => {
-      expect(screen.getByText("За цю ніч даних сну немає")).toBeTruthy();
+      expect(screen.getByText("За ніч 2026-09-17 даних сну немає")).toBeTruthy();
     });
   });
 });

@@ -35,6 +35,9 @@ function buildMonthCells(year: number, monthIndex: number): Array<string | null>
 }
 
 function sessionCalendarDate(session: StrengthSessionSummaryDto): string | null {
+  if (session.trainingLocalDate && /^\d{4}-\d{2}-\d{2}$/.test(session.trainingLocalDate)) {
+    return session.trainingLocalDate;
+  }
   const raw = session.occurrenceAt ?? session.webStartedAt ?? session.webEndedAt;
   if (!raw) return null;
   const parsed = new Date(raw);

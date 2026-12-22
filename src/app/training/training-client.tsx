@@ -538,7 +538,7 @@ export function TrainingClient() {
     }
   }
 
-  const deleteStepperWorkout = useCallback(async (workout: StepperWorkoutDto) => {
+  async function deleteStepperWorkout(workout: StepperWorkoutDto) {
     if (!window.confirm(uk ? "Видалити цей запис степера?" : "Delete this stepper workout?")) return;
     setStepperBusy(true);
     setError(null);
@@ -558,9 +558,9 @@ export function TrainingClient() {
     } finally {
       setStepperBusy(false);
     }
-  }, [editingStepper, setStartModalStep, uk]);
+  }
 
-  const confirmStepperReconciliation = useCallback(async (workout: StepperWorkoutDto) => {
+  async function confirmStepperReconciliation(workout: StepperWorkoutDto) {
     if (workout.reconciliationPeerWorkoutId === null || workout.reconciliationRole === null) return;
     const manualWorkoutId = workout.reconciliationRole === "manual" ? workout.id : workout.reconciliationPeerWorkoutId;
     const garminWorkoutId = workout.reconciliationRole === "garmin" ? workout.id : workout.reconciliationPeerWorkoutId;
@@ -591,9 +591,9 @@ export function TrainingClient() {
     } finally {
       setReconBusyId(null);
     }
-  }, [uk]);
+  }
 
-  const rejectStepperReconciliation = useCallback(async (workout: StepperWorkoutDto) => {
+  async function rejectStepperReconciliation(workout: StepperWorkoutDto) {
     if (workout.reconciliationGroupId === null) return;
     if (!window.confirm(uk
       ? "Відхилити цю пару узгодження?"
@@ -617,7 +617,7 @@ export function TrainingClient() {
     } finally {
       setReconBusyId(null);
     }
-  }, [uk]);
+  }
 
   useEffect(() => {
     if (!programsRefreshReady) return;
@@ -740,7 +740,7 @@ export function TrainingClient() {
     }
   }
 
-  const deleteSession = useCallback(async (sessionId: number) => {
+  async function deleteSession(sessionId: number) {
     if (!window.confirm(
       uk
         ? "Назавжди видалити запис BodyCast разом із вправами, підходами та знімками обліку? Зіставлені записи тренувань Garmin та Apple Health залишаться без змін."
@@ -784,7 +784,7 @@ export function TrainingClient() {
     } finally {
       setBusySessionId(null);
     }
-  }, [uk]);
+  }
 
   const stepperModalContent = (
     <TrainingStepperDrawer

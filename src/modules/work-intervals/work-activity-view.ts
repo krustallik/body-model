@@ -81,8 +81,9 @@ export function dailyActivityView(diagnostics: WorkActivityDiagnosticsDto) {
   // When steps/walking are unavailable (category-only fallback), diagnostics.activity is null
   // because outside-work walking cannot be computed, yet each work interval still has a valid
   // category-based occupationalActivityKcal. Surface that occupational total cleanly.
-  const summedOccupationalKcal = diagnostics.occupationalIntervals.length > 0
-    ? diagnostics.occupationalIntervals.reduce((sum, interval) => sum + interval.activityKcal, 0)
+  const occupationalIntervals = diagnostics.occupationalIntervals ?? [];
+  const summedOccupationalKcal = occupationalIntervals.length > 0
+    ? occupationalIntervals.reduce((sum, interval) => sum + interval.activityKcal, 0)
     : null;
   const occupationalActivityKcal = diagnostics.activity?.occupationalActivityKcal ?? summedOccupationalKcal;
   const totalActivityKcal = diagnostics.activity?.totalActivityKcal ?? occupationalActivityKcal;

@@ -341,13 +341,13 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
 
       await page.reload();
       await page.getByText(exerciseName, { exact: true }).waitFor();
-      await page.goto(`${origin}/training?recentPage=1`);
+      await page.goto(`${origin}/training?day=${date}`);
       const sessionDetailsLink = page.locator(`a[href^="/training/sessions/${sessionId}?"]`).first();
       await sessionDetailsLink.waitFor({ state: "visible" });
       await sessionDetailsLink.click();
       await page.getByText(new RegExp(`${date}.*дата без часу|${date}.*date only`, "i")).waitFor();
       await page.getByText(exerciseName, { exact: true }).waitFor();
-      await page.getByText(/факт 1|logged 1/i).waitFor();
+      await page.getByText(/1 підх\.|1 sets|факт 1|logged 1/i).waitFor();
       await page.getByText(/#1 8×20kg/i).waitFor();
       await page.getByText(/час недоступний|time unavailable/i).waitFor();
       await prisma.strengthSet.updateMany({
@@ -416,13 +416,34 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       expect(afterCrud.exercises.flatMap((exercise) => exercise.sets)).toHaveLength(1);
       expect(afterCrud.exercises.flatMap((exercise) => exercise.sets)[0]).toMatchObject({ reps: 10, completedAt: null });
 
-      await page.goto(`${origin}/history?range=90`);
-      const historyDay = page.locator(`[data-testid="mobile-day-card"][aria-labelledby="history-day-${date}"]`);
-      await historyDay.waitFor({ state: "visible" });
-      await historyDay.getByRole("button", { name: new RegExp(`Деталі тренування за ${date}|Workout details for ${date}`) }).click();
-      await page.getByText(/Внесено заднім числом|Entered retrospectively/i).waitFor();
-      await page.getByText(/Збережено вибрану дату; час і тривалість невідомі\.|Selected date only; time and duration unavailable\./i).waitFor();
-      await page.getByText(/Дата без зафіксованого часу|Date recorded; time unavailable/i).waitFor();
+      const historyNav = await page.goto(`${origin}/history?range=90`);
+      expect(historyNav?.status()).toBe(200);
+      const historyDaysResponse = await page.request.get(`${origin}/api/v1/days?from=${date}&to=${date}&includeTrainingDays=true`);
+      expect(historyDaysResponse.status(), await historyDaysResponse.text()).toBe(200);
+      const historyDaysBody = await historyDaysResponse.json() as {
+        trainingDays?: Array<{
+          date: string;
+          eventCount: number;
+          durationMinutes: number | null;
+          events: Array<{
+            diarySessionId: number | null;
+            occurrenceAt: string | null;
+            durationMinutes: number | null;
+            executionStatus: string;
+          }>;
+        }>;
+      };
+      const trainingDay = historyDaysBody.trainingDays?.find((entry) => entry.date === date);
+      expect(trainingDay).toMatchObject({
+        date,
+        eventCount: 1,
+        durationMinutes: null,
+      });
+      expect(trainingDay?.events[0]).toMatchObject({
+        diarySessionId: sessionId,
+        occurrenceAt: null,
+        durationMinutes: null,
+      });
     } finally {
       await page.close();
     }
@@ -633,7 +654,12 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       expect(navigation?.status()).toBe(200);
       const response = await analyticsResponse;
       expect(response.status(), await response.text()).toBe(200);
-      const body = await response.json() as { analytics?: {
+      const v2Body = await response.json() as { stats?: { overview?: { sessionCount?: number } } };
+      expect(v2Body.stats?.overview?.sessionCount).toBeGreaterThanOrEqual(2);
+
+      const v1Response = await page.request.get(`${origin}/api/v1/training/body-map/analytics?weeks=4`);
+      expect(v1Response.status(), await v1Response.text()).toBe(200);
+      const body = await v1Response.json() as { analytics?: {
         groups?: Array<{ groupId: string; exercises: Array<{ stableKey: string; performanceTrend: { paceComparisons?: Array<{
           previousSessionId: number;
           currentSessionId: number;

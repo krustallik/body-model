@@ -512,4 +512,43 @@ describe("Training hub UI", () => {
     const restoredDuration = restoredDialog.querySelector('input[aria-label="Stepper duration"]') as HTMLInputElement;
     expect(restoredDuration.value).toBe("35");
   });
+
+  it("places date-only MANUAL_RETROSPECTIVE sessions on the calendar using trainingLocalDate", async () => {
+    window.history.replaceState(null, "", "/training?day=2026-10-25");
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/programs")) return Response.json({ programs: [] });
+      if (url.includes("/sessions/recent")) {
+        return Response.json({
+          sessions: [{
+            id: 99,
+            status: SESSION_STATUS.COMPLETED,
+            entryMode: "MANUAL_RETROSPECTIVE",
+            trainingLocalDate: "2026-10-25",
+            programId: null,
+            programName: null,
+            webStartedAt: null,
+            webEndedAt: null,
+            occurrenceAt: null,
+            matchStatus: MATCH_STATUS.UNMATCHED,
+            matchMethod: null,
+            matchedWorkoutId: null,
+            loggedSets: 1,
+            plannedSets: 0,
+            planCompletionPercent: null,
+          }],
+        });
+      }
+      if (url.includes("/match-attention")) return Response.json({ sessions: [] });
+      if (url.includes("/stepper-workouts")) return Response.json({ workouts: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    render(<TrainingClient />);
+    const dialog = await screen.findByRole("dialog");
+    const link = await within(dialog).findByRole("link", { name: "Free workout" });
+    expect(link.getAttribute("href")).toContain("/training/sessions/99?");
+    expect(within(dialog).getByText(/2026-10-25 · date only/i)).toBeTruthy();
+  });
 });

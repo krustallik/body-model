@@ -230,7 +230,7 @@ export type StrengthSessionSummaryDto = {
   id: number;
   status: SessionStatus;
   entryMode: EntryMode;
-  /** Null for a dynamic session without a program template. */
+  trainingLocalDate?: string | null;
   programId: number | null;
   programName: string | null;
   webStartedAt: string | null;

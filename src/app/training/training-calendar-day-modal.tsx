@@ -165,9 +165,9 @@ export const TrainingCalendarDayModal = memo(function TrainingCalendarDayModal({
                           </strong>
                           <p className={styles.cardMeta}>
                             <span>
-                              {formatDateTime(session.occurrenceAt ?? session.webStartedAt, intlLocale)}
-                              {" · "}
-                              {formatDurationMinutes(session.webStartedAt, session.webEndedAt, intlLocale, uk)}
+                              {session.occurrenceAt || session.webStartedAt
+                                ? `${formatDateTime(session.occurrenceAt ?? session.webStartedAt, intlLocale)} · ${formatDurationMinutes(session.webStartedAt, session.webEndedAt, intlLocale, uk)}`
+                                : `${session.trainingLocalDate ?? date} · ${uk ? "дата без часу" : "date only"}`}
                             </span>
                             {session.planCompletionPercent != null && (
                               <span

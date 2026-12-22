@@ -395,7 +395,7 @@ const sessionDetailSelect = {
 const sessionSummarySelect = {
   id: true,
   status: true,
-  entryMode: true,
+  entryMode: true, trainingLocalDate: true,
   programId: true,
   webStartedAt: true,
   webEndedAt: true,
@@ -790,7 +790,7 @@ function toSessionSummaryDto(record: SessionSummaryRecord): StrengthSessionSumma
   return {
     id: record.id,
     status: record.status as SessionStatus,
-    entryMode: asEntryMode(record.entryMode),
+    entryMode: asEntryMode(record.entryMode), trainingLocalDate: record.trainingLocalDate ?? null,
     programId: record.programId,
     programName: record.program?.name ?? null,
     webStartedAt: record.webStartedAt?.toISOString() ?? null,

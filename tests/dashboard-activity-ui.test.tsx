@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { formatMetric } from "@/modules/days/metric-format";
 
@@ -613,7 +613,7 @@ describe("Dashboard activity and priority cards", () => {
     expect(screen.getByTestId("dashboard-sleep-bar")).toBeTruthy();
     expect(screen.getByText("Asleep 94%")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Next day" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("link", { name: "Diary →" }).getAttribute("href")).toBe(`/calorie-diary?date=${today}`);
+    expect(within(screen.getByLabelText("Nutrition")).getByRole("link", { name: "Diary →" }).getAttribute("href")).toBe(`/calorie-diary?date=${today}`);
 
     // Tap the date trigger to open the mini-calendar and select yesterday — switches snapshot immediately without refetching /api/v1/dashboard
     await user.click(screen.getByRole("button", { name: `Pick date (${today})` }));

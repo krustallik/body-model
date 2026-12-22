@@ -19,7 +19,7 @@ const newKeys = [
   "dumbbell_russian_twist",
 ] as const;
 const newKeySet = new Set<string>(newKeys);
-const bodyweightKeys = new Set<string>(["bulgarian_split_squat", "goblet_squat"]);
+const bodyweightKeys = new Set<string>(["bulgarian_split_squat", "forward_dumbbell_lunge", "goblet_squat"]);
 const service = new TrainingService(prisma);
 const migrationSql = readFileSync(
   "prisma/migrations/20261017120000_add_five_training_exercises/migration.sql",
@@ -109,23 +109,26 @@ describe("five-exercise additive catalog migration on isolated PostgreSQL", () =
     });
     expect(unilateral).toHaveLength(2);
     for (const exercise of unilateral) {
-      const key = rows.find(({ id }) => id === exercise.catalogId)?.stableKey;
-      expect(exercise.loadAccountingConfigSnapshot).toMatchObject(key === "bulgarian_split_squat"
-        ? { accountingKind: "bodyweight-reference-per-side", inventoryCount: 1, loadedSides: 2,
-          execution: "unilateral", repsMeaning: "per-side" }
-        : { accountingKind: "external-per-implement-pair-per-side", inventoryCount: 2, loadedSides: 2,
-          execution: "unilateral", repsMeaning: "per-side" });
+      expect(exercise.loadAccountingConfigSnapshot).toMatchObject({
+        accountingKind: "bodyweight-reference-per-side",
+        inventoryCount: 1,
+        loadedSides: 2,
+        execution: "unilateral",
+        repsMeaning: "per-side",
+      });
     }
     const load = calculateLoadAccountingV1({
       localDate: "2042-03-15",
       exercises: unilateral.map((exercise) => ({
         identity: { status: "canonical-snapshot" as const, stableKey: rows.find(({ id }) => id === exercise.catalogId)!.stableKey },
         configSnapshot: exercise.loadAccountingConfigSnapshot as typeof LEGACY_LOAD_CONFIGS_V1["bulgarian_split_squat"],
-        resistanceHint: "external",
-        sets: [{ reps: 6, weightKg: 11, bandNominalResistanceKg: null }],
+        resistanceHint: "bodyweight",
+        sets: [{ reps: 6, weightKg: null, bandNominalResistanceKg: null, override: { additionalLoadKg: 11 } }],
       })),
     });
-    expect(load.externalLoadVolume.value).toBe(264);
+    expect(load.bodyweight.sets.value).toBe(2);
+    expect(load.bodyweight.repetitions.value).toBe(24);
+    expect(load.additionalLoad.value).toBe(264);
     expect(CANONICAL_EXERCISE_IDENTITIES.filter(({ stableKey }) => newKeySet.has(stableKey))).toHaveLength(5);
   });
 });

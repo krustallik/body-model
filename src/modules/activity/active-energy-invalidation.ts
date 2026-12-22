@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { instantToLocalDateTime } from "@/model/time-zone";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
-import { calendarDayIndex } from "@/modules/model-episodes/model-calendar";
+import { addCalendarDays, calendarDayIndex } from "@/modules/model-episodes/model-calendar";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 
 type DbTransaction = Prisma.TransactionClient;
@@ -83,9 +83,44 @@ export async function invalidateWorkoutEnergyInTransactionV1(input: {
 }
 
 /**
+ * Mirrors `resolveStepperHistoricalMassV1` precedence: a changed weight date
+ * within ±7 days can affect a workout's selected mass only when no unchanged
+ * observed weight date strictly outranks it (strictly closer calendar day, or
+ * equidistant earlier day — before beats after).
+ */
+export function stepperWorkoutDependsOnChangedWeightDatesV1(input: {
+  workoutDate: string;
+  changedDates: readonly string[];
+  existingObservedDates: readonly string[];
+}): boolean {
+  if (input.changedDates.length === 0) return false;
+  const workoutDay = calendarDayIndex(input.workoutDate);
+  const changedDateSet = new Set(input.changedDates);
+  const unchangedObserved = [...new Set(input.existingObservedDates)]
+    .filter((date) => !changedDateSet.has(date))
+    .map((date) => {
+      const day = calendarDayIndex(date);
+      return { day, distance: Math.abs(day - workoutDay) };
+    })
+    .filter(({ distance }) => distance <= 7);
+
+  for (const changedDate of changedDateSet) {
+    const changedDay = calendarDayIndex(changedDate);
+    const changedDistance = Math.abs(changedDay - workoutDay);
+    if (changedDistance > 7) continue;
+    if (changedDistance === 0) return true;
+    const strictlyOutranked = unchangedObserved.some(
+      ({ day, distance }) => distance < changedDistance || (distance === changedDistance && day < changedDay),
+    );
+    if (!strictlyOutranked) return true;
+  }
+  return false;
+}
+
+/**
  * Observed mass is a ±7-calendar-day Stepper estimator input. Re-find dependent
- * workouts in each event's model-episode timezone and stale only their exact
- * canonical model dates in the source writer's transaction.
+ * workouts in each event's model-episode timezone and stale only workouts whose
+ * selected mass can actually change under `resolveStepperHistoricalMassV1`.
  */
 export async function invalidateStepperMassDependenciesInTransactionV1(input: {
   tx: DbTransaction;
@@ -103,21 +138,74 @@ export async function invalidateStepperMassDependenciesInTransactionV1(input: {
       orderBy: { startDate: "asc" },
     }),
     input.tx.workout.findMany({
-      where: { hiddenFromHistory: false, type: { equals: "Stair Climbing", mode: "insensitive" } },
+      where: { profileId: input.profileId, hiddenFromHistory: false, type: { equals: "Stair Climbing", mode: "insensitive" } },
       select: { id: true, startAt: true, endAt: true },
     }),
   ]);
-  const dependent: Array<{ id: number; startAt: Date; endAt: Date; modelDate: string }> = [];
+  const inWindow: Array<{
+    id: number;
+    startAt: Date;
+    endAt: Date;
+    modelDate: string;
+    timeZone: string;
+    changedDates: string[];
+  }> = [];
   for (const workout of workouts) {
     const context = episodeTimeContextForInstantV1(episodes, workout.startAt);
     const workoutDay = calendarDayIndex(context.date);
-    const dateMatch = measurementDates.some((date) => Math.abs(calendarDayIndex(date) - workoutDay) <= 7);
-    const instantMatch = measurementInstants.some((instant) => {
-      const measurementDate = instantToLocalDateTime(instant, context.timeZone).date;
-      return Math.abs(calendarDayIndex(measurementDate) - workoutDay) <= 7;
-    });
-    if (dateMatch || instantMatch) dependent.push({ ...workout, modelDate: context.date });
+    const changedDates = [...new Set([
+      ...measurementDates,
+      ...measurementInstants.map((instant) => instantToLocalDateTime(instant, context.timeZone).date),
+    ])].filter((date) => Math.abs(calendarDayIndex(date) - workoutDay) <= 7);
+    if (changedDates.length > 0) {
+      inWindow.push({ ...workout, modelDate: context.date, timeZone: context.timeZone, changedDates });
+    }
   }
+  if (inWindow.length === 0) return null;
+
+  const sortedModelDates = inWindow.map(({ modelDate }) => modelDate).sort();
+  const minFromDate = addCalendarDays(sortedModelDates[0]!, -7);
+  const maxThroughDate = addCalendarDays(sortedModelDates[sortedModelDates.length - 1]!, 7);
+  const minSampleInstant = new Date(`${addCalendarDays(minFromDate, -1)}T00:00:00.000Z`);
+  const maxSampleInstant = new Date(`${addCalendarDays(maxThroughDate, 2)}T00:00:00.000Z`);
+
+  const [dailyWeights, sampleWeights] = await Promise.all([
+    typeof input.tx.dailyHealthData?.findMany === "function"
+      ? input.tx.dailyHealthData.findMany({
+        where: {
+          profileId: input.profileId,
+          date: { gte: minFromDate, lte: maxThroughDate },
+          weightKg: { gt: 0 },
+        },
+        select: { date: true },
+      })
+      : Promise.resolve([] as Array<{ date: string }>),
+    typeof input.tx.healthMetricSample?.findMany === "function"
+      ? input.tx.healthMetricSample.findMany({
+        where: {
+          profileId: input.profileId,
+          metric: "weight-kg",
+          source: "apple-health-shortcut",
+          value: { gt: 0 },
+          timestamp: { gte: minSampleInstant, lt: maxSampleInstant },
+        },
+        select: { timestamp: true },
+      })
+      : Promise.resolve([] as Array<{ timestamp: Date }>),
+  ]);
+
+  const dailyDates = dailyWeights.map(({ date }) => date);
+  const dependent = inWindow.filter((workout) => {
+    const existingObservedDates = [
+      ...dailyDates,
+      ...sampleWeights.map(({ timestamp }) => instantToLocalDateTime(timestamp, workout.timeZone).date),
+    ];
+    return stepperWorkoutDependsOnChangedWeightDatesV1({
+      workoutDate: workout.modelDate,
+      changedDates: workout.changedDates,
+      existingObservedDates,
+    });
+  });
   if (dependent.length === 0) return null;
   return invalidateActiveEnergySourcesInTransactionV1({
     tx: input.tx,

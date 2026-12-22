@@ -34,13 +34,6 @@
 .viewerControls button[aria-pressed="true"] { border-color: var(--primary-strong); color: var(--text); background: var(--selected); }
 .viewerControls .viewerSizeToggle { border-color: color-mix(in srgb, var(--primary-strong) 58%, var(--border)); color: var(--primary-strong); background: var(--primary-soft); font-weight: 600; }
 .viewerControls .viewerSizeToggle:hover { border-color: var(--primary-strong); background: var(--selected); }
-.viewerOptions { border-top: 1px solid var(--border); color: var(--text-secondary); }
-.viewerOptions > summary { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 10px; padding: 2px 2px 0; color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer; list-style: none; }
-.viewerOptions > summary::-webkit-details-marker { display: none; }
-.viewerOptions > summary::after { content: "+"; color: var(--primary-strong); font-size: 18px; }
-.viewerOptions[open] > summary::after { content: "−"; }
-.viewerOptions > summary span { margin-left: auto; color: var(--text-muted); font-size: 13px; font-weight: 400; }
-.viewerOptionBody { display: grid; gap: 8px; padding: 4px 0 2px; }
 .viewerMessage { position: absolute; z-index: 2; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text-secondary); background: color-mix(in srgb, var(--surface-1) 92%, transparent); font-size: 14px; pointer-events: none; }
 .viewerModeNotice { position: absolute; z-index: 1; top: 12px; left: 12px; display: grid; gap: 3px; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text); background: color-mix(in srgb, var(--surface-1) 92%, transparent); font-size: 14px; pointer-events: none; }
 .viewerModeNotice span { color: var(--text-secondary); }
@@ -48,8 +41,6 @@
 .viewerError { position: static; max-width: 700px; margin: 16px auto; }
 .performance { min-height: 16px; margin: 8px 2px 0; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
 .performance[hidden] { display: none !important; }
-.qualityControl { display: inline-flex; align-items: center; gap: 10px; color: var(--text-secondary); font-size: 14px; }
-.qualityControl select { min-height: 44px; padding: 7px 28px 7px 10px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text); background: var(--surface-2); }
 .hint { margin: 5px 2px 0; color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
 .panel { display: flex; min-width: 0; max-height: min(79svh, 840px); flex-direction: column; overflow: auto; padding: clamp(16px, 2vw, 24px); border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); box-shadow: 0 12px 32px color-mix(in srgb, black 14%, transparent); }
 .panelPublic { max-height: none; overflow: visible; }
@@ -142,9 +133,6 @@
   .viewerToolbarHeading { align-items: flex-start; flex-direction: column; gap: 3px; }
   .viewerToolbarHeading > span:last-child { font-size: 13px; }
   .viewerControls button { min-height: 46px; padding: 8px 12px; }
-  .viewerOptions > summary span { max-width: 50%; text-align: right; }
-  .qualityControl { align-items: flex-start; flex-direction: column; gap: 5px; }
-  .qualityControl select { width: 100%; }
   .panel { padding: 14px; border-radius: 12px; }
   .metricRow, .detailFacts { grid-template-columns: 1fr; }
   .groupListCompact { grid-template-columns: 1fr; }

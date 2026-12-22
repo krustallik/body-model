@@ -227,17 +227,9 @@ describe("BodyMapExperience component lifecycle", () => {
     fireEvent.change(screen.getByTestId("coarse-muscle-select"), { target: { value: "chest" } });
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
     fireEvent.click(screen.getByTestId("viewer-size-toggle"));
-    const details = screen.getByText("Layers & quality").closest("details");
-    if (!details) throw new Error("Expected view-layer details control");
-    fireEvent.click(screen.getByText("Layers & quality"));
-    for (const label of ["Fascia and tendons", "Skeleton", "Deep muscles", "Muscles", "Group view"]) {
-      fireEvent.click(screen.getByText(label));
-    }
-    fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "high" } });
+    expect(screen.queryByText("Layers & quality")).toBeNull();
+    expect(screen.queryByTestId("graphics-quality")).toBeNull();
     expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("high");
-    fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "balanced" } });
-    expect(screen.getByTestId("glb-viewport").getAttribute("data-render-quality")).toBe("balanced");
-    fireEvent.change(screen.getByTestId("graphics-quality"), { target: { value: "low" } });
 
     const rendererState = mocks.state as ReturnType<typeof makeRendererState>;
     await act(async () => {
@@ -387,6 +379,64 @@ describe("BodyMapExperience component lifecycle", () => {
     // Switch period to all-time
     fireEvent.click(screen.getByTestId("period-all"));
     await waitFor(() => expect(screen.getByTestId("period-all").getAttribute("aria-pressed")).toBe("true"));
+    expect(screen.queryByText("Layers & quality")).toBeNull();
+    expect(screen.queryByTestId("graphics-quality")).toBeNull();
+  });
+
+  it("localizes BodyMap v2 overview, breadcrumbs, and empty-analytics status in Ukrainian", async () => {
+    mocks.locale = "uk";
+    const stats = buildBodyMapStatsV2({
+      period: "1m",
+      now: new Date("2026-12-22T12:00:00.000Z"),
+      sessions: [{
+        id: 1,
+        entryMode: "LIVE",
+        trainingLocalDate: null,
+        effectiveAccountingAt: new Date("2026-12-10T17:00:00.000Z"),
+        matchedWorkout: null,
+        webStartedAt: new Date("2026-12-10T17:00:00.000Z"),
+        createdAt: new Date("2026-12-10T17:00:00.000Z"),
+        accountingTimeZone: "UTC",
+        sessionIntent: "regular",
+        sessionLoadAssessment: "NOT_LIGHTER",
+        trainingBlockLabel: null,
+        trainingWeekNumber: null,
+        exercises: [{
+          id: 10,
+          snapshotExerciseName: "Жим гантелей",
+          sortOrder: 1,
+          plannedSets: 2,
+          plannedRepsMin: 8,
+          plannedRepsMax: 12,
+          plannedRir: 2,
+          resistanceType: "EXTERNAL_WEIGHT",
+          muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1("flat_dumbbell_bench_press"),
+          sourceExerciseCatalog: { stableKey: "flat_dumbbell_bench_press" },
+          sets: [
+            { id: 100, setNumber: 1, reps: 10, weightKg: 25, bandNominalResistanceKg: null, rir: 2, restBeforeSeconds: null, completedAt: new Date("2026-12-10T17:00:00.000Z") },
+          ],
+        }],
+      }],
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/analytics?period=")) return { ok: true, status: 200, json: async () => ({ stats }) };
+      return { ok: true, status: 200, json: async () => structuredClone(sourceManifest) };
+    }));
+
+    render(<BodyMapExperience delivery="public" />);
+
+    await waitFor(() => expect(screen.getByTestId("body-map-data-status").textContent).toBe("ДАНІ З ЖУРНАЛУ"));
+    expect(screen.queryByText("Шари та якість")).toBeNull();
+    expect(screen.queryByTestId("graphics-quality")).toBeNull();
+    fireEvent.click(screen.getByTestId("distribution-group-chest"));
+    expect(await screen.findByTestId("bodymap-group-view")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("exercise-select-flat_dumbbell_bench_press"));
+    expect(await screen.findByTestId("bodymap-exercise-view")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /← Груди/ }));
+    expect(await screen.findByTestId("bodymap-group-view")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /← До загального огляду/ }));
+    expect(await screen.findByTestId("bodymap-overview-view")).toBeTruthy();
   });
 
   it("shows the 3D spinner inside the viewport while the GLB model is loading", async () => {
@@ -463,8 +513,7 @@ describe("BodyMapExperience component lifecycle", () => {
     fireEvent.click(chestButton);
     await waitFor(() => expect(screen.getByTestId("glb-viewport").getAttribute("data-focus-ready")).toBe("true"));
     expect(screen.getByText("М’язи та частини")).toBeTruthy();
-    fireEvent.click(screen.getByText("Шари та якість"));
-    expect(screen.getByText("Якість зображення")).toBeTruthy();
+    expect(screen.queryByText("Шари та якість")).toBeNull();
   });
 
   it("falls back to the selectable 2D map when scene mesh identity validation fails", async () => {

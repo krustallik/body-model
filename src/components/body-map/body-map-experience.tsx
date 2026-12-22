@@ -19,7 +19,6 @@ import {
   defaultBodyMapSubregionViewV1,
   parseBodyMapUrlStateV1,
   serializeBodyMapUrlStateV1,
-  type BodyMapUrlModeV1,
   type BodyMapUrlStateV1,
   type BodyMapUrlViewV1,
 } from "@/modules/training/body-map-url-state-v1";
@@ -135,7 +134,6 @@ type PrototypeManifest = {
   dataNotice?: string;
   status: string;
 };
-type LayerSelection = "all" | "superficial" | "deep";
 type CameraPresetV1 = "front" | "back" | "left" | "right" | "reset";
 type FocusRequest =
   | { id: number; kind: "overview" | "preset"; preset: CameraPresetV1 }
@@ -146,7 +144,7 @@ type FocusRequestInput =
   | { kind: "group"; groupId: BodyMapGroupIdV2; view: BodyMapUrlViewV1 }
   | { kind: "anatomy"; groupId: BodyMapGroupIdV2; anatomyId: AnatomyIdV2; view: BodyMapUrlViewV1 };
 type RuntimePerformance = { drawCalls: number; triangles: number; geometries: number; textures: number; meanFrameMs: number; p95FrameMs: number };
-type GraphicsQuality = "auto" | "high" | "balanced" | "low";
+type GraphicsQuality = "high" | "balanced" | "low";
 type BodyMapPageState = BodyMapUrlStateV1 & { navigation: BodyMapNavigationStateV2 };
 
 function pageStateFromUrlState(state: BodyMapUrlStateV1): BodyMapPageState {
@@ -189,7 +187,7 @@ function focusInputForPageState(state: BodyMapPageState): FocusRequestInput {
   return { kind: "group", groupId: state.navigation.groupId, view: state.view };
 }
 
-function preferredGraphicsQuality(gl: THREE.WebGLRenderer, devicePixelRatio: number): Exclude<GraphicsQuality, "auto"> {
+function preferredGraphicsQuality(gl: THREE.WebGLRenderer, devicePixelRatio: number): GraphicsQuality {
   const context = gl.getContext();
   const maxTextureSize = Number(context.getParameter(context.MAX_TEXTURE_SIZE));
   const deviceMemory = Number((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0);
@@ -228,8 +226,6 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
   const navState = pageState.navigation;
   const hasMuscleSelection = navState.level !== "OVERVIEW";
   const [hoveredGroupId, setHoveredGroupId] = useState<BodyMapGroupIdV2 | null>(null);
-  const showSurfaceSupport = pageState.mode === "fascia" || pageState.mode === "both-context";
-  const showSkeletalContext = pageState.mode === "skeleton" || pageState.mode === "both-context";
   const [focusRequest, setFocusRequest] = useState<FocusRequest>({ id: 0, kind: "overview", preset: "front" });
   const [focusReady, setFocusReady] = useState(false);
   const [viewerExpanded, setViewerExpanded] = useState(false);
@@ -239,10 +235,9 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
   const [runtimePerformance, setRuntimePerformance] = useState<RuntimePerformance | null>(null);
   const [fallbackActive, setFallbackActive] = useState(false);
   const [rendererAvailable, setRendererAvailable] = useState(false);
-  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQuality>("auto");
-  const [automaticQuality, setAutomaticQuality] = useState<Exclude<GraphicsQuality, "auto">>("balanced");
+  const [automaticQuality, setAutomaticQuality] = useState<GraphicsQuality>("balanced");
   const [devicePixelRatio, setDevicePixelRatio] = useState(1);
-  const effectiveQuality = graphicsQuality === "auto" ? automaticQuality : graphicsQuality;
+  const effectiveQuality = automaticQuality;
   const fallbackNavigation = assetError !== null || (fallbackActive && !rendererAvailable);
   const pixelRatioCap = effectiveQuality === "high" ? 1.5 : effectiveQuality === "low" ? 0.8 : 1.1;
   const renderDpr = Math.max(0.75, Math.min(devicePixelRatio, pixelRatioCap));
@@ -309,7 +304,6 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
   const deepDetailAnatomyId = pageState.deep && selectedSubregion && selectedDepthKinds.has("deep") && !selectedDepthKinds.has("superficial")
     ? selectedSubregion.anatomyId
     : null;
-  const layer: LayerSelection = pageState.deep && deepDetailAnatomyId === null ? "deep" : "all";
   const asset = manifest?.runtimeAssets[0] ?? null;
   const baseAssetUrl = asset ? delivery === "public"
     ? asset.path
@@ -485,12 +479,6 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
     if (fallbackNavigation) { setFocusReady(true); setPickedMessage(""); }
   }, [commitPageState, fallbackNavigation, requestFocus, uk]);
 
-  const selectDisplayMode = useCallback((mode: BodyMapUrlModeV1) => {
-    commitPageState({ ...pageStateRef.current, mode });
-  }, [commitPageState]);
-  const toggleDeepMode = useCallback(() => {
-    commitPageState({ ...pageStateRef.current, deep: !pageStateRef.current.deep });
-  }, [commitPageState]);
   const onOverviewMeshPicked = useCallback((region: ManifestRegion | null, hitName: string) => {
     if (!region) {
       setPickedMessage(uk ? "Це допоміжна геометрія; вибирати можна лише перевірені м’язові групи." : `${hitName} is context geometry; only validated analytics-group surfaces are selectable.`);
@@ -680,10 +668,7 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
                     hoveredGroupIds={hoveredGroupIds}
                     groupHeatmapByV2Id={groupHeatmapByV2Id}
                     selectedVisualRegionIds={selectedVisualRegionIds}
-                    layer={layer}
                     deepDetailAnatomyId={deepDetailAnatomyId}
-                    showSurfaceSupport={showSurfaceSupport}
-                    showSkeletalContext={showSkeletalContext}
                     graphicsQuality={effectiveQuality}
                     enableQaDebug={delivery === "public" && /^[0-9a-f]{32}$/.test(qaCacheKey ?? "")}
                     focusRequest={focusRequest}
@@ -728,23 +713,6 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
               <button data-testid="view-right" aria-pressed={pageState.view === "right"} onClick={() => selectCameraPreset("right")}>{uk ? "Праворуч" : "Right"}</button>
               <button data-testid="view-reset" onClick={() => selectCameraPreset("reset")}>{uk ? "Скинути" : "Reset"}</button>
             </div>
-            <details className={styles.viewerOptions}>
-              <summary>{uk ? "Шари та якість" : "Layers & quality"}<span>{uk ? "Додаткові параметри перегляду" : "Optional view settings"}</span></summary>
-              <div className={styles.viewerOptionBody}>
-                {navState.level !== "OVERVIEW" && <div className={styles.viewerControls} role="group" aria-label={uk ? "Шари моделі" : "Model layers"}>
-                  <button aria-pressed={pageState.mode === "muscle" && !pageState.deep} onClick={() => commitPageState({ ...pageStateRef.current, mode: "muscle", deep: false })}>{uk ? "М’язи" : "Muscles"}</button>
-                  <button aria-pressed={showSurfaceSupport} onClick={() => selectDisplayMode(showSurfaceSupport ? showSkeletalContext ? "skeleton" : "muscle" : showSkeletalContext ? "both-context" : "fascia")}>{uk ? "Фасції та сухожилля" : "Fascia and tendons"}</button>
-                  <button aria-pressed={showSkeletalContext} onClick={() => selectDisplayMode(showSkeletalContext ? showSurfaceSupport ? "fascia" : "muscle" : showSurfaceSupport ? "both-context" : "skeleton")}>{uk ? "Скелет" : "Skeleton"}</button>
-                  <button aria-pressed={pageState.deep} onClick={toggleDeepMode}>{uk ? "Глибокі м’язи" : "Deep muscles"}</button>
-                  <button onClick={() => navState.level === "SUBREGION_DETAIL" ? back() : commitPageState({ ...pageStateRef.current, mode: "muscle", deep: false })}>{uk ? "Вигляд групи" : "Group view"}</button>
-                </div>}
-                <label className={styles.qualityControl}>{uk ? "Якість зображення" : "Visual quality"}
-                  <select data-testid="graphics-quality" value={graphicsQuality} onChange={(event) => setGraphicsQuality(event.currentTarget.value as GraphicsQuality)}>
-                    <option value="auto">{uk ? "Авто" : "Auto"}</option><option value="high">{uk ? "Висока" : "High"}</option><option value="balanced">{uk ? "Збалансована" : "Balanced"}</option><option value="low">{uk ? "Низька" : "Low"}</option>
-                  </select>
-                </label>
-              </div>
-            </details>
           </div>
           <output className={styles.performance} data-testid="runtime-performance" hidden aria-hidden="true">
             {runtimePerformance ? JSON.stringify(runtimePerformance) : "pending"}
@@ -815,7 +783,7 @@ function selectedSubregionMeshIds(group: ManifestGroup, anatomyId: AnatomyIdV2):
 }
 
 function FullBodyScene({
-  manifest, assetUrl, selectedGroupId, highlightedGroupIds, hoveredGroupIds, groupHeatmapByV2Id, selectedVisualRegionIds, layer, deepDetailAnatomyId, showSurfaceSupport, showSkeletalContext,
+  manifest, assetUrl, selectedGroupId, highlightedGroupIds, hoveredGroupIds, groupHeatmapByV2Id, selectedVisualRegionIds, deepDetailAnatomyId,
   graphicsQuality, enableQaDebug,
   focusRequest, ignoreCanvasClick, onHoverGroup, onGroupPicked, onFocusComplete, onLoaded, onMetrics, onAssetError,
 }: {
@@ -826,11 +794,8 @@ function FullBodyScene({
   hoveredGroupIds: readonly BodyMapGroupIdV2[];
   groupHeatmapByV2Id?: Partial<Record<BodyMapGroupIdV2, number>>;
   selectedVisualRegionIds: readonly string[];
-  layer: LayerSelection;
   deepDetailAnatomyId: AnatomyIdV2 | null;
-  showSurfaceSupport: boolean;
-  showSkeletalContext: boolean;
-  graphicsQuality: Exclude<GraphicsQuality, "auto">;
+  graphicsQuality: GraphicsQuality;
   enableQaDebug: boolean;
   focusRequest: FocusRequest;
   ignoreCanvasClick: () => boolean;
@@ -1223,12 +1188,11 @@ function FullBodyScene({
       const region = mesh.userData.bodyMapRegion as ManifestRegion | undefined;
       if (!region) continue;
       const selectedChild = selected.has(region.visualRegionId);
-      const matchingDepth = layer === "all" || region.depthLayer === layer;
       const localDeepOccluder = deepDetailAnatomyId !== null
         && selectedGroupId !== null
         && region.bodyMapGroupIds.includes(selectedGroupId)
         && region.depthLayer === "superficial";
-      mesh.visible = matchingDepth && !localDeepOccluder;
+      mesh.visible = !localDeepOccluder;
       let heat = 0;
       if (groupHeatmapByV2Id) {
         for (const gid of region.bodyMapGroupIds) {
@@ -1278,13 +1242,11 @@ function FullBodyScene({
       if (!(object instanceof THREE.Mesh) || object.userData.bodyMapRegion) return;
       const presentation = object.userData.bodycastContextPresentation;
       object.visible = object.userData.bodycastDefaultHiddenContext !== true && presentation !== "body-silhouette-context" && (presentation === "supplemental-muscle"
-        || (presentation === "support-only" && showSurfaceSupport)
-        || presentation === "cranial-context"
-        || (presentation === "skeletal-context" && showSkeletalContext));
+        || presentation === "cranial-context");
     });
     visibleMeshesRef.current = sceneMeshes.filter(isMusclePickTarget);
     invalidate();
-  }, [deepDetailAnatomyId, groupHeatmapByV2Id, highlightedGroupIds, hoveredGroupIds, invalidate, layer, model, sceneMeshes, selectedGroupId, selectedVisualRegionIds, showSkeletalContext, showSurfaceSupport, selectableMeshes]);
+  }, [deepDetailAnatomyId, groupHeatmapByV2Id, highlightedGroupIds, hoveredGroupIds, invalidate, model, sceneMeshes, selectedGroupId, selectedVisualRegionIds, selectableMeshes]);
 
   useEffect(() => {
     if (!controls) return;

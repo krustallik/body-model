@@ -38,6 +38,7 @@ describe("Dashboard activity and priority cards", () => {
     Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
     Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
     vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
     localeState.locale = "en";
   });
 
@@ -306,8 +307,9 @@ describe("Dashboard activity and priority cards", () => {
     const requestCounts = new Map<string, number>();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      // InBody reference reads are outside the activity request contract counted below.
+      // InBody reference & nutrition goal reads are outside the activity request contract counted below.
       if (url.includes("/api/v1/profile/body-composition-reference-measurements")) return Response.json({ measurements: [] });
+      if (url.includes("/api/v1/profile/nutrition-goals")) return Response.json({ goals: null, targets: null });
       const key = url.includes("/sessions/active") ? "active"
         : url.includes("/sessions/match-attention") ? "matches"
           : url.includes("/api/v1/work-intervals") ? "work" : "dashboard";
@@ -539,5 +541,181 @@ describe("Dashboard activity and priority cards", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.getByText("Full body A")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("switches dashboard measurements when clicking a recent-day row and renders sparklines, nutrition goals, and sleep bar", async () => {
+    const today = todayInCalendarTimeZone();
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const todayRow = {
+      date: today,
+      updatedAt: `${today}T09:00:00.000Z`,
+      weightKg: 82.4,
+      bodyFatPercent: null,
+      caloriesKcal: 2100,
+      proteinG: 160,
+      fatG: 70,
+      carbsG: 205,
+      steps: 8500,
+      activeEnergyKcal: null,
+      averageWalkingSpeedKmh: 5.1,
+      walkingDistanceKm: null,
+      strengthTrainingMinutes: null,
+      workouts: [],
+      totalWorkoutMinutes: 0,
+      workoutSource: "none",
+    };
+    const yesterdayRow = {
+      ...todayRow,
+      date: yesterday,
+      weightKg: 82.9,
+      caloriesKcal: 2450,
+      proteinG: 175,
+      steps: 11200,
+    };
+    let dashboardCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/dashboard")) {
+        dashboardCalls += 1;
+        return Response.json({
+          today: todayRow,
+          todayTrainingDay: emptyTrainingDayFact(today),
+          recentDays: [todayRow, yesterdayRow],
+          recentTrainingDays: [emptyTrainingDayFact(today), emptyTrainingDayFact(yesterday)],
+          hasToday: true,
+          lastSync: { at: `${today}T09:00:00.000Z`, status: null },
+          restingHeartRate: { latestBpm: 56, timestamp: `${today}T08:00:00.000Z` },
+          sleep: {
+            sleepDate: today,
+            totalSleepMinutes: 450,
+            timeInBedMinutes: 480,
+            deepMinutes: 95,
+            remMinutes: 110,
+            awakeMinutes: 30,
+          },
+          healthSyncPreferences: { healthSyncEnabled: true, watchForStrengthTraining: true, bodyFatTracking: true, sleepDuration: true, sleepPhases: true, restingHeartRate: true },
+        });
+      }
+      if (url.includes("/api/v1/profile/nutrition-goals")) {
+        return Response.json({ goals: { mode: "percent" }, targets: { calorieKcal: 2500, proteinG: 170, fatG: 75, carbsG: 280 } });
+      }
+      if (url.includes("/api/v1/profile/body-composition-reference-measurements")) return Response.json({ measurements: [] });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [], totalCount: 0 });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response(null, { status: 404 });
+    }));
+
+    const user = userEvent.setup();
+    render(<DashboardClient />);
+
+    expect(await screen.findByTestId("dashboard-nutrition-visual")).toBeTruthy();
+    expect(screen.getByTestId("dashboard-sleep-bar")).toBeTruthy();
+    expect(screen.getByText("Asleep 94%")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next day" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("link", { name: "Diary →" }).getAttribute("href")).toBe(`/calorie-diary?date=${today}`);
+
+    // Tap the date trigger to open the mini-calendar and select yesterday — switches snapshot immediately without refetching /api/v1/dashboard
+    await user.click(screen.getByRole("button", { name: `Pick date (${today})` }));
+    expect(screen.getByRole("dialog", { name: "Date picker calendar" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: yesterday }));
+    expect(screen.queryByRole("dialog", { name: "Date picker calendar" })).toBeNull();
+    expect(screen.getByText(`Record for ${yesterday}`)).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get("date")).toBe(yesterday);
+    expect(screen.getByRole("button", { name: "Back to today" })).toBeTruthy();
+    // Yesterday had no own sleep/RHR on the row -> must show empty instead of leaking today's latest
+    expect(screen.getByText("No sleep data")).toBeTruthy();
+    expect(screen.getByLabelText("Resting Heart Rate").textContent).toContain("No data");
+    expect(screen.queryByText("Last 7 days")).toBeNull();
+    expect(dashboardCalls).toBe(1);
+
+    // Return to today -> restores today's latest sleep and RHR and clears ?date from URL
+    await user.click(screen.getByRole("button", { name: "Back to today" }));
+    expect(screen.getByText("Today’s record")).toBeTruthy();
+    expect(new URLSearchParams(window.location.search).get("date")).toBeNull();
+    expect(screen.getByText("Asleep 94%")).toBeTruthy();
+    expect(screen.getByLabelText("Resting Heart Rate").textContent).toContain("56 bpm");
+
+    // Manual refresh reloads dashboard
+    await user.click(screen.getByRole("button", { name: "Refresh measurements" }));
+    await waitFor(() => expect(dashboardCalls).toBe(2));
+  });
+
+  it("hides cards, sparklines, sleep phases, and table columns when profile preferences are switched off", async () => {
+    const today = todayInCalendarTimeZone();
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    const makeRow = (date: string) => ({
+      date,
+      updatedAt: `${date}T09:00:00.000Z`,
+      weightKg: 82.4,
+      bodyFatPercent: 24.5,
+      caloriesKcal: 2100,
+      proteinG: 160,
+      fatG: 70,
+      carbsG: 205,
+      steps: 8500,
+      activeEnergyKcal: null,
+      averageWalkingSpeedKmh: 5.1,
+      walkingDistanceKm: null,
+      strengthTrainingMinutes: null,
+      workouts: [],
+      totalWorkoutMinutes: 40,
+      workoutSource: "none",
+    });
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/dashboard")) {
+        return Response.json({
+          today: makeRow(today),
+          todayTrainingDay: emptyTrainingDayFact(today),
+          recentDays: [makeRow(today), makeRow(yesterday)],
+          recentTrainingDays: [emptyTrainingDayFact(today), emptyTrainingDayFact(yesterday)],
+          hasToday: true,
+          lastSync: { at: null, status: null },
+          restingHeartRate: { latestBpm: 54, timestamp: `${today}T08:00:00.000Z` },
+          sleep: {
+            sleepDate: today,
+            totalSleepMinutes: 450,
+            timeInBedMinutes: 480,
+            deepMinutes: 95,
+            remMinutes: 110,
+            awakeMinutes: 30,
+          },
+          healthSyncPreferences: {
+            healthSyncEnabled: false,
+            weightTracking: false,
+            bodyFatTracking: false,
+            nutritionTracking: false,
+            stepsTracking: true,
+            walkingSpeedSync: false,
+            trainingTracking: false,
+            watchForStrengthTraining: false,
+            stepperSync: false,
+            heartRate: false,
+            restingHeartRate: false,
+            sleepDuration: true,
+            sleepPhases: false,
+            walkingDistance: false,
+          },
+        });
+      }
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return new Response(null, { status: 404 });
+    }));
+
+    render(<DashboardClient demoMode />);
+
+    await screen.findByText("No work intervals recorded today.");
+    const grid = document.querySelector("[role='group'][aria-label='Daily measurements']")!;
+    expect(grid.getAttribute("data-partial")).toBe("true");
+    expect(screen.queryByLabelText("Body")).toBeNull();
+    expect(screen.queryByLabelText("Nutrition")).toBeNull();
+    expect(screen.queryByLabelText("Resting Heart Rate")).toBeNull();
+    expect(screen.getByLabelText("Movement")).toBeTruthy();
+    expect(screen.getByLabelText("Sleep")).toBeTruthy();
+    expect(screen.queryByTestId("dashboard-sleep-bar")).toBeNull();
+    expect(screen.queryByText("Average Walking Speed")).toBeNull();
+    expect(screen.queryByText("Today’s workouts")).toBeNull();
+    expect(screen.queryByText("Last 7 days")).toBeNull();
   });
 });

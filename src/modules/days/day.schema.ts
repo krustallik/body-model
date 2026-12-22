@@ -85,7 +85,10 @@ export const UpdateDailyMetricSchema = DailyMetricFieldsSchema.merge(UpdateWorko
 );
 
 export const DailyMetricDateParamsSchema = z.object({ date: CalendarDateSchema }).strict();
-export const DashboardQuerySchema = z.object({ date: CalendarDateSchema.optional() }).strict();
+export const DashboardQuerySchema = z.object({
+  date: CalendarDateSchema.optional(),
+  buffer: z.coerce.number().int().min(0).max(4).optional(),
+}).strict();
 
 const queryInteger = (defaultValue: number, maximum?: number) =>
   z.preprocess(

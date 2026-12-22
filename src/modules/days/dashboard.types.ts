@@ -7,6 +7,9 @@ export interface DashboardDto {
   todayTrainingDay: TrainingDayFact;
   recentDays: DailyMetricDto[];
   recentTrainingDays: TrainingDayFact[];
+  /** Optional extra days loaded before/after the 7-day window when `buffer` is requested for smooth sparkline sliding. */
+  bufferDays?: DailyMetricDto[];
+  bufferTrainingDays?: TrainingDayFact[];
   hasToday: boolean;
   lastSync: {
     at: string | null;

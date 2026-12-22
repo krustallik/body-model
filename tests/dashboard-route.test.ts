@@ -221,4 +221,30 @@ describe("GET /api/v1/dashboard", () => {
     expect(body.today.averageWalkingSpeedKmh).toBe(5.1);
     expect(body.walkingSpeedFallbackKmh).toBeUndefined();
   });
+
+  it("loads extra left and right buffer days when buffer=2 is requested while keeping recentDays at 7", async () => {
+    const aug14 = day("2026-08-14", { weightKg: 90.1 });
+    const aug15 = day("2026-08-15", { weightKg: 89.9 });
+    const aug20 = day("2026-08-20", { weightKg: 89.5 });
+    const aug22 = day("2026-08-22", { weightKg: 89.4 });
+    const aug23 = day("2026-08-23", { weightKg: 89.2 });
+    const aug24 = day("2026-08-24", { weightKg: 89.0 });
+    dailyMetricRepository.listWithTrainingFacts.mockResolvedValue({
+      days: [aug24, aug23, aug22, aug20, aug15, aug14],
+      trainingDays: [emptyTrainingDay("2026-08-22"), emptyTrainingDay("2026-08-14"), emptyTrainingDay("2026-08-24")],
+    });
+
+    const body = await (await GET(new Request("http://localhost/api/v1/dashboard?date=2026-08-22&buffer=2"))).json();
+
+    expect(dailyMetricRepository.listWithTrainingFacts).toHaveBeenCalledWith({
+      from: "2026-08-14",
+      to: "2026-08-24",
+      limit: 11,
+      offset: 0,
+      includeTrainingDays: true,
+    });
+    expect(body.recentDays.map((d: { date: string }) => d.date)).toEqual(["2026-08-22", "2026-08-20"]);
+    expect(body.bufferDays.map((d: { date: string }) => d.date)).toEqual(["2026-08-24", "2026-08-23", "2026-08-15", "2026-08-14"]);
+    expect(body.bufferTrainingDays.map((f: { date: string }) => f.date)).toEqual(["2026-08-14", "2026-08-24"]);
+  });
 });

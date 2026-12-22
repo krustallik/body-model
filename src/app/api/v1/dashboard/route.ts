@@ -22,18 +22,24 @@ export async function GET(request: Request): Promise<Response> {
   const query = DashboardQuerySchema.safeParse(Object.fromEntries(new URL(request.url).searchParams));
   if (!query.success) return validationResponse(query.error);
 
-  const date = query.data.date ?? todayInCalendarTimeZone();
+  const todayCalendar = todayInCalendarTimeZone();
+  const date = query.data.date ?? todayCalendar;
+  const buffer = query.data.buffer ?? 0;
   if (isLocalDemoMode()) return Response.json({ ...localDemoDashboard(date), healthSyncPreferences: resolveHealthSyncPreferences(undefined) });
   const principal = await getSessionPrincipal(request);
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
   const recentFrom = addCalendarDays(date, -6);
+  const fetchFrom = buffer > 0 ? addCalendarDays(recentFrom, -buffer) : recentFrom;
+  const candidateTo = buffer > 0 ? addCalendarDays(date, buffer) : date;
+  const fetchTo = candidateTo > todayCalendar ? todayCalendar : candidateTo;
+  const fetchLimit = 7 + buffer * 2;
 
   try {
     const dailyMetricRepository = new DailyMetricRepository(principal.profileId);
     const sleepRepository = new SleepRepository(principal.profileId);
     const latestRestingHeartRate = dailyMetricRepository.latestRestingHeartRate;
     const [recentResult, lastSyncAt, restingHeartRate, sleep, settings] = await Promise.all([
-      dailyMetricRepository.listWithTrainingFacts({ from: recentFrom, to: date, limit: 7, offset: 0, includeTrainingDays: true }),
+      dailyMetricRepository.listWithTrainingFacts({ from: fetchFrom, to: fetchTo, limit: fetchLimit, offset: 0, includeTrainingDays: true }),
       dailyMetricRepository.latestUpdatedAt(),
       latestRestingHeartRate
         ? latestRestingHeartRate.call(dailyMetricRepository)
@@ -42,17 +48,27 @@ export async function GET(request: Request): Promise<Response> {
       profileRepository.getWalkingDistanceSettings(principal.profileId),
     ]);
     const healthSyncPreferences = settings.preferences;
-    const recentDays = [...recentResult.days]
-      .sort((left, right) => right.date.localeCompare(left.date))
-      .slice(0, 7);
-    const today = recentDays.find((day) => day.date === date) ?? null;
-    const recentTrainingDays = recentResult.trainingDays;
+    const allSortedDays = [...recentResult.days]
+      .sort((left, right) => right.date.localeCompare(left.date));
+    const coreDays = buffer > 0
+      ? allSortedDays.filter((day) => day.date >= recentFrom && day.date <= date).slice(0, 7)
+      : allSortedDays.slice(0, 7);
+    const extraBufferDays = buffer > 0
+      ? allSortedDays.filter((day) => day.date < recentFrom || day.date > date)
+      : [];
+    const today = coreDays.find((day) => day.date === date) ?? null;
+    const recentTrainingDays = buffer > 0
+      ? recentResult.trainingDays.filter((fact) => fact.date >= recentFrom && fact.date <= date)
+      : recentResult.trainingDays;
+    const extraBufferTrainingDays = buffer > 0
+      ? recentResult.trainingDays.filter((fact) => fact.date < recentFrom || fact.date > date)
+      : [];
     const todayTrainingDay = recentTrainingDays.find((fact) => fact.date === date)
       ?? emptyTrainingDayFact(date);
     const dashboard: DashboardDto = {
       today,
       todayTrainingDay,
-      recentDays,
+      recentDays: coreDays,
       recentTrainingDays,
       hasToday: today !== null,
       lastSync: { at: lastSyncAt, status: null },
@@ -60,13 +76,23 @@ export async function GET(request: Request): Promise<Response> {
       sleep,
     };
     const masked = maskDashboardForPreferences(dashboard, healthSyncPreferences);
-    const estimate = await loadDistanceEstimateContext(dailyMetricRepository, settings, masked.recentDays.map(({ date }) => date));
+    const maskedBufferDays = buffer > 0
+      ? maskDashboardForPreferences({ ...dashboard, recentDays: extraBufferDays }, healthSyncPreferences).recentDays
+      : [];
+    const allMaskedDays = [...masked.recentDays, ...maskedBufferDays];
+    const estimate = await loadDistanceEstimateContext(dailyMetricRepository, settings, allMaskedDays.map(({ date }) => date));
     // Calorie-diary days can exist without a Health row; the window lets them
     // reach the dashboard instead of only dates that already have Health data.
     const nutritionDays = await applyNutritionSourceToDays(principal.profileId,
-      masked.recentDays.map((day) => withWalkingDistanceEstimate(day, estimate)),
-      { window: { from: recentFrom, to: date }, makeMissingDay: diaryOnlyDailyMetric });
-    const selectedRecentDays = [...nutritionDays].sort((left, right) => right.date.localeCompare(left.date));
+      allMaskedDays.map((day) => withWalkingDistanceEstimate(day, estimate)),
+      { window: { from: fetchFrom, to: fetchTo }, makeMissingDay: diaryOnlyDailyMetric });
+    const sortedNutritionDays = [...nutritionDays].sort((left, right) => right.date.localeCompare(left.date));
+    const selectedRecentDays = buffer > 0
+      ? sortedNutritionDays.filter((day) => day.date >= recentFrom && day.date <= date)
+      : sortedNutritionDays;
+    const selectedBufferDays = buffer > 0
+      ? sortedNutritionDays.filter((day) => day.date < recentFrom || day.date > date)
+      : [];
     const selectedToday = selectedRecentDays.find((day) => day.date === date) ?? null;
     const walkingSpeedEnabled = healthSyncPreferences.stepsTracking !== false
       && healthSyncPreferences.walkingSpeedSync !== false;
@@ -89,6 +115,7 @@ export async function GET(request: Request): Promise<Response> {
       ...masked,
       today: selectedToday,
       recentDays: selectedRecentDays,
+      ...(buffer > 0 ? { bufferDays: selectedBufferDays, bufferTrainingDays: extraBufferTrainingDays } : {}),
       ...(walkingSpeedFallbackKmh !== null ? { walkingSpeedFallbackKmh } : {}),
       healthSyncPreferences,
     });

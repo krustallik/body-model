@@ -1,0 +1,276 @@
+.wrapper {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  padding: 0.2rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+}
+
+.stepButton {
+  display: inline-grid;
+  place-items: center;
+  width: 1.95rem;
+  height: 1.95rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease), transform var(--ease);
+}
+
+.stepButton:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.stepButton:active:not(:disabled) { transform: var(--press); }
+.stepButton:disabled { opacity: 0.32; cursor: not-allowed; }
+.stepButton:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.dateTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  min-height: 1.95rem;
+  padding: 0.15rem 0.55rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease);
+}
+
+.dateTrigger:hover {
+  background: var(--surface-2);
+}
+
+.dateTrigger[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--primary) 14%, var(--surface-2));
+  color: var(--primary-strong);
+}
+
+.dateTrigger:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.calendarIcon {
+  flex: 0 0 auto;
+  color: var(--text-secondary);
+}
+
+.dateTrigger[aria-expanded="true"] .calendarIcon {
+  color: var(--primary-strong);
+}
+
+.dateText {
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.popover {
+  position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  z-index: 40;
+  width: 18.75rem;
+  padding: 0.85rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--elevated) 92%, var(--bg));
+  box-shadow: 0 14px 36px rgb(0 0 0 / 52%);
+  animation: calendarPop 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.calHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+.monthLabel {
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.monthNavBtn {
+  display: inline-grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface-1);
+  color: var(--text-secondary);
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease), border-color var(--ease);
+}
+
+.monthNavBtn:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--ink);
+  border-color: var(--border-strong);
+}
+
+.monthNavBtn:disabled { opacity: 0.3; cursor: not-allowed; }
+.monthNavBtn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.15rem;
+  margin-bottom: 0.3rem;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.18rem;
+}
+
+.dayCell {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  height: 2.2rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 0.52rem;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.82rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--ease), border-color var(--ease), color var(--ease);
+}
+
+.dayCell:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+
+.dayCell:disabled {
+  color: var(--text-muted);
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.dayCell[data-outside="true"]:not(:disabled) {
+  color: var(--text-muted);
+  opacity: 0.55;
+}
+
+.dayCell[data-today="true"]:not([data-selected="true"]) {
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  color: var(--primary-strong);
+  font-weight: 700;
+}
+
+.dayCell[data-selected="true"] {
+  background: var(--primary);
+  color: var(--primary-ink);
+  font-weight: 700;
+}
+
+.dayCell:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+.workoutDot {
+  position: absolute;
+  bottom: 0.22rem;
+  width: 0.26rem;
+  height: 0.26rem;
+  border-radius: 50%;
+  background: var(--health-movement, #8794ff);
+}
+
+.dayCell[data-selected="true"] .workoutDot {
+  background: var(--primary-ink);
+}
+
+.calFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.7rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+}
+
+.todayBtn,
+.closeBtn {
+  min-height: 2rem;
+  padding: 0.25rem 0.65rem;
+  border-radius: 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--ease), color var(--ease), border-color var(--ease);
+}
+
+.todayBtn {
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  background: color-mix(in srgb, var(--primary) 12%, var(--surface-1));
+  color: var(--primary-strong);
+}
+
+.todayBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 20%, var(--surface-1));
+}
+
+.todayBtn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+.closeBtn {
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-secondary);
+}
+
+.closeBtn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.todayBtn:focus-visible,
+.closeBtn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+
+@keyframes calendarPop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (max-width: 620px) {
+  .wrapper { flex: 1 1 auto; }
+  .stepper { width: 100%; justify-content: space-between; }
+  .dateTrigger { flex: 1 1 auto; justify-content: center; }
+  .popover {
+    left: 0;
+    right: auto;
+    width: min(calc(100vw - 2rem), 21rem);
+  }
+  .dayCell { height: 2.5rem; font-size: 0.88rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popover { animation: none; }
+}

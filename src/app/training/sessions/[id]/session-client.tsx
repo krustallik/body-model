@@ -5,8 +5,9 @@ import { fetchCurrentModelRead, ModelRefreshPendingError } from "@/lib/model-ref
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { AppNav } from "@/components/app-nav";
+import { MovementBarbellIcon } from "@/components/dashboard/dashboard-icons";
 import { useI18n } from "@/i18n/i18n-provider";
+import { SessionCompletionBar, SessionTrophyIcon, TrainingSubpageNav, WorkspaceModePill } from "../../training-icons";
 import {
   RESISTANCE,
   SESSION_STATUS,
@@ -1167,13 +1168,6 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     }
   }
 
-  function openPlannedSetsDialog() {
-    if (!current) return;
-    setPlannedSetsDraft(String(current.plannedSets));
-    setError(null);
-    setExerciseDialog("plannedSets");
-  }
-
   async function savePlannedSets() {
     if (!session || !current || pendingCreateOperation) return;
     // Transient draft: blank is never coerced to 0; a planned count is a whole number 1–50.
@@ -1507,10 +1501,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   if (!session) {
     return (
       <main className={`${styles.page} ${styles.sessionDetailPage}`}>
-        <div className={styles.navRow}>
-          <strong>BodyCast</strong>
-          <AppNav active="training" />
-        </div>
+        <TrainingSubpageNav uk={uk} />
         {error && <div className={styles.errorBanner} role="alert">{error}</div>}
         <Link className={styles.linkLike} href={returnHref}>{uk ? "До тренувань" : "Back to training"}</Link>
       </main>
@@ -1520,19 +1511,22 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   if (session.status === SESSION_STATUS.ACTIVE && !current) {
     return (
       <main className={`${styles.page} ${styles.sessionDetailPage} ${styles.workoutShell}`}>
-        <div className={styles.navRow} inert={exercisePickerOpen}>
-          <strong>BodyCast</strong>
-          <AppNav active="training" />
-        </div>
-        <header className={styles.header} inert={exercisePickerOpen}>
-          <div>
-            <p className={styles.eyebrow}>{uk ? "Активне тренування" : "Active workout"}</p>
-            <h1>{trainingSessionTitle(session.programName, uk)}</h1>
-            <p className={styles.intro}>
-              {uk ? "Додавайте вправи з каталогу — тренування збережеться автоматично." : "Add exercises from the catalog — the workout is saved automatically."}
-            </p>
+        <div inert={exercisePickerOpen}><TrainingSubpageNav uk={uk} /></div>
+        <header className={styles.unifiedHeader} inert={exercisePickerOpen}>
+          <div className={styles.headerTitleGroup}>
+            <MovementBarbellIcon title={uk ? "Активне вільне тренування" : "Active free workout"} />
+            <div className={styles.headerTitleBlock}>
+              <div className={styles.liveBannerMeta}>
+                <WorkspaceModePill mode="live" uk={uk} />
+                <p className={styles.eyebrow}>{uk ? "Активне тренування" : "Active workout"}</p>
+              </div>
+              <h1>{trainingSessionTitle(session.programName, uk)}</h1>
+              <p className={styles.subpageSubtitle}>
+                {uk ? "Додавайте вправи з каталогу — тренування збережеться автоматично." : "Add exercises from the catalog — the workout is saved automatically."}
+              </p>
+            </div>
           </div>
-          <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
+          <Link className={styles.headerSubtleLink} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
         </header>
         {error && <div className={styles.errorBanner} role="alert" inert={exercisePickerOpen}>{error}</div>}
         <section className={styles.panel} inert={exercisePickerOpen}>
@@ -1607,34 +1601,13 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         onCloseMenu={() => setMenuOpen(false)}
         menuContent={(
           <div className={styles.editMenuList}>
-            <button
-              type="button"
+            <Link
               className={styles.editMenuItem}
-              disabled={busy}
-              onClick={() => void openExercisePicker()}
+              href={`/training/sessions/${session.id}/plan?returnTo=${encodeURIComponent(sessionContextHref)}`}
+              onClick={() => setMenuOpen(false)}
             >
-              {uk ? "Додати вправу" : "Add exercise"}
-            </button>
-            {session.programId !== null && (
-              <button
-                type="button"
-                className={styles.editMenuItem}
-                disabled={busy || pendingCreateOperation !== null}
-                onClick={() => { setMenuOpen(false); openPlannedSetsDialog(); }}
-              >
-                {uk ? "Редагувати вправу" : "Edit exercise"}
-              </button>
-            )}
-            {exercises.length > 1 && (
-              <button
-                type="button"
-                className={styles.editMenuItem}
-                disabled={busy || pendingCreateOperation !== null}
-                onClick={() => { setMenuOpen(false); setError(null); setExerciseDialog("order"); }}
-              >
-                {uk ? "Порядок" : "Order"}
-              </button>
-            )}
+              {uk ? "Редагування" : "Edit workout"}
+            </Link>
             {hasLoggedSet && (
               <button
                 type="button"
@@ -1657,34 +1630,12 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         )}
         desktopPrimaryActions={(
           <>
-            <button
-              type="button"
+            <Link
               className={styles.workoutDesktopActionBtn}
-              disabled={busy}
-              onClick={() => void openExercisePicker()}
+              href={`/training/sessions/${session.id}/plan?returnTo=${encodeURIComponent(sessionContextHref)}`}
             >
-              {uk ? "Додати вправу" : "Add exercise"}
-            </button>
-            {session.programId !== null && (
-              <button
-                type="button"
-                className={styles.workoutDesktopActionBtn}
-                disabled={busy || pendingCreateOperation !== null}
-                onClick={() => openPlannedSetsDialog()}
-              >
-                {uk ? "Редагувати вправу" : "Edit exercise"}
-              </button>
-            )}
-            {exercises.length > 1 && (
-              <button
-                type="button"
-                className={styles.workoutDesktopActionBtn}
-                disabled={busy || pendingCreateOperation !== null}
-                onClick={() => { setError(null); setExerciseDialog("order"); }}
-              >
-                {uk ? "Порядок" : "Order"}
-              </button>
-            )}
+              {uk ? "Редагування" : "Edit workout"}
+            </Link>
             {hasLoggedSet && isLast ? (
               <button
                 type="button"
@@ -1872,40 +1823,41 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
 
   return (
     <main className={`${styles.page} ${styles.sessionDetailPage}`}>
-      <div className={styles.navRow}>
-        <strong>BodyCast</strong>
-        <AppNav active="training" />
-      </div>
+      <TrainingSubpageNav uk={uk} />
 
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "Сесія щоденника" : "Diary session"}</p>
-          <h1>{trainingSessionTitle(session.programName, uk)}</h1>
-          <p className={styles.intro}>
-            {session.entryMode === "MANUAL_RETROSPECTIVE"
-              ? <span>{session.trainingLocalDate ?? "—"} · {uk ? "дата без часу" : "date only"}</span>
-              : <span>
-                {formatDateTime(session.matchedWorkout?.startAt ?? session.webStartedAt, intlLocale)}
-                {" · "}
-                {formatDurationMinutes(
-                  session.matchedWorkout?.startAt ?? session.webStartedAt,
-                  session.matchedWorkout?.endAt ?? session.webEndedAt,
-                  intlLocale,
-                  uk,
-                )}
-              </span>}
-            {completion.percent != null && (
-              <span className={planCompletionPillClass(completion.percent, styles)}>
-                {uk
-                  ? `${completion.percent}% плану (${completion.loggedSets}/${completion.plannedSets})`
-                  : `${completion.percent}% of plan (${completion.loggedSets}/${completion.plannedSets})`}
-              </span>
-            )}
-          </p>
+      <header className={styles.unifiedHeader}>
+        <div className={styles.headerTitleGroup}>
+          <SessionTrophyIcon title={uk ? "Завершена силова сесія" : "Completed strength session"} />
+          <div className={styles.headerTitleBlock}>
+            <p className={styles.eyebrow}>{uk ? "Сесія щоденника" : "Diary session"}</p>
+            <h1>{trainingSessionTitle(session.programName, uk)}</h1>
+            <p className={styles.subpageSubtitle}>
+              {session.entryMode === "MANUAL_RETROSPECTIVE"
+                ? <span>{session.trainingLocalDate ?? "—"} · {uk ? "дата без часу" : "date only"}</span>
+                : <span>
+                  {formatDateTime(session.matchedWorkout?.startAt ?? session.webStartedAt, intlLocale)}
+                  {" · "}
+                  {formatDurationMinutes(
+                    session.matchedWorkout?.startAt ?? session.webStartedAt,
+                    session.matchedWorkout?.endAt ?? session.webEndedAt,
+                    intlLocale,
+                    uk,
+                  )}
+                </span>}
+              {completion.percent != null && (
+                <span className={planCompletionPillClass(completion.percent, styles)}>
+                  {uk
+                    ? `${completion.percent}% плану (${completion.loggedSets}/${completion.plannedSets})`
+                    : `${completion.percent}% of plan (${completion.loggedSets}/${completion.plannedSets})`}
+                </span>
+              )}
+            </p>
+            {completion.percent != null && <SessionCompletionBar percent={completion.percent} />}
+          </div>
         </div>
         <div className={styles.rowActions}>
           {(session.status === SESSION_STATUS.COMPLETED || session.status === SESSION_STATUS.CANCELLED) && (
-            <Link className={styles.secondaryButton} href={`/training/sessions/${session.id}/edit?exercise=${exerciseIndex + 1}&returnTo=${encodeURIComponent(sessionContextHref)}`}>
+            <Link className={styles.primaryButton} href={`/training/sessions/${session.id}/edit?exercise=${exerciseIndex + 1}&returnTo=${encodeURIComponent(sessionContextHref)}`}>
               {uk ? "Редагувати" : "Edit"}
             </Link>
           )}
@@ -1919,7 +1871,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
               {uk ? "Видалити" : "Delete"}
             </button>
           )}
-          <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
+          <Link className={styles.headerSubtleLink} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
         </div>
       </header>
 

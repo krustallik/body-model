@@ -185,7 +185,7 @@ describe("completed session historical set clocks and energy", () => {
 
     expect(await screen.findByText("Перша половина: 3 хв 0 с (2 інтервали)")).toBeTruthy();
     expect(screen.getByText("Друга половина: 6 хв 0 с (1 інтервал)")).toBeTruthy();
-    expect(screen.getByText(/Середній інтервал може включати відпочинок і час внесення/)).toBeTruthy();
+    expect(screen.queryByText(/Середній інтервал може включати відпочинок/)).toBeNull();
   });
 
   it("does not infer pace for retrospective sessions", async () => {

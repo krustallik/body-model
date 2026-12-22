@@ -18,6 +18,7 @@ import type { UpdateSetInput } from "@/modules/training/training.schema";
 import { setExecutionOverrideReadSchema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
 import { RESISTANCE } from "@/modules/training/training.constants";
 import { ExercisePane } from "./training-exercise-pane";
+import { ExerciseProgressTrack, WorkspaceModePill } from "./training-icons";
 import {
   classifyCarouselRelease,
   isEditableSwipeTarget,
@@ -559,9 +560,11 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
     }
     storeVerifiedHistorySet(exerciseId, entry, refreshedSet);
     const alreadyCurrent = historySetMatchesPayload(original, payload);
-    announceHistory(alreadyCurrent
-      ? (uk ? "Підхід уже має ці значення; показано актуальний запис." : "The set already had these values; the current record is shown.")
-      : (uk ? "Підхід збережено." : "Set saved."));
+    if (alreadyCurrent) {
+      setHistoryAnnouncement("");
+    } else {
+      announceHistory(uk ? "Підхід збережено." : "Set saved.");
+    }
   }
 
   function announceHistory(message: string, focus = false) {
@@ -662,11 +665,14 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
             <Link className={`${styles.liveBack} ${styles.workoutChromeBack}`} href={backHref}>
               {uk ? "← Назад" : "← Back"}
             </Link>
-            {clockMs != null && (
-              <time className={styles.workoutTimer} dateTime={`${Math.floor(clockMs / 1000)}s`}>
-                {formatElapsedClock(clockMs)}
-              </time>
-            )}
+            <div className={styles.workoutChromeCenter}>
+              <WorkspaceModePill mode={props.mode} uk={uk} />
+              {clockMs != null && (
+                <time className={styles.workoutTimer} dateTime={`${Math.floor(clockMs / 1000)}s`}>
+                  {formatElapsedClock(clockMs)}
+                </time>
+              )}
+            </div>
             <div className={styles.workoutChromeMenu} ref={menuButtonRef}>
               <button
                 className={styles.editMenuBtn}
@@ -686,6 +692,13 @@ export function TrainingExerciseWorkspace(props: TrainingExerciseWorkspaceProps)
             <p className={styles.liveProgram}>{programName}</p>
             <p className={styles.liveProgress} aria-live="polite">{exerciseCountLabel}</p>
           </div>
+          <ExerciseProgressTrack
+            exerciseIndex={exerciseIndex}
+            exerciseCount={exerciseCount}
+            loggedSets={exercise.sets.length}
+            plannedSets={exercise.plannedSets}
+            uk={uk}
+          />
 
           {(desktopPrimaryActions || desktopDangerActions) && (
             <div className={styles.workoutDesktopActions} aria-label={uk ? "Дії сесії" : "Session actions"}>

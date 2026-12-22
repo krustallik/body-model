@@ -38,11 +38,13 @@ describe("programSwapTranslateY", () => {
 });
 
 describe("swapProgramExercises", () => {
-  it("exchanges the two cards and keeps the rest in place", () => {
-    expect(swapProgramExercises(["A", "B", "C", "D"], 0, 2)).toEqual(["C", "B", "A", "D"]);
+  it("moves a card to the target slot and shifts intermediate cards in order", () => {
+    expect(swapProgramExercises(["A", "B", "C", "D"], 0, 2)).toEqual(["B", "C", "A", "D"]);
+    expect(swapProgramExercises(["A", "B", "C", "D"], 0, 3)).toEqual(["B", "C", "D", "A"]);
+    expect(swapProgramExercises(["A", "B", "C", "D"], 3, 0)).toEqual(["D", "A", "B", "C"]);
   });
 
-  it("swaps neighbours the same way as the arrow buttons", () => {
+  it("moves neighbours the same way as the arrow buttons", () => {
     expect(swapProgramExercises(["A", "B"], 1, 0)).toEqual(["B", "A"]);
   });
 
@@ -70,12 +72,15 @@ describe("programExerciseRowDragStyle", () => {
     expect(style).not.toHaveProperty("opacity");
   });
 
-  it("slides the card under the pointer into the held card's slot", () => {
-    expect(programExerciseRowDragStyle(drag, 2)).toEqual({ transform: "translate3d(0, -240px, 0)" });
+  it("slides intermediate and target cards up by one slot when dragging down", () => {
+    expect(programExerciseRowDragStyle(drag, 1)).toEqual({ transform: "translate3d(0, -100px, 0)" });
+    expect(programExerciseRowDragStyle(drag, 2)).toEqual({ transform: "translate3d(0, -140px, 0)" });
   });
 
-  it("leaves untouched cards where they are", () => {
-    expect(programExerciseRowDragStyle(drag, 1)).toBeUndefined();
+  it("slides intermediate and target cards down by one slot when dragging up", () => {
+    const dragUp: ProgramExerciseDrag = { fromIndex: 2, dy: -30, overIndex: 0, boxes };
+    expect(programExerciseRowDragStyle(dragUp, 0)).toEqual({ transform: "translate3d(0, 100px, 0)" });
+    expect(programExerciseRowDragStyle(dragUp, 1)).toEqual({ transform: "translate3d(0, 140px, 0)" });
   });
 });
 

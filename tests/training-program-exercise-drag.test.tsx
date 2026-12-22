@@ -89,9 +89,9 @@ describe("Training program exercise drag", () => {
     await act(async () => {});
   }
 
-  it("keeps the dragged card opaque, moves it with the pointer, and previews the swap", async () => {
+  it("keeps the dragged card opaque, moves it with the pointer, and previews the shift", async () => {
     await renderEditor();
-    const [alpha, , charlie] = exerciseRows() as [HTMLElement, HTMLElement, HTMLElement];
+    const [alpha, bravo, charlie] = exerciseRows() as [HTMLElement, HTMLElement, HTMLElement];
 
     act(() => { alpha.dispatchEvent(pointerEvent("pointerdown", { clientY: 10 })); });
     act(() => { window.dispatchEvent(pointerEvent("pointermove", { clientY: 220 })); });
@@ -99,12 +99,13 @@ describe("Training program exercise drag", () => {
     expect(alpha.dataset.dragging).toBe("true");
     expect(alpha.style.transform).toBe("translate3d(0, 210px, 0)");
     expect(alpha.style.opacity).toBe("");
+    expect(bravo.style.transform).toBe("translate3d(0, -100px, 0)");
     expect(charlie.dataset.dropTarget).toBe("true");
-    expect(charlie.style.transform).toBe("translate3d(0, -200px, 0)");
+    expect(charlie.style.transform).toBe("translate3d(0, -100px, 0)");
     expect(currentOrder()).toEqual(names);
   });
 
-  it("swaps the held card with the card under the pointer on release", async () => {
+  it("moves the held card to the target slot and shifts intermediate cards on release", async () => {
     await renderEditor();
     const [alpha] = exerciseRows() as [HTMLElement];
 
@@ -112,7 +113,7 @@ describe("Training program exercise drag", () => {
     act(() => { window.dispatchEvent(pointerEvent("pointermove", { clientY: 220 })); });
     act(() => { window.dispatchEvent(pointerEvent("pointerup", { clientY: 220 })); });
 
-    expect(currentOrder()).toEqual(["Charlie", "Bravo", "Alpha"]);
+    expect(currentOrder()).toEqual(["Bravo", "Charlie", "Alpha"]);
     expect(exerciseRows()[0]!.dataset.dragging).toBeUndefined();
   });
 
@@ -208,7 +209,7 @@ describe("Training program exercise drag with a finger", () => {
     expect(alpha.style.transform).toBe("translate3d(0, 210px, 0)");
 
     act(() => { window.dispatchEvent(touchPointer("pointerup", { clientY: 220 })); });
-    expect(currentOrder()).toEqual(["Charlie", "Bravo", "Alpha"]);
+    expect(currentOrder()).toEqual(["Bravo", "Charlie", "Alpha"]);
   });
 
   it("treats a quick swipe as a scroll: no lift, no swap, and the page is not held back", async () => {

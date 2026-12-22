@@ -1,3 +1,4 @@
+import Image from "next/image";
 import {
   ENTRY_MODE,
   MATCH_METHOD,
@@ -8,6 +9,7 @@ import {
 import { setExecutionOverrideReadSchema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
 import type { summarizeLiveSessionPace } from "@/modules/training/session-pace";
 import type { MatchCandidateDto, StrengthSessionDto } from "@/modules/training/training.types";
+import { resolveExerciseImageSrc } from "../../exercise-images";
 import {
   formatClock,
   formatLoadKg,
@@ -110,11 +112,6 @@ export function SessionSourcesPanel({
                       <span>{uk ? "Друга половина" : "Second half"}: {formatPaceMean(sessionPace.secondHalfMeanSeconds, uk)} ({formatPaceIntervalCount(sessionPace.secondHalfIntervalCount, uk)})</span>
                     </span>
                   ) : (uk ? "Недостатньо достовірних інтервалів" : "Not enough reliable intervals")}
-                  <span className={styles.sessionPaceNote}>
-                    {uk
-                      ? "Середній інтервал може включати відпочинок і час внесення; це темп тренування, а не тривалість виконання підходу."
-                      : "The average interval may include rest and logging time; it describes training pace, not set duration."}
-                  </span>
                 </dd>
               </div>
             )}
@@ -281,6 +278,7 @@ export function SessionExercisesPanel({
   uk: boolean;
   intlLocale: string;
 }) {
+  const totalLoggedSets = exercises.reduce((sum, ex) => sum + ex.sets.length, 0);
   return (
     <section className={`${styles.panel} ${styles.sessionExercisesPanel}`}>
       <div className={styles.panelHeader}>
@@ -288,29 +286,56 @@ export function SessionExercisesPanel({
           <h2>{uk ? "Вправи та підходи" : "Exercises and sets"}</h2>
           <p>{uk ? "Знімок програми на момент старту" : "Program snapshot at start"}</p>
         </div>
+        <div className={styles.subpageStatStrip}>
+          <span className={styles.subpageStatChip}>
+            <b>{exercises.length}</b> {uk ? "вправ" : "exercises"}
+          </span>
+          <span className={styles.subpageStatChip}>
+            <b>{totalLoggedSets}</b> {uk ? "підходів" : "sets"}
+          </span>
+        </div>
       </div>
       <div className={styles.panelBody}>
-        <div className={styles.list}>
-          {exercises.map((exercise) => (
-            <article className={styles.card} key={exercise.id}>
-              <div className={styles.cardTop}>
-                <div>
-                  <strong>{exercise.snapshotExerciseName}</strong>
-                  <p className={styles.cardMeta}>
-                    {resistanceLabel(exercise.resistanceType, uk, exercise.stableKey, exercise.snapshotExerciseName)}
-                    {" · "}
-                    {uk ? `план ${exercise.plannedSets}` : `planned ${exercise.plannedSets}`}
-                    {" · "}
-                    {uk ? `факт ${exercise.sets.length}` : `logged ${exercise.sets.length}`}
-                  </p>
+        <div className={styles.completedExercisesGrid}>
+          {exercises.map((exercise, index) => {
+            const imageSrc = resolveExerciseImageSrc({
+              stableKey: exercise.stableKey,
+              snapshotExerciseName: exercise.snapshotExerciseName,
+            });
+            const hasPlan = exercise.plannedSets > 0;
+            const planMet = hasPlan && exercise.sets.length >= exercise.plannedSets;
+            const sortedSets = exercise.sets.slice().sort((a, b) => a.setNumber - b.setNumber);
+            return (
+              <article className={styles.completedExerciseCard} key={exercise.id}>
+                <div className={styles.completedExerciseHead}>
+                  {imageSrc && (
+                    <Image
+                      className={styles.completedExerciseThumb}
+                      src={imageSrc}
+                      alt=""
+                      width={52}
+                      height={52}
+                      unoptimized={process.env.NODE_ENV !== "production"}
+                    />
+                  )}
+                  <div className={styles.completedExerciseMeta}>
+                    <div className={styles.exerciseTitleRow}>
+                      <span className={styles.exerciseIndexBadge} aria-hidden="true">{index + 1}</span>
+                      <strong>{exercise.snapshotExerciseName}</strong>
+                    </div>
+                    <p className={styles.cardMeta}>
+                      <span>{resistanceLabel(exercise.resistanceType, uk, exercise.stableKey, exercise.snapshotExerciseName)}</span>
+                      <span className={planMet ? styles.badgeSuccess : styles.badgeNeutral}>
+                        {hasPlan
+                          ? `${exercise.sets.length}/${exercise.plannedSets}`
+                          : `${exercise.sets.length} ${uk ? "підх." : "sets"}`}
+                      </span>
+                    </p>
+                  </div>
                 </div>
-              </div>
-              {exercise.sets.length > 0 && (
-                <ul className={styles.historicalSetList}>
-                  {exercise.sets
-                    .slice()
-                    .sort((a, b) => a.setNumber - b.setNumber)
-                    .map((set) => {
+                {sortedSets.length > 0 ? (
+                  <ul className={styles.completedSetChipGrid}>
+                    {sortedSets.map((set) => {
                       const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
                       const additionalLoadKg = parsedOverride.success
                         ? parsedOverride.data.additionalLoadKg
@@ -333,26 +358,35 @@ export function SessionExercisesPanel({
                         ? null
                         : setCompletionTimestampIso(set);
                       return (
-                        <li className={styles.historicalSetRow} key={set.id}>
-                          <span>
+                        <li className={styles.completedSetChip} key={set.id}>
+                          <span className={styles.completedSetMain}>
                             {`#${set.setNumber} ${set.reps}${load ? `×${load}` : ""}`}
                           </span>
-                          {clockIso ? (
-                            <time className={styles.liveSetClock} dateTime={clockIso}>
-                              {formatSetCompletionClock(set, intlLocale)}
-                            </time>
-                          ) : (
-                            <span className={styles.liveSetClock}>
-                              {uk ? "час недоступний" : "time unavailable"}
-                            </span>
-                          )}
+                          <span className={styles.completedSetMeta}>
+                            {set.rir !== null && <span>RIR {set.rir}</span>}
+                            {clockIso ? (
+                              <time className={styles.liveSetClock} dateTime={clockIso}>
+                                {formatSetCompletionClock(set, intlLocale)}
+                              </time>
+                            ) : (
+                              <span className={styles.liveSetClock}>
+                                {uk ? "час недоступний" : "time unavailable"}
+                              </span>
+                            )}
+                          </span>
+                          {set.comment && <span className={styles.completedSetComment}>{set.comment}</span>}
                         </li>
                       );
                     })}
-                </ul>
-              )}
-            </article>
-          ))}
+                  </ul>
+                ) : (
+                  <p className={styles.completedNoSets}>
+                    {uk ? "Підходів не записано" : "No sets logged"}
+                  </p>
+                )}
+              </article>
+            );
+          })}
         </div>
       </div>
     </section>

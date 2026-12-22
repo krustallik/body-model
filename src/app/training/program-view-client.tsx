@@ -4,10 +4,10 @@ import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
-import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
 import type { TrainingProgramDto } from "@/modules/training/training.types";
 import { resolveExerciseImageSrc } from "./exercise-images";
+import { ProgramBlueprintIcon, TrainingSubpageNav } from "./training-icons";
 import { readApiError } from "./training-labels";
 import { safeTrainingReturnHref } from "./training-url-state";
 import styles from "./training.module.css";
@@ -72,6 +72,7 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
   }, [programId, uk]);
 
   const exercises = program?.exercises.slice().sort((a, b) => a.order - b.order) ?? [];
+  const totalPlannedSets = exercises.reduce((sum, exercise) => sum + (exercise.plannedSets > 0 ? exercise.plannedSets : 0), 0);
   const imageSrcByExerciseId = new Map(exercises.map((exercise) => [exercise.id, resolveExerciseImageSrc({
     stableKey: stableKeyByCatalogId[exercise.catalogId],
     catalogName: exercise.catalogName,
@@ -80,28 +81,28 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
 
   return (
     <main className={styles.page}>
-      <div className={styles.navRow}>
-        <strong>BodyCast</strong>
-        <AppNav active="training" />
-      </div>
+      <TrainingSubpageNav uk={uk} />
 
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "Програма тренувань" : "Training program"}</p>
-          <h1>{program?.name ?? (uk ? "Програма" : "Program")}</h1>
-          <p className={styles.intro}>
-            {uk
-              ? "Лише перегляд. Програму з цього екрана змінити не можна."
-              : "View only. This screen cannot change the program."}
-          </p>
+      <header className={styles.unifiedHeader}>
+        <div className={styles.headerTitleGroup}>
+          <ProgramBlueprintIcon title={uk ? "Перегляд силової програми" : "Read-only strength program"} />
+          <div className={styles.headerTitleBlock}>
+            <p className={styles.eyebrow}>{uk ? "Програма тренувань" : "Training program"}</p>
+            <h1>{program?.name ?? (uk ? "Програма" : "Program")}</h1>
+            <p className={styles.subpageSubtitle}>
+              {uk
+                ? "Лише перегляд. Програму з цього екрана змінити не можна."
+                : "View only. This screen cannot change the program."}
+            </p>
+          </div>
         </div>
         <div className={styles.programViewActions}>
+          <Link className={styles.headerSubtleLink} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
           {programId !== null && (
             <Link className={styles.primaryButton} href={`/training/programs/${programId}?returnTo=${encodeURIComponent(returnHref)}`}>
               {uk ? "Почати редагування" : "Start editing"}
             </Link>
           )}
-          <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
         </div>
       </header>
 
@@ -116,6 +117,16 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
               <h2 id="program-view-exercises">{uk ? "Вправи" : "Exercises"}</h2>
               <p>{uk ? `${exercises.length} вправ` : `${exercises.length} exercises`}</p>
             </div>
+            {exercises.length > 0 && (
+              <div className={styles.subpageStatStrip}>
+                <span className={styles.subpageStatChip}>
+                  <b>{exercises.length}</b> {uk ? "вправ" : "exercises"}
+                </span>
+                <span className={styles.subpageStatChip}>
+                  <b>{totalPlannedSets}</b> {uk ? "підходів" : "planned sets"}
+                </span>
+              </div>
+            )}
           </div>
           <div className={styles.panelBody}>
             {exercises.length === 0 ? (
@@ -124,8 +135,8 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
               </div>
             ) : (
               <ol className={styles.programViewList} aria-label={uk ? "Список вправ" : "Exercise list"}>
-                {exercises.map((exercise) => (
-                  <li className={styles.exerciseRow} key={exercise.id}>
+                {exercises.map((exercise, index) => (
+                  <li className={`${styles.exerciseRow} ${styles.subpageInteractiveCard}`} key={exercise.id}>
                     <div className={styles.programViewItem}>
                       {imageSrcByExerciseId.get(exercise.id) && (
                         <Image
@@ -138,7 +149,10 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
                         />
                       )}
                       <div className={styles.programViewBody}>
-                        <strong>{exercise.catalogName}</strong>
+                        <div className={styles.exerciseTitleRow}>
+                          <span className={styles.exerciseIndexBadge} aria-hidden="true">{index + 1}</span>
+                          <strong>{exercise.catalogName}</strong>
+                        </div>
                         <dl className={styles.programViewMeta}>
                       <div>
                         <dt>{uk ? "Підходи" : "Planned sets"}</dt>

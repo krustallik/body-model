@@ -89,12 +89,14 @@ vi.mock("../src/app/training/set-create-operation-store", () => ({
 }));
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push: routerPush, replace: vi.fn() }),
+  useRouter: () => ({ push: routerPush, replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => "/training/sessions/88/edit",
   useSearchParams: () => searchParams,
 }));
+vi.mock("@/components/app-nav", () => ({ AppNav: () => <nav>nav</nav> }));
 
 import { SessionEditClient, setCreatePayloadDigest as editSetCreatePayloadDigest } from "@/app/training/sessions/[id]/edit/session-edit-client";
+import { SessionPlanEditorClient } from "@/app/training/sessions/[id]/plan/session-plan-editor-client";
 import { sha256Canonical } from "@/modules/training/persisted-load-accounting-v1";
 import styles from "@/app/training/training.module.css";
 
@@ -1402,8 +1404,7 @@ describe("Session edit exercise pager", () => {
     });
   });
 
-  it("keeps the free-workout zero planned-set count read-only", async () => {
-    const user = userEvent.setup();
+  it("links free-workout edits to the session plan editor without showing planned-set inputs", async () => {
     const freeWorkout = structuredClone(makeSession()) as StrengthSessionDto;
     freeWorkout.programId = null;
     freeWorkout.programName = null;
@@ -1411,15 +1412,10 @@ describe("Session edit exercise pager", () => {
     freeWorkout.programVersionNumber = null;
     freeWorkout.exercises = freeWorkout.exercises.map((exercise) => ({ ...exercise, plannedSets: 0 }));
     stubFetch(freeWorkout);
-    render(<SessionEditClient sessionId={88} />);
+    render(<SessionPlanEditorClient sessionId={88} />);
 
     await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
-    await user.click(screen.getByRole("button", { name: /Session menu/i }));
-    await user.click(within(screen.getByRole("dialog", { name: "Actions" })).getByRole("button", { name: "Edit exercise" }));
-
-    const plannedSets = screen.getByLabelText("No planned set count") as HTMLInputElement;
-    expect(plannedSets.value).toBe("0");
-    expect(plannedSets.disabled).toBe(true);
+    expect(screen.queryByLabelText("Planned sets")).toBeNull();
   });
 
   it("supports editing a set from the compact list", async () => {
@@ -2224,7 +2220,7 @@ describe("Session edit exercise pager", () => {
       .toContain(styles.editMenuDanger);
   });
 
-  it("exposes desktop session actions without relying on kebab alone", async () => {
+  it("exposes desktop Edit workout action without relying on kebab alone", async () => {
     stubFetch();
     const { container } = render(<SessionEditClient sessionId={88} />);
     await waitFor(() => {
@@ -2235,22 +2231,23 @@ describe("Session edit exercise pager", () => {
     expect(container.querySelector(`.${styles.workoutHero}`)).toBeTruthy();
     const desktop = container.querySelector(`.${styles.workoutDesktopActions}`);
     expect(desktop).toBeTruthy();
-    expect(within(desktop as HTMLElement).getByRole("button", { name: "Add exercise" })).toBeTruthy();
+    expect(within(desktop as HTMLElement).getByRole("link", { name: "Edit workout" }).getAttribute("href"))
+      .toContain("/training/sessions/88/plan");
     expect(within(desktop as HTMLElement).getByRole("button", { name: "Finish · skip remaining" }).className)
       .toContain(styles.workoutDesktopDangerBtn);
   });
 
-  it("keeps session reorder actions keyboard-operable and clearly sized for touch", async () => {
-    stubFetch();
-    render(<SessionEditClient sessionId={88} />);
-    await screen.findByRole("heading", { name: "Жим гантелей на похилій лаві вгору (30°)" });
+  it("warns explicitly before removing an exercise that already has recorded sets in the session plan editor", async () => {
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /Session menu/i }));
-    const dialog = screen.getByRole("dialog", { name: "Actions" });
-    await user.click(within(dialog).getByRole("button", { name: "Reorder" }));
+    stubFetch();
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<SessionPlanEditorClient sessionId={88} />);
+    await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
 
-    expect(screen.getByRole("button", { name: "← Earlier" }).className).toContain(styles.exerciseOrderButton);
-    expect(screen.getByRole("button", { name: "Later →" }).className).toContain(styles.exerciseOrderButton);
+    await user.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("WARNING!"));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("already logged"));
+    expect(screen.getByText("Жим гантелей на похилій лаві вгору (30°)")).toBeTruthy();
   });
 
   it("does not expose Cancel workout on completed edit sessions", async () => {
@@ -2271,7 +2268,7 @@ describe("Session edit exercise pager", () => {
     });
     await userEvent.setup().click(screen.getByRole("button", { name: /Session menu/i }));
     expect(screen.getAllByRole("button", { name: /Delete diary/i })).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: /Edit exercise/i })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: /Edit workout/i })).toHaveLength(2);
   });
 
   it("does not offer template-change, session-details, or edit-session toggle controls", async () => {
@@ -2320,12 +2317,22 @@ describe("Session edit: add exercise to the current session snapshot", () => {
     const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/v1/training/sessions/88/exercises" && init?.method === "POST") {
+        const created = {
+          ...session.exercises[0]!,
+          id: 99,
+          sourceExerciseCatalogId: 3,
+          order: session.exercises.length,
+          sets: [],
+        };
+        return Response.json({ session: { ...session, exercises: [...session.exercises, created] } }, { status: 201 });
+      }
+      if (url === "/api/v1/training/sessions/88/exercises" && init?.method === "PATCH") {
         return Response.json({ session });
       }
       if (url.includes("/sessions/88") && !init?.method) return Response.json({ session });
       if (url === "/api/v1/training/exercises") {
         return Response.json({
-          exercises: [{ id: 3, name: "Жим гантелей на похилій лаві вгору (30°)", isActive: true, archivedAt: null, muscleMapping: null }],
+          exercises: [{ id: 3, name: "Жим гантелей на похилій лаві вгору (30°)", stableKey: "incline_db_press_30", isActive: true, archivedAt: null, muscleMapping: null, loadAccountingConfig: null }],
         });
       }
       if (url.includes("/programs")) return Response.json({ programs: [] });
@@ -2338,17 +2345,18 @@ describe("Session edit: add exercise to the current session snapshot", () => {
   it("sends the planned-set count the user typed when adding a programmed exercise", async () => {
     const user = userEvent.setup();
     const fetchMock = stubAddFetch();
-    render(<SessionEditClient sessionId={88} />);
+    render(<SessionPlanEditorClient sessionId={88} />);
     await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
 
-    await user.click(screen.getByRole("button", { name: /Session menu/i }));
-    await user.click(within(screen.getByRole("dialog", { name: "Actions" })).getByRole("button", { name: "Add exercise" }));
+    await user.click(screen.getByRole("button", { name: "Choose exercise from catalog" }));
     await pickCatalogExercise(user);
-    const plannedSets = screen.getByLabelText("Planned sets") as HTMLInputElement;
+    const picker = screen.getAllByRole("dialog").find((dialog) => within(dialog).queryByLabelText("Planned sets") !== null)!;
+    const plannedSets = within(picker).getByLabelText("Planned sets") as HTMLInputElement;
     expect(plannedSets.value).toBe("3");
     await user.clear(plannedSets);
     await user.type(plannedSets, "5");
     await user.click(pickerConfirmButton());
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       "/api/v1/training/sessions/88/exercises",
@@ -2359,16 +2367,16 @@ describe("Session edit: add exercise to the current session snapshot", () => {
   it("blocks a blank planned-set draft instead of coercing it to zero", async () => {
     const user = userEvent.setup();
     const fetchMock = stubAddFetch();
-    render(<SessionEditClient sessionId={88} />);
+    render(<SessionPlanEditorClient sessionId={88} />);
     await screen.findByText("Жим гантелей на похилій лаві вгору (30°)");
 
-    await user.click(screen.getByRole("button", { name: /Session menu/i }));
-    await user.click(within(screen.getByRole("dialog", { name: "Actions" })).getByRole("button", { name: "Add exercise" }));
+    await user.click(screen.getByRole("button", { name: "Choose exercise from catalog" }));
     await pickCatalogExercise(user);
-    await user.clear(screen.getByLabelText("Planned sets"));
+    const picker = screen.getAllByRole("dialog").find((dialog) => within(dialog).queryByLabelText("Planned sets") !== null)!;
+    await user.clear(within(picker).getByLabelText("Planned sets"));
     await user.click(pickerConfirmButton());
 
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(await within(picker).findByRole("alert")).toBeTruthy();
     expect(fetchMock.mock.calls.some(([input, init]) => (
       String(input) === "/api/v1/training/sessions/88/exercises" && init?.method === "POST"
     ))).toBe(false);

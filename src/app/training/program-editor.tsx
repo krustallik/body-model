@@ -4,8 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { AppNav } from "@/components/app-nav";
 import { useI18n } from "@/i18n/i18n-provider";
+import { ProgramBlueprintIcon, TrainingSubpageNav } from "./training-icons";
 import { recommendedResistanceTypeForCatalogStableKey } from "@/modules/training/training.constants";
 import type { ExerciseCatalogDto, TrainingProgramDto } from "@/modules/training/training.types";
 import { ExerciseLoadConfigEditor } from "./exercise-load-config-editor";
@@ -466,30 +466,35 @@ export function ProgramEditorClient({
     }
   }
 
+  const totalPlannedSets = exercises.reduce((sum, exercise) => {
+    const parsed = Number.parseInt(exercise.plannedSets.trim(), 10);
+    return sum + (Number.isInteger(parsed) && parsed > 0 ? parsed : 0);
+  }, 0);
+
   return (
     <main className={styles.page}>
-      <div className={styles.navRow}>
-        <strong>BodyCast</strong>
-        <AppNav active="training" />
-      </div>
+      <TrainingSubpageNav uk={uk} />
 
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "Конструктор програм" : "Program builder"}</p>
-          <h1>{isEdit ? (uk ? "Редагувати програму" : "Edit program") : (uk ? "Нова програма" : "New program")}</h1>
-          <p className={styles.intro}>
-            {uk
-              ? "Вправи з каталогу API. Перетягніть вправу на іншу: вони поміняються місцями. Можна й кнопками зі стрілками."
-              : "Exercises come from the catalog API. Drag one card onto another to swap them, or use the arrow buttons."}
-          </p>
+      <header className={styles.unifiedHeader}>
+        <div className={styles.headerTitleGroup}>
+          <ProgramBlueprintIcon title={uk ? "Конструктор силових програм" : "Strength program builder"} />
+          <div className={styles.headerTitleBlock}>
+            <p className={styles.eyebrow}>{uk ? "Конструктор програм" : "Program builder"}</p>
+            <h1>{isEdit ? (uk ? "Редагувати програму" : "Edit program") : (uk ? "Нова програма" : "New program")}</h1>
+            <p className={styles.subpageSubtitle}>
+              {uk
+                ? "Перетягуйте картки вправ на нове місце — решта плавно зсунуться, або користуйтеся стрілками."
+                : "Drag an exercise card to its new position — the rest shift smoothly, or use the arrow buttons."}
+            </p>
+          </div>
         </div>
         <div className={styles.programViewActions}>
           {programId !== undefined && (
-            <Link className={styles.secondaryButton} href={`/training/programs/${programId}/view?returnTo=${encodeURIComponent(returnHref)}`}>
+            <Link className={styles.headerSubtleLink} href={`/training/programs/${programId}/view?returnTo=${encodeURIComponent(returnHref)}`}>
               {uk ? "Переглянути без редагування" : "View without editing"}
             </Link>
           )}
-          <Link className={styles.secondaryButton} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
+          <Link className={styles.headerSubtleLink} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
         </div>
       </header>
 
@@ -503,6 +508,14 @@ export function ProgramEditorClient({
             <div>
               <h2>{uk ? "Параметри" : "Details"}</h2>
               <p>{uk ? "Назва та склад програми" : "Name and exercise list"}</p>
+            </div>
+            <div className={styles.subpageStatStrip}>
+              <span className={styles.subpageStatChip}>
+                <b>{exercises.length}</b> {uk ? "вправ" : "exercises"}
+              </span>
+              <span className={styles.subpageStatChip}>
+                <b>{totalPlannedSets}</b> {uk ? "підходів" : "sets"}
+              </span>
             </div>
           </div>
           <div className={`${styles.panelBody} ${styles.formGrid}`}>
@@ -536,6 +549,7 @@ export function ProgramEditorClient({
                   >
                     <div className={styles.exerciseRowHeader}>
                       <div className={styles.programExerciseIdentity}>
+                        <span className={styles.exerciseIndexBadge} aria-hidden="true">{index + 1}</span>
                         {imageSrc && (
                           <Image className={styles.programExerciseThumbnail} src={imageSrc} alt="" width={64} height={64} unoptimized={process.env.NODE_ENV !== "production"} />
                         )}

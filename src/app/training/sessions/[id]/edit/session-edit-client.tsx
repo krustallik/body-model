@@ -1407,35 +1407,18 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   const canNavigateExercises = !busy && pendingSetVerification === null;
   const canPrev = exerciseIndex > 0 && canNavigateExercises;
   const canNext = exerciseIndex < exercises.length - 1 && canNavigateExercises;
+  const planEditHref = `/training/sessions/${session.id}/plan?returnTo=${encodeURIComponent(`/training/sessions/${session.id}/edit?exercise=${exerciseIndex + 1}&returnTo=${encodeURIComponent(returnHref)}`)}`;
   const menuContent = (
     <>
       {menu === "root" && (
         <div className={styles.editMenuList}>
-          <button
-            type="button"
+          <Link
             className={styles.editMenuItem}
-            disabled={sessionActionsBlocked}
-            onClick={() => {
-              setAddCatalogId("");
-              setMenu("add");
-            }}
+            href={planEditHref}
+            onClick={() => setMenu("closed")}
           >
-            {uk ? "Додати вправу" : "Add exercise"}
-          </button>
-          <button
-            type="button"
-            className={styles.editMenuItem}
-            disabled={sessionActionsBlocked}
-            onClick={() => {
-              setEditPlannedSets(String(current.plannedSets));
-              setMenu("editExercise");
-            }}
-          >
-            {uk ? "Редагувати вправу" : "Edit exercise"}
-          </button>
-          <button type="button" className={styles.editMenuItem} disabled={sessionActionsBlocked} onClick={() => setMenu("reorder")}>
-            {uk ? "Змінити порядок" : "Reorder"}
-          </button>
+            {uk ? "Редагування" : "Edit workout"}
+          </Link>
           <button
             type="button"
             className={styles.editMenuDanger}
@@ -1525,32 +1508,12 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       onCloseMenu={() => setMenu("closed")}
       menuContent={menuContent}
       desktopPrimaryActions={(
-        <>
-          <button
-            type="button"
-            className={styles.workoutDesktopActionBtn}
-              disabled={sessionActionsBlocked}
-            onClick={() => {
-              setAddCatalogId("");
-              setMenu("add");
-            }}
-          >
-            {uk ? "Додати вправу" : "Add exercise"}
-          </button>
-          <button
-            type="button"
-            className={styles.workoutDesktopActionBtn}
-            onClick={() => {
-              setEditPlannedSets(String(current.plannedSets));
-              setMenu("editExercise");
-            }}
-          >
-            {uk ? "Редагувати вправу" : "Edit exercise"}
-          </button>
-            <button type="button" className={styles.workoutDesktopActionBtn} disabled={sessionActionsBlocked} onClick={() => setMenu("reorder")}>
-            {uk ? "Порядок" : "Reorder"}
-          </button>
-        </>
+        <Link
+          className={styles.workoutDesktopActionBtn}
+          href={planEditHref}
+        >
+          {uk ? "Редагування" : "Edit workout"}
+        </Link>
       )}
       desktopDangerActions={(
         <>

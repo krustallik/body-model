@@ -63,25 +63,40 @@ export function programSwapTranslateY(boxes: readonly ProgramRowBox[], rowIndex:
   return boxes[slotIndex]!.top - boxes[rowIndex]!.top;
 }
 
-/** Exchanges two cards; every other card keeps its place. Out-of-range or equal indexes return a copy. */
-export function swapProgramExercises<T>(items: readonly T[], first: number, second: number): T[] {
+/**
+ * Moves one card from `fromIndex` to `toIndex`, shifting every card in between by one slot
+ * (instead of swapping only the two endpoints). Out-of-range or equal indexes return a copy.
+ */
+export function moveProgramExercise<T>(items: readonly T[], fromIndex: number, toIndex: number): T[] {
   const next = items.slice();
-  if (first === second || first < 0 || second < 0 || first >= next.length || second >= next.length) return next;
-  [next[first], next[second]] = [next[second]!, next[first]!];
+  if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= next.length || toIndex >= next.length) {
+    return next;
+  }
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved!);
   return next;
 }
 
+/** Backwards-compatible alias that performs shift/insert reorder. */
+export const swapProgramExercises = moveProgramExercise;
+
 /**
  * Inline style for one card while a drag is active. The dragged card follows the pointer at full
- * opacity; the card under it previews the swap by sliding into the dragged card's slot.
+ * opacity; every card between `fromIndex` and `overIndex` slides by one slot to preview the shift.
  */
 export function programExerciseRowDragStyle(drag: ProgramExerciseDrag | null, index: number): CSSProperties | undefined {
   if (!drag) return undefined;
   if (index === drag.fromIndex) {
     return { position: "relative", zIndex: 3, transform: `translate3d(0, ${drag.dy}px, 0)` };
   }
-  if (drag.overIndex === index) {
-    return { transform: `translate3d(0, ${programSwapTranslateY(drag.boxes, index, drag.fromIndex)}px, 0)` };
+  if (drag.overIndex === null || drag.overIndex === drag.fromIndex) return undefined;
+  if (drag.fromIndex < drag.overIndex && index > drag.fromIndex && index <= drag.overIndex) {
+    // Dragging downward: cards in (fromIndex, overIndex] shift up by one slot.
+    return { transform: `translate3d(0, ${programSwapTranslateY(drag.boxes, index, index - 1)}px, 0)` };
+  }
+  if (drag.fromIndex > drag.overIndex && index >= drag.overIndex && index < drag.fromIndex) {
+    // Dragging upward: cards in [overIndex, fromIndex) shift down by one slot.
+    return { transform: `translate3d(0, ${programSwapTranslateY(drag.boxes, index, index + 1)}px, 0)` };
   }
   return undefined;
 }

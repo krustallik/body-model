@@ -1599,19 +1599,14 @@ describe("Live training session mobile UI", () => {
     expect(mutations).not.toHaveBeenCalled();
   });
 
-  it("keeps the active-workout draft on picker failure and returns focus to its menu opener", async () => {
+  it("exposes a single Редагування link to the session plan editor from the active session menu and desktop bar", async () => {
     const user = userEvent.setup();
-    const catalogRequest = deferred<Response>();
-    const mutations = vi.fn();
     const session = buildSession();
-    const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
       const url = String(input);
-      if (url === "/api/v1/training/exercises") return catalogRequest.promise;
       if (url.includes("/history")) return Response.json({ entries: [] });
-      if (init?.method && init.method !== "GET") mutations();
       return Response.json({ session });
-    });
-    vi.stubGlobal("fetch", fetchMock);
+    }));
 
     render(<SessionClient sessionId={42} />);
     await screen.findByTestId("active-exercise-pane");
@@ -1619,36 +1614,12 @@ describe("Live training session mobile UI", () => {
     await user.type(repsInput, "8");
     await user.click(screen.getByRole("button", { name: "Меню сесії" }));
     const actionMenu = await screen.findByRole("dialog", { name: "Дії" });
-    const opener = within(actionMenu).getByRole("button", { name: "Додати вправу" });
-    await user.click(opener);
-
-    const picker = await screen.findByRole("dialog", { name: "Каталог вправ" });
-    const search = within(picker).getByRole("searchbox", { name: "Пошук усіх вправ" });
-    await waitFor(() => expect(document.activeElement).toBe(search));
-    expect(within(picker).getByRole("status")).toBeTruthy();
-    for (let index = 0; index < 8; index += 1) {
-      await user.tab();
-      expect(picker.contains(document.activeElement)).toBe(true);
-    }
-    for (let index = 0; index < 8; index += 1) {
-      await user.tab({ shift: true });
-      expect(picker.contains(document.activeElement)).toBe(true);
-    }
-    expect(document.querySelector(`.${styles.workoutFrame}`)?.hasAttribute("inert")).toBe(true);
-    catalogRequest.reject(new Error("catalog unavailable"));
-    expect(await within(picker).findByRole("alert")).toBeTruthy();
-    within(picker).getByRole("button", { name: "Спробувати ще раз" });
-    await user.tab();
-    expect(picker.contains(document.activeElement)).toBe(true);
-    await user.tab({ shift: true });
-    expect(picker.contains(document.activeElement)).toBe(true);
-
-    await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Каталог вправ" })).toBeNull());
-    expect(document.activeElement).toBe(opener);
-    expect(document.querySelector(`.${styles.workoutFrame}`)?.hasAttribute("inert")).toBe(false);
+    const planLink = within(actionMenu).getByRole("link", { name: "Редагування" });
+    expect(planLink.getAttribute("href")).toContain("/training/sessions/42/plan");
+    expect(within(actionMenu).queryByRole("button", { name: "Додати вправу" })).toBeNull();
+    expect(within(actionMenu).queryByRole("button", { name: "Редагувати вправу" })).toBeNull();
+    expect(within(actionMenu).queryByRole("button", { name: "Порядок" })).toBeNull();
     expect((repsInput as HTMLInputElement).value).toBe("8");
-    expect(mutations).not.toHaveBeenCalled();
   });
 
   it("creates, reads, edits, and clears additional load for a programless BODYWEIGHT set", async () => {

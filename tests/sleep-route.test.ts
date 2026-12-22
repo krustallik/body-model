@@ -4,7 +4,7 @@ vi.mock("@/modules/auth/access", async () => (await import("./helpers/mock-verif
 vi.mock("@/modules/profile/profile.repository", async () => (await import("./helpers/mock-profile-preferences")).mockProfileRepositoryModule);
 
 const routeMocks = vi.hoisted(() => ({
-  sleepRepository: { summaryForDate: vi.fn() },
+  sleepRepository: { summaryForDate: vi.fn(), latestSummaryOnOrBefore: vi.fn() },
   isLocalDemoMode: vi.fn(),
   localDemoSleepForDate: vi.fn(),
 }));
@@ -13,6 +13,7 @@ vi.mock("@/modules/health/sleep.repository", () => ({
   sleepRepository: routeMocks.sleepRepository,
   SleepRepository: class {
     summaryForDate = routeMocks.sleepRepository.summaryForDate;
+    latestSummaryOnOrBefore = routeMocks.sleepRepository.latestSummaryOnOrBefore;
   },
 }));
 vi.mock("@/modules/demo/local-demo-mode", () => ({ isLocalDemoMode: routeMocks.isLocalDemoMode }));
@@ -25,6 +26,7 @@ describe("sleep summary route", () => {
     vi.resetAllMocks();
     routeMocks.isLocalDemoMode.mockReturnValue(false);
     routeMocks.sleepRepository.summaryForDate.mockResolvedValue(null);
+    routeMocks.sleepRepository.latestSummaryOnOrBefore.mockResolvedValue(null);
     routeMocks.localDemoSleepForDate.mockReturnValue(null);
   });
 
@@ -72,5 +74,21 @@ describe("sleep summary route", () => {
 
     expect(response.status).toBe(500);
     await expect(response.json()).resolves.toEqual({ error: "internal_error" });
+  });
+
+  it("resolves the latest recorded night when fallback=latest is requested and date has no data", async () => {
+    const latestSleep = { sleepDate: "2026-10-03", totalSleepMinutes: 440, efficiencyPercent: 95, segments: [] };
+    routeMocks.sleepRepository.summaryForDate.mockResolvedValueOnce(null);
+    routeMocks.sleepRepository.latestSummaryOnOrBefore.mockResolvedValueOnce(latestSleep);
+
+    const response = await GET(new Request("http://localhost/api/v1/sleep?date=2026-10-06&fallback=latest"));
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      date: "2026-10-03",
+      sleep: latestSleep,
+      resolvedFromFallback: true,
+    });
+    expect(routeMocks.sleepRepository.latestSummaryOnOrBefore).toHaveBeenCalledExactlyOnceWith("2026-10-06");
   });
 });

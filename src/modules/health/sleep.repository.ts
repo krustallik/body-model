@@ -91,6 +91,7 @@ export class SleepRepository {
   private sleepClient() {
     return this.client as unknown as {
       sleepSegment?: {
+        findFirst?(args: unknown): Promise<{ endAt: Date; endOffsetMinutes: number | null } | null>;
         findMany(args: unknown): Promise<Array<{
           startAt: Date;
           endAt: Date;
@@ -181,6 +182,37 @@ export class SleepRepository {
   ): Promise<NightlySleepDto | null> {
     const map = await this.summariesByDates([sleepDate], fallbackTimeZone);
     return map.get(sleepDate) ?? null;
+  }
+
+  /** Find the latest recorded night with wake date on or before the given date. */
+  async latestSummaryOnOrBefore(
+    date: string,
+    fallbackTimeZone?: string,
+  ): Promise<NightlySleepDto | null> {
+    const client = this.sleepClient().sleepSegment;
+    if (!client?.findFirst) return null;
+    const upperBound = new Date(`${addCalendarDays(date, 1)}T23:59:59.999Z`);
+    try {
+      const latest = await client.findFirst({
+        where: { profileId: this.profileId, endAt: { lte: upperBound } },
+        orderBy: { endAt: "desc" },
+        select: { endAt: true, endOffsetMinutes: true },
+      });
+      if (!latest) return null;
+      const anchorDate = latest.endAt.toISOString().slice(0, 10);
+      const fromDate = addCalendarDays(anchorDate, -3);
+      const [segments, resolvedZone] = await Promise.all([
+        this.listSegmentsOverlappingRange(fromDate, date),
+        this.resolveFallbackTimeZone(fallbackTimeZone),
+      ]);
+      const summaries = buildNightlySleepSummaries(segments, resolvedZone)
+        .filter((summary) => summary.sleepDate <= date)
+        .sort((left, right) => right.sleepDate.localeCompare(left.sleepDate));
+      return summaries[0] ? toDto(summaries[0]) : null;
+    } catch (error) {
+      if (isMissingRelationError(error)) return null;
+      throw error;
+    }
   }
 
   async latestCompleted(

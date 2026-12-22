@@ -10,7 +10,9 @@ import { profileRepository } from "@/modules/profile/profile.repository";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
-  const date = CalendarDateSchema.safeParse(new URL(request.url).searchParams.get("date"));
+  const url = new URL(request.url);
+  const date = CalendarDateSchema.safeParse(url.searchParams.get("date"));
+  const fallbackLatest = url.searchParams.get("fallback") === "latest";
   if (isLocalDemoMode()) {
     if (!date.success) return validationResponse(date.error);
     return Response.json({ date: date.data, sleep: localDemoSleepForDate(date.data) });
@@ -21,11 +23,26 @@ export async function GET(request: Request): Promise<Response> {
   if (!date.success) return validationResponse(date.error);
 
   try {
+    const repo = new SleepRepository(principal.profileId);
     const [summary, healthSyncPreferences] = await Promise.all([
-      new SleepRepository(principal.profileId).summaryForDate(date.data),
+      repo.summaryForDate(date.data),
       profileRepository.getHealthSyncPreferences(principal.profileId),
     ]);
-    return Response.json({ date: date.data, sleep: maskSleepSummary(summary, healthSyncPreferences) });
+    let resolvedDate = date.data;
+    let resolvedSummary = summary;
+    let resolvedFromFallback = false;
+    if (fallbackLatest && !resolvedSummary && healthSyncPreferences.sleepDuration) {
+      const latest = await repo.latestSummaryOnOrBefore(date.data);
+      if (latest) {
+        resolvedSummary = latest;
+        resolvedDate = latest.sleepDate;
+        resolvedFromFallback = latest.sleepDate !== date.data;
+      }
+    }
+    const masked = maskSleepSummary(resolvedSummary, healthSyncPreferences);
+    return Response.json(resolvedFromFallback
+      ? { date: resolvedDate, sleep: masked, resolvedFromFallback: true }
+      : { date: resolvedDate, sleep: masked });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

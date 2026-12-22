@@ -480,10 +480,11 @@ export class DailyMetricRepository {
   }
 
   async historyChart(input: { from?: string; to: string }): Promise<HistoryChartDay[]> {
-    const restingReadClient = this.client as unknown as {
+    const readClient = this.client as unknown as {
       restingHeartRateSample?: { findMany(args: unknown): Promise<Array<{ date: string; timestamp: Date; bpm: number }>> };
+      workInterval?: { findMany(args: unknown): Promise<Array<{ date: string; startAt: Date; endAt: Date; breakMinutes: number | null }>> };
     };
-    const [healthRows, trainingDays, restingRows] = await Promise.all([
+    const [healthRows, trainingDays, restingRows, workRows] = await Promise.all([
       this.client.dailyHealthData.findMany({
         where: {
           profileId: this.profileId,
@@ -492,7 +493,8 @@ export class DailyMetricRepository {
         orderBy: { date: "asc" },
         select: {
           date: true, weightKg: true, bodyFatPercent: true, caloriesKcal: true,
-          proteinG: true, fatG: true, carbsG: true, steps: true, walkingDistanceKm: true,
+          proteinG: true, fatG: true, carbsG: true, steps: true,
+          averageWalkingSpeedKmh: true, walkingDistanceKm: true,
           restingHeartRateSamples: { select: { timestamp: true, bpm: true }, orderBy: { timestamp: "asc" } },
         },
       }),
@@ -500,21 +502,34 @@ export class DailyMetricRepository {
       // Resting samples are read by their own calendar date. A sample whose timestamp falls
       // on another day than the synced row is intentionally not linked to that row, so the
       // relation alone cannot see it.
-      restingReadClient.restingHeartRateSample
-        ? restingReadClient.restingHeartRateSample.findMany({
+      readClient.restingHeartRateSample
+        ? readClient.restingHeartRateSample.findMany({
           where: { profileId: this.profileId, date: { ...(input.from ? { gte: input.from } : {}), lte: input.to } },
           select: { date: true, timestamp: true, bpm: true },
           orderBy: { timestamp: "asc" },
         })
         : Promise.resolve([] as Array<{ date: string; timestamp: Date; bpm: number }>),
+      readClient.workInterval
+        ? readClient.workInterval.findMany({
+          where: { profileId: this.profileId, date: { ...(input.from ? { gte: input.from } : {}), lte: input.to } },
+          select: { date: true, startAt: true, endAt: true, breakMinutes: true },
+        })
+        : Promise.resolve([] as Array<{ date: string; startAt: Date; endAt: Date; breakMinutes: number | null }>),
     ]);
     // Rows are ordered by timestamp ascending, so the last value per date is the latest.
     const restingLatestByDate = new Map<string, number>();
     for (const row of restingRows) restingLatestByDate.set(row.date, row.bpm);
+    const workMinutesByDate = new Map<string, number>();
+    for (const row of workRows) {
+      const clockMinutes = Math.max(0, Math.round((row.endAt.getTime() - row.startAt.getTime()) / 60_000));
+      const netMinutes = Math.max(0, clockMinutes - (row.breakMinutes ?? 0));
+      workMinutesByDate.set(row.date, (workMinutesByDate.get(row.date) ?? 0) + netMinutes);
+    }
     const dates = [...new Set([
       ...healthRows.map(({ date }) => date),
       ...trainingDays.map(({ date }) => date),
       ...restingLatestByDate.keys(),
+      ...workMinutesByDate.keys(),
     ])];
     const sleepByDate = await new SleepRepository(this.profileId, this.client).summariesByDates(dates);
     const healthByDate = new Map(healthRows.map((row) => [row.date, row]));
@@ -531,7 +546,9 @@ export class DailyMetricRepository {
         fatG: health?.fatG ?? null,
         carbsG: health?.carbsG ?? null,
         steps: health?.steps ?? null,
+        averageWalkingSpeedKmh: decimalToNumber(health?.averageWalkingSpeedKmh ?? null),
         walkingDistanceKm: decimalToNumber(health?.walkingDistanceKm ?? null),
+        workMinutes: workMinutesByDate.has(date) ? workMinutesByDate.get(date)! : null,
         sleepMinutes: sleepByDate.get(date)?.totalSleepMinutes ?? null,
         restingHeartRateLatest: restingLatestByDate.get(date) ?? health?.restingHeartRateSamples.at(-1)?.bpm ?? null,
         totalWorkoutMinutes: training ? training.durationMinutes : health ? 0 : null,
@@ -645,6 +662,20 @@ export class DailyMetricRepository {
       orderBy: { timestamp: "asc" },
     });
     return heartRateSummary(samples);
+  }
+
+  async latestHeartRateDateOnOrBefore(date: string): Promise<string | null> {
+    const readClient = this.client as unknown as {
+      heartRateSample?: { findFirst?(args: unknown): Promise<{ date: string } | null> };
+    };
+    const findFirst = readClient.heartRateSample?.findFirst;
+    if (!findFirst) return null;
+    const latest = await findFirst.call(readClient.heartRateSample, {
+      where: { profileId: this.profileId, date: { lte: date } },
+      orderBy: { date: "desc" },
+      select: { date: true },
+    });
+    return latest?.date ?? null;
   }
 
   async create(input: CreateDailyMetricInput): Promise<DailyMetricDto> {

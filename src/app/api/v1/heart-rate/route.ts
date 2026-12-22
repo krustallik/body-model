@@ -10,7 +10,9 @@ import { profileRepository } from "@/modules/profile/profile.repository";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request): Promise<Response> {
-  const date = CalendarDateSchema.safeParse(new URL(request.url).searchParams.get("date"));
+  const url = new URL(request.url);
+  const date = CalendarDateSchema.safeParse(url.searchParams.get("date"));
+  const fallbackLatest = url.searchParams.get("fallback") === "latest";
   if (isLocalDemoMode()) {
     if (!date.success) return validationResponse(date.error);
     return Response.json({ date: date.data, heartRate: localDemoHeartRateForDate(date.data) });
@@ -23,10 +25,24 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const preferences = await profileRepository.getHealthSyncPreferences(principal.profileId);
     // A switched-off heart rate is not read at all; stored samples are kept for when it is switched back on.
-    const heartRate = preferences.heartRate
-      ? await new DailyMetricRepository(principal.profileId).heartRateByDate(date.data)
-      : emptyHeartRateDay();
-    return Response.json({ date: date.data, heartRate });
+    if (!preferences.heartRate) {
+      return Response.json({ date: date.data, heartRate: emptyHeartRateDay() });
+    }
+    const repo = new DailyMetricRepository(principal.profileId);
+    let resolvedDate = date.data;
+    let heartRate = await repo.heartRateByDate(resolvedDate);
+    let resolvedFromFallback = false;
+    if (fallbackLatest && (heartRate?.sampleCount ?? 0) === 0) {
+      const latestDate = await repo.latestHeartRateDateOnOrBefore(date.data);
+      if (latestDate && latestDate !== date.data) {
+        resolvedDate = latestDate;
+        heartRate = await repo.heartRateByDate(latestDate);
+        resolvedFromFallback = (heartRate?.sampleCount ?? 0) > 0;
+      }
+    }
+    return Response.json(resolvedFromFallback
+      ? { date: resolvedDate, heartRate, resolvedFromFallback: true }
+      : { date: resolvedDate, heartRate });
   } catch {
     return Response.json({ error: "internal_error" }, { status: 500 });
   }

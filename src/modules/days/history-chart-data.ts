@@ -9,6 +9,8 @@ export type HistoryChartDay = Pick<DailyMetricDto,
   "date" | "weightKg" | "bodyFatPercent" | "caloriesKcal" | "proteinG" | "fatG" | "carbsG"
   | "steps" | "walkingDistanceKm" | "sleepMinutes"
 > & {
+  averageWalkingSpeedKmh?: number | null;
+  workMinutes?: number | null;
   restingHeartRateLatest: number | null;
   walkingDistanceEstimated?: boolean;
   nutritionSource?: "phone" | "diary";

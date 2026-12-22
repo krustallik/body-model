@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 vi.mock("@/i18n/i18n-provider", () => ({
@@ -14,6 +14,15 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/components/app-nav", () => ({
   AppNav: () => <nav>nav</nav>,
+}));
+
+vi.mock("@/app/training/set-create-operation-store", () => ({
+  listStepperCreateOperations: async () => [],
+  markStepperCreateOperationTombstoned: async () => null,
+  markStepperCreateOperationRejected: async () => null,
+  replaceStepperCreateOperation: async () => undefined,
+  storeStepperCreateOperation: async () => undefined,
+  removeStepperCreateOperation: async () => undefined,
 }));
 
 import { TrainingClient } from "@/app/training/training-client";
@@ -81,6 +90,8 @@ describe("Training hub UI", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<TrainingClient />);
+    await user.click(await screen.findByRole("button", { name: /Start workout/i }));
+    await user.click(await screen.findByRole("button", { name: /Strength training/i }));
     const start = await screen.findByRole("button", { name: "Start without a program" });
     await user.click(start);
 
@@ -134,6 +145,8 @@ describe("Training hub UI", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<TrainingClient />);
+    await user.click(await screen.findByRole("button", { name: /Start workout/i }));
+    await user.click(await screen.findByRole("button", { name: /Strength training/i }));
     await waitFor(() => expect(screen.getByText("Push A")).toBeTruthy());
 
     expect(screen.getByText("3 exercises")).toBeTruthy();
@@ -191,11 +204,13 @@ describe("Training hub UI", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<TrainingClient />);
-    await screen.findByText("Free workout");
+    const dayButton = await screen.findByRole("button", { name: /2026-09-17: Free workout/i });
+    await user.click(dayButton);
+    await screen.findByRole("link", { name: "Free workout" });
     await user.click(screen.getByRole("button", { name: "Delete" }));
 
-    await waitFor(() => expect(screen.queryByText("Free workout")).toBeNull());
-    expect(await screen.findByText("No sessions yet.")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Free workout" })).toBeNull());
+    expect(await screen.findByText("No workouts recorded on this day")).toBeTruthy();
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("sets, and accounting snapshots"));
     expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining("Garmin and Apple Health"));
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/training/sessions/12", { method: "DELETE" });
@@ -204,7 +219,8 @@ describe("Training hub UI", () => {
     expect(recentReads).toBeGreaterThanOrEqual(2);
   });
 
-  it("omits empty match-attention while retaining recent session details", async () => {
+  it("shows only the calendar on the main screen, omits Body map from header, and reveals session details in the day modal", async () => {
+    const user = userEvent.setup();
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
       const url = String(input);
       if (url.includes("/sessions/active")) return Response.json({ session: null });
@@ -233,23 +249,23 @@ describe("Training hub UI", () => {
     }));
 
     const { container } = render(<TrainingClient />);
+    const dayButton = await screen.findByRole("button", { name: /2026-09-17: Push A/i });
+    const sections = Array.from(container.querySelectorAll("section"));
+    expect(sections.map((node) => node.getAttribute("aria-label"))).toEqual(["Workout calendar"]);
+    expect(screen.queryByRole("link", { name: "Body map" })).toBeNull();
+    expect(screen.getByRole("button", { name: /Start workout/i })).toBeTruthy();
+    expect(screen.queryByText(/No sessions need attention/i)).toBeNull();
+    expect(screen.queryByRole("region", { name: "Active session" })).toBeNull();
+
+    await user.click(dayButton);
     await waitFor(() => {
       expect(screen.getByText(/Unmatched/i)).toBeTruthy();
       expect(screen.getByText("100% of plan")).toBeTruthy();
     });
     expect(screen.getByText("100% of plan").className).toContain(styles.planCompletionComplete);
-    const sections = Array.from(container.querySelectorAll("section"));
-    const recentIndex = sections.findIndex((node) => (
-      node.getAttribute("aria-label") === "Recent strength sessions"
-    ));
-    expect(sections.some((node) => node.getAttribute("aria-label") === "Match attention")).toBe(false);
-    expect(recentIndex).toBeGreaterThanOrEqual(0);
-    expect(screen.queryByText(/No sessions need attention/i)).toBeNull();
-    expect(screen.queryByRole("region", { name: "Active session" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Start without a program" })).toBeTruthy();
   });
 
-  it("surfaces match-attention before recent history when items exist", async () => {
+  it("surfaces match-attention before the workout calendar when items exist", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
       const url = String(input);
       if (url.includes("/sessions/active")) return Response.json({ session: null });
@@ -282,10 +298,10 @@ describe("Training hub UI", () => {
     });
     const sections = Array.from(container.querySelectorAll("section"));
     const attentionIndex = sections.findIndex((node) => node.getAttribute("aria-label") === "Match attention");
-    const recentIndex = sections.findIndex((node) => node.getAttribute("aria-label") === "Recent strength sessions");
+    const calendarIndex = sections.findIndex((node) => node.getAttribute("aria-label") === "Workout calendar");
     expect(sections.some((node) => node.getAttribute("aria-label") === "Training plan context")).toBe(false);
     expect(attentionIndex).toBeGreaterThanOrEqual(0);
-    expect(recentIndex).toBeGreaterThan(attentionIndex);
+    expect(calendarIndex).toBeGreaterThan(attentionIndex);
   });
 
   it("lets the user stop waiting for Garmin from Training attention", async () => {
@@ -339,5 +355,161 @@ describe("Training hub UI", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Full body A")).toBeNull());
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows distinct strength and stepper markers on the calendar and lists both in the day modal", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/programs")) return Response.json({ programs: [] });
+      if (url.includes("/sessions/recent")) {
+        return Response.json({
+          sessions: [{
+            id: 21,
+            status: SESSION_STATUS.COMPLETED,
+            entryMode: "LIVE",
+            programId: 7,
+            programName: "Upper B",
+            webStartedAt: "2026-09-18T10:00:00.000Z",
+            webEndedAt: "2026-09-18T11:00:00.000Z",
+            occurrenceAt: "2026-09-18T10:00:00.000Z",
+            matchStatus: MATCH_STATUS.MATCHED,
+            matchMethod: null,
+            matchedWorkoutId: 500,
+            planCompletionPercent: 90,
+          }],
+        });
+      }
+      if (url.includes("/stepper-workouts")) {
+        return Response.json({
+          workouts: [{
+            id: 77,
+            type: "Stair Climbing",
+            startAt: "2026-09-18T17:00:00.000Z",
+            endAt: "2026-09-18T17:20:00.000Z",
+            durationMinutes: 20,
+            activeEnergyKcal: 160,
+            manualStepCount: 1500,
+            source: "manual",
+            syncProtected: false,
+            editable: true,
+          }],
+        });
+      }
+      if (url.includes("/match-attention")) return Response.json({ sessions: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    render(<TrainingClient />);
+    const dayButton = await screen.findByRole("button", { name: /2026-09-18: Upper B, Stepper/i });
+    expect(dayButton.querySelector('[data-kind="strength"]')).toBeTruthy();
+    expect(dayButton.querySelector('[data-kind="stepper"]')).toBeTruthy();
+
+    await user.click(dayButton);
+    expect(await screen.findByRole("link", { name: "Upper B" })).toBeTruthy();
+    expect(screen.getByText(/1,500 steps/i)).toBeTruthy();
+  });
+
+  it("hides Stepper in Start workout and goes straight to program picker when stepperSync is disabled", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes("/api/v1/profile")) {
+        return Response.json({ profile: { healthSyncPreferences: { stepperSync: false } } });
+      }
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/programs")) {
+        return Response.json({
+          programs: [{
+            id: 7,
+            name: "Push A",
+            archivedAt: null,
+            currentVersionId: 11,
+            currentVersionNumber: 1,
+            exerciseCount: 4,
+            createdAt: "2026-09-01T10:00:00.000Z",
+            updatedAt: "2026-09-01T10:00:00.000Z",
+          }],
+        });
+      }
+      if (url.includes("/sessions/recent")) return Response.json({ sessions: [] });
+      if (url.includes("/match-attention")) return Response.json({ sessions: [] });
+      if (url.includes("/stepper-workouts")) return Response.json({ workouts: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    render(<TrainingClient />);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add stepper" })).toBeNull());
+
+    await user.click(screen.getByRole("button", { name: /Start workout/i }));
+    expect(screen.queryByRole("button", { name: /Stepper/i })).toBeNull();
+    expect(await screen.findByText("Push A")).toBeTruthy();
+  });
+
+  it("renders the LIVE active session banner with Resume and hides Start without a program", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes("/sessions/active")) {
+        return Response.json({
+          session: {
+            id: 42,
+            status: SESSION_STATUS.ACTIVE,
+            entryMode: "LIVE",
+            programId: 7,
+            programName: "Push A",
+            webStartedAt: new Date(Date.now() - 12 * 60_000).toISOString(),
+            webEndedAt: null,
+            exercises: [],
+          },
+        });
+      }
+      if (url.includes("/programs")) return Response.json({ programs: [] });
+      if (url.includes("/sessions/recent")) return Response.json({ sessions: [] });
+      if (url.includes("/match-attention")) return Response.json({ sessions: [] });
+      if (url.includes("/stepper-workouts")) return Response.json({ workouts: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    render(<TrainingClient />);
+    expect(await screen.findByText("LIVE")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Resume" }).getAttribute("href")).toContain("/training/sessions/42");
+    expect(screen.queryByRole("button", { name: "Start without a program" })).toBeNull();
+  });
+
+  it("keeps Stepper entry inside the Start modal and preserves URL step and typed values across reload", async () => {
+    const user = userEvent.setup();
+    window.sessionStorage.clear();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo) => {
+      const url = String(input);
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/programs")) return Response.json({ programs: [] });
+      if (url.includes("/sessions/recent")) return Response.json({ sessions: [] });
+      if (url.includes("/match-attention")) return Response.json({ sessions: [] });
+      if (url.includes("/stepper-workouts")) return Response.json({ workouts: [] });
+      return new Response("not found", { status: 404 });
+    }));
+
+    const firstMount = render(<TrainingClient />);
+    await user.click(await screen.findByRole("button", { name: /Start workout/i }));
+    expect(window.location.search).toContain("startModal=type");
+    const step1Dialog = await screen.findByRole("dialog");
+    const stepperBtn = within(step1Dialog).getByRole("button", { name: /^Stepper/i });
+    await waitFor(() => expect((stepperBtn as HTMLButtonElement).disabled).toBe(false));
+    await user.click(stepperBtn);
+    expect(window.location.search).toContain("startModal=stepper");
+
+    const dialog = await screen.findByRole("dialog");
+    const durationInput = dialog.querySelector('input[aria-label="Stepper duration"]') as HTMLInputElement;
+    expect(durationInput).toBeTruthy();
+    await user.clear(durationInput);
+    await user.type(durationInput, "35");
+
+    // Simulate browser reload with same URL + sessionStorage.
+    firstMount.unmount();
+    render(<TrainingClient />);
+    const restoredDialog = await screen.findByRole("dialog");
+    const restoredDuration = restoredDialog.querySelector('input[aria-label="Stepper duration"]') as HTMLInputElement;
+    expect(restoredDuration.value).toBe("35");
   });
 });

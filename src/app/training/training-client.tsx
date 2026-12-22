@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { AppNav } from "@/components/app-nav";
+import { MovementBarbellIcon } from "@/components/dashboard/dashboard-icons";
+import { LiveElapsedTimer } from "@/components/dashboard/dashboard-motion";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
 import { useI18n } from "@/i18n/i18n-provider";
 import type {
@@ -11,13 +13,16 @@ import type {
   StrengthSessionDto,
   TrainingProgramSummaryDto,
 } from "@/modules/training/training.types";
-import { TrainingAttentionPanel, TrainingRecentSessionsPanel, TrainingStepperList } from "./training-paginated-sections";
+import { TrainingAttentionPanel } from "./training-paginated-sections";
+import { TrainingCalendarPanel } from "./training-calendar-panel";
+import { TrainingStartModal, type StartModalStep } from "./training-start-modal";
+import { TrainingStepperDrawer, type DeviceWornChoice } from "./training-stepper-form";
 import {
   formatDateTime,
   readApiError,
   trainingSessionTitle,
 } from "./training-labels";
-import { currentTrainingHref, useTrainingSearchParam } from "./training-url-state";
+import { currentTrainingHref, updateTrainingSearchParams, useTrainingSearchParam } from "./training-url-state";
 import {
   listStepperCreateOperations,
   markStepperCreateOperationRejected,
@@ -27,7 +32,7 @@ import {
   storeStepperCreateOperation,
   type StoredStepperCreateOperation,
 } from "@/app/training/set-create-operation-store";
-import { useWatchStrengthTrainingEnabled } from "@/components/use-health-sync-preferences";
+import { useHealthSyncPreferences } from "@/components/use-health-sync-preferences";
 import styles from "./training.module.css";
 
 type StepperCreatePayload = {
@@ -79,8 +84,6 @@ async function withStepperRequestTimeout<T>(operation: (signal: AbortSignal) => 
   }
 }
 
-type DeviceWornChoice = "" | "yes" | "no";
-
 function deviceWornToChoice(value: boolean | null | undefined): DeviceWornChoice {
   return value === true ? "yes" : value === false ? "no" : "";
 }
@@ -104,20 +107,76 @@ function workoutLocalDateTime(value: string): string {
   return `${date}T${time}`;
 }
 
+function defaultStartAtForDate(date?: string): string {
+  const { date: today, time } = instantToLocalDateTime(new Date(), DEFAULT_TIME_ZONE);
+  if (!date || date === today) return `${today}T${time}`;
+  return `${date}T12:00`;
+}
+
+const STEPPER_DRAFT_STORAGE_KEY = "bodycast:training-stepper-draft:v1";
+
+type PersistedStepperDraft = {
+  startAt: string;
+  duration: string;
+  steps: string;
+  deviceWorn: DeviceWornChoice;
+};
+
+function readPersistedStepperDraft(): PersistedStepperDraft | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(STEPPER_DRAFT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PersistedStepperDraft>;
+    if (typeof parsed.startAt !== "string" || typeof parsed.duration !== "string") return null;
+    const deviceWorn: DeviceWornChoice = parsed.deviceWorn === "yes" || parsed.deviceWorn === "no" ? parsed.deviceWorn : "";
+    return {
+      startAt: parsed.startAt,
+      duration: parsed.duration,
+      steps: typeof parsed.steps === "string" ? parsed.steps : "",
+      deviceWorn,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writePersistedStepperDraft(draft: PersistedStepperDraft): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(STEPPER_DRAFT_STORAGE_KEY, JSON.stringify(draft));
+  } catch { /* Storage full or restricted — non-fatal. */ }
+}
+
+function clearPersistedStepperDraft(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(STEPPER_DRAFT_STORAGE_KEY);
+  } catch { /* Non-fatal. */ }
+}
+
+function parseStartModalStep(value: string | null): StartModalStep | null {
+  if (value === "type" || value === "program" || value === "stepper") return value;
+  return null;
+}
+
 export function TrainingClient() {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
   const router = useRouter();
-  const watchEnabled = useWatchStrengthTrainingEnabled();
+  const { preferences: syncPrefs, loaded: syncPrefsLoaded } = useHealthSyncPreferences();
+  const watchEnabled = syncPrefsLoaded && syncPrefs.watchForStrengthTraining;
+  const stepperEnabled = syncPrefs.stepperSync;
+  const { value: startModalParam, ready: startModalReady } = useTrainingSearchParam("startModal");
+  const startModalStep = startModalReady ? parseStartModalStep(startModalParam) : null;
   const [active, setActive] = useState<StrengthSessionDto | null>(null);
   const [programs, setPrograms] = useState<TrainingProgramSummaryDto[]>([]);
   const [listsRevision, setListsRevision] = useState(0);
-  const [stepperFormOpen, setStepperFormOpen] = useState(false);
   const [editingStepper, setEditingStepper] = useState<StepperWorkoutDto | null>(null);
-  const [stepperStartAt, setStepperStartAt] = useState(nowLocalDateTime);
-  const [stepperDuration, setStepperDuration] = useState("20");
-  const [stepperSteps, setStepperSteps] = useState("");
-  const [stepperDeviceWorn, setStepperDeviceWorn] = useState<DeviceWornChoice>("");
+  const [stepperStartAt, setStepperStartAt] = useState(() => readPersistedStepperDraft()?.startAt ?? nowLocalDateTime());
+  const [stepperDuration, setStepperDuration] = useState(() => readPersistedStepperDraft()?.duration ?? "20");
+  const [stepperSteps, setStepperSteps] = useState(() => readPersistedStepperDraft()?.steps ?? "");
+  const [stepperDeviceWorn, setStepperDeviceWorn] = useState<DeviceWornChoice>(() => readPersistedStepperDraft()?.deviceWorn ?? "");
   const [stepperBusy, setStepperBusy] = useState(false);
   const [pendingStepperCreate, setPendingStepperCreate] = useState<StoredStepperCreateOperation | null>(null);
   const [stepperCreateQueue, setStepperCreateQueue] = useState<StoredStepperCreateOperation[]>([]);
@@ -125,7 +184,6 @@ export function TrainingClient() {
   const [rejectedStepperCreates, setRejectedStepperCreates] = useState<StoredStepperCreateOperation[]>([]);
   const [stepperOperationRecoveryReady, setStepperOperationRecoveryReady] = useState(false);
   const [stepperRecoveryError, setStepperRecoveryError] = useState(false);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -133,6 +191,28 @@ export function TrainingClient() {
   const [reconBusyId, setReconBusyId] = useState<number | null>(null);
   const { value: programsRefresh, ready: programsRefreshReady } = useTrainingSearchParam("programsRefresh");
   const hubReturnHref = programsRefreshReady ? currentTrainingHref() : "/training";
+
+  const setStartModalStep = useCallback((nextStep: StartModalStep | null) => {
+    updateTrainingSearchParams({ startModal: nextStep }, true);
+  }, []);
+
+  const persistStepperDraft = useCallback((next: Partial<PersistedStepperDraft>) => {
+    if (editingStepper || pendingStepperCreate) return;
+    writePersistedStepperDraft({
+      startAt: next.startAt ?? stepperStartAt,
+      duration: next.duration ?? stepperDuration,
+      steps: next.steps ?? stepperSteps,
+      deviceWorn: next.deviceWorn ?? stepperDeviceWorn,
+    });
+  }, [editingStepper, pendingStepperCreate, stepperDeviceWorn, stepperDuration, stepperStartAt, stepperSteps]);
+
+  const closeStartModal = useCallback(() => {
+    setStartModalStep(null);
+    setEditingStepper(null);
+    if (!pendingStepperCreate && tombstonedStepperCreates.length === 0 && rejectedStepperCreates.length === 0) {
+      clearPersistedStepperDraft();
+    }
+  }, [pendingStepperCreate, rejectedStepperCreates.length, setStartModalStep, tombstonedStepperCreates.length]);
 
   const recoverStepperCreateOperations = useCallback(async () => {
     try {
@@ -151,14 +231,14 @@ export function TrainingClient() {
         setStepperDuration(draft.duration);
         setStepperSteps(draft.steps);
         setStepperDeviceWorn(draft.deviceWorn);
-        setStepperFormOpen(true);
+        setStartModalStep("stepper");
       } else if (tombstoned[0]) {
         const draft = applyStepperPayload(tombstoned[0].payload as StepperCreatePayload);
         setStepperStartAt(draft.startAt);
         setStepperDuration(draft.duration);
         setStepperSteps(draft.steps);
         setStepperDeviceWorn(draft.deviceWorn);
-        setStepperFormOpen(true);
+        setStartModalStep("stepper");
       } else if (rejected[0]) {
         const draft = applyStepperPayload(rejected[0].payload as StepperCreatePayload);
         setPendingStepperCreate(null);
@@ -166,7 +246,7 @@ export function TrainingClient() {
         setStepperDuration(draft.duration);
         setStepperSteps(draft.steps);
         setStepperDeviceWorn(draft.deviceWorn);
-        setStepperFormOpen(true);
+        setStartModalStep("stepper");
       }
       setStepperOperationRecoveryReady(true);
       setStepperRecoveryError(false);
@@ -175,7 +255,7 @@ export function TrainingClient() {
       setStepperRecoveryError(true);
       setStepperOperationRecoveryReady(false);
     }
-  }, [uk]);
+  }, [setStartModalStep, uk]);
 
   useEffect(() => {
     const recoveryTimer = window.setTimeout(() => {
@@ -201,24 +281,25 @@ export function TrainingClient() {
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
       setStepperDeviceWorn(draft.deviceWorn);
-      setStepperFormOpen(true);
+      setStartModalStep("stepper");
     } else if (tombstoned[0]) {
       const draft = applyStepperPayload(tombstoned[0].payload as StepperCreatePayload);
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
       setStepperDeviceWorn(draft.deviceWorn);
-      setStepperFormOpen(true);
+      setStartModalStep("stepper");
     } else if (rejected[0]) {
       const draft = applyStepperPayload(rejected[0].payload as StepperCreatePayload);
-      setStepperFormOpen(true);
+      setStartModalStep("stepper");
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
       setStepperDeviceWorn(draft.deviceWorn);
     } else {
-      setStepperFormOpen(false);
+      setStartModalStep(null);
       setEditingStepper(null);
+      clearPersistedStepperDraft();
       setStepperStartAt(nowLocalDateTime());
       setStepperDuration("20");
       setStepperSteps("");
@@ -255,7 +336,7 @@ export function TrainingClient() {
       setStepperCreateQueue((current) => [...current, operation]);
       setTombstonedStepperCreates((current) => current.filter(({ operationId }) => operationId !== prior.operationId));
       setRejectedStepperCreates((current) => current.filter(({ operationId }) => operationId !== prior.operationId));
-      setStepperFormOpen(true);
+      setStartModalStep("stepper");
     } catch {
       try {
         const canonical = await activateNextStepperCreate();
@@ -287,20 +368,19 @@ export function TrainingClient() {
       setPrograms(programsBody.programs);
     } catch {
       setError(uk ? "Не вдалося завантажити тренування." : "Could not load training data.");
-    } finally {
-      setLoading(false);
     }
   }, [uk]);
 
-  function openNewStepperForm() {
+  const openNewStepperForm = useCallback((forDate?: string) => {
     setEditingStepper(null);
+    setError(null);
     if (pendingStepperCreate) {
       const draft = applyStepperPayload(pendingStepperCreate.payload as StepperCreatePayload);
       setStepperStartAt(draft.startAt);
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
       setStepperDeviceWorn(draft.deviceWorn);
-      setStepperFormOpen(true);
+      setStartModalStep("stepper");
       return;
     }
     if (tombstonedStepperCreates[0]) {
@@ -309,7 +389,7 @@ export function TrainingClient() {
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
       setStepperDeviceWorn(draft.deviceWorn);
-      setStepperFormOpen(true);
+      setStartModalStep("stepper");
       return;
     }
     if (rejectedStepperCreates[0]) {
@@ -318,28 +398,31 @@ export function TrainingClient() {
       setStepperDuration(draft.duration);
       setStepperSteps(draft.steps);
       setStepperDeviceWorn(draft.deviceWorn);
-      setStepperFormOpen(true);
+      setStartModalStep("stepper");
       return;
     }
-    setStepperStartAt(nowLocalDateTime());
+    const nextStartAt = defaultStartAtForDate(forDate);
+    setStepperStartAt(nextStartAt);
     setStepperDuration("20");
     setStepperSteps("");
     setStepperDeviceWorn("");
-    setStepperFormOpen(true);
-  }
+    writePersistedStepperDraft({ startAt: nextStartAt, duration: "20", steps: "", deviceWorn: "" });
+    setStartModalStep("stepper");
+  }, [pendingStepperCreate, rejectedStepperCreates, setStartModalStep, tombstonedStepperCreates]);
 
-  function openEditStepperForm(workout: StepperWorkoutDto) {
+  const openEditStepperForm = useCallback((workout: StepperWorkoutDto) => {
     if (pendingStepperCreate) {
       setError(uk ? "Спершу підтвердьте або відновіть незавершений запис степера." : "Resolve the pending Stepper create before editing another workout.");
       return;
     }
+    setError(null);
     setEditingStepper(workout);
     setStepperStartAt(workoutLocalDateTime(workout.startAt));
     setStepperDuration(String(workout.durationMinutes ?? 20));
     setStepperSteps(workout.manualStepCount === null ? "" : String(workout.manualStepCount));
     setStepperDeviceWorn(deviceWornToChoice(workout.manualDeviceWorn));
-    setStepperFormOpen(true);
-  }
+    setStartModalStep("stepper");
+  }, [pendingStepperCreate, setStartModalStep, uk]);
 
   async function saveStepperWorkout(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -418,10 +501,11 @@ export function TrainingClient() {
         setListsRevision((current) => current + 1);
         return;
       }
-      setStepperFormOpen(false);
+      setStartModalStep(null);
       setEditingStepper(null);
+      clearPersistedStepperDraft();
       setListsRevision((current) => current + 1);
-    } catch (error) {
+    } catch (caught) {
       if (!editingStepper && operation && operationPersisted) {
         const operationId = operation.operationId;
         try {
@@ -441,7 +525,7 @@ export function TrainingClient() {
             return;
           }
         } catch { /* Keep the exact key and draft for later reconciliation. */ }
-        setError(error instanceof Error && error.message === "stepper_operation_tombstoned"
+        setError(caught instanceof Error && caught.message === "stepper_operation_tombstoned"
           ? (uk ? "Цей запис уже видалено. Чернетку збережено; перевірте журнал перед новим наміром." : "This operation was deleted. The draft is preserved; verify the diary before creating a new intent.")
           : (uk ? "Результат запису не підтверджений. Чернетку збережено; повторна спроба використає той самий ключ." : "The save outcome is unresolved. The draft is preserved; retry will use the same operation key."));
       } else {
@@ -454,7 +538,7 @@ export function TrainingClient() {
     }
   }
 
-  async function deleteStepperWorkout(workout: StepperWorkoutDto) {
+  const deleteStepperWorkout = useCallback(async (workout: StepperWorkoutDto) => {
     if (!window.confirm(uk ? "Видалити цей запис степера?" : "Delete this stepper workout?")) return;
     setStepperBusy(true);
     setError(null);
@@ -464,16 +548,19 @@ export function TrainingClient() {
         setError(await withStepperRequestTimeout(() => readApiError(response, uk)));
         return;
       }
-      if (editingStepper?.id === workout.id) setStepperFormOpen(false);
+      if (editingStepper?.id === workout.id) {
+        setStartModalStep(null);
+        setEditingStepper(null);
+      }
       setListsRevision((current) => current + 1);
     } catch {
       setError(uk ? "Не вдалося видалити тренування." : "Could not delete the workout.");
     } finally {
       setStepperBusy(false);
     }
-  }
+  }, [editingStepper, setStartModalStep, uk]);
 
-  async function confirmStepperReconciliation(workout: StepperWorkoutDto) {
+  const confirmStepperReconciliation = useCallback(async (workout: StepperWorkoutDto) => {
     if (workout.reconciliationPeerWorkoutId === null || workout.reconciliationRole === null) return;
     const manualWorkoutId = workout.reconciliationRole === "manual" ? workout.id : workout.reconciliationPeerWorkoutId;
     const garminWorkoutId = workout.reconciliationRole === "garmin" ? workout.id : workout.reconciliationPeerWorkoutId;
@@ -504,9 +591,9 @@ export function TrainingClient() {
     } finally {
       setReconBusyId(null);
     }
-  }
+  }, [uk]);
 
-  async function rejectStepperReconciliation(workout: StepperWorkoutDto) {
+  const rejectStepperReconciliation = useCallback(async (workout: StepperWorkoutDto) => {
     if (workout.reconciliationGroupId === null) return;
     if (!window.confirm(uk
       ? "Відхилити цю пару узгодження?"
@@ -530,7 +617,7 @@ export function TrainingClient() {
     } finally {
       setReconBusyId(null);
     }
-  }
+  }, [uk]);
 
   useEffect(() => {
     if (!programsRefreshReady) return;
@@ -653,7 +740,7 @@ export function TrainingClient() {
     }
   }
 
-  async function deleteSession(sessionId: number) {
+  const deleteSession = useCallback(async (sessionId: number) => {
     if (!window.confirm(
       uk
         ? "Назавжди видалити запис BodyCast разом із вправами, підходами та знімками обліку? Зіставлені записи тренувань Garmin та Apple Health залишаться без змін."
@@ -697,268 +784,185 @@ export function TrainingClient() {
     } finally {
       setBusySessionId(null);
     }
-  }
+  }, [uk]);
+
+  const stepperModalContent = (
+    <TrainingStepperDrawer
+      uk={uk}
+      open={startModalStep === "stepper"}
+      embeddedInModal
+      editingStepper={editingStepper}
+      stepperStartAt={stepperStartAt}
+      stepperDuration={stepperDuration}
+      stepperSteps={stepperSteps}
+      stepperDeviceWorn={stepperDeviceWorn}
+      stepperBusy={stepperBusy}
+      pendingStepperCreate={pendingStepperCreate}
+      stepperCreateQueue={stepperCreateQueue}
+      tombstonedStepperCreates={tombstonedStepperCreates}
+      rejectedStepperCreates={rejectedStepperCreates}
+      stepperRecoveryError={stepperRecoveryError}
+      onStartAtChange={(value) => {
+        setStepperStartAt(value);
+        persistStepperDraft({ startAt: value });
+      }}
+      onDurationChange={(value) => {
+        setStepperDuration(value);
+        persistStepperDraft({ duration: value });
+      }}
+      onStepsChange={(value) => {
+        setStepperSteps(value);
+        persistStepperDraft({ steps: value });
+      }}
+      onDeviceWornChange={(value) => {
+        setStepperDeviceWorn(value);
+        persistStepperDraft({ deviceWorn: value });
+      }}
+      onSubmit={(event) => void saveStepperWorkout(event)}
+      onBeginFreshIntent={() => void beginFreshStepperIntent()}
+      onRetryRecovery={() => void recoverStepperCreateOperations()}
+      onClose={closeStartModal}
+    />
+  );
+
+  const stepperRecoveryBanner = stepperRecoveryError ? (
+    <div role="alert" className={styles.errorBanner}>
+      <span>{uk ? "Чернетки не перевірені. Створення заблоковано до успішного відновлення." : "Saved drafts could not be checked. Creating is disabled until recovery succeeds."}</span>
+      {" "}
+      <button className={styles.secondaryButton} type="button" disabled={stepperBusy} onClick={() => void recoverStepperCreateOperations()}>
+        {uk ? "Повторити відновлення" : "Retry draft recovery"}
+      </button>
+    </div>
+  ) : null;
 
   return (
     <main className={`${styles.page} ${styles.trainingHubPage}`}>
       <div className={styles.navRow}>
-        <strong>BodyCast</strong>
+        <Link className={styles.brand} href="/dashboard" title={uk ? "Перейти на головний огляд BodyCast" : "Open BodyCast Dashboard"}>
+          BodyCast<span>{uk ? "Панель здоров’я" : "Health console"}</span>
+        </Link>
         <AppNav active="training" />
       </div>
-      <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>{uk ? "Щоденник тренувань" : "Training diary"}</p>
-          <h1>{uk ? "Тренування" : "Training"}</h1>
-          <p className={styles.intro}>
-            {watchEnabled
-              ? (uk
-                ? "Силові програми, степер, історичні записи та зіставлення з Garmin."
-                : "Strength programs, stepper workouts, historical backfill, and Garmin matching.")
-              : (uk
-                ? "Силові програми, степер і щоденник тренувань."
-                : "Strength programs, stepper workouts and the training diary.")}
-          </p>
+
+      <header className={styles.unifiedHeader}>
+        <div className={styles.headerTitleGroup}>
+          <MovementBarbellIcon title={uk ? "Щоденник силових тренувань, програм і степера" : "Strength programs, diary, and stepper workouts"} />
+          <div className={styles.headerTitleBlock}>
+            <p className={styles.eyebrow}>{uk ? "Щоденник тренувань" : "Training diary"}</p>
+            <h1>{uk ? "Тренування" : "Training"}</h1>
+          </div>
         </div>
-        <div className={styles.rowActions}>
+        <div className={styles.headerActions}>
           {watchEnabled && (
-            <Link className={styles.infoButton} href={`/training/backfill?returnTo=${encodeURIComponent(hubReturnHref)}`}>
+            <Link
+              className={styles.headerSubtleLink}
+              href={`/training/backfill?returnTo=${encodeURIComponent(hubReturnHref)}`}
+              title={uk ? "Історія силових тренувань Garmin та прив’язка щоденника" : "Garmin workout history and diary backfill"}
+            >
               {uk ? "Історія Garmin" : "Garmin history"}
             </Link>
           )}
-          <Link className={styles.primaryButton} href={`/training/programs/new?returnTo=${encodeURIComponent(hubReturnHref)}`}>
+          <Link
+            className={styles.headerSubtleLink}
+            href={`/training/programs/new?returnTo=${encodeURIComponent(hubReturnHref)}`}
+            title={uk ? "Створити нову силову програму тренувань" : "Create a new strength training program"}
+          >
             {uk ? "Нова програма" : "New program"}
           </Link>
+          <button
+            type="button"
+            className={`${styles.primaryButton} ${styles.startTrainingCta}`}
+            title={uk ? "Обрати тип тренування (силове або степер) і почати" : "Choose workout type and start"}
+            onClick={() => {
+              setError(null);
+              setEditingStepper(null);
+              setStartModalStep(stepperEnabled ? "type" : "program");
+            }}
+          >
+            <span className={styles.startCtaIcon} aria-hidden="true">▶</span>
+            {uk ? "Почати тренування" : "Start workout"}
+          </button>
         </div>
       </header>
 
-      {error && <div className={styles.errorBanner} role="alert">{error}</div>}
+      {error && !startModalStep && <div className={styles.errorBanner} role="alert">{error}</div>}
       {notice && <p className={styles.emptyCompact} role="status">{notice}</p>}
 
       <div className={styles.stack}>
         {watchEnabled && <TrainingAttentionPanel uk={uk} intlLocale={intlLocale} refreshVersion={listsRevision} />}
-        <div className={`${styles.trainingHubGrid} ${styles.trainingPrimaryGrid}`}>
-        {active ? <section className={`${styles.panel} ${styles.panelActive}`} aria-label={uk ? "Активна сесія" : "Active session"}>
-          <div className={styles.panelHeader}>
-            <div>
-              <h2>{uk ? "Активна сесія" : "Active session"}</h2>
-              <p>{uk ? "Продовжити або почати нове тренування" : "Resume or start a workout"}</p>
-            </div>
-          </div>
-          <div className={styles.panelBody}>
-            <article className={styles.card}>
-                <div className={styles.cardTop}>
-                  <div>
-                    <strong>{trainingSessionTitle(active.programName, uk)}</strong>
-                    <p className={styles.cardMeta}>
-                      {uk ? "Почато" : "Started"} {formatDateTime(active.webStartedAt, intlLocale)}
-                    </p>
-                  </div>
-                  <span className={styles.badgePrimary}>{uk ? "Активна" : "Active"}</span>
-                </div>
-                <div className={styles.denseCardActions}>
-                  <Link className={styles.primaryButton} href={`/training/sessions/${active.id}?returnTo=${encodeURIComponent(hubReturnHref)}`}>
-                    {uk ? "Продовжити" : "Resume"}
-                  </Link>
-                </div>
-              </article>
-          </div>
-        </section> : !loading && <section className={`${styles.panel} ${styles.panelActive} ${styles.panelStartDynamic}`} aria-label={uk ? "Почати тренування" : "Start a workout"}>
-          <div className={styles.panelHeader}>
-            <div>
-              <h2>{uk ? "Почати без програми" : "Start without a program"}</h2>
-              <p>{uk ? "Додай вправи під час тренування — запис збережеться як вільна сесія." : "Choose exercises as you go; the workout is saved as a free session."}</p>
-            </div>
-          </div>
-          <div className={styles.panelBody}>
-            <button
-              className={styles.primaryButton}
-              type="button"
-              disabled={busyId !== null}
-              aria-busy={busyId === -1 || undefined}
-              onClick={() => void startDynamicSession()}
-            >
-              {uk ? "Почати без програми" : "Start without a program"}
-            </button>
-          </div>
-        </section>}
 
-        <section className={`${styles.panel} ${styles.panelPrograms}`} aria-label={uk ? "Програми" : "Programs"}>
-          <div className={styles.panelHeader}>
-            <div>
-              <h2>{uk ? "Програми" : "Programs"}</h2>
-              <p>{uk ? "Створення, редагування та старт" : "Create, edit, and start"}</p>
-            </div>
-          </div>
-          <div className={styles.panelBody}>
-            {programs.length === 0 ? (
-              <div className={styles.empty}>
-                <strong>{uk ? "Поки немає програм" : "No programs yet"}</strong>
-                <Link className={styles.linkLike} href={`/training/programs/new?returnTo=${encodeURIComponent(hubReturnHref)}`}>
-                  {uk ? "Створити першу" : "Create the first one"}
-                </Link>
-              </div>
-            ) : (
-              <div className={styles.list}>
-                {programs.map((program) => (
-                  <article className={`${styles.card} ${styles.cardOpenable}`} key={program.id}>
-                    <div className={styles.cardTop}>
-                      <div>
-                        <strong>
-                          <Link
-                            className={styles.cardOpenLink}
-                            href={`/training/programs/${program.id}/view?returnTo=${encodeURIComponent(hubReturnHref)}`}
-                          >
-                            {program.name}
-                          </Link>
-                        </strong>
-                        <p className={styles.cardMeta}>
-                          {uk
-                            ? `${program.exerciseCount} вправ`
-                            : `${program.exerciseCount} exercises`}
-                        </p>
-                      </div>
-                    </div>
-                    <div className={styles.denseCardActions}>
-                      <button
-                        className={styles.primaryButton}
-                        type="button"
-                        disabled={busyId === program.id || Boolean(active)}
-                        aria-busy={busyId === program.id || undefined}
-                        onClick={() => void startProgram(program.id)}
-                      >
-                        {uk ? "Почати" : "Start"}
-                      </button>
-                      <Link className={styles.secondaryButton} href={`/training/programs/${program.id}/view?returnTo=${encodeURIComponent(hubReturnHref)}`}>
-                        {uk ? "Переглянути" : "View"}
-                      </Link>
-                      <Link className={styles.secondaryButton} href={`/training/programs/${program.id}?returnTo=${encodeURIComponent(hubReturnHref)}`}>
-                        {uk ? "Редагувати" : "Edit"}
-                      </Link>
-                      <button
-                        className={styles.archiveButton}
-                        type="button"
-                        disabled={busyId === program.id}
-                        onClick={() => void archiveProgram(program.id)}
-                      >
-                        {uk ? "Архів" : "Archive"}
-                      </button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-        </div>
-
-        <div className={`${styles.trainingHubGrid} ${styles.trainingHistoryGrid}`}>
-        <TrainingRecentSessionsPanel
-          uk={uk}
-          intlLocale={intlLocale}
-          refreshVersion={listsRevision}
-          busySessionId={busySessionId}
-          onDeleteSession={deleteSession}
-          showMatchStatus={watchEnabled}
-        />
-
-        <section className={`${styles.panel} ${styles.panelInfo}`} aria-label={uk ? "Тренування на степері" : "Stepper workouts"}>
-          <div className={styles.panelHeader}>
-            <div>
-              <h2>{uk ? "Тренування на степері" : "Stepper workouts"}</h2>
-              <p>{uk ? "Apple Health і власні записи · час, тривалість, діагностика" : "Apple Health and manual entries · time, duration, diagnostics"}</p>
-            </div>
-            <button className={styles.primaryButton} type="button" disabled={!stepperOperationRecoveryReady || stepperBusy} onClick={openNewStepperForm}>
-              {uk ? "Додати степер" : "Add stepper"}
-            </button>
-          </div>
-          <div className={styles.panelBody}>
-            {stepperRecoveryError && <div role="alert" className={styles.cardMeta}>
-              <span>{uk ? "Чернетки не перевірені. Створення заблоковано до успішного відновлення." : "Saved drafts could not be checked. Creating is disabled until recovery succeeds."}</span>
-              <button className={styles.secondaryButton} type="button" disabled={stepperBusy} onClick={() => void recoverStepperCreateOperations()}>
-                {uk ? "Повторити відновлення" : "Retry draft recovery"}
-              </button>
-            </div>}
-            {stepperCreateQueue.length > 0 && <p className={styles.cardMeta} role="status">
-              {uk ? `Збережено незавершених намірів: ${stepperCreateQueue.length}. Вони будуть перевірені послідовно.` : `${stepperCreateQueue.length} saved unresolved intents will be reconciled in order.`}
-            </p>}
-            {tombstonedStepperCreates.length > 0 && <p className={styles.cardMeta} role="status">
-              {uk ? `Є підтверджені видалені наміри зі збереженими чернетками: ${tombstonedStepperCreates.length}.` : `${tombstonedStepperCreates.length} confirmed deleted intents remain archived with their drafts.`}
-            </p>}
-            {rejectedStepperCreates.length > 0 && <p className={styles.cardMeta} role="status">
-              {uk ? `Є відхилені до запису наміри зі збереженими чернетками: ${rejectedStepperCreates.length}. Нове створення потребує окремого підтвердження.` : `${rejectedStepperCreates.length} pre-write rejected intents remain archived with their drafts. A fresh create requires separate confirmation.`}
-            </p>}
-            {stepperFormOpen && (
-              <form className={`${styles.exerciseRow} ${styles.stepperForm}`} onSubmit={(event) => void saveStepperWorkout(event)}>
-                <div className={styles.exerciseRowHeader}>
-                  <strong>{editingStepper ? (uk ? "Редагувати запис" : "Edit workout") : (uk ? "Нове тренування" : "New workout")}</strong>
-                  <button className={styles.textButton} type="button" onClick={() => setStepperFormOpen(false)}>
-                    {uk ? "Закрити" : "Close"}
-                  </button>
+        {active && (
+          <section className={`${styles.panel} ${styles.panelActive} ${styles.panelLiveBanner}`} aria-label={uk ? "Активна сесія" : "Active session"}>
+            <div className={styles.liveBannerInner}>
+              <div className={styles.liveBannerInfo}>
+                <div className={styles.liveBannerMeta}>
+                  <span className={styles.livePill}>
+                    <span className={styles.livePulseDot} aria-hidden="true" />
+                    LIVE
+                  </span>
+                  {active.webStartedAt && (
+                    <LiveElapsedTimer startedAt={active.webStartedAt} uk={uk} className={styles.liveTimerText} />
+                  )}
                 </div>
+                <h2>{trainingSessionTitle(active.programName, uk)}</h2>
                 <p className={styles.cardMeta}>
-                  {uk
-                    ? "Дата, час і тривалість обов’язкові. Кроки — необов’язково: калорії степера BodyCast рахує за кроками й вашою масою."
-                    : "Date, time, and duration are required. Steps are optional: BodyCast computes the stepper calories from steps and your body mass."}
+                  {uk ? "Почато" : "Started"} {formatDateTime(active.webStartedAt, intlLocale)}
                 </p>
-                <div className={`${styles.exerciseFields} ${styles.stepperFields}`}>
-                  <label className={styles.field}>
-                    <span>{uk ? "Дата й час · Europe/Bratislava" : "Date and time · Europe/Bratislava"}</span>
-                    <input aria-label={uk ? "Дата й час степера" : "Stepper date and time"} type="datetime-local" required disabled={pendingStepperCreate !== null} value={stepperStartAt} onChange={(event) => setStepperStartAt(event.target.value)} />
-                  </label>
-                  <label className={styles.field}>
-                    <span>{uk ? "Тривалість · хвилини" : "Duration · minutes"}</span>
-                    <input aria-label={uk ? "Тривалість степера" : "Stepper duration"} type="number" min="1" max="1440" step="1" required disabled={pendingStepperCreate !== null} value={stepperDuration} onChange={(event) => setStepperDuration(event.target.value)} />
-                  </label>
-                  <label className={styles.field}>
-                    <span>{uk ? "Кроки MS100 · необов’язково" : "MS100 steps · optional"}</span>
-                    <input aria-label={uk ? "Кроки степера" : "Stepper steps"} type="number" min="0" max="2147483647" step="1" disabled={pendingStepperCreate !== null} value={stepperSteps} onChange={(event) => setStepperSteps(event.target.value)} />
-                  </label>
-                  <fieldset className={styles.choiceGroup} disabled={pendingStepperCreate !== null}>
-                    <legend>{uk ? "Чи носив(ла) пристрій, що рахує калорії?" : "Did you wear a device that counts calories?"}</legend>
-                    <div className={styles.choiceOptions}>
-                    <label className={styles.choiceOption}>
-                      <input type="radio" name="stepper-device-worn" value="yes" required checked={stepperDeviceWorn === "yes"} onChange={() => setStepperDeviceWorn("yes")} />
-                      {" "}{uk ? "Так" : "Yes"}
-                    </label>
-                    <label className={styles.choiceOption}>
-                      <input type="radio" name="stepper-device-worn" value="no" required checked={stepperDeviceWorn === "no"} onChange={() => setStepperDeviceWorn("no")} />
-                      {" "}{uk ? "Ні" : "No"}
-                    </label>
-                    </div>
-                    <small>{uk
-                      ? "Якщо так, ці кроки віднімаються від кроків за день (годинник або телефон порахував приблизно 80 % з них). Калорії степера рахує BodyCast."
-                      : "If yes, these steps are subtracted from the day's steps (your watch or phone counted roughly 80% of them). BodyCast computes the stepper calories."}</small>
-                  </fieldset>
-                </div>
-                <div className={styles.denseCardActions}>
-                  <button className={styles.primaryButton} type="submit" disabled={stepperBusy}>
-                    {stepperBusy ? (uk ? "Збереження…" : "Saving…") : pendingStepperCreate
-                      ? (uk ? "Перевірити / повторити запис" : "Check / retry save")
-                      : (uk ? "Зберегти" : "Save")}
-                  </button>
-                  {!pendingStepperCreate && !editingStepper && (tombstonedStepperCreates.length > 0 || rejectedStepperCreates.length > 0) && <button className={styles.secondaryButton} type="button" disabled={stepperBusy} onClick={() => void beginFreshStepperIntent()}>
-                    {uk ? "Підтвердити новий намір із чернетки" : "Confirm new intent from draft"}
-                  </button>}
-                  {editingStepper && <button className={styles.secondaryButton} type="button" disabled={stepperBusy} onClick={() => void deleteStepperWorkout(editingStepper)}>{uk ? "Видалити" : "Delete"}</button>}
-                </div>
-              </form>
-            )}
-          <TrainingStepperList
+              </div>
+              <Link className={styles.primaryButton} href={`/training/sessions/${active.id}?returnTo=${encodeURIComponent(hubReturnHref)}`}>
+                {uk ? "Продовжити" : "Resume"}
+              </Link>
+            </div>
+          </section>
+        )}
+
+        <div className={`${styles.trainingHubGrid} ${styles.trainingCalendarSoloWrap}`}>
+          <TrainingCalendarPanel
             uk={uk}
             intlLocale={intlLocale}
             refreshVersion={listsRevision}
-            busy={stepperBusy}
+            showMatchStatus={watchEnabled}
+            stepperEnabled={stepperEnabled}
+            stepperAddDisabled={!stepperOperationRecoveryReady || stepperBusy}
+            stepperBusy={stepperBusy}
+            busySessionId={busySessionId}
             reconBusyId={reconBusyId}
-            onEdit={openEditStepperForm}
-            onDelete={(workout) => void deleteStepperWorkout(workout)}
+            stepperDrawer={stepperRecoveryBanner}
+            onAddStepper={openNewStepperForm}
+            onDeleteSession={(id) => void deleteSession(id)}
+            onEditStepper={openEditStepperForm}
+            onDeleteStepper={(workout) => void deleteStepperWorkout(workout)}
             onConfirmReconciliation={(workout) => void confirmStepperReconciliation(workout)}
             onRejectReconciliation={(workout) => void rejectStepperReconciliation(workout)}
           />
-          </div>
-        </section>
         </div>
-
       </div>
+
+      {startModalStep && (
+        <TrainingStartModal
+          uk={uk}
+          step={startModalStep}
+          stepperEnabled={stepperEnabled}
+          stepperAddDisabled={!stepperOperationRecoveryReady || stepperBusy}
+          isEditingStepper={editingStepper !== null}
+          error={error}
+          programs={programs}
+          active={active}
+          busyId={busyId}
+          hubReturnHref={hubReturnHref}
+          stepperFormContent={stepperModalContent}
+          onStepChange={(nextStep) => {
+            setError(null);
+            if (nextStep !== "stepper") setEditingStepper(null);
+            setStartModalStep(nextStep);
+          }}
+          onClose={closeStartModal}
+          onStartProgram={(id) => void startProgram(id)}
+          onStartDynamic={() => void startDynamicSession()}
+          onArchiveProgram={(id) => void archiveProgram(id)}
+          onChooseStepper={() => openNewStepperForm()}
+        />
+      )}
     </main>
   );
 }

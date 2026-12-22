@@ -96,7 +96,7 @@
 }
 
 .page {
-  max-width: 56rem;
+  max-width: var(--app-page-max-width, 72rem);
   min-height: 100dvh;
   margin: 0 auto;
   padding: 1.25rem 1rem 3rem;
@@ -3678,4 +3678,1416 @@ a.editMenuItem + .editMenuDanger {
 @media (max-width: 480px) {
   .programViewItem { grid-template-columns: minmax(0, 1fr); gap: 0.7rem; }
   .programViewThumbnail { width: 100%; max-width: 12rem; height: auto; aspect-ratio: 1 / 1; }
+}
+
+/* ==========================================================================
+   Stage 1 Training Hub: Unified Header, LIVE Banner, Programs-first + Inline Calendar
+   ========================================================================== */
+
+.brand {
+  display: grid;
+  color: var(--training-text);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+.brand span {
+  margin-top: 0.28rem;
+  color: var(--training-text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.unifiedHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1.25rem;
+  padding: 0.2rem 0 1rem;
+  margin-bottom: 1.05rem;
+  border-bottom: 1px solid var(--training-border);
+}
+
+.headerTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  flex: 1 1 20rem;
+}
+
+.headerTitleBlock {
+  display: grid;
+  gap: 0.16rem;
+  min-width: 0;
+}
+
+.headerTitleBlock .eyebrow {
+  margin: 0;
+  color: var(--training-text-muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.headerTitleBlock h1 {
+  margin: 0;
+  font-size: clamp(1.55rem, 3.2vw, 2.05rem);
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+  color: var(--training-text);
+}
+
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.48rem;
+}
+
+.headerSubtleLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.45rem;
+  padding: 0.4rem 0.78rem;
+  border: 1px solid var(--training-border-strong);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--training-elevated) 78%, transparent);
+  color: var(--training-text-secondary);
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background var(--training-ease), border-color var(--training-ease), color var(--training-ease), transform var(--training-ease);
+}
+
+.headerSubtleLink:hover {
+  border-color: color-mix(in srgb, var(--training-primary) 42%, var(--training-border-strong));
+  background: var(--training-elevated);
+  color: var(--training-text);
+}
+
+.headerSubtleLink:focus-visible {
+  outline: none;
+  box-shadow: var(--training-focus-ring);
+}
+
+/* LIVE Active Session Banner */
+.trainingHubPage .panelLiveBanner {
+  padding: 0.95rem 1.15rem;
+  border: 1px solid color-mix(in srgb, var(--training-primary) 45%, var(--training-border-strong));
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in srgb, var(--training-primary) 16%, transparent), transparent 56%),
+    var(--training-surface);
+  box-shadow: 0 10px 26px -18px color-mix(in srgb, var(--training-primary) 55%, transparent);
+}
+
+.liveBannerInner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem 1rem;
+}
+
+.liveBannerInfo {
+  display: grid;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.liveBannerInfo h2 {
+  margin: 0;
+  font-size: 1.18rem;
+  line-height: 1.2;
+  color: var(--training-text);
+}
+
+.liveBannerMeta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.livePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.16rem 0.56rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--training-primary) 52%, transparent);
+  background: color-mix(in srgb, var(--training-primary) 18%, transparent);
+  color: var(--training-primary-strong);
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.livePulseDot {
+  width: 0.46rem;
+  height: 0.46rem;
+  border-radius: 999px;
+  background: var(--training-primary);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--training-primary) 65%, transparent);
+  animation: livePulse 1.8s ease-out infinite;
+}
+
+.liveTimerText {
+  color: var(--training-text);
+  font-size: 0.88rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes livePulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--training-primary) 65%, transparent); }
+  70% { box-shadow: 0 0 0 6px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+/* Main 2-column Hub Grid (mobile-first: 1 col -> desktop: Programs left, Calendar right) */
+.trainingHubPage .trainingHubMainGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.trainingLeftColumn {
+  display: grid;
+  gap: 0.9rem;
+  min-width: 0;
+  align-content: start;
+}
+
+.trainingHubPage .trainingLeftColumn .panelPrograms .list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Compact "Start without a program" card placed below Programs */
+.trainingHubPage .panelStartDynamic {
+  padding: 0.9rem 1.05rem;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--training-border-strong) 88%, var(--training-primary) 12%);
+  background: color-mix(in srgb, var(--training-surface) 88%, var(--training-elevated));
+}
+
+.freeStartRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.freeStartRow > div {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+  flex: 1 1 13rem;
+}
+
+.freeStartRow h2 {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--training-text);
+}
+
+.freeStartRow p {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--training-text-muted);
+  line-height: 1.4;
+}
+
+/* Inline Workout Calendar Panel */
+.trainingHubPage .panelCalendar {
+  border-color: color-mix(in srgb, var(--training-primary) 22%, var(--training-border-strong));
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--training-primary) 5%, var(--training-surface)) 0%, var(--training-surface) 30%);
+  transition: opacity var(--training-ease);
+}
+
+.trainingHubPage .panelCalendar[data-updating="true"] {
+  opacity: 0.76;
+}
+
+.trainingHubPage .panelCalendar .panelHeader {
+  background: color-mix(in srgb, var(--training-elevated) 88%, var(--training-primary) 5%);
+}
+
+.calendarAddStepperBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.45rem;
+  padding: 0.42rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--training-info) 45%, var(--training-border-strong));
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--training-info) 14%, var(--training-elevated));
+  color: var(--training-info-strong);
+  font: inherit;
+  font-size: 0.84rem;
+  font-weight: 650;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background var(--training-ease), border-color var(--training-ease), transform var(--training-ease);
+}
+
+.calendarAddStepperBtn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--training-info) 22%, var(--training-elevated));
+  border-color: color-mix(in srgb, var(--training-info) 70%, var(--training-border-strong));
+}
+
+.calendarAddStepperBtn:active:not(:disabled) {
+  transform: var(--training-press);
+}
+
+.calendarAddStepperBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--training-focus-ring);
+}
+
+.calendarAddStepperBtn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.stepperDrawerStack {
+  display: grid;
+  gap: 0.6rem;
+  margin-bottom: 0.9rem;
+}
+
+.trainingHubPage .stepperFields {
+  align-items: start;
+}
+
+.trainingHubPage .stepperFields .field {
+  align-self: start;
+}
+
+.trainingHubPage .stepperFields .choiceGroup {
+  grid-column: 1 / -1;
+}
+
+.calendarToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem 0.9rem;
+  margin-bottom: 0.85rem;
+}
+
+.calendarMonthNav {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.calendarNavBtn {
+  display: grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  padding: 0;
+  border: 1px solid var(--training-border-strong);
+  border-radius: 0.6rem;
+  background: var(--training-elevated);
+  color: var(--training-text);
+  font: inherit;
+  font-size: 1.2rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--training-ease), border-color var(--training-ease), transform var(--training-ease);
+}
+
+.calendarNavBtn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--training-primary) 50%, var(--training-border-strong));
+  background: color-mix(in srgb, var(--training-primary) 10%, var(--training-elevated));
+}
+
+.calendarNavBtn:active:not(:disabled) {
+  transform: var(--training-press);
+}
+
+.calendarNavBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.calendarNavBtn:focus-visible,
+.calendarTodayBtn:focus-visible,
+.calendarCell:focus-visible,
+.dayModalClose:focus-visible {
+  outline: none;
+  box-shadow: var(--training-focus-ring);
+}
+
+.calendarMonthLabel {
+  min-width: 8.6rem;
+  text-align: center;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--training-text);
+  letter-spacing: -0.01em;
+}
+
+.calendarTodayBtn {
+  min-height: 2.15rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--training-border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--training-primary-strong);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background var(--training-ease), border-color var(--training-ease);
+}
+
+.calendarTodayBtn:hover {
+  background: color-mix(in srgb, var(--training-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--training-primary) 45%, var(--training-border-strong));
+}
+
+.calendarLegend {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.calendarLegendChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  padding: 0.26rem 0.58rem;
+  border: 1px solid var(--training-border);
+  border-radius: 999px;
+  background: var(--training-inset);
+  color: var(--training-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendarLegendChip b {
+  color: var(--training-text);
+  font-weight: 700;
+}
+
+/* Distinct Markers: Circle for Strength (#4db890) vs Rounded Square for Stepper (#5bb8d4) */
+.markerStrength {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: var(--training-primary);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--training-primary) 55%, transparent);
+  flex-shrink: 0;
+}
+
+.markerStepper {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 0.16rem;
+  background: var(--training-info);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--training-info) 55%, transparent);
+  flex-shrink: 0;
+}
+
+.calendarWeekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.32rem;
+  margin-bottom: 0.35rem;
+  text-align: center;
+}
+
+.calendarWeekdays span {
+  color: var(--training-text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.calendarGrid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0.32rem;
+  padding: 0.4rem;
+  border: 1px solid color-mix(in srgb, var(--training-border) 82%, transparent);
+  border-radius: 0.85rem;
+  background: color-mix(in srgb, var(--training-inset) 88%, var(--training-bg));
+}
+
+.calendarCellEmpty {
+  min-height: 3.15rem;
+}
+
+.calendarCell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 0.32rem;
+  min-height: 3.15rem;
+  padding: 0.42rem 0.2rem 0.36rem;
+  border: 1px solid transparent;
+  border-radius: 0.65rem;
+  background: color-mix(in srgb, var(--training-surface) 70%, transparent);
+  color: var(--training-text-secondary);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--training-ease), border-color var(--training-ease), transform var(--training-ease), color var(--training-ease);
+}
+
+.calendarCell[data-has-workout="true"] {
+  border-color: color-mix(in srgb, var(--training-border-strong) 88%, var(--training-primary) 18%);
+  background: color-mix(in srgb, var(--training-elevated) 92%, var(--training-primary) 6%);
+  color: var(--training-text);
+}
+
+.calendarCell[data-today="true"] {
+  border-color: color-mix(in srgb, var(--training-primary) 72%, var(--training-border-strong));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--training-primary) 55%, transparent);
+  color: var(--training-text);
+}
+
+.calendarCell[data-selected="true"] {
+  border-color: var(--training-primary);
+  background: color-mix(in srgb, var(--training-primary) 18%, var(--training-elevated));
+}
+
+.calendarCell[data-attention="true"]::after {
+  content: "";
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  width: 0.38rem;
+  height: 0.38rem;
+  border-radius: 999px;
+  background: var(--training-warning);
+}
+
+.calendarCell:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--training-primary) 55%, var(--training-border-strong));
+  background: color-mix(in srgb, var(--training-elevated) 95%, var(--training-primary) 12%);
+  color: var(--training-text);
+}
+
+.calendarCell:active:not(:disabled) {
+  transform: var(--training-press);
+}
+
+.calendarCell:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.calendarDayNum {
+  font-size: 0.86rem;
+  font-weight: 650;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendarCell[data-today="true"] .calendarDayNum {
+  color: var(--training-primary-strong);
+  font-weight: 800;
+}
+
+.calendarMarkers {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.22rem;
+  min-height: 0.72rem;
+}
+
+.calendarMarkerBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.14rem;
+  line-height: 1;
+}
+
+.calendarMarkerBadge small {
+  font-size: 0.65rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  color: var(--training-text-secondary);
+}
+
+/* Native <dialog> Day Modal */
+.dayModal {
+  width: min(35rem, calc(100vw - 1.5rem));
+  max-height: min(86dvh, 46rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--training-primary) 26%, var(--training-border-strong));
+  border-radius: 1.05rem;
+  background: var(--training-surface);
+  color: var(--training-text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.62);
+  overflow: hidden;
+  animation: modalFadeIn 170ms ease-out;
+}
+
+.dayModal::backdrop {
+  background: rgba(6, 10, 12, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+@keyframes modalFadeIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.dayModalBody {
+  display: flex;
+  flex-direction: column;
+  max-height: min(86dvh, 46rem);
+}
+
+.dayModalHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.85rem;
+  padding: 1rem 1.15rem 0.9rem;
+  border-bottom: 1px solid var(--training-border);
+  background: color-mix(in srgb, var(--training-elevated) 84%, var(--training-surface));
+}
+
+.dayModalHeader .eyebrow {
+  margin: 0 0 0.18rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--training-primary-strong);
+}
+
+.dayModalHeader h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  line-height: 1.25;
+  color: var(--training-text);
+}
+
+.dayModalClose {
+  display: grid;
+  place-items: center;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex-shrink: 0;
+  border: 1px solid var(--training-border-strong);
+  border-radius: 0.6rem;
+  background: var(--training-surface);
+  color: var(--training-text-secondary);
+  font-size: 1.35rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--training-ease), color var(--training-ease), border-color var(--training-ease);
+}
+
+.dayModalClose:hover {
+  background: var(--training-elevated);
+  color: var(--training-text);
+  border-color: color-mix(in srgb, var(--training-primary) 45%, var(--training-border-strong));
+}
+
+.dayModalEmpty {
+  display: grid;
+  gap: 0.35rem;
+  padding: 1.5rem 1.15rem;
+  text-align: center;
+}
+
+.dayModalEmpty strong {
+  color: var(--training-text);
+  font-size: 0.98rem;
+}
+
+.dayModalEmpty p {
+  margin: 0;
+  color: var(--training-text-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+
+.dayModalSections {
+  display: grid;
+  gap: 1.05rem;
+  padding: 1rem 1.15rem;
+  overflow-y: auto;
+}
+
+.dayModalGroup {
+  display: grid;
+  gap: 0.55rem;
+}
+
+.dayModalGroupTitle {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-size: 0.82rem;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--training-text-secondary);
+}
+
+.dayModalCount {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  background: var(--training-elevated);
+  color: var(--training-text);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dayModalFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  padding: 0.85rem 1.15rem 1rem;
+  border-top: 1px solid var(--training-border);
+  background: color-mix(in srgb, var(--training-inset) 75%, var(--training-surface));
+}
+
+.dayModalFooter > * {
+  flex: 1 1 10.5rem;
+}
+
+/* Desktop responsive split: Programs + Free start (left), Inline Calendar (right) */
+@media (min-width: 960px) {
+  .trainingHubPage .trainingHubMainGrid {
+    grid-template-columns: minmax(18rem, 0.92fr) minmax(0, 1.08fr);
+    gap: 1.1rem;
+    align-items: start;
+  }
+
+  .calendarCell,
+  .calendarCellEmpty {
+    min-height: 3.55rem;
+  }
+}
+
+@media (max-width: 620px) {
+  .unifiedHeader {
+    gap: 0.7rem;
+    padding-bottom: 0.85rem;
+    margin-bottom: 0.85rem;
+  }
+
+  .headerActions {
+    width: 100%;
+  }
+
+  .headerActions > * {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .liveBannerInner > a {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .freeStartRow > button {
+    width: 100%;
+  }
+
+  .calendarToolbar {
+    gap: 0.55rem;
+  }
+
+  .calendarMonthNav {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .calendarMonthLabel {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .calendarLegend {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .calendarLegendChip {
+    flex: 1 1 0;
+    justify-content: center;
+  }
+
+  .calendarGrid {
+    gap: 0.22rem;
+    padding: 0.3rem;
+  }
+
+  .calendarCell,
+  .calendarCellEmpty {
+    min-height: 2.95rem;
+    padding: 0.34rem 0.12rem 0.28rem;
+  }
+
+  .dayModal {
+    width: calc(100vw - 1rem);
+    max-height: 88dvh;
+    border-radius: 1rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .livePulseDot,
+  .dayModal {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
+   Calendar-First Hub + Prominent "Start workout" CTA + Two-Step Start Modal
+   ========================================================================== */
+
+.startTrainingCta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.48rem;
+  min-height: 2.7rem;
+  padding: 0.5rem 1.15rem;
+  font-size: 0.94rem;
+  font-weight: 750;
+  letter-spacing: -0.005em;
+  box-shadow: 0 8px 22px -10px color-mix(in srgb, var(--training-primary) 78%, transparent);
+}
+
+.startTrainingCta:hover:not(:disabled) {
+  box-shadow: 0 10px 26px -8px color-mix(in srgb, var(--training-primary) 90%, transparent);
+}
+
+.startCtaIcon {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+/* Override legacy 2-col .trainingHubGrid for solo full-width calendar */
+.trainingHubPage .trainingCalendarSoloWrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Desktop cell micro-pills (hidden on mobile < 760px where compact dots show) */
+.calendarCellPills {
+  display: none;
+  width: 100%;
+  gap: 0.22rem;
+}
+
+.calendarPill {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.16rem 0.38rem;
+  border-radius: 0.38rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: left;
+}
+
+.calendarPill > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendarPillStrength {
+  background: color-mix(in srgb, var(--training-primary) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--training-primary) 34%, transparent);
+  color: var(--training-primary-strong);
+}
+
+.calendarPillStepper {
+  background: color-mix(in srgb, var(--training-info) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--training-info) 34%, transparent);
+  color: var(--training-info-strong);
+}
+
+@media (min-width: 760px) {
+  .trainingHubPage .calendarGrid {
+    gap: 0.42rem;
+    padding: 0.55rem;
+  }
+
+  .trainingHubPage .calendarCell,
+  .trainingHubPage .calendarCellEmpty {
+    min-height: 5.15rem;
+    align-items: flex-start;
+    padding: 0.48rem 0.48rem 0.44rem;
+    gap: 0.38rem;
+  }
+
+  .trainingHubPage .calendarDayNum {
+    font-size: 0.9rem;
+  }
+
+  .trainingHubPage .calendarMarkers {
+    display: none;
+  }
+
+  .trainingHubPage .calendarCellPills {
+    display: grid;
+  }
+}
+
+/* Two-Step Start Workout Modal */
+.startModal {
+  width: min(37rem, calc(100vw - 1.5rem));
+}
+
+.startModalTitleWrap {
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.startModalBackBtn {
+  justify-self: start;
+  padding: 0.15rem 0;
+  margin-bottom: 0.15rem;
+  border: 0;
+  background: transparent;
+  color: var(--training-text-secondary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 650;
+  cursor: pointer;
+  transition: color var(--training-ease);
+}
+
+.startModalBackBtn:hover {
+  color: var(--training-primary-strong);
+}
+
+.startModalBackBtn:focus-visible,
+.startChoiceCard:focus-visible {
+  outline: none;
+  box-shadow: var(--training-focus-ring);
+}
+
+.startChoiceGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.7rem;
+}
+
+.startChoiceCard {
+  display: grid;
+  grid-template-columns: 2.75rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.85rem;
+  width: 100%;
+  padding: 1rem 1.05rem;
+  border: 1px solid var(--training-border-strong);
+  border-radius: 0.9rem;
+  background: color-mix(in srgb, var(--training-elevated) 86%, var(--training-surface));
+  color: var(--training-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--training-ease), border-color var(--training-ease), transform var(--training-ease), box-shadow var(--training-ease);
+}
+
+.startChoiceCard:active:not(:disabled) {
+  transform: var(--training-press);
+}
+
+.startChoiceCard:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.startChoiceStrength {
+  border-color: color-mix(in srgb, var(--training-primary) 36%, var(--training-border-strong));
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in srgb, var(--training-primary) 13%, transparent), transparent 62%),
+    color-mix(in srgb, var(--training-elevated) 86%, var(--training-surface));
+}
+
+.startChoiceStrength:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--training-primary) 70%, var(--training-border-strong));
+  box-shadow: 0 10px 24px -18px color-mix(in srgb, var(--training-primary) 70%, transparent);
+}
+
+.startChoiceStepper {
+  border-color: color-mix(in srgb, var(--training-info) 36%, var(--training-border-strong));
+  background:
+    radial-gradient(circle at 0% 50%, color-mix(in srgb, var(--training-info) 13%, transparent), transparent 62%),
+    color-mix(in srgb, var(--training-elevated) 86%, var(--training-surface));
+}
+
+.startChoiceStepper:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--training-info) 70%, var(--training-border-strong));
+  box-shadow: 0 10px 24px -18px color-mix(in srgb, var(--training-info) 70%, transparent);
+}
+
+.startChoiceIcon {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.72rem;
+  border: 1px solid var(--training-border-strong);
+  background: var(--training-inset);
+}
+
+.startChoiceStrength .startChoiceIcon {
+  color: var(--training-primary-strong);
+  border-color: color-mix(in srgb, var(--training-primary) 35%, var(--training-border-strong));
+  background: color-mix(in srgb, var(--training-primary) 12%, var(--training-inset));
+}
+
+.startChoiceStepper .startChoiceIcon {
+  color: var(--training-info-strong);
+  border-color: color-mix(in srgb, var(--training-info) 35%, var(--training-border-strong));
+  background: color-mix(in srgb, var(--training-info) 12%, var(--training-inset));
+}
+
+.startChoiceBody {
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.startChoiceBody strong {
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--training-text);
+}
+
+.startChoiceBody span {
+  font-size: 0.8125rem;
+  color: var(--training-text-muted);
+  line-height: 1.38;
+}
+
+.startChoiceArrow {
+  color: var(--training-text-muted);
+  font-size: 1.1rem;
+  font-weight: 600;
+  transition: transform var(--training-ease), color var(--training-ease);
+}
+
+.startChoiceCard:hover:not(:disabled) .startChoiceArrow {
+  transform: translateX(3px);
+  color: var(--training-text);
+}
+
+.startProgramStep {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.startActiveNotice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--training-primary) 40%, var(--training-border-strong));
+  border-radius: 0.7rem;
+  background: color-mix(in srgb, var(--training-primary) 10%, var(--training-elevated));
+  font-size: 0.84rem;
+  color: var(--training-text-secondary);
+}
+
+.startProgramFooter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--training-border);
+}
+
+.startProgramFooter > * {
+  flex: 1 1 11rem;
+}
+
+@media (max-width: 620px) {
+  .startTrainingCta {
+    width: 100%;
+    order: -1;
+    min-height: 2.9rem;
+    font-size: 0.98rem;
+  }
+
+  .startModal {
+    width: calc(100vw - 1rem);
+  }
+}
+
+/* ==========================================================================
+   Cohesive Dynamic Subpages: Programs, LIVE/Edit Workspace, Backfill, Retro
+   ========================================================================== */
+
+.subpageSubtitle {
+  margin: 0.22rem 0 0;
+  color: var(--training-text-muted);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.subpageStatStrip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.subpageStatChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  border: 1px solid var(--training-border-strong);
+  background: var(--training-inset);
+  color: var(--training-text-secondary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.subpageStatChip b {
+  color: var(--training-text);
+  font-weight: 750;
+}
+
+.exerciseTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.exerciseIndexBadge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.55rem;
+  height: 1.55rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--training-primary) 35%, var(--training-border-strong));
+  background: color-mix(in srgb, var(--training-primary) 12%, var(--training-inset));
+  color: var(--training-primary-strong);
+  font-size: 0.74rem;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.subpageInteractiveCard {
+  transition: border-color var(--training-ease), transform var(--training-ease), background var(--training-ease);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .subpageInteractiveCard:hover {
+    border-color: color-mix(in srgb, var(--training-primary) 42%, var(--training-border-strong));
+    transform: translateY(-1px);
+  }
+}
+
+/* LIVE & Edit Workspace top chrome center group (mode pill + timer) */
+.workoutChromeCenter {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-width: 0;
+  pointer-events: auto;
+}
+
+.workoutChromeCenter .workoutTimer {
+  position: static;
+  left: auto;
+  transform: none;
+}
+
+/* Manual Retrospective 2-step indicator */
+.retroStepStrip {
+  list-style: none;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.retroStepItem {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.62rem 0.8rem;
+  border-radius: 0.78rem;
+  border: 1px solid var(--training-border);
+  background: var(--training-surface);
+  color: var(--training-text-muted);
+  font-size: 0.84rem;
+  transition: border-color var(--training-ease), background var(--training-ease), color var(--training-ease);
+}
+
+.retroStepItem span {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  background: var(--training-inset);
+  border: 1px solid var(--training-border-strong);
+  font-size: 0.76rem;
+  font-weight: 750;
+  flex-shrink: 0;
+}
+
+.retroStepItem strong {
+  font-weight: 650;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.retroStepItem[data-active="true"] {
+  border-color: color-mix(in srgb, var(--training-primary) 52%, var(--training-border-strong));
+  background: color-mix(in srgb, var(--training-primary) 10%, var(--training-surface));
+  color: var(--training-text);
+}
+
+.retroStepItem[data-active="true"] span {
+  background: var(--training-primary);
+  border-color: var(--training-primary);
+  color: var(--training-primary-ink);
+}
+
+.retroStepItem[data-done="true"] {
+  border-color: color-mix(in srgb, var(--training-primary) 30%, var(--training-border));
+  color: var(--training-text-secondary);
+}
+
+.retroStepItem[data-done="true"] span {
+  background: color-mix(in srgb, var(--training-primary) 22%, var(--training-inset));
+  border-color: color-mix(in srgb, var(--training-primary) 50%, transparent);
+  color: var(--training-primary-strong);
+}
+
+.retroFormPanel {
+  max-width: 38rem;
+}
+
+@media (max-width: 620px) {
+  .programViewActions {
+    width: 100%;
+    justify-content: stretch;
+  }
+
+  .programViewActions > * {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .exerciseRowHeader {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+  }
+
+  .exerciseRowHeader .rowActions {
+    justify-content: flex-end;
+  }
+}
+
+/* ==========================================================================
+   Embedded Stepper Form in Modal + Link-styled Workspace Actions +
+   Minimalist Completed Session Exercises Grid
+   ========================================================================== */
+
+.stepperModalForm {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.stepperModalForm .stepperFields {
+  align-items: start;
+}
+
+.stepperModalForm .stepperFields .field {
+  align-self: start;
+}
+
+.stepperModalForm .stepperFields .choiceGroup {
+  grid-column: 1 / -1;
+}
+
+a.editMenuItem,
+a.workoutDesktopActionBtn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+a.editMenuItem {
+  justify-content: flex-start;
+}
+
+.completedExercisesGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.65rem;
+}
+
+@media (min-width: 820px) {
+  .completedExercisesGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.completedExerciseCard {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.78rem 0.88rem;
+  border-radius: 0.82rem;
+  border: 1px solid var(--training-border-strong);
+  background: color-mix(in srgb, var(--training-elevated) 72%, var(--training-surface));
+  align-content: start;
+  transition: border-color var(--training-ease), background var(--training-ease);
+}
+
+.completedExerciseCard:hover {
+  border-color: color-mix(in srgb, var(--training-primary) 36%, var(--training-border-strong));
+}
+
+.completedExerciseHead {
+  display: flex;
+  align-items: center;
+  gap: 0.68rem;
+  min-width: 0;
+}
+
+.completedExerciseThumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 0.58rem;
+  object-fit: cover;
+  border: 1px solid var(--training-border-strong);
+  background: var(--training-inset);
+  flex-shrink: 0;
+}
+
+.completedExerciseMeta {
+  display: grid;
+  gap: 0.24rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.completedExerciseMeta strong {
+  font-size: 0.93rem;
+  line-height: 1.25;
+  color: var(--training-text);
+  overflow-wrap: anywhere;
+}
+
+.completedExerciseMeta .cardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.38rem;
+  margin: 0;
+}
+
+.completedSetChipGrid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.36rem;
+}
+
+.completedSetChip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem 0.48rem;
+  padding: 0.3rem 0.56rem;
+  border-radius: 0.55rem;
+  border: 1px solid color-mix(in srgb, var(--training-border-strong) 85%, transparent);
+  background: var(--training-inset);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.completedSetMain {
+  font-weight: 650;
+  color: var(--training-text);
+}
+
+.completedSetMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  color: var(--training-text-muted);
+}
+
+.completedSetComment {
+  flex-basis: 100%;
+  font-size: 0.75rem;
+  font-style: italic;
+  color: var(--training-text-secondary);
+}
+
+.completedNoSets {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--training-text-muted);
 }

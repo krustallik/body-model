@@ -1,0 +1,267 @@
+/* Animated domain icons and dynamic micro-widgets for all /training/** pages.
+   Every animation is GPU-friendly (transform/opacity) and stops under prefers-reduced-motion. */
+
+.iconShell {
+  display: inline-grid;
+  place-items: center;
+  width: 2.55rem;
+  height: 2.55rem;
+  border-radius: 0.78rem;
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  background: var(--elevated);
+  position: relative;
+  overflow: hidden;
+}
+
+.iconCompact {
+  width: 2.35rem;
+  height: 2.35rem;
+  border-radius: 0.68rem;
+}
+
+/* 1. Program Blueprint — amber/gold checklist with gently breathing progress bars */
+.programIcon {
+  color: #e6bf72;
+  border-color: color-mix(in srgb, #e6bf72 34%, var(--border-strong));
+  background: color-mix(in srgb, #e6bf72 11%, var(--elevated));
+}
+
+.programBar1 {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: barBreath 3.2s ease-in-out infinite;
+}
+
+.programBar2 {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: barBreath 3.2s ease-in-out 0.55s infinite;
+}
+
+.programCheck {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: checkPop 3.2s ease-in-out infinite;
+}
+
+@keyframes barBreath {
+  0%, 100% { transform: scaleX(1); opacity: 0.92; }
+  50% { transform: scaleX(0.72); opacity: 0.58; }
+}
+
+@keyframes checkPop {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  45% { transform: scale(1.16); opacity: 1; }
+  75% { transform: scale(0.95); opacity: 0.85; }
+}
+
+/* 2. Stepper Motion — sky-cyan stairs with an animated climbing step dot */
+.stepperIcon {
+  color: #6bc8e4;
+  border-color: color-mix(in srgb, #6bc8e4 36%, var(--border-strong));
+  background: color-mix(in srgb, #6bc8e4 12%, var(--elevated));
+}
+
+.stepperDot {
+  animation: stepClimb 2.4s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+}
+
+@keyframes stepClimb {
+  0%   { transform: translate(0px, 0px); opacity: 0.95; }
+  25%  { transform: translate(4.5px, -4px); opacity: 1; }
+  50%  { transform: translate(9px, -8px); opacity: 1; }
+  75%  { transform: translate(11px, -10.5px); opacity: 0.5; }
+  85%  { transform: translate(0px, 0px); opacity: 0; }
+  100% { transform: translate(0px, 0px); opacity: 0.95; }
+}
+
+/* 3. Backfill Watch — sky-cyan smartwatch with gentle radiating sync ring */
+.watchIcon {
+  color: #5bb8d4;
+  border-color: color-mix(in srgb, #5bb8d4 35%, var(--border-strong));
+  background: color-mix(in srgb, #5bb8d4 11%, var(--elevated));
+}
+
+.watchPulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: watchRing 2.6s ease-out infinite;
+}
+
+@keyframes watchRing {
+  0%   { transform: scale(0.75); opacity: 0.95; }
+  70%  { transform: scale(1.22); opacity: 0.15; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+
+/* 4. Retrospective Calendar — indigo calendar with floating check sparkle */
+.retroIcon {
+  color: #9ba5ff;
+  border-color: color-mix(in srgb, #9ba5ff 36%, var(--border-strong));
+  background: color-mix(in srgb, #9ba5ff 12%, var(--elevated));
+}
+
+.retroCheck {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: retroFloat 2.8s ease-in-out infinite;
+}
+
+@keyframes retroFloat {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-1.4px) scale(1.08); }
+}
+
+/* 5. Completed Session Trophy / Medal — emerald glow with gentle star pulse */
+.trophyIcon {
+  color: #4db890;
+  border-color: color-mix(in srgb, #4db890 40%, var(--border-strong));
+  background: color-mix(in srgb, #4db890 13%, var(--elevated));
+}
+
+.trophySpark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sparkPulse 2.7s ease-in-out infinite;
+}
+
+@keyframes sparkPulse {
+  0%, 100% { transform: scale(0.9); opacity: 0.65; }
+  50% { transform: scale(1.22); opacity: 1; }
+}
+
+/* 6. Heartbeat inline icon for Stepper Diagnostic HR section */
+.hrInlineIcon {
+  display: inline-grid;
+  place-items: center;
+  color: #e87a70;
+  animation: heartPulse 1.5s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes heartPulse {
+  0%, 100% { transform: scale(1); }
+  18% { transform: scale(1.18); }
+  32% { transform: scale(0.98); }
+  48% { transform: scale(1.12); }
+  65% { transform: scale(1); }
+}
+
+/* 7. Dynamic Exercise & Set Progress Track inside LIVE / Edit workspace */
+.progressTrackWrap {
+  display: grid;
+  gap: 0.34rem;
+  width: 100%;
+  margin-top: 0.2rem;
+}
+
+.progressTrackBar {
+  position: relative;
+  height: 0.32rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border-strong) 80%, transparent);
+  overflow: hidden;
+}
+
+.progressTrackFill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--primary) 0%, #6ce0b4 100%);
+  transition: width 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.progressTrackFillComplete {
+  background: linear-gradient(90deg, #4db890 0%, #7bf0c3 55%, #4db890 100%);
+  box-shadow: 0 0 12px color-mix(in srgb, #4db890 65%, transparent);
+}
+
+.progressMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.65rem;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.setGoalBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.1rem 0.48rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 90%, transparent);
+  background: var(--inset);
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+  font-weight: 650;
+}
+
+.setGoalBadgeDone {
+  border-color: color-mix(in srgb, var(--primary) 55%, transparent);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary-strong);
+}
+
+/* 8. Mode pill in LIVE / Edit workspace chrome */
+.modePillLive {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--primary) 52%, transparent);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary-strong);
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.modePillDot {
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 999px;
+  background: var(--primary);
+  animation: liveDotPulse 1.8s ease-out infinite;
+}
+
+@keyframes liveDotPulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 70%, transparent); }
+  70% { box-shadow: 0 0 0 5px transparent; }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+
+.modePillEdit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--info) 44%, transparent);
+  background: color-mix(in srgb, var(--info) 12%, transparent);
+  color: var(--info-strong);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .programBar1,
+  .programBar2,
+  .programCheck,
+  .stepperDot,
+  .watchPulse,
+  .retroCheck,
+  .trophySpark,
+  .hrInlineIcon,
+  .modePillDot {
+    animation: none;
+  }
+
+  .progressTrackFill {
+    transition: none;
+  }
+}

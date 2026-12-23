@@ -253,7 +253,8 @@ export const TrainingCalendarPanel = memo(function TrainingCalendarPanel({
     });
   }, [uk]);
 
-  const handleDeleteNote = useCallback(async (date: string) => {
+  const handleDeleteNote = useCallback(async (date: string): Promise<boolean> => {
+    if (!window.confirm(uk ? "Видалити коментар за цей день?" : "Delete the note for this day?")) return false;
     const response = await fetch(`/api/v1/training/calendar-notes?date=${encodeURIComponent(date)}`, {
       method: "DELETE",
     });
@@ -261,6 +262,7 @@ export const TrainingCalendarPanel = memo(function TrainingCalendarPanel({
       throw new Error(uk ? "Не вдалося видалити коментар." : "Could not delete note.");
     }
     setNotes((prev) => prev.filter((item) => item.date !== date));
+    return true;
   }, [uk]);
 
   const byDate = useMemo(() => {
@@ -495,7 +497,7 @@ export const TrainingCalendarPanel = memo(function TrainingCalendarPanel({
               }
             }
             const tooltip = hasAny
-              ? `${date}: ${summaryParts.join(" · ")}`
+              ? `${date}: ${summaryParts.join(", ")}`
               : (uk ? `${date} · записів немає (натисни, щоб додати)` : `${date} · no entries (tap to add)`);
 
             return (

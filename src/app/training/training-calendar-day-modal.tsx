@@ -120,7 +120,7 @@ export const TrainingCalendarDayModal = memo(function TrainingCalendarDayModal({
   onConfirmReconciliation: (workout: StepperWorkoutDto) => void;
   onRejectReconciliation: (workout: StepperWorkoutDto) => void;
   onSaveNote?: (date: string, text: string) => Promise<void>;
-  onDeleteNote?: (date: string) => Promise<void>;
+  onDeleteNote?: (date: string) => Promise<boolean>;
   onEditWork?: (date: string) => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -177,14 +177,15 @@ export const TrainingCalendarDayModal = memo(function TrainingCalendarDayModal({
 
   async function handleDeleteNote() {
     if (!onDeleteNote || noteSaving || !savedText) return;
-    if (!window.confirm(uk ? "Видалити коментар за цей день?" : "Delete the note for this day?")) return;
     setNoteSaving(true);
     setNoteError(null);
     setNoteStatus("idle");
     try {
-      await onDeleteNote(date);
-      setNoteDraft("");
-      setNoteStatus("idle");
+      const deleted = await onDeleteNote(date);
+      if (deleted) {
+        setNoteDraft("");
+        setNoteStatus("idle");
+      }
     } catch (err) {
       setNoteStatus("error");
       setNoteError(err instanceof Error ? err.message : (uk ? "Не вдалося видалити коментар." : "Could not delete note."));

@@ -923,6 +923,7 @@ export function TrainingClient() {
             refreshVersion={listsRevision}
             showMatchStatus={watchEnabled}
             stepperEnabled={stepperEnabled}
+            workEnabled={syncPrefs.workTracking}
             stepperAddDisabled={!stepperOperationRecoveryReady || stepperBusy}
             stepperBusy={stepperBusy}
             busySessionId={busySessionId}

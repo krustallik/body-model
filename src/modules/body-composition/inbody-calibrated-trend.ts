@@ -3,12 +3,14 @@
  *
  * Two separate body-fat lines are shown:
  * - the raw scale body-fat percentage, exactly as recorded (never overwritten);
- * - a model line that starts at each dated InBody value and then moves by the
- *   change in the model's own body-fat percentage since that report.
+ * - a model line that starts at each dated InBody value, moves by the change in
+ *   the model's own body-fat percentage, and smoothly reconciles cumulative
+ *   drift across consecutive InBody reports so the line meets the next report
+ *   without a jump or gap.
  *
  * The model percentage is the ratio of persisted model fat mass to model
- * weight. No new physiology is applied here. A segment without a model value
- * close to its report has no model line, so no baseline is invented.
+ * weight. A segment without a model value close to its report has no model
+ * line, so no baseline is invented across missing model intervals.
  */
 
 export const INBODY_TREND_BASELINE_MAX_DAY_DISTANCE = 3;
@@ -75,9 +77,13 @@ export function buildInBodyCalibratedTrend(input: {
     .sort((left, right) => left.date.localeCompare(right.date));
 
   const calibratedByDate = new Map<string, { segmentIndex: number; value: number }>();
+  let runIndex = 0;
+  let previousBridged = false;
   const segments: InBodyCalibrationSegment[] = anchors.map((anchor, index) => {
+    if (index > 0 && !previousBridged) runIndex += 1;
     const previousDate = anchors[index - 1]?.measuredOn ?? null;
-    const endDateExclusive = anchors[index + 1]?.measuredOn ?? null;
+    const nextAnchor = anchors[index + 1] ?? null;
+    const endDateExclusive = nextAnchor?.measuredOn ?? null;
     const anchorDay = dayNumber(anchor.measuredOn);
     const inSegment = (date: string) => date >= anchor.measuredOn && (endDateExclusive === null || date < endDateExclusive);
     // A baseline may sit just before the report (same week) but never in a neighbouring segment's future.
@@ -94,13 +100,46 @@ export function buildInBodyCalibratedTrend(input: {
       }
     }
 
-    if (baseline !== null) {
+    // For a bounded segment [anchor, nextAnchor), find the latest pre-anchor model observation
+    // close to nextAnchor so we can smoothly reconcile cumulative model drift right into nextAnchor
+    // without being distorted by the simulator's post-anchor state reset on nextAnchor.measuredOn.
+    let endPreAnchor: { date: string; value: number } | null = null;
+    if (nextAnchor !== null) {
+      const nextAnchorDay = dayNumber(nextAnchor.measuredOn);
       for (const observation of observed) {
-        if (!inSegment(observation.date)) continue;
-        const value = anchor.bodyFatPercent + (observation.value - baseline.value);
-        if (Number.isFinite(value)) calibratedByDate.set(observation.date, { segmentIndex: index, value });
+        if (observation.date < anchor.measuredOn || observation.date >= nextAnchor.measuredOn) continue;
+        const distance = nextAnchorDay - dayNumber(observation.date);
+        if (distance > INBODY_TREND_BASELINE_MAX_DAY_DISTANCE) continue;
+        endPreAnchor = observation;
       }
     }
+
+    let bridgedToNext = false;
+    if (baseline !== null) {
+      if (nextAnchor !== null && endPreAnchor !== null) {
+        const startDay = anchorDay;
+        const spanDays = Math.max(1, dayNumber(nextAnchor.measuredOn) - startDay);
+        const rawEndValue = anchor.bodyFatPercent + (endPreAnchor.value - baseline.value);
+        const residual = nextAnchor.bodyFatPercent - rawEndValue;
+        for (const observation of observed) {
+          if (!inSegment(observation.date)) continue;
+          const progress = Math.max(0, Math.min(1, (dayNumber(observation.date) - startDay) / spanDays));
+          const value = anchor.bodyFatPercent + (observation.value - baseline.value) + progress * residual;
+          if (Number.isFinite(value)) calibratedByDate.set(observation.date, { segmentIndex: runIndex, value });
+        }
+        if (Number.isFinite(nextAnchor.bodyFatPercent)) {
+          calibratedByDate.set(nextAnchor.measuredOn, { segmentIndex: runIndex, value: nextAnchor.bodyFatPercent });
+          bridgedToNext = true;
+        }
+      } else {
+        for (const observation of observed) {
+          if (!inSegment(observation.date)) continue;
+          const value = anchor.bodyFatPercent + (observation.value - baseline.value);
+          if (Number.isFinite(value)) calibratedByDate.set(observation.date, { segmentIndex: runIndex, value });
+        }
+      }
+    }
+    previousBridged = bridgedToNext;
 
     return {
       index,

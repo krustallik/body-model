@@ -71,6 +71,7 @@ model Profile {
   experimentalStepperActiveEnergyShadowRecords      ExperimentalStepperActiveEnergyShadow[]
   experimentalStepperGlycogenDemandShadowRecords    ExperimentalStepperGlycogenDemandShadow[]
   workIntervalRecords                               WorkInterval[]
+  trainingCalendarNoteRecords                       TrainingCalendarNote[]
   physiologyV7DailyResultRecords                    PhysiologyV7DailyResult[]
   physiologyV7LifecycleRecords                      PhysiologyV7Lifecycle[]
   physiologyV7ShadowDiagnosticRecords               PhysiologyV7ShadowDiagnostic[]
@@ -1071,6 +1072,20 @@ model WorkInterval {
 
   @@index([date, startAt])
   @@index([startAt, endAt])
+}
+
+/// Optional user-written day note shown on the Training calendar (e.g. illness, travel, rest reason).
+model TrainingCalendarNote {
+  id        Int      @id @default(autoincrement())
+  profileId Int
+  date      String   @db.VarChar(10)
+  note      String   @db.VarChar(500)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Restrict)
+
+  @@unique([profileId, date])
+  @@index([profileId, date])
 }
 
 model ModelEpisode {

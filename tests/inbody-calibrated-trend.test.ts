@@ -29,7 +29,7 @@ describe("InBody model anchoring", () => {
     expect(trend.calibratedByDate.get("2026-06-03")?.value).toBeCloseTo(21, 10);
   });
 
-  it("starts a new segment at each InBody and never crosses into the next one", () => {
+  it("smoothly reconciles drift between consecutive InBody anchors into one continuous line", () => {
     const trend = buildInBodyCalibratedTrend({
       anchors: [
         { measuredOn: "2026-06-01", bodyFatPercent: 20 },
@@ -37,6 +37,7 @@ describe("InBody model anchoring", () => {
       ],
       observations: [
         { date: "2026-06-01", scaleBodyFatPercent: 18 },
+        { date: "2026-06-16", scaleBodyFatPercent: 17 },
         { date: "2026-06-30", scaleBodyFatPercent: 16 },
         { date: "2026-07-01", scaleBodyFatPercent: 30 },
         { date: "2026-07-02", scaleBodyFatPercent: 31 },
@@ -44,9 +45,33 @@ describe("InBody model anchoring", () => {
     });
     expect(trend.anchors[0]).toMatchObject({ endDateExclusive: "2026-07-01", baselineDate: "2026-06-01" });
     expect(trend.anchors[1]).toMatchObject({ baselineDate: "2026-07-01", baselineObservedBodyFatPercent: 30 });
-    expect(trend.calibratedByDate.get("2026-06-30")).toEqual({ segmentIndex: 0, value: 18 });
-    expect(trend.calibratedByDate.get("2026-07-01")).toEqual({ segmentIndex: 1, value: 25 });
-    expect(trend.calibratedByDate.get("2026-07-02")).toEqual({ segmentIndex: 1, value: 26 });
+    // Exact anchor values at both ends and shared continuous segmentIndex 0
+    expect(trend.calibratedByDate.get("2026-06-01")).toEqual({ segmentIndex: 0, value: 20 });
+    // Raw end on June 30 is 18%, target on July 1 is 25% -> residual +7% distributed linearly over 30 days
+    expect(trend.calibratedByDate.get("2026-06-16")?.segmentIndex).toBe(0);
+    expect(trend.calibratedByDate.get("2026-06-16")?.value).toBeCloseTo(19 + (15 / 30) * 7, 10);
+    expect(trend.calibratedByDate.get("2026-06-30")?.segmentIndex).toBe(0);
+    expect(trend.calibratedByDate.get("2026-06-30")?.value).toBeCloseTo(18 + (29 / 30) * 7, 10);
+    expect(trend.calibratedByDate.get("2026-07-01")).toEqual({ segmentIndex: 0, value: 25 });
+    expect(trend.calibratedByDate.get("2026-07-02")).toEqual({ segmentIndex: 0, value: 26 });
+  });
+
+  it("connects the prior modeled day directly to a newly recorded InBody even before that date is modeled", () => {
+    const trend = buildInBodyCalibratedTrend({
+      anchors: [
+        { measuredOn: "2026-11-26", bodyFatPercent: 18.0 },
+        { measuredOn: "2026-12-22", bodyFatPercent: 16.9 },
+      ],
+      observations: [
+        { date: "2026-11-26", scaleBodyFatPercent: 18.0 },
+        { date: "2026-12-09", scaleBodyFatPercent: 17.4 },
+        { date: "2026-12-21", scaleBodyFatPercent: 16.87 },
+      ],
+    });
+    expect(trend.calibratedByDate.get("2026-11-26")).toEqual({ segmentIndex: 0, value: 18.0 });
+    expect(trend.calibratedByDate.get("2026-12-21")?.segmentIndex).toBe(0);
+    expect(trend.calibratedByDate.get("2026-12-21")?.value).toBeCloseTo(16.87 + (25 / 26) * 0.03, 6);
+    expect(trend.calibratedByDate.get("2026-12-22")).toEqual({ segmentIndex: 0, value: 16.9 });
   });
 
   it("invents no values when no observation is close to the InBody date", () => {
@@ -134,6 +159,32 @@ describe("weight and body-fat chart rows", () => {
       { date: "2026-06-01", weightKg: 80, scaleBodyFatPercent: 18, inbodyBodyFatPercent: 20, modelBodyFat0: 20 },
       { date: "2026-06-02", weightKg: 79.5, scaleBodyFatPercent: 17.5, inbodyBodyFatPercent: null, modelBodyFat0: 19.5 },
       { date: "2026-07-01", weightKg: 78, scaleBodyFatPercent: 30, inbodyBodyFatPercent: 25, modelBodyFat1: 25 },
+    ]);
+  });
+
+  it("joins consecutive InBody anchors into one continuous model line when modeled days reach the second report", () => {
+    const model = buildWeightBodyFatChartRows({
+      days: [
+        { date: "2026-11-26", weightKg: 87.3, scaleBodyFatPercent: 26.2 },
+        { date: "2026-12-21", weightKg: 84.7, scaleBodyFatPercent: 25.4 },
+        { date: "2026-12-22", weightKg: 84.85, scaleBodyFatPercent: 25.5 },
+      ],
+      modelDays: [
+        { date: "2026-11-26", modelBodyFatPercent: 18.0 },
+        { date: "2026-12-21", modelBodyFatPercent: 16.87 },
+      ],
+      anchors: [
+        { measuredOn: "2026-11-26", bodyFatPercent: 18.0 },
+        { measuredOn: "2026-12-22", bodyFatPercent: 16.9 },
+      ],
+      from: "2026-11-24",
+      to: "2026-12-22",
+    });
+    expect(model.modelSegmentIndexes).toEqual([0]);
+    expect(model.rows).toEqual([
+      { date: "2026-11-26", weightKg: 87.3, scaleBodyFatPercent: 26.2, inbodyBodyFatPercent: 18, modelBodyFat0: 18 },
+      { date: "2026-12-21", weightKg: 84.7, scaleBodyFatPercent: 25.4, inbodyBodyFatPercent: null, modelBodyFat0: 16.9 },
+      { date: "2026-12-22", weightKg: 84.85, scaleBodyFatPercent: 25.5, inbodyBodyFatPercent: 16.9, modelBodyFat0: 16.9 },
     ]);
   });
 

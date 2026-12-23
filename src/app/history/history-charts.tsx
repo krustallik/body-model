@@ -35,6 +35,7 @@ import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calenda
 import { formatMetric } from "@/modules/days/metric-format";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
 import { HEALTH_SYNC_PREFERENCE_DEFAULTS, type HealthSyncPreferences } from "@/modules/profile/profile.preferences";
+import { HistoryWorkBarChart } from "./history-work-chart";
 import styles from "./history.module.css";
 
 function round2(value: number | null | undefined): number | null {
@@ -500,31 +501,47 @@ export const HistoryCharts = memo(function HistoryCharts({
 
   const [modelDays, setModelDays] = useState<ModelBodyFatDay[]>([]);
   useEffect(() => {
-    if (!showBodyFat) return;
+    if (!showBodyFat || inbodyAnchors.length === 0) return;
     const controller = new AbortController();
     const modelToday = todayInCalendarTimeZone();
-    const query = new URLSearchParams({ to: modelToday, includePending: "true" });
-    fetch(`/api/v1/model/history?${query}`, { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) return [];
+    const earliestAnchor = inbodyAnchors.reduce(
+      (earliest, anchor) => (anchor.measuredOn < earliest ? anchor.measuredOn : earliest),
+      inbodyAnchors[0]!.measuredOn,
+    );
+    const modelFrom = addCalendarDays(earliestAnchor, -3);
+    void (async () => {
+      const collected: ModelBodyFatDay[] = [];
+      const pageSize = 366;
+      for (let offset = 0; offset < 3660; offset += pageSize) {
+        const query = new URLSearchParams({
+          from: modelFrom,
+          to: modelToday,
+          limit: String(pageSize),
+          offset: String(offset),
+          includePending: "true",
+        });
+        const response = await fetch(`/api/v1/model/history?${query}`, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) break;
         const body = await response.json() as {
           days?: Array<{ date: string; fatMassKg: number | null; endWeightKg: number | null }>;
         };
-        return (body.days ?? []).map((day) => ({
-          date: day.date,
-          modelBodyFatPercent: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0
-            ? (day.fatMassKg / day.endWeightKg) * 100
-            : null,
-        }));
-      })
-      .then((nextModelDays) => {
-        if (!controller.signal.aborted) setModelDays(nextModelDays);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setModelDays([]);
-      });
+        const batch = body.days ?? [];
+        for (const day of batch) {
+          collected.push({
+            date: day.date,
+            modelBodyFatPercent: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0
+              ? (day.fatMassKg / day.endWeightKg) * 100
+              : null,
+          });
+        }
+        if (batch.length < pageSize) break;
+      }
+      if (!controller.signal.aborted) setModelDays(collected);
+    })().catch(() => {
+      if (!controller.signal.aborted) setModelDays([]);
+    });
     return () => controller.abort();
-  }, [showBodyFat]);
+  }, [inbodyAnchors, showBodyFat]);
 
   const chronologicalDays = useMemo(() => (
     days
@@ -622,13 +639,19 @@ export const HistoryCharts = memo(function HistoryCharts({
     })),
     [chronologicalDays, sleepAverageHours],
   );
-  const workChartDays = useMemo(
-    () => chronologicalDays.map((day) => ({
-      date: day.date,
-      workHours: minutesToHours(day.workMinutes),
-    })),
-    [chronologicalDays],
-  );
+  const workChartDays = useMemo(() => {
+    const byDate = new Map(chronologicalDays.map((day) => [day.date, day]));
+    const rows: Array<{ date: string; workHours: number | null }> = [];
+    for (let date = from; date <= today; date = addCalendarDays(date, 1)) {
+      const day = byDate.get(date);
+      const hours = minutesToHours(day?.workMinutes);
+      rows.push({
+        date,
+        workHours: hours !== null && hours > 0 ? hours : null,
+      });
+    }
+    return rows;
+  }, [chronologicalDays, from, today]);
   const stepsSeries = useMemo(() => {
     const list: Series[] = [
       { key: "steps", label: uk ? "Кроки" : "Steps", unit: uk ? "кроків" : "steps", color: "#5b69c9", yAxisId: showWalkingSpeed ? "left" : undefined },
@@ -816,15 +839,13 @@ export const HistoryCharts = memo(function HistoryCharts({
           />
         )}
         {showWorkChart && (
-          <HistoryLineChart
-            chartId="work"
-            tone="work"
+          <HistoryWorkBarChart
             loading={loading}
-            icon={<WorkBriefcaseIcon title={uk ? "Робоча активність за період" : "Occupational work hours trend"} />}
+            icon={<WorkBriefcaseIcon title={uk ? "Робоча активність за період" : "Occupational work hours by day"} />}
             title={uk ? "Робота" : "Work"}
             description={onOpenWork
-              ? (uk ? "Чисті робочі години за день (без перерв) · клік по дню відкриває редагування" : "Net work hours per day (excluding breaks) · click a day to edit")
-              : (uk ? "Чисті робочі години за день (без перерв)" : "Net work hours per day (excluding breaks)")}
+              ? (uk ? "Чисті робочі години по днях (без перерв) · клік по дню відкриває редагування" : "Net work hours by day (excluding breaks) · click a day to edit")
+              : (uk ? "Чисті робочі години по днях (без перерв)" : "Net work hours by day (excluding breaks)")}
             headerAction={onOpenWork ? (
               <button
                 type="button"
@@ -838,12 +859,6 @@ export const HistoryCharts = memo(function HistoryCharts({
             days={workChartDays}
             locale={locale}
             onPointClick={onOpenWork ? (date) => onOpenWork(date) : undefined}
-            series={[{
-              key: "workHours",
-              label: uk ? "Робота" : "Work",
-              unit: uk ? "год" : "h",
-              color: "#3fa7a3",
-            }]}
           />
         )}
       </div>

@@ -30,6 +30,25 @@ vi.mock("recharts", () => ({
       data-y-axis-id={String(props.yAxisId ?? "")}
     />
   ),
+  BarChart: ({ children, data, onClick }: { children: React.ReactNode; data: unknown; onClick?: (state: { activeLabel?: string }) => void }) => (
+    <div
+      data-bar-chart="true"
+      data-chart={JSON.stringify(data)}
+      onClick={() => {
+        const rows = Array.isArray(data) ? data as Array<{ date?: string; workHours?: number | null }> : [];
+        const firstWorked = rows.find((row) => typeof row.workHours === "number") ?? rows[0];
+        if (firstWorked?.date && onClick) onClick({ activeLabel: firstWorked.date });
+      }}
+    >
+      {children}
+    </div>
+  ),
+  Bar: ({ children, ...props }: { children?: React.ReactNode } & Record<string, unknown>) => (
+    <div data-bar={String(props.dataKey)} data-name={String(props.name)}>
+      {children}
+    </div>
+  ),
+  LabelList: () => null,
   CartesianGrid: () => null,
   XAxis: () => null,
   YAxis: () => null,
@@ -319,41 +338,54 @@ describe("HistoryCharts workout series", () => {
     expect(withoutSpeed).not.toContain('data-line="averageWalkingSpeedKmh"');
   });
 
-  it("renders net work hours without an average line and opens Work modal from button or chart click", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ measurements: [], days: [] }), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    })));
-    const onOpenWork = vi.fn();
-    const sampleDays = [
-      { ...day("2026-09-01"), workMinutes: 450 },
-      { ...day("2026-09-02"), workMinutes: 480 },
-    ];
+  it("renders net work hours as a discrete bar chart with summary and opens Work modal from button or bar click", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-09-05T12:00:00.000Z"));
+    try {
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ measurements: [], days: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })));
+      const onOpenWork = vi.fn();
+      const sampleDays = [
+        { ...day("2026-09-01"), workMinutes: 450 },
+        { ...day("2026-09-04"), workMinutes: 330 },
+      ];
 
-    const user = userEvent.setup();
-    render(<HistoryCharts days={sampleDays} onOpenWork={onOpenWork} />);
+      const user = userEvent.setup();
+      render(<HistoryCharts days={sampleDays} range={7} onOpenWork={onOpenWork} />);
 
-    expect(screen.getByRole("heading", { name: "Робота" })).toBeTruthy();
-    expect(document.querySelector('[data-line="workHours"]')).not.toBeNull();
-    // Only net work hours — no period average line on the Work chart.
-    expect(document.querySelector('[data-line="workAverageHours"]')).toBeNull();
+      expect(screen.getByRole("heading", { name: "Робота" })).toBeTruthy();
+      expect(document.querySelector('[data-bar="workHours"]')).not.toBeNull();
+      expect(document.querySelector('[data-line="workHours"]')).toBeNull();
+      // Summary shows worked days, total hours, and shift average.
+      expect(screen.getByText(/Робочих днів: 2 · Усього 13 год/)).toBeTruthy();
 
-    await user.click(screen.getByRole("button", { name: "+ Робота" }));
-    expect(onOpenWork).toHaveBeenCalledWith();
+      await user.click(screen.getByRole("button", { name: "+ Робота" }));
+      expect(onOpenWork).toHaveBeenCalledWith();
 
-    const workCard = document.getElementById("history-chart-work")!;
-    const workChart = workCard.querySelector("[data-chart]") as HTMLElement;
-    await user.click(workChart);
-    expect(onOpenWork).toHaveBeenCalledWith("2026-09-01");
+      const workCard = document.getElementById("history-chart-work")!;
+      const workChart = workCard.querySelector("[data-chart]") as HTMLElement;
+      const chartRows = JSON.parse(workChart.getAttribute("data-chart") ?? "[]") as Array<{ date: string; workHours: number | null }>;
+      // Off-days stay null (empty slots) instead of connecting bars across days
+      expect(chartRows.find((row) => row.date === "2026-09-02")?.workHours).toBeNull();
+      expect(chartRows.find((row) => row.date === "2026-09-01")?.workHours).toBe(7.5);
+      expect(chartRows.find((row) => row.date === "2026-09-04")?.workHours).toBe(5.5);
 
-    cleanup();
-    const hiddenHtml = renderToStaticMarkup(
-      <HistoryCharts
-        days={sampleDays}
-        preferences={{ restingHeartRate: true, sleepDuration: true, workTracking: false }}
-        onOpenWork={onOpenWork}
-      />,
-    );
-    expect(hiddenHtml).not.toContain('id="history-chart-work"');
+      await user.click(workChart);
+      expect(onOpenWork).toHaveBeenCalledWith("2026-09-01");
+
+      cleanup();
+      const hiddenHtml = renderToStaticMarkup(
+        <HistoryCharts
+          days={sampleDays}
+          preferences={{ restingHeartRate: true, sleepDuration: true, workTracking: false }}
+          onOpenWork={onOpenWork}
+        />,
+      );
+      expect(hiddenHtml).not.toContain('id="history-chart-work"');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

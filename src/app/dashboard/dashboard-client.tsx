@@ -269,14 +269,34 @@ export function DashboardClient({
       if (anchors.length === 0) return { series: new Map(), hasAnchors: false };
       const firstAnchor = anchors.reduce((earliest, anchor) => (anchor.measuredOn < earliest.measuredOn ? anchor : earliest), anchors[0]);
       const from = addCalendarDays(firstAnchor.measuredOn, -3);
-      const modelResponse = await fetch(`/api/v1/model/history?${new URLSearchParams({ from, to: today, includePending: "true" })}`, { cache: "no-store", signal: controller.signal });
-      const series = new Map<string, number>();
-      if (modelResponse.ok) {
+      const observations: Array<{ date: string; value: number | null }> = [];
+      const pageSize = 366;
+      for (let offset = 0; offset < 3660; offset += pageSize) {
+        const modelResponse = await fetch(
+          `/api/v1/model/history?${new URLSearchParams({
+            from,
+            to: today,
+            limit: String(pageSize),
+            offset: String(offset),
+            includePending: "true",
+          })}`,
+          { cache: "no-store", signal: controller.signal },
+        );
+        if (!modelResponse.ok) break;
         const modelBody = await modelResponse.json() as { days?: Array<{ date: string; fatMassKg: number | null; endWeightKg: number | null }> };
-        const observations = (modelBody.days ?? []).map((day) => ({
-          date: day.date,
-          value: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0 ? (day.fatMassKg / day.endWeightKg) * 100 : null,
-        }));
+        const batch = modelBody.days ?? [];
+        for (const day of batch) {
+          observations.push({
+            date: day.date,
+            value: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0
+              ? (day.fatMassKg / day.endWeightKg) * 100
+              : null,
+          });
+        }
+        if (batch.length < pageSize) break;
+      }
+      const series = new Map<string, number>();
+      if (observations.length > 0) {
         for (const [date, value] of calibrateSeriesToInBody({ anchors, observations })) {
           series.set(date, value);
         }

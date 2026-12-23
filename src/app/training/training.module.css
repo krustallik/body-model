@@ -4110,6 +4110,27 @@ a.editMenuItem + .editMenuDanger {
   flex-shrink: 0;
 }
 
+.markerWork {
+  display: inline-block;
+  width: 0.46rem;
+  height: 0.46rem;
+  border-radius: 0.12rem;
+  transform: rotate(45deg);
+  background: #3fa7a3;
+  box-shadow: 0 0 6px color-mix(in srgb, #3fa7a3 55%, transparent);
+  flex-shrink: 0;
+}
+
+.markerNote {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 999px;
+  background: #e7b95c;
+  box-shadow: 0 0 6px color-mix(in srgb, #e7b95c 55%, transparent);
+  flex-shrink: 0;
+}
+
 .calendarWeekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -4541,6 +4562,117 @@ a.editMenuItem + .editMenuDanger {
   background: color-mix(in srgb, var(--training-info) 16%, transparent);
   border: 1px solid color-mix(in srgb, var(--training-info) 34%, transparent);
   color: var(--training-info-strong);
+}
+
+.calendarPillWork {
+  background: color-mix(in srgb, #3fa7a3 16%, transparent);
+  border: 1px solid color-mix(in srgb, #3fa7a3 36%, transparent);
+  color: #7cd5d1;
+}
+
+.calendarPillNote {
+  background: color-mix(in srgb, #e7b95c 15%, transparent);
+  border: 1px solid color-mix(in srgb, #e7b95c 36%, transparent);
+  color: #f2cf84;
+}
+
+.calendarCell[data-has-work="true"]:not([data-has-workout="true"]) {
+  border-color: color-mix(in srgb, var(--training-border-strong) 84%, #3fa7a3 22%);
+  background: color-mix(in srgb, var(--training-elevated) 92%, #3fa7a3 5%);
+  color: var(--training-text);
+}
+
+.calendarCell[data-has-note="true"]:not([data-has-workout="true"]) {
+  border-color: color-mix(in srgb, var(--training-border-strong) 82%, #e7b95c 26%);
+  background: color-mix(in srgb, var(--training-elevated) 92%, #e7b95c 6%);
+  color: var(--training-text);
+}
+
+.dayModalWorkTotal {
+  margin-left: auto;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, #3fa7a3 18%, transparent);
+  border: 1px solid color-mix(in srgb, #3fa7a3 36%, transparent);
+  color: #7cd5d1;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dayWorkList {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.dayWorkItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.dayNoteSection {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.85rem 0.95rem;
+  border-radius: 0.85rem;
+  border: 1px solid color-mix(in srgb, #e7b95c 28%, var(--training-border));
+  background: color-mix(in srgb, var(--training-elevated) 94%, #e7b95c 5%);
+}
+
+.dayNoteHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.dayNoteCounter {
+  color: var(--training-text-muted);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.dayNoteTextarea {
+  width: 100%;
+  min-height: 4.2rem;
+  padding: 0.6rem 0.72rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--training-border-strong);
+  background: var(--training-inset);
+  color: var(--training-text);
+  font: inherit;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.dayNoteTextarea:focus-visible {
+  outline: none;
+  border-color: #e7b95c;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #e7b95c 28%, transparent);
+}
+
+.dayNoteActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dayNoteSaved {
+  color: var(--training-primary-strong);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.dayNoteError {
+  margin: 0;
+  color: var(--training-danger-strong, #f07d7d);
+  font-size: 0.82rem;
 }
 
 @media (min-width: 760px) {

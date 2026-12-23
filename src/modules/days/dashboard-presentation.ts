@@ -1,4 +1,5 @@
 import { addCalendarDays } from "./calendar-range";
+import { latestCalibratedSeriesValue } from "@/modules/body-composition/inbody-calibrated-trend";
 import type { DailyMetricDto, NightlySleepSummaryDto } from "./day.types";
 import type { DashboardDto } from "./dashboard.types";
 
@@ -115,7 +116,7 @@ export function resolveCenteredSparklineWindow(
 /** Build a chronological 7-day sparkline series and delta against its mean, plus optional left/right overscan points. */
 export function buildDashboardSparkline(
   recentDays: readonly DailyMetricDto[],
-  field: "weightKg" | "caloriesKcal" | "steps",
+  field: "weightKg" | "bodyFatPercent" | "caloriesKcal" | "steps",
   selectedDate: string,
   windowRange?: { from: string; to: string; overscanDays?: number },
 ): DashboardSparklineSummary {
@@ -201,7 +202,41 @@ export function buildCalibratedBodyFatSparkline(
   return { points, extendedPoints, average, deltaFromAverage, nonNullCount };
 }
 
-/** Compute caloric shares for logged protein, fat, and carbs without inventing missing macros. */
+export type DashboardBodyFatSource = "inbody-model" | "scale" | "none";
+
+/**
+ * Resolve the Dashboard body fat % headline value:
+ * - When InBody anchors exist, show the InBody-calibrated physiology model value
+ *   (exact selectedDate if modeled, otherwise latest available calibrated day on or before
+ *   selectedDate since today is not yet modeled; falls back to scale only for dates before
+ *   the very first InBody measurement).
+ * - When no InBody measurements exist, show the scale body fat % for selectedDate.
+ */
+export function resolveDashboardBodyFatValue(input: {
+  hasInBodyAnchors: boolean;
+  calibratedSeries: ReadonlyMap<string, number>;
+  selectedDate: string;
+  scaleBodyFatPercent: number | null;
+}): { value: number | null; source: DashboardBodyFatSource } {
+  if (input.hasInBodyAnchors) {
+    const exact = input.calibratedSeries.get(input.selectedDate);
+    if (typeof exact === "number" && Number.isFinite(exact)) {
+      return { value: round1(exact), source: "inbody-model" };
+    }
+    const latest = latestCalibratedSeriesValue(input.calibratedSeries, input.selectedDate);
+    if (latest !== null) {
+      return { value: round1(latest.value), source: "inbody-model" };
+    }
+    if (typeof input.scaleBodyFatPercent === "number" && Number.isFinite(input.scaleBodyFatPercent)) {
+      return { value: round1(input.scaleBodyFatPercent), source: "scale" };
+    }
+    return { value: null, source: "inbody-model" };
+  }
+  if (typeof input.scaleBodyFatPercent === "number" && Number.isFinite(input.scaleBodyFatPercent)) {
+    return { value: round1(input.scaleBodyFatPercent), source: "scale" };
+  }
+  return { value: null, source: "none" };
+}
 export function computeDashboardMacroSplit(
   proteinG: number | null | undefined,
   fatG: number | null | undefined,

@@ -1,7 +1,7 @@
 import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occupational-activity";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import type { NutritionTargets } from "@/modules/calorie-diary/nutrition-goals";
-import type { DashboardMacroSplit } from "@/modules/days/dashboard-presentation";
+import type { DashboardBodyFatSource, DashboardMacroSplit } from "@/modules/days/dashboard-presentation";
 import type { DailyMetricDto, DailyMetricField } from "@/modules/days/day.types";
 import { formatMetric } from "@/modules/days/metric-format";
 import type { TrainingDayEventFact } from "@/modules/days/training-day-fact";
@@ -46,16 +46,22 @@ export function buildDashboardMetricTooltip(input: {
   macroSplit: DashboardMacroSplit | null;
   selectedDayRecord: Pick<DailyMetricDto, "nutritionSource" | "averageWalkingSpeedKmh"> | null;
   workoutEventCount: number;
+  bodyFatSource?: DashboardBodyFatSource;
 }): string {
-  const { key, value, uk, intlLocale, weightAverage, stepsAverage, nutritionTargets, macroSplit, selectedDayRecord, workoutEventCount } = input;
+  const { key, value, uk, intlLocale, weightAverage, stepsAverage, nutritionTargets, macroSplit, selectedDayRecord, workoutEventCount, bodyFatSource } = input;
   if (key === "weightKg") {
     const avg = weightAverage !== null ? ` · ${uk ? "7д середнє" : "7d avg"}: ${formatMetric(weightAverage, intlLocale)} kg` : "";
     return uk ? `Вага тіла за вибраний день${avg}` : `Body weight recorded for the selected day${avg}`;
   }
   if (key === "bodyFatPercent") {
+    if (bodyFatSource === "inbody-model") {
+      return uk
+        ? "Відсоток жирової маси за фізіологічною моделлю на основі вимірів InBody (модель рахується до вчора включно)"
+        : "Body fat % from the physiology model calibrated to your InBody measurements (modeled through yesterday)";
+    }
     return uk
-      ? "Останній доступний % жиру за фізіологічною моделлю, відкаліброваною по останньому виміру InBody (модель рахується до вчора включно)"
-      : "Latest available body fat % from the physiology model calibrated to your latest InBody report (modeled through yesterday)";
+      ? "Відсоток жирової маси з ваг за вибраний день"
+      : "Scale body fat % recorded for the selected day";
   }
   if (key === "caloriesKcal") {
     const source = selectedDayRecord?.nutritionSource === "diary"

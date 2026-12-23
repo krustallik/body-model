@@ -378,7 +378,7 @@ describe("Dashboard activity and priority cards", () => {
     }));
 
     render(<DashboardClient />);
-    const row = () => screen.getByText("Body fat · InBody").closest("div");
+    const row = () => screen.getByText("Body fat").closest("div");
     await waitFor(() => expect(row()?.querySelector("strong")?.textContent).toBe(formatMetric(26.5, "en-US")));
     expect(row()?.querySelector("strong")?.textContent).not.toBe(formatMetric(26.2, "en-US"));
   });
@@ -417,9 +417,142 @@ describe("Dashboard activity and priority cards", () => {
     }));
 
     render(<DashboardClient />);
-    const fatRow = () => screen.getByText("Body fat · InBody").closest("div");
+    const fatRow = () => screen.getByText("Body fat").closest("div");
     await waitFor(() => expect(fatRow()?.querySelector("strong")?.textContent).toBe(formatMetric(25.6, "en-US")));
     expect(modelUrls.some((url) => url.includes("includePending=true"))).toBe(true);
+  });
+
+  it("fetches model history from the earliest InBody anchor so prior-segment days stay continuous in the 7-day sparkline", async () => {
+    const today = todayInCalendarTimeZone();
+    const dayMinus = (n: number) => new Date(Date.parse(`${today}T00:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+    const firstAnchor = dayMinus(25);
+    const secondAnchor = dayMinus(1);
+    const expectedFrom = dayMinus(28);
+    const modelUrls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/profile/body-composition-reference-measurements")) {
+        return Response.json({
+          measurements: [
+            { measuredOn: firstAnchor, bodyFatPercent: 18.0 },
+            { measuredOn: secondAnchor, bodyFatPercent: 16.9 },
+          ],
+        });
+      }
+      if (url.includes("/api/v1/model/history")) {
+        modelUrls.push(url);
+        return Response.json({
+          days: [
+            { date: firstAnchor, fatMassKg: 16.0, endWeightKg: 80 }, // 20.0%
+            { date: dayMinus(4), fatMassKg: 15.6, endWeightKg: 80 }, // 19.5% -> 18.0 - 0.5 = 17.5%
+            { date: dayMinus(3), fatMassKg: 15.52, endWeightKg: 80 }, // 19.4% -> 17.4%
+            { date: dayMinus(2), fatMassKg: 15.44, endWeightKg: 80 }, // 19.3% -> 17.3%
+            { date: secondAnchor, fatMassKg: 15.2, endWeightKg: 80 }, // anchored at 16.9%
+          ],
+        });
+      }
+      if (url.includes("/api/v1/profile/nutrition-goals")) return Response.json({ goals: null, targets: null });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [], totalCount: 0 });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return Response.json({
+        today: { date: today, weightKg: 84.8, bodyFatPercent: 21.0 },
+        todayTrainingDay: emptyTrainingDayFact(today),
+        recentDays: [{ date: today, weightKg: 84.8, bodyFatPercent: 21.0 }],
+        recentTrainingDays: [emptyTrainingDayFact(today)],
+        hasToday: true,
+        lastSync: { at: null, status: null },
+        restingHeartRate: { latestBpm: null, timestamp: null },
+        sleep: null,
+      });
+    }));
+
+    render(<DashboardClient />);
+    const fatRow = () => within(screen.getByLabelText("Body")).getByText("Body fat").closest("div");
+    await waitFor(() => expect(fatRow()?.querySelector("strong")?.textContent).toBe(formatMetric(16.9, "en-US")));
+    expect(modelUrls.some((url) => url.includes(`from=${expectedFrom}`))).toBe(true);
+    // Sparkline must contain all 4 modeled days in the 7-day window (not just 1 dot for secondAnchor)
+    const bodyCard = screen.getByLabelText("Body");
+    const fatSparkline = bodyCard.querySelector('svg[aria-label="7-day trend: Body fat"]');
+    expect(fatSparkline).not.toBeNull();
+    expect(fatSparkline?.querySelectorAll('g[role="button"]').length).toBeGreaterThanOrEqual(4);
+    expect(fatSparkline?.querySelector("polyline")).not.toBeNull();
+    expect(bodyCard.textContent).not.toContain("InBody");
+  });
+
+  it("falls back to scale body fat and scale sparkline when no InBody measurements exist", async () => {
+    const today = todayInCalendarTimeZone();
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/profile/body-composition-reference-measurements")) {
+        return Response.json({ measurements: [] });
+      }
+      if (url.includes("/api/v1/profile/nutrition-goals")) return Response.json({ goals: null, targets: null });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [], totalCount: 0 });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return Response.json({
+        today: { date: today, weightKg: 82.4, bodyFatPercent: 24.5 },
+        todayTrainingDay: emptyTrainingDayFact(today),
+        recentDays: [
+          { date: today, weightKg: 82.4, bodyFatPercent: 24.5 },
+          { date: yesterday, weightKg: 82.6, bodyFatPercent: 24.8 },
+        ],
+        recentTrainingDays: [emptyTrainingDayFact(today), emptyTrainingDayFact(yesterday)],
+        hasToday: true,
+        lastSync: { at: null, status: null },
+        restingHeartRate: { latestBpm: null, timestamp: null },
+        sleep: null,
+      });
+    }));
+
+    render(<DashboardClient />);
+    const fatRow = () => within(screen.getByLabelText("Body")).getByText("Body fat").closest("div");
+    await waitFor(() => expect(fatRow()?.querySelector("strong")?.textContent).toBe(formatMetric(24.5, "en-US")));
+    expect(screen.queryByText("No InBody")).toBeNull();
+    const bodyCard = screen.getByLabelText("Body");
+    const fatSparkline = bodyCard.querySelector('svg[aria-label="7-day trend: Body fat"]');
+    expect(fatSparkline).not.toBeNull();
+    expect(fatSparkline?.querySelectorAll('g[role="button"]').length).toBeGreaterThanOrEqual(2);
+    expect(fatSparkline?.querySelector("polyline")).not.toBeNull();
+  });
+
+  it("hides both body fat row and sparkline when bodyFatTracking is disabled", async () => {
+    const today = todayInCalendarTimeZone();
+    const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/profile/body-composition-reference-measurements")) {
+        return Response.json({ measurements: [{ measuredOn: yesterday, bodyFatPercent: 16.9 }] });
+      }
+      if (url.includes("/api/v1/model/history")) {
+        return Response.json({ days: [{ date: yesterday, fatMassKg: 14.0, endWeightKg: 82.4 }] });
+      }
+      if (url.includes("/api/v1/profile/nutrition-goals")) return Response.json({ goals: null, targets: null });
+      if (url.includes("/sessions/active")) return Response.json({ session: null });
+      if (url.includes("/sessions/match-attention")) return Response.json({ sessions: [], totalCount: 0 });
+      if (url.includes("/api/v1/work-intervals")) return Response.json({ intervals: [] });
+      return Response.json({
+        today: { date: today, weightKg: 82.4, bodyFatPercent: 24.5 },
+        todayTrainingDay: emptyTrainingDayFact(today),
+        recentDays: [{ date: today, weightKg: 82.4, bodyFatPercent: 24.5 }],
+        recentTrainingDays: [emptyTrainingDayFact(today)],
+        hasToday: true,
+        lastSync: { at: null, status: null },
+        restingHeartRate: { latestBpm: null, timestamp: null },
+        sleep: null,
+        healthSyncPreferences: {
+          bodyFatTracking: false,
+        },
+      });
+    }));
+
+    render(<DashboardClient />);
+    await waitFor(() => expect(within(screen.getByLabelText("Body")).getByText("Weight")).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByLabelText("Body")).queryByText("Body fat")).toBeNull());
+    const bodyCard = screen.getByLabelText("Body");
+    expect(bodyCard.querySelector('svg[aria-label="7-day trend: Body fat"]')).toBeNull();
   });
 
   it("shows walking-speed fallback without extra labels when today has no speed record", async () => {

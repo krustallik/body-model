@@ -504,7 +504,6 @@ export const HistoryCharts = memo(function HistoryCharts({
     const controller = new AbortController();
     const modelToday = todayInCalendarTimeZone();
     const query = new URLSearchParams({ to: modelToday, includePending: "true" });
-    if (range !== "all") query.set("from", rangeStartDate(range, modelToday));
     fetch(`/api/v1/model/history?${query}`, { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) return [];
@@ -525,7 +524,7 @@ export const HistoryCharts = memo(function HistoryCharts({
         if (!controller.signal.aborted) setModelDays([]);
       });
     return () => controller.abort();
-  }, [range, showBodyFat]);
+  }, [showBodyFat]);
 
   const chronologicalDays = useMemo(() => (
     days

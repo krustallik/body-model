@@ -37,16 +37,17 @@ import {
   computeDashboardMacroSplit,
   dashboardTrainingMetricCaption,
   resolveCenteredSparklineWindow,
+  resolveDashboardBodyFatValue,
   resolveDashboardRestingHeartRateForDate,
   resolveDashboardSleepForDate,
 } from "@/modules/days/dashboard-presentation";
-import { calibrateSeriesToInBody, latestCalibratedSeriesValue } from "@/modules/body-composition/inbody-calibrated-trend";
+import { calibrateSeriesToInBody } from "@/modules/body-composition/inbody-calibrated-trend";
 import { emptyTrainingDayFact } from "@/modules/days/training-day-fact-empty";
 import type { TrainingDayFact } from "@/modules/days/training-day-fact";
 import type { StrengthSessionSummaryDto } from "@/modules/training/training.types";
 import { displayWorkoutType } from "@/modules/days/day-workout-presentation";
 import { matchStatusLabel, trainingSessionTitle } from "@/app/training/training-labels";
-import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
+import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import { formatDateTime, formatMetric } from "@/modules/days/metric-format";
 import { TrainingFinishPublicationNotice } from "@/app/training/training-finish-publication-notice";
 import { StopGarminWaitAction } from "@/components/training/stop-garmin-wait-action";
@@ -108,7 +109,7 @@ async function loadDashboard(date: string, uk: boolean, signal?: AbortSignal): P
 type ActiveSessionPreview = { id: number; programName: string | null; webStartedAt: string | null; exerciseCount: number };
 type CalibratedBodyFatState = {
   series: ReadonlyMap<string, number>;
-  lastAnchor: { measuredOn: string; value: number } | null;
+  hasAnchors: boolean;
 };
 
 const SLEEP_CARD_CLASSES = {
@@ -166,7 +167,7 @@ export function DashboardClient({
   const [resolvingAttentionId, setResolvingAttentionId] = useState<number | null>(null);
   // Body fat from the InBody calibration (same rule as the history chart's "model from InBody" line).
   // Models complete through yesterday rather than today, so we display the latest available day on or before selectedDate.
-  const [inbodyCalibrated, setInbodyCalibrated] = useState<CalibratedBodyFatState>(() => ({ series: new Map(), lastAnchor: null }));
+  const [inbodyCalibrated, setInbodyCalibrated] = useState<CalibratedBodyFatState>(() => ({ series: new Map(), hasAnchors: false }));
 
   const prefs = dashboard.healthSyncPreferences;
   const showWeight = prefs?.weightTracking ?? true;
@@ -186,7 +187,7 @@ export function DashboardClient({
   const groupedMetrics = useMemo(() => {
     const metricCards: Array<{ key: DailyMetricField | "totalWorkoutMinutes"; label: string; unit?: string }> = [
       { key: "weightKg", label: uk ? "Вага" : "Weight", unit: "kg" },
-      { key: "bodyFatPercent", label: uk ? "Жирова маса · InBody" : "Body fat · InBody", unit: "%" },
+      { key: "bodyFatPercent", label: uk ? "Жирова маса" : "Body fat", unit: "%" },
       { key: "caloriesKcal", label: uk ? "Калорії" : "Calories", unit: "kcal" },
       { key: "proteinG", label: uk ? "Білки" : "Protein", unit: "g" },
       { key: "fatG", label: uk ? "Жири" : "Fat", unit: "g" },
@@ -255,33 +256,43 @@ export function DashboardClient({
   }, [todayDate]);
 
   useEffect(() => {
-    if (demoMode) return;
+    if (demoMode || !showBodyFat) return;
     const controller = new AbortController();
     const today = todayInCalendarTimeZone();
     (async (): Promise<CalibratedBodyFatState> => {
       const measurementsResponse = await fetch("/api/v1/profile/body-composition-reference-measurements", { cache: "no-store", signal: controller.signal });
-      if (!measurementsResponse.ok) return { series: new Map(), lastAnchor: null };
+      if (!measurementsResponse.ok) return { series: new Map(), hasAnchors: false };
       const measurementsBody = await measurementsResponse.json() as { measurements?: Array<{ measuredOn: string; bodyFatPercent: number }> };
       const anchors = (measurementsBody.measurements ?? [])
         .filter(({ measuredOn }) => measuredOn <= today)
         .map(({ measuredOn, bodyFatPercent }) => ({ measuredOn, value: bodyFatPercent }));
-      if (anchors.length === 0) return { series: new Map(), lastAnchor: null };
-      const lastAnchor = anchors.reduce((latest, anchor) => (anchor.measuredOn > latest.measuredOn ? anchor : latest), anchors[0]);
-      const from = new Date(Date.parse(`${lastAnchor.measuredOn}T00:00:00Z`) - 3 * 86_400_000).toISOString().slice(0, 10);
+      if (anchors.length === 0) return { series: new Map(), hasAnchors: false };
+      const firstAnchor = anchors.reduce((earliest, anchor) => (anchor.measuredOn < earliest.measuredOn ? anchor : earliest), anchors[0]);
+      const from = addCalendarDays(firstAnchor.measuredOn, -3);
       const modelResponse = await fetch(`/api/v1/model/history?${new URLSearchParams({ from, to: today, includePending: "true" })}`, { cache: "no-store", signal: controller.signal });
-      if (!modelResponse.ok) return { series: new Map(), lastAnchor };
-      const modelBody = await modelResponse.json() as { days?: Array<{ date: string; fatMassKg: number | null; endWeightKg: number | null }> };
-      const observations = (modelBody.days ?? []).map((day) => ({
-        date: day.date,
-        value: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0 ? (day.fatMassKg / day.endWeightKg) * 100 : null,
-      }));
-      const series = calibrateSeriesToInBody({ anchors, observations });
-      return { series, lastAnchor };
+      const series = new Map<string, number>();
+      if (modelResponse.ok) {
+        const modelBody = await modelResponse.json() as { days?: Array<{ date: string; fatMassKg: number | null; endWeightKg: number | null }> };
+        const observations = (modelBody.days ?? []).map((day) => ({
+          date: day.date,
+          value: day.fatMassKg !== null && day.endWeightKg !== null && day.endWeightKg > 0 ? (day.fatMassKg / day.endWeightKg) * 100 : null,
+        }));
+        for (const [date, value] of calibrateSeriesToInBody({ anchors, observations })) {
+          series.set(date, value);
+        }
+      }
+      // Ensure each InBody report date itself is represented even if the model has not yet run for that day (e.g., today).
+      for (const anchor of anchors) {
+        if (!series.has(anchor.measuredOn) && Number.isFinite(anchor.value)) {
+          series.set(anchor.measuredOn, anchor.value);
+        }
+      }
+      return { series, hasAnchors: true };
     })()
       .then((state) => { if (!controller.signal.aborted) setInbodyCalibrated(state); })
-      .catch(() => { if (!controller.signal.aborted) setInbodyCalibrated({ series: new Map(), lastAnchor: null }); });
+      .catch(() => { if (!controller.signal.aborted) setInbodyCalibrated({ series: new Map(), hasAnchors: false }); });
     return () => controller.abort();
-  }, [demoMode, refreshTick]);
+  }, [demoMode, refreshTick, showBodyFat]);
 
   useEffect(() => {
     if (demoMode) return;
@@ -296,15 +307,6 @@ export function DashboardClient({
       .catch(() => { if (!controller.signal.aborted) setNutritionTargets(null); });
     return () => controller.abort();
   }, [demoMode, refreshTick]);
-
-  const inbodyBodyFatLatest = useMemo(() => {
-    const latest = latestCalibratedSeriesValue(inbodyCalibrated.series, selectedDate);
-    if (latest !== null) return Math.round(latest.value * 10) / 10;
-    if (inbodyCalibrated.lastAnchor && inbodyCalibrated.lastAnchor.measuredOn === selectedDate) {
-      return Math.round(inbodyCalibrated.lastAnchor.value * 10) / 10;
-    }
-    return null;
-  }, [inbodyCalibrated, selectedDate]);
 
   const sparklineWindow = useMemo(
     () => resolveCenteredSparklineWindow(selectedDate, todayDate),
@@ -449,16 +451,28 @@ export function DashboardClient({
     () => buildDashboardSparkline(cachedDaysList, "weightKg", selectedDate, sparklineRangeWithOverscan),
     [cachedDaysList, selectedDate, sparklineRangeWithOverscan],
   );
-  const bodyFatSparkline = useMemo(
-    () => buildCalibratedBodyFatSparkline(
-      inbodyCalibrated.series,
-      sparklineWindow.from,
-      sparklineWindow.to,
+  const resolvedBodyFat = useMemo(
+    () => resolveDashboardBodyFatValue({
+      hasInBodyAnchors: inbodyCalibrated.hasAnchors,
+      calibratedSeries: inbodyCalibrated.series,
       selectedDate,
-      2,
-    ),
-    [inbodyCalibrated.series, selectedDate, sparklineWindow.from, sparklineWindow.to],
+      scaleBodyFatPercent: selectedDayRecord?.bodyFatPercent ?? null,
+    }),
+    [inbodyCalibrated.hasAnchors, inbodyCalibrated.series, selectedDate, selectedDayRecord?.bodyFatPercent],
   );
+  const bodyFatSparkline = useMemo(() => {
+    if (inbodyCalibrated.hasAnchors) {
+      const calibrated = buildCalibratedBodyFatSparkline(
+        inbodyCalibrated.series,
+        sparklineWindow.from,
+        sparklineWindow.to,
+        selectedDate,
+        2,
+      );
+      if (calibrated.nonNullCount > 0) return calibrated;
+    }
+    return buildDashboardSparkline(cachedDaysList, "bodyFatPercent", selectedDate, sparklineRangeWithOverscan);
+  }, [cachedDaysList, inbodyCalibrated.hasAnchors, inbodyCalibrated.series, selectedDate, sparklineRangeWithOverscan, sparklineWindow.from, sparklineWindow.to]);
   const caloriesSparkline = useMemo(
     () => buildDashboardSparkline(cachedDaysList, "caloriesKcal", selectedDate, sparklineRangeWithOverscan),
     [cachedDaysList, selectedDate, sparklineRangeWithOverscan],
@@ -492,8 +506,9 @@ export function DashboardClient({
       macroSplit,
       selectedDayRecord,
       workoutEventCount: selectedTrainingDay.eventCount,
+      bodyFatSource: resolvedBodyFat.source,
     })
-  ), [intlLocale, macroSplit, nutritionTargets, selectedDayRecord, selectedTrainingDay.eventCount, stepsSparkline.average, uk, weightSparkline.average]);
+  ), [intlLocale, macroSplit, nutritionTargets, resolvedBodyFat.source, selectedDayRecord, selectedTrainingDay.eventCount, stepsSparkline.average, uk, weightSparkline.average]);
 
   const showMatchPriority = !demoMode && showTraining && showWatch && !attentionLoading && !attentionError && attentionCount > 0;
   const showActiveSessionPriority = !demoMode && showTraining && !activeSessionLoading && !activeSessionError && Boolean(activeSession);
@@ -650,7 +665,7 @@ export function DashboardClient({
               <div className={styles.groupHeader}>
                 <div className={styles.groupTitle}>
                   {groupKey === "body" && (
-                    <BodyScaleIcon title={uk ? "Тіло: щоденна вага та калібрований тренд жирової маси InBody" : "Body: daily weight and InBody-calibrated body fat trend"} />
+                    <BodyScaleIcon title={uk ? "Тіло: щоденна вага та тренд жирової маси" : "Body: daily weight and body fat trend"} />
                   )}
                   {groupKey === "nutrition" && (
                     <NutritionDonutIcon title={uk ? "Харчування: калорії, Б/Ж/В, виконання денної цілі та 7-денний тренд" : "Nutrition: calories, macros, daily goal progress, and 7-day trend"} />
@@ -710,7 +725,7 @@ export function DashboardClient({
                         ? selectedTrainingDay.durationMinutes
                         : selectedDayRecord?.totalWorkoutMinutes ?? 0)
                       : key === "bodyFatPercent"
-                        ? inbodyBodyFatLatest
+                        ? resolvedBodyFat.value
                         : key === "averageWalkingSpeedKmh"
                           ? (selectedDayRecord?.averageWalkingSpeedKmh ?? dashboard.walkingSpeedFallbackKmh ?? null)
                           : selectedDayRecord?.[key] ?? null;
@@ -740,7 +755,7 @@ export function DashboardClient({
                           )}
                           <span>{key === "totalWorkoutMinutes"
                             ? dashboardTrainingMetricCaption(selectedTrainingDay, uk)
-                            : value === null ? (key === "bodyFatPercent" ? (uk ? "Немає InBody" : "No InBody") : (uk ? "Немає даних" : "No data")) : key === "walkingDistanceKm" && selectedDayRecord?.walkingDistanceEstimated ? (uk ? "км · оцінка за кроками" : "km · estimated from steps") : key === "caloriesKcal" && selectedDayRecord?.nutritionSource === "diary" ? (uk ? "kcal · щоденник" : "kcal · diary") : unit ?? (isViewingToday ? (uk ? "сьогодні" : "today") : selectedDate)}</span>
+                            : value === null ? (uk ? "Немає даних" : "No data") : key === "walkingDistanceKm" && selectedDayRecord?.walkingDistanceEstimated ? (uk ? "км · оцінка за кроками" : "km · estimated from steps") : key === "caloriesKcal" && selectedDayRecord?.nutritionSource === "diary" ? (uk ? "kcal · щоденник" : "kcal · diary") : unit ?? (isViewingToday ? (uk ? "сьогодні" : "today") : selectedDate)}</span>
                         </dd>
                       </div>
                     );
@@ -769,8 +784,8 @@ export function DashboardClient({
                       unit="%"
                       intlLocale={intlLocale}
                       uk={uk}
-                      label={uk ? "Жирова маса InBody" : "InBody body fat"}
-                      seriesTitle={uk ? "Жир InBody" : "InBody fat"}
+                      label={uk ? "Жирова маса" : "Body fat"}
+                      seriesTitle={uk ? "Жир" : "Body fat"}
                       onSelectDate={handleSelectDate}
                     />
                   )}

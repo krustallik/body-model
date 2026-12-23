@@ -9,6 +9,7 @@ import {
   formatElapsedTimer,
   formatRelativeSyncLabel,
   resolveCenteredSparklineWindow,
+  resolveDashboardBodyFatValue,
   resolveDashboardRestingHeartRateForDate,
   resolveDashboardSleepForDate,
 } from "@/modules/days/dashboard-presentation";
@@ -234,5 +235,53 @@ describe("dashboard recent-day presentation", () => {
       latestBpm: null,
       timestamp: null,
     });
+  });
+
+  it("resolves body fat from InBody-calibrated model first and falls back to scale when no InBody exists", () => {
+    const calibrated = new Map<string, number>([
+      ["2026-12-20", 17.3],
+      ["2026-12-21", 17.1],
+      ["2026-12-22", 16.9],
+    ]);
+
+    // Exact calibrated day
+    expect(resolveDashboardBodyFatValue({
+      hasInBodyAnchors: true,
+      calibratedSeries: calibrated,
+      selectedDate: "2026-12-21",
+      scaleBodyFatPercent: 21.4,
+    })).toEqual({ value: 17.1, source: "inbody-model" });
+
+    // Unmodeled today -> latest calibrated day on or before selectedDate
+    expect(resolveDashboardBodyFatValue({
+      hasInBodyAnchors: true,
+      calibratedSeries: calibrated,
+      selectedDate: "2026-12-23",
+      scaleBodyFatPercent: 21.0,
+    })).toEqual({ value: 16.9, source: "inbody-model" });
+
+    // Date before the earliest calibrated day -> falls back to scale
+    expect(resolveDashboardBodyFatValue({
+      hasInBodyAnchors: true,
+      calibratedSeries: calibrated,
+      selectedDate: "2026-11-15",
+      scaleBodyFatPercent: 22.8,
+    })).toEqual({ value: 22.8, source: "scale" });
+
+    // No InBody measurements at all -> uses scale body fat
+    expect(resolveDashboardBodyFatValue({
+      hasInBodyAnchors: false,
+      calibratedSeries: new Map(),
+      selectedDate: "2026-12-23",
+      scaleBodyFatPercent: 20.5,
+    })).toEqual({ value: 20.5, source: "scale" });
+
+    // Neither InBody nor scale -> null / none
+    expect(resolveDashboardBodyFatValue({
+      hasInBodyAnchors: false,
+      calibratedSeries: new Map(),
+      selectedDate: "2026-12-23",
+      scaleBodyFatPercent: null,
+    })).toEqual({ value: null, source: "none" });
   });
 });

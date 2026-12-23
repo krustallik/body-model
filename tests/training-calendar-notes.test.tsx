@@ -7,7 +7,8 @@ import {
   UpsertCalendarNoteSchema,
 } from "@/modules/training/training-calendar-note.schema";
 import { TrainingCalendarNoteService } from "@/modules/training/training-calendar-note.service";
-import type { TrainingCalendarNoteRepository } from "@/modules/training/training-calendar-note.repository";
+import { TrainingCalendarNoteRepository } from "@/modules/training/training-calendar-note.repository";
+import type { PrismaClient } from "@prisma/client";
 import { TrainingCalendarPanel } from "@/app/training/training-calendar-panel";
 
 vi.mock("@/i18n/i18n-provider", () => ({
@@ -46,6 +47,53 @@ describe("Training calendar notes schema and service", () => {
     const cleared = await service.saveNote(1, { date: "2026-12-22", note: "" });
     expect(cleared).toBeNull();
     expect(repo.deleteByDate).toHaveBeenCalledWith(1, "2026-12-22");
+
+    expect(await service.listNotes(1, { from: "2026-12-01", to: "2026-12-31" })).toEqual([]);
+    expect(repo.list).toHaveBeenCalledWith(1, { from: "2026-12-01", to: "2026-12-31" });
+    expect(await service.deleteNote(1, "2026-12-22")).toBe(true);
+  });
+
+  it("maps Prisma repository reads, upserts, and deletes cleanly", async () => {
+    const createdAt = new Date("2026-12-22T10:00:00.000Z");
+    const updatedAt = new Date("2026-12-22T11:00:00.000Z");
+    const findMany = vi.fn(async () => [{ id: 7, date: "2026-12-22", note: "Захворів", createdAt, updatedAt }]);
+    const upsert = vi.fn(async () => ({ id: 7, date: "2026-12-22", note: "Одужую", createdAt, updatedAt }));
+    const deleteMany = vi.fn()
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const mockPrisma = {
+      trainingCalendarNote: { findMany, upsert, deleteMany },
+    } as unknown as PrismaClient;
+
+    const repository = new TrainingCalendarNoteRepository(mockPrisma);
+
+    const all = await repository.list(5);
+    expect(all).toEqual([{
+      id: 7,
+      date: "2026-12-22",
+      note: "Захворів",
+      createdAt: "2026-12-22T10:00:00.000Z",
+      updatedAt: "2026-12-22T11:00:00.000Z",
+    }]);
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { profileId: 5 },
+    }));
+
+    await repository.list(5, { from: "2026-12-01", to: "2026-12-31" });
+    expect(findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { profileId: 5, date: { gte: "2026-12-01", lte: "2026-12-31" } },
+    }));
+
+    const saved = await repository.upsert(5, "2026-12-22", "Одужую");
+    expect(saved.note).toBe("Одужую");
+    expect(upsert).toHaveBeenCalledWith(expect.objectContaining({
+      where: { profileId_date: { profileId: 5, date: "2026-12-22" } },
+      create: { profileId: 5, date: "2026-12-22", note: "Одужую" },
+      update: { note: "Одужую" },
+    }));
+
+    expect(await repository.deleteByDate(5, "2026-12-22")).toBe(true);
+    expect(await repository.deleteByDate(5, "2026-12-22")).toBe(false);
   });
 });
 

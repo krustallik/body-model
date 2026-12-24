@@ -32,8 +32,9 @@ Needs the owner's order: it changes the server.
 
 ## Setup on the owner's computer
 
-Run `scripts/ops/pull-backup.ps1` once by hand, then add it to Task Scheduler as a daily task with "run as soon as
-possible after a missed start". It uses the existing `bodycast` SSH alias, checks the SHA-256 of the copy, and keeps the
+Run `scripts/ops/pull-backup.ps1` once by hand, then once with `-Register`: it adds a daily task at 12:00. The computer
+need not be on every day. A missed run starts when the computer is on again and takes the newest copy; the server makes its
+own copy every night either way. The script uses the existing `bodycast` SSH alias, checks the SHA-256 of the copy, and keeps the
 last seven copies and one per week for four weeks.
 
 ## Restoring

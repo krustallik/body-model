@@ -6,10 +6,19 @@ param(
   [string]$RemoteDirectory = "/var/backups/bodycast/daily",
   [string]$Directory = (Join-Path $env:USERPROFILE "Documents\bodycast-private\backups"),
   [int]$KeepDays = 7,
-  [int]$KeepWeeks = 4
+  [int]$KeepWeeks = 4,
+  # Adds the daily task instead of copying. A run missed while the computer was off starts once it is on again.
+  [switch]$Register
 )
 
 $ErrorActionPreference = "Stop"
+if ($Register) {
+  $action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`""
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 15)
+  Register-ScheduledTask -TaskName "BodyCast backup copy" -Trigger (New-ScheduledTaskTrigger -Daily -At "12:00") -Action $action -Settings $settings -Force | Out-Null
+  Write-Output "The daily task is set."
+  return
+}
 New-Item -ItemType Directory -Force -Path $Directory | Out-Null
 
 $newest = (ssh -o BatchMode=yes $Server "ls -1 $RemoteDirectory/bodycast-*.pgdump.enc | sort | tail -1")

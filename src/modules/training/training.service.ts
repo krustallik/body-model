@@ -1,16 +1,14 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
+import { isUniqueViolation } from "@/lib/db/unique-violation";
 import { requireProfileId } from "@/modules/profile/profile-scope";
-import { DEFAULT_TIME_ZONE, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
+import { isValidTimeZone } from "@/model/time-zone";
 import {
   ENTRY_MODE,
   EXERCISE_ORIGIN,
   MATCH_METHOD,
   MATCH_STATUS,
-  MATCH_THRESHOLDS,
   RESISTANCE,
-  recommendedResistanceTypeForCatalogStableKey,
   SESSION_STATUS,
   type ExerciseOrigin,
   type ResistanceType,
@@ -19,83 +17,62 @@ import {
 import {
   ActiveSessionExistsError,
   CatalogExerciseNotFoundError,
-  ExerciseHasSetsError,
   ProgramArchivedError,
   ProgramNotFoundError,
   ProgramVersionNotFoundError,
-  ResistanceChangeBlockedError,
-  SessionExerciseNotFoundError,
   SessionNotEditableError,
   SessionNotFoundError,
-  SetNotFoundError,
-  SetCreateOperationTombstonedError,
   SetCreateOperationUnresolvedError,
   SetValidationError,
   TrainingError,
-  TrainingConcurrentMutationError,
   WorkoutAlreadyMatchedError,
   WorkoutNotEligibleError,
   WorkoutNotFoundError,
 } from "./training.errors";
-import {
-  autoMatchExclusionReason,
-  isMatchableStrengthWorkoutType,
-  matchDiaryToWorkouts,
-} from "./training.matcher";
+import { isMatchableStrengthWorkoutType } from "./training.matcher";
 import { withSessionsOfSameTime } from "./late-watch-match";
-import { planProgramExerciseReconcile } from "./training.program-reconcile";
 import { normalizeProgramExercises, type ProgramExerciseDraft } from "./program-exercise-draft";
 import { trainingExerciseMappingSnapshotJsonV1 } from "./exercise-mapping-snapshot";
+import { TrainingRepository, StaleAccountingCandidateError, trainingRepository } from "./training.repository";
+import type { OrderedProgramExerciseWrite } from "./training-program.repository";
 import {
-  TrainingRepository,
-  StaleAccountingCandidateError,
-  trainingRepository,
-  type OrderedProgramExerciseWrite,
-} from "./training.repository";
-import type {
-  BulkCreateFromWorkoutsInput,
-  ChangeSessionProgramInput,
-  CreateManualRetrospectiveInput,
-  CreateFromWorkoutInput,
-  CreateProgramInput,
-  CreateSessionExerciseInput,
-  CreateSetInput,
-  DeleteSessionExerciseInput,
-  HistoricalWorkoutsQuery,
-  ManualMatchInput,
-  ReorderSessionExercisesInput,
-  UpdateProgramInput,
-  UpdateSessionExerciseInput,
-  UpdateSetInput,
-  UpdateCatalogLoadAccountingConfigInput,
+  type BulkCreateFromWorkoutsInput,
+  type CreateManualRetrospectiveInput,
+  type CreateFromWorkoutInput,
+  type CreateProgramInput,
+  type HistoricalWorkoutsQuery,
+  type UpdateProgramInput,
+  type UpdateCatalogLoadAccountingConfigInput,
+  setExecutionOverrideWriteSchema,
+  setOverrideMatchesResistanceCategory,
 } from "./training.schema";
-import { setExecutionOverrideWriteSchema, setOverrideMatchesResistanceCategory } from "./training.schema";
 import { validateSetFields } from "./training.set-validation";
 import {
   LEGACY_LOAD_INTERPRETATION_V1,
   catalogLoadConfigV2ForStableKey,
-  legacyLoadConfigForIdentityV1,
   loadConfigV1Schema,
   type LoadConfigV1,
 } from "./load-accounting-v1";
-import { settledWithoutWatch } from "./watch-match-wait";
-import {
-  listExperimentalStrengthEnergySessionsForWeightDate,
-} from "./experimental-strength-energy-shadow.service";
-import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
-import {
-  enqueueTrainingSourceChangeInTransaction,
-  type TrainingRefreshDeadlineMode,
-} from "./training-refresh-queue";
 import { sha256Canonical } from "./persisted-load-accounting-v1";
 import type {
   HistoricalStrengthWorkoutDto,
-  MatchCandidateDto,
   ProgramVersionSummaryDto,
   StrengthSessionDto,
   StrengthSetDto,
   TrainingProgramDto,
 } from "./training.types";
+import {
+  stableJson,
+  persistedJson,
+  legacyConfigForStableKey,
+  catalogResistanceType,
+  validatedProgramSnapshot,
+} from "./exercise-load-snapshot";
+import { TrainingMatchService } from "./training-match.service";
+import { TrainingSessionExerciseService } from "./training-session-exercise.service";
+import { TrainingSetService } from "./training-set.service";
+
+export { enqueueHealthStrengthRefreshForTraining } from "./health-strength-refresh";
 
 export type BulkCreateFromWorkoutsResult = {
   sessions: StrengthSessionDto[];
@@ -104,189 +81,22 @@ export type BulkCreateFromWorkoutsResult = {
   rejected: Array<{ workoutId: number; error: string }>;
 };
 
-function isUniqueViolation(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-}
-
-/** Refreshes each affected strength session through the full dependency/fence lifecycle after a weight-source edit. */
-/** Materialize every changed Health-derived strength input before one shared replay. */
-/** Hand Health-derived strength candidates to the existing durable Training owner while its generation is pending. */
-export async function enqueueHealthStrengthRefreshForTraining(input: {
-  dates: readonly { date: string; weightSourceChanged?: boolean }[];
-  sessionIds: readonly number[];
-  eventInstants: readonly string[];
-  profileId: number;
-  sourceRefreshGeneration?: number;
-}): Promise<number[]> {
-  const sessionIds = new Set(input.sessionIds);
-  const weightDates = input.dates.filter(({ weightSourceChanged }) => weightSourceChanged === true);
-  const sessionsByWeightDate = new Map<string, number[]>();
-  for (const { date } of weightDates) {
-    const ids = await listExperimentalStrengthEnergySessionsForWeightDate({
-      date, profileId: input.profileId, refreshHistoricalAsOfFallback: true,
-    });
-    sessionsByWeightDate.set(date, ids);
-    for (const id of ids) sessionIds.add(id);
-  }
-  const affectedSessionIds = [...sessionIds].sort((left, right) => left - right);
-  if (affectedSessionIds.length === 0) return [];
-  const eventInstants = [...new Set(input.eventInstants)].sort();
-  await prisma.$transaction(async (tx) => {
-    let existingHealthRefreshEvidence: Array<{
-      affectedSessionIds: number[];
-      oldEventInstants: unknown;
-      newEventInstants: unknown;
-      oldModelDates: string[];
-      newModelDates: string[];
-    }> = [];
-    if (Number.isSafeInteger(input.sourceRefreshGeneration) && (input.sourceRefreshGeneration ?? 0) > 0) {
-      // The same Health queue generation can be retried while Training is
-      // replaying. Serialize the evidence check with source writers so that
-      // an identical handoff does not increment Training's generation and
-      // revoke its in-flight lease on every Health retry.
-      await new PhysiologyV7PersistenceRepository(tx).lockProfile(input.profileId);
-      existingHealthRefreshEvidence = await tx.$queryRaw<typeof existingHealthRefreshEvidence>`
-        SELECT "affectedSessionIds", "oldEventInstants", "newEventInstants", "oldModelDates", "newModelDates"
-        FROM "TrainingSourceChange"
-        WHERE "profileId" = ${input.profileId}
-          AND "operationKind" = 'health-strength-input-refresh'
-          AND "newSourceIdentity"->>'healthSyncRefreshGeneration' = ${String(input.sourceRefreshGeneration)}
-      `;
-    }
-    const alreadyEnqueued = (evidence: {
-      affectedSessionIds: readonly number[];
-      oldEventInstants?: readonly string[];
-      newEventInstants?: readonly string[];
-      oldModelDates: readonly string[];
-      newModelDates: readonly string[];
-    }) => existingHealthRefreshEvidence.some((existing) => {
-      const sortedNumbers = (values: readonly number[]) => [...values].sort((left, right) => left - right);
-      const sortedStrings = (values: readonly string[]) => [...values].sort();
-      return JSON.stringify(sortedNumbers(existing.affectedSessionIds))
-          === JSON.stringify(sortedNumbers(evidence.affectedSessionIds))
-        && JSON.stringify(existing.oldEventInstants ?? null) === JSON.stringify(evidence.oldEventInstants ?? null)
-        && JSON.stringify(existing.newEventInstants ?? null) === JSON.stringify(evidence.newEventInstants ?? null)
-        && JSON.stringify(sortedStrings(existing.oldModelDates)) === JSON.stringify(sortedStrings(evidence.oldModelDates))
-        && JSON.stringify(sortedStrings(existing.newModelDates)) === JSON.stringify(sortedStrings(evidence.newModelDates));
-    });
-    const rememberEvidence = (evidence: {
-      affectedSessionIds: readonly number[];
-      oldEventInstants?: readonly string[];
-      newEventInstants?: readonly string[];
-      oldModelDates: readonly string[];
-      newModelDates?: readonly string[];
-    }) => existingHealthRefreshEvidence.push({
-      affectedSessionIds: [...evidence.affectedSessionIds],
-      oldEventInstants: evidence.oldEventInstants ?? null,
-      newEventInstants: evidence.newEventInstants ?? null,
-      oldModelDates: [...evidence.oldModelDates],
-      newModelDates: [...(evidence.newModelDates ?? [])],
-    });
-    const healthSourceIdentity = Number.isSafeInteger(input.sourceRefreshGeneration)
-      && (input.sourceRefreshGeneration ?? 0) > 0
-      ? { healthSyncRefreshGeneration: input.sourceRefreshGeneration! }
-      : undefined;
-    if (input.sessionIds.length > 0) {
-      const evidence = {
-        profileId: input.profileId,
-        operationKind: "health-strength-input-refresh",
-        affectedSessionIds: input.sessionIds,
-        publicationBlockSourceKeys: input.sessionIds.map(String),
-        oldEventInstants: eventInstants,
-        newEventInstants: eventInstants,
-        oldModelDates: [],
-        newModelDates: [],
-        deadlineMode: "health-fast",
-        ...(healthSourceIdentity === undefined ? {} : { newSourceIdentity: healthSourceIdentity }),
-      } as const;
-      if (healthSourceIdentity === undefined || !alreadyEnqueued(evidence)) {
-        await enqueueTrainingSourceChangeInTransaction(tx, evidence);
-        rememberEvidence(evidence);
-      }
-    }
-    // Keep each changed weight date paired with only the sessions whose
-    // accounting can depend on that observation. The worker consumes these
-    // durable rows within the same coalesced generation range.
-    for (const [date, ids] of [...sessionsByWeightDate].sort(([left], [right]) => left.localeCompare(right))) {
-      if (ids.length === 0) continue;
-      const evidence = {
-        profileId: input.profileId,
-        operationKind: "health-strength-input-refresh",
-        affectedSessionIds: ids,
-        publicationBlockSourceKeys: ids.map(String),
-        oldModelDates: [date],
-        newModelDates: [date],
-        deadlineMode: "health-fast",
-        ...(healthSourceIdentity === undefined ? {} : { newSourceIdentity: healthSourceIdentity }),
-      } as const;
-      if (healthSourceIdentity === undefined || !alreadyEnqueued(evidence)) {
-        await enqueueTrainingSourceChangeInTransaction(tx, evidence);
-        rememberEvidence(evidence);
-      }
-    }
-  });
-  return affectedSessionIds;
-}
-
-/** Calendar date of the linked Garmin workout, used only as a rebuild hint. */
-/** Diary sessions remain editable after completion or cancellation; only unknown states are frozen. */
-function assertSessionEditable(status: string): void {
-  if (
-    status !== SESSION_STATUS.ACTIVE
-    && status !== SESSION_STATUS.COMPLETED
-    && status !== SESSION_STATUS.CANCELLED
-  ) {
-    throw new SessionNotEditableError();
-  }
-}
-
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-function persistedJson(config: LoadConfigV1 | null): Prisma.InputJsonValue | null {
-  return config === null ? null : JSON.parse(JSON.stringify(config)) as Prisma.InputJsonValue;
-}
-
-function legacyConfigForStableKey(stableKey: string | null): LoadConfigV1 | null {
-  if (!stableKey) return null;
-  const resolved = legacyLoadConfigForIdentityV1({ status: "known-legacy", stableKey });
-  return resolved.config ?? null;
-}
-
-function catalogResistanceType(stableKey: string | null, config: LoadConfigV1 | null): ResistanceType {
-  if (stableKey !== null) return recommendedResistanceTypeForCatalogStableKey(stableKey);
-  switch (config?.resistanceType) {
-    case "band-nominal": return RESISTANCE.RESISTANCE_BAND;
-    case "bodyweight": return RESISTANCE.BODYWEIGHT;
-    default: return RESISTANCE.EXTERNAL_WEIGHT;
-  }
-}
-
-function validatedProgramSnapshot(value: unknown, stableKey: string | null): LoadConfigV1 | null {
-  if (value === null || value === undefined) return legacyConfigForStableKey(stableKey);
-  const parsed = loadConfigV1Schema.safeParse(value);
-  if (!parsed.success) throw new SetValidationError("stored program load accounting snapshot is invalid");
-  return parsed.data;
-}
-
 export class TrainingService {
+  private readonly matching: TrainingMatchService;
+  private readonly sessionExercises: TrainingSessionExerciseService;
+  private readonly sets: TrainingSetService;
+
   constructor(
     private readonly db: PrismaClient = prisma,
     private readonly repo: TrainingRepository = new TrainingRepository(db),
-  ) {}
-
-  async getSetCreateOperation(
-    operationId: string,
-    profileId: number,
-    payloadDigest?: string,
   ) {
-    return this.repo.resolveSetCreateOperation({ profileId, operationId, payloadDigest });
+    this.matching = new TrainingMatchService(db, repo);
+    this.sessionExercises = new TrainingSessionExerciseService(repo);
+    this.sets = new TrainingSetService(repo);
+  }
+
+  getSetCreateOperation(...args: Parameters<TrainingSetService["getSetCreateOperation"]>) {
+    return this.sets.getSetCreateOperation(...args);
   }
 
   listCatalog(options: { includeInactive?: boolean; profileId: number }) {
@@ -404,24 +214,8 @@ export class TrainingService {
     return this.repo.getSession(sessionId, profileId);
   }
 
-  async getSetForSession(sessionId: number, setId: number, profileId: number): Promise<StrengthSetDto | null> {
-    const set = await this.repo.findSetForSession(setId, sessionId, profileId);
-    if (!set) return null;
-    return {
-      id: set.id,
-      sessionExerciseId: set.sessionExercise.id,
-      setNumber: set.setNumber,
-      reps: set.reps,
-      weightKg: set.weightKg?.toNumber() ?? null,
-      bandNominalResistanceKg: set.bandNominalResistanceKg?.toNumber() ?? null,
-      rir: set.rir,
-      restBeforeSeconds: set.restBeforeSeconds,
-      comment: set.comment ?? null,
-      completedAt: set.completedAt?.toISOString() ?? null,
-      createdAt: set.createdAt.toISOString(),
-      updatedAt: set.updatedAt.toISOString(),
-      loadAccountingOverride: set.loadAccountingOverride ?? null,
-    };
+  getSetForSession(...args: Parameters<TrainingSetService["getSetForSession"]>) {
+    return this.sets.getSetForSession(...args);
   }
 
   async materializeSessionAccounting(
@@ -888,459 +682,40 @@ export class TrainingService {
     }
   }
 
-  /**
-   * Reassign a historical session to a different program/version.
-   * Matching exercises keep their recorded sets; unmatched ones survive as
-   * EXTRA. Nothing is ever deleted and the template is not modified.
-   */
-  async changeSessionProgram(
-    sessionId: number,
-    input: ChangeSessionProgramInput,
-    profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.findSessionForEdit(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    assertSessionEditable(session.status);
-    if (session.programId === null || session.programVersionId === null) {
-      throw new SetValidationError("dynamic sessions cannot be reassigned to a program");
-    }
-
-    const program = await this.repo.loadProgramVersion({
-      programId: input.programId,
-      programVersionId: input.programVersionId ?? null,
-      profileId,
-    });
-    if (!program) throw new ProgramNotFoundError();
-    if (!program.version) throw new ProgramVersionNotFoundError();
-
-    if (session.programId === program.id && session.programVersionId === program.version.id) {
-      return this.requireSession(sessionId, profileId);
-    }
-
-    const plan = planProgramExerciseReconcile(
-      session.exercises.map((exercise) => ({
-        id: exercise.id,
-        sourceExerciseCatalogId: exercise.sourceExerciseCatalogId,
-        snapshotExerciseName: exercise.snapshotExerciseName,
-        sortOrder: exercise.sortOrder,
-        plannedSets: exercise.plannedSets,
-        plannedRepsMin: exercise.plannedRepsMin,
-        plannedRepsMax: exercise.plannedRepsMax,
-        plannedRir: exercise.plannedRir,
-        resistanceType: exercise.resistanceType as ResistanceType,
-        origin: exercise.origin as ExerciseOrigin,
-        setCount: exercise._count.sets,
-      })),
-      program.version.exercises.map((exercise) => ({
-        sourceExerciseCatalogId: exercise.exerciseCatalog.id,
-        snapshotExerciseName: exercise.exerciseCatalog.name,
-        sortOrder: exercise.sortOrder,
-        plannedSets: exercise.plannedSets,
-        plannedRepsMin: exercise.plannedRepsMin,
-        plannedRepsMax: exercise.plannedRepsMax,
-        plannedRir: exercise.plannedRir,
-        resistanceType: exercise.resistanceType as ResistanceType,
-        muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1(exercise.exerciseCatalog.stableKey),
-        loadAccountingConfigSnapshot: validatedProgramSnapshot(
-          exercise.loadAccountingConfigSnapshot,
-          exercise.exerciseCatalog.stableKey,
-        ),
-      })),
-    );
-
-    await this.repo.changeSessionProgram({
-      sessionId,
-      profileId,
-      fromProgramId: session.programId,
-      fromProgramVersionId: session.programVersionId,
-      toProgramId: program.id,
-      toProgramVersionId: program.version.id,
-      plan,
-    });
-
-    return this.requireSession(sessionId, profileId);
+  changeSessionProgram(...args: Parameters<TrainingSessionExerciseService["changeSessionProgram"]>) {
+    return this.sessionExercises.changeSessionProgram(...args);
   }
 
-  async addSessionExercise(
-    sessionId: number,
-    input: CreateSessionExerciseInput,
-    profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.findSessionForEdit(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    assertSessionEditable(session.status);
-
-    if (session.programId === null ? input.plannedSets !== 0 : input.plannedSets === 0) {
-      throw new SetValidationError(
-        session.programId === null
-          ? "dynamic session exercises do not have planned set counts"
-          : "programmed session exercises require a positive planned set count",
-      );
-    }
-
-    const [catalog] = await this.repo.findCatalogByIds([input.catalogId], profileId);
-    if (!catalog) throw new CatalogExerciseNotFoundError();
-
-    const stored = catalog.currentLoadAccountingConfig?.configuration ?? null;
-    let config: LoadConfigV1 | null = null;
-    if (stored !== null) {
-      const parsed = loadConfigV1Schema.safeParse(stored);
-      if (!parsed.success || parsed.data.configVersion !== catalog.currentLoadAccountingConfig?.configVersion) {
-        throw new SetValidationError("stored load accounting configuration is invalid");
-      }
-      config = parsed.data;
-    } else {
-      config = catalogLoadConfigV2ForStableKey(catalog.stableKey) ?? legacyConfigForStableKey(catalog.stableKey);
-    }
-    const category = catalogResistanceType(catalog.stableKey, config);
-    if (input.resistanceType !== undefined && input.resistanceType !== category) {
-      throw new SetValidationError("exercise resistance category must match its catalog entry");
-    }
-    const expectedAccountingType = category === RESISTANCE.RESISTANCE_BAND ? "band-nominal"
-      : category === RESISTANCE.EXTERNAL_WEIGHT ? "external" : "bodyweight";
-    if (stored === null && config?.resistanceType !== expectedAccountingType) {
-      config = catalogLoadConfigV2ForStableKey(catalog.stableKey);
-    }
-    if (config && config.resistanceType !== expectedAccountingType) {
-      throw new SetValidationError("catalog category and load accounting configuration do not match");
-    }
-
-    await this.repo.addSessionExercise({
-      profileId,
-      sessionId,
-      sourceExerciseCatalogId: catalog.id,
-      snapshotExerciseName: catalog.name,
-      plannedSets: input.plannedSets,
-      resistanceType: category,
-      origin: EXERCISE_ORIGIN.EXTRA,
-      muscleMappingSnapshot: trainingExerciseMappingSnapshotJsonV1(catalog.stableKey),
-      loadAccountingConfigSnapshot: persistedJson(config),
-      order: input.order,
-      orderedExerciseIds: session.exercises.map((exercise) => exercise.id),
-    });
-
-    return this.requireSession(sessionId, profileId);
+  addSessionExercise(...args: Parameters<TrainingSessionExerciseService["addSessionExercise"]>) {
+    return this.sessionExercises.addSessionExercise(...args);
   }
 
-  async updateSessionExercise(
-    sessionId: number,
-    exerciseId: number,
-    input: UpdateSessionExerciseInput,
-    profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.findSessionForEdit(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    assertSessionEditable(session.status);
-    if (input.plannedSets !== undefined
-      && (session.programId === null ? input.plannedSets !== 0 : input.plannedSets === 0)) {
-      throw new SetValidationError(
-        session.programId === null
-          ? "dynamic session exercises do not have planned set counts"
-          : "programmed session exercises require a positive planned set count",
-      );
-    }
-
-    const exercise = await this.repo.findSessionExerciseDetail(sessionId, exerciseId, profileId);
-    if (!exercise) throw new SessionExerciseNotFoundError();
-    if (input.resistanceType !== undefined && input.resistanceType !== exercise.resistanceType
-        && !input.confirmResistanceChange) {
-      throw new ResistanceChangeBlockedError();
-    }
-
-    await this.repo.updateSessionExercise({
-      profileId,
-      sessionId,
-      exerciseId,
-      plannedSets: input.plannedSets,
-      expectedAccountingInputRevision: session.accountingInputRevision,
-      order: input.order,
-      orderedExerciseIds: session.exercises.map((item) => item.id),
-    });
-
-    return this.requireSession(sessionId, profileId);
+  updateSessionExercise(...args: Parameters<TrainingSessionExerciseService["updateSessionExercise"]>) {
+    return this.sessionExercises.updateSessionExercise(...args);
   }
 
-  async deleteSessionExercise(
-    sessionId: number,
-    exerciseId: number,
-    input: DeleteSessionExerciseInput = {},
-    profileId: number,
-  ): Promise<StrengthSessionDto> {
-    // Kept for API compatibility; confirmation never authorizes set deletion.
-    void input;
-    const session = await this.repo.findSessionForEdit(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    assertSessionEditable(session.status);
-
-    const exercise = await this.repo.findSessionExerciseDetail(sessionId, exerciseId, profileId);
-    if (!exercise) {
-      throw new SessionExerciseNotFoundError();
-    }
-    // Recorded set rows are immutable history and are never cascade-deleted.
-    if (exercise.sets.length > 0) throw new ExerciseHasSetsError();
-
-    await this.repo.deleteSessionExercise({
-      profileId,
-      sessionId,
-      exerciseId,
-      orderedExerciseIds: session.exercises.map((item) => item.id),
-    });
-
-    return this.requireSession(sessionId, profileId);
+  deleteSessionExercise(...args: Parameters<TrainingSessionExerciseService["deleteSessionExercise"]>) {
+    return this.sessionExercises.deleteSessionExercise(...args);
   }
 
-  async reorderSessionExercises(
-    sessionId: number,
-    input: ReorderSessionExercisesInput,
-    profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.findSessionForEdit(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    assertSessionEditable(session.status);
-
-    const existing = session.exercises.map((exercise) => exercise.id);
-    const requested = input.exerciseIds;
-    const isCompletePermutation =
-      requested.length === existing.length
-      && new Set(requested).size === requested.length
-      && requested.every((id) => existing.includes(id));
-    if (!isCompletePermutation) throw new SessionExerciseNotFoundError();
-
-    await this.repo.reorderSessionExercises({
-      profileId,
-      sessionId,
-      orderedExerciseIds: requested,
-    });
-
-    return this.requireSession(sessionId, profileId);
+  reorderSessionExercises(...args: Parameters<TrainingSessionExerciseService["reorderSessionExercises"]>) {
+    return this.sessionExercises.reorderSessionExercises(...args);
   }
 
-  async createSet(
-    sessionId: number,
-    exerciseId: number,
-    input: CreateSetInput,
-    profileId: number,
-    operationId?: string,
-  ): Promise<StrengthSetDto> {
-    const resolvedOperationId = operationId ?? randomUUID();
-    const explicitOperationId = operationId !== undefined;
-    const payloadDigest = sha256Canonical({
-      version: input.restBeforeSeconds === undefined ? 1 : 2,
-      sessionId,
-      exerciseId,
-      requestedSetNumber: input.setNumber ?? null,
-      reps: input.reps,
-      weightKg: input.weightKg ?? null,
-      bandNominalResistanceKg: input.bandNominalResistanceKg ?? null,
-      rir: input.rir ?? null,
-      ...(input.restBeforeSeconds === undefined ? {} : { restBeforeSeconds: input.restBeforeSeconds }),
-      comment: input.comment?.trim() || null,
-      completedAt: input.completedAt ?? null,
-      loadAccountingOverride: input.loadAccountingOverride ?? null,
-    });
-    const prior = await this.repo.resolveSetCreateOperation({
-      profileId, operationId: resolvedOperationId, payloadDigest, sessionId, exerciseId,
-    });
-    if (prior.state === "COMMITTED") return prior.set;
-    if (prior.state === "TOMBSTONED") throw new SetCreateOperationTombstonedError();
-    if (prior.state === "REJECTED") throw new TrainingConcurrentMutationError();
-    if (prior.state === "PENDING") throw new SetCreateOperationUnresolvedError();
-
-    const exercise = await this.repo.findSessionExercise(sessionId, exerciseId, profileId);
-    if (!exercise) throw new SessionExerciseNotFoundError();
-    if (
-      exercise.session.status !== SESSION_STATUS.ACTIVE
-      && exercise.session.status !== SESSION_STATUS.COMPLETED
-      && exercise.session.status !== SESSION_STATUS.CANCELLED
-    ) {
-      throw new SessionNotFoundError();
-    }
-
-    const validated = validateSetFields(exercise.resistanceType as ResistanceType, {
-      reps: input.reps,
-      weightKg: input.weightKg ?? null,
-      bandNominalResistanceKg: input.bandNominalResistanceKg ?? null,
-      rir: input.rir === undefined ? null : input.rir,
-    });
-    if (!validated.ok) {
-      if (explicitOperationId) {
-        const rejection = await this.repo.rejectSetCreateOperation({
-          profileId,
-          operationId: resolvedOperationId,
-          payloadDigest,
-          sessionId,
-          exerciseId,
-        });
-        if (rejection.state === "COMMITTED") return rejection.set;
-        if (rejection.state === "TOMBSTONED") throw new SetCreateOperationTombstonedError();
-        if (rejection.state === "PENDING") throw new SetCreateOperationUnresolvedError();
-      }
-      throw new SetValidationError(validated.message);
-    }
-    const override = input.loadAccountingOverride === undefined || input.loadAccountingOverride === null
-      ? null
-      : setExecutionOverrideWriteSchema.safeParse(input.loadAccountingOverride);
-    if (override !== null && !override.success) throw new SetValidationError("invalid load accounting override");
-    if (override !== null && override.success
-        && !setOverrideMatchesResistanceCategory(override.data, exercise.resistanceType as ResistanceType)) {
-      throw new SetValidationError("load accounting override does not match the exercise category");
-    }
-
-    try {
-      const created = await this.repo.createSet({
-        profileId,
-        operationId: resolvedOperationId,
-        payloadDigest,
-        sessionId,
-        sessionExerciseId: exercise.id,
-        expectedSessionStatus: exercise.session.status,
-        expectedEntryMode: exercise.session.entryMode,
-        expectedResistanceType: exercise.resistanceType as ResistanceType,
-        reps: validated.reps,
-        weightKg: validated.weightKg,
-        bandNominalResistanceKg: validated.bandNominalResistanceKg,
-        rir: validated.rir,
-        restBeforeSeconds: input.restBeforeSeconds,
-        comment: input.comment === undefined ? undefined : input.comment,
-        completedAt: input.completedAt
-          ? new Date(input.completedAt)
-          : exercise.session.entryMode === ENTRY_MODE.MANUAL_RETROSPECTIVE ? null : new Date(),
-        loadAccountingOverride: override === null ? null : JSON.parse(JSON.stringify(override.data)) as Prisma.InputJsonValue,
-      });
-      if (created === null) throw new SetCreateOperationTombstonedError();
-      if ("state" in created) throw new TrainingConcurrentMutationError();
-      return created;
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        const resolved = await this.repo.resolveSetCreateOperation({
-          profileId, operationId: resolvedOperationId, payloadDigest, sessionId, exerciseId,
-        });
-        if (resolved.state === "COMMITTED") return resolved.set;
-        if (resolved.state === "TOMBSTONED") throw new SetCreateOperationTombstonedError();
-        if (resolved.state === "REJECTED") throw new TrainingConcurrentMutationError();
-        if (resolved.state === "PENDING") throw new SetCreateOperationUnresolvedError();
-        throw new SetValidationError("setNumber already exists for this exercise");
-      }
-      throw error;
-    }
+  createSet(...args: Parameters<TrainingSetService["createSet"]>) {
+    return this.sets.createSet(...args);
   }
 
-  async updateSet(
-    sessionId: number,
-    setId: number,
-    input: UpdateSetInput,
-    profileId: number,
-  ): Promise<StrengthSetDto> {
-    const existing = await this.repo.findSetForSession(setId, sessionId, profileId);
-    if (!existing) throw new SetNotFoundError();
-    if (
-      existing.sessionExercise.session.status !== SESSION_STATUS.ACTIVE
-      && existing.sessionExercise.session.status !== SESSION_STATUS.COMPLETED
-      && existing.sessionExercise.session.status !== SESSION_STATUS.CANCELLED
-    ) {
-      throw new SessionNotFoundError();
-    }
-
-    const nextReps = input.reps ?? existing.reps;
-    const nextWeight =
-      input.weightKg !== undefined
-        ? input.weightKg
-        : existing.weightKg === null
-          ? null
-          : existing.weightKg.toNumber();
-    const nextBand =
-      input.bandNominalResistanceKg !== undefined
-        ? input.bandNominalResistanceKg
-        : existing.bandNominalResistanceKg === null
-          ? null
-          : existing.bandNominalResistanceKg.toNumber();
-    const nextRir = input.rir !== undefined ? input.rir : existing.rir;
-
-    const validated = validateSetFields(
-      existing.sessionExercise.resistanceType as ResistanceType,
-      {
-        reps: nextReps,
-        weightKg: nextWeight,
-        bandNominalResistanceKg: nextBand,
-        rir: nextRir,
-      },
-    );
-    if (!validated.ok) throw new SetValidationError(validated.message);
-    const override = input.loadAccountingOverride === undefined
-      ? undefined
-      : input.loadAccountingOverride === null
-        ? null
-        : setExecutionOverrideWriteSchema.safeParse(input.loadAccountingOverride);
-    if (override !== undefined && override !== null && !override.success) {
-      throw new SetValidationError("invalid load accounting override");
-    }
-    if (override !== undefined && override !== null && override.success
-        && !setOverrideMatchesResistanceCategory(override.data, existing.sessionExercise.resistanceType as ResistanceType)) {
-      throw new SetValidationError("load accounting override does not match the exercise category");
-    }
-
-    const updated = await this.repo.updateSet({
-      setId,
-      sessionId,
-      profileId,
-      ...(input.reps === undefined ? {} : { reps: validated.reps }),
-      ...(input.weightKg === undefined ? {} : { weightKg: validated.weightKg }),
-      ...(input.bandNominalResistanceKg === undefined
-        ? {}
-        : { bandNominalResistanceKg: validated.bandNominalResistanceKg }),
-      ...(input.rir === undefined ? {} : { rir: validated.rir }),
-      ...(input.restBeforeSeconds === undefined ? {} : { restBeforeSeconds: input.restBeforeSeconds }),
-      comment: input.comment,
-      completedAt:
-        input.completedAt === undefined
-          ? undefined
-          : input.completedAt === null
-            ? null
-            : new Date(input.completedAt),
-      loadAccountingOverride: override === undefined || override === null
-        ? override
-        : JSON.parse(JSON.stringify(override.data)) as Prisma.InputJsonValue,
-    });
-    if (!updated) throw new SetNotFoundError();
-    return updated;
+  updateSet(...args: Parameters<TrainingSetService["updateSet"]>) {
+    return this.sets.updateSet(...args);
   }
 
-  async deleteSet(
-    sessionId: number,
-    setId: number,
-    profileId: number,
-  ): Promise<{ deleted: true }> {
-    const existing = await this.repo.findSetForSession(setId, sessionId, profileId);
-    if (!existing) {
-      const session = await this.repo.getSession(sessionId, profileId);
-      if (!session) throw new SessionNotFoundError();
-      if (session.status !== SESSION_STATUS.COMPLETED) throw new SetNotFoundError();
-      throw new SetNotFoundError();
-    }
-    if (
-      existing.sessionExercise.session.status !== SESSION_STATUS.ACTIVE
-      && existing.sessionExercise.session.status !== SESSION_STATUS.COMPLETED
-      && existing.sessionExercise.session.status !== SESSION_STATUS.CANCELLED
-    ) {
-      throw new SessionNotFoundError();
-    }
-    await this.repo.deleteSet(setId, sessionId, profileId);
-    return { deleted: true };
+  deleteSet(...args: Parameters<TrainingSetService["deleteSet"]>) {
+    return this.sets.deleteSet(...args);
   }
 
-  async getExerciseHistory(
-    sessionId: number,
-    exerciseId: number,
-    profileId: number,
-  ) {
-    const exercise = await this.repo.findSessionExercise(sessionId, exerciseId, profileId);
-    if (!exercise) throw new SessionExerciseNotFoundError();
-    return this.repo.listExerciseHistory({
-      profileId,
-      excludeSessionId: sessionId,
-      catalogId: exercise.sourceExerciseCatalogId,
-      snapshotExerciseName: exercise.snapshotExerciseName,
-    });
+  getExerciseHistory(...args: Parameters<TrainingSetService["getExerciseHistory"]>) {
+    return this.sets.getExerciseHistory(...args);
   }
 
   async finishSession(
@@ -1373,7 +748,7 @@ export class TrainingService {
         && session.matchMethod !== MATCH_METHOD.MANUAL
         && session.entryMode !== ENTRY_MODE.RETROSPECTIVE
       ) {
-        await this.tryAutoMatchSession(sessionId, profileId);
+        await this.matching.tryAutoMatchSession(sessionId, profileId);
       }
       await this.repo.materializeAccounting({ sessionId, profileId, mode: "ordinary" });
       const refreshed = await this.repo.getSession(sessionId, profileId);
@@ -1392,7 +767,7 @@ export class TrainingService {
       idempotencyKey: `finish:${sessionId}:${session.updatedAt}`,
       finalizeAt: new Date(),
     });
-    await this.tryAutoMatchSession(sessionId, profileId);
+    await this.matching.tryAutoMatchSession(sessionId, profileId);
     await this.repo.materializeAccounting({ sessionId, profileId, mode: "ordinary" });
     const refreshed = await this.repo.getSession(sessionId, profileId);
     if (!refreshed) throw new SessionNotFoundError();
@@ -1456,321 +831,32 @@ export class TrainingService {
     return this.repo.countRecentSessions(profileId);
   }
 
-  listMatchAttention(options: { limit?: number; offset?: number; profileId: number }) {
-    return this.repo.listMatchAttention({
-      profileId: requireProfileId(options.profileId),
-      limit: options.limit,
-      offset: options.offset,
-      longPendingBefore: new Date(Date.now() - MATCH_THRESHOLDS.longPendingMs),
-    });
+  listMatchAttention(...args: Parameters<TrainingMatchService["listMatchAttention"]>) {
+    return this.matching.listMatchAttention(...args);
   }
 
-  countMatchAttention(profileId: number) {
-    return this.repo.countMatchAttention({
-      profileId,
-      longPendingBefore: new Date(Date.now() - MATCH_THRESHOLDS.longPendingMs),
-    });
+  countMatchAttention(...args: Parameters<TrainingMatchService["countMatchAttention"]>) {
+    return this.matching.countMatchAttention(...args);
   }
 
-  /** Finalize old Garmin waits through the same fenced write path as a manual no-match. */
-  async expirePendingMatchWaits(profileId: number, now = new Date(), timeoutMs: number = MATCH_THRESHOLDS.pendingMatchTimeoutMs): Promise<number> {
-    profileId = requireProfileId(profileId);
-    const before = new Date(now.getTime() - timeoutMs);
-    const sessionIds = await this.repo.listExpiredPendingMatchSessionIds(profileId, before);
-    let expired = 0;
-    for (const sessionId of sessionIds) {
-      try {
-        await this.repo.applyMatchResult({
-          profileId,
-          sessionId,
-          matchStatus: MATCH_STATUS.UNMATCHED,
-          matchMethod: MATCH_METHOD.AUTO,
-          matchedWorkoutId: null,
-          matchedAt: now,
-          expectedCurrentMatch: {
-            matchStatus: MATCH_STATUS.PENDING,
-            matchMethod: null,
-            matchedWorkoutId: null,
-          },
-          pendingMatchExpiryBefore: before,
-        });
-        await this.repo.materializeAccounting({ sessionId, profileId, mode: "ordinary" });
-        expired += 1;
-      } catch (error) {
-        // A late Garmin match or user action won the profile-locked race.
-        if (error instanceof TrainingConcurrentMutationError) continue;
-        throw error;
-      }
-    }
-    return expired;
+  expirePendingMatchWaits(...args: Parameters<TrainingMatchService["expirePendingMatchWaits"]>) {
+    return this.matching.expirePendingMatchWaits(...args);
   }
 
-  async listMatchCandidates(
-    sessionId: number,
-    profileId: number,
-  ): Promise<MatchCandidateDto[]> {
-    const session = await this.repo.getSession(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    // Retrospective sessions have no live interval to search around; their
-    // workout link is chosen explicitly, so there are no fuzzy candidates.
-    if (session.webStartedAt === null) return [];
-    const startAt = new Date(session.webStartedAt);
-    const endAt = new Date(session.webEndedAt ?? session.webStartedAt);
-    const rows = await this.repo.findWorkoutsNearInterval({
-      profileId,
-      startAt,
-      endAt,
-      padMs: MATCH_THRESHOLDS.maxStartDeltaMs,
-    });
-    return this.repo
-      .toMatchCandidateDtos(rows, sessionId)
-      .filter((candidate) => isMatchableStrengthWorkoutType(candidate.type))
-      .filter((candidate) => candidate.id !== session.matchedWorkoutId)
-      .filter((candidate) => !candidate.alreadyMatched);
+  listMatchCandidates(...args: Parameters<TrainingMatchService["listMatchCandidates"]>) {
+    return this.matching.listMatchCandidates(...args);
   }
 
-  async manualMatch(
-    sessionId: number,
-    input: ManualMatchInput,
-    profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.getSession(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    if (session.status !== SESSION_STATUS.COMPLETED) {
-      throw new SessionNotFoundError();
-    }
-    if ("action" in input) {
-      if (input.action !== "resume-pending"
-          || session.entryMode !== ENTRY_MODE.LIVE
-          || session.matchStatus !== MATCH_STATUS.UNMATCHED
-          || session.matchMethod !== MATCH_METHOD.MANUAL
-          || session.matchedWorkoutId !== null) {
-        throw new SessionNotEditableError();
-      }
-      await this.repo.applyMatchResult({
-        profileId,
-        sessionId,
-        matchStatus: MATCH_STATUS.PENDING,
-        matchMethod: null,
-        matchedWorkoutId: null,
-        matchedAt: null,
-        expectedCurrentMatch: {
-          matchStatus: MATCH_STATUS.UNMATCHED,
-          matchMethod: MATCH_METHOD.MANUAL,
-          matchedWorkoutId: null,
-        },
-      });
-    } else if (input.workoutId === null) {
-      await this.repo.applyMatchResult({
-        profileId,
-        sessionId,
-        matchStatus: MATCH_STATUS.UNMATCHED,
-        matchMethod: MATCH_METHOD.MANUAL,
-        matchedWorkoutId: null,
-        matchedAt: new Date(),
-      });
-    } else {
-      const workout = await this.repo.findWorkoutById(input.workoutId, profileId);
-      if (!workout) throw new WorkoutNotEligibleError("workout not found");
-      if (!isMatchableStrengthWorkoutType(workout.type)) {
-        throw new WorkoutNotEligibleError();
-      }
-      if (workout.matchedDiarySession && workout.matchedDiarySession.id !== sessionId) {
-        throw new WorkoutAlreadyMatchedError();
-      }
-
-      try {
-        await this.repo.applyMatchResult({
-          profileId,
-          sessionId,
-          matchStatus: MATCH_STATUS.MATCHED,
-          matchMethod: MATCH_METHOD.MANUAL,
-          matchedWorkoutId: workout.id,
-          matchedAt: new Date(),
-        });
-      } catch (error) {
-        if (isUniqueViolation(error)) throw new WorkoutAlreadyMatchedError();
-        throw error;
-      }
-    }
-
-    await this.repo.materializeAccounting({ sessionId, profileId, mode: "ordinary" });
-    const refreshed = await this.repo.getSession(sessionId, profileId);
-    if (!refreshed) throw new SessionNotFoundError();
-    return refreshed;
+  manualMatch(...args: Parameters<TrainingMatchService["manualMatch"]>) {
+    return this.matching.manualMatch(...args);
   }
 
-  /**
-   * After health sync for a calendar day, attempt auto-match for overlapping
-   * completed PENDING sessions. Skips MANUAL sticky matches. Failures are
-   * caller-owned (service throws; health sync should catch/log).
-   */
-  async afterHealthSyncMatch(
-    date: string,
-    options: { profileId: number; timezone?: string },
-  ): Promise<boolean> {
-    const profileId = requireProfileId(options.profileId);
-    const timezone = options.timezone ?? DEFAULT_TIME_ZONE;
-    const windowStart = localDateTimeToInstant(date, "00:00", timezone);
-    const nextDay = new Date(windowStart.getTime() + 24 * 60 * 60_000);
-    // Inclusive local day: [00:00, next 00:00)
-    const windowEnd = nextDay;
-    const sessions = await this.repo.findPendingCompletedSessionsOverlapping({
-      profileId,
-      windowStart,
-      windowEnd,
-    });
-
-    for (const session of sessions) {
-      if (session.matchMethod === MATCH_METHOD.MANUAL) continue;
-      if (session.matchMethod === MATCH_METHOD.DIRECT_BACKFILL) continue;
-      if (session.entryMode === ENTRY_MODE.RETROSPECTIVE) continue;
-      if (session.webStartedAt === null) continue;
-      await this.tryAutoMatchSession(session.id, profileId, "health-fast");
-    }
-    // applyMatchResult writes Training invalidation and its durable debounce
-    // job atomically. Dependent shadows belong to that job, never this Health
-    // request/worker callback.
-    return true;
+  afterHealthSyncMatch(...args: Parameters<TrainingMatchService["afterHealthSyncMatch"]>) {
+    return this.matching.afterHealthSyncMatch(...args);
   }
 
-  /** A watch workout of this session's time arrived after the 24-hour wait: link it, or ask. */
-  matchLateWatchWorkout(sessionId: number, profileId: number): Promise<void> {
-    return this.tryAutoMatchSession(sessionId, requireProfileId(profileId));
-  }
-
-  private async tryAutoMatchSession(
-    sessionId: number,
-    profileId: number,
-    deadlineMode: TrainingRefreshDeadlineMode = "training-debounce",
-  ): Promise<void> {
-    const session = await this.repo.getSession(sessionId, profileId);
-    if (!session) return;
-    if (autoMatchExclusionReason(session) !== null || await settledWithoutWatch(this.db, this.repo, session, profileId, deadlineMode)) return;
-    // The eligibility rule above excludes a missing live start; this narrows the type for the interval.
-    if (session.webStartedAt === null) return;
-
-    const startAt = new Date(session.webStartedAt);
-    const endAt = session.webEndedAt ? new Date(session.webEndedAt) : startAt;
-    if (!(endAt > startAt)) return;
-
-    const rows = await this.repo.findWorkoutsNearInterval({
-      profileId,
-      startAt,
-      endAt,
-      padMs: MATCH_THRESHOLDS.maxStartDeltaMs,
-    });
-
-    const result = matchDiaryToWorkouts(
-      { startAt, endAt },
-      rows.map((row) => ({
-        id: row.id,
-        type: row.type,
-        startAt: row.startAt,
-        endAt: row.endAt,
-        alreadyMatched:
-          row.matchedDiarySession != null && row.matchedDiarySession.id !== sessionId,
-      })),
-    );
-
-    if (result.kind === "MATCH" && result.workoutId != null) {
-      try {
-        await this.repo.applyMatchResult({
-          profileId,
-          sessionId,
-          matchStatus: MATCH_STATUS.MATCHED,
-          matchMethod: MATCH_METHOD.AUTO,
-          matchedWorkoutId: result.workoutId,
-          matchedAt: new Date(),
-          expectedCurrentMatch: {
-            matchStatus: session.matchStatus,
-            matchMethod: session.matchMethod,
-            matchedWorkoutId: session.matchedWorkoutId,
-          },
-          deadlineMode,
-        });
-      } catch (error) {
-        if (error instanceof TrainingConcurrentMutationError) return;
-        if (isUniqueViolation(error)) {
-          try {
-            await this.repo.applyMatchResult({
-              profileId,
-              sessionId,
-              matchStatus: MATCH_STATUS.AMBIGUOUS,
-              matchMethod: null,
-              matchedWorkoutId: null,
-              matchedAt: null,
-              expectedCurrentMatch: {
-                matchStatus: session.matchStatus,
-                matchMethod: session.matchMethod,
-                matchedWorkoutId: session.matchedWorkoutId,
-              },
-              deadlineMode,
-            });
-          } catch (raceError) {
-            if (!(raceError instanceof TrainingConcurrentMutationError)) throw raceError;
-          }
-          return;
-        }
-        throw error;
-      }
-      return;
-    }
-
-    // A session that already stopped waiting never waits again; a shared time asks the person.
-    const settled = session.matchStatus === MATCH_STATUS.UNMATCHED;
-    if (result.kind === "AMBIGUOUS" || (settled && result.sharesTime)) {
-      try {
-        await this.repo.applyMatchResult({
-          profileId,
-          sessionId,
-          matchStatus: MATCH_STATUS.AMBIGUOUS,
-          matchMethod: null,
-          matchedWorkoutId: null,
-          matchedAt: null,
-          expectedCurrentMatch: {
-            matchStatus: session.matchStatus,
-            matchMethod: session.matchMethod,
-            matchedWorkoutId: session.matchedWorkoutId,
-          },
-          deadlineMode,
-        });
-      } catch (error) {
-        if (!(error instanceof TrainingConcurrentMutationError)) throw error;
-      }
-      return;
-    }
-
-    // Keep the delayed-sync window open; the server worker closes it after 24 hours.
-    if (!settled && (session.matchStatus !== MATCH_STATUS.PENDING || session.matchedWorkoutId != null)) {
-      try {
-        await this.repo.applyMatchResult({
-          profileId,
-          sessionId,
-          matchStatus: MATCH_STATUS.PENDING,
-          matchMethod: null,
-          matchedWorkoutId: null,
-          matchedAt: null,
-          expectedCurrentMatch: {
-            matchStatus: session.matchStatus,
-            matchMethod: session.matchMethod,
-            matchedWorkoutId: session.matchedWorkoutId,
-          },
-          deadlineMode,
-        });
-      } catch (error) {
-        if (!(error instanceof TrainingConcurrentMutationError)) throw error;
-      }
-    }
-  }
-
-  private async requireSession(
-    sessionId: number,
-    profileId: number,
-  ): Promise<StrengthSessionDto> {
-    const session = await this.repo.getSession(sessionId, profileId);
-    if (!session) throw new SessionNotFoundError();
-    return session;
+  matchLateWatchWorkout(...args: Parameters<TrainingMatchService["matchLateWatchWorkout"]>) {
+    return this.matching.matchLateWatchWorkout(...args);
   }
 
   /**

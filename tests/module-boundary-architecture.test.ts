@@ -35,7 +35,6 @@ const KNOWN_CROSS_FEATURE_REPOSITORY_IMPORTS: string[] = [
   "src/modules/auth/profile-provisioning.ts -> src/modules/training/training.repository.ts",
   "src/modules/days/day.repository.ts -> src/modules/health/sleep.repository.ts",
   "src/modules/days/day.repository.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
-  "src/modules/days/training-day-fact.repository.ts -> src/modules/training/training.repository.ts",
   "src/modules/experimental-forecast-v1/service.ts -> src/modules/model-episodes/model-episode.repository.ts",
   "src/modules/health/health-sync-refresh-worker.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/health/health.repository.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
@@ -65,8 +64,6 @@ const KNOWN_CROSS_FEATURE_REPOSITORY_IMPORTS: string[] = [
   "src/modules/training/stepper-workout.repository.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/training/training-refresh-queue.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/training/training-refresh-worker.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
-  "src/modules/training/training.repository.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
-  "src/modules/training/training.service.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
   "src/modules/work-intervals/work-interval.repository.ts -> src/modules/model-episodes/physiology-v7-persistence.repository.ts",
 ];
 
@@ -126,8 +123,6 @@ const RECORDED_LINE_COUNTS: Record<string, number> = {
   "src/modules/training/exercise-anatomy-mapping-v1.ts": 1031,
   "src/modules/training/load-accounting-v1.ts": 1285,
   "src/modules/training/training-refresh-worker.ts": 1006,
-  "src/modules/training/training.repository.ts": 3876,
-  "src/modules/training/training.service.ts": 1827,
 };
 
 interface ImportEdge {

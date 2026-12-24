@@ -36,6 +36,7 @@ export { ordinaryExternalWeightTonnageKg } from "./training.tonnage";
 export { parseTrainingDecimal } from "./parse-training-decimal";
 export { sessionPlanCompletion } from "./session-plan-completion";
 export { validateSetFields, validateRir } from "./training.set-validation";
-export { trainingRepository, TrainingRepository, diaryCompletenessOf } from "./training.repository";
+export { trainingRepository, TrainingRepository } from "./training.repository";
+export { diaryCompletenessOf } from "./session-records";
 export { trainingService, TrainingService } from "./training.service";
 export { trainingErrorResponse } from "./training.http";

@@ -21,7 +21,7 @@ const rawFact = {
 };
 
 vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
-vi.mock("@/modules/training/training.repository", () => ({
+vi.mock("@/modules/training/session-energy-reader", () => ({
   readActiveEnergyMassReferencesV1: sources.massReferences,
 }));
 vi.mock("@/modules/days/training-day-fact", () => ({ resolveTrainingDayFacts: sources.resolve }));

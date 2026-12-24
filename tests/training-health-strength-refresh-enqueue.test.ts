@@ -93,6 +93,18 @@ describe("Health strength refresh handoff to the Training queue", () => {
     });
   });
 
+  it("leaves a changed weight day alone when the same generation already named its sessions", async () => {
+    mocks.listSessions.mockResolvedValue([9, 4]);
+    const recorded = { affectedSessionIds: [4, 9], oldEventInstants: null, newEventInstants: null, oldModelDates: ["2026-09-02"], newModelDates: ["2026-09-02"] };
+    const input = { profileId: 1, dates: [{ date: "2026-09-02", weightSourceChanged: true }], sessionIds: [], eventInstants: [], sourceRefreshGeneration: 3 };
+    mocks.queryRaw.mockResolvedValue([recorded]);
+    expect(await enqueueHealthStrengthRefreshForTraining(input)).toEqual([4, 9]);
+    expect(mocks.enqueue).not.toHaveBeenCalled();
+    mocks.queryRaw.mockResolvedValue([{ ...recorded, newModelDates: ["2026-09-03"] }]);
+    await enqueueHealthStrengthRefreshForTraining(input);
+    expect(mocks.enqueue.mock.calls[0]?.[1]).toMatchObject({ affectedSessionIds: [9, 4], newModelDates: ["2026-09-02"], newSourceIdentity: { healthSyncRefreshGeneration: 3 } });
+  });
+
   it("ignores a non-positive Health generation instead of treating it as an identity", async () => {
     await enqueueHealthStrengthRefreshForTraining({
       profileId: 1, dates: [], sessionIds: [7], eventInstants: [], sourceRefreshGeneration: 0,

@@ -18,7 +18,7 @@ vi.mock("@/modules/training/training-refresh-queue", () => ({
   isTrainingRefreshRunning: visibility.pending,
 }));
 
-import { hideSessionDerivedResultsWhileTrainingRefreshIsPending } from "@/modules/training/training.repository";
+import { hideSessionDerivedResultsWhileTrainingRefreshIsPending } from "@/modules/training/session-energy-reader";
 
 const session = {
   id: 7,

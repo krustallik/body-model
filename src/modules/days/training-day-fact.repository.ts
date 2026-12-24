@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db/prisma";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime } from "@/model/time-zone";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
-import { readActiveEnergyMassReferencesV1 } from "@/modules/training/training.repository";
+import { readActiveEnergyMassReferencesV1 } from "@/modules/training/session-energy-reader";
 import {
   resolveTrainingDayFacts,
   type DiaryFactSource,

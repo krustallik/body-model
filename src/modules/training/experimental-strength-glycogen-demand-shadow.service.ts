@@ -3,6 +3,7 @@ import { estimateExperimentalStrengthGlycogenDemandV1, EXPERIMENTAL_STRENGTH_GLY
 import { buildQualifiedResistanceTrainingDoseV7 } from "@/model/physiology-v7/qualified-resistance-training-dose-v7";
 import { buildCanonicalStrengthTrainingInputV7 } from "@/modules/model-episodes/strength-training-input-v7";
 import type { StrengthSessionDto } from "./training.types";
+import { TrainingAccountingRepository } from "./training-accounting.repository";
 import { TrainingRepository } from "./training.repository";
 import { persistUnifiedShadowCandidateV1, readUnifiedSourceFenceV1 } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 
@@ -36,7 +37,7 @@ export async function recordExperimentalStrengthGlycogenDemandShadow(input: {
     profileId: input.profileId,
     expectedFence: sourceFence,
     persist: async (tx) => {
-      const sessions = await TrainingRepository.listCompletedTransientWaterSourcesV2FromClient(tx, input.profileId);
+      const sessions = await TrainingAccountingRepository.listCompletedTransientWaterSourcesV2FromClient(tx, input.profileId);
       const current = sessions.find(({ session }) => session.id === input.session.id)?.session;
       if (current === undefined) return false;
       const currentDose = buildQualifiedResistanceTrainingDoseV7(

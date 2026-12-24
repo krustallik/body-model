@@ -1,5 +1,5 @@
 import type { CreateProgramInput } from "./training.schema";
-import type { OrderedProgramExerciseWrite } from "./training.repository";
+import type { OrderedProgramExerciseWrite } from "./training-program.repository";
 import type { ResistanceType } from "./training.constants";
 
 /**

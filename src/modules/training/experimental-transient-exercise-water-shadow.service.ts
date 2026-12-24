@@ -22,10 +22,10 @@ import {
   type TransientEpisodeTimeRowV2,
 } from "@/modules/model-episodes/transient-exercise-water-episode-time-v2";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
-import { TrainingRepository } from "./training.repository";
+import { TrainingAccountingRepository } from "./training-accounting.repository";
 
 type DbClient = PrismaClient | Prisma.TransactionClient;
-type CompletedSource = Awaited<ReturnType<typeof TrainingRepository.listCompletedTransientWaterSourcesV2FromClient>>[number];
+type CompletedSource = Awaited<ReturnType<typeof TrainingAccountingRepository.listCompletedTransientWaterSourcesV2FromClient>>[number];
 type Episode = TransientEpisodeTimeRowV2 & {
   profileId: number;
   updatedAt: Date;
@@ -82,7 +82,7 @@ async function readSourceSnapshot(db: DbClient, profileId: number): Promise<Sour
         modelVersion: true,
       },
     }),
-    TrainingRepository.listCompletedTransientWaterSourcesV2FromClient(db, profileId),
+    TrainingAccountingRepository.listCompletedTransientWaterSourcesV2FromClient(db, profileId),
   ]);
   const partitions = buildTransientEpisodePartitionsV2(episodes);
   // A workout done before the model started, or between two models, belongs to no episode. It has

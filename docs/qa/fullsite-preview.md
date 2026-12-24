@@ -68,9 +68,15 @@ Open <http://127.0.0.1:3001/dashboard>. `BODYCAST_FULLSITE_PREVIEW=1` gives Next
 
 ## Current preview limitations
 
-- The seed creates V7 outputs but does not publish Unified V4. A fresh seed alone therefore leaves Forecast and Goal without a current upstream state. The README forecast capture was generated only after publishing synthetic V4 output in the disposable local QA database.
-- `scripts/qa/capture-fullsite-preview.ts` performs API preflight requests without forwarding a session cookie. It is not currently compatible with the session-protected API routes until its auth handling is updated.
-- The checked-in README screenshots were captured from this synthetic database using a transient local test session and an in-memory OTP mail stub. No real email was sent and no production account was used.
+- The seed leaves the profile on Unified V3, so Forecast and Goal answer `unified-v4-not-current`. Publish V4 in the same disposable database after the background worker has finished its queue:
+
+  ```bash
+  npx tsx scripts/unified-v4-activate-replay.ts --profile-id 1 --activate-v4 --owner-authorized
+  ```
+
+- The seed has no calorie diary, food products, calendar notes, or trainer link. For the README screenshots of 2026-12-24 these were added by hand to the same database.
+- `scripts/qa/capture-fullsite-preview.ts` performs API preflight requests without forwarding a session cookie, so it does not work with the session-protected API routes. The README screenshots were taken with Playwright and a session created only in the disposable database: 1600×1000 for desktop pages, 390×844 at double density for phone pages. No real email was sent and no production account was used.
+- A strength session left open for 30 minutes is closed by the worker, so capture the active session first.
 - The seed sets the Profile 1 preview locale to English and uses English names for its synthetic training programs and exercise snapshots.
 
 To stop the disposable database, stop only the container created for this preview:

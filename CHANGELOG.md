@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-25
+
+The README, the screenshots and the architecture notes describe the program as it is now, with the calorie diary, the trainer, the Goal page and personal data. In the English interface the diary shows P, F, C and Fib instead of Ukrainian letters. The small charts on the Dashboard fill their card, so each point stands above its date.
+
 ## 2026-12-24
 
 CI no longer compares the text of source and test files with a stored copy, and no longer keeps a coverage floor per file. Those checks failed on harmless edits. The tests of behaviour and one overall coverage check stay.

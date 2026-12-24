@@ -567,9 +567,9 @@ export function CalorieDiaryClient({ initialDate }: { initialDate?: string }) {
                     <span className={styles.mealSubtotal}>{items.length === 0 ? (uk ? "Немає записів" : "No entries") : <><strong><DisplayValue value={subtotal} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "ккал" : "kcal"}</>}</span>
                     {items.length > 0 && (
                       <span className={styles.mealMacros} aria-label={uk ? "БЖВ за прийом їжі" : "Macros for this meal"}>
-                        <span data-macro="protein">Б <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.proteinG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
-                        <span data-macro="fat">Ж <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.fatG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
-                        <span data-macro="carbs">В <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.carbsG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
+                        <span data-macro="protein">{uk ? "Б" : "P"} <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.proteinG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
+                        <span data-macro="fat">{uk ? "Ж" : "F"} <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.fatG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
+                        <span data-macro="carbs">{uk ? "В" : "C"} <strong><DisplayValue value={sumOrNull(items.map((entry) => entry.carbsG))} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong></span>
                         <span className={styles.mealMacrosUnit}>{uk ? "г" : "g"}</span>
                         {fibre.tracking && <FibreInline value={sumOrNull(items.map((entry) => entry.fibreG ?? null))} untracked={items.some((entry) => entry.fibreG == null && (entry.fibreUntracked ?? true))} locale={intlLocale} uk={uk} />}
                       </span>
@@ -669,9 +669,9 @@ export function CalorieDiaryClient({ initialDate }: { initialDate?: string }) {
                 : (uk ? `Разом за ${format(editorGrams, 1)} ${editorUnit}` : `Total for ${format(editorGrams, 1)} ${editorUnit}`)}</p>
               <div className={styles.previewValues}>
                 <span><strong><DisplayValue value={editorTotals?.caloriesKcal ?? null} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "ккал" : "kcal"}</span>
-                <span data-macro="protein">Б <strong><DisplayValue value={editorTotals?.proteinG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
-                <span data-macro="fat">Ж <strong><DisplayValue value={editorTotals?.fatG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
-                <span data-macro="carbs">В <strong><DisplayValue value={editorTotals?.carbsG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> г</span>
+                <span data-macro="protein">{uk ? "Б" : "P"} <strong><DisplayValue value={editorTotals?.proteinG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "г" : "g"}</span>
+                <span data-macro="fat">{uk ? "Ж" : "F"} <strong><DisplayValue value={editorTotals?.fatG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "г" : "g"}</span>
+                <span data-macro="carbs">{uk ? "В" : "C"} <strong><DisplayValue value={editorTotals?.carbsG ?? null} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></strong> {uk ? "г" : "g"}</span>
                 {fibre.tracking && <FibreInline value={editorFibre} untracked={editor.product.fibreUntracked} unit locale={intlLocale} uk={uk} />}
               </div>
             </section>

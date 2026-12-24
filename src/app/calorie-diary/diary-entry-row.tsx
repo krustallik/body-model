@@ -100,7 +100,7 @@ export function EntryRow({ entry, uk, intlLocale, unavailableLabel, open, onOpen
         </div>
         <div className={styles.entryEnergy}>
           <strong><DisplayValue value={entry.caloriesKcal} locale={intlLocale} unavailableLabel={unavailableLabel} /> <small>{uk ? "ккал" : "kcal"}</small></strong>
-          <span>Б <DisplayValue value={entry.proteinG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · Ж <DisplayValue value={entry.fatG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · В <DisplayValue value={entry.carbsG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></span>
+          <span>{uk ? "Б" : "P"} <DisplayValue value={entry.proteinG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · {uk ? "Ж" : "F"} <DisplayValue value={entry.fatG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /> · {uk ? "В" : "C"} <DisplayValue value={entry.carbsG} digits={1} locale={intlLocale} unavailableLabel={unavailableLabel} /></span>
           {showFibre && <FibreInline value={entry.fibreG} untracked={entry.fibreUntracked ?? true} locale={intlLocale} uk={uk} />}
         </div>
       </article>

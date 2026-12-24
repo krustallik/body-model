@@ -44,7 +44,7 @@ export function fibreNote(status: Exclude<FibreStatus, "value">, uk: boolean): s
 }
 
 /** "Fibre 2,1" for a stated value; for an unknown one a dash and a mark that says why. Never a zero. */
-export function FibreInline({ value, untracked, digits = 1, locale, uk, unit = false, label = "К" }: {
+export function FibreInline({ value, untracked, digits = 1, locale, uk, unit = false, label = uk ? "К" : "Fib" }: {
   value: number | null | undefined; untracked?: boolean; digits?: number; locale: string; uk: boolean; unit?: boolean; label?: string;
 }) {
   const status = fibreStatus(value, untracked);

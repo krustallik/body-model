@@ -22,12 +22,12 @@ Needs the owner's order: it changes the server.
 1. Deploy a release that has the `20261224200000_operations_signal` migration.
 2. Check the key file: `/root/.bodycast-release-backup-key`, mode 600. **Save the same key in a password manager.** Without
    it no copy can be opened, on any machine.
-3. Run it once by hand: `bash /opt/bodycast/scripts/ops/daily-backup.sh --restore-check`.
+3. Run it once by hand: `bash /srv/bodycast/scripts/ops/daily-backup.sh --restore-check`.
 4. Add the daily run:
 
    ```
    # /etc/cron.d/bodycast-backup
-   17 3 * * * root bash /opt/bodycast/scripts/ops/daily-backup.sh >>/var/log/bodycast-backup.log 2>&1
+   17 3 * * * root bash /srv/bodycast/scripts/ops/daily-backup.sh >>/var/log/bodycast-backup.log 2>&1
    ```
 
 ## Setup on the owner's computer

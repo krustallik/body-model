@@ -1,6 +1,6 @@
 # BodyCast
 
-BodyCast is a personal health and training analytics application. It brings daily health measurements, workout history, strength training, and model-based body-composition estimates into one inspectable timeline.
+BodyCast is a personal health, nutrition, and training application. It puts daily measurements, a calorie diary, workouts, and a body-composition model that adapts to one person into a single timeline, and uses them to forecast weight and plan a goal.
 
 The project emphasizes source provenance and data quality: missing measurements remain unknown, workout energy shows where an estimate came from, and model outputs expose freshness and coverage instead of presenting one unexplained score.
 
@@ -8,46 +8,66 @@ The project emphasizes source provenance and data quality: missing measurements 
 
 ## Screenshots
 
-All screenshots use the English UI and synthetic data created in an isolated local PostgreSQL database. They do not show a user's production records. Exercise names retain their stored language. Desktop captures use a 1600px-wide viewport; phone captures use a 390px-wide mobile viewport. The Body Map preview displays the 3D anatomy view; training exposure is not connected in this fixture.
+All screenshots use the English UI and synthetic data created in an isolated local PostgreSQL database. They do not show a user's records. Desktop captures use a 1600px-wide viewport; phone captures use a 390px-wide mobile viewport.
 
 ### Desktop
 
 | Daily overview | Health history |
 | --- | --- |
-| ![BodyCast dashboard with synthetic daily health and activity data](docs/images/bodycast-dashboard.png) | ![BodyCast history with synthetic weight, heart-rate, and nutrition trends](docs/images/bodycast-history.png) |
+| ![Dashboard with body, nutrition, movement, and sleep cards for one day](docs/images/bodycast-dashboard.png) | ![Health history with heart rate over a day and sleep stages](docs/images/bodycast-history.png) |
 
-| 3D Body Map | Forecast and uncertainty |
+| Weight forecast | Goal planner |
 | --- | --- |
-| ![Interactive 3D anatomy view in BodyCast](docs/images/bodycast-body-map.png) | ![BodyCast forecast chart with recent history, projection, and uncertainty bands](docs/images/bodycast-forecast.png) |
+| ![Weight forecast for 90 days with a likely and a wider range](docs/images/bodycast-forecast.png) | ![Planned weight trajectory that reaches a target on a chosen date](docs/images/bodycast-goal.png) |
+
+| 3D Body Map | Trainer view |
+| --- | --- |
+| ![3D anatomy with trained muscles highlighted next to tonnage per session](docs/images/bodycast-body-map.png) | ![A trainer reading a trainee's workout calendar and sets](docs/images/bodycast-trainer.png) |
 
 ### Phone
 
-| Training diary | Active strength session |
+| Calorie diary | Training calendar |
 | --- | --- |
-| ![BodyCast training diary adapted to a phone screen](docs/images/bodycast-training.png) | ![Phone view of an active strength exercise with its illustration and set logging controls](docs/images/bodycast-strength-session.png) |
+| ![Calorie diary with day totals, goals, fibre, and meals](docs/images/bodycast-calorie-diary.png) | ![Workout calendar with strength, stepper, work, and notes](docs/images/bodycast-training.png) |
 
-| Model diagnostics | Stepper energy diagnostics |
+| Active strength session | Model status |
 | --- | --- |
-| ![BodyCast model status and coverage on a phone screen](docs/images/bodycast-diagnostics.png) | ![Phone view of Stepper diagnostics with observed steps and active energy](docs/images/bodycast-stepper-diagnostic.png) |
+| ![Active strength exercise with its illustration and set form](docs/images/bodycast-strength-session.png) | ![Model status with the days it covers and whether a forecast is available](docs/images/bodycast-diagnostics.png) |
 
 ## What it does
 
-- **Health history:** stores daily measurements and timestamped health samples, with charts for weight, nutrition, heart rate, sleep, and activity.
-- **Health sync:** accepts Apple Shortcut payloads through a validated API and retains point-level timestamps where supplied.
-- **Training diary:** manages strength programs, sessions, exercises, sets, retrospective workout matching, and Stepper activity.
-- **Active Energy:** resolves workout energy from available device and BodyCast evidence while retaining source and provenance information.
-- **Model transparency:** shows input coverage, gaps, model status, and the distinction between observed values and derived estimates.
-- **Forecast and goal planning:** explores scenario-based weight trajectories and target feasibility when the required current model state is available.
-- **Body Map:** provides an interactive 3D anatomy view for mapped exercise exposure when exercise-to-muscle data are available.
-- **Profile and access:** supports email-verified accounts, profile-scoped API keys, and profile-scoped application data.
+### Health and nutrition
 
-Forecast and goal outputs depend on the freshness and availability of upstream model state. The forecast screenshot shows an application-generated result based on the synthetic local preview data.
+- **Dashboard and history:** weight, body fat, nutrition, heart rate, sleep stages, steps, and workouts by day, with charts and an editor for a single day.
+- **Health sync:** accepts Apple Shortcut packets through a validated API. A packet that repeats stored data changes nothing.
+- **Calorie diary:** meals, portions, goals for calories and macros, optional fibre, a barcode scanner, and quick entries. Food search covers USDA, Open Food Facts, and UK CoFID data, corrects typos, and works in Ukrainian and English.
+- **AI assistants:** a personal key lets an assistant read and write the diary through a REST API or an MCP connector, within rules it has to accept first.
+
+### Training
+
+- **Training diary:** programs, live and retrospective sessions, sets with weight, resistance bands, or bodyweight, reps in reserve, and notes on the calendar. A set entered without a connection is sent when it returns.
+- **Matching with a watch:** links a diary session to the recorded workout and combines Stepper sessions without counting the same steps twice.
+- **Body Map:** a 3D anatomy view that shows which muscles were trained, with tonnage and progress per muscle.
+- **Trainer access:** a trainer sees the workouts and nutrition of people who agreed with a one-time code. It is read-only, and either side can end it.
+
+### Model
+
+- **Personal model:** estimates fat, lean mass, glycogen, and water from measurements and intake. A personal correction is accepted only when it predicts held-out days better than the general parameters.
+- **Forecast:** weight and body composition for 7 to 365 days, from recent habits or an exact plan, with ranges that include measurement, start, and expenditure errors.
+- **Goal planner:** finds the calories that reach a target weight by a date. When the target is out of reach within the chosen limits, it shows the nearest result instead of an invented one.
+- **Model status:** shows which days the model covers, what is missing, and whether the saved result is current.
+
+### Account
+
+- Email-verified accounts, data separated by profile, and switches that hide modules a person does not use.
+- Download of all personal data as one file, deletion of the account, and a privacy page.
+- Letters to the owner about server errors, a silent worker, or an old backup. The server makes a daily encrypted backup and checks it.
 
 ## Technology
 
 | Area | Technologies |
 | --- | --- |
-| Web application | Next.js 16 App Router, React 19, TypeScript 5, CSS Modules |
+| Web application | Next.js 16 App Router, React 19, TypeScript 5, CSS Modules, Three.js |
 | Data and persistence | PostgreSQL 17, Prisma 6 |
 | Authentication | Better Auth 1.7 with email OTP and profile-scoped API keys |
 | Validation and charts | Zod 4, Recharts 3 |
@@ -137,17 +157,22 @@ PostgreSQL integration tests require the isolated database identity and migratio
 | `src/modules/training/` | Strength diary, Stepper, workout matching, load accounting, and training refresh |
 | `src/modules/model-episodes/` | Model episodes, persisted physiology state, and publication lifecycle |
 | `src/modules/activity/` | Active Energy materialization, invalidation, and canonical publication |
+| `src/modules/calorie-diary/`, `food-catalog/`, `nutrition-source/` | Diary entries and goals, food search and barcodes, choice between phone and diary calories |
+| `src/modules/trainer/` | Trainer codes, consent, and the read-only view of a trainee |
+| `src/modules/account/`, `auth/` | Data download, account deletion, privacy text, sign-in, and page protection |
+| `src/modules/operations/` | Error signals and letters to the owner |
 | `src/modules/model-forecast/`, `model-goal-planning/` | Forecast and goal scenario calculations |
 | `prisma/` | PostgreSQL schema and migration history |
 | `tests/` | Unit and PostgreSQL integration coverage |
-| `scripts/qa/` | Guarded local-only preview setup and screenshot tooling |
+| `scripts/qa/` | Guarded local-only preview setup |
+| `scripts/ops/` | Daily encrypted database backup and its copy on another computer |
 | `docs/` | Architecture, QA, research, and operational runbooks |
 
 ## Project status and operational notes
 
 This repository contains a feature-rich personal application and active experimental model work. A route existing in the UI does not guarantee that every derived result is currently publishable; source coverage, model generation, and freshness gates remain visible parts of the product.
 
-Production operations are separate from local development. Deployment and migration procedures are documented in [`docs/development/production-deploy.md`](docs/development/production-deploy.md), [`docs/development/production-migration-v5-runbook.md`](docs/development/production-migration-v5-runbook.md), and the related recovery runbooks. Ordinary application release and production schema change are distinct workflows; production migrations require their own authorization. This README does not claim that production was verified as part of the portfolio work.
+Production operations are separate from local development. Deployment and migration procedures are documented in [`docs/development/production-deploy.md`](docs/development/production-deploy.md), [`docs/development/production-migration-v5-runbook.md`](docs/development/production-migration-v5-runbook.md), and the related recovery runbooks. Ordinary application release and production schema change are distinct workflows; production migrations require their own authorization. Backups are described in [`docs/operations/backups.md`](docs/operations/backups.md).
 
 No license file is present in this checkout. Add an appropriate license before inviting external contributions or granting redistribution rights.
 
@@ -155,5 +180,4 @@ No license file is present in this checkout. Add an appropriate license before i
 
 - Add and document a developer-facing one-command local bootstrap for a genuinely empty PostgreSQL database, without fabricating a legacy Profile 1. Keep it distinct from the test-only CI bootstrap and owner-gated production fresh-install workflow.
 - Provide a local-only email capture method for OTP-based preview accounts without using production email credentials.
-- Update the full-site screenshot helper to attach an authenticated local session to its API preflight requests.
-- Make the seeded local preview publish a forecast-ready current model state, or label the forecast section as unavailable in that fixture.
+- Turn the manual steps behind the README screenshots into one command: sample diary and trainer data, a local session, and publication of the current model version.

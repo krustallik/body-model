@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type {
   DashboardMacroSplit,
   DashboardSleepVisual,
@@ -24,6 +24,23 @@ function dayDelta(fromIso: string, toIso: string): number {
 function prefersReducedMotion(): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** The element's width in pixels, so a drawing can use one unit per pixel. */
+function useDrawingWidth(initial: number): [RefObject<SVGSVGElement | null>, number] {
+  const ref = useRef<SVGSVGElement | null>(null);
+  const [width, setWidth] = useState(initial);
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(([entry]) => {
+      const next = Math.round(entry?.contentRect.width ?? 0);
+      if (next > 0) setWidth(next);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
 }
 
 /**
@@ -63,7 +80,8 @@ export const MetricSparkline = memo(function MetricSparkline({
   const prevWindowEndRef = useRef<string | null>(windowEnd);
   const slotCount = Math.max(2, summary.points.length);
 
-  const width = 220;
+  // Drawn at the real width of the card: a fixed drawing would sit in the middle, away from the dates below it.
+  const [svgRef, width] = useDrawingWidth(220);
   const height = 46;
   const padX = 14;
   const padY = 7;
@@ -206,6 +224,7 @@ export const MetricSparkline = memo(function MetricSparkline({
       </div>
 
       <svg
+        ref={svgRef}
         className={styles.sparklineSvg}
         viewBox={`0 0 ${width} ${height}`}
         role="img"

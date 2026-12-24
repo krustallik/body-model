@@ -157,8 +157,9 @@ describe("completed session historical set clocks and energy", () => {
     expect(screen.getByText("17:30")).toBeTruthy();
     expect(screen.getByText("17:26")).toBeTruthy();
     expect(screen.getByText("час недоступний")).toBeTruthy();
-    expect(screen.getByText("#1 8×26kg")).toBeTruthy();
-    expect(screen.getByText("#2 8×36kg")).toBeTruthy();
+    expect(screen.getByText("#1 8×26 кг")).toBeTruthy();
+    expect(screen.getByText("#2 8×36 кг")).toBeTruthy();
+    expect(screen.getByText("Завершено")).toBeTruthy();
     expect(screen.getByText("Темп між завершеннями підходів")).toBeTruthy();
     expect(screen.getByText("Недостатньо достовірних інтервалів")).toBeTruthy();
   });

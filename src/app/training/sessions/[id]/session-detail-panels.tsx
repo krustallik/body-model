@@ -20,6 +20,7 @@ import {
   matchStatusLabel,
   resistanceLabel,
   resistanceLoadValueLabel,
+  sessionStatusLabel,
   setCompletionTimestampIso,
 } from "../../training-labels";
 import styles from "../../training.module.css";
@@ -94,7 +95,7 @@ export function SessionSourcesPanel({
           <dl className={styles.metaGrid}>
             <div>
               <dt>{uk ? "Статус" : "Status"}</dt>
-              <dd>{session.status}</dd>
+              <dd>{sessionStatusLabel(session.status, uk)}</dd>
             </div>
             <div>
               <dt>{uk ? "Початок" : "Started"}</dt>
@@ -171,7 +172,7 @@ export function SessionSourcesPanel({
                 <dd>
                   {session.matchedWorkout.activeEnergyKcal === null
                     ? "—"
-                    : `${formatTrainingKcal(session.matchedWorkout.activeEnergyKcal, intlLocale)} ${uk ? "оцінка/пристрій" : "estimated/device"}`}
+                    : `${formatTrainingKcal(session.matchedWorkout.activeEnergyKcal, intlLocale)} ${uk ? "ккал" : "kcal"}`}
                 </dd>
               </div>
             </dl>
@@ -344,7 +345,7 @@ export function SessionExercisesPanel({
                         : undefined;
                       const assistanceLoadKgSigned = signedAssistanceForUi(set.loadAccountingOverride);
                       const load = exercise.resistanceType === RESISTANCE.EXTERNAL_WEIGHT && set.weightKg !== null
-                        ? `${set.weightKg}kg`
+                        ? `${formatLoadKg(set.weightKg, intlLocale)} ${uk ? "кг" : "kg"}`
                         : exercise.resistanceType === RESISTANCE.RESISTANCE_BAND && set.bandNominalResistanceKg !== null
                           ? resistanceLoadValueLabel(set.bandNominalResistanceKg, uk, exercise.stableKey, exercise.snapshotExerciseName)
                           : exercise.resistanceType === RESISTANCE.ASSISTANCE

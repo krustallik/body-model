@@ -1,5 +1,5 @@
 import type { MatchStatus, ResistanceType } from "@/modules/training/training.constants";
-import { bandResistanceMayBeUnspecified, DIARY_COMPLETENESS, MATCH_STATUS, RESISTANCE } from "@/modules/training/training.constants";
+import { bandResistanceMayBeUnspecified, DIARY_COMPLETENESS, MATCH_STATUS, RESISTANCE, SESSION_STATUS } from "@/modules/training/training.constants";
 import { CANONICAL_EXERCISE_IDENTITIES } from "@/modules/training/canonical-exercise-identity";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import {
@@ -75,6 +75,15 @@ export function formatLoadKg(value: number, intlLocale: string): string {
     ...(useScientificNotation ? { notation: "scientific" as const } : {}),
     useGrouping: false,
   }).format(value);
+}
+
+export function sessionStatusLabel(status: string, uk: boolean): string {
+  switch (status) {
+    case SESSION_STATUS.ACTIVE: return uk ? "Триває" : "In progress";
+    case SESSION_STATUS.COMPLETED: return uk ? "Завершено" : "Completed";
+    case SESSION_STATUS.CANCELLED: return uk ? "Скасовано" : "Cancelled";
+    default: return status;
+  }
 }
 
 export function matchStatusLabel(status: MatchStatus, uk: boolean): string {

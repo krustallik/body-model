@@ -359,6 +359,29 @@ describe("Transient Exercise Water V2 PostgreSQL persistence and concurrency", (
       .toEqual(expect.arrayContaining(sessionIds));
   });
 
+  it("leaves out a workout done before the model started instead of blocking every rebuild", async () => {
+    const sessionIds = await seed({ staleInactiveAfterActive: true });
+    const early = new Date("2072-12-20T10:00:00.000Z");
+    await client.strengthDiarySession.update({
+      where: { id: sessionIds[0] },
+      data: { webStartedAt: early, effectiveAccountingAt: early },
+    });
+    const rebuilt = await rebuildExperimentalTransientExerciseWaterV2({ profileId, client });
+    expect(rebuilt.impulseCount).toBe(2);
+    const shadows = await client.experimentalTransientExerciseWaterShadow.findMany({
+      where: { sessionId: { in: sessionIds } }, orderBy: { sessionId: "asc" }, select: { sessionId: true },
+    });
+    expect(shadows.map(({ sessionId }) => sessionId)).toEqual([sessionIds[1], sessionIds[2]]);
+
+    const range = await new UnifiedExperimentalPhysiologySourceLoaderV1(client as never).loadRange({
+      profileId,
+      fromInstant: new Date("2073-01-03T00:00:00.000Z"),
+      throughInstant: new Date("2073-01-04T00:00:00.000Z"),
+    });
+    expect(range.days.flatMap(({ childOutputs }) => childOutputs.transientWater.map(({ sessionId: id }) => id)).sort((a, b) => a - b))
+      .toEqual([sessionIds[1], sessionIds[2]]);
+  });
+
   it("rejects a stale candidate after a concurrent source revision, and a rolled-back edit leaves it current", async () => {
     const sessionIds = await seed();
     await rebuildExperimentalTransientExerciseWaterV2({ profileId, client });

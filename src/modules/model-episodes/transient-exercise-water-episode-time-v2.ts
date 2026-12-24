@@ -1,4 +1,5 @@
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
+import { strengthOccurrenceInstant } from "@/model/strength-occurrence";
 import { instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
 
 export const TRANSIENT_EPISODE_PARTITION_V2_REVISION = "transient-water-v2-active-bounded-stale-inactive-highest-id-tie-wins" as const;
@@ -33,6 +34,7 @@ export type TransientModelDayBoundaryV2 = {
 export type CompletedSessionEventTimeV2 = {
   effectiveAccountingAt: Date | null;
   webStartedAt: Date | null;
+  trainingLocalDate: string | null;
   createdAt: Date;
   matchedWorkout: { startAt: Date } | null;
 };
@@ -141,11 +143,7 @@ export function latestCompletedSessionModelDateV2<T extends TransientEpisodeTime
 ): string | null {
   let latest: string | null = null;
   for (const session of sessions) {
-    const occurredAt = session.matchedWorkout?.startAt
-      ?? session.effectiveAccountingAt
-      ?? session.webStartedAt
-      ?? session.createdAt;
-    const modelDate = transientEpisodeTimeForInstantV2(partitions, occurredAt)?.modelDate;
+    const modelDate = transientEpisodeTimeForInstantV2(partitions, strengthOccurrenceInstant(session))?.modelDate;
     if (modelDate !== undefined && modelDate !== null && (latest === null || modelDate > latest)) latest = modelDate;
   }
   return latest;

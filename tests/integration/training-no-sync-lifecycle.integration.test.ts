@@ -45,8 +45,6 @@ const { POST: postManualMatch } = await import("@/app/api/v1/training/sessions/[
 const prisma = new PrismaClient({ datasourceUrl: process.env.DATABASE_URL });
 let programId: number | null = null;
 let sessionId: number | null = null;
-let workoutId: number | null = null;
-let dailyHealthDataId: number | null = null;
 let databaseIdentityVerified = false;
 let fixtureCreated = false;
 const extraProgramIds: number[] = [];
@@ -80,8 +78,8 @@ describe("Training no-sync lifecycle PostgreSQL persistence", () => {
       await prisma.trainingSetCreateOperation.deleteMany({ where: { profileId: PROFILE_ID } });
       await prisma.strengthDiarySession.deleteMany({ where: { profileId: PROFILE_ID, id: { in: extraSessionIds } } });
       if (sessionId !== null) await prisma.strengthDiarySession.deleteMany({ where: { profileId: PROFILE_ID, id: sessionId } });
-      if (workoutId !== null) await prisma.workout.deleteMany({ where: { profileId: PROFILE_ID, id: workoutId } });
-      if (dailyHealthDataId !== null) await prisma.dailyHealthData.deleteMany({ where: { profileId: PROFILE_ID, id: dailyHealthDataId } });
+      await prisma.workout.deleteMany({ where: { profileId: PROFILE_ID } });
+      await prisma.dailyHealthData.deleteMany({ where: { profileId: PROFILE_ID } });
       if (programId !== null) await prisma.trainingProgram.deleteMany({ where: { profileId: PROFILE_ID, id: programId } });
       await prisma.trainingProgram.deleteMany({ where: { profileId: PROFILE_ID, id: { in: extraProgramIds } } });
       await prisma.exerciseCatalog.deleteMany({ where: { profileId: PROFILE_ID } });
@@ -123,7 +121,6 @@ describe("Training no-sync lifecycle PostgreSQL persistence", () => {
       data: { profileId: PROFILE_ID, date, rawPayload: Prisma.JsonNull, workoutFeedObserved: true },
       select: { id: true },
     });
-    dailyHealthDataId = day.id;
     const noSync = await service.manualMatch(session.id, { workoutId: null }, PROFILE_ID);
     expect(noSync).toMatchObject({ matchStatus: "UNMATCHED", matchMethod: "MANUAL", matchedWorkoutId: null });
     await expect(service.manualMatch(session.id, { workoutId: null }, OTHER_PROFILE_ID)).rejects.toMatchObject({ code: "session_not_found" });
@@ -140,7 +137,6 @@ describe("Training no-sync lifecycle PostgreSQL persistence", () => {
       },
       select: { id: true },
     });
-    workoutId = lateWorkout.id;
 
     const crossProfileResponse = await postManualMatch(new Request(
       `http://localhost/api/v1/training/sessions/${session.id}/match`,
@@ -247,5 +243,33 @@ describe("Training no-sync lifecycle PostgreSQL persistence", () => {
       select: { matchStatus: true, matchMethod: true },
     })).resolves.toEqual({ matchStatus: "PENDING", matchMethod: null });
     await expect(finalizeExpiredPendingMatchWaits(now)).resolves.toBe(0);
+
+    // The watch sends the workout after the 24-hour wait ended: the same sweep links it.
+    const day = await prisma.dailyHealthData.create({
+      data: { profileId: PROFILE_ID, date: "2026-12-07", rawPayload: {} }, select: { id: true },
+    });
+    const workoutOf = (startAt: Date, endAt: Date, sourceIdentity: string) => prisma.workout.create({
+      data: {
+        profileId: PROFILE_ID, dailyHealthDataId: day.id, sourceIdentity, type: "Traditional Strength Training",
+        startAt, endAt, durationMinutes: Math.round((endAt.getTime() - startAt.getTime()) / 60_000), activeEnergyKcal: 300,
+      },
+      select: { id: true },
+    });
+    const late = await workoutOf(new Date(overdueEnd.getTime() - 59 * 60_000), new Date(overdueEnd.getTime() + 5 * 60_000), "late-watch-1");
+    const listed = await service.listHistoricalStrengthWorkouts({ profileId: PROFILE_ID, limit: 50 });
+    expect(listed.find((row) => row.workoutId === late.id)?.sameTimeSessionId).toBe(overdue.id);
+    await finalizeExpiredPendingMatchWaits(new Date(now.getTime() + 61_000));
+    const matchOf = (id: number) => prisma.strengthDiarySession.findUniqueOrThrow({
+      where: { id }, select: { matchStatus: true, matchMethod: true, matchedWorkoutId: true },
+    });
+    await expect(matchOf(overdue.id)).resolves.toEqual({ matchStatus: "MATCHED", matchMethod: "AUTO", matchedWorkoutId: late.id });
+
+    // Same time but only half as long: the program asks instead of deciding.
+    await prisma.strengthDiarySession.update({
+      where: { id: recent.id }, data: { matchStatus: "UNMATCHED", matchMethod: "AUTO", matchedAt: now },
+    });
+    await workoutOf(new Date(recentEnd.getTime() - 25 * 60_000), recentEnd, "late-watch-2");
+    await finalizeExpiredPendingMatchWaits(new Date(now.getTime() + 122_000));
+    await expect(matchOf(recent.id)).resolves.toEqual({ matchStatus: "AMBIGUOUS", matchMethod: null, matchedWorkoutId: null });
   }, 30_000);
 });

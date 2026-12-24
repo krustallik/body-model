@@ -289,6 +289,8 @@ export type ModelDaySourceQuality = {
   stairWalkingOverlap?: import("@/model/activity/stair-walking-overlap").StairOverlapDiagnostic[];
   /** v7 per-workout selected active-energy methods and HR decision provenance. */
   workoutEnergyResolution?: import("@/model/activity/workout-energy").WorkoutEnergyResolutionSummaryV1;
+  /** Set when a long distance sample was placed in time by the timed steps. */
+  walkingDistanceTiming?: typeof import("@/model/activity/distance-by-steps-v1").DISTANCE_BY_STEPS_V1;
   workoutCount?: number;
   /** true when sync persisted workout-feed coverage for this day. */
   workoutFeedObserved?: boolean;

@@ -7,6 +7,7 @@ import { TRANSIENT_EPISODE_PARTITION_V2_REVISION } from "@/modules/model-episode
 
 function fakeClient(input: {
   completedIds?: number[];
+  completedAt?: Date;
   transientRows?: unknown[];
   relativeRows?: unknown[];
   relativeDeltaRows?: unknown[];
@@ -23,8 +24,8 @@ function fakeClient(input: {
     dailyHealthData: { findMany: vi.fn().mockResolvedValue([daily]) },
     workout: { findMany: vi.fn().mockResolvedValue(input.workouts ?? []) },
     strengthDiarySession: { findMany: vi.fn().mockImplementation((query: { where?: { status?: unknown }; select?: Record<string, unknown> }) => {
-      if (query.select?.effectiveAccountingAt === true) return Promise.resolve(input.diarySessions ?? []);
-      return Promise.resolve(query.where?.status === "COMPLETED" ? (input.completedIds ?? []).map((id) => ({ id })) : []);
+      if (query.select?.entryMode === true) return Promise.resolve(input.diarySessions ?? []);
+      return Promise.resolve(query.where?.status === "COMPLETED" ? (input.completedIds ?? []).map((id) => ({ id, createdAt: input.completedAt ?? new Date("2065-01-03T11:00:00.000Z") })) : []);
     }) },
     healthActivityInterval: { findMany: vi.fn().mockResolvedValue([]) },
     healthSyncSnapshot: { findMany: vi.fn().mockResolvedValue([]) },
@@ -100,6 +101,14 @@ describe("Unified V1 durable source loader", () => {
     }) as never);
     await expect(incompleteLoader.loadRange({ profileId: 1, fromInstant: utc("2065-01-01"), throughInstant: utc("2065-01-02") }))
       .rejects.toThrow(/incomplete V2 transient-water coverage/);
+  });
+
+  it("does not wait for an impulse of a workout done before the model started", async () => {
+    const loader = new UnifiedExperimentalPhysiologySourceLoaderV1(fakeClient({
+      completedIds: [11], completedAt: new Date("2064-12-20T10:00:00.000Z"),
+    }) as never);
+    const range = await loader.loadRange({ profileId: 1, fromInstant: utc("2065-01-01"), throughInstant: utc("2065-01-02") });
+    expect(range.days).toHaveLength(1);
   });
 
   it("keeps episode-local boundaries across both date-line directions and permits a date with no boundary", async () => {

@@ -2,6 +2,12 @@
 
 ## 2026-12-24
 
+Walking distance now follows the timed steps (`distance-by-steps-v1`). Phones that report one distance for the whole day no longer put walking into work hours or outside a stepper workout by clock time alone, so a work day and a stepper day stop counting the same steps twice. Past days change after the next full recalculation; the daily total distance stays the same.
+
+A finished workout that stopped waiting for the watch is linked when the watch data arrives later, and the program asks when the times match only roughly. The Garmin history offers to link such a workout instead of adding a second entry. Two manual stepper workouts can no longer share the same time.
+
+A workout done before the model started no longer blocks every recalculation of that profile. After five failed attempts the recalculation waits for the next scheduled time instead of repeating every hour. A workout entered by date alone counts on that date, not on the day it was typed in.
+
 A person can now have a trainer. The trainer switches on "I am a trainer" in the profile, gives a one-time code, and after the trainee agrees sees that person's workouts and nutrition on the new Trainees pages, read-only. Either side can disconnect at any time. The change needs the additive migration `20261224180000_trainer_access`.
 
 Personal calibration moves to `personalization-calibration-v2`. It uses every day with complete inputs, including days after an unknown interval, carries weight corrections forward so a wrong starting weight is not explained by a calorie offset, and accepts a fit only when rolling two-week forecasts of held-out days beat the uncalibrated parameters. A rejected fit now returns to the offset the episode started with instead of the last accepted one. Episode initialization still uses v1.

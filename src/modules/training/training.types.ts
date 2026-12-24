@@ -263,6 +263,8 @@ export type HistoricalStrengthWorkoutDto = {
   durationMinutes: number | null;
   activeEnergyKcal: number | null;
   linkedSessionId: number | null;
+  /** A diary session of the same time that is not linked yet: link it instead of adding one more. */
+  sameTimeSessionId?: number | null;
   linkedProgramName: string | null;
   diaryCompleteness: DiaryCompleteness;
 };

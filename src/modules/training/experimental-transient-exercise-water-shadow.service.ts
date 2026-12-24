@@ -85,24 +85,26 @@ async function readSourceSnapshot(db: DbClient, profileId: number): Promise<Sour
     TrainingRepository.listCompletedTransientWaterSourcesV2FromClient(db, profileId),
   ]);
   const partitions = buildTransientEpisodePartitionsV2(episodes);
-  const resolved = sources.map((source) => {
+  // A workout done before the model started, or between two models, belongs to no episode. It has
+  // no model day to act on, so it is left out instead of blocking the whole rebuild for good.
+  const modeledSources: CompletedSource[] = [];
+  const resolved = sources.flatMap((source) => {
     const eventInstant = source.canonicalEventInstant;
     const resolvedTime = transientEpisodeTimeForInstantV2(partitions, eventInstant);
-    if (resolvedTime === null) {
-      throw new TransientExerciseWaterSourceUnavailableError(`session ${source.session.id} has no unambiguous episode partition`);
-    }
-    return {
+    if (resolvedTime === null) return [];
+    modeledSources.push(source);
+    return [{
       id: source.session.id,
       instant: eventInstant.toISOString(),
       episodeId: resolvedTime.episode.id,
       modelDate: resolvedTime.modelDate,
       source: source.sourceDependencyFingerprint,
-    };
+    }];
   });
   return {
     episodes,
     partitions,
-    sources,
+    sources: modeledSources,
     token: transientExerciseWaterV2Fingerprint({
       profileId,
       revision: EXPERIMENTAL_TRANSIENT_EXERCISE_WATER_V2_REVISION,

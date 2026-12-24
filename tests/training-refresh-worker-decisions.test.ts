@@ -6,6 +6,7 @@ import {
   hasCompleteSupportedTrainingRefreshEvidence,
   instantsFromJson,
   retryDelaySeconds,
+  TRAINING_REFRESH_ATTEMPTS_PER_SLOT,
   TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS,
   TRAINING_REFRESH_MAX_FALLBACK_DAYS,
   trainingRefreshFallbackDays,
@@ -93,8 +94,9 @@ describe("fallback window for repeated Training refresh failures", () => {
     expect([0, 1, TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS].map(trainingRefreshFallbackDays)).toEqual([0, 0, 0]);
   });
 
-  it("leaves out one more newest day on each later attempt", () => {
-    expect([3, 4, 5, 6].map(trainingRefreshFallbackDays)).toEqual([1, 2, 3, 4]);
+  it("leaves out more of the newest days on each later attempt of a slot", () => {
+    expect(TRAINING_REFRESH_ATTEMPTS_PER_SLOT).toBe(5);
+    expect([3, 4, 5].map(trainingRefreshFallbackDays)).toEqual([1, 3, TRAINING_REFRESH_MAX_FALLBACK_DAYS]);
   });
 
   it("stops at the soft-stale cap however many attempts have failed", () => {

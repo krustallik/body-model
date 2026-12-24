@@ -5,10 +5,13 @@ const mocks = vi.hoisted(() => ({
   listProfilesWithExpiredPendingMatches: vi.fn(),
   finalizeExpiredLiveSessions: vi.fn(),
   expirePendingMatchWaits: vi.fn(),
+  matchLateWatchWorkouts: vi.fn(),
   logEvent: vi.fn(),
 }));
 
 vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
+
+vi.mock("@/modules/training/late-watch-match", () => ({ matchLateWatchWorkouts: mocks.matchLateWatchWorkouts }));
 
 vi.mock("@/lib/logger", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/logger")>()),
@@ -78,6 +81,8 @@ describe("training refresh expiry sweeps", () => {
     expect(mocks.expirePendingMatchWaits).toHaveBeenCalledWith(3, now);
     expect(mocks.expirePendingMatchWaits).toHaveBeenCalledWith(4, now);
     expect(mocks.logEvent).toHaveBeenCalledWith("info", "training_pending_match_timeout_completed", { finalized: 3 });
+    // The same sweep gives timed-out sessions a chance to meet watch data that came later.
+    expect(mocks.matchLateWatchWorkouts).toHaveBeenCalledOnce();
   });
 
   it("does not sweep again inside the throttle interval", async () => {

@@ -42,6 +42,8 @@ export type MatchDiaryResult = {
   /** Present only when kind === MATCH. */
   workoutId: number | null;
   plausible: ScoredMatchCandidate[];
+  /** A free strength workout shares this time, whether or not it is close enough to link. */
+  sharesTime: boolean;
   reason: string;
 };
 
@@ -123,9 +125,6 @@ export function autoMatchExclusionReason(session: AutoMatchSessionFacts): string
   if (session.entryMode === ENTRY_MODE.RETROSPECTIVE) return "retrospective";
   if (session.matchMethod === MATCH_METHOD.MANUAL) return "manual_sticky";
   if (session.matchMethod === MATCH_METHOD.DIRECT_BACKFILL) return "direct_backfill_sticky";
-  if (session.matchStatus === MATCH_STATUS.UNMATCHED && session.matchMethod === MATCH_METHOD.AUTO) {
-    return "auto_unmatched";
-  }
   if (session.webStartedAt === null) return "no_live_start";
   if (session.matchStatus === MATCH_STATUS.MATCHED && session.matchedWorkoutId != null) {
     return "already_matched";
@@ -143,14 +142,16 @@ export function matchDiaryToWorkouts(
   candidates: readonly MatchWorkoutCandidate[],
 ): MatchDiaryResult {
   if (!(sessionInterval.endAt > sessionInterval.startAt)) {
-    return { kind: "NO_MATCH", workoutId: null, plausible: [], reason: "invalid_session_interval" };
+    return { kind: "NO_MATCH", workoutId: null, plausible: [], sharesTime: false, reason: "invalid_session_interval" };
   }
 
   const plausible: ScoredMatchCandidate[] = [];
+  let sharesTime = false;
 
   for (const candidate of candidates) {
     if (candidate.alreadyMatched) continue;
     if (!isCanonicalStrength(candidate.type)) continue;
+    sharesTime ||= overlapMs(sessionInterval, candidate) >= MATCH_THRESHOLDS.minOverlapMs;
 
     const scored = scoreCandidate(sessionInterval, {
       startAt: candidate.startAt,
@@ -162,17 +163,17 @@ export function matchDiaryToWorkouts(
   }
 
   if (plausible.length === 0) {
-    return { kind: "NO_MATCH", workoutId: null, plausible, reason: "no_plausible_candidate" };
+    return { kind: "NO_MATCH", workoutId: null, plausible, sharesTime, reason: "no_plausible_candidate" };
   }
 
   if (plausible.length >= 2) {
-    return { kind: "AMBIGUOUS", workoutId: null, plausible, reason: "multiple_plausible_candidates" };
+    return { kind: "AMBIGUOUS", workoutId: null, plausible, sharesTime, reason: "multiple_plausible_candidates" };
   }
 
   const only = plausible[0]!;
   if (!only.strong) {
-    return { kind: "NO_MATCH", workoutId: null, plausible, reason: "unique_but_not_strong" };
+    return { kind: "NO_MATCH", workoutId: null, plausible, sharesTime, reason: "unique_but_not_strong" };
   }
 
-  return { kind: "MATCH", workoutId: only.id, plausible, reason: "unique_strong_candidate" };
+  return { kind: "MATCH", workoutId: only.id, plausible, sharesTime, reason: "unique_strong_candidate" };
 }

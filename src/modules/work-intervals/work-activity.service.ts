@@ -2,6 +2,7 @@ import { normalizeDailyMeasurements } from "@/modules/days/measurement-policy";
 import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { splitLongDistanceByStepsV1 } from "@/model/activity/distance-by-steps-v1";
 import { calculateAge } from "@/model/age";
 import { calculateRmr } from "@/model/rmr";
 import {
@@ -75,24 +76,20 @@ export async function estimateWorkActivityForDay(
     steps: snapshot.steps,
     walkingDistanceKm: decimalToNumber(snapshot.walkingDistanceKm),
   }));
+  const timedValues = (metric: string) => rawActivityIntervals
+    .filter((interval) => interval.metric === metric)
+    .map((interval) => ({ startAt: interval.startAt, endAt: interval.endAt, value: interval.value.toNumber() }));
+  const toActivitySample = (sample: { startAt: Date; endAt: Date; value: number }) => ({
+    startTime: sample.startAt,
+    endTime: sample.endAt,
+    value: sample.value,
+  });
+  const timedSteps = prefs.stepsTracking ? timedValues("steps") : [];
   const activityIntervals = {
-    steps: prefs.stepsTracking
-      ? rawActivityIntervals
-        .filter((interval) => interval.metric === "steps")
-        .map((interval) => ({
-          startTime: interval.startAt,
-          endTime: interval.endAt,
-          value: interval.value.toNumber(),
-        }))
-      : [],
+    steps: timedSteps.map(toActivitySample),
     walkingDistanceKm: useWalkingDistance
-      ? rawActivityIntervals
-        .filter((interval) => interval.metric === "walking-distance-km")
-        .map((interval) => ({
-          startTime: interval.startAt,
-          endTime: interval.endAt,
-          value: interval.value.toNumber(),
-        }))
+      ? splitLongDistanceByStepsV1({ distance: timedValues("walking-distance-km"), steps: timedSteps })
+        .samples.map(toActivitySample)
       : [],
   };
   const effectiveWalkingDistanceKm = useWalkingDistance ? decimalToNumber(day?.walkingDistanceKm ?? null) : null;

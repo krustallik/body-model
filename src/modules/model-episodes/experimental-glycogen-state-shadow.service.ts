@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db/prisma";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { episodeTimeContextForInstantV1, type EpisodeTimeContextRowV1 } from "./episode-time-context-v1";
+import { strengthOccurrenceInstant } from "@/model/strength-occurrence";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import {
   assertUnifiedSourceFenceV1,
@@ -130,7 +131,8 @@ async function loadDayInputs(client: DbClient, profileId: number, date: string, 
               OR: [
                 { effectiveAccountingAt: { gte: new Date(`${addCalendarDays(date, -2)}T00:00:00.000Z`), lt: new Date(`${addCalendarDays(date, 3)}T00:00:00.000Z`) } },
                 { effectiveAccountingAt: null, webStartedAt: { gte: new Date(`${addCalendarDays(date, -2)}T00:00:00.000Z`), lt: new Date(`${addCalendarDays(date, 3)}T00:00:00.000Z`) } },
-                { effectiveAccountingAt: null, webStartedAt: null, createdAt: { gte: new Date(`${addCalendarDays(date, -2)}T00:00:00.000Z`), lt: new Date(`${addCalendarDays(date, 3)}T00:00:00.000Z`) } },
+                { trainingLocalDate: date },
+                { effectiveAccountingAt: null, webStartedAt: null, trainingLocalDate: null, createdAt: { gte: new Date(`${addCalendarDays(date, -2)}T00:00:00.000Z`), lt: new Date(`${addCalendarDays(date, 3)}T00:00:00.000Z`) } },
               ],
             },
           ],
@@ -141,7 +143,7 @@ async function loadDayInputs(client: DbClient, profileId: number, date: string, 
         sessionId: true, modelRevision: true, sourceFingerprint: true, result: true,
         session: {
           select: {
-            effectiveAccountingAt: true, accountingTimeZone: true, webStartedAt: true, createdAt: true,
+            effectiveAccountingAt: true, accountingTimeZone: true, webStartedAt: true, trainingLocalDate: true, createdAt: true,
             matchedWorkout: { select: { startAt: true } },
           },
         },
@@ -158,10 +160,7 @@ async function loadDayInputs(client: DbClient, profileId: number, date: string, 
   ]);
 
   const dayStrengthShadows = strengthShadows.filter((row) => {
-    const instant = row.session.matchedWorkout?.startAt
-      ?? row.session.effectiveAccountingAt
-      ?? row.session.webStartedAt
-      ?? row.session.createdAt;
+    const instant = strengthOccurrenceInstant(row.session);
     return episodeTimeContextForInstantV1(episodes, instant, row.session.accountingTimeZone ?? DEFAULT_TIME_ZONE).date === date;
   });
 

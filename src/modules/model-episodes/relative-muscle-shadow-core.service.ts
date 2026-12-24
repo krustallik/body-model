@@ -1,6 +1,7 @@
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { strengthOccurrenceInstant } from "@/model/strength-occurrence";
 import { instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
 import {
   EXPERIMENTAL_CESSATION_ATROPHY_MONTHLY_KG_V1,
@@ -288,7 +289,7 @@ async function rebuildRelativeMuscleEpisodeTrajectoriesInTransaction(input: {
       orderBy: [{ id: "asc" }],
       select: {
         id: true, profileId: true, status: true, revision: true, updatedAt: true,
-        webStartedAt: true, effectiveAccountingAt: true, accountingTimeZone: true, createdAt: true,
+        webStartedAt: true, effectiveAccountingAt: true, trainingLocalDate: true, accountingTimeZone: true, createdAt: true,
         matchedWorkoutId: true, matchStatus: true, matchMethod: true,
         matchedWorkout: { select: { startAt: true } },
       },
@@ -308,11 +309,7 @@ async function rebuildRelativeMuscleEpisodeTrajectoriesInTransaction(input: {
     workoutsByEpisodeDate.set(key, [...(workoutsByEpisodeDate.get(key) ?? []), workout]);
   }
   for (const session of sessions) {
-    const instant = session.matchedWorkout?.startAt
-      ?? session.effectiveAccountingAt
-      ?? session.webStartedAt
-      ?? session.createdAt;
-    const time = episodeForInstant(partitions, instant);
+    const time = episodeForInstant(partitions, strengthOccurrenceInstant(session));
     if (!time) continue;
     const key = `${time.episode.id}|${time.date}`;
     sessionsByEpisodeDate.set(key, [...(sessionsByEpisodeDate.get(key) ?? []), session]);
@@ -331,11 +328,7 @@ async function rebuildRelativeMuscleEpisodeTrajectoriesInTransaction(input: {
         return mapped?.episode.id === episode.id ? [mapped.date] : [];
       }),
       ...sessions.flatMap((row) => {
-        const instant = row.matchedWorkout?.startAt
-          ?? row.effectiveAccountingAt
-          ?? row.webStartedAt
-          ?? row.createdAt;
-        const mapped = instant ? episodeForInstant(partitions, instant) : null;
+        const mapped = episodeForInstant(partitions, strengthOccurrenceInstant(row));
         return mapped?.episode.id === episode.id ? [mapped.date] : [];
       }),
     ];

@@ -6,7 +6,7 @@ type ProductionRecalculationInput = Parameters<typeof recalculateActiveEnergyCha
 
 /**
  * Rebuild the production model for one claimed attempt. The first attempts use the full
- * period. After repeated failures each attempt leaves out one more of the newest days, so a
+ * period. After repeated failures each attempt leaves out more of the newest days, so a
  * problem in recent data cannot keep the whole model from being rebuilt. The model then ends
  * earlier and is reported as behind; the next nightly or manual run starts from the full period.
  */

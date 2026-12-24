@@ -2,6 +2,8 @@ import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { StepperWorkoutIdParamsSchema, UpdateStepperWorkoutSchema } from "@/modules/training/stepper-workout.schema";
 import { stepperWorkoutRepository } from "@/modules/training/stepper-workout.repository";
+import { StepperTimeOverlapError } from "@/modules/training/training.errors";
+import { stepperTimeOverlapResponse } from "@/modules/training/training.http";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +26,8 @@ export async function PUT(request: Request, { params }: RouteContext<"/api/v1/tr
   try {
     const workout = await stepperWorkoutRepository.update(principal.profileId, id, parsed.data);
     return workout ? Response.json({ workout }) : Response.json({ error: "not_found_or_read_only" }, { status: 404 });
-  } catch {
+  } catch (error) {
+    if (error instanceof StepperTimeOverlapError) return stepperTimeOverlapResponse(error);
     return Response.json({ error: "internal_error" }, { status: 500 });
   }
 }

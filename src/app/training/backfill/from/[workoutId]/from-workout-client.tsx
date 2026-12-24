@@ -51,6 +51,10 @@ export function FromWorkoutClient({ workoutId }: { workoutId: number }) {
         router.replace(`/training/sessions/${found.linkedSessionId}/edit?returnTo=${encodeURIComponent(returnHref)}`);
         return;
       }
+      if (found?.sameTimeSessionId) {
+        router.replace(`/training/sessions/${found.sameTimeSessionId}?returnTo=${encodeURIComponent(returnHref)}`);
+        return;
+      }
       if (programsBody.programs[0] && programId === "") {
         setProgramId(programsBody.programs[0].id);
       }

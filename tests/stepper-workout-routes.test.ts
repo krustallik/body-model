@@ -7,6 +7,7 @@ vi.mock("@/modules/training/stepper-workout.repository", () => ({ stepperWorkout
 
 import { GET, POST } from "@/app/api/v1/training/stepper-workouts/route";
 import { DELETE, PUT } from "@/app/api/v1/training/stepper-workouts/[id]/route";
+import { StepperTimeOverlapError } from "@/modules/training/training.errors";
 
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 const workout = { id: 4, type: "Stair Climbing", startAt: "2042-03-15T08:00:00.000Z", endAt: "2042-03-15T08:20:00.000Z", durationMinutes: 20, activeEnergyKcal: null, source: "manual" };
@@ -40,6 +41,25 @@ describe("stepper workout CRUD routes", () => {
     expect(stepperWorkoutRepository.create).toHaveBeenCalledWith(
       1, { startAt: "2042-03-15T08:00:00Z", durationMinutes: 20 }, operationId,
     );
+  });
+
+  it("refuses a second manual stepper workout of the same time and names the first one", async () => {
+    const overlap = new StepperTimeOverlapError(new Date("2042-03-15T08:00:00Z"), new Date("2042-03-15T08:20:00Z"));
+    const body = JSON.stringify({ startAt: "2042-03-15T08:05:00Z", durationMinutes: 20 });
+    const expected = { error: "stepper_time_overlap", startAt: "2042-03-15T08:00:00.000Z", endAt: "2042-03-15T08:20:00.000Z" };
+    stepperWorkoutRepository.create.mockRejectedValue(overlap);
+    const created = await POST(new Request("http://localhost/api/v1/training/stepper-workouts", {
+      method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": "08a2c74a-9ff7-4aa2-8b6e-23a826938442" }, body,
+    }));
+    expect(created.status).toBe(422);
+    await expect(created.json()).resolves.toEqual(expected);
+
+    stepperWorkoutRepository.update.mockRejectedValue(overlap);
+    const updated = await PUT(new Request("http://localhost/api/v1/training/stepper-workouts/4", {
+      method: "PUT", headers: { "content-type": "application/json" }, body,
+    }), params("4"));
+    expect(updated.status).toBe(422);
+    await expect(updated.json()).resolves.toEqual(expected);
   });
 
   it("updates and deletes manual events and refuses other workout sources", async () => {

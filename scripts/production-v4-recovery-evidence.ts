@@ -65,7 +65,7 @@ async function readExpectedV4ModelDayBoundariesV1(client: typeof prisma, profile
     client.dailyHealthData.findFirst({ orderBy: { date: "desc" }, select: { date: true } }),
     client.strengthDiarySession.findMany({
       where: { profileId, status: "COMPLETED" },
-      select: { effectiveAccountingAt: true, webStartedAt: true, createdAt: true,
+      select: { effectiveAccountingAt: true, webStartedAt: true, trainingLocalDate: true, createdAt: true,
         matchedWorkout: { select: { startAt: true } } },
     }),
   ]);

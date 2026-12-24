@@ -79,6 +79,9 @@ describe("stepper CRUD and Apple Health sync protection with PostgreSQL", () => 
     const row = await prisma.workout.findUniqueOrThrow({ where: { id: created.id } });
     expect(row.sourceIdentity).toMatch(new RegExp(`^${MANUAL_STEPPER_SOURCE_PREFIX}`));
     expect(row.energyKcal).toBeNull();
+    await expect(stepperWorkouts.create(1, { startAt: "2042-03-15T08:15:00.000Z", durationMinutes: 20 }))
+      .rejects.toMatchObject({ name: "StepperTimeOverlapError", startAt: new Date("2042-03-15T08:00:00.000Z") });
+    expect(await prisma.workout.count({ where: { profileId: 1, sourceIdentity: { startsWith: MANUAL_STEPPER_SOURCE_PREFIX } } })).toBe(1);
 
     const beforeNoOpJob = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
     const beforeNoOpChanges = await prisma.trainingSourceChange.count({

@@ -20,6 +20,7 @@ import { TrainingStepperDrawer, type DeviceWornChoice } from "./training-stepper
 import {
   formatDateTime,
   readApiError,
+  stepperOverlapMessage,
   trainingSessionTitle,
 } from "./training-labels";
 import { currentTrainingHref, updateTrainingSearchParams, useTrainingSearchParam } from "./training-url-state";
@@ -483,15 +484,16 @@ export function TrainingClient() {
           setError(uk ? "Цей запис підтверджено як видалений. Чернетку збережено; перевірте журнал, потім підтвердьте новий намір." : "This operation is confirmed deleted. The draft is preserved; verify the diary, then confirm a new intent.");
           return;
         }
-        if (!editingStepper && postAttempted && response.status === 400) {
+        const overlap = response.status === 422 ? await withStepperRequestTimeout(() => stepperOverlapMessage(response, uk, intlLocale)) : null;
+        if (!editingStepper && postAttempted && (response.status === 400 || overlap !== null)) {
           await markStepperCreateOperationRejected(operation!);
           await activateNextStepperCreate();
-          setError(uk
+          setError(overlap ?? (uk
             ? "Сервер відхилив запит до запису. Чернетку збережено; виправте її та підтвердіть створення нового наміру."
-            : "The server rejected the request before writing. The draft is preserved; edit it and confirm a new create intent.");
+            : "The server rejected the request before writing. The draft is preserved; edit it and confirm a new create intent."));
           return;
         }
-        setError(await withStepperRequestTimeout(() => readApiError(response, uk)));
+        setError(overlap ?? await withStepperRequestTimeout(() => readApiError(response, uk)));
         return;
       }
       if (!editingStepper && operation && operationPersisted) {

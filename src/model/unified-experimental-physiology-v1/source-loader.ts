@@ -10,6 +10,7 @@ import { EXPERIMENTAL_SKELETAL_MUSCLE_DELTA_V1_REVISION } from "@/model/physiolo
 import { EXPERIMENTAL_STEPPER_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physiology-v7/experimental-stepper-glycogen-demand-v1";
 import { EXPERIMENTAL_STRENGTH_GLYCOGEN_DEMAND_V1_REVISION } from "@/model/physiology-v7/experimental-strength-glycogen-demand-v1";
 import { EXPERIMENTAL_TRANSIENT_EXERCISE_WATER_V2_REVISION } from "@/model/physiology-v7/experimental-transient-exercise-water-v2";
+import { strengthOccurrenceInstant } from "@/model/strength-occurrence";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
 import {
   aggregateDiaryNutritionV1, DIARY_NUTRITION_ROW_SELECT, selectNutritionSourceV1, type DiaryNutritionRowV1,
@@ -244,12 +245,13 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
             OR: [
               { effectiveAccountingAt: diaryDateRange },
               { effectiveAccountingAt: null, webStartedAt: diaryDateRange },
-              { effectiveAccountingAt: null, webStartedAt: null, createdAt: diaryDateRange },
+              { effectiveAccountingAt: null, webStartedAt: null, trainingLocalDate: null, createdAt: diaryDateRange },
+              { trainingLocalDate: { gte: addCalendarDays(fromDate, -2), lte: addCalendarDays(toDate, 2) } },
             ],
           },
         ] },
         orderBy: [{ id: "asc" }],
-        select: { id: true, status: true, entryMode: true, revision: true, effectiveAccountingAt: true, webStartedAt: true, webEndedAt: true, matchedWorkoutId: true, createdAt: true, updatedAt: true, matchedWorkout: { select: { startAt: true, dailyHealthData: { select: { date: true } } } } },
+        select: { id: true, status: true, entryMode: true, revision: true, effectiveAccountingAt: true, webStartedAt: true, webEndedAt: true, trainingLocalDate: true, matchedWorkoutId: true, createdAt: true, updatedAt: true, matchedWorkout: { select: { startAt: true, dailyHealthData: { select: { date: true } } } } },
       }),
       this.client.healthActivityInterval.findMany({ where: { profileId, metric: "steps", date: { gte: fromDate, lte: toDate } }, orderBy: [{ startAt: "asc" }, { id: "asc" }], select: { id: true, date: true, startAt: true, endAt: true, value: true } }),
       this.client.healthSyncSnapshot.findMany({ where: { profileId, date: { gte: fromDate, lte: toDate } }, orderBy: [{ date: "asc" }, { id: "asc" }], select: { id: true, date: true } }),
@@ -263,7 +265,7 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
       optional("experimentalTransientExerciseWaterShadow", () => this.client.experimentalTransientExerciseWaterShadow.findMany({ where: { profileId }, orderBy: [{ id: "asc" }], select: { id: true, sessionId: true, updatedAt: true, sourceFingerprint: true, modelRevision: true, result: true } })),
       optional("experimentalSkeletalMuscleDeltaShadow", () => this.client.experimentalSkeletalMuscleDeltaShadow.findMany({ where: { profileId, modelEpisodeId: { not: null }, isStale: false, date: { gte: fromDate, lte: toDate } }, orderBy: [{ modelEpisodeId: "asc" }, { date: "asc" }, { id: "asc" }], select: { id: true, modelEpisodeId: true, date: true, isStale: true, updatedAt: true, sourceFingerprint: true, modelRevision: true, result: true } })),
       optional("experimentalCessationDetrainingShadow", () => this.client.experimentalCessationDetrainingShadow.findMany({ where: { profileId, modelEpisodeId: { not: null }, isStale: false, date: { gte: fromDate, lte: toDate } }, orderBy: [{ modelEpisodeId: "asc" }, { date: "asc" }, { id: "asc" }], select: { id: true, modelEpisodeId: true, date: true, isStale: true, updatedAt: true, sourceFingerprint: true, modelRevision: true, result: true } })),
-      this.client.strengthDiarySession.findMany({ where: { profileId, status: "COMPLETED" }, orderBy: [{ id: "asc" }], select: { id: true } }),
+      this.client.strengthDiarySession.findMany({ where: { profileId, status: "COMPLETED" }, orderBy: [{ id: "asc" }], select: { id: true, effectiveAccountingAt: true, webStartedAt: true, trainingLocalDate: true, createdAt: true, matchedWorkout: { select: { startAt: true } } } }),
     ]);
     const dailyByDate = new Map(dailyRows.map((row) => [row.date, row] as const));
     const productionByEpisodeDate = new Map<string, typeof production[number]>();
@@ -346,7 +348,9 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
         transientByEpisodeDate.set(key, [...(transientByEpisodeDate.get(key) ?? []), row]);
       }
     }
-    const missingTransientSession = completedStrengthIds.find((session) => !v2SessionIds.has(session.id));
+    // A workout done before the model started belongs to no episode, so it has no impulse to miss.
+    const missingTransientSession = completedStrengthIds.find((session) => !v2SessionIds.has(session.id)
+      && transientEpisodeTimeForInstantV2(episodePartitions, strengthOccurrenceInstant(session)) !== null);
     if (missingTransientSession) {
       throw new Error(`incomplete V2 transient-water coverage for completed Strength session ${missingTransientSession.id}`);
     }
@@ -360,8 +364,7 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
     }
     const diaryByEpisodeDate = new Map<string, typeof diaryRows>();
     for (const row of diaryRows) {
-      const instant = row.matchedWorkout?.startAt ?? row.effectiveAccountingAt ?? row.webStartedAt ?? row.createdAt;
-      const eventTime = transientEpisodeTimeForInstantV2(episodePartitions, instant);
+      const eventTime = transientEpisodeTimeForInstantV2(episodePartitions, strengthOccurrenceInstant(row));
       if (!eventTime) continue;
       const key = `${eventTime.episode.id}|${eventTime.modelDate}`;
       if (boundaryKeys.has(key)) diaryByEpisodeDate.set(key, [...(diaryByEpisodeDate.get(key) ?? []), row]);

@@ -1,10 +1,12 @@
 import { prisma } from "@/lib/db/prisma";
+import { logEvent } from "@/lib/logger";
 import { isAwaitingModelDataError } from "@/modules/model-episodes/awaiting-model-data";
 import { ensureActiveModelEpisode } from "@/modules/model-episodes/model-episode.service";
 import {
   enqueueManualModelRecalculationInTransaction,
   nextDailyModelRefreshSlotInTransaction,
 } from "./training-refresh-queue";
+import { TRAINING_REFRESH_ATTEMPTS_PER_SLOT } from "./training-refresh-worker-decisions";
 
 /** Stable, log-safe name of a failure; anything that is not a plain error name becomes generic. */
 export function safeErrorType(error: unknown): string {
@@ -13,15 +15,16 @@ export function safeErrorType(error: unknown): string {
 }
 
 /**
- * Waiting for profile data cannot be shortened by retries: park the job until the next daily
- * slot. New source changes keep the same slot, and a manual recalculation wakes it immediately.
- * Returns false when the error is not a waiting-for-data error, so the caller retries instead.
+ * Park the job until the next daily slot when more retries cannot help: the profile still lacks
+ * data, or every attempt of this slot has failed. New source changes keep the same slot, and a
+ * manual recalculation wakes it immediately. Returns false when the caller should retry instead.
  */
-export async function parkIfAwaitingModelData(
-  lease: Readonly<{ profileId: number; leaseToken: string }>,
+export async function parkUntilNextSlot(
+  lease: Readonly<{ profileId: number; leaseToken: string; attemptCount: number }>,
   error: unknown,
 ): Promise<boolean> {
-  if (!isAwaitingModelDataError(error)) return false;
+  const awaitingData = isAwaitingModelDataError(error);
+  if (!awaitingData && lease.attemptCount < TRAINING_REFRESH_ATTEMPTS_PER_SLOT) return false;
   await prisma.$transaction(async (tx) => {
     const slot = await nextDailyModelRefreshSlotInTransaction(tx, lease.profileId);
     await tx.$executeRaw`
@@ -33,7 +36,7 @@ export async function parkIfAwaitingModelData(
           "attemptCount" = 0,
           "lastErrorType" = ${safeErrorType(error)},
           "lastErrorAt" = clock_timestamp(),
-          "lastProgressStage" = 'awaiting-model-data',
+          "lastProgressStage" = ${awaitingData ? "awaiting-model-data" : "retry-wait"},
           "lastProgressAt" = clock_timestamp(),
           "updatedAt" = clock_timestamp()
       WHERE "profileId" = ${lease.profileId}
@@ -41,6 +44,11 @@ export async function parkIfAwaitingModelData(
         AND "leaseUntil" > clock_timestamp()
     `;
   }, { maxWait: 10_000, timeout: 15_000 });
+  if (!awaitingData) {
+    logEvent("error", "training_refresh_gave_up_until_next_slot", {
+      profileId: lease.profileId, attempts: lease.attemptCount, errorType: safeErrorType(error),
+    });
+  }
   return true;
 }
 

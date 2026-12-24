@@ -96,7 +96,7 @@ async function expectedRange(client: DbClient, profileId: number) {
     client.strengthDiarySession.findMany({
       where: { profileId, status: "COMPLETED" },
       select: {
-        effectiveAccountingAt: true, webStartedAt: true, createdAt: true,
+        effectiveAccountingAt: true, webStartedAt: true, trainingLocalDate: true, createdAt: true,
         matchedWorkout: { select: { startAt: true } },
       },
     }),

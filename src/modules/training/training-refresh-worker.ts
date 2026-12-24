@@ -11,7 +11,7 @@ import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/
 import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
 import { modelDataUnavailableError } from "@/modules/model-episodes/awaiting-model-data";
-import { ensureModelEpisodeForRefresh, parkIfAwaitingModelData, safeErrorType } from "./training-refresh-failure";
+import { ensureModelEpisodeForRefresh, parkUntilNextSlot, safeErrorType } from "./training-refresh-failure";
 import { recalculateProductionForAttempt } from "./training-refresh-fallback";
 import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
 import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
@@ -35,6 +35,7 @@ import {
 } from "./training-refresh-worker-context";
 import { rebuildUnifiedExperimentalPhysiologyStateV1 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
 import { TrainingService } from "./training.service";
+import { matchLateWatchWorkouts } from "./late-watch-match";
 import { MATCH_THRESHOLDS } from "./training.constants";
 import { auditTrainingRefreshLiveness, LIVENESS_AUDIT_INTERVAL_MS } from "./training-refresh-stall";
 import {
@@ -119,6 +120,7 @@ export async function finalizeExpiredPendingMatchWaits(now = new Date()): Promis
     }
   }
   if (finalized > 0) logEvent("info", "training_pending_match_timeout_completed", { finalized });
+  await matchLateWatchWorkouts(prisma, service);
   return finalized;
 }
 
@@ -941,7 +943,7 @@ export async function processNextTrainingRefreshJob(hooks: TrainingRefreshWorker
       // Queue retry remains authoritative; missing diagnostics do not change it.
     }
     try {
-      if (!(await parkIfAwaitingModelData(job, error))) await retryTrainingRefreshJob(job, error);
+      if (!(await parkUntilNextSlot(job, error))) await retryTrainingRefreshJob(job, error);
     } catch (queueError) {
       logEvent("error", "training_refresh_worker_retry_persist_failed", {
         generation: job.requestedGeneration,

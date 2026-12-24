@@ -1,5 +1,6 @@
 import { isOccupationalCategory, type OccupationalCategory } from "@/model/occupational-activity";
 import { estimateDailyWorkWalking, type CumulativeSnapshot } from "@/model/work-interval-reconstruction";
+import { DISTANCE_BY_STEPS_V1, splitLongDistanceByStepsV1 } from "@/model/activity/distance-by-steps-v1";
 import {
   canonicalizeWorkoutType,
   hasExplicitStrengthWorkouts,
@@ -273,6 +274,10 @@ export function buildSimulationDays(input: {
       walkingDistanceKm: item.walkingDistanceKm,
     }));
     const dailyActivityIntervals = activityIntervals.get(date) ?? [];
+    const timedDistance = splitLongDistanceByStepsV1({
+      distance: dailyActivityIntervals.filter((sample) => sample.metric === "walking-distance-km"),
+      steps: allStepIntervals,
+    });
     const dailyHeartRateSamples = allHeartRateSamples
       .filter((sample) => sample.date === date);
     const walking = estimateDailyWorkWalking({
@@ -283,7 +288,7 @@ export function buildSimulationDays(input: {
           endTime: sample.endAt,
           value: sample.value,
         })),
-        walkingDistanceKm: dailyActivityIntervals.filter((sample) => sample.metric === "walking-distance-km").map((sample) => ({
+        walkingDistanceKm: timedDistance.samples.map((sample) => ({
           startTime: sample.startAt,
           endTime: sample.endAt,
           value: sample.value,
@@ -319,8 +324,7 @@ export function buildSimulationDays(input: {
         const event = workoutEventById.get(workout.id);
         return event === undefined ? [] : [event];
       });
-      const dailyWalkingDistanceIntervals = dailyActivityIntervals
-        .filter((sample) => sample.metric === "walking-distance-km");
+      const dailyWalkingDistanceIntervals = timedDistance.samples;
       const stairEventsForOverlap = allWorkoutEvents.filter((event) => {
         if (event.classification !== "stair-climbing") return false;
         if (dailyWorkouts.some((workout) => workout.id === event.workoutId)) return true;
@@ -573,6 +577,7 @@ export function buildSimulationDays(input: {
         workoutCount: dailyWorkouts.length,
         workoutFeedObserved,
       } : {}),
+      ...(timedDistance.applied ? { walkingDistanceTiming: DISTANCE_BY_STEPS_V1 } : {}),
       ...(selectionV1 ? {
         selectionV1: {
           calculationPolicyVersion: "bodycast-active-energy-selection-v1",

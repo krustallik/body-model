@@ -5,6 +5,8 @@ import {
   StepperWorkoutListQuerySchema,
 } from "@/modules/training/stepper-workout.schema";
 import { stepperWorkoutRepository } from "@/modules/training/stepper-workout.repository";
+import { StepperTimeOverlapError } from "@/modules/training/training.errors";
+import { stepperTimeOverlapResponse } from "@/modules/training/training.http";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -51,6 +53,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof Error && error.name === "StepperCreateOperationTombstonedError") {
       return Response.json({ error: "operation_tombstoned" }, { status: 410 });
     }
+    if (error instanceof StepperTimeOverlapError) return stepperTimeOverlapResponse(error);
     return Response.json({ error: "internal_error" }, { status: 500 });
   }
 }

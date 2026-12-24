@@ -43,6 +43,7 @@ import {
   isMatchableStrengthWorkoutType,
   matchDiaryToWorkouts,
 } from "./training.matcher";
+import { withSessionsOfSameTime } from "./late-watch-match";
 import { planProgramExerciseReconcile } from "./training.program-reconcile";
 import { normalizeProgramExercises, type ProgramExerciseDraft } from "./program-exercise-draft";
 import { trainingExerciseMappingSnapshotJsonV1 } from "./exercise-mapping-snapshot";
@@ -787,13 +788,13 @@ export class TrainingService {
   listHistoricalStrengthWorkouts(
     query: Partial<HistoricalWorkoutsQuery> & { profileId: number },
   ): Promise<HistoricalStrengthWorkoutDto[]> {
-    return this.repo.listHistoricalStrengthWorkouts({
+    return withSessionsOfSameTime(this.db, query.profileId, this.repo.listHistoricalStrengthWorkouts({
       profileId: requireProfileId(query.profileId),
       limit: query.limit,
       offset: query.offset,
       cursor: query.cursor,
       onlyMissingDiary: query.onlyMissingDiary,
-    });
+    }));
   }
 
   countHistoricalStrengthWorkouts(profileId: number, onlyMissingDiary = false): Promise<number> {
@@ -1667,6 +1668,11 @@ export class TrainingService {
     return true;
   }
 
+  /** A watch workout of this session's time arrived after the 24-hour wait: link it, or ask. */
+  matchLateWatchWorkout(sessionId: number, profileId: number): Promise<void> {
+    return this.tryAutoMatchSession(sessionId, requireProfileId(profileId));
+  }
+
   private async tryAutoMatchSession(
     sessionId: number,
     profileId: number,
@@ -1745,7 +1751,9 @@ export class TrainingService {
       return;
     }
 
-    if (result.kind === "AMBIGUOUS") {
+    // A session that already stopped waiting never waits again; a shared time asks the person.
+    const settled = session.matchStatus === MATCH_STATUS.UNMATCHED;
+    if (result.kind === "AMBIGUOUS" || (settled && result.sharesTime)) {
       try {
         await this.repo.applyMatchResult({
           profileId,
@@ -1768,7 +1776,7 @@ export class TrainingService {
     }
 
     // Keep the delayed-sync window open; the server worker closes it after 24 hours.
-    if (session.matchStatus !== MATCH_STATUS.PENDING || session.matchedWorkoutId != null) {
+    if (!settled && (session.matchStatus !== MATCH_STATUS.PENDING || session.matchedWorkoutId != null)) {
       try {
         await this.repo.applyMatchResult({
           profileId,

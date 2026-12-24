@@ -105,6 +105,16 @@ describe("matchDiaryToWorkouts", () => {
     expect(result.plausible).toHaveLength(0);
   });
 
+  it("tells a workout of the same time from one that only touches the session", () => {
+    // Half the session's length: too different to link, yet clearly the same time.
+    expect(matchDiaryToWorkouts(session, [strength(8, "2026-09-17T16:20:00Z", "2026-09-17T16:45:00Z")]))
+      .toMatchObject({ kind: "NO_MATCH", sharesTime: true });
+    expect(matchDiaryToWorkouts(session, [strength(9, "2026-09-17T20:00:00Z", "2026-09-17T21:00:00Z")]))
+      .toMatchObject({ kind: "NO_MATCH", sharesTime: false });
+    expect(matchDiaryToWorkouts(session, [{ ...strength(8, "2026-09-17T16:20:00Z", "2026-09-17T16:45:00Z"), alreadyMatched: true }]))
+      .toMatchObject({ kind: "NO_MATCH", sharesTime: false });
+  });
+
   it("rejects unique but weak duration compatibility as NO_MATCH", () => {
     const result = matchDiaryToWorkouts(session, [
       // Overlaps but duration relative delta exceeds maxDurationRelativeDelta.
@@ -142,12 +152,12 @@ describe("strength matching eligibility", () => {
     expect(autoMatchExclusionReason({ ...eligible, webStartedAt: null })).toBe("no_live_start");
   });
 
-  it("keeps a settled automatic match and an unmatched auto session out of re-matching", () => {
+  it("keeps a settled automatic match out of re-matching, but lets a timed-out session meet a late workout", () => {
     expect(autoMatchExclusionReason({
       ...eligible, matchStatus: "MATCHED", matchMethod: "AUTO", matchedWorkoutId: 7,
     })).toBe("already_matched");
     expect(autoMatchExclusionReason({
       ...eligible, matchStatus: "UNMATCHED", matchMethod: "AUTO",
-    })).toBe("auto_unmatched");
+    })).toBeNull();
   });
 });

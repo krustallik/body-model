@@ -187,7 +187,7 @@ export async function rebuildUnifiedExperimentalPhysiologyStateV1(input: {
     client.strengthDiarySession.findMany({
       where: { profileId, status: "COMPLETED" },
       select: {
-        effectiveAccountingAt: true, webStartedAt: true, createdAt: true,
+        effectiveAccountingAt: true, webStartedAt: true, trainingLocalDate: true, createdAt: true,
         matchedWorkout: { select: { startAt: true } },
       },
     }),

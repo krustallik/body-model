@@ -165,3 +165,11 @@ export class StaleStrengthEnergySourceError extends TrainingError {
     this.name = "StaleStrengthEnergySourceError";
   }
 }
+
+/** Two manual entries of one time are one workout entered twice; its calories would double. */
+export class StepperTimeOverlapError extends Error {
+  readonly name = "StepperTimeOverlapError";
+  constructor(readonly startAt: Date, readonly endAt: Date) {
+    super("Another manual stepper workout already covers this time.");
+  }
+}

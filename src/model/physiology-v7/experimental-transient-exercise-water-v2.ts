@@ -1,4 +1,5 @@
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
+import { strengthOccurrenceInstant } from "@/model/strength-occurrence";
 
 export const EXPERIMENTAL_TRANSIENT_EXERCISE_WATER_V2_REVISION =
   "experimental-transient-exercise-water-v2-impulse-ledger" as const;
@@ -27,12 +28,10 @@ export function resolveTransientWaterV2CanonicalEventInstant(input: {
   matchedWorkout?: { startAt: Date } | null;
   effectiveAccountingAt?: Date | null;
   webStartedAt?: Date | null;
+  trainingLocalDate?: string | null;
   createdAt: Date;
 }): Date {
-  const instant = input.matchedWorkout?.startAt
-    ?? input.effectiveAccountingAt
-    ?? input.webStartedAt
-    ?? input.createdAt;
+  const instant = strengthOccurrenceInstant(input);
   if (!Number.isFinite(instant.getTime())) throw new TypeError("canonical Strength event instant is invalid");
   return instant;
 }

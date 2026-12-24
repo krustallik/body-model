@@ -157,7 +157,7 @@ export function BackfillClient() {
   }, [missingValue, pageValue, ready]);
 
   const eligibleIds = useMemo(
-    () => workouts.filter((row) => row.linkedSessionId == null).map((row) => row.workoutId),
+    () => workouts.filter((row) => row.linkedSessionId == null && row.sameTimeSessionId == null).map((row) => row.workoutId),
     [workouts],
   );
 
@@ -370,7 +370,8 @@ export function BackfillClient() {
             ) : (
               <div className={styles.list}>
                 {workouts.map((workout) => {
-                  const eligible = workout.linkedSessionId == null;
+                  const sameTimeSessionId = workout.linkedSessionId == null ? workout.sameTimeSessionId ?? null : null;
+                  const eligible = workout.linkedSessionId == null && sameTimeSessionId === null;
                   const checked = selected.includes(workout.workoutId);
                   return (
                     <article
@@ -404,7 +405,14 @@ export function BackfillClient() {
                               ? (uk ? "ккал —" : "kcal —")
                               : `${formatTrainingKcal(workout.activeEnergyKcal, intlLocale)} ${uk ? "ккал" : "kcal"}`}
                           </p>
-                          {!eligible && (
+                          {sameTimeSessionId !== null && (
+                            <p className={styles.selectHint}>
+                              {uk
+                                ? "У щоденнику вже є тренування на цей час. З’єднайте їх, інакше калорії порахуються двічі."
+                                : "The diary already has a workout at this time. Link them, or the calories count twice."}
+                            </p>
+                          )}
+                          {workout.linkedSessionId != null && (
                             <p className={styles.selectHint}>
                               {uk
                                 ? `Уже є запис${workout.linkedProgramName ? ` · ${workout.linkedProgramName}` : ""} — bulk недоступний`
@@ -417,7 +425,15 @@ export function BackfillClient() {
                         </span>
                       </div>
                       <div className={styles.denseCardActions}>
-                        {eligible ? (
+                        {sameTimeSessionId !== null ? (
+                          <button
+                            className={styles.primaryButton}
+                            type="button"
+                            onClick={() => router.push(`/training/sessions/${sameTimeSessionId}?returnTo=${encodeURIComponent(currentTrainingHref())}`)}
+                          >
+                            {uk ? "З’єднати із записом" : "Link to the diary entry"}
+                          </button>
+                        ) : eligible ? (
                           <button
                             className={styles.primaryButton}
                             type="button"

@@ -34,7 +34,7 @@ describe("production recalculation for a Training refresh attempt", () => {
   });
 
   it("leaves out more days on later attempts and never more than seven", async () => {
-    await recalculateProductionForAttempt({ requestedGeneration: 9, attemptCount: 5 }, { profileId: 1 }, clock);
+    await recalculateProductionForAttempt({ requestedGeneration: 9, attemptCount: 4 }, { profileId: 1 }, clock);
     expect(recalculate).toHaveBeenLastCalledWith({ profileId: 1, now: new Date("2026-12-07T22:05:00.000Z") });
     await recalculateProductionForAttempt({ requestedGeneration: 9, attemptCount: 80 }, { profileId: 1 }, clock);
     expect(recalculate).toHaveBeenLastCalledWith({ profileId: 1, now: new Date("2026-12-03T22:05:00.000Z") });
@@ -49,7 +49,7 @@ describe("production recalculation for a Training refresh attempt", () => {
       clock,
     );
     expect(recalculate).toHaveBeenCalledWith({
-      profileId: 1, activeEnergyCandidateScope, onCandidateProcessed, now: new Date("2026-12-08T22:05:00.000Z"),
+      profileId: 1, activeEnergyCandidateScope, onCandidateProcessed, now: new Date("2026-12-07T22:05:00.000Z"),
     });
   });
 

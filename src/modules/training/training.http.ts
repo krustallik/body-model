@@ -14,6 +14,7 @@ import {
   SetCreateOperationTombstonedError,
   SetCreateOperationUnresolvedError,
   SetValidationError,
+  StepperTimeOverlapError,
   StaleStrengthEnergySourceError,
   TrainingConcurrentMutationError,
   WorkoutAlreadyMatchedError,
@@ -74,6 +75,15 @@ export function trainingErrorResponse(error: unknown): Response | null {
     return Response.json({ error: error.code, message: error.message }, { status: 400 });
   }
   return null;
+}
+
+/** Names the entry that already takes the time, so the person can change that one instead. */
+export function stepperTimeOverlapResponse(error: StepperTimeOverlapError): Response {
+  return Response.json({
+    error: "stepper_time_overlap",
+    startAt: error.startAt.toISOString(),
+    endAt: error.endAt.toISOString(),
+  }, { status: 422 });
 }
 
 export function trainingInternalError(): Response {

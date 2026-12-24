@@ -137,6 +137,16 @@ export async function readApiError(response: Response, uk: boolean): Promise<str
   return uk ? `Помилка ${response.status}` : `Error ${response.status}`;
 }
 
+/** Names the stepper workout that already takes this time, or null for another refusal. */
+export async function stepperOverlapMessage(response: Response, uk: boolean, intlLocale: string): Promise<string | null> {
+  const body = await response.clone().json().catch(() => null) as { error?: string; startAt?: string; endAt?: string } | null;
+  if (body?.error !== "stepper_time_overlap") return null;
+  const time = `${formatClock(body.startAt ?? null, intlLocale)}–${formatClock(body.endAt ?? null, intlLocale)}`;
+  return uk
+    ? `На цей час уже записано степер: ${time}. Змініть час або відредагуйте той запис, інакше калорії порахуються двічі.`
+    : `A stepper workout already takes this time: ${time}. Change the time or edit that entry, or the calories count twice.`;
+}
+
 /** Null start means a RETROSPECTIVE session that never had live web times. */
 export function formatDurationMinutes(
   startIso: string | null,

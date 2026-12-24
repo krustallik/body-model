@@ -12,6 +12,7 @@ import { persistStepperReconciliationV1 } from "./stepper-reconciliation.service
 import { invalidateWorkoutEnergyInTransactionV1 } from "@/modules/activity/active-energy-invalidation";
 import type { ActiveEnergyPublicationStatusV1 } from "@/modules/activity/active-energy-publication";
 import type { StepperWorkoutDto } from "./training.types";
+import { StepperTimeOverlapError } from "./training.errors";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { enqueueTrainingSourceChangeInTransaction } from "./training-refresh-queue";
 import { sha256Canonical } from "./persisted-load-accounting-v1";
@@ -30,6 +31,28 @@ export class StepperCreateOperationConflictError extends Error {
     super("Stepper create operation ID was already used with a different payload.");
     this.name = "StepperCreateOperationConflictError";
   }
+}
+
+async function assertNoManualStepperOverlap(
+  transaction: Prisma.TransactionClient,
+  profileId: number,
+  span: { startAt: Date; endAt: Date },
+  exceptWorkoutId?: number,
+): Promise<void> {
+  const other = await transaction.workout.findFirst({
+    where: {
+      profileId,
+      hiddenFromHistory: false,
+      type: { equals: STEPPER_TYPE, mode: "insensitive" },
+      sourceIdentity: { startsWith: MANUAL_STEPPER_SOURCE_PREFIX },
+      startAt: { lt: span.endAt },
+      endAt: { gt: span.startAt },
+      ...(exceptWorkoutId === undefined ? {} : { id: { not: exceptWorkoutId } }),
+    },
+    orderBy: { startAt: "asc" },
+    select: { startAt: true, endAt: true },
+  });
+  if (other) throw new StepperTimeOverlapError(other.startAt, other.endAt);
 }
 
 export class StepperCreateOperationTombstonedError extends Error {
@@ -282,6 +305,7 @@ export class StepperWorkoutRepository {
           };
         }
       }
+      await assertNoManualStepperOverlap(transaction, profileId, { startAt, endAt });
       const day = await transaction.dailyHealthData.upsert({
         where: { profileId_date: { profileId, date } },
         create: { profileId, date, rawPayload: { source: "manual-stepper-training" } },
@@ -402,6 +426,7 @@ export class StepperWorkoutRepository {
           && (isManual || existing.syncProtected)) {
         return { id, changed: false as const };
       }
+      if (isManual) await assertNoManualStepperOverlap(transaction, profileId, { startAt, endAt }, id);
       await new PhysiologyV7PersistenceRepository(transaction).blockUnifiedPublication({
         profileId,
         fromDate: await earliestAffectedDateV1(

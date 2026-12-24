@@ -104,14 +104,23 @@ export const TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS = 2;
 /** Matches the soft-stale window: a model this far behind is still shown, with a warning. */
 export const TRAINING_REFRESH_MAX_FALLBACK_DAYS = 7;
 
+/** Newest days left out by the attempts that follow the full-period ones. */
+const FALLBACK_DAYS = [1, 3, TRAINING_REFRESH_MAX_FALLBACK_DAYS] as const;
+/**
+ * After this many failures in a row the same work would only fail again, so it waits for the
+ * next scheduled recalculation. A new change or the recalculation button starts it at once.
+ */
+export const TRAINING_REFRESH_ATTEMPTS_PER_SLOT = TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS + FALLBACK_DAYS.length;
+
 /**
  * How many of the newest days to leave out of a rebuild. Attempts 1 and 2 use the full
- * period, each later attempt leaves out one more day, up to the cap. A new generation,
- * a manual recalculation and every nightly slot start again from attempt 1.
+ * period, the later ones leave out 1, 3 and 7 days. A new generation, a manual
+ * recalculation and every scheduled slot start again from attempt 1.
  */
 export function trainingRefreshFallbackDays(attemptCount: number): number {
   if (!Number.isSafeInteger(attemptCount) || attemptCount <= TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS) return 0;
-  return Math.min(TRAINING_REFRESH_MAX_FALLBACK_DAYS, attemptCount - TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS);
+  const step = Math.min(attemptCount - TRAINING_REFRESH_FULL_PERIOD_ATTEMPTS, FALLBACK_DAYS.length);
+  return FALLBACK_DAYS[step - 1]!;
 }
 
 /**

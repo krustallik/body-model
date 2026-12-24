@@ -19,6 +19,7 @@ import { ProfileBodyCompositionReference } from "./profile-body-composition-refe
 import { ProfileCalorieSource } from "./profile-calorie-source";
 import { ProfileFibre } from "./profile-fibre";
 import { ProfileNutritionGoals } from "./profile-nutrition-goals";
+import { ProfileTrainer } from "./profile-trainer";
 import { AgentKeysPanel } from "@/app/calorie-diary/diary-agent-keys";
 import { clearRecentFoodsCache } from "@/app/calorie-diary/diary-shared";
 import styles from "./profile.module.css";
@@ -27,7 +28,7 @@ import { ProfileTabs } from "./profile-tabs";
 type ProfileField = "locale" | "sex" | "dateOfBirth" | "heightCm" | "stepLengthCm" | "autoAdvanceExercises";
 type FormValues = Record<ProfileField, string>;
 type FieldErrors = Partial<Record<ProfileField, string>>;
-type ProfileTab = "profile" | "nutrition" | "inbody" | "sync" | "account";
+type ProfileTab = "profile" | "nutrition" | "inbody" | "sync" | "trainer" | "account";
 
 const emptyForm: FormValues = {
   locale: "uk",
@@ -69,7 +70,7 @@ async function readError(response: Response, uk = false): Promise<{ message: str
   }
 }
 
-export function ProfileClient({ onboarding = false, accountEmail }: { onboarding?: boolean; accountEmail?: string }) {
+export function ProfileClient({ onboarding = false, accountEmail, initialTab = "profile" }: { onboarding?: boolean; accountEmail?: string; initialTab?: "profile" | "trainer" }) {
   const router = useRouter();
   const { locale, setLocale } = useI18n();
   const uk = locale === "uk";
@@ -86,7 +87,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
   const [preferenceError, setPreferenceError] = useState<string | null>(null);
   const [preferenceSaved, setPreferenceSaved] = useState(false);
   const [profileReady, setProfileReady] = useState(false);
-  const [tab, setTab] = useState<ProfileTab>("profile");
+  const [tab, setTab] = useState<ProfileTab>(initialTab);
 
   async function signOut() {
     setSigningOut(true);
@@ -203,6 +204,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
     { key: "nutrition", label: ["Харчування", "Nutrition"] },
     { key: "inbody", label: ["InBody", "InBody"] },
     { key: "sync", label: ["Синхронізація", "Sync"] },
+    { key: "trainer", label: ["Тренер", "Trainer"] },
     ...(accountEmail ? [{ key: "account" as const, label: ["Акаунт", "Account"] as const }] : []),
   ];
 
@@ -400,6 +402,7 @@ export function ProfileClient({ onboarding = false, accountEmail }: { onboarding
       {!onboarding && tab === "nutrition" && !loading && profileReady && <ProfileFibre locale={locale} />}
       {!onboarding && tab === "nutrition" && <AgentKeysPanel uk={uk} />}
       {!onboarding && tab === "sync" && <ProfileApiKeys />}
+      {!onboarding && tab === "trainer" && <ProfileTrainer locale={locale} />}
     </main>
   );
 }

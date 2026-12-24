@@ -1,0 +1,24 @@
+.person { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; margin: 1rem 0 .25rem; }
+.person strong { font-size: 1.1rem; overflow-wrap: anywhere; }
+.person span { color: var(--muted); font-size: .9rem; }
+
+.shares { display: grid; gap: .35rem; max-width: 52rem; margin: .5rem 0; padding-left: 1.15rem; color: var(--text); line-height: 1.45; }
+.shares li::marker { color: var(--primary); }
+
+.codeForm > label[for] { display: block; margin-bottom: .4rem; font-weight: 650; }
+.row { display: flex; flex-wrap: wrap; gap: .65rem; }
+.row input { flex: 1 1 14rem; min-width: 0; max-width: 22rem; min-height: 2.75rem; padding: .5rem .8rem; color: var(--text); background: var(--field-bg); border: 1px solid var(--field-border); border-radius: .65rem; font: inherit; font-size: 1rem; letter-spacing: .08em; text-transform: uppercase; }
+.row input::placeholder { color: var(--text-muted); opacity: .6; }
+
+.agree { display: flex; align-items: flex-start; gap: .65rem; max-width: 52rem; margin: 1rem 0; font-weight: 500; line-height: 1.45; cursor: pointer; }
+.agree input { flex: 0 0 auto; width: 1.15rem; height: 1.15rem; margin-top: .1rem; accent-color: var(--accent); }
+
+.primary, .secondary, .danger { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid transparent; border-radius: .65rem; font: inherit; font-weight: 640; text-decoration: none; cursor: pointer; }
+.primary { color: var(--primary-ink); background: var(--primary); }
+.primary:hover:not(:disabled) { background: var(--primary-strong); }
+.secondary { color: var(--text); background: var(--elevated); border-color: var(--border-strong); }
+.secondary:hover:not(:disabled) { background: var(--surface-2); }
+.danger { margin-top: .6rem; color: var(--danger-strong); background: transparent; border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.danger:hover:not(:disabled) { background: var(--danger-soft); }
+.primary:disabled, .secondary:disabled, .danger:disabled { opacity: .5; cursor: not-allowed; }
+.row input:focus-visible, .agree input:focus-visible, .primary:focus-visible, .secondary:focus-visible, .danger:focus-visible { outline: none; box-shadow: var(--focus-ring); }

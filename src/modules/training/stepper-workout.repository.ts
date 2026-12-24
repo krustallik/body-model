@@ -23,7 +23,7 @@ import {
   trainingRefreshFenceChanged,
 } from "./training-refresh-queue";
 
-const STEPPER_TYPE = "Stair Climbing";
+export const STEPPER_TYPE = "Stair Climbing";
 
 export class StepperCreateOperationConflictError extends Error {
   constructor() {

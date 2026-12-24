@@ -38,6 +38,8 @@ model Profile {
   carbsGoalG                                       Float?
   /// Opt-in: show and count dietary fibre. Off by default; switching it off hides fibre and deletes nothing.
   fibreTracking                                    Boolean                                      @default(false)
+  /// Opt-in: this person follows trainees. It opens nobody's data by itself; a TrainerLink with consent does.
+  trainerMode                                      Boolean                                      @default(false)
   createdAt                                         DateTime                                     @default(now())
   updatedAt                                         DateTime                                     @updatedAt
   modelEpisodes                                     ModelEpisode[]
@@ -101,6 +103,9 @@ model Profile {
   CalorieAgentKey                                   CalorieAgentKey[]
   food_catalog_corrections                          food_catalog_corrections[]
   food_catalog_products                             food_catalog_products[]
+  trainerInvites                                    TrainerInvite[]
+  traineeLinks                                      TrainerLink[]                                @relation("TrainerLinkTrainer")
+  trainerLink                                       TrainerLink?                                 @relation("TrainerLinkTrainee")
 }
 
 /// Profile-owned diary entry with immutable product and nutrient snapshots.
@@ -1792,6 +1797,34 @@ model ProfileApiKey {
   profile    Profile   @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
   @@index([profileId, revokedAt])
+}
+
+/// One-time code a trainer gives to a future trainee. Only the hash is stored; the code is shown once.
+model TrainerInvite {
+  id               String    @id @default(cuid()) @db.VarChar(36)
+  trainerProfileId Int
+  codeHash         String    @unique @db.VarChar(64)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt        DateTime  @db.Timestamptz(3)
+  usedAt           DateTime? @db.Timestamptz(3)
+  cancelledAt      DateTime? @db.Timestamptz(3)
+  trainer          Profile   @relation(fields: [trainerProfileId], references: [id], onDelete: Cascade)
+
+  @@index([trainerProfileId, expiresAt])
+}
+
+/// An active connection the trainee agreed to. Disconnecting deletes the row, so a stored row always means access.
+/// A trainee has at most one trainer. The migration also forbids a link to oneself.
+model TrainerLink {
+  id               String   @id @default(cuid()) @db.VarChar(36)
+  trainerProfileId Int
+  traineeProfileId Int      @unique
+  consentVersion   String   @db.VarChar(40)
+  connectedAt      DateTime @default(now()) @db.Timestamptz(3)
+  trainer          Profile  @relation("TrainerLinkTrainer", fields: [trainerProfileId], references: [id], onDelete: Cascade)
+  trainee          Profile  @relation("TrainerLinkTrainee", fields: [traineeProfileId], references: [id], onDelete: Cascade)
+
+  @@index([trainerProfileId])
 }
 
 /// Atomic windows for the public wrappers that call Better Auth server APIs.

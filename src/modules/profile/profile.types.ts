@@ -11,6 +11,8 @@ export type ProfileDto = {
   targetDate: string | null;
   autoAdvanceExercises: boolean;
   healthSyncPreferences: HealthSyncPreferences;
+  /** The person follows trainees, so the navigation shows the trainer area. */
+  trainerMode: boolean;
   createdAt: string;
   updatedAt: string;
 };

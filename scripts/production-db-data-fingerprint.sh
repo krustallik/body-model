@@ -87,7 +87,7 @@ fi
 
 tables_output="$(run_psql --command "SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname='public' ORDER BY tablename;")"
 if [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
-  tables="$(printf '%s\n' "$tables_output" | tr -d '\r' | grep -Fvx -e 'BodyCompositionReferenceMeasurement' -e 'PhysiologyV7Lifecycle' -e 'CalorieDiaryEntry' -e 'CalorieDiaryOperation' -e 'food_catalog_products' -e 'TrainingCalendarNote' || true)"
+  tables="$(printf '%s\n' "$tables_output" | tr -d '\r' | grep -Fvx -e 'BodyCompositionReferenceMeasurement' -e 'PhysiologyV7Lifecycle' -e 'CalorieDiaryEntry' -e 'CalorieDiaryOperation' -e 'food_catalog_products' -e 'TrainingCalendarNote' -e 'TrainerInvite' -e 'TrainerLink' || true)"
 else
   tables="$tables_output"
 fi
@@ -184,11 +184,11 @@ fingerprint_digest="$(
     printf 'excluded-owned-sequences:profile_id_seq\n'
   elif [[ "$fingerprint_mode" == "training-session-context-source-inputs" ]]; then
     printf 'bodycast-training-session-context-source-fingerprint-v4\n'
-    printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,CalorieAgentKey,CalorieDiaryEntry,CalorieDiaryOperation,PhysiologyV7Lifecycle,TrainingCalendarNote,food_catalog_corrections,food_catalog_portions,food_catalog_products,food_catalog_word_vocabulary,food_word_translation,food_word_translation_ua_vocab\n'
+    printf 'excluded-derived-or-unrelated-tables:BodyCompositionReferenceMeasurement,CalorieAgentKey,CalorieDiaryEntry,CalorieDiaryOperation,PhysiologyV7Lifecycle,TrainerInvite,TrainerLink,TrainingCalendarNote,food_catalog_corrections,food_catalog_portions,food_catalog_products,food_catalog_word_vocabulary,food_word_translation,food_word_translation_ua_vocab\n'
     printf 'allowed-catalog-additions:Profile1 canonical knee-friendly exercise identities only\n'
     printf 'excluded-bookkeeping-table:_prisma_migrations\n'
     printf 'excluded-reviewed-nullable-columns:ProgramExercise.plannedRepsMin,ProgramExercise.plannedRepsMax,ProgramExercise.plannedRir,StrengthDiarySession.sessionIntent,StrengthDiarySession.trainingBlockLabel,StrengthDiarySession.trainingWeekNumber,StrengthDiarySession.sessionLoadAssessment,StrengthDiarySession.trainingLocalDate,StrengthSessionExercise.plannedRepsMin,StrengthSessionExercise.plannedRepsMax,StrengthSessionExercise.plannedRir,StrengthSet.restBeforeSeconds\n'
-    printf 'excluded-operational-columns:Profile.calorieSourcePriority,Profile.fibreTracking,Profile.healthSyncPreferences,Profile.stepLengthCm,Profile.nutritionGoalMode,Profile.calorieGoalKcal,Profile.proteinGoalPercent,Profile.fatGoalPercent,Profile.carbsGoalPercent,Profile.proteinGoalG,Profile.fatGoalG,Profile.carbsGoalG,TrainingRefreshJob.manualRecalculationGeneration,Workout.manualDeviceWorn\n'
+    printf 'excluded-operational-columns:Profile.calorieSourcePriority,Profile.fibreTracking,Profile.trainerMode,Profile.healthSyncPreferences,Profile.stepLengthCm,Profile.nutritionGoalMode,Profile.calorieGoalKcal,Profile.proteinGoalPercent,Profile.fatGoalPercent,Profile.carbsGoalPercent,Profile.proteinGoalG,Profile.fatGoalG,Profile.carbsGoalG,TrainingRefreshJob.manualRecalculationGeneration,Workout.manualDeviceWorn\n'
   elif [[ "$fingerprint_mode" == "inbody-schema-expansion-data" ]]; then
     printf 'bodycast-inbody-schema-expansion-data-v1\n'
     printf 'excluded-schema-bookkeeping-table:_prisma_migrations\n'
@@ -207,6 +207,7 @@ fingerprint_digest="$(
       || "$table" == "UnifiedPublicationBlock" || "$table" == "_prisma_migrations" ) ) \
       || ( "$fingerprint_mode" == "training-session-context-source-inputs" && ( "$table" == "_prisma_migrations" \
       || "$table" == "PhysiologyV7Lifecycle" || "$table" == "BodyCompositionReferenceMeasurement" || "$table" == "TrainingCalendarNote" \
+      || "$table" == "TrainerInvite" || "$table" == "TrainerLink" \
       || "$table" == "CalorieAgentKey" || "$table" == "CalorieDiaryEntry" || "$table" == "CalorieDiaryOperation" \
       || "$table" == "food_catalog_corrections" || "$table" == "food_catalog_portions" || "$table" == "food_catalog_products" || "$table" == "food_catalog_word_vocabulary" \
       || "$table" == "food_word_translation" || "$table" == "food_word_translation_ua_vocab" ) ) \
@@ -240,7 +241,7 @@ fingerprint_digest="$(
         ProgramExercise|StrengthSessionExercise) projection="(to_jsonb(row_value) - 'plannedRepsMin' - 'plannedRepsMax' - 'plannedRir')" ;;
         StrengthDiarySession) projection="(to_jsonb(row_value) - 'sessionIntent' - 'trainingBlockLabel' - 'trainingWeekNumber' - 'sessionLoadAssessment' - 'trainingLocalDate')" ;;
         StrengthSet) projection="(to_jsonb(row_value) - 'restBeforeSeconds')" ;;
-        Profile) projection="(to_jsonb(row_value) - 'healthSyncPreferences' - 'stepLengthCm' - 'calorieSourcePriority' - 'fibreTracking' - 'nutritionGoalMode' - 'calorieGoalKcal' - 'proteinGoalPercent' - 'fatGoalPercent' - 'carbsGoalPercent' - 'proteinGoalG' - 'fatGoalG' - 'carbsGoalG')" ;;
+        Profile) projection="(to_jsonb(row_value) - 'healthSyncPreferences' - 'stepLengthCm' - 'calorieSourcePriority' - 'fibreTracking' - 'trainerMode' - 'nutritionGoalMode' - 'calorieGoalKcal' - 'proteinGoalPercent' - 'fatGoalPercent' - 'carbsGoalPercent' - 'proteinGoalG' - 'fatGoalG' - 'carbsGoalG')" ;;
         Workout) projection="(to_jsonb(row_value) - 'manualDeviceWorn')" ;;
         TrainingRefreshJob) projection="(to_jsonb(row_value) - 'manualRecalculationGeneration')" ;;
         *) projection="to_jsonb(row_value)" ;;

@@ -11,9 +11,10 @@ export const metadata: Metadata = {
   description: "Manage the personal inputs and weight goal used by BodyCast.",
 };
 
-export default async function ProfilePage() {
+export default async function ProfilePage({ searchParams }: { searchParams: Promise<{ tab?: string | string[] }> }) {
   const user = await getAuthenticatedUser(await headers());
   if (!user) redirect("/login");
   if (user.passwordChangeRequired) redirect("/password-setup");
-  return <ProfileClient accountEmail={user.email} />;
+  const { tab } = await searchParams;
+  return <ProfileClient accountEmail={user.email} initialTab={tab === "trainer" ? "trainer" : "profile"} />;
 }

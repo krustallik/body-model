@@ -38,3 +38,22 @@ export async function applyNutritionSourceToDays<T extends NutritionDay>(
   });
   return selected.map(({ nutritionSourceRevision: _revision, ...day }) => day as unknown as T & { nutritionSource: "phone" | "diary" });
 }
+
+/**
+ * Calories and macros of an inclusive range of calendar days, each day from its selected source. Days with neither a
+ * phone row nor diary calories are left out.
+ */
+export async function loadNutritionForPeriod(
+  profileId: number,
+  period: { from: string; to: string },
+): Promise<Array<NutritionDay & { nutritionSource: "phone" | "diary" }>> {
+  const phoneDays = await prisma.dailyHealthData.findMany({
+    where: { profileId, date: { gte: period.from, lte: period.to } },
+    orderBy: { date: "asc" },
+    select: { date: true, caloriesKcal: true, proteinG: true, fatG: true, carbsG: true },
+  });
+  return applyNutritionSourceToDays<NutritionDay>(profileId, phoneDays, {
+    window: period,
+    makeMissingDay: (date) => ({ date, caloriesKcal: null, proteinG: null, fatG: null, carbsG: null }),
+  });
+}

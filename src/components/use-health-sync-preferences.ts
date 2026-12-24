@@ -7,7 +7,7 @@ import {
   type HealthSyncPreferences,
 } from "@/modules/profile/profile.preferences";
 
-type PreferencesState = { preferences: HealthSyncPreferences; loaded: boolean };
+type PreferencesState = { preferences: HealthSyncPreferences; loaded: boolean; trainerMode: boolean };
 
 /**
  * The person's HealthSync switches for pages that are not served the switches
@@ -16,6 +16,7 @@ type PreferencesState = { preferences: HealthSyncPreferences; loaded: boolean };
  * for `loaded`. A failed read keeps every switch on, so nothing disappears by accident.
  */
 const CHANGED_EVENT = "bodycast:health-sync-preferences";
+const TRAINER_MODE_EVENT = "bodycast:trainer-mode";
 
 /**
  * Tells every mounted navigation and page about switches the person just saved,
@@ -27,16 +28,30 @@ export function publishHealthSyncPreferences(stored: unknown): void {
   window.dispatchEvent(new CustomEvent(CHANGED_EVENT, { detail: resolveHealthSyncPreferences(stored) }));
 }
 
+/** Tells every mounted navigation that the person just switched the trainer mode. */
+export function publishTrainerMode(trainerMode: boolean): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent(TRAINER_MODE_EVENT, { detail: trainerMode }));
+}
+
 export function useHealthSyncPreferences(): PreferencesState {
-  const [state, setState] = useState<PreferencesState>({ preferences: { ...HEALTH_SYNC_PREFERENCE_DEFAULTS }, loaded: false });
+  const [state, setState] = useState<PreferencesState>({ preferences: { ...HEALTH_SYNC_PREFERENCE_DEFAULTS }, loaded: false, trainerMode: false });
 
   useEffect(() => {
     const onChanged = (event: Event) => {
       const detail = (event as CustomEvent<HealthSyncPreferences>).detail;
       if (detail) setState((current) => ({ ...current, preferences: detail, loaded: true }));
     };
+    const onTrainerMode = (event: Event) => {
+      const trainerMode = (event as CustomEvent<boolean>).detail === true;
+      setState((current) => ({ ...current, trainerMode }));
+    };
     window.addEventListener(CHANGED_EVENT, onChanged);
-    return () => window.removeEventListener(CHANGED_EVENT, onChanged);
+    window.addEventListener(TRAINER_MODE_EVENT, onTrainerMode);
+    return () => {
+      window.removeEventListener(CHANGED_EVENT, onChanged);
+      window.removeEventListener(TRAINER_MODE_EVENT, onTrainerMode);
+    };
   }, []);
 
   useEffect(() => {
@@ -44,11 +59,16 @@ export function useHealthSyncPreferences(): PreferencesState {
     fetch("/api/v1/profile", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) return null;
-        const body = await response.json() as { profile?: { healthSyncPreferences?: unknown } | null };
-        return body.profile?.healthSyncPreferences ?? null;
+        const body = await response.json() as { profile?: { healthSyncPreferences?: unknown; trainerMode?: unknown } | null };
+        return body.profile ?? null;
       })
-      .then((stored) => {
-        if (!controller.signal.aborted) setState({ preferences: resolveHealthSyncPreferences(stored), loaded: true });
+      .then((profile) => {
+        if (controller.signal.aborted) return;
+        setState({
+          preferences: resolveHealthSyncPreferences(profile?.healthSyncPreferences ?? null),
+          loaded: true,
+          trainerMode: profile?.trainerMode === true,
+        });
       })
       .catch(() => {
         if (!controller.signal.aborted) setState((current) => ({ ...current, loaded: true }));

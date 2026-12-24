@@ -18,6 +18,7 @@ const profileSelect = {
   targetDate: true,
   autoAdvanceExercises: true,
   healthSyncPreferences: true,
+  trainerMode: true,
   createdAt: true,
   updatedAt: true,
 } satisfies Prisma.ProfileSelect;
@@ -41,6 +42,7 @@ function toDto(record: ProfileRecord): ProfileDto {
     targetDate: record.targetDate ? calendarDate(record.targetDate) : null,
     autoAdvanceExercises: record.autoAdvanceExercises ?? false,
     healthSyncPreferences: resolveHealthSyncPreferences(record.healthSyncPreferences),
+    trainerMode: record.trainerMode ?? false,
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
   };

@@ -14,6 +14,7 @@ import DiagnosticsLayout from "@/app/diagnostics/layout";
 import ForecastLayout from "@/app/forecast/layout";
 import GoalLayout from "@/app/goal/layout";
 import HistoryLayout from "@/app/history/layout";
+import TrainerLayout from "@/app/trainer/layout";
 import TrainingLayout from "@/app/training/layout";
 
 const layouts = [
@@ -25,6 +26,7 @@ const layouts = [
   ["forecast", ForecastLayout],
   ["goal", GoalLayout],
   ["history", HistoryLayout],
+  ["trainer", TrainerLayout],
   ["training", TrainingLayout],
 ] as const;
 

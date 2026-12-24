@@ -19,6 +19,8 @@ export type HealthSyncMetadata = {
 export interface SyncDateResult {
   date: string;
   action: SyncAction;
+  /** False only when the sync repeated stored data and left every model input as it was. */
+  sourceChanged?: boolean;
   /** Whether this sync changed a raw weight source on the date. */
   weightSourceChanged?: boolean;
   /** Exact Workout rows whose source fields changed in this sync. */

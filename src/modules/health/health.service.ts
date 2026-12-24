@@ -183,15 +183,21 @@ export async function syncHealthData(
     ])].sort();
     datesByCalendarDay.set(result.date, {
       ...result,
+      ...(previous === undefined ? {} : {
+        sourceChanged: previous.sourceChanged !== false || result.sourceChanged !== false,
+      }),
       ...(previous?.weightSourceChanged || result.weightSourceChanged ? { weightSourceChanged: true } : {}),
       ...(affectedWorkoutIds.length > 0 ? { affectedWorkoutIds } : {}),
       ...(affectedStrengthSessionIds.length > 0 ? { affectedStrengthSessionIds } : {}),
       ...(affectedStrengthSessionEventInstants.length > 0 ? { affectedStrengthSessionEventInstants } : {}),
     });
   }
-  const chronologicalDates = [...datesByCalendarDay.values()]
+  const storedDates = [...datesByCalendarDay.values()]
     .sort((left, right) => left.date.localeCompare(right.date));
-  const referenceDate = chronologicalDates[chronologicalDates.length - 1]!;
+  const referenceDate = storedDates[storedDates.length - 1]!;
+  // A day that only repeated stored data armed no publication fence and has no
+  // dependent work. The saved model keeps its status.
+  const chronologicalDates = storedDates.filter(({ sourceChanged }) => sourceChanged !== false);
   const created = dates.filter((result) => result.action === "created").length;
   // Unified consumes persisted production and child-shadow rows.  If any
   // refresh in this publication chain fails, leave the already-invalidated
@@ -199,10 +205,16 @@ export async function syncHealthData(
   let requiredPublicationRefreshFailed = false;
   const failedPublicationDates = new Set<string>();
   let modelPublicationStatus: HealthSyncResult["modelPublicationStatus"] = "not-run";
+  if (isPersistentRepository && chronologicalDates.length === 0) {
+    const sharedProduction = await prisma.physiologyV7Lifecycle.findUnique({
+      where: { profileId }, select: { productionStaleFromDate: true },
+    });
+    modelPublicationStatus = sharedProduction?.productionStaleFromDate == null ? "current" : "stale";
+  }
   if (options.deferDependentRefresh) {
     return {
       status: "ok",
-      modelPublicationStatus: chronologicalDates.length > 0 ? "stale" : "not-run",
+      modelPublicationStatus: chronologicalDates.length > 0 ? "stale" : modelPublicationStatus,
       received: dates.length,
       created,
       updated: dates.length - created,

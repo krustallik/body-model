@@ -1,8 +1,8 @@
+import type { CalibrationDay } from "@/model/personalization-calibration";
 import {
-  calibratePersonalization,
-  type CalibrationDay,
-  type PersonalizationCalibrationResult,
-} from "@/model/personalization-calibration";
+  calibratePersonalizationV2,
+  type PersonalizationCalibrationResultV2,
+} from "@/model/personalization-calibration-v2";
 import { missingPhysiologicalTransitionFields, simulateDays } from "@/model/physiological-simulator";
 import type {
   PhysiologicalDailyInput,
@@ -28,7 +28,7 @@ import type {
 import { analyzeStateContinuityThroughInBody } from "./unknown-intervals";
 
 export type EpisodeCalculation = {
-  calibration: PersonalizationCalibrationResult;
+  calibration: PersonalizationCalibrationResultV2;
   calibrationNutritionDiagnostics: {
     observedNutritionDays: number;
     imputedNutritionDays: number;
@@ -268,10 +268,24 @@ export function calculateEpisodeHistory(input: Parameters<typeof calculateEpisod
   }
 }
 
+/**
+ * The offset the episode started with, before any calibration. The stored
+ * `personalOffsetKcalPerDay` is overwritten by every accepted fit, so using it as
+ * the default would keep an old fit alive after newer data reject it.
+ */
+function uncalibratedOffsetKcalPerDay(
+  episode: Pick<PersistedEpisode, "personalOffsetKcalPerDay"> & Partial<Pick<PersistedEpisode, "initializationDiagnostics">>,
+): number {
+  const diagnostics = episode.initializationDiagnostics as
+    { application?: { appliedOffsetKcalPerDay?: unknown } } | null | undefined;
+  const applied = diagnostics?.application?.appliedOffsetKcalPerDay;
+  return typeof applied === "number" && Number.isFinite(applied) ? applied : episode.personalOffsetKcalPerDay;
+}
+
 /** Runs robust calibration, then one coherent retrospective personalized pass. */
 function calculateEpisodeHistoryOnce(input: {
   episode: Pick<PersistedEpisode, "ecfPolicy" | "initialState" | "simulatorParameters" | "personalOffsetKcalPerDay" | "modelVersion">
-    & Partial<Pick<PersistedEpisode, "initialPersonalOffsetKcalPerDay">>;
+    & Partial<Pick<PersistedEpisode, "initialPersonalOffsetKcalPerDay" | "initializationDiagnostics">>;
   days: readonly BuiltSimulationDay[];
   /** Production episodes only: InBody reports that reset the saved state on their dates. */
   inBodyAnchors?: readonly InBodyStateAnchor[];
@@ -288,34 +302,41 @@ function calculateEpisodeHistoryOnce(input: {
     input.episode.ecfPolicy,
     new Set(inBodyAnchors.map((anchor) => anchor.measuredOn)),
   );
-  // Calibration simulates from the episode start without anchors, so it must
-  // never cross a bridged gap: only the contiguous calendar prefix is eligible.
-  const firstBridgeIndex = continuity.resolvedDays.findIndex((day, index) => (
-    index > 0 && day.input.date !== addCalendarDays(continuity.resolvedDays[index - 1].input.date, 1)
-  ));
-  // Days with bridged (imputed) nutrition stay eligible: a short gap bridged
-  // from its neighbours is simulated like any other day, so evidence on both
-  // sides of it still counts. Only an unbridged calendar break ends the prefix.
-  const eligibleLength = firstBridgeIndex === -1 ? continuity.resolvedDays.length : firstBridgeIndex;
-  const calibrationEligibleDays = continuity.resolvedDays.slice(0, eligibleLength);
+  // Calibration uses every day with complete inputs, on both sides of an unknown
+  // interval. It restarts the weight level after the interval, so the unknown
+  // days contribute nothing and no nutrition is invented for them.
+  const hasCompleteInputs = (day: BuiltSimulationDay) => (
+    missingPhysiologicalTransitionFields(day.input, input.episode.ecfPolicy).length === 0
+  );
+  const calibrationEligibleDays = input.days.filter(hasCompleteInputs);
+  const calibrationAnchorOnlyDates = new Set(
+    input.days.filter((day) => !hasCompleteInputs(day)).map((day) => day.input.date),
+  );
   const history = calibrationHistory(calibrationEligibleDays);
-  // The initialization estimate may be intentionally unapplied (for example,
-  // a weak estimate). Calibration must start from the episode's applied
-  // parameter; that value is also part of the suffix compatibility fingerprint.
-  const calibrationDefaultOffset = input.episode.personalOffsetKcalPerDay;
-  const calibration = calibratePersonalization({
-    initialState: input.episode.initialState,
-    simulatorParameters: input.episode.simulatorParameters,
-    history,
-    ecfPolicy: input.episode.ecfPolicy,
-    defaultParameters: {
-      personalOffsetKcalPerDay: calibrationDefaultOffset,
-      activityCalibration: 1,
-    },
-    fitMode: "offset-and-activity",
+  const calibrationDefaultOffset = uncalibratedOffsetKcalPerDay(input.episode);
+  const calibration = calibratePersonalizationV2({
+    replay: (parameters) => simulateWithInBodyAnchors({
+      initialState: input.episode.initialState,
+      parameters: input.episode.simulatorParameters,
+      days: calibrationEligibleDays.map(({ input: day }) => day),
+      options: { ecfPolicy: input.episode.ecfPolicy },
+      personalization: parameters,
+      anchors: inBodyAnchors,
+      anchorOnlyDates: calibrationAnchorOnlyDates,
+    }).results.map((result, index) => {
+      if (result.status !== "complete") throw new Error(`calibration day ${result.date} is incomplete`);
+      return {
+        date: result.date,
+        measuredWeightKg: calibrationEligibleDays[index].input.measuredWeightKg ?? null,
+        weightChangeKg: result.calculations.predictedPhysiologicalWeightKg - result.calculations.startWeightKg,
+        activityKcalPerDay: result.calculations.expenditure.activityKcalPerDay!,
+      };
+    }),
+    weightFilter: input.episode.simulatorParameters.weightFilter,
+    defaultParameters: { personalOffsetKcalPerDay: calibrationDefaultOffset, activityCalibration: 1 },
   });
   const calibrationInputFingerprint = stableSha256(JSON.stringify({
-    compatibilityRevision: "episode-calibration-input-v1",
+    compatibilityRevision: "episode-calibration-input-v2",
     modelVersion: input.episode.modelVersion,
     ecfPolicy: input.episode.ecfPolicy,
     initialState: input.episode.initialState,

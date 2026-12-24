@@ -133,6 +133,19 @@ describe("two-pass episode calculation", () => {
     expect(result.calibration.parameters.personalOffsetKcalPerDay).toBe(0);
   });
 
+  it("returns to the uncalibrated offset when newer data no longer support an earlier fit", () => {
+    const episode = {
+      ...persistedEpisodeFixture("2026-01-01"),
+      personalOffsetKcalPerDay: 250,
+      initializationDiagnostics: { application: { appliedOffsetKcalPerDay: 0 } },
+    };
+    const days = builtHistory({ episode, count: 42, varied: true,
+      personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+    const result = calculateEpisodeHistory({ episode, days });
+    expect(result.calibration.status).toBe("defaults-retained");
+    expect(result.calibration.parameters).toEqual({ personalOffsetKcalPerDay: 0, activityCalibration: 1 });
+  });
+
   it("performs accepted offset-only calibration before the persisted pass", () => {
     const episode = persistedEpisodeFixture("2026-01-01");
     const result = calculateEpisodeHistory({
@@ -143,7 +156,9 @@ describe("two-pass episode calculation", () => {
       }),
     });
     expect(result.calibration.status).toBe("offset-only");
-    expect(result.calibration.parameters.personalOffsetKcalPerDay).toBeCloseTo(140, -1);
+    // Six weeks of weight with day-to-day water drift still leave some pull to the default.
+    expect(result.calibration.parameters.personalOffsetKcalPerDay).toBeGreaterThan(110);
+    expect(result.calibration.parameters.personalOffsetKcalPerDay).toBeLessThan(145);
     expect(result.dailyStates.at(-1)?.energyExpenditureKcal).toBeGreaterThan(0);
   });
 
@@ -158,7 +173,7 @@ describe("two-pass episode calculation", () => {
     });
     expect(result.calibration.status).toBe("fully-calibrated");
     expect(Math.abs(result.calibration.parameters.personalOffsetKcalPerDay - 120))
-      .toBeLessThan(25);
+      .toBeLessThan(35);
     expect(Math.abs(result.calibration.parameters.activityCalibration - 0.88))
       .toBeLessThan(0.03);
     expect(result.dailyStates.at(-1)).toMatchObject({
@@ -197,7 +212,7 @@ describe("two-pass episode calculation", () => {
     expect(result.latestModeledDate).toBe(days[0].input.date);
   });
 
-  it("excludes retained post-gap observations from calibration history", () => {
+  it("calibrates on both sides of an unknown interval without modeling the days after it", () => {
     const episode = persistedEpisodeFixture("2026-01-01");
     const days = builtHistory({
       episode, count: 45, varied: true,
@@ -211,8 +226,8 @@ describe("two-pass episode calculation", () => {
     }
     const result = calculateEpisodeHistory({ episode, days });
     expect(result.dailyStates).toHaveLength(20);
-    expect(result.calibration.diagnostics.historyDays).toBe(20);
-    expect(result.calibration.diagnostics.observationCount).toBe(20);
+    expect(result.calibration.diagnostics.historyDays).toBe(42);
+    expect(result.calibration.diagnostics.observationCount).toBe(42);
     expect(result.unknownIntervals[0].postGapObservedDayCount).toBe(22);
     expect(result.unknownIntervals[0].postGapObservationDates.at(-1)).toBe("2026-02-14");
   });

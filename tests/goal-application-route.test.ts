@@ -33,7 +33,7 @@ describe("goal planning application route", () => {
     expect(services.solve).toHaveBeenCalledWith(expect.objectContaining({ goal: validBody.goal, seed: 20_260_824,
       profileId: 1,
       control: { type: "daily-calorie-center", constraints: validBody.constraints,
-        nutritionAdjustmentPolicy: { type: "proportional-template" } } }));
+        nutritionAdjustmentPolicy: { type: "proportional-template" } } }), undefined, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(services.solve.mock.calls[0][0]).not.toHaveProperty("solverConfig");
   });
 
@@ -60,6 +60,41 @@ describe("goal planning application route", () => {
     const response = await POST(request(validBody));
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "goal_planning_failed" });
+  });
+
+  function streamRequest(signal?: AbortSignal) {
+    return new Request("http://localhost/api/goal", {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/x-ndjson, application/json" },
+      body: JSON.stringify(validBody),
+      ...(signal ? { signal } : {}),
+    });
+  }
+
+  it("streams the progress and then the result", async () => {
+    services.solve.mockImplementation(async (_input, _client, options: { onProgress: (fraction: number) => void }) => {
+      options.onProgress(0.4);
+      return { status: "solved" };
+    });
+    const response = await POST(streamRequest());
+    expect(response.headers.get("content-type")).toBe("application/x-ndjson");
+    const lines = (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
+    expect(lines).toEqual([
+      { progress: 0 },
+      { progress: 0.4 },
+      { status: 200, body: { status: "solved", forecast: { dates: [] } } },
+    ]);
+  });
+
+  it("stops the calculation and frees the profile when the page is closed", async () => {
+    services.solve.mockImplementationOnce((_input, _client, { signal }: { signal: AbortSignal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason));
+    }));
+    const first = await POST(streamRequest());
+    expect((await POST(streamRequest())).status).toBe(429);
+    await first.body!.cancel();
+    services.solve.mockResolvedValue({ status: "solved" });
+    await vi.waitFor(async () => expect((await POST(request(validBody))).status).toBe(200));
   });
 
   it("allows goal solving for different Profiles concurrently", async () => {

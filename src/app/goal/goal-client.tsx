@@ -8,7 +8,8 @@ import { AppNav } from "@/components/app-nav";
 import { HelpTip } from "@/components/help-tip";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
 import { ForecastChart } from "@/app/forecast/forecast-chart";
-import { attachObservedBodyFatPercent } from "@/app/forecast/forecast-chart-measurements";
+import { requestProfile } from "@/lib/profile-request";
+import { requestGoalPlan, type GoalOutcome } from "@/modules/model-goal-planning/goal-stream";
 import { beginForecastRequest, formatDate, formatValue, isCurrentForecastRequest, summarizeEnergyOverPeriod, type PlanValues } from "@/modules/model-forecast/forecast-ui";
 import { forecastChartLabels } from "@/modules/model-forecast/forecast-chart-data";
 import type { ModelStatusDto } from "@/modules/model-episodes/model-episode.types";
@@ -41,17 +42,15 @@ type ObservedWeight = { date: string; weightKg: number; bodyFatPercent?: number 
 type GoalProfileAttributes = Pick<ProfileDto, "sex" | "dateOfBirth" | "heightCm">;
 type Context = { status: ModelStatusDto; latestCompletedLocalDate: string; history: HistoricalDay[]; observedWeights?: ObservedWeight[]; profile?: GoalProfileAttributes | null };
 
-async function responseError(response: Response, locale: Locale): Promise<string> {
+function goalErrorMessage({ status, body: raw }: GoalOutcome, locale: Locale): string {
   const uk = locale === "uk";
-  try {
-    const body = await response.json() as { error?: string; message?: string; details?: Array<{ path?: Array<string | number>; message?: string }> };
-    if (body.error === "no_active_episode") return uk ? "Немає активної моделі. Спочатку додайте історичні дані й розрахуйте модель." : "There is no active model. Add history and calculate the model first.";
-    if (body.error === "invalid_goal_date") return uk ? "Дата цілі має бути пізнішою за останній завершений день у часовому поясі моделі." : "The goal date must be after the latest completed day in the model timezone.";
-    if (body.error === "validation_error") return body.details?.map((issue) => `${issue.path?.join(".") || "request"}: ${issue.message}`).join("; ") || (uk ? "Перевірте введені значення." : "Check the submitted values.");
-    return body.message ?? (uk ? "Не вдалося розрахувати сценарій цілі." : "Could not calculate the goal scenario.");
-  } catch {
-    return uk ? `Запит завершився помилкою (${response.status}).` : `Request failed (${response.status}).`;
-  }
+  const body = (raw ?? {}) as { error?: string; details?: Array<{ path?: Array<string | number>; message?: string }> };
+  if (status === 401) return uk ? "Ви вийшли з акаунта. Увійдіть знову." : "You are signed out. Sign in again.";
+  if (body.error === "operation_in_progress") return uk ? "Попередній розрахунок ще триває, можливо в іншій вкладці. Зачекайте кілька секунд і спробуйте ще раз." : "An earlier calculation is still running, maybe in another tab. Wait a few seconds and try again.";
+  if (body.error === "no_active_episode") return uk ? "Немає активної моделі. Спочатку додайте історичні дані й розрахуйте модель." : "There is no active model. Add history and calculate the model first.";
+  if (body.error === "invalid_goal_date") return uk ? "Дата цілі має бути пізнішою за останній завершений день у часовому поясі моделі." : "The goal date must be after the latest completed day in the model timezone.";
+  if (body.error === "validation_error") return body.details?.map((issue) => `${issue.path?.join(".") || "request"}: ${issue.message}`).join("; ") || (uk ? "Перевірте введені значення." : "Check the submitted values.");
+  return uk ? "Не вдалося розрахувати сценарій цілі. Спробуйте ще раз." : "Could not calculate the goal scenario. Try again.";
 }
 
 function FieldError({ id, message }: { id: string; message?: string }) {
@@ -151,6 +150,7 @@ export function GoalClient() {
   const [contextLoadAttempt, setContextLoadAttempt] = useState(0);
   const [refreshPending, setRefreshPending] = useState(false);
   const [solving, setSolving] = useState(false);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
   const requestRef = useRef({ current: 0 });
@@ -227,12 +227,10 @@ export function GoalClient() {
       setFormErrors({});
       setInitialized(true);
       setContextLoad({ key: requestKey, status: "ready" });
-      void fetch("/api/v1/profile", { cache: "no-store", signal: controller.signal })
-        .then(async (profileResponse) => profileResponse.ok
-          ? await profileResponse.json() as { profile?: GoalProfileAttributes | null }
-          : { profile: null })
-        .then((profileResult) => {
-          if (controller.signal.aborted || !profileResult.profile) return;
+      void requestProfile()
+        .then((response) => {
+          const profileResult = response as { profile?: GoalProfileAttributes | null } | null;
+          if (controller.signal.aborted || !profileResult?.profile) return;
           // Keep a submitted scenario bound to the inputs used for its request.
           // Optional profile enrichment must not rewrite the form under a result.
           if (calculationSubmittedRef.current) return;
@@ -259,13 +257,6 @@ export function GoalClient() {
             } else {
               setForm(personalizedInitial.form);
             }
-          }
-        })
-        .catch(() => undefined);
-      void attachObservedBodyFatPercent(next.observedWeights ?? [], controller.signal)
-        .then((observedWeights) => {
-          if (!controller.signal.aborted) {
-            setContext((current) => current ? { ...current, observedWeights } : current);
           }
         })
         .catch(() => undefined);
@@ -333,11 +324,11 @@ export function GoalClient() {
     const requestId = beginForecastRequest(requestRef.current);
     calculationSubmittedRef.current = true;
     solvingRef.current = true;
-    setSolving(true); setError(null); setResult(null);
+    setSolving(true); setProgress(0); setError(null); setResult(null);
     try {
-      const response = await fetch("/api/goal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(built.request), signal: controller.signal });
-      if (!response.ok) throw new Error(await responseError(response, locale));
-      const next = await response.json() as GoalPlanningResponse;
+      const outcome = await requestGoalPlan(built.request, { signal: controller.signal, onProgress: setProgress });
+      if (outcome.status !== 200) throw new Error(goalErrorMessage(outcome, locale));
+      const next = outcome.body as GoalPlanningResponse;
       if (isCurrentForecastRequest(requestRef.current, requestId)) {
         setResult(next);
         setCachedAt(null);
@@ -427,10 +418,10 @@ export function GoalClient() {
         <FieldError id="plan-error" message={formErrors.plan} />
       </section>
 
-      <div className={styles.submitRow}><div><strong>{uk ? "Розрахунок може тривати кілька секунд." : "The solve may take several seconds."}</strong><span>{uk ? "Поки обчислення триває, дочекайтеся результату перед новим запуском." : "Wait for this calculation to finish before starting another."}</span></div><button type="submit" aria-busy={solving} disabled={solving}>{solving ? (uk ? "Рахуємо сценарій…" : "Calculating scenario…") : (uk ? "Розрахувати сценарій" : "Calculate scenario")}</button></div>
+      <div className={styles.submitRow}><div><strong>{uk ? "Розрахунок може тривати кілька секунд." : "The calculation may take several seconds."}</strong><span>{uk ? "Його можна зупинити. Якщо закрити сторінку, він теж зупиниться." : "You can stop it. Closing the page stops it too."}</span></div><button type="submit" aria-busy={solving} disabled={solving}>{solving ? (uk ? "Рахуємо сценарій…" : "Calculating scenario…") : (uk ? "Розрахувати сценарій" : "Calculate scenario")}</button></div>
     </form>}
     {error && <section className={styles.errorCard} role="alert"><strong>{uk ? "План не розраховано" : "Plan was not calculated"}</strong><p>{error}</p></section>}
-    {solving && <section className={styles.loadingCard} aria-live="polite"><div className={styles.spinner} /><strong>{uk ? "Перевіряємо межі, траєкторії та фінальну числову якість" : "Checking bounds, trajectories, and final numerical quality"}</strong></section>}
+    {solving && <section className={styles.loadingCard}><strong role="status">{uk ? "Шукаємо калорії під вашу ціль" : "Searching for the calories that reach your goal"}</strong><progress className={styles.progress} max={1} value={progress} aria-label={uk ? "Скільки розраховано" : "Calculated so far"} /><span>{Math.round(progress * 100)}%</span><button className={styles.resetButton} type="button" onClick={() => controllerRef.current?.abort()}>{uk ? "Зупинити" : "Stop"}</button></section>}
       </section>
       <section className={styles.resultColumn} aria-label={uk ? "Результат цілі" : "Goal result"}>
         {!result && !solving && <section className={styles.emptyResult}><span>{uk ? "Що покаже розрахунок" : "What the result shows"}</span><strong>{uk ? "Ціль, траєкторія та ймовірність" : "Target, trajectory, and attainment"}</strong><p>{uk ? "Після розрахунку тут з’являться медіанний результат, інтервали невизначеності та графік із цільовою датою." : "After calculation, the median outcome, uncertainty ranges, and target-date chart appear here."}</p></section>}

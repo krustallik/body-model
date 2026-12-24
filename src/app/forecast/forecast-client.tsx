@@ -41,7 +41,6 @@ import { EMPTY_CALORIE_SCHEDULE, isCaloriePeriodComplete, isCalorieSchedule, typ
 import { CaloriePeriods } from "./calorie-periods";
 import { ForecastChart } from "./forecast-chart";
 import { NumberField } from "./number-field";
-import { attachObservedBodyFatPercent } from "./forecast-chart-measurements";
 import styles from "./forecast.module.css";
 import { isForecastBrowserSettings } from "@/modules/browser-settings/planning-settings";
 import { FORECAST_RESULT_CACHE_KEY, readResultCache, writeResultCache } from "@/modules/browser-settings/result-cache";
@@ -260,13 +259,7 @@ function FullForecastClient() {
           controller.signal,
         );
         const contextResponse = await fetch(`/api/forecast/context?locale=${locale}`, { cache: "no-store", signal: controller.signal });
-        const nextContextResponse = contextResponse.ok ? await contextResponse.json() as Context : null;
-        const nextContext = nextContextResponse
-          ? {
-            ...nextContextResponse,
-            observedWeights: await attachObservedBodyFatPercent(nextContextResponse.observedWeights ?? [], controller.signal),
-          }
-          : null;
+        const nextContext = contextResponse.ok ? await contextResponse.json() as Context : null;
         if (!forecastResponse.ok) {
           const issue = await forecastError(forecastResponse, locale);
           const error = new Error(issue.message) as Error & {

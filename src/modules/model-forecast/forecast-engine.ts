@@ -1,7 +1,7 @@
 import { calculateGlycogenAssociatedMassKg, calculateGlycogenAssociatedWaterKg, reconstructBodyWeightKg } from "@/model/body-composition/state";
 import { simulateOneDay, type PhysiologicalDailyInput } from "@/model/physiological-simulator";
 import { addCalendarDays, calendarDayIndex } from "@/modules/model-episodes/model-calendar";
-import { SeededRandom, weightedQuantile } from "@/modules/model-recovery/recovery-math";
+import { SeededRandom } from "@/modules/model-recovery/recovery-math";
 import { createForecastPathErrors } from "./forecast-path-errors";
 import { ForecastScenarioEvidenceError } from "./model-forecast.errors";
 import {
@@ -214,6 +214,21 @@ function sampledTargetDay(input: {
 
 type BehaviorPathSampler = (date: string, dayIndex: number) => ForecastBehaviorDay;
 
+/** The planned day depends on the date alone, so every path of one run reads the same copy. */
+function plannedDays(scenario: ForecastScenario): (date: string) => ForecastBehaviorDay {
+  const days = new Map<string, ForecastBehaviorDay>();
+  return (date) => {
+    if (scenario.mode === "recent-behavior") throw new Error("recent-behavior has no planned schedule");
+    const day = days.get(date) ?? scheduledDay(scenario.schedule, date);
+    days.set(date, day);
+    return day;
+  };
+}
+
+function forecastDates(startDate: string, horizonDays: number): string[] {
+  return Array.from({ length: horizonDays }, (_, dayIndex) => addCalendarDays(startDate, dayIndex));
+}
+
 function behaviorSampler(input: {
   scenario: ForecastScenario;
   reliableDonorDays: readonly ForecastBehaviorDay[];
@@ -221,11 +236,9 @@ function behaviorSampler(input: {
   evidence: RunForecastInput["variabilityEvidence"];
   config: ForecastConfig;
   random: SeededRandom;
+  plannedDay: (date: string) => ForecastBehaviorDay;
 }): BehaviorPathSampler {
-  if (input.scenario.mode === "fixed") {
-    const scenario = input.scenario;
-    return (date) => scheduledDay(scenario.schedule, date);
-  }
+  if (input.scenario.mode === "fixed") return input.plannedDay;
   if (input.scenario.mode === "recent-behavior") {
     const donors = input.reliableDonorDays.length > 0
       ? input.reliableDonorDays
@@ -247,7 +260,7 @@ function behaviorSampler(input: {
   const nutritionRegimeZ = input.random.normal();
   const walkingRegimeZ = input.random.normal();
   return (date) => sampledTargetDay({
-    central: scheduledDay(scenario.schedule, date),
+    central: input.plannedDay(date),
     scenario,
     config: input.config,
     evidence: input.evidence,
@@ -267,6 +280,9 @@ export function sampleForecastBehaviorPath(input: {
   evidence: RunForecastInput["variabilityEvidence"];
   config?: Partial<ForecastConfig>;
   random: SeededRandom;
+  /** Shared between the paths of one run; computed here when left out. */
+  dates?: readonly string[];
+  plannedDay?: (date: string) => ForecastBehaviorDay;
 }): ForecastBehaviorDay[] {
   const config = resolvedConfig(input.config);
   const sampler = behaviorSampler({
@@ -276,10 +292,9 @@ export function sampleForecastBehaviorPath(input: {
     evidence: input.evidence,
     config,
     random: input.random,
+    plannedDay: input.plannedDay ?? plannedDays(input.scenario),
   });
-  return Array.from({ length: input.horizonDays }, (_, dayIndex) => (
-    sampler(addCalendarDays(input.startDate, dayIndex), dayIndex)
-  ));
+  return (input.dates ?? forecastDates(input.startDate, input.horizonDays)).map(sampler);
 }
 
 function toPhysiologyInput(date: string, behavior: ForecastBehaviorDay): PhysiologicalDailyInput {
@@ -309,19 +324,28 @@ export function empiricalPredictiveSummary(
   config: Pick<ForecastConfig, "lowerProbability" | "innerLowerProbability" | "innerUpperProbability" | "upperProbability"> = DEFAULT_FORECAST_CONFIG,
 ): PredictiveSummary {
   if (values.length === 0) throw new Error("predictive summary requires at least one path");
-  const weights = values.map(() => 1);
+  if (!values.every(Number.isFinite)) throw new Error("predictive summary requires finite values");
+  // Every path weighs the same, so this is weightedQuantile with one sort for all five levels.
+  const sorted = Float64Array.from(values).sort();
+  const quantile = (probability: number) => sorted[Math.max(1, Math.ceil(probability * sorted.length)) - 1]!;
   return {
     mean: values.reduce((sum, value) => sum + value, 0) / values.length,
-    p05: weightedQuantile(values, weights, config.lowerProbability),
-    p25: weightedQuantile(values, weights, config.innerLowerProbability),
-    median: weightedQuantile(values, weights, 0.5),
-    p75: weightedQuantile(values, weights, config.innerUpperProbability),
-    p95: weightedQuantile(values, weights, config.upperProbability),
+    p05: quantile(config.lowerProbability),
+    p25: quantile(config.innerLowerProbability),
+    median: quantile(0.5),
+    p75: quantile(config.innerUpperProbability),
+    p95: quantile(config.upperProbability),
   };
 }
 
-function summarizeDates(paths: readonly PathDay[][], startDate: string, config: ForecastConfig): ForecastDateSummary[] {
-  return Array.from({ length: paths[0]?.length ?? 0 }, (_, dayIndex) => {
+function* summarizeDates(
+  paths: readonly PathDay[][],
+  dates: readonly string[],
+  config: ForecastConfig,
+): Generator<undefined, ForecastDateSummary[]> {
+  const result: ForecastDateSummary[] = [];
+  for (const [dayIndex, date] of dates.entries()) {
+    yield;
     const summaries = Object.fromEntries(METRICS.map((metric) => [
       metric,
       empiricalPredictiveSummary(paths.map((path) => path[dayIndex][metric]), config),
@@ -343,8 +367,9 @@ function summarizeDates(paths: readonly PathDay[][], startDate: string, config: 
         ),
       }
       : undefined;
-    return { date: addCalendarDays(startDate, dayIndex), ...summaries, ...(water ? { inBodyWater: water } : {}) };
-  });
+    result.push({ date, ...summaries, ...(water ? { inBodyWater: water } : {}) });
+  }
+  return result;
 }
 
 function invalidReason(error: unknown): string {
@@ -360,6 +385,15 @@ export type ForecastInternalArtifacts = {
 
 /** Internal simulation artifacts for consumers that need the empirical paths. */
 export function runForecastWithInternalArtifacts(input: RunForecastInput): ForecastInternalArtifacts {
+  const steps = forecastSteps(input);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** The same calculation with a pause after every path and summary day, for a caller that shares its thread. */
+export function* forecastSteps(input: RunForecastInput): Generator<undefined, ForecastInternalArtifacts> {
   if (!Number.isInteger(input.horizonDays) || input.horizonDays <= 0) {
     throw new RangeError("forecast horizonDays must be a positive integer");
   }
@@ -374,7 +408,10 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
   const terminalWeightsKg: number[] = [];
   const invalidPathReasons: Record<string, number> = {};
   const pathErrors = input.morningWeight ? createForecastPathErrors(input.morningWeight, input.seed, config.pathCount) : null;
+  const dates = forecastDates(input.startDate, input.horizonDays);
+  const plannedDay = plannedDays(input.scenario);
   for (const [pathIndex, startingIndex] of startingIndices.entries()) {
+    yield;
     const errors = pathErrors?.(pathIndex);
     let state = particles[startingIndex].state;
     const behaviorPath = sampleForecastBehaviorPath({
@@ -386,6 +423,8 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
       evidence: input.variabilityEvidence,
       config,
       random,
+      dates,
+      plannedDay,
     });
     const path: PathDay[] = [];
     try {
@@ -397,7 +436,7 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
       };
       let terminalWeightKg = 0;
       for (let dayIndex = 0; dayIndex < input.horizonDays; dayIndex += 1) {
-        const date = addCalendarDays(input.startDate, dayIndex);
+        const date = dates[dayIndex]!;
         const behavior = behaviorPath[dayIndex];
         const result = simulateOneDay({
           state,
@@ -475,7 +514,7 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
           : "stochastic-adherence",
       donorEvidence: input.variabilityEvidence,
     },
-    dates: summarizeDates(validPaths, input.startDate, config),
+    dates: yield* summarizeDates(validPaths, dates, config),
     diagnostics: {
       seed: input.seed,
       generatedPathCount: config.pathCount,

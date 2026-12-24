@@ -274,6 +274,7 @@ describe("Live training session mobile UI", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("/history")) return Response.json({ entries: [] });
+      if (url === "/api/v1/profile") return Response.json({ profile: null });
       requestSignal = init?.signal ?? undefined;
       return new Promise<Response>(() => undefined);
     });

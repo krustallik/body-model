@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db/prisma";
 import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { ModelEpisodeNotFoundError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
-import { forecastModelEpisodeWithInternalArtifacts } from "@/modules/model-forecast/model-forecast.service";
+import { prepareModelForecast } from "@/modules/model-forecast/model-forecast.service";
 import type { ForecastModelRequest } from "@/modules/model-forecast/model-forecast.schema";
 import { TargetSolverRequestSchema } from "./target-solver.schema";
 import { solveWeightTarget } from "./target-solver";
@@ -13,6 +13,7 @@ import type { TargetSolverRequest } from "./target-solver.types";
 export async function solveModelEpisodeTarget(
   request: TargetSolverRequest & { profileId: number; now?: Date },
   client: PrismaClient = prisma,
+  options: { signal?: AbortSignal; onProgress?: (fraction: number) => void } = {},
 ) {
   const { now, profileId, ...requestBody } = request;
   const parsed = TargetSolverRequestSchema.parse(requestBody) as TargetSolverRequest;
@@ -25,19 +26,21 @@ export async function solveModelEpisodeTarget(
   }
   const latestCompletedDate = latestCompletedLocalDate(now ?? new Date(), episode.timezone);
   const horizonDays = goalHorizonDays(latestCompletedDate, parsed.goal.goalDate);
+  // Every candidate plan starts from the same saved model, so it is read once for the whole search.
+  let prepared: ReturnType<typeof prepareModelForecast> | null = null;
   return solveWeightTarget({
     request: parsed,
     horizonDays,
+    onProgress: options.onProgress,
     evaluateForecast: async ({ scenario, pathCount }) => {
-      const evaluation = await forecastModelEpisodeWithInternalArtifacts({
-        profileId,
-        episodeId: parsed.episodeId,
-        horizonDays,
-        seed: parsed.seed,
+      const plan = {
         scenario: scenario as unknown as ForecastModelRequest["scenario"],
         config: { ...parsed.forecastConfig, pathCount },
-        now,
-      }, client);
+      };
+      const model = await (prepared ??= prepareModelForecast({
+        profileId, episodeId: parsed.episodeId, horizonDays, seed: parsed.seed, now, ...plan,
+      }, client));
+      const evaluation = "run" in model ? await model.run(plan, options.signal) : model;
       return "result" in evaluation ? {
         forecast: evaluation.result,
         initialPhysiologicalBodyWeightKg: evaluation.initialPhysiologicalBodyWeightKg,

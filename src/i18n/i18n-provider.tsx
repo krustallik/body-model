@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
+import { requestProfile } from "@/lib/profile-request";
 
 export type Locale = "uk" | "en";
 
@@ -23,11 +24,6 @@ function isLocale(value: unknown): value is Locale {
 
 function isAuthPage(pathname: string): boolean {
   return pathname === "/login" || pathname === "/register" || pathname === "/forgot-password";
-}
-
-async function fetchProfileLocale(): Promise<{ profile?: { locale?: unknown } } | null> {
-  const response = await fetch("/api/v1/profile", { cache: "no-store" });
-  return response.ok ? response.json() : null;
 }
 
 export function I18nProvider({ children }: { children: ReactNode }) {
@@ -55,11 +51,11 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         .then((response) => response.ok ? response.json() : null)
         .then((body: { user?: { emailVerified?: unknown; passwordChangeRequired?: unknown } } | null) => {
           if (!active || body?.user?.emailVerified !== true || body.user.passwordChangeRequired === true) return null;
-          return fetchProfileLocale();
+          return requestProfile();
         })
-      : fetchProfileLocale();
+      : requestProfile();
     profileLocale
-      .then((body: { profile?: { locale?: unknown } } | null) => {
+      .then((body) => {
         if (active && isLocale(body?.profile?.locale)) applyLocale(body.profile.locale);
       })
       .catch(() => undefined);

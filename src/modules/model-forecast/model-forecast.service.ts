@@ -32,7 +32,8 @@ import { inBodyStateAnchorsFromReferences } from "@/modules/model-episodes/inbod
 import { forecastStartWeight } from "./forecast-start-weight";
 import { personalWorkoutRates, withPersonalWorkoutRates } from "./personal-workout-rate";
 import { forecastScenarioFingerprint, forecastSourceFingerprint } from "./forecast-fingerprint";
-import { runForecastWithInternalArtifacts, type ForecastInternalArtifacts } from "./forecast-engine";
+import { forecastSteps, type ForecastInternalArtifacts } from "./forecast-engine";
+import { runInSlices } from "@/lib/run-in-slices";
 import type { ForecastModelRequest } from "./model-forecast.schema";
 import { UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION } from "@/model/unified-experimental-physiology-v1/contracts";
 import { calculateGlycogenAssociatedMassKg, calculateGlycogenAssociatedWaterKg } from "@/model/body-composition/state";
@@ -104,8 +105,8 @@ export async function getForecastContext(input: {
       ? { profileId: input.profileId, date: { gte: addCalendarDays(status.latestModeledDate, -59), lte: forecastStartDate } }
       : { profileId: input.profileId, date: { lte: forecastStartDate } },
     orderBy: { date: "asc" },
-    select: { date: true, weightKg: true },
-  }).catch(() => [] as Array<{ date: string; weightKg: number | null }>);
+    select: { date: true, weightKg: true, bodyFatPercent: true },
+  }).catch(() => [] as Array<{ date: string; weightKg: number | null; bodyFatPercent: number | null }>);
   const latestDate = status.latestModeledDate;
   const latestDay = latestDate === null
     ? null
@@ -140,7 +141,12 @@ export async function getForecastContext(input: {
     })),
     observedWeights: observedWeights
       .filter((day) => day.weightKg !== null && Number.isFinite(day.weightKg) && day.weightKg > 0)
-      .map((day) => ({ date: day.date, weightKg: day.weightKg })),
+      .map((day) => ({
+        date: day.date,
+        weightKg: day.weightKg,
+        bodyFatPercent: finiteNumber(day.bodyFatPercent) && day.bodyFatPercent >= 0 && day.bodyFatPercent <= 100
+          ? day.bodyFatPercent : null,
+      })),
     unknownIntervals: history.unknownIntervals,
     provenance: {
       v7Cache: physiologyV7CacheChip(v7Status, input.locale),
@@ -361,10 +367,33 @@ function blockedV2(input: {
 
 export type ForecastModelEpisodeInternalResult = ForecastInternalArtifacts | ForecastBlockedResult;
 
+type ForecastRequest = ForecastModelRequest & { profileId: number; now?: Date };
+
+/** One profile's saved model and history, read once and ready for any number of plans. */
+export type PreparedModelForecast = {
+  run: (
+    plan: Pick<ForecastModelRequest, "scenario" | "config">,
+    signal?: AbortSignal,
+  ) => Promise<ForecastModelEpisodeInternalResult>;
+};
+
 export async function forecastModelEpisodeWithInternalArtifacts(
-  request: ForecastModelRequest & { profileId: number; now?: Date },
+  request: ForecastRequest,
   client: PrismaClient = prisma,
+  signal?: AbortSignal,
 ): Promise<ForecastModelEpisodeInternalResult> {
+  const prepared = await prepareModelForecast(request, client);
+  return "run" in prepared ? prepared.run(request, signal) : prepared;
+}
+
+/**
+ * Reads and replays what every plan shares. The scenario mode, the donor window and the horizon come
+ * from `request`; a later `run` may change only the planned days and the path count.
+ */
+export async function prepareModelForecast(
+  request: ForecastRequest,
+  client: PrismaClient = prisma,
+): Promise<PreparedModelForecast | ForecastBlockedResult> {
   const episodes = createModelEpisodeRepository(request.profileId, client);
   const recoveryRepository = new ModelRecoveryRepository(client);
   const episode = request.episodeId === undefined
@@ -590,11 +619,11 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     onDate: firstForecastDate,
   });
   const observedAnchorWeightKg = morningWeight?.levelKg ?? null;
-  const config = resolvedForecastConfig(request.config);
-  const requestedScenario = request.scenario as ForecastScenario;
-  const donorLookback = requestedScenario.mode === "recent-behavior"
-    ? requestedScenario.donorLookbackDays ?? config.recentDonorLookbackDays
-    : config.recentDonorLookbackDays;
+  const sharedConfig = resolvedForecastConfig(request.config);
+  const sharedScenario = request.scenario as ForecastScenario;
+  const donorLookback = sharedScenario.mode === "recent-behavior"
+    ? sharedScenario.donorLookbackDays ?? sharedConfig.recentDonorLookbackDays
+    : sharedConfig.recentDonorLookbackDays;
   const donorFrom = addCalendarDays(latestCompletedDate, -(donorLookback - 1));
   const behaviorDonorDays = buildSimulationDays({
     from: donorFrom,
@@ -606,8 +635,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   });
   const reliableDonors = eligibleHistoricalDonors(episode.modelVersion, behaviorDonorDays)
     .map(behaviorFromReliableDay).filter((day): day is ForecastBehaviorDay => day !== null);
-  const scenario = withPersonalWorkoutRates(requestedScenario, personalWorkoutRates(reliableDonors));
-  const evidence = variabilityEvidence({ scenario, donors: reliableDonors, config });
+  const workoutRates = personalWorkoutRates(reliableDonors);
   const fallbackNutrition = episode.baselineNutritionFallback;
   const engineeringFallbackDay: ForecastBehaviorDay | null = fallbackNutrition === null ? null : {
     nutrition: {
@@ -622,7 +650,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     occupation: [],
     workoutFeedObserved: null,
   };
-  if (scenario.mode === "recent-behavior" && reliableDonors.length === 0 && engineeringFallbackDay === null) {
+  if (sharedScenario.mode === "recent-behavior" && reliableDonors.length === 0 && engineeringFallbackDay === null) {
     return blockedV2({
       episode,
       reasonCode: "nutrition-evidence-unavailable",
@@ -701,9 +729,6 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     personalOffsetKcalPerDay: episode.personalOffsetKcalPerDay,
     activityCalibration: episode.activityCalibration,
   };
-  const scenarioFingerprint = forecastScenarioFingerprint({
-    scenario, seed: request.seed, horizonDays: request.horizonDays, config,
-  });
   const sourceFingerprint = forecastSourceFingerprint({
     modelVersion: episode.modelVersion,
     recoveryVersion,
@@ -712,104 +737,114 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     personalization,
     parameters: episode.simulatorParameters,
   });
-  const artifacts = runForecastWithInternalArtifacts({
-    seed: request.seed,
-    startDate,
-    horizonDays: request.horizonDays,
-    modelVersion: episode.modelVersion,
-    recoveryVersion,
-    sourceFingerprint,
-    scenarioFingerprint,
-    initialStateQuality,
-    initialParticles,
-    morningWeight,
-    parameters: episode.simulatorParameters,
-    personalization,
-    ecfPolicy: episode.ecfPolicy,
-    inBodyWaterAnchor,
-    scenario,
-    reliableDonorDays: reliableDonors,
-    engineeringFallbackDay,
-    variabilityEvidence: evidence,
-    config,
-  });
-  const finalLifecycle = await client.physiologyV7Lifecycle.findUnique({
-    where: { profileId: episode.profileId },
-    select: {
-      invalidationGeneration: true,
-      staleFromDate: true,
-      productionStaleFromDate: true,
-      productionPublishedGeneration: true,
-      unifiedPublishedGeneration: true,
-      unifiedTargetRevision: true,
-      unifiedRolloutEpoch: true,
-      unifiedPublishedRolloutEpoch: true,
-      unifiedPublicationBlockedFromDate: true,
-    },
-  });
-  if (!finalLifecycle || finalLifecycle.invalidationGeneration !== lifecycle.invalidationGeneration
-      || finalLifecycle.unifiedPublishedGeneration !== lifecycle.unifiedPublishedGeneration
-      || finalLifecycle.unifiedPublishedRolloutEpoch !== lifecycle.unifiedPublishedRolloutEpoch
-      || finalLifecycle.unifiedRolloutEpoch !== lifecycle.unifiedRolloutEpoch
-      || finalLifecycle.unifiedTargetRevision !== UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION
-      ) {
-    return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Unified V4 became stale while the forecast was being computed." });
-  }
-  if (isTrainingRefreshRunning(await readTrainingRefreshVisibilityFence(client, episode.profileId))
-      || await trainingRefreshFenceChanged(client, episode.profileId, trainingFence)) {
-    return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Training source changes arrived while the forecast was being computed." });
-  }
-  artifacts.result.forecastVersion = EXPERIMENTAL_FORECAST_V3_VERSION;
-  if (morningWeight) artifacts.result.personal = {
-    readingCount: morningWeight.readingCount,
-    gutKgPer1000Kcal: morningWeight.gutKgPer1000Kcal,
-    burnErrorSdKcalPerDay: morningWeight.burnErrorSdKcalPerDay,
+  const run: PreparedModelForecast["run"] = async (plan, signal) => {
+    const config = resolvedForecastConfig(plan.config);
+    const scenario = withPersonalWorkoutRates(plan.scenario as ForecastScenario, workoutRates);
+    const evidence = variabilityEvidence({ scenario, donors: reliableDonors, config });
+    const scenarioFingerprint = forecastScenarioFingerprint({
+      scenario, seed: request.seed, horizonDays: request.horizonDays, config,
+    });
+    const artifacts = await runInSlices(forecastSteps({
+      seed: request.seed,
+      startDate,
+      horizonDays: request.horizonDays,
+      modelVersion: episode.modelVersion,
+      recoveryVersion,
+      sourceFingerprint,
+      scenarioFingerprint,
+      initialStateQuality,
+      initialParticles,
+      morningWeight,
+      parameters: episode.simulatorParameters,
+      personalization,
+      ecfPolicy: episode.ecfPolicy,
+      inBodyWaterAnchor,
+      scenario,
+      reliableDonorDays: reliableDonors,
+      engineeringFallbackDay,
+      variabilityEvidence: evidence,
+      config,
+    }), signal);
+    const finalLifecycle = await client.physiologyV7Lifecycle.findUnique({
+      where: { profileId: episode.profileId },
+      select: {
+        invalidationGeneration: true,
+        staleFromDate: true,
+        productionStaleFromDate: true,
+        productionPublishedGeneration: true,
+        unifiedPublishedGeneration: true,
+        unifiedTargetRevision: true,
+        unifiedRolloutEpoch: true,
+        unifiedPublishedRolloutEpoch: true,
+        unifiedPublicationBlockedFromDate: true,
+      },
+    });
+    if (!finalLifecycle || finalLifecycle.invalidationGeneration !== lifecycle.invalidationGeneration
+        || finalLifecycle.unifiedPublishedGeneration !== lifecycle.unifiedPublishedGeneration
+        || finalLifecycle.unifiedPublishedRolloutEpoch !== lifecycle.unifiedPublishedRolloutEpoch
+        || finalLifecycle.unifiedRolloutEpoch !== lifecycle.unifiedRolloutEpoch
+        || finalLifecycle.unifiedTargetRevision !== UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION
+        ) {
+      return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Unified V4 became stale while the forecast was being computed." });
+    }
+    if (isTrainingRefreshRunning(await readTrainingRefreshVisibilityFence(client, episode.profileId))
+        || await trainingRefreshFenceChanged(client, episode.profileId, trainingFence)) {
+      return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Training source changes arrived while the forecast was being computed." });
+    }
+    artifacts.result.forecastVersion = EXPERIMENTAL_FORECAST_V3_VERSION;
+    if (morningWeight) artifacts.result.personal = {
+      readingCount: morningWeight.readingCount,
+      gutKgPer1000Kcal: morningWeight.gutKgPer1000Kcal,
+      burnErrorSdKcalPerDay: morningWeight.burnErrorSdKcalPerDay,
+    };
+    artifacts.result.experimentalQuality = reliableDonors.length >= config.minimumReliableDonorDays ? "standard" : "limited-history";
+    const nutritionSource = scenario.mode !== "recent-behavior"
+      ? "explicit-scenario" as const
+      : reliableDonors.length > 0 ? "complete-recent-donor" as const : "episode-engineering-fallback" as const;
+    const transientWaterEnvelope = recordValue(recordValue(latestUnifiedRow.state).transientWater).levelKg;
+    const transientWaterPoint = transientWaterEnvelope === null || transientWaterEnvelope === undefined
+      ? null
+      : recordValue(transientWaterEnvelope).point;
+    artifacts.result.experimentalProvenance = {
+      source: reliableDonors.length > 0 ? "observed-history" : "engineering-fallback",
+      nutritionSource,
+      nutritionFallback: nutritionSource === "episode-engineering-fallback" ? fallbackNutrition : null,
+      nutritionUncertainty: {
+        nutritionLogStandardDeviation: evidence.nutritionLogStandardDeviation,
+        macroCompositionLogStandardDeviation: evidence.macroCompositionLogStandardDeviation,
+      },
+      anchor: observedAnchorWeightKg === null ? "none" : "observed-weight",
+      reasons: [
+        ...(reliableDonors.length === 0 ? ["no-complete-valid-recent-nutrition-donor; explicit engineering fallback retained"] : []),
+        `physical-glycogen:${String(physicalGlycogen.physicalProvenance)}`,
+        ...(inBodyReference ? [`inbody-baseline:${inBodyReference.measuredOn}:${inBodyReference.deviceModel}`] : []),
+      ],
+      improvements: ["Add complete recent nutrition days to replace the explicit engineering nutrition fallback."],
+    };
+    artifacts.result.experimentalCurrent = {
+      modeledWeightKg: observedAnchorWeightKg ?? artifacts.initialPhysiologicalBodyWeightKg,
+      glycogenKg: physicalGlycogenKg,
+      fatMassKg: initialParticles[0]?.state.fatMassKg ?? null,
+      slowNonFatKg: initialParticles[0]?.state.leanTissueKg ?? null,
+      glycogenWaterKg: physicalGlycogenWaterKg,
+      transientWaterKg: finiteNumber(transientWaterPoint) ? transientWaterPoint : null,
+      restingRmrKcalPerDay: null,
+      typicalMaintenanceKcalPerDay: episode.baselineEnergyIntakeKcalPerDay,
+      latestExpenditureKcalPerDay: null,
+      eligibleDays: reliableDonors.length,
+      requestedWindowDays: donorLookback,
+      physicalGlycogenProvenance: physicalGlycogen.physicalProvenance as "production-daily-model-state" | "episode-initial-state",
+    };
+    return artifacts;
   };
-  artifacts.result.experimentalQuality = reliableDonors.length >= config.minimumReliableDonorDays ? "standard" : "limited-history";
-  const nutritionSource = scenario.mode !== "recent-behavior"
-    ? "explicit-scenario" as const
-    : reliableDonors.length > 0 ? "complete-recent-donor" as const : "episode-engineering-fallback" as const;
-  const transientWaterEnvelope = recordValue(recordValue(latestUnifiedRow.state).transientWater).levelKg;
-  const transientWaterPoint = transientWaterEnvelope === null || transientWaterEnvelope === undefined
-    ? null
-    : recordValue(transientWaterEnvelope).point;
-  artifacts.result.experimentalProvenance = {
-    source: reliableDonors.length > 0 ? "observed-history" : "engineering-fallback",
-    nutritionSource,
-    nutritionFallback: nutritionSource === "episode-engineering-fallback" ? fallbackNutrition : null,
-    nutritionUncertainty: {
-      nutritionLogStandardDeviation: evidence.nutritionLogStandardDeviation,
-      macroCompositionLogStandardDeviation: evidence.macroCompositionLogStandardDeviation,
-    },
-    anchor: observedAnchorWeightKg === null ? "none" : "observed-weight",
-    reasons: [
-      ...(reliableDonors.length === 0 ? ["no-complete-valid-recent-nutrition-donor; explicit engineering fallback retained"] : []),
-      `physical-glycogen:${String(physicalGlycogen.physicalProvenance)}`,
-      ...(inBodyReference ? [`inbody-baseline:${inBodyReference.measuredOn}:${inBodyReference.deviceModel}`] : []),
-    ],
-    improvements: ["Add complete recent nutrition days to replace the explicit engineering nutrition fallback."],
-  };
-  artifacts.result.experimentalCurrent = {
-    modeledWeightKg: observedAnchorWeightKg ?? artifacts.initialPhysiologicalBodyWeightKg,
-    glycogenKg: physicalGlycogenKg,
-    fatMassKg: initialParticles[0]?.state.fatMassKg ?? null,
-    slowNonFatKg: initialParticles[0]?.state.leanTissueKg ?? null,
-    glycogenWaterKg: physicalGlycogenWaterKg,
-    transientWaterKg: finiteNumber(transientWaterPoint) ? transientWaterPoint : null,
-    restingRmrKcalPerDay: null,
-    typicalMaintenanceKcalPerDay: episode.baselineEnergyIntakeKcalPerDay,
-    latestExpenditureKcalPerDay: null,
-    eligibleDays: reliableDonors.length,
-    requestedWindowDays: donorLookback,
-    physicalGlycogenProvenance: physicalGlycogen.physicalProvenance as "production-daily-model-state" | "episode-initial-state",
-  };
-  return artifacts;
+  return { run };
 }
 
 export async function forecastModelEpisode(
-  request: ForecastModelRequest & { profileId: number; now?: Date },
+  request: ForecastRequest,
   client: PrismaClient = prisma,
+  signal?: AbortSignal,
 ): Promise<ForecastResult | ForecastBlockedResult> {
-  const result = await forecastModelEpisodeWithInternalArtifacts(request, client);
+  const result = await forecastModelEpisodeWithInternalArtifacts(request, client, signal);
   return "result" in result ? result.result : result;
 }

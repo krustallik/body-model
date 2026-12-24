@@ -39,6 +39,17 @@ function resolvedConfig(config?: Partial<TargetSolverConfig>): TargetSolverConfi
   return result;
 }
 
+/** Work of a usual search: the grid, the halvings down to the resolution, two final checks and two neighbours. */
+function expectedSolverPaths(
+  config: TargetSolverConfig,
+  range: { minCaloriesKcal: number; maxCaloriesKcal: number },
+): number {
+  const gridStepKcal = (range.maxCaloriesKcal - range.minCaloriesKcal) / (config.coarseGridPoints - 1);
+  const halvings = Math.max(0, Math.ceil(Math.log2(gridStepKcal / config.candidateResolutionKcal)));
+  const searched = Math.min(config.maxEvaluations, config.coarseGridPoints + halvings);
+  return searched * config.searchPathCount + 4 * config.finalPathCount;
+}
+
 function blockedResult(blocked: ForecastBlockedResult): TargetSolverBlockedResult {
   return {
     status: blocked.status,
@@ -116,6 +127,8 @@ export async function solveWeightTarget(input: {
   request: TargetSolverRequest;
   horizonDays: number;
   evaluateForecast: CandidateForecastEvaluator;
+  /** Share of the expected work that is done, from 0 up to but not including 1. */
+  onProgress?: (fraction: number) => void;
 }): Promise<TargetSolverResult | TargetSolverBlockedResult> {
   if (!Number.isInteger(input.horizonDays) || input.horizonDays <= 0) {
     throw new RangeError("goal date must produce a positive forecast horizon");
@@ -130,6 +143,8 @@ export async function solveWeightTarget(input: {
   let blocked: ForecastBlockedResult | null = null;
   const artifacts = new Map<string, CandidateForecastEvaluation>();
   const extraEvaluations: SolverCandidateEvaluation[] = [];
+  const expectedPaths = expectedSolverPaths(config, constraints);
+  let simulatedPaths = 0;
   const evaluate = async (
     caloriesKcal: number,
     pathCount: number,
@@ -143,6 +158,8 @@ export async function solveWeightTarget(input: {
     }
     const scenario = scenarioWithNutrition(input.request.scenarioTemplate, nutrition);
     const evaluation = await input.evaluateForecast({ caloriesKcal, scenario, pathCount });
+    simulatedPaths += pathCount;
+    input.onProgress?.(Math.min(0.97, simulatedPaths / expectedPaths));
     if (isBlockedForecast(evaluation)) {
       blocked = evaluation;
       return null;

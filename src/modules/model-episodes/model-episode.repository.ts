@@ -8,6 +8,7 @@ import { readModelWalkingDistanceSettings } from "./health-sync-model-inputs";
 import { withWalkingDistanceSettings } from "./walking-distance-model-inputs";
 import { createGlycogenParameters } from "@/model/body-composition/glycogen";
 import type { EpisodeCalculation } from "./episode-calculation";
+import { itemsBetween } from "@/lib/sorted-range";
 import { persistDailyModelStates } from "./daily-model-state.repository";
 import type { ModelHistoryQuery } from "./model-episode.schema";
 import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
@@ -231,8 +232,7 @@ function strengthEstimatorInputs(input: {
   );
   const sessionHeartRateSamples = heartRateInterval === null
     ? []
-    : input.heartRateSamples.filter((sample) => sample.timestamp >= heartRateInterval.startAt
-      && sample.timestamp <= heartRateInterval.endAt);
+    : itemsBetween(input.heartRateSamples, ({ timestamp }) => timestamp, heartRateInterval.startAt, heartRateInterval.endAt);
   return {
     entryMode: input.session.entryMode,
     startAt: input.session.matchedWorkout?.startAt.toISOString() ?? input.session.webStartedAt?.toISOString() ?? null,

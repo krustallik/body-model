@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { requestProfile } from "@/lib/profile-request";
 import {
   HEALTH_SYNC_PREFERENCE_DEFAULTS,
   resolveHealthSyncPreferences,
@@ -55,15 +56,11 @@ export function useHealthSyncPreferences(): PreferencesState {
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetch("/api/v1/profile", { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) return null;
-        const body = await response.json() as { profile?: { healthSyncPreferences?: unknown; trainerMode?: unknown } | null };
-        return body.profile ?? null;
-      })
-      .then((profile) => {
-        if (controller.signal.aborted) return;
+    let active = true;
+    requestProfile()
+      .then((body) => {
+        if (!active) return;
+        const profile = body?.profile;
         setState({
           preferences: resolveHealthSyncPreferences(profile?.healthSyncPreferences ?? null),
           loaded: true,
@@ -71,9 +68,9 @@ export function useHealthSyncPreferences(): PreferencesState {
         });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setState((current) => ({ ...current, loaded: true }));
+        if (active) setState((current) => ({ ...current, loaded: true }));
       });
-    return () => controller.abort();
+    return () => { active = false; };
   }, []);
 
   return state;

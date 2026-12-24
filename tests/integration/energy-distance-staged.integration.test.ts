@@ -770,7 +770,7 @@ describe("staged energy and distance PostgreSQL integration", () => {
     const accountingOperationsAfterRepeatedMaterialization = await prisma.strengthSessionAccountingOperation.count({
       where: { session: { program: { name: programName } } },
     });
-    expect(accountingOperationsAfterRepeatedMaterialization).toBeGreaterThan(accountingOperationsBeforeRepeatedMaterialization);
+    expect(accountingOperationsAfterRepeatedMaterialization).toBe(accountingOperationsBeforeRepeatedMaterialization);
     expect(rawInputsAfterRepeatedMaterialization.fingerprint).toBe(rawInputsBeforeRepeatedMaterialization.fingerprint);
     const repeatedStepperEvent = await prisma.activeEnergyCanonicalEvent.findUniqueOrThrow({
       where: { id: stepperEvent.id },

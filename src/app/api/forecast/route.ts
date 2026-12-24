@@ -83,11 +83,13 @@ export async function POST(request: Request): Promise<Response> {
   const now = forecastQaNow();
   try {
     await ensurePersistedModelDays(principal.profileId, now);
-    const forecast = await forecastModelEpisode({ ...parsed.data, profileId: principal.profileId, ...(now ? { now } : {}) });
+    const forecast = await forecastModelEpisode({ ...parsed.data, profileId: principal.profileId, ...(now ? { now } : {}) }, undefined, request.signal);
     const modelFreshnessState = await forecastModelFreshnessFor(principal.profileId, now);
     const modelRefreshFailure = await forecastModelRefreshFailureFor(principal.profileId);
     return Response.json({ ...forecast, modelFreshness: modelFreshnessState, modelRefreshFailure });
   } catch (error) {
+    // The person left the page: the calculation stopped and nobody reads this answer.
+    if (request.signal.aborted) return Response.json({ error: "forecast_cancelled" }, { status: 499 });
     if (error instanceof ActiveEnergyConvergenceBusyError) {
       return Response.json({ error: "model_refresh_pending" }, { status: 503, headers: { "Retry-After": "3" } });
     }

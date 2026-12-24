@@ -316,3 +316,5 @@
 .topbar { padding-bottom: .85rem; border-bottom: 1px solid var(--line); }
 
 .needsList { display: grid; gap: .35rem; margin: .5rem 0; padding-left: 1.1rem; line-height: 1.5; }
+
+.progress { width: min(100%, 20rem); height: .5rem; accent-color: var(--accent); }

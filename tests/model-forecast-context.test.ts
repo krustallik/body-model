@@ -63,9 +63,10 @@ describe("forecast context service", () => {
     });
     contextMocks.readDay.mockResolvedValue({ status: "missing", result: null });
     const dailyHealthData = { findMany: vi.fn().mockResolvedValue([
-      { date: "2026-09-28", weightKg: 80 },
-      { date: "2026-09-29", weightKg: null },
-      { date: "2026-09-30", weightKg: 0 },
+      { date: "2026-09-27", weightKg: 80.4, bodyFatPercent: 101 },
+      { date: "2026-09-28", weightKg: 80, bodyFatPercent: 22.1 },
+      { date: "2026-09-29", weightKg: null, bodyFatPercent: 21 },
+      { date: "2026-09-30", weightKg: 0, bodyFatPercent: null },
     ]) };
     const client = { dailyHealthData } as never;
 
@@ -88,7 +89,10 @@ describe("forecast context service", () => {
       glycogenAssociatedMassKg: 1.85,
       workoutFeedObserved: true,
     }]);
-    expect(result.observedWeights).toEqual([{ date: "2026-09-28", weightKg: 80 }]);
+    expect(result.observedWeights).toEqual([
+      { date: "2026-09-27", weightKg: 80.4, bodyFatPercent: null },
+      { date: "2026-09-28", weightKg: 80, bodyFatPercent: 22.1 },
+    ]);
     expect(result.unknownIntervals).toEqual([{ from: "2026-09-01", to: "2026-09-02" }]);
     expect(result.provenance.latestDay?.dataQuality?.label).toBe("Спостережено");
     expect(result.provenance.latestDay?.nutrition?.label).toBe("Харчування спостережене");

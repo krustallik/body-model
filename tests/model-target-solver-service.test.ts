@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ForecastResult } from "@/modules/model-forecast/forecast.types";
 import { persistedEpisodeFixture } from "./model-episode-fixtures";
 
-const mocks = vi.hoisted(() => ({ repositoryConstructor: vi.fn(), getActive: vi.fn(), getById: vi.fn(), forecast: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  repositoryConstructor: vi.fn(), getActive: vi.fn(), getById: vi.fn(), prepare: vi.fn(), forecast: vi.fn(),
+}));
 
 vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
   ModelEpisodeRepository: class {
@@ -12,7 +14,7 @@ vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
   },
 }));
 vi.mock("@/modules/model-forecast/model-forecast.service", () => ({
-  forecastModelEpisodeWithInternalArtifacts: mocks.forecast,
+  prepareModelForecast: mocks.prepare,
 }));
 
 import { solveModelEpisodeTarget } from "@/modules/model-target-solver/model-target-solver.service";
@@ -71,6 +73,7 @@ describe("model target solver application service", () => {
     vi.clearAllMocks();
     mocks.getActive.mockResolvedValue(episode);
     mocks.getById.mockResolvedValue(episode);
+    mocks.prepare.mockResolvedValue({ run: mocks.forecast });
     mocks.forecast.mockImplementation(async (input: { scenario: typeof scenarioTemplate; config: { pathCount: number } }) => {
       const forecast = forecastResult(input.scenario.schedule.defaultDay.nutrition.caloriesKcal, input.config.pathCount);
       return { result: forecast, initialPhysiologicalBodyWeightKg: 85,
@@ -84,7 +87,8 @@ describe("model target solver application service", () => {
     expect(mocks.repositoryConstructor).toHaveBeenCalledWith(1, {}, expect.any(Function));
     expect(result.status).toBe("solved");
     expect("goal" in result && result.goal.horizonDays).toBe(30);
-    expect(mocks.forecast.mock.calls.every(([input]) => input.seed === 17 && input.horizonDays === 30)).toBe(true);
+    expect(mocks.prepare).toHaveBeenCalledTimes(1);
+    expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ profileId: 1, seed: 17, horizonDays: 30 }), {});
     expect(mocks.forecast.mock.calls.some(([input]) => input.config.pathCount === 8)).toBe(true);
     expect(mocks.forecast.mock.calls.at(-1)![0].config.pathCount).toBe(32);
   });
@@ -101,8 +105,21 @@ describe("model target solver application service", () => {
     expect("recoveryVersion" in result && result.recoveryVersion).toBe("bodycast-recovery-v3");
   });
 
+  it("reports growing progress and passes the stop signal to every forecast", async () => {
+    const signal = new AbortController().signal;
+    const progress: number[] = [];
+    await solveModelEpisodeTarget({ profileId: 1, ...request, now }, {} as never, {
+      signal, onProgress: (fraction) => progress.push(fraction),
+    });
+    expect(progress).toHaveLength(mocks.forecast.mock.calls.length);
+    expect(progress).toEqual([...progress].sort((left, right) => left - right));
+    expect(progress[0]).toBeGreaterThan(0);
+    expect(progress.at(-1)).toBeLessThan(1);
+    expect(mocks.forecast.mock.calls.every(([, passed]) => passed === signal)).toBe(true);
+  });
+
   it("propagates awaiting and does not invent a starting state", async () => {
-    mocks.forecast.mockResolvedValue({ status: "initial-state-unavailable", initialStateQuality: "awaiting",
+    mocks.prepare.mockResolvedValue({ status: "initial-state-unavailable", initialStateQuality: "awaiting",
       reason: "stale recovery", modelVersion: episode.modelVersion, forecastVersion: "bodycast-forecast-v1", recoveryVersion: null });
     const result = await solveModelEpisodeTarget({ profileId: 1, ...request, now }, {} as never);
     expect(result).toMatchObject({ status: "initial-state-unavailable", initialStateQuality: "awaiting", reason: "stale recovery" });

@@ -48,7 +48,7 @@ describe("forecast application route", () => {
     expect((await POST(request({ horizonDays: 0 }))).status).toBe(400);
     services.forecastModelEpisode.mockResolvedValue({ status: "ok", dates: [] });
     expect((await POST(request(validBody))).status).toBe(200);
-    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 });
+    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 }, undefined, expect.any(AbortSignal));
     expect(services.recalculateModelEpisode).not.toHaveBeenCalled();
   });
 
@@ -58,7 +58,7 @@ describe("forecast application route", () => {
     services.forecastModelEpisode.mockResolvedValue({ status: "ok", dates: [] });
     expect((await POST(request(validBody))).status).toBe(200);
     expect(services.recalculateModelEpisode).toHaveBeenCalledWith({ profileId: 1 });
-    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 });
+    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 }, undefined, expect.any(AbortSignal));
   });
 
   it("serves a model that is merely behind from its saved state without replaying history", async () => {
@@ -72,7 +72,7 @@ describe("forecast application route", () => {
     const response = await POST(request(validBody));
     expect(response.status).toBe(200);
     expect(services.recalculateModelEpisode).not.toHaveBeenCalled();
-    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 });
+    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 }, undefined, expect.any(AbortSignal));
     const body = await response.json() as { modelFreshness: { band: string; daysBehind: number | null } };
     expect(body.modelFreshness.daysBehind).toBeGreaterThan(0);
     expect(["soft-stale", "stale"]).toContain(body.modelFreshness.band);
@@ -86,7 +86,7 @@ describe("forecast application route", () => {
     // Bootstrap must not persist or recalculate; only a running lease makes the saved model intermediate,
     // so a queued write still reports freshness via getModelStatus.
     expect(services.recalculateModelEpisode).not.toHaveBeenCalled();
-    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 });
+    expect(services.forecastModelEpisode).toHaveBeenCalledWith({ ...validBody, profileId: 1, seed: 20_260_824 }, undefined, expect.any(AbortSignal));
   });
 
   it("skips persistence when there is no active episode yet", async () => {

@@ -401,7 +401,6 @@ describe("GoalClient interaction", () => {
   it("shows the planner while optional profile and measurement enrichment are pending", async () => {
     let resolveProfile!: (response: Response) => void;
     const pendingProfile = new Promise<Response>((resolve) => { resolveProfile = resolve; });
-    const pendingMeasurements = new Promise<Response>(() => undefined);
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.includes("/api/forecast/context")) return Promise.resolve(jsonResponse({
@@ -411,7 +410,6 @@ describe("GoalClient interaction", () => {
         observedWeights: [{ date: "2026-08-24", weightKg: 80, filteredWeightKg: 80, bodyFatPercent: null }],
       }));
       if (url.includes("/api/v1/profile")) return pendingProfile;
-      if (url.includes("/api/v1/days?")) return pendingMeasurements;
       return Promise.resolve(jsonResponse({ error: "unexpected" }, 500));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -421,7 +419,6 @@ describe("GoalClient interaction", () => {
     expect(await screen.findByRole("button", { name: "Calculate scenario" })).toBeTruthy();
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/v1/profile"))).toBe(true);
-      expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/api/v1/days?"))).toBe(true);
     });
     const targetWeight = screen.getByLabelText(/Target weight/) as HTMLInputElement;
     await user.clear(targetWeight);
@@ -626,7 +623,7 @@ describe("GoalClient interaction", () => {
     await waitFor(() => expect(posts).toHaveLength(1));
 
     expect((screen.getByRole("button", { name: "Calculating scenario…" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText(/Wait for this calculation to finish/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(posts).toHaveLength(1);
 
     await act(async () => {
@@ -637,6 +634,48 @@ describe("GoalClient interaction", () => {
     expect(await screen.findByText("Recommended nutrition")).toBeTruthy();
     expect(screen.getByText("2,100")).toBeTruthy();
     expect(posts).toHaveLength(1);
+  });
+
+  it("shows how far the search is and stops it on request", async () => {
+    let send!: (line: unknown) => void;
+    let stopped = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/api/forecast/context")) {
+        return jsonResponse({ status: modelStatus(), latestCompletedLocalDate: "2026-08-24", history: [] });
+      }
+      if (url.includes("/api/goal") && init?.method === "POST") {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            send = (line) => controller.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`));
+            init.signal?.addEventListener("abort", () => {
+              stopped = true;
+              controller.error(new DOMException("Aborted", "AbortError"));
+            });
+          },
+        });
+        return new Response(body, { headers: { "content-type": "application/x-ndjson" } });
+      }
+      return jsonResponse({ error: "optional profile unavailable" }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<GoalClient />);
+
+    await user.click(await screen.findByRole("button", { name: "Calculate scenario" }));
+    await waitFor(() => expect(send).toBeTypeOf("function"));
+    act(() => send({ progress: 0.42 }));
+    expect(await screen.findByText("42%")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Calculate scenario" }) as HTMLButtonElement).disabled).toBe(false));
+    expect(stopped).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Calculate scenario" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(2));
+    act(() => send({ progress: 0.5 }));
+    act(() => send({ status: 200, body: solvedGoal() }));
+    expect(await screen.findByText("Recommended nutrition")).toBeTruthy();
   });
 
   it("uses the completed-local-day boundary for defaults and rejects early dates before POST", async () => {
@@ -710,14 +749,10 @@ describe("GoalClient interaction", () => {
           { date: "2026-08-24", modeledWeightKg: 80.2, filteredWeightKg: null, fatMassKg: 16, leanTissueKg: 45, glycogenAssociatedMassKg: 1, dataQuality: "complete" },
         ],
         observedWeights: [
-          { date: "2026-08-23", weightKg: 80.8 },
-          { date: "2026-08-24", weightKg: 80.3 },
+          { date: "2026-08-23", weightKg: 80.8, bodyFatPercent: 22.1 },
+          { date: "2026-08-24", weightKg: 80.3, bodyFatPercent: null },
         ],
       });
-      if (url.includes("/api/v1/days?")) return jsonResponse({ days: [
-        { date: "2026-08-23", weightKg: 80.8, bodyFatPercent: 22.1 },
-        { date: "2026-08-24", weightKg: 80.3, bodyFatPercent: null },
-      ] });
       if (url.includes("/api/goal") && init?.method === "POST") return jsonResponse(chartResult);
       return jsonResponse({ error: "optional profile unavailable" }, 404);
     });

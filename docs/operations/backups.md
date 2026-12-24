@@ -9,6 +9,12 @@ copies the newest file to the owner's computer, so a broken server disk does not
 The script writes its result to the `OperationsSignal` table. The site sends the owner a letter when a backup fails or
 when the last good one is older than 36 hours. The letter goes to the account behind profile 1.
 
+## How long a copy may live
+
+The privacy notice (`src/modules/account/privacy-notice.ts`) promises that a deleted account is gone from every backup
+within 90 days. The daily copies and the encrypted copies of the release workflows expire in time by themselves. A dump
+made by hand does not: delete it once the release it was made for works.
+
 ## Setup on the server
 
 Needs the owner's order: it changes the server.

@@ -6,7 +6,7 @@ describe("registration consent", () => {
     expect(RegistrationConsentSchema.safeParse({ consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION }).success).toBe(true);
     expect(RegistrationConsentSchema.safeParse({ consentAccepted: false, consentVersion: REGISTRATION_CONSENT_VERSION }).success).toBe(false);
     expect(RegistrationConsentSchema.safeParse({ consentVersion: REGISTRATION_CONSENT_VERSION }).success).toBe(false);
-    expect(RegistrationConsentSchema.safeParse({ consentAccepted: true, consentVersion: "registration-consent-v0" }).success).toBe(false);
+    expect(RegistrationConsentSchema.safeParse({ consentAccepted: true, consentVersion: "registration-consent-v1" }).success).toBe(false);
   });
 
   it("gives the same paragraphs in Ukrainian and English", () => {

@@ -1,0 +1,7 @@
+.notice > summary { display: flex; align-items: center; gap: .55rem; min-height: 44px; font-weight: 600; cursor: pointer; }
+.notice > summary::before { content: ""; flex: none; width: .45rem; height: .45rem; margin: 0 .15rem; border-right: 2px solid var(--primary); border-bottom: 2px solid var(--primary); transform: rotate(-45deg); }
+.notice[open] > summary::before { transform: rotate(45deg); }
+.notice > summary:focus-visible { outline: none; border-radius: .4rem; box-shadow: var(--focus-ring); }
+.notice dl { display: grid; gap: .8rem; max-width: 52rem; margin: .4rem 0 .8rem; line-height: 1.5; }
+.notice dt { font-weight: 650; }
+.notice dd { margin: .15rem 0 0; color: var(--muted); }

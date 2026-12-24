@@ -39,6 +39,12 @@ export async function POST(request: Request): Promise<Response> {
     email, emailPerIp: true, ipMax: 100, emailWindowSeconds: 900, emailMax: 10,
   });
   if (emailLimit) return emailLimit;
+  // Guessing one account's password from many addresses is limited too. The limit is wide, so that a stranger
+  // cannot lock the person out with a few wrong tries.
+  const accountLimit = await enforceAuthRequestLimit(request, "password-login-account", {
+    email, ipMax: 100, emailWindowSeconds: 3_600, emailMax: 60,
+  });
+  if (accountLimit) return accountLimit;
   const account = await prisma.user.findUnique({
     where: { email },
     select: { emailVerified: true, profile: { select: { id: true } } },

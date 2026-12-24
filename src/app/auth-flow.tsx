@@ -3,6 +3,8 @@
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { PrivacyNotice } from "@/components/privacy-notice";
+import folded from "@/components/privacy-notice.module.css";
 import { useI18n } from "@/i18n/i18n-provider";
 import { AUTH_OTP_EXPIRES_IN_SECONDS, AUTH_OTP_UI_RESEND_DELAY_SECONDS } from "@/modules/auth/policy";
 import { REGISTRATION_CONSENT_TEXT, REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
@@ -10,7 +12,7 @@ import styles from "./auth.module.css";
 
 type AuthMode = "login" | "register" | "registration-password" | "forgot" | "password-setup" | "change-password";
 type FlowStep = "details" | "verify-email" | "set-password" | "complete";
-type AuthFlowProps = { mode: AuthMode; signedInEmail?: string };
+type AuthFlowProps = { mode: AuthMode; signedInEmail?: string; contactEmail?: string | null };
 
 function formatTime(seconds: number): string {
   const minutes = Math.floor(seconds / 60);
@@ -33,7 +35,7 @@ function passwordSteps(mode: AuthMode, step: FlowStep, uk: boolean): Array<{ lab
   }));
 }
 
-export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
+export function AuthFlow({ mode, signedInEmail, contactEmail = null }: AuthFlowProps) {
   const router = useRouter();
   const { locale } = useI18n();
   const uk = locale === "uk";
@@ -317,10 +319,11 @@ export function AuthFlow({ mode, signedInEmail }: AuthFlowProps) {
             )}
             {mode === "register" && step === "details" && (
               <div className={styles.consent}>
-                <details>
+                <details className={folded.notice}>
                   <summary>{REGISTRATION_CONSENT_TEXT[uk ? "uk" : "en"].title}</summary>
                   {REGISTRATION_CONSENT_TEXT[uk ? "uk" : "en"].paragraphs.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
                 </details>
+                <PrivacyNotice contactEmail={contactEmail} />
                 <label className={styles.consentLabel}>
                   <input type="checkbox" checked={consentAccepted} onChange={(event) => setConsentAccepted(event.target.checked)} />
                   <span>{REGISTRATION_CONSENT_TEXT[uk ? "uk" : "en"].checkbox}</span>

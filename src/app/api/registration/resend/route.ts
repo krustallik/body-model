@@ -7,7 +7,7 @@ import { prisma } from "@/lib/db/prisma";
 import { runAuthEmailFlow } from "@/modules/auth/email-flow";
 import { readAuthJson } from "@/modules/auth/http";
 import { reservePublicOtpEmailQuota } from "@/modules/auth/email-quota";
-import { createPendingRegistrationUser, removePendingRegistrationCredential } from "@/modules/auth/registration-users";
+import { createPendingRegistrationUser, restartPendingRegistration } from "@/modules/auth/registration-users";
 import { REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
 
 const bodySchema = z.object({
@@ -63,7 +63,7 @@ export async function POST(request: Request): Promise<Response> {
           },
         });
       } else {
-        await createPendingRegistrationUser(email, parsed.data.name);
+        await createPendingRegistrationUser(email, parsed.data.name, parsed.data.consentVersion);
         await auth.api.sendVerificationOTP({
           headers: request.headers,
           body: { email, type: "email-verification" },
@@ -73,9 +73,7 @@ export async function POST(request: Request): Promise<Response> {
       if (env.AUTH_PUBLIC_REGISTRATION_ENABLED === "true" && !isProfileOneBootstrap) {
         await reservePublicOtpEmailQuota();
       }
-      if (!isProfileOneBootstrap && !user.profile) {
-        await removePendingRegistrationCredential(user.id);
-      }
+      if (!user.profile) await restartPendingRegistration(user.id, !isProfileOneBootstrap);
       await auth.api.sendVerificationOTP({
         headers: request.headers,
         body: { email, type: "email-verification" },

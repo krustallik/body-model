@@ -1,6 +1,6 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# This is NOT the Next.js you know
+## This is NOT the Next.js you know
 
 This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
 
@@ -128,6 +128,12 @@ Every page and API route requires a signed-in user unless it is on the public li
 - A `TrainerLink` row exists only while the connection is active; either side deletes it. One trainee has one trainer. A code works once for 7 days and is stored as a SHA-256 hash.
 - The trainer sees what `TRAINER_CONSENT_TEXT` lists and nothing else: no body weight, sleep, heart rate, forecast, model state, or calendar notes. Showing more needs a new consent version that the trainee accepts.
 - Reads go through `training-share.*` and `loadNutritionForPeriod`; keep their column lists narrow. A module the trainee switched off is not read.
+
+## Personal data
+
+- `src/modules/account/account-tables.ts` lists the tables a deleted account is removed from, in order, and the tables of the download. `tests/account-data.test.ts` fails when a new table with a person's data is in neither list.
+- `privacy-notice.ts` must stay true: a new recipient of data, another hosting company or a longer life of backups changes its text in the same commit. A changed consent text is a new version in `registration-consent.ts`.
+- The profile-one account (`AUTH_PROFILE_ONE_OWNER_EMAIL`) cannot be deleted from the page.
 
 ## Errors and letters to the owner
 

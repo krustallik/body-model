@@ -1,14 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
-import { logEvent } from "@/lib/logger";
 import { getEnv } from "@/lib/env";
 import { prisma } from "@/lib/db/prisma";
 import { enforceAuthRequestLimit, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { runAuthEmailFlow } from "@/modules/auth/email-flow";
 import { reservePublicOtpEmailQuota } from "@/modules/auth/email-quota";
 import { readAuthJson } from "@/modules/auth/http";
-import { createPendingRegistrationUser, removePendingRegistrationCredential } from "@/modules/auth/registration-users";
+import { createPendingRegistrationUser, restartPendingRegistration } from "@/modules/auth/registration-users";
 import { RegistrationConsentSchema } from "@/modules/auth/registration-consent";
 
 const bodySchema = z.object({
@@ -63,13 +62,7 @@ export async function POST(request: Request): Promise<Response> {
           },
         });
       } else {
-        // Consent evidence: the accepted text version and time, with a hash of the address, not the address itself.
-        logEvent("info", "registration_consent_accepted", {
-          consentVersion: parsed.data.consentVersion,
-          acceptedAt: new Date().toISOString(),
-          emailHash: createHash("sha256").update(email).digest("hex").slice(0, 16),
-        });
-        await createPendingRegistrationUser(email, parsed.data.name);
+        await createPendingRegistrationUser(email, parsed.data.name, parsed.data.consentVersion);
         await auth.api.sendVerificationOTP({
           headers: request.headers,
           body: { email, type: "email-verification" },
@@ -79,11 +72,9 @@ export async function POST(request: Request): Promise<Response> {
       if (env.AUTH_PUBLIC_REGISTRATION_ENABLED === "true" && !isProfileOneBootstrap) {
         await reservePublicOtpEmailQuota();
       }
-      if (!isProfileOneBootstrap && !existing.profile) {
-        // The previous pending flow created an unknown random credential.
-        // It is safe to remove only while no Profile has been provisioned.
-        await removePendingRegistrationCredential(existing.id);
-      }
+      // The previous pending flow created an unknown random credential.
+      // It is safe to remove only while no Profile has been provisioned.
+      if (!existing.profile) await restartPendingRegistration(existing.id, !isProfileOneBootstrap);
       // If verification succeeded but Profile provisioning failed, require a
       // fresh proof of mailbox control before retrying the idempotent upsert.
       // The verification callback is the only public retry path.

@@ -14,6 +14,7 @@ import {
   type HealthSyncPreferences,
 } from "@/modules/profile/profile.preferences";
 import { FeatureSwitchTree } from "./feature-switch-tree";
+import { ProfileAccountData } from "./profile-account-data";
 import { ProfileApiKeys } from "./profile-api-keys";
 import { ProfileBodyCompositionReference } from "./profile-body-composition-reference";
 import { ProfileCalorieSource } from "./profile-calorie-source";
@@ -70,7 +71,7 @@ async function readError(response: Response, uk = false): Promise<{ message: str
   }
 }
 
-export function ProfileClient({ onboarding = false, accountEmail, initialTab = "profile" }: { onboarding?: boolean; accountEmail?: string; initialTab?: "profile" | "trainer" }) {
+export function ProfileClient({ onboarding = false, accountEmail, contactEmail = null, initialTab = "profile" }: { onboarding?: boolean; accountEmail?: string; contactEmail?: string | null; initialTab?: "profile" | "trainer" }) {
   const router = useRouter();
   const { locale, setLocale } = useI18n();
   const uk = locale === "uk";
@@ -266,6 +267,7 @@ export function ProfileClient({ onboarding = false, accountEmail, initialTab = "
           {signOutError && <p className={styles.error} role="alert">{signOutError}</p>}
         </section>
       )}
+      {!onboarding && tab === "account" && accountEmail && <ProfileAccountData locale={locale} contactEmail={contactEmail} />}
 
       {(onboarding || tab === "profile") && (
         <section className={styles.card} aria-labelledby="profile-form-title">

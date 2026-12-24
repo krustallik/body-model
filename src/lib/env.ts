@@ -16,6 +16,8 @@ export const envSchema = z.object({
   BREVO_API_KEY: z.string().min(1).optional(),
   BREVO_SENDER_EMAIL: z.string().email().optional(),
   BREVO_SENDER_NAME: z.string().min(1).max(100).optional(),
+  /** Shown in the privacy notice as the address for questions about personal data. */
+  BODYCAST_CONTACT_EMAIL: z.string().email().optional(),
   AUTH_EMAIL_DAILY_LIMIT: z.coerce.number().int().min(1).max(100_000).default(250),
   AUTH_EMAIL_RECIPIENT_DAILY_LIMIT: z.coerce.number().int().min(1).max(100).default(10),
   AUTH_EMAIL_PUBLIC_OTP_DAILY_LIMIT: z.coerce.number().int().min(1).max(100_000).optional(),

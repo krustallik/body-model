@@ -1727,7 +1727,19 @@ model User {
   updatedAt              DateTime  @updatedAt
   accounts               Account[]
   sessions               Session[]
+  consents               UserConsent[]
   profile                Profile?
+}
+
+/// Which registration consent text a person accepted, and when.
+model UserConsent {
+  id         String   @id @default(cuid()) @db.VarChar(36)
+  userId     String   @db.VarChar(36)
+  version    String   @db.VarChar(40)
+  acceptedAt DateTime @default(now()) @db.Timestamptz(3)
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, version])
 }
 
 model Session {

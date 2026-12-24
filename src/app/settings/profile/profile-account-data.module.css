@@ -1,0 +1,14 @@
+.missing { max-width: 52rem; margin: .6rem 0 1rem; padding: .9rem 1rem; background: var(--elevated); border: 1px solid var(--border-strong); border-radius: .8rem; }
+.missing p { margin: 0 0 .7rem; line-height: 1.45; }
+
+.deleteForm > label { display: block; margin-bottom: .4rem; font-weight: 650; }
+.row { display: flex; flex-wrap: wrap; gap: .65rem; }
+.row input { flex: 1 1 14rem; min-width: 0; max-width: 22rem; min-height: 2.75rem; padding: .5rem .8rem; color: var(--text); background: var(--field-bg); border: 1px solid var(--field-border); border-radius: .65rem; font: inherit; font-size: 1rem; }
+
+.secondary, .danger { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid transparent; border-radius: .65rem; font: inherit; font-weight: 640; text-decoration: none; cursor: pointer; }
+.secondary { color: var(--text); background: var(--elevated); border-color: var(--border-strong); }
+.secondary:hover:not(:disabled) { background: var(--surface-2); }
+.danger { color: var(--danger-strong); background: transparent; border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.danger:hover:not(:disabled) { background: var(--danger-soft); }
+.secondary:disabled, .danger:disabled { opacity: .5; cursor: not-allowed; }
+.row input:focus-visible, .secondary:focus-visible, .danger:focus-visible { outline: none; box-shadow: var(--focus-ring); }

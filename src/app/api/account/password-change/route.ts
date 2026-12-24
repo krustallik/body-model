@@ -1,5 +1,7 @@
+import { isAPIError } from "better-auth/api";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { enforceAuthRequestLimit, getAuthenticatedUser, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { prisma } from "@/lib/db/prisma";
 import { readAuthJson } from "@/modules/auth/http";
@@ -27,7 +29,9 @@ export async function POST(request: Request): Promise<Response> {
     });
     const signOut = await auth.api.signOut({ headers: request.headers, body: {}, asResponse: true });
     return signOut;
-  } catch {
+  } catch (error) {
+    // A wrong or expired code comes back as an APIError; anything else is a fault of the server.
+    if (!isAPIError(error)) return internalErrorResponse(error, "POST account/password-change");
     return Response.json({ error: "invalid_code_or_account" }, { status: 400 });
   }
 }

@@ -24,12 +24,12 @@ const DEFAULT_LEMMA_TABLE = path.join(process.cwd(), 'src', 'modules', 'food-cat
 function loadLemmaTable(): Map<string, string> {
   const configured = process.env.BODYCAST_FOOD_LEMMA_TABLE?.trim();
   const file = configured || DEFAULT_LEMMA_TABLE;
-  if (!existsSync(file)) {
+  if (!existsSync(/* turbopackIgnore: true */ file)) {
     if (configured) console.warn(`Lemma table not found, using endings rules only: ${configured}`);
     return new Map();
   }
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { forms: Record<string, string> };
+    const parsed = JSON.parse(readFileSync(/* turbopackIgnore: true */ file, 'utf8')) as { forms: Record<string, string> };
     return new Map(Object.entries(parsed.forms));
   } catch (error) {
     console.warn(`Lemma table unreadable, using endings rules only: ${file}`, error);

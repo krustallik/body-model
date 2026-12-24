@@ -1,5 +1,7 @@
+import { isAPIError } from "better-auth/api";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { prisma } from "@/lib/db/prisma";
 import { enforceAuthRequestLimit, getAuthenticatedUser, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readAuthJson } from "@/modules/auth/http";
@@ -43,7 +45,9 @@ export async function POST(request: Request): Promise<Response> {
       if (cookie) headers.set("set-cookie", cookie);
     }
     return Response.json({ changed: true }, { headers });
-  } catch {
+  } catch (error) {
+    // A wrong or expired code comes back as an APIError; anything else is a fault of the server.
+    if (!isAPIError(error)) return internalErrorResponse(error, "POST registration/password-reset");
     return Response.json({ error: "invalid_code_or_account" }, { status: 400 });
   }
 }

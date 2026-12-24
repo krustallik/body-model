@@ -29,7 +29,7 @@ const routeMocks = vi.hoisted(() => ({
     getSessionPrincipal: vi.fn(),
   },
   prisma: {
-    user: { findUnique: vi.fn(), create: vi.fn() },
+    user: { findUnique: vi.fn(), create: vi.fn(), updateMany: vi.fn() },
     account: { deleteMany: vi.fn(), findFirst: vi.fn() },
   },
 }));
@@ -52,7 +52,11 @@ vi.mock("better-auth/next-js", () => ({
   toNextJsHandler: () => ({ GET: vi.fn(), POST: routeMocks.forwardAuthRequest }),
 }));
 
+import { APIError } from "better-auth/api";
 import { POST as login } from "@/app/api/account/login/route";
+import { POST as changePassword } from "@/app/api/account/password-change/route";
+import { POST as resetPassword } from "@/app/api/registration/password-reset/route";
+import { REGISTRATION_CONSENT_VERSION } from "@/modules/auth/registration-consent";
 import { POST as requestPasswordChange } from "@/app/api/account/password-change/request/route";
 import { POST as authPost } from "@/app/api/auth/[...all]/route";
 import { POST as requestPasswordReset } from "@/app/api/registration/password-reset/request/route";
@@ -134,6 +138,34 @@ describe("authentication route security boundaries", () => {
     }));
   });
 
+  it("limits the tries at one account from all addresses together", async () => {
+    const limited = Response.json({ error: "rate_limited" }, { status: 429 });
+    routeMocks.access.enforceAuthRequestLimit.mockImplementation(async (_request: Request, action: string) => action === "password-login-account" ? limited : null);
+    const response = await login(post("/api/account/login", { email: "Person@Example.Invalid", password: "guess" }));
+
+    expect(response.status).toBe(429);
+    const [, , options] = routeMocks.access.enforceAuthRequestLimit.mock.lastCall!;
+    expect(options).toMatchObject({ email: "person@example.invalid", emailMax: 60, emailWindowSeconds: 3_600 });
+    expect(options).not.toHaveProperty("emailPerIp");
+    expect(routeMocks.authApi.signInEmail).not.toHaveBeenCalled();
+  });
+
+  it("tells a wrong code from a fault of the server when a password is changed", async () => {
+    routeMocks.prisma.user.findUnique.mockResolvedValue({ id: "user-23", emailVerified: true, profile: { id: 23 } });
+    routeMocks.access.getAuthenticatedUser.mockResolvedValue({ userId: "user-23", profileId: 23, email: "person@example.invalid", passwordChangeRequired: false });
+    const bodies = { otp: "123456", password: "a-long-new-password" };
+    const send = () => Promise.all([
+      resetPassword(post("/api/registration/password-reset", { email: "person@example.invalid", ...bodies })),
+      changePassword(post("/api/account/password-change", bodies)),
+    ]);
+
+    routeMocks.authApi.resetPasswordEmailOTP.mockRejectedValue(new APIError("BAD_REQUEST", { message: "Invalid OTP" }));
+    expect((await send()).map(({ status }) => status)).toEqual([400, 400]);
+    routeMocks.authApi.resetPasswordEmailOTP.mockRejectedValue(new Error("database is away"));
+    expect((await send()).map(({ status }) => status)).toEqual([500, 500]);
+    routeMocks.authApi.resetPasswordEmailOTP.mockReset();
+  });
+
   it("refuses to start registration without the accepted consent", async () => {
     const response = await startRegistration(post("/api/registration/start", {
       email: "no-consent@example.invalid", name: "No Consent",
@@ -144,13 +176,14 @@ describe("authentication route security boundaries", () => {
 
   it("starts public registration without a credential and re-proves pending registrations", async () => {
     const created = await startRegistration(post("/api/registration/start", {
-      email: " New.User@Example.Invalid ", name: "New User", consentAccepted: true, consentVersion: "registration-consent-v1", 
+      email: " New.User@Example.Invalid ", name: "New User", consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION,
     }));
 
     expect(created.status).toBe(202);
     expect(await created.json()).toEqual({ requestReceived: true });
     expect(routeMocks.prisma.user.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ email: "new.user@example.invalid", name: "New User", emailVerified: false }),
+      data: expect.objectContaining({ email: "new.user@example.invalid", name: "New User", emailVerified: false,
+        consents: { create: { version: REGISTRATION_CONSENT_VERSION } } }),
     });
     expect(routeMocks.authApi.sendVerificationOTP).toHaveBeenCalledWith(expect.objectContaining({
       body: { email: "new.user@example.invalid", type: "email-verification" },
@@ -162,7 +195,7 @@ describe("authentication route security boundaries", () => {
       id: "pending-1", emailVerified: false, profile: null,
     });
     const retried = await startRegistration(post("/api/registration/start", {
-      email: "new.user@example.invalid", name: "Ignored replacement name", consentAccepted: true, consentVersion: "registration-consent-v1", 
+      email: "new.user@example.invalid", name: "Ignored replacement name", consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION,
     }));
 
     expect(retried.status).toBe(202);
@@ -172,13 +205,17 @@ describe("authentication route security boundaries", () => {
     expect(routeMocks.prisma.account.deleteMany).toHaveBeenCalledWith({
       where: { userId: "pending-1", providerId: "credential" },
     });
+    // An address confirmed without a Profile is confirmed anew: only that step creates the Profile.
+    expect(routeMocks.prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "pending-1", emailVerified: true, profile: { is: null } }, data: { emailVerified: false },
+    });
     expect(routeMocks.authApi.signUpEmail).not.toHaveBeenCalled();
     expect(routeMocks.reservePublicOtpEmailQuota).toHaveBeenCalledTimes(2);
   });
 
   it("resends signup OTP without creating a password credential", async () => {
     const response = await resendRegistration(post("/api/registration/resend", {
-      email: "new.user@example.invalid", name: "New User", consentAccepted: true, consentVersion: "registration-consent-v1", 
+      email: "new.user@example.invalid", name: "New User", consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION,
     }));
 
     expect(response.status).toBe(202);
@@ -223,7 +260,7 @@ describe("authentication route security boundaries", () => {
   it("keeps public registration generic when its abuse budget is exhausted", async () => {
     routeMocks.reservePublicOtpEmailQuota.mockRejectedValueOnce(new Error("quota exhausted"));
     const response = await startRegistration(post("/api/registration/start", {
-      email: "budget@example.invalid", name: "Budget User", consentAccepted: true, consentVersion: "registration-consent-v1", 
+      email: "budget@example.invalid", name: "Budget User", consentAccepted: true, consentVersion: REGISTRATION_CONSENT_VERSION,
     }));
 
     expect(response.status).toBe(202);

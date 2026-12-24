@@ -1,7 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { findSessionsOfSameTime, listSessionsWithLateWatchWorkout } from "./late-watch-match.repository";
-import { safeErrorType } from "./training-refresh-failure";
 import type { HistoricalStrengthWorkoutDto } from "./training.types";
 
 /**
@@ -19,7 +18,6 @@ export async function matchLateWatchWorkouts(
     } catch (error) {
       logEvent("error", "training_late_watch_match_failed", {
         profileId,
-        errorType: safeErrorType(error),
         ...errorDiagnosticFields(error),
       });
     }

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson } from "../scripts/production-migration-manifests.mjs";
 import { ALL_REVIEWED_OBJECTS, EXPECTED_MIGRATION_OBJECTS, assertPreMaintenanceStorageHeadroom, assertProductionDatabaseIdentityMatches, evaluateProductionPreflight, evaluateProductionPostflight, evaluateProductionMigrationTree, getProductionSchemaInventoryObjectNames, isExactInBodyReportDataExpansion, onlineInBodyExpansionHistoryDiagnostics, normalizeObjectSignature, verifyRestoredBackup, schemaInventoryDigest, schemaInventoryDifferenceSummary, sanitizeConflictingLockDiagnostics, safeBlockerCategories, safeMigrationHistoryDiagnostics, safeSchemaMigrationDiagnostics, safePendingMigrationDiagnostics, safeUnclassifiedMigrationHistoryBlockerIndexes } from "../scripts/production-migration-preflight.mjs";
-import { ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
+import { V7_VALUE_AWARE_DAILY_SOURCE_MIGRATION, V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, DYNAMIC_WORKOUT_HEALTH_SYNC_MANIFEST, STAGE_02_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, V4_REPUBLICATION_MANIFEST } from "../scripts/production-migration-manifests.mjs";
 import { INBODY_ONLINE_EXPANSION_MIGRATIONS, createAuthorizationEnvelope, verifyAuthorizationEnvelope, assertSignedAuthorizationRequired, canonicalSha256, assertExactMigrationConfirmation } from "../scripts/production-migration-authorization.mjs";
 import { selectLatestApplicablePreflight, verifyPreflightArtifactMetadata, isBackupFresh, withPrismaLockTimeout } from "../scripts/production-migration-release.mjs";
 import { readCommittedGitBlob, readCommittedMigrationTree, readPackagedMigrationFiles, sha256, verifyExecutionFileMatchesBlob, verifyManifestBlob } from "../scripts/production-migration-integrity.mjs";
@@ -482,6 +482,7 @@ describe("production schema signature normalization", () => {
   it("binds profile-scoped V7 source invalidation to the current migration postflight", async () => {
     const migration = await readFile(new URL("../prisma/migrations/20261128120000_scope_v7_source_invalidation_by_profile/migration.sql", import.meta.url), "utf8");
     const baselineMigration = await readFile(new URL("../prisma/migrations/20260918120000_add_v7_physiology_persistence/migration.sql", import.meta.url), "utf8");
+    const valueAwareMigration = await readFile(new URL(`../prisma/migrations/${V7_VALUE_AWARE_DAILY_SOURCE_MIGRATION}/migration.sql`, import.meta.url), "utf8");
     for (const functionName of ["physiology_v7_daily_source_trigger", "physiology_v7_workout_source_trigger"]) {
       const body = migrationFunctionBody(migration, functionName);
       const baselineBody = migrationFunctionBody(baselineMigration, functionName);
@@ -531,13 +532,20 @@ describe("production schema signature normalization", () => {
       const preDefinition = trigger.endsWith("_invalidate_update") ? currentDefinition : baselineDefinition;
       expect(normalizeObjectSignature(signatureDefinition(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[name])))
         .toBe(normalizeObjectSignature(preDefinition));
+      // The value-aware migration redefines two of these triggers. PostgreSQL expands its row comparison,
+      // so the contract holds the pg_get_triggerdef text, which the CI schema rehearsal compares with a real database.
+      const valueAware = V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES[name];
+      if (valueAware !== undefined) {
+        expect(valueAwareMigration).toContain(`CREATE OR REPLACE TRIGGER "${trigger}"`);
+        expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name]).toBe(valueAware);
+        continue;
+      }
       expect(normalizeObjectSignature(signatureDefinition(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name])))
         .toBe(normalizeObjectSignature(currentDefinition));
     }
-    for (const name of [dailyTriggerNames[0], dailyTriggerNames[2]]) {
-      expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[name])
-        .toBe(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[name]);
-    }
+    expect(Object.keys(V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES)).toEqual([dailyTriggerNames[1], dailyTriggerNames[2]]);
+    expect(TRAINING_SESSION_CONTEXT_MANIFEST.postflightSignatureEquals[dailyTriggerNames[0]])
+      .toBe(TRAINING_SESSION_CONTEXT_MANIFEST.requiredObjectSignatureEquals[dailyTriggerNames[0]]);
 
     const dailyUpdateName = dailyTriggerNames[1];
     const snapshotUpdateName = dailyTriggerNames[3];

@@ -1,7 +1,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import path from "node:path";
-import { STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, TRAINING_SESSION_CONTEXT_APPLIED_OUTPUT_MIGRATIONS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES, getProductionMigrationManifest, currentSchemaObjectNames } from "./production-migration-manifests.mjs";
+import { V7_VALUE_AWARE_DAILY_SOURCE_MIGRATION, V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES, STAGE_02_MANIFEST, ACTIVE_ENERGY_UNIFIED_MANIFEST, AUTH_MULTIUSER_MANIFEST, V4_REPUBLICATION_MANIFEST, TRAINING_MUTATION_LEDGER_MANIFEST, TRAINING_SESSION_CONTEXT_MANIFEST, PRODUCTION_MIGRATION_MANIFESTS, TRAINING_SESSION_CONTEXT_APPLIED_OUTPUT_MIGRATIONS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS, TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES, getProductionMigrationManifest, currentSchemaObjectNames } from "./production-migration-manifests.mjs";
 import { verifyManifestBlob, verifyExecutionFileMatchesBlob, readCommittedMigrationTree, readCommittedGitBlob, sha256 } from "./production-migration-integrity.mjs";
 import { canonicalSha256, verifyAuthorizationEnvelope, INBODY_ONLINE_EXPANSION_MIGRATIONS, INBODY_ONLINE_EXPANSION_LAST_MIGRATION, isAppliedBeyondInBodyOnlineSet } from "./production-migration-authorization.mjs";
 import { evaluateProductionPreMaintenanceReadiness, evaluateProductionWriterDrain } from "./production-writer-drain.mjs";
@@ -1036,13 +1036,16 @@ export function isTrainingContextOutputsApplied(manifestId, applied) {
 
 // Production has applied every training-context migration, so their outputs are
 // required pre-release state. Only the release's own pending migrations are absent before.
-function schemaManifestForAppliedTrainingOutputs(manifest) {
+function schemaManifestForAppliedTrainingOutputs(manifest, applied) {
   const outputs = new Set(TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_OBJECTS);
   const requiredObjectSignatureIncludes = { ...manifest.requiredObjectSignatureIncludes };
   const requiredObjectSignatureEquals = { ...manifest.requiredObjectSignatureEquals };
   for (const name of outputs) {
     const exact = TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES[name];
     if (exact !== undefined) requiredObjectSignatureEquals[name] = exact;
+  }
+  if (applied.has(V7_VALUE_AWARE_DAILY_SOURCE_MIGRATION)) {
+    Object.assign(requiredObjectSignatureEquals, V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES);
   }
   return {
     ...manifest,
@@ -1055,7 +1058,7 @@ function schemaManifestForAppliedTrainingOutputs(manifest) {
 }
 
 function schemaManifestForAppliedTrainingRelease(manifest, manifestId, pending, applied) {
-  if (isTrainingContextOutputsApplied(manifestId, applied)) return schemaManifestForAppliedTrainingOutputs(manifest);
+  if (isTrainingContextOutputsApplied(manifestId, applied)) return schemaManifestForAppliedTrainingOutputs(manifest, applied);
   if (!isExactInBodyReportDataExpansion(manifestId, pending, applied)) return manifest;
 
   // Prior migrations (including 20261206 reportData) are completed history, so

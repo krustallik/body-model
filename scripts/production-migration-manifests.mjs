@@ -361,6 +361,12 @@ const V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES = Object.freeze({
   "trigger:DailyHealthData.DailyHealthData_v7_invalidate_update": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "DailyHealthData_v7_invalidate_update" AFTER UPDATE OF date, "weightKg", "bodyFatPercent", "caloriesKcal", "proteinG", "fatG", "carbsG", steps, "walkingDistanceKm", "workoutFeedObserved", "profileId" ON "DailyHealthData" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
   "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_update": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "HealthSyncSnapshot_v7_invalidate_update" AFTER UPDATE OF date, "receivedAt", "syncedAt", steps, "profileId" ON "HealthSyncSnapshot" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
 });
+// This migration makes the daily update trigger compare values and stops snapshot inserts from advancing the generation.
+export const V7_VALUE_AWARE_DAILY_SOURCE_MIGRATION = "20261224100000_health_sync_value_aware_invalidation";
+export const V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES = Object.freeze({
+  "trigger:DailyHealthData.DailyHealthData_v7_invalidate_update": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "DailyHealthData_v7_invalidate_update" AFTER UPDATE OF date, "weightKg", "bodyFatPercent", "caloriesKcal", "proteinG", "fatG", "carbsG", steps, "walkingDistanceKm", "workoutFeedObserved", "profileId" ON "DailyHealthData" FOR EACH ROW WHEN (old.date::text IS DISTINCT FROM new.date::text OR old."weightKg" IS DISTINCT FROM new."weightKg" OR old."bodyFatPercent" IS DISTINCT FROM new."bodyFatPercent" OR old."caloriesKcal" IS DISTINCT FROM new."caloriesKcal" OR old."proteinG" IS DISTINCT FROM new."proteinG" OR old."fatG" IS DISTINCT FROM new."fatG" OR old."carbsG" IS DISTINCT FROM new."carbsG" OR old.steps IS DISTINCT FROM new.steps OR old."walkingDistanceKm" IS DISTINCT FROM new."walkingDistanceKm" OR old."workoutFeedObserved" IS DISTINCT FROM new."workoutFeedObserved" OR old."profileId" IS DISTINCT FROM new."profileId") EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+  "trigger:HealthSyncSnapshot.HealthSyncSnapshot_v7_invalidate_insert_delete": `enabled=O|function=physiology_v7_daily_source_trigger|definition=CREATE TRIGGER "HealthSyncSnapshot_v7_invalidate_insert_delete" AFTER DELETE ON "HealthSyncSnapshot" FOR EACH ROW EXECUTE FUNCTION physiology_v7_daily_source_trigger()`,
+});
 const V4_TRAINING_MODEL_DATE_BODY = `
   DECLARE
     event_at TIMESTAMPTZ;
@@ -2238,6 +2244,7 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
     ...TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES,
     "function:physiology_v7_daily_source_trigger()": V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE,
     ...V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES,
+    ...V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES,
     "function:physiology_v7_workout_source_trigger()": V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE,
     "trigger:Workout.Workout_v7_invalidate_update": V7_PROFILE_SCOPED_WORKOUT_UPDATE_TRIGGER_SIGNATURE,
   }),
@@ -2248,6 +2255,7 @@ export const TRAINING_SESSION_CONTEXT_MANIFEST = Object.freeze({
     ...TRAINING_SESSION_CONTEXT_PENDING_OUTPUT_SIGNATURES,
     "function:physiology_v7_daily_source_trigger()": V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURE,
     ...V7_PROFILE_SCOPED_DAILY_SOURCE_TRIGGER_SIGNATURES,
+    ...V7_VALUE_AWARE_DAILY_SOURCE_TRIGGER_SIGNATURES,
     "function:physiology_v7_workout_source_trigger()": V7_PROFILE_SCOPED_WORKOUT_SOURCE_TRIGGER_SIGNATURE,
     "trigger:Workout.Workout_v7_invalidate_update": V7_PROFILE_SCOPED_WORKOUT_UPDATE_TRIGGER_SIGNATURE,
   }),

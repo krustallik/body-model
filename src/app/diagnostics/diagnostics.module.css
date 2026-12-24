@@ -334,3 +334,9 @@
 .statusBanner[data-level="blocked"] .statusProblems { color: var(--danger-strong); }
 .statusBanner[data-level="limited"] .statusProblems { color: var(--warning-strong); }
 .statusFix, .statusNote { margin: 0; font-size: 0.875rem; line-height: 1.5; color: var(--muted); }
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { min-height: 2.75rem; align-content: center; }
+  .periodSwitch button { min-height: 2.75rem; }
+}

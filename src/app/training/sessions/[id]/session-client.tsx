@@ -70,6 +70,7 @@ import {
   markSetCreateOperationTerminal,
   type StoredSetCreateOperation,
 } from "../../set-create-operation-store";
+import { useResendWhenOnline, waitingSetMessage } from "../../use-resend-when-online";
 
 function stableJson(value: unknown): string {
   if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
@@ -259,9 +260,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       if (!pending) return;
       setPendingCreateOperation(pending);
       setDraft(pending.draft as ReturnType<typeof emptySetDraft>);
-      setError(uk
-        ? "Попереднє додавання підходу ще не підтверджене. Перевірте його стан."
-        : "A previous set create is not confirmed yet. Check its status.");
+      setError(waitingSetMessage(uk));
     }).catch(() => {
       if (!cancelled) {
         setCreateRecoveryReady(false);
@@ -443,9 +442,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     if (!recoveryStored) return;
     if (nextPending) {
       setDraft(nextPending.draft as ReturnType<typeof emptySetDraft>);
-      setError(uk
-        ? "Є ще одне непідтверджене додавання. Перевірте його стан."
-        : "Another set create is unresolved. Check its status.");
+      setError(waitingSetMessage(uk));
     } else {
       setError(null);
       setCreateRecoveryReady(true);
@@ -585,15 +582,18 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       } else {
         setPendingCreateOperation(operation);
         setDraft(operation.draft as ReturnType<typeof emptySetDraft>);
-        setError(uk
-          ? "Результат залишається невідомим. Чернетку збережено."
-          : "The operation is still unresolved. Your draft is saved.");
+        setError(waitingSetMessage(uk));
       }
     } finally {
       setBusy(false);
       saveInFlightRef.current = false;
     }
   }
+
+  useResendWhenOnline(
+    pendingCreateOperation && !pendingCreateOperation.terminalState ? pendingCreateOperation.operationId : null,
+    () => void retryPendingSetCreate(),
+  );
 
   useEffect(() => {
     if (finishOffer) {
@@ -659,8 +659,8 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     if (!session || !current || saveInFlightRef.current) return;
     if (!createRecoveryReady || pendingCreateOperation) {
       setError(uk
-        ? "Спочатку перевірте попереднє додавання підходу."
-        : "Check the previous set create before starting another one.");
+        ? "Попередній підхід ще не записано. Зачекайте або натисніть «Перевірити стан»."
+        : "The previous set is not recorded yet. Wait or choose “Check status”.");
       return;
     }
     const reps = Number(draft.reps);
@@ -916,9 +916,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             await applyCreatedSet(createOperation, saved);
             return;
           }
-          setError(uk
-            ? "Результат додавання невідомий. Чернетку збережено; перевірте стан перед продовженням."
-            : "The create result is unknown. Your draft is saved; check its status before continuing.");
+          setError(waitingSetMessage(uk));
           return;
         }
         if (response.status === 409 || response.status >= 500) {
@@ -1013,6 +1011,8 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         if (createOperation) {
           setPendingCreateOperation(createOperation);
           setDraft(createOperation.draft as ReturnType<typeof emptySetDraft>);
+          setError(waitingSetMessage(uk));
+          return;
         }
       }
       setError(uk

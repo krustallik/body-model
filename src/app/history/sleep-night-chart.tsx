@@ -6,13 +6,13 @@ import { SleepMoonIcon } from "@/components/dashboard/dashboard-icons";
 import { useI18n } from "@/i18n/i18n-provider";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import type { NightlySleepSummaryDto } from "@/modules/days/day.types";
-import { formatDurationMinutes } from "@/modules/days/metric-format";
+import { formatCalendarDay, formatDurationMinutes } from "@/modules/days/metric-format";
 import styles from "./history.module.css";
 
 const PHASES = [
   { state: "awake", labelUk: "Без сну", labelEn: "Awake", descUk: "Періоди пробуджень протягом ночі", descEn: "Awake periods during the night", color: "#d4a017" },
   { state: "rem", labelUk: "Швидкий", labelEn: "REM", descUk: "Відновлення нервової системи та пам’яті", descEn: "Cognitive and nervous system recovery", color: "#7b6cc9" },
-  { state: "core", labelUk: "Повільний", labelEn: "Core", descUk: "Базовий поверхневий сон", descEn: "Core light sleep", color: "#4d8fd9" },
+  { state: "core", labelUk: "Легкий", labelEn: "Light", descUk: "Базовий поверхневий сон", descEn: "Core light sleep", color: "#4d8fd9" },
   { state: "deep", labelUk: "Глибокий", labelEn: "Deep", descUk: "Фізичне відновлення м’язів і тканин", descEn: "Physical recovery and tissue repair", color: "#1f5fbf" },
 ] as const;
 
@@ -94,6 +94,7 @@ export const SleepNightChart = memo(function SleepNightChart({
   }, [allowFallback, date, uk]);
 
   const displayedDate = hasLoadedOnce ? resolvedDate : date;
+  const dayLabel = formatCalendarDay(displayedDate, intlLocale);
 
   const handleSelectDate = useCallback((nextDate: string) => {
     if (nextDate === displayedDate && !resolvedFromFallback) return;
@@ -148,7 +149,7 @@ export const SleepNightChart = memo(function SleepNightChart({
     >
       <div className={styles.heartRateDayHeader}>
         <div className={styles.chartHeadingRow}>
-          <SleepMoonIcon title={uk ? `Фази сну за ніч ${displayedDate}` : `Sleep stages for ${displayedDate}`} />
+          <SleepMoonIcon title={uk ? `Фази сну за ніч ${dayLabel}` : `Sleep stages for ${dayLabel}`} />
           <div className={styles.chartHeading}>
             <div className={styles.signalTitleRow}>
               <h3 id="sleep-night-heading">{uk ? "Фази сну" : "Sleep stages"}</h3>
@@ -156,8 +157,8 @@ export const SleepNightChart = memo(function SleepNightChart({
                 <span
                   className={styles.latestFallbackBadge}
                   title={uk
-                    ? `За сьогодні даних сну ще немає, тому автоматично показано останню доступну ніч (${displayedDate})`
-                    : `No sleep data for today yet, automatically showing the latest available night (${displayedDate})`}
+                    ? `За сьогодні даних сну ще немає, тому автоматично показано останню доступну ніч (${dayLabel})`
+                    : `No sleep data for today yet, automatically showing the latest available night (${dayLabel})`}
                 >
                   {uk ? "Останні дані" : "Latest"}
                 </span>
@@ -184,7 +185,7 @@ export const SleepNightChart = memo(function SleepNightChart({
           <div className={`${styles.chartCanvasPlaceholder} ${styles.shimmerBlock}`} aria-hidden="true" />
         ) : !sleep || chartSegments.length === 0 || !chartWindow ? (
           <div className={styles.chartEmpty}>
-            {uk ? `За ніч ${displayedDate} даних сну немає` : `No sleep data for ${displayedDate}`}
+            {uk ? `За ніч ${dayLabel} даних сну немає` : `No sleep data for ${dayLabel}`}
           </div>
         ) : (
           <div className={styles.signalContent} key={sleep.sleepDate}>

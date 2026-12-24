@@ -352,7 +352,7 @@ describe("Live training session mobile UI", () => {
     expect((activePane().getByLabelText("RIR") as HTMLInputElement).value).toBe("3");
     expect(activePane().queryByLabelText("Відпочинок перед підходом, с")).toBeNull();
     expect(comment.value).toBe("today's set");
-    expect(screen.getByText("Поля підставлено — додай підхід, коли будеш готовий.")).toBeTruthy();
+    expect(screen.getByText("Поля підставлено — додайте підхід, коли будете готові.")).toBeTruthy();
     expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "POST" || init?.method === "PATCH")).toBe(false);
   });
 

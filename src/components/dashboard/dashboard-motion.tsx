@@ -22,12 +22,14 @@ export function AnimatedMetricValue({
   intlLocale,
   prefix = "",
   suffix = "",
+  maximumFractionDigits,
   durationMs = 340,
 }: {
   value: number | null | undefined;
   intlLocale: string;
   prefix?: string;
   suffix?: string;
+  maximumFractionDigits?: number;
   durationMs?: number;
 }) {
   const numericValue = typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -70,7 +72,7 @@ export function AnimatedMetricValue({
   }, [durationMs, numericValue, reduced]);
 
   const effective = reduced || numericValue === null ? numericValue : rendered ?? numericValue;
-  const formatted = formatMetric(effective, intlLocale);
+  const formatted = formatMetric(effective, intlLocale, maximumFractionDigits);
   return <>{prefix}{formatted}{effective === null ? "" : suffix}</>;
 }
 

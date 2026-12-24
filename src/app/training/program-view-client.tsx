@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
+import { exercisesWord } from "@/i18n/count-word";
 import type { TrainingProgramDto } from "@/modules/training/training.types";
 import { resolveExerciseImageSrc } from "./exercise-images";
 import { ProgramBlueprintIcon, TrainingSubpageNav } from "./training-icons";
@@ -115,12 +116,12 @@ export function ProgramViewClient({ programId }: { programId: number | null }) {
           <div className={styles.panelHeader}>
             <div>
               <h2 id="program-view-exercises">{uk ? "Вправи" : "Exercises"}</h2>
-              <p>{uk ? `${exercises.length} вправ` : `${exercises.length} exercises`}</p>
+              <p>{`${exercises.length} ${exercisesWord(exercises.length, uk)}`}</p>
             </div>
             {exercises.length > 0 && (
               <div className={styles.subpageStatStrip}>
                 <span className={styles.subpageStatChip}>
-                  <b>{exercises.length}</b> {uk ? "вправ" : "exercises"}
+                  <b>{exercises.length}</b> {exercisesWord(exercises.length, uk)}
                 </span>
                 <span className={styles.subpageStatChip}>
                   <b>{totalPlannedSets}</b> {uk ? "підходів" : "planned sets"}

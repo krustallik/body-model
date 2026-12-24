@@ -21,6 +21,7 @@ vi.mock("@/i18n/i18n-provider", () => ({
 import { DashboardClient } from "@/app/dashboard/dashboard-client";
 import { emptyTrainingDayFact } from "@/modules/days/training-day-fact-empty";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
+import { formatCalendarDay } from "@/modules/days/metric-format";
 
 describe("Dashboard activity and priority cards", () => {
   beforeEach(() => {
@@ -231,7 +232,7 @@ describe("Dashboard activity and priority cards", () => {
     render(<DashboardClient demoMode />);
 
     await screen.findByText("No work intervals recorded today.");
-    expect(screen.getByText(today)).toBeTruthy();
+    expect(screen.getByText(formatCalendarDay(today, "en-US"))).toBeTruthy();
     expect(screen.queryByText("Today is synced")).toBeNull();
     expect(screen.queryByText("No record for today")).toBeNull();
   });
@@ -579,7 +580,7 @@ describe("Dashboard activity and priority cards", () => {
     render(<DashboardClient demoMode />);
     await screen.findByText("No work intervals recorded today.");
     const speedRow = screen.getByText("Average Walking Speed").closest("div");
-    expect(speedRow?.querySelector("strong")?.textContent).toBe(formatMetric(5.15, "en-US"));
+    expect(speedRow?.querySelector("strong")?.textContent).toBe(formatMetric(5.15, "en-US", 1));
     expect(speedRow?.querySelector("span")?.textContent).toBe("km/h");
   });
 
@@ -749,11 +750,11 @@ describe("Dashboard activity and priority cards", () => {
     expect(within(screen.getByLabelText("Nutrition")).getByRole("link", { name: "Diary →" }).getAttribute("href")).toBe(`/calorie-diary?date=${today}`);
 
     // Tap the date trigger to open the mini-calendar and select yesterday — switches snapshot immediately without refetching /api/v1/dashboard
-    await user.click(screen.getByRole("button", { name: `Pick date (${today})` }));
+    await user.click(screen.getByRole("button", { name: `Pick date (${formatCalendarDay(today, "en-US")})` }));
     expect(screen.getByRole("dialog", { name: "Date picker calendar" })).toBeTruthy();
-    await user.click(screen.getByRole("button", { name: yesterday }));
+    await user.click(screen.getByRole("button", { name: formatCalendarDay(yesterday, "en-US") }));
     expect(screen.queryByRole("dialog", { name: "Date picker calendar" })).toBeNull();
-    expect(screen.getByText(`Record for ${yesterday}`)).toBeTruthy();
+    expect(screen.getByText(`Record for ${formatCalendarDay(yesterday, "en-US")}`)).toBeTruthy();
     expect(new URLSearchParams(window.location.search).get("date")).toBe(yesterday);
     expect(screen.getByRole("button", { name: "Back to today" })).toBeTruthy();
     // Yesterday had no own sleep/RHR on the row -> must show empty instead of leaking today's latest

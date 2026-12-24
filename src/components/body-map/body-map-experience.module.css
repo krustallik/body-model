@@ -162,3 +162,7 @@
   .layoutFocused .viewer[data-fallback-active="true"] .fallbackBody,
   .layoutViewerExpanded .viewer[data-fallback-active="true"] .fallbackBody { min-height: 0; }
 }
+
+@media (max-width: 768px) {
+  .footnote summary { display: flex; min-height: 2.75rem; align-items: center; }
+}

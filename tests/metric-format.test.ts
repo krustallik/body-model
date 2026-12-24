@@ -1,37 +1,51 @@
 import { describe, expect, it } from "vitest";
-import { formatDateTime, formatMetric } from "@/modules/days/metric-format";
-import { formatDateTime as formatTrainingDateTime, formatClock as formatTrainingClock } from "@/app/training/training-labels";
+import { countWord, daysWord, exercisesWord, workoutsWord } from "@/i18n/count-word";
+import { formatCalendarDay, formatMetric, formatWithUnit, unitFractionDigits, unitLabel } from "@/modules/days/metric-format";
+import { workoutTypeLabel } from "@/modules/days/workout-type-label";
+import { trainingErrorText } from "@/app/training/training-error-text";
 
-describe("dashboard metric formatting", () => {
-  it("renders missing metrics as an em dash instead of zero", () => {
-    expect(formatMetric(null)).toBe("—");
+const plain = (text: string) => text.replace(/\s/g, " ");
+
+describe("numbers, units and dates on screen", () => {
+  it("writes units in the language of the page and leaves an unknown unit alone", () => {
+    expect(unitLabel("bpm", true)).toBe("уд/хв");
+    expect(unitLabel("bpm", false)).toBe("bpm");
+    expect(unitLabel("x", true)).toBe("x");
   });
 
-  it("displays zero as a missing record", () => {
-    expect(formatMetric(0)).toBe("—");
+  it("rounds each unit to what the person can use", () => {
+    expect(unitFractionDigits("kcal")).toBe(0);
+    expect(plain(formatWithUnit(2525.4, "kcal", "uk-UA", true))).toBe("2 525 ккал");
+    expect(plain(formatWithUnit(84.654, "kg", "uk-UA", true))).toBe("84,65 кг");
+    expect(plain(formatWithUnit(5.15, "km/h", "en-US", false))).toBe("5.2 km/h");
   });
 
-  it("formats positive metrics with locale-aware digits", () => {
-    expect(formatMetric(72.5, "en-US")).toBe("72.5");
-    expect(formatMetric(1_234.5678, "en-US")).toBe("1,234.57");
-    expect(formatMetric(8_000, "uk-UA")).toMatch(/8.?000/);
+  it("never shows a minus in front of a rounded zero", () => {
+    expect(formatMetric(-0.001, "en-US", 1)).toBe("0");
   });
 
-  it("formats a concrete timestamp instead of inventing a placeholder", () => {
-    const formatted = formatDateTime("2026-09-16T10:30:00.000Z", "en-US");
-    expect(formatted).not.toBe("—");
-    expect(formatted).toMatch(/2026/);
-    expect(formatted).toMatch(/Sep/);
+  it("writes a calendar day in words and keeps text that is not a date", () => {
+    expect(plain(formatCalendarDay("2026-09-17", "uk-UA"))).toBe("17 вер. 2026 р.");
+    expect(plain(formatCalendarDay("2026-09-17", "en-US", "short"))).toBe("Sep 17");
+    expect(formatCalendarDay("no date", "uk-UA")).toBe("no date");
   });
 
-  it("formats timestamps in the shared Bratislava timezone, regardless of runtime timezone", () => {
-    const iso = "2026-09-16T10:30:00.000Z";
-    expect(formatDateTime(iso, "en-US")).toMatch(/12:30\s?PM/);
-    expect(formatTrainingDateTime(iso, "en-US")).toMatch(/12:30/);
-    expect(formatTrainingClock(iso, "en-US")).toMatch(/12:30/);
+  it("bends Ukrainian words after a number", () => {
+    const words = ["тренування", "тренування", "тренувань"] as const;
+    expect([1, 3, 5, 11, 21].map((count) => countWord(count, true, words, ["workout", "workouts"]))).toEqual(["тренування", "тренування", "тренувань", "тренувань", "тренування"]);
+    expect(workoutsWord(1, false)).toBe("workout");
+    expect(daysWord(22, true)).toBe("дні");
+    expect(exercisesWord(12, true)).toBe("вправ");
   });
 
-  it("renders a missing timestamp as an em dash", () => {
-    expect(formatDateTime(null)).toBe("—");
+  it("names a workout from the phone in Ukrainian and keeps an unknown name", () => {
+    expect(workoutTypeLabel("Traditional Strength Training", true)).toBe("Силове тренування");
+    expect(workoutTypeLabel("Traditional Strength Training", false)).toBe("Traditional Strength Training");
+    expect(workoutTypeLabel(" Curling ", true)).toBe("Curling");
+  });
+
+  it("explains a known training error in the language of the page", () => {
+    expect(trainingErrorText("program_changed", true)).not.toBe(trainingErrorText("program_changed", false));
+    expect(trainingErrorText("something_new", true)).toBeNull();
   });
 });

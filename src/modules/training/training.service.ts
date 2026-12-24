@@ -417,6 +417,7 @@ export class TrainingService {
       profileId,
       name: input.name,
       exercises: ordered,
+      baseVersionId: input.baseVersionId,
     });
     if (!updated) throw new ProgramNotFoundError();
     return updated;

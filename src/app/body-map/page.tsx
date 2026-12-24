@@ -13,7 +13,7 @@ export default function BodyMapPage() {
   return (
     <>
       <header className={styles.topbar}>
-        <Link className={styles.brand} href="/dashboard" aria-label="BodyCast home">BodyCast</Link>
+        <Link className={styles.brand} href="/dashboard">BodyCast</Link>
         <AppNav active="bodyMap" />
       </header>
       <BodyMapExperience delivery="public" />

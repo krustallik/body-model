@@ -21,6 +21,7 @@ import type {
 } from "@/modules/training/training.types";
 import { readApiError } from "../training-labels";
 import styles from "../training.module.css";
+import { formatCalendarDay } from "@/modules/days/metric-format";
 
 type DraftExercise = { catalogId: number; name: string; stableKey: string | null; resistanceType: string };
 
@@ -31,7 +32,7 @@ function validDate(value: string | null): value is string {
 }
 
 export function ManualRetrospectiveClient() {
-  const { locale } = useI18n();
+  const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
   const router = useRouter();
   const search = useSearchParams();
@@ -298,7 +299,7 @@ export function ManualRetrospectiveClient() {
         <form className={`${styles.panel} ${styles.retroFormPanel}`} onSubmit={saveFirstSet}>
           <div className={styles.panelBody}>
             <div className={styles.formGrid}>
-              <p className={styles.eyebrow}>{uk ? `Дата тренування · ${date}` : `Training date · ${date}`}</p>
+              <p className={styles.eyebrow}>{uk ? `Дата тренування · ${formatCalendarDay(date, intlLocale, "medium")}` : `Training date · ${formatCalendarDay(date, intlLocale, "medium")}`}</p>
               <label className={styles.field}>
                 <span>{uk ? "Вправа" : "Exercise"}</span>
                 <select value={exerciseId} onChange={(event) => setExerciseId(event.target.value)} disabled={exercisesLoading || saving} required>

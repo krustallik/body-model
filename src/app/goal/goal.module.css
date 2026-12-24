@@ -318,3 +318,11 @@
 .needsList { display: grid; gap: .35rem; margin: .5rem 0; padding-left: 1.1rem; line-height: 1.5; }
 
 .progress { width: min(100%, 20rem); height: .5rem; accent-color: var(--accent); }
+
+.field small { font-size: 0.75rem; font-weight: 500; line-height: 1.4; }
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { min-height: 2.75rem; align-content: center; }
+  .resetButton { min-height: 2.75rem; }
+}

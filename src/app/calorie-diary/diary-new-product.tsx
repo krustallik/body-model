@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { DiaryDialog, emptyNutrientText, localizedError, type NutrientText, type Product, readNutrient, responseJson, statFieldColor, statKeys, type Unit } from "./diary-shared";
+import { DiaryDialog, emptyNutrientText, localizedError, type NutrientText, type Product, readNutrient, responseJson, statFieldColor, statKeys, type Unit, confirmMacroEnergy } from "./diary-shared";
 import styles from "./diary.module.css";
 import { BarcodeIcon, placeCaretAtEnd, sanitizeAmountText, unitBasis, unitLabel, unitName, UNITS } from "./diary-shared";
 import { BarcodeScanner } from "./scanner";
@@ -52,6 +52,7 @@ export function NewProductDialog({ uk, intlLocale, initialName, initialBarcode, 
       setError(uk ? "Вкажіть назву, штрихкод (8–14 цифр, якщо є) і всі чотири значення." : "Enter a name, a barcode (8–14 digits, if any) and all four values.");
       return;
     }
+    if (!confirmMacroEnergy({ caloriesKcal: per100[0], proteinG: per100[1], fatG: per100[2], carbsG: per100[3] }, uk)) return;
     setSaving(true);
     setError("");
     setTaken(null);

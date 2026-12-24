@@ -8,6 +8,7 @@ import {
   type NutritionRecommendation,
   type NutritionRecommendationInput,
 } from "@/modules/nutrition-recommender/nutrition-recommender";
+import type { ActivityPlan } from "./goal-habits";
 import type { GoalPlanningRequest } from "./goal-planning.schema";
 import type { GoalPlanningAssumptions, GoalPlanningResponse, GoalPlanningStatus, GoalPlanningWarning } from "./goal-planning.types";
 import { isGoalDateAfterLatestCompletedLocalDate } from "@/modules/model-target-solver/goal-date";
@@ -48,9 +49,11 @@ export function initialGoalFormWithRecommendation(
   status: ModelStatusDto,
   latestCompletedLocalDate: string,
   profile: Pick<ProfileDto, "sex" | "dateOfBirth" | "heightCm"> | null = null,
+  habits: ActivityPlan | null = null,
 ): { form: GoalFormValues; recommendation: NutritionRecommendation } {
   const currentWeightKg = status.currentPredictedWeightKg ?? status.currentFilteredWeightKg;
-  const form = defaultGoalForm(latestModeledDate, currentWeightKg, latestCompletedLocalDate);
+  const template = defaultGoalForm(latestModeledDate, currentWeightKg, latestCompletedLocalDate);
+  const form = habits ? { ...template, plan: { ...template.plan, ...habits } } : template;
   const recommendation = recommendGoalFormNutrition(form, latestModeledDate, status, profile);
   return {
     form: { ...form, plan: { ...form.plan, ...recommendation.nutrition } },
@@ -234,7 +237,7 @@ export function goalStatusPresentation(status: GoalPlanningStatus, locale: Local
   const copy: Record<GoalPlanningStatus, GoalStatusPresentation> = {
     solved: { tone: "success", title: uk ? "Медіанна траєкторія біля цілі" : "Median trajectory is near the target", detail: uk ? "За цих припущень фінальна медіана моделі перебуває в межах числової похибки цілі. Це сценарій, а не гарантія." : "Under these assumptions, the final model median is within numerical tolerance of the target. This is a scenario, not a guarantee." },
     "solved-at-boundary": { tone: "warning", title: uk ? "Рішення на межі ваших умов" : "Solution is at your planning boundary", detail: uk ? "Ціль досягнута моделлю на краю введеного діапазону калорій. Ця межа задана користувачем, а не фізіологією." : "The modeled target is reached at the edge of your calorie range. That boundary is user-supplied, not physiological." },
-    "numerically-limited": { tone: "warning", title: uk ? "Числова точність обмежена" : "Numerical precision is limited", detail: uk ? "Forecast і Monte Carlo не підтримують точний центр плану. Орієнтуйтеся на траєкторію та діапазони, а не на точне число калорій." : "Forecast and Monte Carlo resolution do not support a precise plan center. Use the trajectory and ranges, not an exact calorie number." },
+    "numerically-limited": { tone: "warning", title: uk ? "Числова точність обмежена" : "Numerical precision is limited", detail: uk ? "Розрахунок не підтверджує точної середини плану. Орієнтуйтеся на траєкторію та діапазони, а не на точне число калорій." : "Forecast and Monte Carlo resolution do not support a precise plan center. Use the trajectory and ranges, not an exact calorie number." },
     "not-bracketed": { tone: "info", title: uk ? "Ціль не перетнута в заданих межах" : "Target not crossed within these bounds", detail: uk ? "У цьому сценарії ціль не була перетнута між вашими мінімальною та максимальною калорійністю. Це не означає біологічну неможливість." : "In this scenario, the target was not crossed between your calorie bounds. This does not mean biological impossibility." },
     "constraint-limited": { tone: "blocked", title: uk ? "Умови не залишили валідного варіанта" : "Constraints leave no valid candidate", detail: uk ? "Пропорційне масштабування макрошаблону порушує одну або кілька введених вами меж." : "Proportional scaling of the macro template violates one or more bounds you supplied." },
     "forecast-unreliable": { tone: "blocked", title: uk ? "Якість прогнозу недостатня" : "Forecast quality is insufficient", detail: uk ? "BodyCast не показує прогнозні значення, якщо якості траєкторій недостатньо для надійного результату." : "BodyCast does not show forecast values when the trajectories are not reliable enough to support a result." },

@@ -16,12 +16,12 @@ import { NewProductDialog } from "./diary-new-product";
 import { type ActivityResponse, type DayTotals, type StreakState, BarcodeIcon, DiaryDialog, type DiaryResponse, DisplayValue, type Editor, emptyNutrients, type Entry, gramsFor, Icon, ICON_BOLT, ICON_CALENDAR, ICON_PLUS, ICON_SEARCH, localizedError, macroColorKey, statFieldColor, type MacroKey, numberOf, type Nutrients, nutrientsOf, nutrientTextOf, parseNutrient, placeCaretAtEnd, prefillFromLastEntry, type Product, ProductDetails, ProductFacts, readNutrient, responseJson, sanitizeAmountText, scaleNutrients, statKeys, sumOrNull, targetKeyFor, type Targets, ukPlural, type Unit, VerifiedMark, AiMarkFor } from "./diary-shared";
 import { StreakBadge } from "./diary-streak";
 import styles from "./diary.module.css";
-import { isUnit, UNITS, unitBasis, unitLabel, unitName } from "./diary-shared";
+import { confirmMacroEnergy, isUnit, UNITS, unitBasis, unitLabel, unitName } from "./diary-shared";
 
-export function CalorieDiaryClient() {
+export function CalorieDiaryClient({ initialDate }: { initialDate?: string }) {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
-  const [date, setDate] = useState(() => todayInCalendarTimeZone());
+  const [date, setDate] = useState(() => initialDate ?? todayInCalendarTimeZone());
   const [entries, setEntries] = useState<Entry[]>([]);
   const [totals, setTotals] = useState<DayTotals>(emptyNutrients);
   const fibre = useFibrePreference();
@@ -54,7 +54,7 @@ export function CalorieDiaryClient() {
   const [idleDays, setIdleDays] = useState<number | null>(null);
   const [loggedDays, setLoggedDays] = useState<ReadonlySet<string>>(() => new Set<string>());
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [calendarMonth, setCalendarMonth] = useState(() => todayInCalendarTimeZone().slice(0, 7));
+  const [calendarMonth, setCalendarMonth] = useState(() => date.slice(0, 7));
   const [calendarLoading, setCalendarLoading] = useState(false);
   const loadSequence = useRef(0);
   const activitySequence = useRef(0);
@@ -296,6 +296,7 @@ export function CalorieDiaryClient() {
         setActionError(uk ? "Клітковина має бути числом від 0 або порожньою." : "Fibre must be a number from 0, or empty.");
         return;
       }
+      if (!confirmMacroEnergy({ caloriesKcal: quick.caloriesKcal.value, proteinG: quick.proteinG.value, fatG: quick.fatG.value, carbsG: quick.carbsG.value }, uk)) return;
       setSaving(true); setActionError("");
       try {
         await responseJson(await fetch(`/api/v1/calorie-diary/${encodeURIComponent(editor.entryId)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: quickName, caloriesKcal: quick.caloriesKcal.value, proteinG: quick.proteinG.value, fatG: quick.fatG.value, carbsG: quick.carbsG.value, ...(fibre.tracking ? { fibreG: quickFibre.value } : {}), mealSlot: selectedMeal }) }));
@@ -357,6 +358,7 @@ export function CalorieDiaryClient() {
       setActionError(uk ? "Щоб записати порцію, не змінюйте назву, марку, штрихкод і показники продукту." : "To log a portion, keep the product name, brand, barcode and nutrition as they are.");
       return;
     }
+    if ((editor.custom || editor.correct) && !unchanged && !confirmMacroEnergy(nutrients, uk)) return;
     if (editor.correct && editor.product.id) {
       const values = { name, brand, ...(nutrients as Record<(typeof statKeys)[number], number>), ...(fibre.tracking ? { fibreG: fibreRead.value } : {}) };
       setSaving(true); setActionError("");
@@ -404,6 +406,7 @@ export function CalorieDiaryClient() {
       setQuickError(uk ? "Введіть назву і числа від 0 до 100 000." : "Enter a name and numbers from 0 to 100,000.");
       return;
     }
+    if (!confirmMacroEnergy(values, uk)) return;
     const body = { date, name, mealSlot: selectedMeal as MealSlot, ...values, ...(fibre.tracking && fibreRead.value !== null ? { fibreG: fibreRead.value } : {}) };
     const signature = JSON.stringify(body);
     const previousKey = actionKeys.current.get("quick-create");
@@ -603,16 +606,6 @@ export function CalorieDiaryClient() {
       </div>
 
       {actionError && !editor && !quickOpen && !search && <p className={styles.error} role="alert">{actionError}</p>}
-
-      <button type="button" className={`${styles.fab} ${styles.fabQuick} ${styles.fabScan}`} onClick={() => openSearch(mealSlot, true)} aria-label={uk ? "Сканувати штрихкод" : "Scan barcode"}>
-        <BarcodeIcon />
-      </button>
-      <button type="button" className={`${styles.fab} ${styles.fabQuick}`} onClick={() => { setQuickError(""); setQuickOpen(true); }} aria-label={uk ? "Швидке додавання КБЖУ" : "Quick macros"}>
-        <Icon path={ICON_BOLT} />
-      </button>
-      <button type="button" className={styles.fab} onClick={() => openSearch(mealSlot)} aria-label={uk ? "Додати продукт" : "Add food"}>
-        <Icon path={ICON_PLUS} />
-      </button>
 
       {search && (
         <FoodSearchDialog

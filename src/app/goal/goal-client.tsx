@@ -27,6 +27,7 @@ import {
   type GoalFormValues,
 } from "@/modules/model-goal-planning/goal-planning-ui";
 import type { GoalPlanningResponse } from "@/modules/model-goal-planning/goal-planning.types";
+import { isTemplateActivity, loadHabitActivity, sameActivity, type ActivityPlan } from "@/modules/model-goal-planning/goal-habits";
 import { minimumGoalDate } from "@/modules/model-target-solver/goal-date";
 import styles from "./goal.module.css";
 import { goalSettingsFromForm, isGoalBrowserSettings } from "@/modules/browser-settings/planning-settings";
@@ -36,6 +37,7 @@ import { OCCUPATIONAL_CATEGORIES, type OccupationalCategory } from "@/model/occu
 import { OccupationalCategoryDescriptions, WorkCategoryHelper } from "@/components/work-category-helper";
 import { hasMissingModelPrerequisites, ModelPrerequisitesNotice, type ModelPrerequisitesView } from "@/components/model-prerequisites-notice";
 import { occupationalCategoryCopy } from "@/modules/work-intervals/occupational-category-copy";
+import { formatWithUnit } from "@/modules/days/metric-format";
 
 type HistoricalDay = { date: string; modeledWeightKg: number | null; filteredWeightKg: number | null; fatMassKg: number | null; leanTissueKg: number | null; glycogenAssociatedMassKg: number | null; dataQuality: string };
 type ObservedWeight = { date: string; weightKg: number; bodyFatPercent?: number | null };
@@ -130,11 +132,22 @@ function formatCachedAt(iso: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === "uk" ? "uk-UA" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 }
 
+/** The saved form, or a new one. General template activity gives way to the person's own habits, saved or not. */
+function openingForm(context: Context, profile: GoalProfileAttributes | null, habits: ActivityPlan | null): GoalFormValues {
+  const { status, latestCompletedLocalDate } = context;
+  const { form } = initialGoalFormWithRecommendation(status.latestModeledDate, status, latestCompletedLocalDate, profile, habits);
+  const saved = readBrowserSettings(GOAL_SETTINGS_KEY, isGoalBrowserSettings)?.form;
+  if (!saved) return form;
+  const restored: GoalFormValues = { ...form, ...saved, plan: isTemplateActivity(saved.plan) ? form.plan : { ...form.plan, ...saved.plan } };
+  return { ...restored, plan: { ...restored.plan, ...recommendGoalFormNutrition(restored, status.latestModeledDate, status, profile).nutrition } };
+}
+
 export function GoalClient() {
   const { locale } = useI18n();
   const uk = locale === "uk";
   const [context, setContext] = useState<Context | null>(null);
   const [form, setForm] = useState<GoalFormValues>(() => defaultGoalForm());
+  const [habits, setHabits] = useState<ActivityPlan | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [formErrors, setFormErrors] = useState<GoalFormErrors>({});
   const [result, setResult] = useState<GoalPlanningResponse | null>(null);
@@ -196,23 +209,7 @@ export function GoalClient() {
         profile: null,
       };
       setContext(next);
-      const initial = initialGoalFormWithRecommendation(next.status.latestModeledDate, next.status, next.latestCompletedLocalDate, null);
-      const persisted = readBrowserSettings(GOAL_SETTINGS_KEY, isGoalBrowserSettings);
-      if (persisted) {
-        const restored: GoalFormValues = {
-          ...initial.form,
-          ...persisted.form,
-          plan: { ...initial.form.plan, ...persisted.form.plan },
-        };
-        const refreshedRecommendation = recommendGoalFormNutrition(restored, next.status.latestModeledDate, next.status, null);
-        restored.plan = {
-          ...restored.plan,
-          ...refreshedRecommendation.nutrition,
-        };
-        setForm(restored);
-      } else {
-        setForm(initial.form);
-      }
+      setForm(openingForm(next, null, null));
       // The last calculated plan survives leaving the page; edits clear it.
       const cached = readResultCache(GOAL_RESULT_CACHE_KEY, isCachedGoal);
       if (cached) {
@@ -227,39 +224,26 @@ export function GoalClient() {
       setFormErrors({});
       setInitialized(true);
       setContextLoad({ key: requestKey, status: "ready" });
-      void requestProfile()
-        .then((response) => {
-          const profileResult = response as { profile?: GoalProfileAttributes | null } | null;
-          if (controller.signal.aborted || !profileResult?.profile) return;
-          // Keep a submitted scenario bound to the inputs used for its request.
-          // Optional profile enrichment must not rewrite the form under a result.
-          if (calculationSubmittedRef.current) return;
-          const profile = {
-            sex: profileResult.profile.sex,
-            dateOfBirth: profileResult.profile.dateOfBirth,
-            heightCm: profileResult.profile.heightCm,
-          };
-          setContext((current) => current ? { ...current, profile } : current);
-          if (inputRevisionRef.current === initializedInputRevision && !solvingRef.current) {
-            const personalizedInitial = initialGoalFormWithRecommendation(next.status.latestModeledDate, next.status, next.latestCompletedLocalDate, profile);
-            const persisted = readBrowserSettings(GOAL_SETTINGS_KEY, isGoalBrowserSettings);
-            if (persisted) {
-              const restored: GoalFormValues = {
-                ...personalizedInitial.form,
-                ...persisted.form,
-                plan: { ...personalizedInitial.form.plan, ...persisted.form.plan },
-              };
-              restored.plan = {
-                ...restored.plan,
-                ...recommendGoalFormNutrition(restored, next.status.latestModeledDate, next.status, profile).nutrition,
-              };
-              setForm(restored);
-            } else {
-              setForm(personalizedInitial.form);
-            }
-          }
-        })
-        .catch(() => undefined);
+      // The profile and the recent habits arrive later and only improve a form nobody has touched yet. A submitted
+      // scenario stays bound to the inputs used for its request, so nothing rewrites the form under a result.
+      const extras: { profile: GoalProfileAttributes | null; habits: ActivityPlan | null } = { profile: null, habits: null };
+      const improve = () => {
+        if (controller.signal.aborted || calculationSubmittedRef.current) return;
+        setContext((current) => current ? { ...current, profile: extras.profile } : current);
+        setHabits(extras.habits);
+        if (inputRevisionRef.current === initializedInputRevision && !solvingRef.current) setForm(openingForm(next, extras.profile, extras.habits));
+      };
+      void requestProfile().then((response) => {
+        const profile = (response as { profile?: GoalProfileAttributes | null } | null)?.profile;
+        if (!profile) return;
+        extras.profile = { sex: profile.sex, dateOfBirth: profile.dateOfBirth, heightCm: profile.heightCm };
+        improve();
+      }).catch(() => undefined);
+      void loadHabitActivity(controller.signal).then((habits) => {
+        if (!habits) return;
+        extras.habits = habits;
+        improve();
+      });
     }).catch((reason) => {
       if (!controller.signal.aborted) setContextLoad({
         key: requestKey,
@@ -296,7 +280,7 @@ export function GoalClient() {
     if (!context) return;
     inputRevisionRef.current += 1;
     resetBrowserSettings(GOAL_SETTINGS_KEY);
-    const initial = initialGoalFormWithRecommendation(context.status.latestModeledDate, context.status, context.latestCompletedLocalDate, context.profile ?? null);
+    const initial = initialGoalFormWithRecommendation(context.status.latestModeledDate, context.status, context.latestCompletedLocalDate, context.profile ?? null, habits);
     skipSettingsWrite.current = true;
     setForm(initial.form);
     clearResultCache(GOAL_RESULT_CACHE_KEY); setCachedAt(null);
@@ -366,7 +350,7 @@ export function GoalClient() {
     {loadingContext && <section className={styles.loadingCard} aria-live="polite"><div className={styles.spinner} /><strong>{refreshPending ? (uk ? "Модель оновлюється. Перевіряємо готовність…" : "Model updating. Checking readiness…") : (uk ? "Завантажуємо поточний стан моделі" : "Loading current model state")}</strong></section>}
     {!loadingContext && noActiveEpisode && <section className={styles.errorCard} role="status"><strong>{uk ? "Активної моделі ще немає" : "No active model yet"}</strong>{hasMissingModelPrerequisites(currentContextLoad?.prerequisites)
       ? <ModelPrerequisitesNotice prerequisites={currentContextLoad.prerequisites} uk={uk} classNames={{ list: styles.needsList }} />
-      : <p>{uk ? "Щоб побудувати ціль, потрібна модель. Для першої моделі історії не потрібно: достатньо профілю й одного зважування. Запустіть її на сторінці «Прогноз»." : "A model is needed to plan a goal. A first model needs no history, only your profile and one weigh-in. Start it on the Forecast page."}</p>}<p><Link href="/history">{uk ? "Відкрити історію" : "Open History"}</Link> · <Link href="/forecast">{uk ? "Відкрити Forecast і розрахувати модель" : "Open Forecast and calculate a model"}</Link></p></section>}
+      : <p>{uk ? "Щоб побудувати ціль, потрібна модель. Для першої моделі історії не потрібно: достатньо профілю й одного зважування. Запустіть її на сторінці «Прогноз»." : "A model is needed to plan a goal. A first model needs no history, only your profile and one weigh-in. Start it on the Forecast page."}</p>}<p><Link href="/history">{uk ? "Відкрити історію" : "Open History"}</Link> · <Link href="/forecast">{uk ? "Відкрити «Прогноз» і порахувати модель" : "Open Forecast and calculate a model"}</Link></p></section>}
     {!loadingContext && contextLoadError && <section className={styles.errorCard} role={refreshPending ? "status" : "alert"}><strong>{refreshPending ? (uk ? "Модель оновлюється" : "Model updating") : (uk ? "Стан моделі не завантажено" : "Model state did not load")}</strong><p>{contextLoadError}</p><button type="button" onClick={() => setContextLoadAttempt((attempt) => attempt + 1)}>{uk ? "Спробувати ще раз" : "Try again"}</button></section>}
     {!loadingContext && contextReady && initialized && !canPlan && <section className={styles.errorCard} role="status"><strong>{uk ? "Немає змодельованого стану" : "No modeled state yet"}</strong><p>{uk ? "Активна модель є, але останній змодельований день ще недоступний. Додайте історію й розрахуйте модель, перш ніж будувати ціль." : "There is an active model, but the latest modeled day is not available yet. Add history and calculate the model before planning a goal."}</p><p><Link href="/forecast">{uk ? "Перейти до прогнозу / запуску моделі" : "Go to forecast / start model"}</Link> · <Link href="/history">{uk ? "Історія" : "History"}</Link></p></section>}
     {!loadingContext && contextReady && initialized && canPlan && latestModeledDate && <div className={`${styles.workspace} ${result ? styles.hasResult : ""}`}>
@@ -375,16 +359,18 @@ export function GoalClient() {
     {!loadingContext && contextReady && initialized && canPlan && latestModeledDate && <form className={styles.planner} onSubmit={(event) => void submit(event)} noValidate>
       <div className={styles.formUtilityRow}><span>{uk ? "Параметри сценарію" : "Scenario inputs"}</span><button className={styles.resetButton} type="button" disabled={solving} onClick={resetSettings}>{uk ? "Скинути налаштування" : "Reset settings"}</button></div>
       <section className={styles.formSection}><div className={styles.sectionHeading}><div><span>01</span><h2>{uk ? "Ціль і дата" : "Target and date"}</h2></div><p>{uk ? `Останній змодельований день: ${formatDate(latestModeledDate, { year: "numeric" }, locale)}` : `Latest modeled day: ${formatDate(latestModeledDate, { year: "numeric" }, locale)}`}</p></div><div className={styles.formGrid}>
-        <TextNumberField id="targetWeightKg" label={uk ? "Цільова вага" : "Target weight"} unit={uk ? "кг" : "kg"} helpLabel={uk ? "Пояснення цільової ваги" : "Explain target weight"} help={uk ? "Вага, до якої solver підбирає сценарій у заданих межах планування." : "The weight the solver uses to search for a scenario within your planning bounds."} value={form.targetWeightKg} min={0.1} max={1000} step={0.1} error={formErrors.targetWeightKg} onChange={(value) => updateForm("targetWeightKg", value)} />
+        <TextNumberField id="targetWeightKg" label={uk ? "Цільова вага" : "Target weight"} unit={uk ? "кг" : "kg"} helpLabel={uk ? "Пояснення цільової ваги" : "Explain target weight"} help={uk ? "Вага, до якої розрахунок підбирає калорії у заданих межах." : "The weight the solver uses to search for a scenario within your planning bounds."} value={form.targetWeightKg} min={0.1} max={1000} step={0.1} error={formErrors.targetWeightKg} onChange={(value) => updateForm("targetWeightKg", value)} />
         <label className={styles.field} htmlFor="goalDate"><span>{uk ? "Дата цілі" : "Goal date"}<HelpTip label={uk ? "Пояснення дати цілі" : "Explain goal date"}>{uk ? "Дата задає горизонт планувальника, але не гарантує, що ціль фізіологічно досяжна." : "The date sets the planner horizon; it does not guarantee the goal is physiologically reachable."}</HelpTip></span><input id="goalDate" name="goalDate" type="date" min={context?.latestCompletedLocalDate ? minimumGoalDate(context.latestCompletedLocalDate) : undefined} value={form.goalDate} required aria-invalid={Boolean(formErrors.goalDate)} aria-describedby={formErrors.goalDate ? "goalDate-error" : undefined} onChange={(event) => updateForm("goalDate", event.currentTarget.value)} /><FieldError id="goalDate-error" message={formErrors.goalDate === "Goal date must be after the latest completed local day" ? (uk ? "Дата має бути пізнішою за останній завершений день у часовому поясі моделі." : formErrors.goalDate) : formErrors.goalDate} /></label>
       </div></section>
 
       <section className={styles.formSection}><div className={styles.sectionHeading}><div><span>02</span><h2>{uk ? "Межі планування" : "Planning bounds"}<HelpTip label={uk ? "Пояснення меж планування" : "Explain planning bounds"}>{uk ? "Це діапазон, у якому планувальник шукає рішення. Мінімум і максимум — не рекомендація з’їдати саме стільки." : "This is the range the planner searches. The minimum and maximum are not recommendations to eat those amounts."}</HelpTip></h2></div><p>{uk ? "Умови пошуку, не фізіологічні чи медичні межі." : "Search settings, not physiological or medical limits."}</p></div><div className={styles.formGrid}>
-        <TextNumberField id="minCaloriesKcal" label={uk ? "Мінімум енергії" : "Minimum calories"} unit={uk ? "ккал" : "kcal"} helpLabel={uk ? "Пояснення мінімуму калорій" : "Explain minimum calories"} help={uk ? "Нижня межа, нижче якої solver не шукатиме. Це не рекомендація з’їдати цей мінімум." : "The lower bound for the solver search. It is not a recommendation to eat this minimum."} value={form.minCaloriesKcal} min={0.1} error={formErrors.minCaloriesKcal} onChange={(value) => updateForm("minCaloriesKcal", value)} />
+        <TextNumberField id="minCaloriesKcal" label={uk ? "Мінімум енергії" : "Minimum calories"} unit={uk ? "ккал" : "kcal"} helpLabel={uk ? "Пояснення мінімуму калорій" : "Explain minimum calories"} help={uk ? "Менше цього розрахунок не пропонуватиме. Це не рекомендація з’їдати цей мінімум." : "The lower bound for the solver search. It is not a recommendation to eat this minimum."} value={form.minCaloriesKcal} min={0.1} error={formErrors.minCaloriesKcal} onChange={(value) => updateForm("minCaloriesKcal", value)} />
         <TextNumberField id="maxCaloriesKcal" label={uk ? "Максимум енергії" : "Maximum energy"} unit={uk ? "ккал" : "kcal"} help={uk ? "Верхня межа пошуку. Якщо ціль недосяжна всередині цих меж, результат покаже найближчий край, а не вигадане значення." : "Upper search bound. If the target is unreachable within the bounds, the result shows the nearest edge instead of inventing a value."} value={form.maxCaloriesKcal} min={0.1} error={formErrors.maxCaloriesKcal} onChange={(value) => updateForm("maxCaloriesKcal", value)} />
       </div></section>
 
-      <section className={styles.formSection}><div className={styles.sectionHeading}><div><span>03</span><h2>{uk ? "Майбутня активність" : "Future activity"}</h2></div><p>{uk ? "Активність задається сценарієм і не оптимізується разом із калоріями." : "Activity is set by your scenario and is not optimized with calories."}</p></div><div className={styles.modeGrid}><button type="button" aria-pressed={form.mode === "target-centered"} onClick={() => updateForm("mode", "target-centered")}><strong>{uk ? "Гнучкий сценарій" : "Flexible scenario"}</strong><span>{uk ? "Поведінка змінюється навколо плану." : "Behavior varies around the plan."}</span></button><button type="button" aria-pressed={form.mode === "fixed"} onClick={() => updateForm("mode", "fixed")}><strong>{uk ? "Точний сценарій" : "Exact scenario"}</strong><span>{uk ? "План повторюється без відхилень." : "The plan repeats without variation."}</span></button></div><div className={styles.formGrid}>
+      <section className={styles.formSection}><div className={styles.sectionHeading}><div><span>03</span><h2>{uk ? "Майбутня активність" : "Future activity"}</h2></div><p>{habits && sameActivity(form.plan, habits)
+        ? (uk ? "Взято з ваших останніх тижнів, як у прогнозі. Змініть, якщо плануєте інакше." : "Taken from your recent weeks, as in the forecast. Change it if you plan differently.")
+        : (uk ? "Активність задаєте ви, розрахунок підбирає лише калорії." : "You set the activity; the calculation only finds the calories.")}</p></div><div className={styles.modeGrid}><button type="button" aria-pressed={form.mode === "target-centered"} onClick={() => updateForm("mode", "target-centered")}><strong>{uk ? "Гнучкий сценарій" : "Flexible scenario"}</strong><span>{uk ? "Поведінка змінюється навколо плану." : "Behavior varies around the plan."}</span></button><button type="button" aria-pressed={form.mode === "fixed"} onClick={() => updateForm("mode", "fixed")}><strong>{uk ? "Точний сценарій" : "Exact scenario"}</strong><span>{uk ? "План повторюється без відхилень." : "The plan repeats without variation."}</span></button></div><div className={styles.formGrid}>
         <PlanNumberField id="averageSteps" label={uk ? "Середні кроки" : "Average steps"} unit={uk ? "на день" : "per day"} helpLabel={uk ? "Пояснення кроків" : "Explain steps"} help={uk ? "Середнє очікуване значення за день." : "Your expected average number of steps per day."} value={form.plan.averageStepsPerDay} max={100000} step={100} onChange={(value) => updatePlan("averageStepsPerDay", value)} />
         <PlanNumberField id="strengthDays" label={uk ? "Силові тренування" : "Strength sessions"} unit={uk ? "на тиждень" : "per week"} helpLabel={uk ? "Пояснення силових тренувань" : "Explain strength sessions"} help={uk ? "Тренування з обтяженнями або іншою силовою роботою." : "Resistance training or other strength-focused sessions."} value={form.plan.strengthDaysPerWeek} max={7} onChange={(value) => updatePlan("strengthDaysPerWeek", value)} />
         <PlanNumberField id="strengthMinutes" label={uk ? "Тривалість силового" : "Strength duration"} unit={uk ? "хв" : "min"} value={form.plan.strengthTrainingMinutes} max={600} onChange={(value) => updatePlan("strengthTrainingMinutes", value)} />
@@ -461,7 +447,7 @@ export function GoalClient() {
             ? "Медіана — середина змодельованих результатів на дату цілі: приблизно половина симуляцій дала нижче значення, половина — вище. Це не середнє арифметичне і не обіцянка точного ранкового зважування."
             : "The median is the midpoint of modeled outcomes on the goal date: about half of the simulations are lower and half are higher. It is not the arithmetic average or a promise about a morning weigh-in."}>{uk ? `Медіана на ${formatDate(result.goal.goalDate, { year: "numeric" }, locale)}` : `Median on ${formatDate(result.goal.goalDate, { year: "numeric" }, locale)}`}</MetricLabel>
           <strong>{result.terminal ? formatValue(result.terminal.median, "kg", locale) : "—"}</strong>
-          <small>{result.terminal ? `${uk ? "Відхилення" : "Residual"}: ${result.terminal.targetErrorKg >= 0 ? "+" : ""}${result.terminal.targetErrorKg.toFixed(2)} kg` : (uk ? "Фінальний Forecast недоступний" : "Final Forecast unavailable")}</small>
+          <small>{result.terminal ? `${uk ? "Відхилення" : "Residual"}: ${result.terminal.targetErrorKg >= 0 ? "+" : ""}${formatWithUnit(result.terminal.targetErrorKg, "kg", uk ? "uk-UA" : "en-US", uk)}` : (uk ? "Підсумковий прогноз недоступний" : "Final Forecast unavailable")}</small>
         </article>
         <article className={styles.rangeMetric}>
           <MetricLabel helpLabel={uk ? "Пояснення діапазону" : "Explain the range"} help={uk
@@ -473,15 +459,15 @@ export function GoalClient() {
         <article className={styles.caloriesMetric}>
           <MetricLabel helpLabel={uk ? "Пояснення калорійності" : "Explain the calories"} help={uk
             ? "Добове значення енергії, за якого медіанна траєкторія наближається до цілі в заданих вами умовах. Це не медичний припис і не гарантія результату."
-            : "The daily energy value at which the median trajectory approaches the target under your assumptions. This is not medical advice or a guarantee."}>{uk ? "Калорійність, яку обрав solver" : "Calories selected by the solver"}</MetricLabel>
+            : "The daily energy value at which the median trajectory approaches the target under your assumptions. This is not medical advice or a guarantee."}>{uk ? "Калорії для вашої цілі" : "Calories for your goal"}</MetricLabel>
           <strong>{showPlanCenter ? `${displayPlanValue(displayCalories!, locale)} ${uk ? "ккал/день" : "kcal/day"}` : "—"}</strong>
           <small>{showPlanCenter ? (uk ? `Центр у заданих межах · крок пошуку ≈${result.numerical.practicalResolutionKcal} ккал` : `Center within your bounds · search step ≈${result.numerical.practicalResolutionKcal} kcal`) : (uk ? "Центр не підтримується цим статусом" : "A plan center is not available for this status")}</small>
         </article>
       </section>
       {showPlanCenter && nutritionRecommendation && <section className={`${styles.chartPanel} ${styles.nutritionResult}`} aria-labelledby="goal-nutrition-result-heading">
-        <div className={styles.chartHeading}><div><p className={styles.eyebrow}>{uk ? "Результат solver-а" : "Solver result"}</p><h2 id="goal-nutrition-result-heading">{uk ? "Рекомендоване харчування" : "Recommended nutrition"}</h2></div></div>
+        <div className={styles.chartHeading}><div><p className={styles.eyebrow}>{uk ? "Результат пошуку" : "Search result"}</p><h2 id="goal-nutrition-result-heading">{uk ? "Рекомендоване харчування" : "Recommended nutrition"}</h2></div></div>
         <div className={styles.recommendedMacros} aria-label={uk ? "Планова калорійність і рекомендація БЖВ" : "Planned calories and macro recommendation"}>
-          <article><span>{uk ? "Калорійність" : "Calories"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.caloriesKcal, locale)}</strong><small>{uk ? "ккал/день · вибрав solver" : "kcal/day · solver-selected"}</small></article>
+          <article><span>{uk ? "Калорійність" : "Calories"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.caloriesKcal, locale)}</strong><small>{uk ? "ккал/день" : "kcal/day"}</small></article>
           <article><span>{uk ? "Білок" : "Protein"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.proteinG, locale)}</strong><small>{uk ? "г/день" : "g/day"}</small></article>
           <article><span>{uk ? "Жири" : "Fat"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.fatG, locale)}</strong><small>{uk ? "г/день" : "g/day"}</small></article>
           <article><span>{uk ? "Вуглеводи" : "Carbs"}</span><strong>{displayPlanValue(nutritionRecommendation.nutrition.carbsG, locale)}</strong><small>{uk ? "г/день" : "g/day"}</small></article>

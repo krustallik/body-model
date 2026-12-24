@@ -85,9 +85,9 @@ describe("HeartRateDayChart", () => {
 
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([input]) => String(input).includes("date=2026-09-16"))).toBe(true);
-      expect(screen.getByText("80 bpm")).toBeTruthy();
-      expect(screen.getByText("90 bpm")).toBeTruthy();
-      expect(screen.getByText("70 bpm")).toBeTruthy();
+      expect(screen.getByText("80 уд/хв")).toBeTruthy();
+      expect(screen.getByText("90 уд/хв")).toBeTruthy();
+      expect(screen.getByText("70 уд/хв")).toBeTruthy();
     });
   });
 
@@ -100,7 +100,7 @@ describe("HeartRateDayChart", () => {
 
     render(<HeartRateDayChart />);
 
-    expect(screen.getByRole("button", { name: /2026-09-25/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /25 вер\. 2026/ })).toBeTruthy();
   });
 
   it("auto-resolves the latest available date when fallbackLatest is enabled", async () => {
@@ -128,7 +128,7 @@ describe("HeartRateDayChart", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Останні дані")).toBeTruthy();
-      expect(screen.getByRole("button", { name: /2026-09-18/ })).toBeTruthy();
+      expect(screen.getByRole("button", { name: /18 вер\. 2026/ })).toBeTruthy();
     });
   });
 
@@ -150,7 +150,7 @@ describe("HeartRateDayChart", () => {
 
     render(<HeartRateDayChart />);
     await waitFor(() => {
-      expect(screen.getByText("За 2026-09-17 даних пульсу немає")).toBeTruthy();
+      expect(screen.getByText("За 17 вер. 2026 р. даних пульсу немає")).toBeTruthy();
     });
   });
 });

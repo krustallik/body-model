@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
+import { exercisesWord } from "@/i18n/count-word";
 import { ProgramBlueprintIcon, TrainingSubpageNav } from "./training-icons";
 import { recommendedResistanceTypeForCatalogStableKey } from "@/modules/training/training.constants";
 import type { ExerciseCatalogDto, TrainingProgramDto } from "@/modules/training/training.types";
@@ -36,6 +37,14 @@ type DraftExercise = {
   plannedRepsMax: number | null;
   plannedRir: number | null;
 };
+
+const LARGEST_SET_COUNT = 50;
+
+/** A whole number from 1 to 50, or null for anything else, an empty field included. */
+function parseSetCount(text: string): number | null {
+  const value = text.trim() === "" ? Number.NaN : Number(text);
+  return Number.isInteger(value) && value >= 1 && value <= LARGEST_SET_COUNT ? value : null;
+}
 
 function newKey(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -264,6 +273,9 @@ export function ProgramEditorClient({
   const [catalog, setCatalog] = useState<ExerciseCatalogDto[]>([]);
   const [addCatalogId, setAddCatalogId] = useState<string>("");
   const [addPlannedSets, setAddPlannedSets] = useState("3");
+  const [addAttempted, setAddAttempted] = useState(false);
+  // The version this window shows. The server refuses a save over a newer one.
+  const [baseVersionId, setBaseVersionId] = useState<number | null>(null);
   const exercisePickerOpen = useExercisePickerOpenFromUrl();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -301,6 +313,7 @@ export function ProgramEditorClient({
           const programBody = await programRes.json() as { program: TrainingProgramDto };
           if (!cancelled) {
             setName(programBody.program.name);
+            setBaseVersionId(programBody.program.currentVersionId ?? null);
             setExercises(programBody.program.exercises
               .slice()
               .sort((a, b) => a.order - b.order)
@@ -327,14 +340,17 @@ export function ProgramEditorClient({
     };
   }, [programId, uk]);
 
+  const setCountHint = uk
+    ? `Кількість підходів має бути цілим числом від 1 до ${LARGEST_SET_COUNT}.`
+    : `Planned sets must be a whole number from 1 to ${LARGEST_SET_COUNT}.`;
+
   function addExercise(): boolean {
     const catalogId = Number(addCatalogId);
-    const plannedSets = Number(addPlannedSets);
+    const plannedSets = parseSetCount(addPlannedSets);
     const item = catalog.find((entry) => entry.id === catalogId);
-    if (!item || !Number.isInteger(plannedSets) || plannedSets < 1 || plannedSets > 50) {
-      setError(uk ? "Оберіть вправу та кількість підходів." : "Pick an exercise and planned sets.");
-      return false;
-    }
+    setAddAttempted(true);
+    if (!item || plannedSets === null) return false;
+    setAddAttempted(false);
     setExercises((current) => [
       ...current,
       {
@@ -398,11 +414,9 @@ export function ProgramEditorClient({
     }
     const plannedSetCounts: number[] = [];
     for (const exercise of exercises) {
-      const plannedSets = exercise.plannedSets.trim() === "" ? Number.NaN : Number(exercise.plannedSets);
-      if (!Number.isInteger(plannedSets) || plannedSets < 1 || plannedSets > 50) {
-        setError(uk
-          ? "Кількість підходів має бути цілим числом від 1 до 50."
-          : "Planned sets must be a whole number from 1 to 50.");
+      const plannedSets = parseSetCount(exercise.plannedSets);
+      if (plannedSets === null) {
+        setError(setCountHint);
         return;
       }
       plannedSetCounts.push(plannedSets);
@@ -426,15 +440,30 @@ export function ProgramEditorClient({
         order,
       })),
     };
+    const send = (over: number | null) => fetch(
+      isEdit ? `/api/v1/training/programs/${programId}` : "/api/v1/training/programs",
+      {
+        method: isEdit ? "PATCH" : "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(over === null ? payload : { ...payload, baseVersionId: over }),
+      },
+    );
     try {
-      const response = await fetch(
-        isEdit ? `/api/v1/training/programs/${programId}` : "/api/v1/training/programs",
-        {
-          method: isEdit ? "PATCH" : "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        },
-      );
+      let response = await send(isEdit ? baseVersionId : null);
+      if (isEdit && response.status === 409) {
+        const conflict = await response.clone().json().catch(() => null) as { error?: string; currentVersionId?: number } | null;
+        if (conflict?.error === "program_changed" && typeof conflict.currentVersionId === "number") {
+          if (!window.confirm(uk
+            ? "Поки ви редагували, цю програму змінили в іншому вікні. Зберегти ваш варіант замість того?"
+            : "This program was changed in another window while you were editing. Save your version instead of that one?")) {
+            setError(uk
+              ? "Не збережено: програму змінили в іншому вікні. Оновіть сторінку, щоб побачити той варіант."
+              : "Not saved: the program was changed in another window. Reload the page to see that version.");
+            return;
+          }
+          response = await send(conflict.currentVersionId);
+        }
+      }
       if (!response.ok) {
         setError(await readApiError(response, uk));
         return;
@@ -466,6 +495,7 @@ export function ProgramEditorClient({
     }
   }
 
+  const addSetsInvalid = parseSetCount(addPlannedSets) === null && (addAttempted || addPlannedSets.trim() !== "");
   const totalPlannedSets = exercises.reduce((sum, exercise) => {
     const parsed = Number.parseInt(exercise.plannedSets.trim(), 10);
     return sum + (Number.isInteger(parsed) && parsed > 0 ? parsed : 0);
@@ -511,7 +541,7 @@ export function ProgramEditorClient({
             </div>
             <div className={styles.subpageStatStrip}>
               <span className={styles.subpageStatChip}>
-                <b>{exercises.length}</b> {uk ? "вправ" : "exercises"}
+                <b>{exercises.length}</b> {exercisesWord(exercises.length, uk)}
               </span>
               <span className={styles.subpageStatChip}>
                 <b>{totalPlannedSets}</b> {uk ? "підходів" : "sets"}
@@ -666,7 +696,15 @@ export function ProgramEditorClient({
             <div className={styles.exerciseFields}>
               <label className={styles.field}>
                 <span>{uk ? "Планові підходи" : "Planned sets"}</span>
-                <input type="text" inputMode="numeric" value={addPlannedSets} onChange={(event) => setAddPlannedSets(event.target.value)} />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={addPlannedSets}
+                  aria-invalid={addSetsInvalid || undefined}
+                  aria-describedby={addSetsInvalid ? "add-planned-sets-error" : undefined}
+                  onChange={(event) => setAddPlannedSets(event.target.value)}
+                />
+                {addSetsInvalid && <small id="add-planned-sets-error" className={styles.fieldError} role="alert">{setCountHint}</small>}
               </label>
             </div>
           )}

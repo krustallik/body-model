@@ -65,7 +65,7 @@ export function TrainingStepperDrawer({
     <div className={styles.stepperDrawerStack}>
       {stepperRecoveryError && (
         <div role="alert" className={styles.cardMeta}>
-          <span>{uk ? "Чернетки не перевірені. Створення заблоковано до успішного відновлення." : "Saved drafts could not be checked. Creating is disabled until recovery succeeds."}</span>
+          <span>{uk ? "Збережені дані ще не перевірено, тому новий запис поки не створити." : "Saved drafts could not be checked. Creating is disabled until recovery succeeds."}</span>
           <button className={styles.secondaryButton} type="button" disabled={stepperBusy} onClick={onRetryRecovery}>
             {uk ? "Повторити відновлення" : "Retry draft recovery"}
           </button>
@@ -73,17 +73,17 @@ export function TrainingStepperDrawer({
       )}
       {stepperCreateQueue.length > 0 && (
         <p className={styles.cardMeta} role="status">
-          {uk ? `Збережено незавершених намірів: ${stepperCreateQueue.length}. Вони будуть перевірені послідовно.` : `${stepperCreateQueue.length} saved unresolved intents will be reconciled in order.`}
+          {uk ? `Записи, які ще не підтверджені: ${stepperCreateQueue.length}. Вони перевіряються по черзі.` : `${stepperCreateQueue.length} saved unresolved intents will be reconciled in order.`}
         </p>
       )}
       {tombstonedStepperCreates.length > 0 && (
         <p className={styles.cardMeta} role="status">
-          {uk ? `Є підтверджені видалені наміри зі збереженими чернетками: ${tombstonedStepperCreates.length}.` : `${tombstonedStepperCreates.length} confirmed deleted intents remain archived with their drafts.`}
+          {uk ? `Видалені записи, дані яких ще збережені тут: ${tombstonedStepperCreates.length}.` : `${tombstonedStepperCreates.length} confirmed deleted intents remain archived with their drafts.`}
         </p>
       )}
       {rejectedStepperCreates.length > 0 && (
         <p className={styles.cardMeta} role="status">
-          {uk ? `Є відхилені до запису наміри зі збереженими чернетками: ${rejectedStepperCreates.length}. Нове створення потребує окремого підтвердження.` : `${rejectedStepperCreates.length} pre-write rejected intents remain archived with their drafts. A fresh create requires separate confirmation.`}
+          {uk ? `Записи, які сервер не прийняв: ${rejectedStepperCreates.length}. Виправте дані й створіть новий запис.` : `${rejectedStepperCreates.length} pre-write rejected intents remain archived with their drafts. A fresh create requires separate confirmation.`}
         </p>
       )}
       {open && (
@@ -103,7 +103,7 @@ export function TrainingStepperDrawer({
           </p>
           <div className={`${styles.exerciseFields} ${styles.stepperFields}`}>
             <label className={styles.field}>
-              <span>{uk ? "Дата й час · Europe/Bratislava" : "Date and time · Europe/Bratislava"}</span>
+              <span>{uk ? "Дата й час" : "Date and time · Europe/Bratislava"}</span>
               <input
                 aria-label={uk ? "Дата й час степера" : "Stepper date and time"}
                 type="datetime-local"
@@ -176,7 +176,7 @@ export function TrainingStepperDrawer({
           <div className={styles.rowActions}>
             {!editingStepper && pendingStepperCreate === null && (tombstonedStepperCreates.length > 0 || rejectedStepperCreates.length > 0) ? (
               <button className={styles.primaryButton} type="button" disabled={stepperBusy} onClick={onBeginFreshIntent}>
-                {uk ? "Підтвердити новий намір із чернетки" : "Confirm new intent from draft"}
+                {uk ? "Створити новий запис" : "Create a new entry"}
               </button>
             ) : (
               <button className={styles.primaryButton} type="submit" disabled={stepperBusy}>

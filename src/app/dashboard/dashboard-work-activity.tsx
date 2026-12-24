@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { formatCalendarDay } from "@/modules/days/metric-format";
 import { workCategoryCopy } from "@/components/dashboard/dashboard-tooltips";
 import { WorkActivityDialog } from "@/app/history/work-activity-dialog";
 import type { WorkIntervalDto } from "@/modules/work-intervals/work-interval.types";
@@ -95,8 +96,8 @@ export const DashboardWorkActivity = memo(function DashboardWorkActivity({
           className={styles.workActivityButton}
           type="button"
           title={uk
-            ? `Додати або відредагувати робочі проміжки за ${selectedDate} для обліку витрат енергії`
-            : `Add or edit work intervals on ${selectedDate} for energy expenditure`}
+            ? `Додати або відредагувати робочі проміжки за ${formatCalendarDay(selectedDate, "uk-UA")} для обліку витрат енергії`
+            : `Add or edit work intervals on ${formatCalendarDay(selectedDate, "en-US")} for energy expenditure`}
           onClick={() => setWorkDialogOpen(true)}
         >
           {uk ? "Додати або змінити робочий проміжок" : "Add or edit work interval"}

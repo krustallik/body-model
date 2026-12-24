@@ -32,11 +32,11 @@ describe("forecast chart tooltip", () => {
       { name: "missing" },
     ]} />);
     expect(screen.getByText("Майбутній прогноз · медіана")).toBeTruthy();
-    expect(screen.getByText("80 kg")).toBeTruthy();
+    expect(screen.getByText("80 кг")).toBeTruthy();
     expect(screen.getByText("Інтервал прогнозу 25–75%")).toBeTruthy();
-    expect(screen.getByText("79–81 kg")).toBeTruthy();
+    expect(screen.getByText("79–81 кг")).toBeTruthy();
     expect(screen.getByText("Інтервал прогнозу 5–95%")).toBeTruthy();
-    expect(screen.getByText("77–83 kg")).toBeTruthy();
+    expect(screen.getByText("77–83 кг")).toBeTruthy();
     expect(screen.queryByText("untrusted")).toBeNull();
     expect(screen.queryByText("missing")).toBeNull();
     expect(screen.queryByText(/NaN|undefined/)).toBeNull();

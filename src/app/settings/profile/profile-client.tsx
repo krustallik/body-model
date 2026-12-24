@@ -327,7 +327,7 @@ export function ProfileClient({ onboarding = false, accountEmail, contactEmail =
                       placeholder="180"
                       aria-invalid={Boolean(fieldErrors.heightCm)}
                     />
-                    <span>cm</span>
+                    <span>{uk ? "см" : "cm"}</span>
                   </div>
                   {fieldErrors.heightCm && <small role="alert">{fieldErrors.heightCm}</small>}
                 </label>
@@ -343,7 +343,7 @@ export function ProfileClient({ onboarding = false, accountEmail, contactEmail =
                       placeholder="80"
                       aria-invalid={Boolean(fieldErrors.stepLengthCm)}
                     />
-                    <span>cm</span>
+                    <span>{uk ? "см" : "cm"}</span>
                   </div>
                   {fieldErrors.stepLengthCm && <small role="alert">{fieldErrors.stepLengthCm}</small>}
                 </label>

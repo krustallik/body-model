@@ -379,14 +379,15 @@
 }
 .sleepPrimary strong,
 .sleepEmpty strong { display: block; margin-top: 0.38rem; color: var(--health-sleep); font-size: 1.32rem; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
-.sleepStages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.65rem; margin: 0; }
+.sleepStages { display: grid; grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr)); gap: 0.65rem; margin: 0; }
 .sleepStages div { min-width: 0; padding: 0.55rem 0; border-top: 1px solid var(--line); }
 .sleepStages dt { color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
 .sleepStages dd { margin: 0.24rem 0 0; font-size: 0.9375rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .sleepStages dt::before { content: ""; display: inline-block; width: 0.45rem; height: 0.45rem; margin-inline-end: 0.35rem; border-radius: 50%; vertical-align: 0.05rem; }
 .sleepStages div:nth-child(1) dt::before { background: #2c6cd4; }
 .sleepStages div:nth-child(2) dt::before { background: var(--health-sleep); }
-.sleepStages div:nth-child(3) dt::before { background: #d4a017; }
+.sleepStages div:nth-child(3) dt::before { background: #7f81ad; }
+.sleepStages div:nth-child(4) dt::before { background: #d4a017; }
 .sleepMeta { justify-self: end; font-size: 0.8125rem; }
 .sleepEmpty { display: grid; align-content: center; gap: 0.45rem; min-height: 100%; }
 
@@ -510,4 +511,13 @@
     animation: none;
     transition: none;
   }
+}
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { min-height: 2.75rem; align-content: center; }
+  .refreshButton, .workActivityButton { min-height: 2.75rem; }
+  .groupActionLink { position: relative; min-height: 2rem; padding-inline: .8rem; font-size: 0.8125rem; }
+  .groupActionLink::after { content: ""; position: absolute; inset: -.4rem -.1rem; }
+  .todayReturnButton { min-height: 2.75rem; }
 }

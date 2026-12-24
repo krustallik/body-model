@@ -176,9 +176,10 @@ export function buildForecastChartRows(input: {
 
 export function formatForecastChartValue(value: unknown, locale: "en" | "uk"): string | null {
   const numberFormat = new Intl.NumberFormat(locale === "uk" ? "uk-UA" : "en-US", { maximumFractionDigits: 1 });
-  if (finite(value)) return `${numberFormat.format(value)} kg`;
+  const unit = locale === "uk" ? "кг" : "kg";
+  if (finite(value)) return `${numberFormat.format(value)} ${unit}`;
   if (Array.isArray(value) && value.length === 2 && finite(value[0]) && finite(value[1])) {
-    return `${numberFormat.format(value[0])}–${numberFormat.format(value[1])} kg`;
+    return `${numberFormat.format(value[0])}–${numberFormat.format(value[1])} ${unit}`;
   }
   return null;
 }

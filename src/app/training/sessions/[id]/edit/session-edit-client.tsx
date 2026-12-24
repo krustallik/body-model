@@ -43,6 +43,7 @@ import {
   markSetCreateOperationTerminal,
   type StoredSetCreateOperation,
 } from "../../../set-create-operation-store";
+import { useResendWhenOnline, waitingSetMessage } from "../../../use-resend-when-online";
 
 type MenuPanel = "closed" | "root" | "add" | "editExercise" | "reorder";
 
@@ -256,9 +257,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
         setPendingSetVerification(pendingCreate);
         setDraft(pendingCreate.draft);
         setFocusedExerciseId(pendingCreate.exerciseId);
-        setError(uk
-          ? "Попереднє додавання підходу ще не має підтвердженого результату. Перевірте стан."
-          : "A previous set create has no confirmed result yet. Check its status.");
+        setError(waitingSetMessage(uk));
       } else if (draftStorageAvailable) setError(null);
     } catch {
       setError(uk ? "Не вдалося завантажити редактор." : "Could not load the editor.");
@@ -274,9 +273,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       const latest = operations.sort((a, b) => b.createdAt - a.createdAt)[0];
       if (cancelled || !latest) return;
       setPendingSetVerification(pendingCreateAction(latest));
-      setError(uk
-        ? "Попереднє додавання підходу не підтверджене. Перевірте його стан перед новим записом."
-        : "A previous set addition is unconfirmed. Check its status before creating another set.");
+      setError(waitingSetMessage(uk));
     }).catch(() => {
       if (cancelled) return;
       setDraftStorageAvailable(false);
@@ -388,12 +385,12 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     }
   }
 
-  async function deleteDiary() {
+  async function deleteDiary(question?: string) {
     if (sessionActionsBlocked) return;
     const ok = window.confirm(
-      uk
-        ? "Видалити запис щоденника? Garmin workout залишиться без змін."
-        : "Delete this diary entry? The Garmin workout will stay unchanged.",
+      question ?? (uk
+        ? "Видалити запис щоденника? Тренування з годинника залишиться без змін."
+        : "Delete this diary entry? The watch workout will stay unchanged."),
     );
     if (!ok) return;
     setBusy(true);
@@ -600,9 +597,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       setPendingSetVerification(next);
       if (next) {
         setDraft(next.draft);
-        setError(uk
-          ? "Є ще одне непідтверджене додавання. Перевірте його стан."
-          : "Another set create is unresolved. Check its status.");
+        setError(waitingSetMessage(uk));
       }
       return next;
     } catch {
@@ -647,9 +642,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       if (!response) {
         setPendingSetVerification(action);
         setDraft(action.draft);
-        setError(uk
-          ? "Результат запиту ще невідомий. Чернетку збережено; перевірте стан перед продовженням."
-          : "The operation outcome is still unknown. Your draft is saved; check its status before continuing.");
+        setError(waitingSetMessage(uk));
         return "unknown";
       }
       if (response.status === 409) {
@@ -716,9 +709,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       if (response.status === 404 || response.status === 202 || !response.ok) {
         setPendingSetVerification(action);
         setDraft(action.draft);
-        setError(uk
-          ? "Результат запиту ще невідомий. Чернетку збережено; перевірте стан перед продовженням."
-          : "The operation outcome is still unknown. Your draft is saved; check its status before continuing.");
+        setError(waitingSetMessage(uk));
         return "unknown";
       }
       const body = await response.json() as { state?: string; set?: StrengthSetDto };
@@ -910,16 +901,12 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       }
       const outcome = await reconcileSetMutation(nextAction, undefined, response.ok);
       if (outcome === "unknown") {
-        setError(uk
-          ? "Результат запиту ще невідомий. Чернетку збережено; перевірте стан перед продовженням."
-          : "The operation outcome is still unknown. Your draft is saved; check its status before continuing.");
+        setError(waitingSetMessage(uk));
       }
     } catch {
       const outcome = await reconcileSetMutation(nextAction);
       if (outcome === "unknown") {
-        setError(uk
-          ? "Результат запиту ще невідомий. Чернетку збережено; перевірте стан перед продовженням."
-          : "The operation outcome is still unknown. Your draft is saved; check its status before continuing.");
+        setError(waitingSetMessage(uk));
       }
     } finally {
       setBusy(false);
@@ -1002,6 +989,11 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       setBusy(false);
     }
   }
+
+  useResendWhenOnline(
+    pendingSetVerification?.kind === "create" && !pendingSetVerification.terminalState ? pendingSetVerification.operationId : null,
+    () => void verifyPendingSetMutation(),
+  );
 
   async function saveSet() {
     if (!current || pendingSetVerification || busy || saveSetInFlightRef.current) return;
@@ -1278,6 +1270,13 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
 
   async function deleteSet(setId: number) {
     if (pendingSetVerification || !current || busy) return;
+    if (session?.status === SESSION_STATUS.COMPLETED && exercises.flatMap((exercise) => exercise.sets).length === 1) {
+      // A finished workout without a single set would stay in the diary as an empty record.
+      await deleteDiary(uk
+        ? "Це останній підхід. Без нього тренування порожнє, тому видалиться весь запис щоденника. Видалити?"
+        : "This is the last set. Without it the workout is empty, so the whole diary entry will be deleted. Delete it?");
+      return;
+    }
     if (!window.confirm(uk ? "Видалити підхід?" : "Delete this set?")) return;
     const action: PendingSetVerification = { kind: "delete", exerciseId: current.id, setId };
     setBusy(true);

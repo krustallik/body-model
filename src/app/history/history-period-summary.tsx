@@ -1,9 +1,10 @@
 "use client";
 
 import { memo, useMemo } from "react";
+import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import type { DailyMetricDto } from "@/modules/days/day.types";
 import type { HistoryChartDay, HistoryRange } from "@/modules/days/history-chart-data";
-import { formatDurationMinutes, formatMetric } from "@/modules/days/metric-format";
+import { formatDurationMinutes, formatMetric, unitLabel } from "@/modules/days/metric-format";
 import { HEALTH_SYNC_PREFERENCE_DEFAULTS, type HealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { useI18n } from "@/i18n/i18n-provider";
 import styles from "./history.module.css";
@@ -32,8 +33,11 @@ function meanOf(values: Array<number | null | undefined>): number | null {
   return valid.reduce((acc, v) => acc + v, 0) / valid.length;
 }
 
-export function computePeriodAverages(days: Array<HistoryChartDay | DailyMetricDto>): PeriodAverages {
+/** Food, steps and distance of `unfinishedDate` (today) still grow, so that day does not pull their means down. */
+export function computePeriodAverages(days: Array<HistoryChartDay | DailyMetricDto>, unfinishedDate?: string): PeriodAverages {
   const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date));
+  const finished = sorted.filter((day) => day.date !== unfinishedDate);
+  const growing = finished.length > 0 ? finished : sorted;
   const weights = sorted.map((d) => d.weightKg).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
   const weightLatestKg = weights.length > 0 ? weights[weights.length - 1]! : null;
   const weightDeltaKg = weights.length >= 2 ? Number((weights[weights.length - 1]! - weights[0]!).toFixed(1)) : null;
@@ -57,12 +61,12 @@ export function computePeriodAverages(days: Array<HistoryChartDay | DailyMetricD
     weightLatestKg,
     weightDeltaKg,
     bodyFatPercent: meanOf(sorted.map((d) => d.bodyFatPercent)),
-    caloriesKcal: meanOf(sorted.map((d) => d.caloriesKcal)),
-    proteinG: meanOf(sorted.map((d) => d.proteinG)),
-    fatG: meanOf(sorted.map((d) => d.fatG)),
-    carbsG: meanOf(sorted.map((d) => d.carbsG)),
-    steps: meanOf(sorted.map((d) => d.steps)),
-    walkingDistanceKm: meanOf(sorted.map((d) => d.walkingDistanceKm)),
+    caloriesKcal: meanOf(growing.map((d) => d.caloriesKcal)),
+    proteinG: meanOf(growing.map((d) => d.proteinG)),
+    fatG: meanOf(growing.map((d) => d.fatG)),
+    carbsG: meanOf(growing.map((d) => d.carbsG)),
+    steps: meanOf(growing.map((d) => d.steps)),
+    walkingDistanceKm: meanOf(growing.map((d) => d.walkingDistanceKm)),
     sleepMinutes: meanOf(sorted.map((d) => d.sleepMinutes ?? null)),
     restingHeartRateBpm: meanOf(sorted.map((d) => (
       "restingHeartRateLatest" in d ? d.restingHeartRateLatest : d.restingHeartRate?.latestBpm ?? null
@@ -95,7 +99,7 @@ export const HistoryPeriodSummary = memo(function HistoryPeriodSummary({
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
 
-  const stats = useMemo(() => computePeriodAverages(days), [days]);
+  const stats = useMemo(() => computePeriodAverages(days, todayInCalendarTimeZone()), [days]);
 
   const showWeight = preferences.weightTracking !== false;
   const showNutrition = preferences.nutritionTracking !== false;
@@ -134,7 +138,7 @@ export const HistoryPeriodSummary = memo(function HistoryPeriodSummary({
       label: uk ? "Остання вага" : "Latest weight",
       value: stats.weightLatestKg === null ? "—" : `${formatMetric(stats.weightLatestKg, intlLocale)} ${uk ? "кг" : "kg"}`,
       sub: deltaStr,
-      tooltip: uk ? "Остання зафіксована вага та зміна відносно початку обраного періоду. Натисни, щоб перейти до графіка." : "Latest weight and change from start of selected range. Click to jump to chart.",
+      tooltip: uk ? "Остання зафіксована вага та зміна відносно початку обраного періоду. Натисніть, щоб перейти до графіка." : "Latest weight and change from start of selected range. Click to jump to chart.",
     });
   }
   if (showNutrition) {
@@ -147,7 +151,7 @@ export const HistoryPeriodSummary = memo(function HistoryPeriodSummary({
       sub: stats.proteinG === null
         ? (uk ? "Середнє за дні із записами" : "Mean on logged days")
         : (uk ? `Білки ~${Math.round(stats.proteinG)} г/день` : `Protein ~${Math.round(stats.proteinG)} g/day`),
-      tooltip: uk ? "Середня калорійність і білки за дні з даними у вибраному діапазоні. Натисни, щоб перейти до графіка." : "Average daily calories and protein over logged days. Click to jump to chart.",
+      tooltip: uk ? "Середня калорійність і білки за дні з даними у вибраному діапазоні. Натисніть, щоб перейти до графіка." : "Average daily calories and protein over logged days. Click to jump to chart.",
     });
   }
   if (showSteps) {
@@ -160,7 +164,7 @@ export const HistoryPeriodSummary = memo(function HistoryPeriodSummary({
       sub: !showWalkingDistance || stats.walkingDistanceKm === null
         ? (uk ? "Кроків на день" : "Steps per day")
         : (uk ? `~${formatMetric(Number(stats.walkingDistanceKm.toFixed(1)), intlLocale)} км/день` : `~${formatMetric(Number(stats.walkingDistanceKm.toFixed(1)), intlLocale)} km/day`),
-      tooltip: uk ? "Середня кількість кроків і дистанція ходьби за день. Натисни, щоб перейти до графіка." : "Average daily steps and walking distance. Click to jump to chart.",
+      tooltip: uk ? "Середня кількість кроків і дистанція ходьби за день. Натисніть, щоб перейти до графіка." : "Average daily steps and walking distance. Click to jump to chart.",
     });
   }
   if (showSleep) {
@@ -171,7 +175,7 @@ export const HistoryPeriodSummary = memo(function HistoryPeriodSummary({
       label: uk ? "Середній сон" : "Avg sleep",
       value: stats.sleepMinutes === null ? "—" : formatDurationMinutes(Math.round(stats.sleepMinutes), uk ? "uk" : "en"),
       sub: uk ? `За ніч · ${periodLabel}` : `Per night · ${periodLabel}`,
-      tooltip: uk ? "Середня тривалість фактичного сну за вибраний період. Натисни, щоб перейти до графіка." : "Average nightly sleep duration over selected range. Click to jump to chart.",
+      tooltip: uk ? "Середня тривалість фактичного сну за вибраний період. Натисніть, щоб перейти до графіка." : "Average nightly sleep duration over selected range. Click to jump to chart.",
     });
   }
   if (showRestingHr) {
@@ -180,9 +184,9 @@ export const HistoryPeriodSummary = memo(function HistoryPeriodSummary({
       targetId: "history-chart-resting-heart-rate",
       tone: "heart",
       label: uk ? "Пульс у спокої" : "Resting HR",
-      value: stats.restingHeartRateBpm === null ? "—" : `${Math.round(stats.restingHeartRateBpm)} bpm`,
+      value: stats.restingHeartRateBpm === null ? "—" : `${Math.round(stats.restingHeartRateBpm)} ${unitLabel("bpm", uk)}`,
       sub: uk ? `Середнє · ${periodLabel}` : `Mean · ${periodLabel}`,
-      tooltip: uk ? "Середній пульс у спокої за вибраний період. Натисни, щоб перейти до графіка." : "Average resting heart rate over selected range. Click to jump to chart.",
+      tooltip: uk ? "Середній пульс у спокої за вибраний період. Натисніть, щоб перейти до графіка." : "Average resting heart rate over selected range. Click to jump to chart.",
     });
   }
   if (showTraining) {
@@ -195,7 +199,7 @@ export const HistoryPeriodSummary = memo(function HistoryPeriodSummary({
       sub: stats.workoutTotalMinutes > 0
         ? (uk ? `Усього ${formatDurationMinutes(stats.workoutTotalMinutes, "uk")}` : `Total ${formatDurationMinutes(stats.workoutTotalMinutes, "en")}`)
         : (uk ? `Днів із тренуванням ${periodLabel}` : `Workout days ${periodLabel}`),
-      tooltip: uk ? "Кількість днів із тренуваннями та сумарна тривалість за період. Натисни, щоб перейти до графіка." : "Workout days and total duration over selected range. Click to jump to chart.",
+      tooltip: uk ? "Кількість днів із тренуваннями та сумарна тривалість за період. Натисніть, щоб перейти до графіка." : "Workout days and total duration over selected range. Click to jump to chart.",
     });
   }
 

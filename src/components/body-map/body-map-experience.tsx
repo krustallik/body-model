@@ -22,7 +22,7 @@ import {
   type BodyMapUrlStateV1,
   type BodyMapUrlViewV1,
 } from "@/modules/training/body-map-url-state-v1";
-import { BODY_MAP_OVERVIEW_PADDING_FACTOR_V1, CameraTransitionControllerV1, frameBoundsV1 } from "./camera-transition-v1";
+import { CameraTransitionControllerV1, frameBoundsV1 } from "./camera-transition-v1";
 import { BodyMapStatsPanelV2 } from "./body-map-stats-panel-v2";
 import { exposureLabel, GroupList, SceneErrorBoundary, SubregionList, TwoDimensionalFallback } from "./body-map-dev-panels";
 import { bodyMapAnatomyLabel, bodyMapGroupLabel } from "./body-map-localization";
@@ -38,6 +38,9 @@ import {
 } from "@/modules/training/body-map-stats-v2";
 import type { BodyMapGroupExposureV2 } from "@/modules/training/body-map-training-exposure-v2";
 import styles from "./body-map-experience.module.css";
+
+/** The whole body fills the viewer; a group keeps the padding of its own camera contract. */
+const WHOLE_BODY_PADDING = 1.02;
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree;
 THREE.BufferGeometry.prototype.disposeBoundsTree = disposeBoundsTree;
@@ -600,12 +603,12 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
         </div>
       </header>
 
-      <nav className={styles.breadcrumbs} aria-label={uk ? "Навігація картою тіла" : "Body Map breadcrumb"}>
+      {selectedGroup && <nav className={styles.breadcrumbs} aria-label={uk ? "Навігація картою тіла" : "Body Map breadcrumb"}>
         <button onClick={setOverview} aria-current={navState.level === "OVERVIEW" ? "page" : undefined}>{uk ? "Карта тіла" : "Body Map"}</button>
-        {selectedGroup && <><span>›</span><button onClick={() => { setSelectedExerciseKey(null); selectGroup(selectedGroup.groupId); }} aria-current={(!isPublic && navState.level === "GROUP_DETAIL") || (isPublic && !selectedExerciseName) ? "page" : undefined}>{isPublic ? selectedCoarseLabel : selectedGroupLabel}</button></>}
+        <span>›</span><button onClick={() => { setSelectedExerciseKey(null); selectGroup(selectedGroup.groupId); }} aria-current={(!isPublic && navState.level === "GROUP_DETAIL") || (isPublic && !selectedExerciseName) ? "page" : undefined}>{isPublic ? selectedCoarseLabel : selectedGroupLabel}</button>
         {!isPublic && selectedSubregion && <><span>›</span><span aria-current="page">{selectedSubregionLabel}</span></>}
         {isPublic && selectedExerciseName && <><span>›</span><span aria-current="page">{selectedExerciseName}</span></>}
-      </nav>
+      </nav>}
 
       <section data-testid="body-map-layout" className={`${styles.layout}${hasMuscleSelection ? ` ${styles.layoutFocused}` : ""}${viewerExpanded ? ` ${styles.layoutViewerExpanded}` : ""}`}>
         <div className={styles.viewerColumn}>
@@ -696,7 +699,7 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
           <div className={styles.viewerToolbar}>
             <div className={styles.viewerToolbarHeading}>
               <span className={styles.kicker}>{uk ? "КЕРУВАННЯ КАРТОЮ" : "MAP CONTROLS"}</span>
-              <span>{uk ? "Перетягни для обертання · прокрути для масштабу" : "Drag to rotate · scroll to zoom"}</span>
+              <span>{uk ? "Перетягніть, щоб обернути · зведіть пальці або прокрутіть, щоб збільшити" : "Drag to rotate · pinch or scroll to zoom"}</span>
             </div>
             <div className={styles.viewerControls} role="group" aria-label={uk ? "Ракурс тіла" : "Body view"}>
               {hasMuscleSelection && <button
@@ -736,7 +739,7 @@ export default function BodyMapExperience({ delivery = "development", qaCacheKey
           ) : <>
           {navState.level === "OVERVIEW" && <>
             <div className={styles.panelHeading}><p className={styles.kicker}>{uk ? "ОГЛЯД" : "OVERVIEW"}</p><h2>{uk ? "Групи м’язів" : "Muscle groups"}</h2></div>
-            <p className={styles.muted}>{uk ? "Оберни тіло та вибери групу або натисни її у списку." : "Rotate the body, then choose a group or select it from the list."}</p>
+            <p className={styles.muted}>{uk ? "Оберніть тіло та виберіть групу або натисніть її у списку." : "Rotate the body, then choose a group or select it from the list."}</p>
             <GroupList groups={manifest.bodyMapGroups} exposureStates={exposureStates} hoveredGroupId={hoveredGroupId} onHover={setHoveredGroupId} onSelect={selectGroup} locale={locale} />
           </>}
 
@@ -1296,7 +1299,7 @@ function FullBodyScene({
     const activeGroupCamera = focusRequest.kind === "group" || focusRequest.kind === "anatomy"
       ? manifest.bodyMapGroups.find(({ groupId }) => groupId === focusRequest.groupId)?.camera
       : null;
-    const destination = frameBoundsV1(focusBounds, direction, camera instanceof THREE.PerspectiveCamera ? camera.fov : 35, gl.domElement.clientWidth / Math.max(gl.domElement.clientHeight, 1), focusRequest.kind === "overview" ? BODY_MAP_OVERVIEW_PADDING_FACTOR_V1 : activeGroupCamera?.paddingFactor ?? BODY_MAP_OVERVIEW_PADDING_FACTOR_V1);
+    const destination = frameBoundsV1(focusBounds, direction, camera instanceof THREE.PerspectiveCamera ? camera.fov : 35, gl.domElement.clientWidth / Math.max(gl.domElement.clientHeight, 1), activeGroupCamera?.paddingFactor ?? WHOLE_BODY_PADDING);
     model.userData.bodycastLastCameraDestination = { position: destination.position.toArray(), target: destination.target.toArray() };
     /* eslint-disable react-hooks/immutability -- Configure the imperative Three.js camera projection for this focused view. */
     camera.near = activeGroupCamera?.near ?? 0.01;

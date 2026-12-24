@@ -48,7 +48,7 @@
 .deltaPill {
   padding: 0.1rem 0.42rem;
   border-radius: 99px;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   background: color-mix(in srgb, var(--spark-accent, var(--primary)) 12%, var(--surface-2));
@@ -93,7 +93,7 @@
   justify-content: space-between;
   gap: 0.4rem;
   margin-top: 0.15rem;
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
 }
@@ -203,7 +203,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.3rem 0.75rem;
-  font-size: 0.73rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -251,12 +251,12 @@
   gap: 2px;
   height: 0.56rem;
   width: 100%;
-  overflow: hidden;
   border-radius: 99px;
   background: color-mix(in srgb, var(--border) 60%, var(--inset));
 }
 
 .sleepSegment {
+  position: relative;
   display: block;
   height: 100%;
   padding: 0;
@@ -267,9 +267,19 @@
   transition: filter var(--ease), opacity var(--ease);
 }
 
+.sleepSegment:first-child { border-start-start-radius: 99px; border-end-start-radius: 99px; }
+.sleepSegment:last-child { border-start-end-radius: 99px; border-end-end-radius: 99px; }
+
+/* The strip stays thin; the area a finger can hit is 44 px high. */
+.sleepSegment::after {
+  content: "";
+  position: absolute;
+  inset: calc((0.56rem - 2.75rem) / 2) 0;
+}
+
 .sleepSegment[data-phase="deep"] { background: #2c6cd4; }
 .sleepSegment[data-phase="rem"] { background: var(--health-sleep, #7b6cc9); }
-.sleepSegment[data-phase="light"] { background: #4c4d6e; }
+.sleepSegment[data-phase="light"] { background: #7f81ad; }
 .sleepSegment[data-phase="awake"] { background: #d4a017; }
 
 .sleepSegment:hover,

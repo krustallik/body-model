@@ -8,6 +8,7 @@ import type { TrainingCalendarNoteDto } from "@/modules/training/training-calend
 import type { WorkIntervalDto } from "@/modules/work-intervals/work-interval.types";
 import { durationMinutes } from "@/modules/work-intervals/work-activity-view";
 import { WorkActivityDialog } from "@/app/history/work-activity-dialog";
+import { formatCalendarDay } from "@/modules/days/metric-format";
 import { TrainingCalendarDayModal } from "./training-calendar-day-modal";
 import { trainingSessionTitle } from "./training-labels";
 import { updateTrainingSearchParams, useTrainingSearchParam } from "./training-url-state";
@@ -496,9 +497,10 @@ export const TrainingCalendarPanel = memo(function TrainingCalendarPanel({
                 summaryParts.push(uk ? `Коментар: ${dayNote.note}` : `Note: ${dayNote.note}`);
               }
             }
+            const dayLabel = formatCalendarDay(date, intlLocale);
             const tooltip = hasAny
-              ? `${date}: ${summaryParts.join(", ")}`
-              : (uk ? `${date} · записів немає (натисни, щоб додати)` : `${date} · no entries (tap to add)`);
+              ? `${dayLabel}: ${summaryParts.join(", ")}`
+              : (uk ? `${dayLabel} · записів немає (натисніть, щоб додати)` : `${dayLabel} · no entries (tap to add)`);
 
             return (
               <button

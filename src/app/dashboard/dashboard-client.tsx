@@ -45,10 +45,10 @@ import { calibrateSeriesToInBody } from "@/modules/body-composition/inbody-calib
 import { emptyTrainingDayFact } from "@/modules/days/training-day-fact-empty";
 import type { TrainingDayFact } from "@/modules/days/training-day-fact";
 import type { StrengthSessionSummaryDto } from "@/modules/training/training.types";
-import { displayWorkoutType } from "@/modules/days/day-workout-presentation";
+import { workoutTypeLabel } from "@/modules/days/workout-type-label";
 import { matchStatusLabel, trainingSessionTitle } from "@/app/training/training-labels";
 import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
-import { formatDateTime, formatMetric } from "@/modules/days/metric-format";
+import { formatCalendarDay, formatDateTime, formatMetric, formatWithUnit, unitFractionDigits, unitLabel } from "@/modules/days/metric-format";
 import { TrainingFinishPublicationNotice } from "@/app/training/training-finish-publication-notice";
 import { StopGarminWaitAction } from "@/components/training/stop-garmin-wait-action";
 import { DashboardWorkActivity } from "./dashboard-work-activity";
@@ -187,7 +187,7 @@ export function DashboardClient({
   const groupedMetrics = useMemo(() => {
     const metricCards: Array<{ key: DailyMetricField | "totalWorkoutMinutes"; label: string; unit?: string }> = [
       { key: "weightKg", label: uk ? "Вага" : "Weight", unit: "kg" },
-      { key: "bodyFatPercent", label: uk ? "Жирова маса" : "Body fat", unit: "%" },
+      { key: "bodyFatPercent", label: uk ? "Частка жиру" : "Body fat", unit: "%" },
       { key: "caloriesKcal", label: uk ? "Калорії" : "Calories", unit: "kcal" },
       { key: "proteinG", label: uk ? "Білки" : "Protein", unit: "g" },
       { key: "fatG", label: uk ? "Жири" : "Fat", unit: "g" },
@@ -494,12 +494,12 @@ export function DashboardClient({
     return buildDashboardSparkline(cachedDaysList, "bodyFatPercent", selectedDate, sparklineRangeWithOverscan);
   }, [cachedDaysList, inbodyCalibrated.hasAnchors, inbodyCalibrated.series, selectedDate, sparklineRangeWithOverscan, sparklineWindow.from, sparklineWindow.to]);
   const caloriesSparkline = useMemo(
-    () => buildDashboardSparkline(cachedDaysList, "caloriesKcal", selectedDate, sparklineRangeWithOverscan),
-    [cachedDaysList, selectedDate, sparklineRangeWithOverscan],
+    () => buildDashboardSparkline(cachedDaysList, "caloriesKcal", selectedDate, sparklineRangeWithOverscan, todayDate),
+    [cachedDaysList, selectedDate, sparklineRangeWithOverscan, todayDate],
   );
   const stepsSparkline = useMemo(
-    () => buildDashboardSparkline(cachedDaysList, "steps", selectedDate, sparklineRangeWithOverscan),
-    [cachedDaysList, selectedDate, sparklineRangeWithOverscan],
+    () => buildDashboardSparkline(cachedDaysList, "steps", selectedDate, sparklineRangeWithOverscan, todayDate),
+    [cachedDaysList, selectedDate, sparklineRangeWithOverscan, todayDate],
   );
   const macroSplit = useMemo(
     () => computeDashboardMacroSplit(selectedDayRecord?.proteinG, selectedDayRecord?.fatG, selectedDayRecord?.carbsG),
@@ -533,6 +533,7 @@ export function DashboardClient({
   const showMatchPriority = !demoMode && showTraining && showWatch && !attentionLoading && !attentionError && attentionCount > 0;
   const showActiveSessionPriority = !demoMode && showTraining && !activeSessionLoading && !activeSessionError && Boolean(activeSession);
   const showSkeleton = loading && !hasLoadedOnce;
+  const selectedDayLabel = formatCalendarDay(selectedDate, intlLocale);
 
   const matchAttentionCard = (
     <section className={`${styles.priorityCard} ${styles.matchAttentionCard}`} aria-label={uk ? "Увага до зіставлення" : "Match attention"}>
@@ -609,11 +610,11 @@ export function DashboardClient({
               className={styles.eyebrow}
               title={isViewingToday
                 ? (uk ? "Поточний календарний день у таймзоні профілю" : "Current calendar day in your profile time zone")
-                : (uk ? `Історичний зріз за ${selectedDate}; натисни «Сьогодні», щоб повернутися` : `Historical snapshot for ${selectedDate}; click Back to today to return`)}
+                : (uk ? `Історичний зріз за ${selectedDayLabel}; натисніть «Сьогодні», щоб повернутися` : `Historical snapshot for ${selectedDayLabel}; click Back to today to return`)}
             >
               {isViewingToday
                 ? (uk ? "Запис за день" : "Today’s record")
-                : (uk ? `Запис за ${selectedDate}` : `Record for ${selectedDate}`)}
+                : (uk ? `Запис за ${selectedDayLabel}` : `Record for ${selectedDayLabel}`)}
             </span>
             <DemoDataBadge active={demoMode} />
             {showHealthSync && (
@@ -642,7 +643,7 @@ export function DashboardClient({
             <button
               type="button"
               className={styles.todayReturnButton}
-              title={uk ? `Повернутися до сьогоднішньої дати (${todayDate})` : `Return to today (${todayDate})`}
+              title={uk ? `Повернутися до сьогоднішньої дати (${formatCalendarDay(todayDate, intlLocale)})` : `Return to today (${formatCalendarDay(todayDate, intlLocale)})`}
               onClick={() => handleSelectDate(todayDate)}
             >
               {uk ? "Сьогодні" : "Back to today"}
@@ -685,7 +686,7 @@ export function DashboardClient({
               <div className={styles.groupHeader}>
                 <div className={styles.groupTitle}>
                   {groupKey === "body" && (
-                    <BodyScaleIcon title={uk ? "Тіло: щоденна вага та тренд жирової маси" : "Body: daily weight and body fat trend"} />
+                    <BodyScaleIcon title={uk ? "Тіло: щоденна вага та тренд частки жиру" : "Body: daily weight and body fat trend"} />
                   )}
                   {groupKey === "nutrition" && (
                     <NutritionDonutIcon title={uk ? "Харчування: калорії, Б/Ж/В, виконання денної цілі та 7-денний тренд" : "Nutrition: calories, macros, daily goal progress, and 7-day trend"} />
@@ -711,7 +712,7 @@ export function DashboardClient({
                     <Link
                       className={styles.groupActionLink}
                       href={`/calorie-diary?date=${encodeURIComponent(selectedDate)}`}
-                      title={uk ? `Відкрити щоденник калорій за ${selectedDate}` : `Open calorie diary for ${selectedDate}`}
+                      title={uk ? `Відкрити щоденник калорій за ${selectedDayLabel}` : `Open calorie diary for ${selectedDayLabel}`}
                     >
                       {uk ? "Щоденник →" : "Diary →"}
                     </Link>
@@ -764,18 +765,19 @@ export function DashboardClient({
                                 <AnimatedMetricValue
                                   value={value}
                                   intlLocale={intlLocale}
+                                  maximumFractionDigits={unitFractionDigits(unit)}
                                 />
                               ) : (
                                 <>
                                   {key === "walkingDistanceKm" && selectedDayRecord?.walkingDistanceEstimated ? "≈ " : ""}
-                                  {formatMetric(value, intlLocale)}
+                                  {formatMetric(value, intlLocale, unitFractionDigits(unit))}
                                 </>
                               )}
                             </strong>
                           )}
                           <span>{key === "totalWorkoutMinutes"
                             ? dashboardTrainingMetricCaption(selectedTrainingDay, uk)
-                            : value === null ? (uk ? "Немає даних" : "No data") : key === "walkingDistanceKm" && selectedDayRecord?.walkingDistanceEstimated ? (uk ? "км · оцінка за кроками" : "km · estimated from steps") : key === "caloriesKcal" && selectedDayRecord?.nutritionSource === "diary" ? (uk ? "kcal · щоденник" : "kcal · diary") : unit ?? (isViewingToday ? (uk ? "сьогодні" : "today") : selectedDate)}</span>
+                            : value === null ? (uk ? "Немає даних" : "No data") : key === "walkingDistanceKm" && selectedDayRecord?.walkingDistanceEstimated ? (uk ? "км · оцінка за кроками" : "km · estimated from steps") : key === "caloriesKcal" && selectedDayRecord?.nutritionSource === "diary" ? `${unitLabel("kcal", uk)} · ${uk ? "щоденник" : "diary"}` : unit ? unitLabel(unit, uk) : (isViewingToday ? (uk ? "сьогодні" : "today") : selectedDayLabel)}</span>
                         </dd>
                       </div>
                     );
@@ -804,7 +806,7 @@ export function DashboardClient({
                       unit="%"
                       intlLocale={intlLocale}
                       uk={uk}
-                      label={uk ? "Жирова маса" : "Body fat"}
+                      label={uk ? "Частка жиру" : "Body fat"}
                       seriesTitle={uk ? "Жир" : "Body fat"}
                       onSelectDate={handleSelectDate}
                     />
@@ -857,8 +859,8 @@ export function DashboardClient({
                           <h4>{isViewingToday ? (uk ? "Сьогоднішні тренування" : "Today’s workouts") : (uk ? "Тренування за день" : "Day’s workouts")}</h4>
                           {selectedTrainingDay.events.length > 0 ? selectedTrainingDay.events.map((event) => (
                             <details className={styles.todayWorkout} key={event.eventId}>
-                              <summary title={uk ? "Натисни, щоб переглянути джерело, тривалість та активну енергію тренування" : "Click to inspect workout source, duration, and active energy"}>
-                                <span>{displayWorkoutType({ type: event.type, canonicalType: null })}</span>
+                              <summary title={uk ? "Натисніть, щоб переглянути джерело, тривалість та активну енергію тренування" : "Click to inspect workout source, duration, and active energy"}>
+                                <span>{workoutTypeLabel(event.type, uk)}</span>
                                 {event.occurrenceAt === null
                                   ? <span>{eventTime(null, intlLocale, uk)}</span>
                                   : <time dateTime={event.occurrenceAt}>{eventTime(event.occurrenceAt, intlLocale, uk)}</time>}
@@ -866,7 +868,7 @@ export function DashboardClient({
                               <dl>
                                 <div><dt>{uk ? "Джерело" : "Source"}</dt><dd>{workSourceCopy(event.source, uk, showWatch)}</dd></div>
                                 <div><dt>{uk ? "Тривалість" : "Duration"}</dt><dd>{event.durationMinutes === null ? (uk ? "Невідома" : "Unknown") : `${formatMetric(event.durationMinutes, intlLocale)} ${uk ? "хв" : "min"}`}</dd></div>
-                                <div><dt>{uk ? "Активна енергія" : "Active energy"}</dt><dd>{event.activeEnergyKcal === null ? "—" : `${formatMetric(event.activeEnergyKcal, intlLocale)} kcal`}</dd></div>
+                                <div><dt>{uk ? "Активна енергія" : "Active energy"}</dt><dd>{event.activeEnergyKcal === null ? "—" : formatWithUnit(event.activeEnergyKcal, "kcal", intlLocale, uk)}</dd></div>
                                 {event.diarySessionId !== null && <div><dt>{uk ? "Запис" : "Diary"}</dt><dd><Link href={`/training/sessions/${event.diarySessionId}?returnTo=${encodeURIComponent("/dashboard")}`}>{uk ? "Відкрити деталі" : "Open details"}</Link></dd></div>}
                               </dl>
                             </details>
@@ -894,6 +896,7 @@ export function DashboardClient({
             <DashboardSleepCard
               sleep={sleep}
               showSleepPhases={showSleepPhases}
+              intlLocale={intlLocale}
               uk={uk}
               classes={SLEEP_CARD_CLASSES}
             />

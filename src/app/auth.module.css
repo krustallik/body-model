@@ -424,3 +424,10 @@
 .consent details p { margin: 0.4rem 0 0; }
 .consentLabel { display: flex; gap: 0.6rem; align-items: flex-start; min-height: 44px; cursor: pointer; }
 .consentLabel input { width: 1.25rem; height: 1.25rem; margin-top: 0.15rem; flex: none; }
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { min-height: 2.75rem; align-content: center; }
+  .links { gap: 0 1.1rem; }
+  .links a { display: inline-flex; min-height: 2.75rem; align-items: center; }
+}

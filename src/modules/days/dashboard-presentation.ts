@@ -113,12 +113,17 @@ export function resolveCenteredSparklineWindow(
   return { from, to };
 }
 
-/** Build a chronological 7-day sparkline series and delta against its mean, plus optional left/right overscan points. */
+/**
+ * Build a chronological 7-day sparkline series and delta against its mean, plus optional left/right overscan points.
+ * Food and steps of `unfinishedDate` (today) still grow, so that day is drawn but does not pull the mean down,
+ * and it is not compared with finished days.
+ */
 export function buildDashboardSparkline(
   recentDays: readonly DailyMetricDto[],
   field: "weightKg" | "bodyFatPercent" | "caloriesKcal" | "steps",
   selectedDate: string,
   windowRange?: { from: string; to: string; overscanDays?: number },
+  unfinishedDate?: string,
 ): DashboardSparklineSummary {
   let points: DashboardSparklinePoint[];
   let extendedPoints: DashboardSparklineOverscanPoint[] | undefined;
@@ -153,13 +158,15 @@ export function buildDashboardSparkline(
   if (nonNullCount === 0) {
     return { points, extendedPoints, average: null, deltaFromAverage: null, nonNullCount: 0 };
   }
-  const average = round1(numeric.reduce((sum, point) => sum + point.value, 0) / nonNullCount);
+  const finished = numeric.filter((point) => point.date !== unfinishedDate);
+  const averaged = finished.length > 0 ? finished : numeric;
+  const average = round1(averaged.reduce((sum, point) => sum + point.value, 0) / averaged.length);
   const selectedPoint = points.find((point) => point.date === selectedDate) ?? null;
   const referenceValue = selectedPoint?.value ?? null;
-  const deltaFromAverage = referenceValue !== null && nonNullCount >= 2
+  const deltaFromAverage = referenceValue !== null && nonNullCount >= 2 && selectedDate !== unfinishedDate
     ? round1(referenceValue - average)
     : null;
-  return { points, extendedPoints, average, deltaFromAverage, nonNullCount };
+  return { points, extendedPoints, average, deltaFromAverage, nonNullCount: averaged.length };
 }
 
 /** Build a 7-day sparkline summary from an InBody-calibrated body fat % series across all calendar slots plus overscan. */

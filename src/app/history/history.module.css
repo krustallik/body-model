@@ -1564,3 +1564,12 @@
   .bandHeader { padding-bottom: 0.65rem; margin-bottom: 0.7rem; }
   .tableSummaryBar { padding: 0.75rem 0.85rem; }
 }
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { min-height: 2.75rem; align-content: center; }
+  .seriesChip { min-height: 2.75rem; }
+  .rangeSwitch button, .headerControls .rangeSwitch button, .headerSubtleButton { min-height: 2.75rem; }
+  .headerIconButton { min-width: 2.75rem; min-height: 2.75rem; }
+  .chartActionButton { min-height: 2.75rem; padding-inline: .9rem; }
+}

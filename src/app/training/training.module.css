@@ -693,6 +693,12 @@
   font-weight: 600;
 }
 
+.field .fieldError {
+  color: var(--training-danger-strong);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
 .field input,
 .field select {
   width: 100%;
@@ -5222,4 +5228,13 @@ a.editMenuItem {
   margin: 0;
   font-size: 0.8rem;
   color: var(--training-text-muted);
+}
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { min-height: 2.75rem; align-content: center; }
+  .headerSubtleLink, .calendarAddStepperBtn, .togglePill, .primaryButton, .secondaryButton,
+  .denseCardActions .primaryButton, .denseCardActions .secondaryButton, .denseCardActions .infoButton,
+  .denseCardActions .dangerButton, .denseCardActions .archiveButton { min-height: 2.75rem; }
+  .calendarNavBtn { min-width: 2.75rem; min-height: 2.75rem; }
 }

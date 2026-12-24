@@ -204,7 +204,7 @@ describe("Training hub UI", () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
 
     render(<TrainingClient />);
-    const dayButton = await screen.findByRole("button", { name: /2026-09-17: Free workout/i });
+    const dayButton = await screen.findByRole("button", { name: /Sep 17, 2026: Free workout/i });
     await user.click(dayButton);
     await screen.findByRole("link", { name: "Free workout" });
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -249,7 +249,7 @@ describe("Training hub UI", () => {
     }));
 
     const { container } = render(<TrainingClient />);
-    const dayButton = await screen.findByRole("button", { name: /2026-09-17: Push A/i });
+    const dayButton = await screen.findByRole("button", { name: /Sep 17, 2026: Push A/i });
     const sections = Array.from(container.querySelectorAll("section"));
     expect(sections.map((node) => node.getAttribute("aria-label"))).toEqual(["Workout calendar"]);
     expect(screen.queryByRole("link", { name: "Body map" })).toBeNull();
@@ -402,7 +402,7 @@ describe("Training hub UI", () => {
     }));
 
     render(<TrainingClient />);
-    const dayButton = await screen.findByRole("button", { name: /2026-09-18: Upper B, Stepper/i });
+    const dayButton = await screen.findByRole("button", { name: /Sep 18, 2026: Upper B, Stepper/i });
     expect(dayButton.querySelector('[data-kind="strength"]')).toBeTruthy();
     expect(dayButton.querySelector('[data-kind="stepper"]')).toBeTruthy();
 

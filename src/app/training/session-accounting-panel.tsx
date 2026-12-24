@@ -9,6 +9,7 @@ import type {
 import { CANONICAL_PUSH_UP_CONFIG_VERSION_V1 } from "@/modules/training/load-accounting-v1";
 import type { StrengthSessionDto } from "@/modules/training/training.types";
 import { RESISTANCE } from "@/modules/training/training.constants";
+import { formatCalendarDay } from "@/modules/days/metric-format";
 import { resistanceEquipmentLabel, resistanceLoadValueLabel, usesCableResistanceEquipment } from "./training-labels";
 import styles from "./training.module.css";
 
@@ -110,17 +111,17 @@ function bodyweightDescription(accounting: LoadAccountingOutputV1, uk: boolean):
   }
   if (ref.status === "observed") {
     return uk
-      ? `Точне вимірювання ${ref.localDate} · ${numberText(ref.valueKg, uk)} кг. Це збережений референс сесії. ${calculationNote}`
-      : `Exact observation on ${ref.localDate} · ${numberText(ref.valueKg, uk)} kg. This is the session's saved reference. ${calculationNote}`;
+      ? `Точне вимірювання ${formatCalendarDay(ref.localDate, uk ? "uk-UA" : "en-US")} · ${numberText(ref.valueKg, uk)} кг. Це збережений референс сесії. ${calculationNote}`
+      : `Exact observation on ${formatCalendarDay(ref.localDate, uk ? "uk-UA" : "en-US")} · ${numberText(ref.valueKg, uk)} kg. This is the session's saved reference. ${calculationNote}`;
   }
   if (ref.status === "nearest-observed") {
     return uk
-      ? `Приблизно, вимірювання ${ref.observationLocalDate} (${ref.dayOffset > 0 ? "+" : ""}${ref.dayOffset} дн.) · ${numberText(ref.valueKg, uk)} кг. ${calculationNote}`
-      : `Approximate, measured ${ref.observationLocalDate} (${ref.dayOffset > 0 ? "+" : ""}${ref.dayOffset} days) · ${numberText(ref.valueKg, uk)} kg. ${calculationNote}`;
+      ? `Приблизно, вимірювання ${formatCalendarDay(ref.observationLocalDate, uk ? "uk-UA" : "en-US")} (${ref.dayOffset > 0 ? "+" : ""}${ref.dayOffset} дн.) · ${numberText(ref.valueKg, uk)} кг. ${calculationNote}`
+      : `Approximate, measured ${formatCalendarDay(ref.observationLocalDate, "en-US")} (${ref.dayOffset > 0 ? "+" : ""}${ref.dayOffset} days) · ${numberText(ref.valueKg, uk)} kg. ${calculationNote}`;
   }
   return uk
-    ? `Оцінка «на дату» ${ref.localDate} · ${numberText(ref.valueKg, uk)} кг. ${calculationNote}`
-    : `As-of estimate for ${ref.localDate} · ${numberText(ref.valueKg, uk)} kg. ${calculationNote}`;
+    ? `Оцінка на дату ${formatCalendarDay(ref.localDate, uk ? "uk-UA" : "en-US")} · ${numberText(ref.valueKg, uk)} кг. ${calculationNote}`
+    : `As-of estimate for ${formatCalendarDay(ref.localDate, uk ? "uk-UA" : "en-US")} · ${numberText(ref.valueKg, uk)} kg. ${calculationNote}`;
 }
 
 function basisLabel(basis: LoadAccountingBreakdownContributionV1["basis"], uk: boolean, stableKey: string | null, exerciseName: string): string {
@@ -149,7 +150,7 @@ function provenanceKindLabel(
       ? (uk ? "Наближене вимірювання маси" : "Approximate bodyweight measurement")
       : (uk ? "Точне вимірювання маси" : "Exact bodyweight measurement");
     return provenance.localDate
-      ? `${label} · ${uk ? "дата вимірювання" : "measured"} ${provenance.localDate}`
+      ? `${label} · ${uk ? "дата вимірювання" : "measured"} ${formatCalendarDay(provenance.localDate, uk ? "uk-UA" : "en-US")}`
       : label;
   }
   if (provenance.kind === "bodycast-as-of-model") {
@@ -157,7 +158,7 @@ function provenanceKindLabel(
     const uncertainty = provenance.uncertaintyStatus === "reported"
       ? (uk ? " · невизначеність вказана" : " · uncertainty reported")
       : "";
-    return `${estimate}${provenance.localDate ? ` ${provenance.localDate}` : ""}${uncertainty}`;
+    return `${estimate}${provenance.localDate ? ` ${formatCalendarDay(provenance.localDate, uk ? "uk-UA" : "en-US")}` : ""}${uncertainty}`;
   }
   return provenance.kind === "exercise-config" ? (uk ? "Налаштування вправи" : "Exercise settings")
     : provenance.kind === "program-snapshot" ? (uk ? "Знімок програми" : "Program snapshot")
@@ -215,7 +216,7 @@ function unavailableReasonLabel(
 
 function contributionValue(contribution: DisplayContribution, uk: boolean): string {
   if (contribution.value === null) return uk ? "Недоступно" : "Unavailable";
-  const unit = contribution.unit === "kg-repetitions" ? "kg × reps"
+  const unit = contribution.unit === "kg-repetitions" ? (uk ? "кг × повтори" : "kg × reps")
     : contribution.unit === "nominal-kg-repetitions-per-logged-side" ? (uk ? "кг × повтори" : "kg × reps")
       : contribution.unit === "nominal-kg-repetitions-per-side" ? (uk ? "кг × повтори" : "kg × reps")
         : contribution.unit === "bodyweight-reference-kg-repetitions" ? (uk ? "кг × повтори" : "kg × reps")
@@ -409,10 +410,10 @@ export function SessionAccountingPanel({ session, bodyweightHidden = false, uk, 
         {(state === "missing" || state === "stale" || state === "error") && (
           <p className={styles.accountingStateHint}>
             {state === "missing"
-              ? (uk ? "Збережені підсумки з’являться після створення snapshot обліку." : "Saved totals appear after an accounting snapshot is created.")
+              ? (uk ? "Підсумки з’являться після першого розрахунку навантаження." : "Saved totals appear after an accounting snapshot is created.")
               : state === "stale"
                 ? (uk ? "Поточні цифри приховано, доки знімок не буде оновлено." : "Saved figures are hidden until the snapshot is refreshed.")
-                : (uk ? "Сервер позначив snapshot актуальним, але не надав його persisted метрик." : "The server marked the snapshot current but did not return persisted metrics.")}
+                : (uk ? "Розрахунок готовий, але його цифри не прийшли. Оновіть сторінку." : "The server marked the snapshot current but did not return persisted metrics.")}
           </p>
         )}
         {state === "pending" && <p className={styles.accountingStateHint}>{uk ? "Зачекайте на завершення обробки, потім оновіть дані сесії." : "Wait for processing to finish, then reload the session."}</p>}

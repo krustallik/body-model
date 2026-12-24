@@ -214,4 +214,11 @@ describe("TrainingProgramRepository", () => {
     await expect(repository.archiveProgram(7, 42, archivedAt)).resolves.toMatchObject({ archivedAt: archivedAt.toISOString() });
     expect(mocks.trainingProgram.update).not.toHaveBeenCalled();
   });
+
+  it("refuses to write over a version that is newer than the edited one", async () => {
+    mocks.trainingProgram.findFirst.mockResolvedValueOnce(programRow({ currentVersionId: 12, currentVersion: { versionNumber: 4, exercises: [] } }));
+    await expect(repository.updateProgramWithNewVersion({ programId: 7, profileId: 42, name: "Mine", baseVersionId: 11 }))
+      .rejects.toMatchObject({ code: "program_changed", currentVersionId: 12 });
+    expect(mocks.trainingProgramVersion.create).not.toHaveBeenCalled();
+  });
 });

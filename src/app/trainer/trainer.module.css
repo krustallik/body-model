@@ -138,3 +138,8 @@
   .page { padding-top: 1rem; }
   .navRow { display: grid; grid-template-columns: minmax(0, 1fr); margin-bottom: 1.2rem; }
 }
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { display: inline-flex; align-items: center; min-height: 2.75rem; }
+}

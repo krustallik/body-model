@@ -7,7 +7,7 @@ import { SleepPhasesBar } from "@/components/dashboard/dashboard-visuals";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime } from "@/model/time-zone";
 import { computeDashboardSleepVisual, formatRelativeSyncLabel } from "@/modules/days/dashboard-presentation";
 import type { NightlySleepSummaryDto } from "@/modules/days/day.types";
-import { formatDateTime, formatDurationMinutes, formatMetric } from "@/modules/days/metric-format";
+import { formatCalendarDay, formatDateTime, formatDurationMinutes, formatMetric, unitLabel } from "@/modules/days/metric-format";
 
 /**
  * Isolated relative phone-sync timestamp badge.
@@ -70,11 +70,13 @@ export const SyncTimeBadge = memo(function SyncTimeBadge({
 export const DashboardSleepCard = memo(function DashboardSleepCard({
   sleep,
   showSleepPhases,
+  intlLocale,
   uk,
   classes,
 }: {
   sleep: NightlySleepSummaryDto | null;
   showSleepPhases: boolean;
+  intlLocale: string;
   uk: boolean;
   classes: {
     sleepCard: string;
@@ -136,6 +138,10 @@ export const DashboardSleepCard = memo(function DashboardSleepCard({
                 <dt>{uk ? "Швидкий" : "REM"}</dt>
                 <dd>{formatDurationMinutes(sleep.remMinutes, sleepLocale)}</dd>
               </div>
+              <div title={uk ? "Легкий сон: основна частина ночі між глибокими та швидкими фазами" : "Light sleep: most of the night, between the deep and REM stages"}>
+                <dt>{uk ? "Легкий" : "Light"}</dt>
+                <dd>{formatDurationMinutes(sleepVisual.segments.find(({ key }) => key === "light")?.minutes ?? null, sleepLocale)}</dd>
+              </div>
               <div title={uk ? "Сумарний час пробуджень протягом ночі" : "Total awake time during the sleep session"}>
                 <dt>{uk ? "Без сну" : "Awake"}</dt>
                 <dd>{formatDurationMinutes(sleep.awakeMinutes, sleepLocale)}</dd>
@@ -144,9 +150,9 @@ export const DashboardSleepCard = memo(function DashboardSleepCard({
           )}
           <span
             className={classes.sleepMeta}
-            title={uk ? `Дата ранкового пробудження, до якої віднесено цей сон (${sleep.sleepDate})` : `Wake-up calendar date attributed to this sleep session (${sleep.sleepDate})`}
+            title={uk ? `Дата ранкового пробудження, до якої віднесено цей сон (${formatCalendarDay(sleep.sleepDate, intlLocale)})` : `Wake-up calendar date attributed to this sleep session (${formatCalendarDay(sleep.sleepDate, intlLocale)})`}
           >
-            {uk ? `Ніч · ${sleep.sleepDate}` : `Night · ${sleep.sleepDate}`}
+            {`${uk ? "Ніч" : "Night"} · ${formatCalendarDay(sleep.sleepDate, intlLocale)}`}
           </span>
         </div>
       ) : (
@@ -212,7 +218,8 @@ export const DashboardHeartRateCard = memo(function DashboardHeartRateCard({
             <AnimatedMetricValue
               value={latestBpm}
               intlLocale={intlLocale}
-              suffix=" bpm"
+              suffix={` ${unitLabel("bpm", uk)}`}
+              maximumFractionDigits={0}
             />
           </strong>
         </div>
@@ -222,7 +229,7 @@ export const DashboardHeartRateCard = memo(function DashboardHeartRateCard({
           bpm={latestBpm}
           title={latestBpm !== null
             ? (uk
-              ? `Ілюстративна пульсова хвиля (${formatMetric(latestBpm, intlLocale)} bpm, не медична ЕКГ)`
+              ? `Ілюстративна пульсова хвиля (${formatMetric(latestBpm, intlLocale)} уд/хв, не медична ЕКГ)`
               : `Illustrative pulse trace (${formatMetric(latestBpm, intlLocale)} bpm, not a medical ECG)`)
             : undefined}
         />
@@ -234,7 +241,7 @@ export const DashboardHeartRateCard = memo(function DashboardHeartRateCard({
           {latestBpm === null
             ? (uk ? "Немає даних" : "No data")
             : !isViewingToday
-              ? selectedDate
+              ? formatCalendarDay(selectedDate, intlLocale)
               : timestamp && instantToLocalDateTime(new Date(timestamp), DEFAULT_TIME_ZONE).date === todayDate
                 ? (uk ? "Сьогодні" : "Today")
                 : (uk ? "Останнє значення" : "Latest")}

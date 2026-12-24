@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, type ReactNode } from "react";
+import { exercisesWord } from "@/i18n/count-word";
 import Link from "next/link";
 import { MovementBarbellIcon } from "@/components/dashboard/dashboard-icons";
 import type { StrengthSessionDto, TrainingProgramSummaryDto } from "@/modules/training/training.types";
@@ -207,7 +208,7 @@ export const TrainingStartModal = memo(function TrainingStartModal({
                             </Link>
                           </strong>
                           <p className={styles.cardMeta}>
-                            {uk ? `${program.exerciseCount} вправ` : `${program.exerciseCount} exercises`}
+                            {`${program.exerciseCount} ${exercisesWord(program.exerciseCount, uk)}`}
                           </p>
                         </div>
                       </div>

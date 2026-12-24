@@ -314,10 +314,10 @@ export function TrainingClient() {
     if (!prior || pendingStepperCreate) return;
     const confirmMessage = prior.terminalState === "tombstoned"
       ? (uk
-        ? "Старий запис має підтверджений статус видаленого. Перевірте журнал і підтвердьте створення нового наміру зі збереженою чернеткою."
+        ? "Попередній запис уже видалено. Перевірте список тренувань. Створити новий запис із цими даними?"
         : "The prior operation is confirmed deleted. Verify the diary and confirm a new intent from the preserved draft.")
       : (uk
-        ? "Попередній запит відхилено до запису. Перевірте або виправте чернетку та підтвердьте створення з новим ключем."
+        ? "Попередній запис не прийнято. Перевірте дані. Зберегти їх як новий запис?"
         : "The prior request was rejected before writing. Review or edit the draft and confirm a new create with a fresh key.");
     if (!window.confirm(confirmMessage)) return;
     setStepperBusy(true);
@@ -342,7 +342,7 @@ export function TrainingClient() {
       try {
         const canonical = await activateNextStepperCreate();
         if (canonical && canonical.operationId !== prior.operationId) {
-          setError(uk ? "Інша вкладка вже створила новий намір. Відновлено його той самий ключ." : "Another tab already created the new intent. Its canonical key has been restored.");
+          setError(uk ? "Цей запис уже створено в іншій вкладці." : "Another tab already created the new intent. Its canonical key has been restored.");
           return;
         }
       } catch { /* Keep this tab fail-closed; the next recovery attempt may adopt the winner. */ }
@@ -428,7 +428,7 @@ export function TrainingClient() {
   async function saveStepperWorkout(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editingStepper && pendingStepperCreate === null && (tombstonedStepperCreates.length > 0 || rejectedStepperCreates.length > 0)) {
-      setError(uk ? "Підтвердіть окремою кнопкою створення нового наміру. Попередній запит не буде повторено." : "Use the explicit new-intent action. The prior operation will not be retried.");
+      setError(uk ? "Натисніть «Створити новий запис»: попередній не буде повторено." : "Use the explicit new-intent action. The prior operation will not be retried.");
       return;
     }
     setStepperBusy(true);
@@ -481,7 +481,7 @@ export function TrainingClient() {
         if (!editingStepper && response.status === 410) {
           await markStepperCreateOperationTombstoned(operation!);
           await activateNextStepperCreate();
-          setError(uk ? "Цей запис підтверджено як видалений. Чернетку збережено; перевірте журнал, потім підтвердьте новий намір." : "This operation is confirmed deleted. The draft is preserved; verify the diary, then confirm a new intent.");
+          setError(uk ? "Цей запис уже видалено, введені дані збережено. Перевірте список тренувань і створіть новий запис." : "This operation is confirmed deleted. The draft is preserved; verify the diary, then confirm a new intent.");
           return;
         }
         const overlap = response.status === 422 ? await withStepperRequestTimeout(() => stepperOverlapMessage(response, uk, intlLocale)) : null;
@@ -489,7 +489,7 @@ export function TrainingClient() {
           await markStepperCreateOperationRejected(operation!);
           await activateNextStepperCreate();
           setError(overlap ?? (uk
-            ? "Сервер відхилив запит до запису. Чернетку збережено; виправте її та підтвердіть створення нового наміру."
+            ? "Сервер не прийняв цей запис. Дані збережено: виправте їх і створіть новий запис."
             : "The server rejected the request before writing. The draft is preserved; edit it and confirm a new create intent."));
           return;
         }
@@ -523,13 +523,13 @@ export function TrainingClient() {
           } else if (status.status === 410) {
             await markStepperCreateOperationTombstoned(operation);
             await activateNextStepperCreate();
-            setError(uk ? "Цей запис підтверджено як видалений. Чернетку збережено; перевірте журнал, потім підтвердьте новий намір." : "This operation is confirmed deleted. The draft is preserved; verify the diary, then confirm a new intent.");
+            setError(uk ? "Цей запис уже видалено, введені дані збережено. Перевірте список тренувань і створіть новий запис." : "This operation is confirmed deleted. The draft is preserved; verify the diary, then confirm a new intent.");
             return;
           }
         } catch { /* Keep the exact key and draft for later reconciliation. */ }
         setError(caught instanceof Error && caught.message === "stepper_operation_tombstoned"
-          ? (uk ? "Цей запис уже видалено. Чернетку збережено; перевірте журнал перед новим наміром." : "This operation was deleted. The draft is preserved; verify the diary before creating a new intent.")
-          : (uk ? "Результат запису не підтверджений. Чернетку збережено; повторна спроба використає той самий ключ." : "The save outcome is unresolved. The draft is preserved; retry will use the same operation key."));
+          ? (uk ? "Цей запис уже видалено, введені дані збережено. Перевірте список тренувань, перш ніж створити новий." : "This operation was deleted. The draft is preserved; verify the diary before creating a new intent.")
+          : (uk ? "Невідомо, чи запис збережено. Дані лишилися тут: натисніть «Перевірити», повтору не буде." : "The save outcome is unresolved. The draft is preserved; retry will use the same operation key."));
       } else {
         setError(postAttempted
           ? (uk ? "Не вдалося зберегти тренування." : "Could not save the workout.")
@@ -567,8 +567,8 @@ export function TrainingClient() {
     const manualWorkoutId = workout.reconciliationRole === "manual" ? workout.id : workout.reconciliationPeerWorkoutId;
     const garminWorkoutId = workout.reconciliationRole === "garmin" ? workout.id : workout.reconciliationPeerWorkoutId;
     if (!window.confirm(uk
-      ? "Підтвердити пару? Garmin лишається канонічним джерелом; ручний запис — для аудиту. Visibility не змінюється."
-      : "Confirm this pair? Garmin stays the canonical source; the manual row remains for audit. Visibility does not change.")) return;
+      ? "З’єднати ці два записи? Калорії рахуватимуться один раз, основним буде запис із годинника. Обидва записи залишаться."
+      : "Link these two entries? The calories count once and the watch entry is the main one. Both entries stay.")) return;
     setReconBusyId(workout.id);
     setError(null);
     try {

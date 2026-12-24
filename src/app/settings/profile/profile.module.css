@@ -1340,3 +1340,8 @@
 @media (max-width: 620px) {
   .referenceStatus { flex: 0 0 auto; }
 }
+
+/* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
+@media (max-width: 768px) {
+  .brand { min-height: 2.75rem; align-content: center; }
+}

@@ -188,9 +188,51 @@ describe("Training program editor planned sets", () => {
     if (value) await user.type(sets, value);
     await user.click(within(picker).getByRole("button", { name: "Add exercise" }));
 
-    expect(within(picker).getByRole("alert").textContent).toContain("Pick an exercise and planned sets.");
+    expect(within(picker).getByRole("alert").textContent).toContain("Planned sets must be a whole number from 1 to 50.");
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(within(screen.getByRole("main")).queryByText("Push up", { selector: "strong" })).toBeNull();
     expect(fetchMock).not.toHaveBeenCalledWith("/api/v1/training/programs", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("says what is wrong with the set count inside the exercise picker", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", editorFetch(7));
+    render(<ProgramEditorClient programId={7} />);
+    await user.click(await screen.findByRole("button", { name: "Choose exercise from catalog" }));
+    const dialog = await screen.findByRole("dialog");
+    const sets = within(dialog).getByLabelText(/Planned sets/);
+    await user.clear(sets);
+    await user.type(sets, "99");
+    expect(within(dialog).getByRole("alert").textContent).toBe("Planned sets must be a whole number from 1 to 50.");
+    await user.clear(sets);
+    await user.type(sets, "5");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+  });
+
+  it("asks before it saves over a version made in another window", async () => {
+    const user = userEvent.setup();
+    const sent: Array<Record<string, unknown>> = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      if (String(input) === "/api/v1/training/exercises") return Response.json({ exercises: [catalogExercise] });
+      if (!init?.method) return Response.json({ program: { name: "Push day", currentVersionId: 11, exercises: [programExercise(2)] } });
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      sent.push(body);
+      return body.baseVersionId === 12
+        ? Response.json({ program: { id: 7 } })
+        : Response.json({ error: "program_changed", currentVersionId: 12 }, { status: 409 });
+    }));
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+    render(<ProgramEditorClient programId={7} />);
+    await screen.findByLabelText("Planned sets");
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("changed in another window");
+    expect(sent.map(({ baseVersionId }) => baseVersionId)).toEqual([11]);
+    expect(navigation.push).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledOnce());
+    expect(sent.map(({ baseVersionId }) => baseVersionId)).toEqual([11, 11, 12]);
+    expect(confirm).toHaveBeenCalledTimes(2);
   });
 });

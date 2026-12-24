@@ -1176,13 +1176,13 @@ export function ExercisePane(props: ExercisePaneProps) {
           {interactive && (
             <p className={styles.workoutHistoryHint}>
               {uk
-                ? "Натисни підхід, щоб підставити вагу, повтори й RIR."
+                ? "Натисніть підхід, щоб підставити вагу, повтори й RIR."
                 : "Tap a set to fill weight, reps, and RIR."}
             </p>
           )}
           {interactive && copiedHint && (
             <p className={styles.workoutHistoryCopied} role="status">
-              {uk ? "Поля підставлено — додай підхід, коли будеш готовий." : "Fields filled — add the set when ready."}
+              {uk ? "Поля підставлено — додайте підхід, коли будете готові." : "Fields filled — add the set when ready."}
             </p>
           )}
           {historyLoading ? (

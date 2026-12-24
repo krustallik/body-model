@@ -358,7 +358,7 @@ export function BodyMapStatsPanelV2({
 
           <section className={styles.halvesCard} data-testid="bodymap-exercise-halves">
             <div className={styles.halvesHeading}>
-              <h3>{uk ? "Медіана за тренування: 1-ша vs 2-га половина" : "Median per session: 1st vs 2nd half"}</h3>
+              <h3>{uk ? "Медіана за тренування: 1-ша половина проти 2-ї" : "Median per session: 1st vs 2nd half"}</h3>
               {selectedExercise.bestSet && (
                 <span className={styles.bestBadge}>
                   {uk ? "Макс. підхід:" : "Top set:"} {formatSetBrief(selectedExercise.bestSet, intlLocale, uk)} ({fmtShortDate(selectedExercise.bestSet.date, intlLocale)})

@@ -172,14 +172,14 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     expect(screen.getByText("Вага моделі")).toBeTruthy();
     expect(screen.getByText("Нежирова тканина")).toBeTruthy();
-    expect(screen.getByText("Глікоген, вода й ECF")).toBeTruthy();
+    expect(screen.getByText("Глікоген і позаклітинна вода")).toBeTruthy();
     expect(screen.queryByText("М’язи й інше без жиру")).toBeNull();
     expect(screen.queryByText("Розрахункова вага")).toBeNull();
-    expect(screen.getByText("89.4 kg")).toBeTruthy();
-    expect(screen.getByText("24.4 kg")).toBeTruthy();
-    expect(screen.getByText("44.7 kg")).toBeTruthy();
-    expect(screen.getByText("20.3 kg")).toBeTruthy();
-    expect(screen.getByText("2900 kcal/день")).toBeTruthy();
+    expect(screen.getByText("89,4 кг")).toBeTruthy();
+    expect(screen.getByText("24,4 кг")).toBeTruthy();
+    expect(screen.getByText("44,7 кг")).toBeTruthy();
+    expect(screen.getByText("20,3 кг")).toBeTruthy();
+    expect(screen.getByText("2 900 ккал/день")).toBeTruthy();
   });
 
   it("shows one nutrition window and drops the duplicate coverage, accuracy and availability blocks", async () => {
@@ -258,7 +258,7 @@ describe("DiagnosticsClient body-composition card", () => {
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(await screen.findByText("89.4 kg", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText("89,4 кг", {}, { timeout: 5000 })).toBeTruthy();
     expect(diagnosticsReads).toBe(2);
     expect(fetch.mock.calls.map(([input]) => String(input)).filter((path) => path !== "/api/forecast/recent-habits")).toEqual([
       "/api/diagnostics", "/api/forecast/action", "/api/diagnostics",
@@ -281,17 +281,17 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText(/Перераховуємо модель/)).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(screen.queryByText("54/56 повних модельних днів")).toBeNull();
 
     await waitFor(() => expect(resolveRefreshStatus).toBeTypeOf("function"), { timeout: 3000 });
     await act(async () => { resolveRefreshStatus!(Response.json({ state: "retry-wait", generation: 5, completedGeneration: 4, manualRecalculationGeneration: 5 })); });
     expect(await screen.findByText("Діагностика недоступна")).toBeTruthy();
     expect(screen.getByText("Останній перерахунок не завершився. Чинною лишається попередня збережена модель; наступна спроба буде пізніше.")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(screen.getByRole("button", { name: "Повторити перевірку" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Перерахувати модель" })).toBeTruthy();
   }, 6000);
@@ -318,15 +318,15 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText(/Перераховуємо модель/)).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
 
     await waitFor(() => expect(resolveRefreshStatus).toBeTypeOf("function"), { timeout: 3000 });
     await act(async () => { resolveRefreshStatus!(Response.json({ state: "complete", generation: 5, completedGeneration: 5, manualRecalculationGeneration: 5 })); });
-    expect(await screen.findByText("90.0 kg", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(await screen.findByText("90,0 кг", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
   }, 7000);
 
   it("reconciles an accepted refresh whose POST response is lost before showing fresh diagnostics", async () => {
@@ -357,13 +357,13 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
 
-    expect(await screen.findByText("90.0 kg", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(await screen.findByText("90,0 кг", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(refreshStatusReads).toBe(3);
     expect(diagnosticsReads).toBe(2);
   }, 7000);
@@ -395,13 +395,13 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
 
-    expect(await screen.findByText("90.0 kg", {}, { timeout: 5000 })).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(await screen.findByText("90,0 кг", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(statusReads).toBe(4);
     expect(diagnosticsReads).toBe(2);
   }, 7000);
@@ -433,11 +433,11 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
-    expect(await screen.findByText("90.0 kg", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
+    expect(await screen.findByText("90,0 кг", {}, { timeout: 5000 })).toBeTruthy();
     expect(statusReads).toBe(3);
   }, 7000);
 
@@ -467,12 +467,12 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(await screen.findByText("Не вдалося підтвердити запуск перерахунку. Перевіряємо його стан.", {}, { timeout: 3000 })).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(diagnosticsReads).toBe(1);
   }, 7000);
 
@@ -502,11 +502,11 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
-    expect(await screen.findByText("90.0 kg", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
+    expect(await screen.findByText("90,0 кг", {}, { timeout: 5000 })).toBeTruthy();
     expect(posts).toBe(0);
   }, 7000);
 
@@ -538,11 +538,11 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
-    expect(await screen.findByText("90.0 kg", {}, { timeout: 5000 })).toBeTruthy();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
+    expect(await screen.findByText("90,0 кг", {}, { timeout: 5000 })).toBeTruthy();
     expect(posts).toBe(1);
   }, 7000);
 
@@ -564,10 +564,10 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     const { container } = render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Model refresh status request timed out", {}, { timeout: 7000 })).toBeTruthy();
-    expect(screen.getByText("89.4 kg")).toBeTruthy();
+    expect(screen.getByText("89,4 кг")).toBeTruthy();
     expect(container.querySelector("main")?.getAttribute("aria-busy")).toBe("false");
     expect(posts).toBe(0);
   }, 8000);
@@ -593,12 +593,12 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     const { container } = render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(await screen.findByText("Model refresh status request timed out", {}, { timeout: 7000 })).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(container.querySelector("main")?.getAttribute("aria-busy")).toBe("false");
     expect(posts).toBe(0);
   }, 8000);
@@ -629,12 +629,12 @@ describe("DiagnosticsClient body-composition card", () => {
     });
     vi.stubGlobal("fetch", fetch);
     const { container } = render(<DiagnosticsClient />);
-    expect(await screen.findByText("89.4 kg")).toBeTruthy();
+    expect(await screen.findByText("89,4 кг")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Перерахувати модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(await screen.findByText("Не вдалося підтвердити запуск перерахунку. Перевіряємо його стан.", {}, { timeout: 7000 })).toBeTruthy();
-    expect(screen.queryByText("89.4 kg")).toBeNull();
+    expect(screen.queryByText("89,4 кг")).toBeNull();
     expect(container.querySelector("main")?.getAttribute("aria-busy")).toBe("false");
     expect(posts).toBe(1);
   }, 8000);
@@ -668,7 +668,7 @@ describe("DiagnosticsClient body-composition card", () => {
     expect(await screen.findByText("Модель ще не створена")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "Запустити модель" })[0]!);
     expect(await screen.findByText("Перераховуємо модель")).toBeTruthy();
-    expect(await screen.findByText("90.0 kg", {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText("90,0 кг", {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByText("Модель ще не створена")).toBeNull();
     expect(screen.getAllByRole("button", { name: "Перерахувати модель" }).length).toBeGreaterThan(0);
   }, 7000);
@@ -700,11 +700,11 @@ describe("DiagnosticsClient body-composition card", () => {
     const user = userEvent.setup();
     render(<DiagnosticsClient />);
     expect(await screen.findByText("Типова підтримка · середнє за 28 днів")).toBeTruthy();
-    expect(screen.getByText("3053 kcal/день")).toBeTruthy();
+    expect(screen.getByText("3 053 ккал/день")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "7 дн." }));
     expect(screen.getByText("Типова підтримка · середнє за 7 днів")).toBeTruthy();
-    expect(screen.getByText("2810 kcal/день")).toBeTruthy();
-    expect(screen.getByText("1801 kcal/день")).toBeTruthy();
+    expect(screen.getByText("2 810 ккал/день")).toBeTruthy();
+    expect(screen.getByText("1 801 ккал/день")).toBeTruthy();
     expect(screen.getByRole("button", { name: "7 дн." }).getAttribute("aria-pressed")).toBe("true");
   });
 

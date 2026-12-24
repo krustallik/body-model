@@ -22,6 +22,14 @@ export class ProgramNotFoundError extends TrainingError {
   }
 }
 
+/** The program got a newer version while this one was edited in another window. */
+export class ProgramChangedError extends TrainingError {
+  constructor(readonly currentVersionId: number) {
+    super("training program was changed meanwhile", "program_changed");
+    this.name = "ProgramChangedError";
+  }
+}
+
 export class ProgramArchivedError extends TrainingError {
   constructor() {
     super("training program is archived", "program_archived");

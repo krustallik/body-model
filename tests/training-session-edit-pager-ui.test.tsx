@@ -197,6 +197,14 @@ function makeSession(
   };
 }
 
+/** The completed workout keeps a second set, so removing set 9 leaves a real workout behind. */
+function makeSessionWithTwoSets(): StrengthSessionDto {
+  const session = structuredClone(makeSession()) as StrengthSessionDto;
+  const exercise = session.exercises[0]!;
+  exercise.sets.push({ ...exercise.sets[0]!, id: 10, setNumber: 2 });
+  return session;
+}
+
 function operationStatusResponse(url: string, session: StrengthSessionDto): Response | null {
   const match = url.match(/^\/api\/v1\/training\/set-create-operations\/([^/?]+)(?:\?.*)?$/);
   if (!match) return null;
@@ -1280,7 +1288,7 @@ describe("Session edit exercise pager", () => {
   it("removes a deleted completed-session set immediately without a model notice", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("confirm", vi.fn(() => true));
-    let persisted = structuredClone(makeSession()) as StrengthSessionDto;
+    let persisted = makeSessionWithTwoSets();
     const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/v1/training/exercises") return Response.json({ exercises: [] });
@@ -1307,7 +1315,7 @@ describe("Session edit exercise pager", () => {
     await waitFor(() => expect(screen.queryByTestId("logged-set-9")).toBeNull());
     expect(screen.getByText("Set deleted.").getAttribute("role")).toBe("status");
     expect(screen.queryByText(/model publication|energy|glycogen|unified recalculation/i)).toBeNull();
-    expect(persisted.exercises[0]?.sets).toHaveLength(0);
+    expect(persisted.exercises[0]?.sets).toHaveLength(1);
     expect(fetchMock.mock.calls.filter(([input, init]) => (
       String(input) === "/api/v1/training/sessions/88/sets/9" && init?.method === "DELETE"
     ))).toHaveLength(1);
@@ -1316,7 +1324,7 @@ describe("Session edit exercise pager", () => {
   it("reconciles a committed completed-session delete after a stale-fence response", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("confirm", vi.fn(() => true));
-    let persisted = structuredClone(makeSession()) as StrengthSessionDto;
+    let persisted = makeSessionWithTwoSets();
     const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
       const url = String(input);
       if (url === "/api/v1/training/exercises") return Response.json({ exercises: [] });
@@ -1342,10 +1350,35 @@ describe("Session edit exercise pager", () => {
 
     await waitFor(() => expect(screen.queryByTestId("logged-set-9")).toBeNull());
     expect(screen.getByText("Set deleted.").getAttribute("role")).toBe("status");
-    expect(persisted.exercises[0]?.sets).toHaveLength(0);
+    expect(persisted.exercises[0]?.sets).toHaveLength(1);
     expect(fetchMock.mock.calls.filter(([input, init]) => (
       String(input) === "/api/v1/training/sessions/88/sets/9" && init?.method === "DELETE"
     ))).toHaveLength(1);
+  });
+
+  it("offers to delete the whole entry when the last set of a finished workout goes", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.fn<(question?: string) => boolean>(() => true);
+    vi.stubGlobal("confirm", confirm);
+    const session = structuredClone(makeSession()) as StrengthSessionDto;
+    const fetchMock = vi.fn(async (input: RequestInfo, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/api/v1/training/exercises") return Response.json({ exercises: [] });
+      if (url === "/api/v1/training/programs") return Response.json({ programs: [] });
+      if (url.includes("/history")) return Response.json({ entries: [] });
+      if (url === "/api/v1/training/sessions/88" && !init?.method) return Response.json({ session });
+      return Response.json({ deleted: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SessionEditClient sessionId={88} />);
+    const row = await screen.findByTestId("logged-set-9");
+
+    await user.click(within(row).getByRole("button", { name: "Delete set 1" }));
+
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE").map(([input]) => String(input)))
+      .toEqual(["/api/v1/training/sessions/88"]));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(confirm.mock.calls[0]?.[0]).toMatch(/last set/i);
   });
 
   it("renders one exercise at a time and pages with arrows", async () => {

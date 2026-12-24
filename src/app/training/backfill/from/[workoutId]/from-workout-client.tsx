@@ -104,7 +104,7 @@ export function FromWorkoutClient({ workoutId }: { workoutId: number }) {
   if (workoutId < 1) {
     return (
       <main className={styles.page}>
-        <p className={styles.errorBanner}>{uk ? "Невірний workout." : "Invalid workout."}</p>
+        <p className={styles.errorBanner}>{uk ? "Такого тренування немає." : "Invalid workout."}</p>
         <Link href={returnHref}>{uk ? "Назад" : "Back"}</Link>
       </main>
     );
@@ -162,7 +162,7 @@ export function FromWorkoutClient({ workoutId }: { workoutId: number }) {
                   </dd>
                 </div>
                 <div>
-                  <dt>{uk ? "Активні ккал" : "Active kcal"}</dt>
+                  <dt>{uk ? "Активні ккал за годинником" : "Active kcal by the watch"}</dt>
                   <dd>{formatTrainingKcal(workout.activeEnergyKcal, intlLocale) ?? "—"}</dd>
                 </div>
               </dl>

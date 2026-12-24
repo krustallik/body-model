@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { exercisesWord } from "@/i18n/count-word";
 import { createPortal } from "react-dom";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -416,7 +417,7 @@ export function ExercisePicker({
                   <span className={styles.categoryImage}><Image src={item.imageSrc} alt="" fill sizes="(max-width: 640px) 42vw, (max-width: 980px) 28vw, 16rem" unoptimized={process.env.NODE_ENV !== "production"} /></span>
                   <span className={styles.categoryText}>
                     <strong>{uk ? item.nameUk : item.nameEn}</strong>
-                    <span>{uk ? `${categoryCounts.get(item.id) ?? 0} вправ` : `${categoryCounts.get(item.id) ?? 0} exercises`}</span>
+                    <span>{`${categoryCounts.get(item.id) ?? 0} ${exercisesWord(categoryCounts.get(item.id) ?? 0, uk)}`}</span>
                   </span>
                   <span className={styles.categoryArrow} aria-hidden="true">→</span>
                 </button>

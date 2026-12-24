@@ -7,6 +7,7 @@ import {
   type WorkoutEnergyProvenanceKind,
 } from "@/modules/provenance/provenance-presentation";
 import { EXERCISE_PICKER_METADATA_BY_STABLE_KEY } from "./exercise-picker-catalog";
+import { trainingErrorText } from "./training-error-text";
 
 export function trainingSessionTitle(programName: string | null, uk: boolean): string {
   return programName ?? (uk ? "Вільне тренування" : "Free workout");
@@ -129,8 +130,12 @@ export function diaryCompletenessBadgeTone(
 export async function readApiError(response: Response, uk: boolean): Promise<string> {
   try {
     const body = await response.json() as { error?: string; message?: string };
+    const known = trainingErrorText(body.error, uk);
+    // The server writes its messages in English, so a Ukrainian reader gets the text of the code.
+    if (uk && known !== null) return known;
     if (typeof body.message === "string" && body.message.trim()) return body.message;
-    if (typeof body.error === "string" && body.error.trim()) return body.error;
+    if (known !== null) return known;
+    if (typeof body.error === "string" && body.error.trim()) return `${uk ? "Помилка" : "Error"} ${response.status} (${body.error})`;
   } catch {
     // ignore parse failures
   }

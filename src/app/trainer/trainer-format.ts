@@ -1,17 +1,10 @@
 // Text helpers of the trainer area. Pure: the current day is a parameter.
+import { countWord, daysWord, workoutsWord } from "@/i18n/count-word";
+
+export { countWord, daysWord, workoutsWord };
 
 const DAY_MS = 86_400_000;
 const utc = (date: string) => new Date(`${date}T12:00:00Z`);
-
-/** The Ukrainian word form for a count (one, few, many) or the English singular and plural. */
-export function countWord(count: number, uk: boolean, ukrainian: readonly [one: string, few: string, many: string], english: readonly [one: string, many: string]): string {
-  if (!uk) return count === 1 ? english[0] : english[1];
-  const rule = new Intl.PluralRules("uk").select(count);
-  return rule === "one" ? ukrainian[0] : rule === "few" ? ukrainian[1] : ukrainian[2];
-}
-
-export const workoutsWord = (count: number, uk: boolean) => countWord(count, uk, ["тренування", "тренування", "тренувань"], ["workout", "workouts"]);
-export const daysWord = (count: number, uk: boolean) => countWord(count, uk, ["день", "дні", "днів"], ["day", "days"]);
 
 /** "сьогодні", "вчора", "3 дні тому"; a day more than a week back is a date. */
 export function relativeDay(date: string, today: string, uk: boolean): string {

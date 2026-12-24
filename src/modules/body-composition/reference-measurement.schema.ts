@@ -58,6 +58,10 @@ export const BodyCompositionReferenceMeasurementInputSchema = z.object({
     const derivedFatMassKg = value.weightKg * value.bodyFatPercent / 100;
     const body = report.bodyComposition;
     const reconciledFatMassKg = body?.fatMassKg ?? derivedFatMassKg;
+    const intracellular = report.water?.intracellularWaterL;
+    if (body?.totalBodyWaterL !== undefined && intracellular !== undefined && intracellular > body.totalBodyWaterL + 0.1) {
+      context.addIssue({ code: "custom", path: ["reportData", "water", "intracellularWaterL"], message: "ICW cannot exceed TBW" });
+    }
     const derivedFatFreeMassKg = value.weightKg - reconciledFatMassKg;
     if (body?.fatMassKg !== undefined && Math.abs(derivedFatMassKg - body.fatMassKg) > 0.2) {
       context.addIssue({ code: "custom", path: ["reportData", "bodyComposition", "fatMassKg"], message: "reported fat mass must agree with weight and body-fat percentage within report rounding" });

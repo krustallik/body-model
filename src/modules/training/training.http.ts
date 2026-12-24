@@ -3,6 +3,7 @@ import {
   CatalogExerciseNotFoundError,
   ExerciseHasSetsError,
   ProgramArchivedError,
+  ProgramChangedError,
   ProgramNotFoundError,
   ProgramVersionNotFoundError,
   ResistanceChangeBlockedError,
@@ -32,6 +33,9 @@ export function trainingErrorResponse(error: unknown): Response | null {
       { error: error.code, activeSessionId: error.activeSessionId },
       { status: 409 },
     );
+  }
+  if (error instanceof ProgramChangedError) {
+    return Response.json({ error: error.code, currentVersionId: error.currentVersionId }, { status: 409 });
   }
   if (
     error instanceof WorkoutAlreadyMatchedError

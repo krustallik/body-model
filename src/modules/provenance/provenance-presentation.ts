@@ -56,7 +56,7 @@ export function workoutEnergyProvenanceChip(
       tone: "estimated",
       label: uk ? "Механічна оцінка BodyCast" : "BodyCast mechanical estimate",
       detail: uk
-        ? "Канонічна оцінка з stepper/механічних доказів має пріоритет над Garmin active kcal."
+        ? "Розрахунок за висотою сходинок і вагою тіла має перевагу над активними ккал з Garmin."
         : "Canonical estimate from stepper/mechanical evidence takes priority over Garmin active kcal.",
     };
   }
@@ -73,7 +73,7 @@ export function workoutEnergyProvenanceChip(
             ? "Оцінка кардіо BodyCast"
             : "BodyCast cardio estimate",
       detail: uk
-        ? "Оцінка BodyCast з доказів сесії; не лабораторна істина."
+        ? "Оцінка BodyCast за даними тренування, а не лабораторний вимір."
         : "BodyCast estimate from session evidence; not lab truth.",
     };
   }
@@ -83,7 +83,7 @@ export function workoutEnergyProvenanceChip(
       tone: "estimated",
       label: uk ? "Ручні ккал" : "Manual kcal",
       detail: uk
-        ? "Користувач вказав active kcal вручну."
+        ? "Активні ккал вказано вручну."
         : "User-supplied active kcal.",
     };
   }
@@ -101,7 +101,7 @@ export function workoutEnergyProvenanceChip(
     return {
       key: "workout-energy",
       tone: "estimated",
-      label: uk ? "Shadow-оцінка щоденника" : "Diary shadow estimate",
+      label: uk ? "Оцінка за щоденником" : "Diary shadow estimate",
       detail: uk
         ? "Оцінка активних ккал з даних щоденника; Garmin-тренування для цієї сесії не синхронізовано."
         : "Active-kcal estimate from diary evidence; no Garmin workout is synced for this session.",
@@ -113,7 +113,7 @@ export function workoutEnergyProvenanceChip(
       tone: "observed",
       label: uk ? "Оцінка пристрою" : "Device estimate",
       detail: uk
-        ? "Garmin/пристрій передав active kcal. Це оцінка, не лабораторна істина."
+        ? "Активні ккал передав годинник Garmin або інший пристрій. Це оцінка, а не лабораторний вимір."
         : "Garmin/device reported active kcal. This is an estimate, not lab truth.",
     };
   }
@@ -122,7 +122,7 @@ export function workoutEnergyProvenanceChip(
     tone: "unavailable",
     label: uk ? "Енергія недоступна" : "Energy unavailable",
     detail: uk
-      ? "Active kcal відсутні. Це не 0 ккал і не привід вигадувати витрату."
+      ? "Активних ккал немає. Це не означає 0 ккал: витрата просто невідома."
       : "Active kcal are missing. That is not 0 kcal and must not invent burn.",
   };
 }
@@ -148,7 +148,7 @@ export function workoutFeedProvenanceChip(
       tone: "unavailable",
       label: uk ? "Стрічка тренувань відсутня" : "Workout feed missing",
       detail: uk
-        ? "Це позначка покриття синхронізації, окрема від факту тренування зі щоденника або Workout."
+        ? "Це позначка покриття синхронізації, окрема від самого тренування в щоденнику чи з годинника."
         : "This describes sync-feed coverage; event facts are resolved separately from diary and Workout records.",
     };
   }
@@ -184,7 +184,7 @@ export function dataQualityChip(
         tone: "estimated",
         label: uk ? "Оцінено" : "Estimated",
         detail: uk
-          ? "Частину полів оцінено (наприклад, bridged nutrition). Це не пряме вимірювання."
+          ? "Частину полів оцінено (наприклад, харчування за сусідніми днями). Це не пряме вимірювання."
           : "Some fields were estimated (for example bridged nutrition). Not a direct measurement.",
       };
     case "incomplete":
@@ -363,7 +363,7 @@ export function forecastMetricSemanticsNotes(locale: Locale = "en"): string[] {
   const uk = locale === "uk";
   return [
     uk
-      ? "«М’язи й інше без жиру» — агрегатний lean Hall/Forbes, не окремий скелетний м’яз."
+      ? "«М’язи й інше без жиру» — уся нежирова частина за моделлю Hall/Forbes, а не лише м’язи."
       : "“Lean (non-fat) mass” is Hall/Forbes aggregate lean, not separate skeletal muscle.",
     uk
       ? "Скелетний м’яз у v7 лишається недоступним або перенесеним, доки немає окремого переходу."
@@ -386,22 +386,22 @@ export function forecastWorkoutScenarioNotes(
   if (mode === "recent-behavior") {
     return [
       uk
-        ? "Сценарій повторює недавні дні: тренування беруться з історії як події, а не як «хв = відпочинок»."
+        ? "План повторює недавні дні разом із тренуваннями, які в них були."
         : "Recent-behavior resamples history days: workouts come from events, not “minutes = rest”.",
       uk
-        ? "Дні без стрічки тренувань не вважаються відпочинком і не стають донорами."
+        ? "Дні, за які немає даних про тренування, не вважаються відпочинком і не беруться за зразок."
         : "Days without workout-feed coverage are not treated as rest and are not donors.",
     ];
   }
   const notes: string[] = [];
   if (plan.strengthDaysPerWeek > 0 && plan.strengthTrainingMinutes > 0) {
     notes.push(uk
-      ? "Силові сесії в сценарії — канонічні workout events; без device kcal використовується лише MET fallback для сили."
+      ? "Силові тренування в плані рахуються як окремі події. Якщо з годинника немає ккал, витрата береться з таблиці MET."
       : "Strength sessions are canonical workout events; without device kcal only strength MET fallback applies.");
   }
   if (plan.otherTrainingDaysPerWeek > 0 && plan.otherTrainingMinutes > 0) {
     notes.push(uk
-      ? "Степер/інше — окремі Stair Climbing events; без active kcal внесок 0 (не вигаданий MET)."
+      ? "Степер та інші тренування рахуються окремо. Якщо активних ккал немає, їхній внесок дорівнює 0."
       : "Stepper/other are separate Stair Climbing events; without active kcal contribution is 0 (no invented MET).");
   }
   if (notes.length === 0) {
@@ -423,7 +423,7 @@ export function productionForecastCompartmentNotes(locale: Locale = "en"): Prove
       tone: "unavailable",
       label: uk ? "Скелетний м’яз: не в прогнозі" : "Skeletal muscle: not in forecast",
       detail: uk
-        ? "Виробничий прогноз не має окремого skeletalMuscleKg."
+        ? "Прогноз не рахує м’язи окремо."
         : "Production forecast has no separate skeletalMuscleKg.",
     },
     {

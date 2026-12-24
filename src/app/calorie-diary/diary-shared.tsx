@@ -11,6 +11,7 @@ export type Targets = { calorieKcal: number | null; proteinG: number | null; fat
 
 import { type Unit, unitLabel } from "@/modules/calorie-diary/units";
 import { portionUnitName } from "@/modules/food-catalog/portion-units";
+import { macroEnergyAboveCalories } from "@/modules/calorie-diary/macro-energy";
 export type { Unit };
 export { isUnit, scaleNutrients, UNITS, unitBasis, unitLabel, unitName } from "@/modules/calorie-diary/units";
 
@@ -394,4 +395,12 @@ export function VerifiedMark({ uk }: { uk: boolean }) {
       <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" strokeWidth="3.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
     </span>
   );
+}
+
+/** Asks about calories that are far below what the macros carry (a missing digit); true when the numbers fit or the person keeps them. */
+export function confirmMacroEnergy(value: Nutrients, uk: boolean): boolean {
+  const energy = macroEnergyAboveCalories(value);
+  return energy === null || window.confirm(uk
+    ? `Білки, жири й вуглеводи дають приблизно ${energy} ккал, а введено ${value.caloriesKcal} ккал. Зберегти так?`
+    : `Protein, fat and carbs carry about ${energy} kcal, but you typed ${value.caloriesKcal} kcal. Save it anyway?`);
 }

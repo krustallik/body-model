@@ -185,7 +185,7 @@ describe("WorkoutDetailsDialog", () => {
       />,
     );
     expect(html).toContain("Частково виконано");
-    expect(html).toContain("Збережені сети до скасування тренування.");
+    expect(html).toContain("Збережені підходи до скасування тренування.");
   });
 
   it("still lists workout timing when active energy is missing", () => {

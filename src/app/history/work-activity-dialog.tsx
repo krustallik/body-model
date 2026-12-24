@@ -144,7 +144,7 @@ export function WorkActivityDialog({ date, onDateChange, onClose, onChanged }: {
         {error && <div className={styles.formError} role="alert">{error}</div>}
 
         <div className={styles.workToolbar}>
-          <p>{uk ? "Час показано для Europe/Bratislava. Введіть загальний час перерв; 30 хв — лише початкове значення для нового запису." : "Times shown in Europe/Bratislava. Enter total break time; 30 min is only a new-entry convenience default."}</p>
+          <p>{uk ? "Час вказано за Братиславою. Введіть загальний час перерв; 30 хв — лише початкове значення для нового запису." : "Times shown in Europe/Bratislava. Enter total break time; 30 min is only a new-entry convenience default."}</p>
           <button className={styles.primaryButton} type="button" onClick={() => setEditor({ values: emptyValues })}>
             {uk ? "Додати робочий проміжок" : "Add work interval"}
           </button>

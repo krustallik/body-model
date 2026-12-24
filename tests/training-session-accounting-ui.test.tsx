@@ -208,7 +208,7 @@ describe("persisted session accounting UI", () => {
     expect(screen.queryByText(/Підходи з власною вагою|Повторення з власною вагою|Bodyweight sets|Bodyweight repetitions/i)).toBeNull();
     expect(screen.queryByText(/Додаткова вага|Допоміжне навантаження|Added load|Assistance load/i)).toBeNull();
     expect(screen.queryByText(/Загальний обсяг|Mixed total/i)).toBeNull();
-    expect(screen.getByText(/Точне вимірювання 2026-09-10/)).toBeTruthy();
+    expect(screen.getByText(/Точне вимірювання 10 вер\. 2026 р\./)).toBeTruthy();
     const breakdownSummary = screen.getByText(/Деталі за вправами/);
     expect(breakdownSummary.closest("details")?.open).toBe(false);
     await user.click(breakdownSummary);
@@ -216,13 +216,13 @@ describe("persisted session accounting UI", () => {
     expect(screen.getByText("Pull-up")).toBeTruthy();
     expect(screen.getByText(/12 × 10 кг/)).toBeTruthy();
     expect(screen.queryByText(/ліворуч|праворуч|left|right/i)).toBeNull();
-    expect(screen.getByText("220 kg × reps")).toBeTruthy();
+    expect(screen.getByText("220 кг × повтори")).toBeTruthy();
     const basisDetails = screen.getAllByText("База й походження");
     expect(basisDetails).toHaveLength(2);
     expect(basisDetails[1]?.closest("details")?.open).toBe(false);
     await user.click(basisDetails[1]!);
     expect(basisDetails[1]?.closest("details")?.open).toBe(true);
-    expect(screen.getByText(/Точне вимірювання маси · дата вимірювання 2026-09-10/)).toBeTruthy();
+    expect(screen.getByText(/Точне вимірювання маси · дата вимірювання 10 вер\. 2026 р\./)).toBeTruthy();
     expect(screen.queryByText(/No eligible historical measurement or estimate/)).toBeNull();
     expect(screen.queryByText("private-v")).toBeNull();
     expect(screen.queryByText("internal-sample-id")).toBeNull();
@@ -253,7 +253,7 @@ describe("persisted session accounting UI", () => {
       if (!summary.closest("details")?.open) await user.click(summary);
     };
     await ensureBreakdownOpen();
-    expect(screen.getByText(/Exact bodyweight measurement · measured 2026-09-10/)).toBeTruthy();
+    expect(screen.getByText(/Exact bodyweight measurement · measured Sep 10, 2026/)).toBeTruthy();
 
     rerender(<SessionAccountingPanel uk={false} session={sessionWithMassContribution({
       provenance: [
@@ -262,7 +262,7 @@ describe("persisted session accounting UI", () => {
       ],
     })} />);
     await ensureBreakdownOpen();
-    expect(screen.getByText(/Approximate bodyweight measurement · measured 2026-09-08/)).toBeTruthy();
+    expect(screen.getByText(/Approximate bodyweight measurement · measured Sep 8, 2026/)).toBeTruthy();
 
     rerender(<SessionAccountingPanel uk={false} session={sessionWithMassContribution({
       provenance: [
@@ -271,7 +271,7 @@ describe("persisted session accounting UI", () => {
       ],
     })} />);
     await ensureBreakdownOpen();
-    expect(screen.getByText(/Model estimate as of 2026-09-10 · uncertainty reported/)).toBeTruthy();
+    expect(screen.getByText(/Model estimate as of Sep 10, 2026 · uncertainty reported/)).toBeTruthy();
     expect(screen.queryByText("private-model-v")).toBeNull();
     expect(screen.queryByText("private-episode-id")).toBeNull();
 
@@ -298,12 +298,12 @@ describe("persisted session accounting UI", () => {
       },
     });
     const { rerender } = render(<SessionAccountingPanel session={approximate} uk />);
-    expect(screen.getByText(/Приблизно, вимірювання 2026-09-08/)).toBeTruthy();
+    expect(screen.getByText(/Приблизно, вимірювання 8 вер\. 2026 р\./)).toBeTruthy();
     rerender(<SessionAccountingPanel session={session({ loadAccountingV1: {
       ...session().loadAccountingV1!,
       bodyweight: { ...session().loadAccountingV1!.bodyweight, reference: { status: "model-estimated", valueKg: 80.2, localDate: "2026-09-10", source: "bodycast-as-of-model", sourceId: "private-model-id", modelVersion: "private-model-v", uncertainty: null } },
     } })} uk />);
-    expect(screen.getByText(/Оцінка «на дату» 2026-09-10/)).toBeTruthy();
+    expect(screen.getByText(/Оцінка на дату 10 вер\. 2026 р\./)).toBeTruthy();
     expect(screen.queryByText("private-model-v")).toBeNull();
     rerender(<SessionAccountingPanel session={session({ loadAccountingV1: {
       ...session().loadAccountingV1!,

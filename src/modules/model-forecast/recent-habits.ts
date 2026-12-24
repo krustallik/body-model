@@ -129,7 +129,7 @@ export function summarizeRecentHabits(
     otherTrainingDaysPerWeek: perWeek(otherDays.length),
     otherTrainingMinutes: otherDays.length > 0 ? roundTo(mean(otherDays)) : 0,
     plannedWork: workDays.length > 0,
-    workDaysPerWeek: workDays.length > 0 ? Math.max(1, perWeek(workDays.length)) : 0,
+    workDaysPerWeek: workDays.length > 0 ? Math.max(1, perWeek(workDays.length)) : DEFAULT_PLAN.workDaysPerWeek,
     workCategory: firstCategory === undefined ? DEFAULT_PLAN.workCategory : mode([firstCategory, ...knownCategories.slice(1)]),
     shiftHours: workIntervals.length > 0 ? roundTo(mean(workIntervals.map((interval) => interval.durationHours)), 1) : DEFAULT_PLAN.shiftHours,
     breakHours: workIntervals.length > 0

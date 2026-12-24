@@ -7,13 +7,11 @@ import type {
   DashboardSparklineSummary,
 } from "@/modules/days/dashboard-presentation";
 import type { NutritionTargets } from "@/modules/calorie-diary/nutrition-goals";
-import { formatDurationMinutes, formatMetric } from "@/modules/days/metric-format";
+import { formatCalendarDay, formatDurationMinutes, formatMetric, formatWithUnit, unitLabel } from "@/modules/days/metric-format";
 import styles from "./dashboard-visuals.module.css";
 
 function shortDayLabel(date: string, intlLocale: string): string {
-  const parsed = new Date(`${date}T12:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime())) return date;
-  return new Intl.DateTimeFormat(intlLocale, { day: "numeric", month: "short", timeZone: "UTC" }).format(parsed);
+  return formatCalendarDay(date, intlLocale, "short");
 }
 
 function dayDelta(fromIso: string, toIso: string): number {
@@ -59,6 +57,9 @@ export const MetricSparkline = memo(function MetricSparkline({
   const trackRef = useRef<SVGGElement | null>(null);
   const windowEnd = summary.points[summary.points.length - 1]?.date ?? null;
   const windowStart = summary.points[0]?.date ?? null;
+  // The middle label names the middle of the window: near today the selected day sits on the right edge,
+  // and repeating it in the middle would print the same date twice.
+  const windowMiddle = summary.points[Math.floor(summary.points.length / 2)]?.date ?? null;
   const prevWindowEndRef = useRef<string | null>(windowEnd);
   const slotCount = Math.max(2, summary.points.length);
 
@@ -146,6 +147,7 @@ export const MetricSparkline = memo(function MetricSparkline({
     ? coords.find((point) => point.inWindow && point.date === hoveredDate) ?? null
     : null;
 
+  const reading = (value: number | null) => formatWithUnit(value, unit, intlLocale, uk);
   const delta = summary.deltaFromAverage;
   const deltaPrefix = delta !== null && delta > 0 ? "+" : "";
   const safeId = label.replace(/[^a-z0-9]/gi, "").toLowerCase() || "metric";
@@ -172,7 +174,7 @@ export const MetricSparkline = memo(function MetricSparkline({
             <strong>
               {activePoint.value === null
                 ? (uk ? "немає" : "no data")
-                : `${formatMetric(activePoint.value, intlLocale)}${unit ? ` ${unit}` : ""}`}
+                : reading(activePoint.value)}
             </strong>
           </span>
         ) : (
@@ -185,8 +187,7 @@ export const MetricSparkline = memo(function MetricSparkline({
             {seriesTitle ? `${seriesTitle} · ` : ""}
             {uk ? "7д сер." : "7d avg"}{" "}
             <strong>
-              {formatMetric(summary.average, intlLocale)}
-              {unit ? ` ${unit}` : ""}
+              {reading(summary.average)}
             </strong>
           </span>
         )}
@@ -195,12 +196,11 @@ export const MetricSparkline = memo(function MetricSparkline({
             className={styles.deltaPill}
             data-direction={delta > 0 ? "up" : delta < 0 ? "down" : "flat"}
             title={uk
-              ? `Різниця між вибраним днем і 7-денним середнім (${deltaPrefix}${formatMetric(delta, intlLocale)}${unit ? ` ${unit}` : ""})`
-              : `Difference between the selected day and the 7-day average (${deltaPrefix}${formatMetric(delta, intlLocale)}${unit ? ` ${unit}` : ""})`}
+              ? `Різниця між вибраним днем і 7-денним середнім (${deltaPrefix}${reading(delta)})`
+              : `Difference between the selected day and the 7-day average (${deltaPrefix}${reading(delta)})`}
           >
             {deltaPrefix}
-            {formatMetric(delta, intlLocale)}
-            {unit ? ` ${unit}` : ""}
+            {reading(delta)}
           </span>
         )}
       </div>
@@ -276,7 +276,7 @@ export const MetricSparkline = memo(function MetricSparkline({
                   className={styles.sparklinePointGroup}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${shortDayLabel(point.date, intlLocale)}: ${formatMetric(point.value, intlLocale)}${unit ? ` ${unit}` : ""}`}
+                  aria-label={`${shortDayLabel(point.date, intlLocale)}: ${reading(point.value)}`}
                   onMouseEnter={() => setHoveredDate(point.date)}
                   onFocus={() => setHoveredDate(point.date)}
                   onBlur={() => setHoveredDate(null)}
@@ -290,8 +290,8 @@ export const MetricSparkline = memo(function MetricSparkline({
                 >
                   <title>
                     {uk
-                      ? `${point.date}: ${formatMetric(point.value, intlLocale)}${unit ? ` ${unit}` : ""} — натисни, щоб відкрити цей день`
-                      : `${point.date}: ${formatMetric(point.value, intlLocale)}${unit ? ` ${unit}` : ""} — click to open this day`}
+                      ? `${formatCalendarDay(point.date, intlLocale)}: ${reading(point.value)}. Натисніть, щоб відкрити цей день`
+                      : `${formatCalendarDay(point.date, intlLocale)}: ${reading(point.value)}. Click to open this day`}
                   </title>
                   <circle cx={point.x} cy={point.y} r="10" fill="transparent" />
                   {(isSelected || isHovered) && (
@@ -322,9 +322,11 @@ export const MetricSparkline = memo(function MetricSparkline({
 
       {windowStart && windowEnd && windowStart !== windowEnd && (
         <div className={styles.sparklineAxis} aria-hidden="true">
-          <span>{shortDayLabel(windowStart, intlLocale)}</span>
-          <span className={styles.sparklineAxisSelected}>{shortDayLabel(selectedDate, intlLocale)}</span>
-          <span>{shortDayLabel(windowEnd, intlLocale)}</span>
+          {[windowStart, windowMiddle, windowEnd].map((date, index) => (
+            <span key={index} className={date === selectedDate ? styles.sparklineAxisSelected : undefined}>
+              {date === null ? "" : shortDayLabel(date, intlLocale)}
+            </span>
+          ))}
         </div>
       )}
         </div>
@@ -378,15 +380,15 @@ export const NutritionProgressStrip = memo(function NutritionProgressStrip({
               className={styles.goalBlock}
               title={hasCaloriesToday
                 ? (uk
-                  ? `Спожито ${formatMetric(Math.round(caloriesKcal), intlLocale)} із ${formatMetric(Math.round(calorieGoal), intlLocale)} kcal (${pctRaw}% денної цілі)`
-                  : `Consumed ${formatMetric(Math.round(caloriesKcal), intlLocale)} of ${formatMetric(Math.round(calorieGoal), intlLocale)} kcal (${pctRaw}% of daily goal)`)
+                  ? `Спожито ${formatMetric(Math.round(caloriesKcal), intlLocale)} із ${formatMetric(Math.round(calorieGoal), intlLocale)} ${unitLabel("kcal", uk)} (${pctRaw}% денної цілі)`
+                  : `Consumed ${formatMetric(Math.round(caloriesKcal), intlLocale)} of ${formatMetric(Math.round(calorieGoal), intlLocale)} ${unitLabel("kcal", uk)} (${pctRaw}% of daily goal)`)
                 : (uk
-                  ? `Денна ціль: ${formatMetric(Math.round(calorieGoal), intlLocale)} kcal · за вибраний день записів немає`
-                  : `Daily goal: ${formatMetric(Math.round(calorieGoal), intlLocale)} kcal · no entries on this day`)}
+                  ? `Денна ціль: ${formatMetric(Math.round(calorieGoal), intlLocale)} ${unitLabel("kcal", uk)} · за вибраний день записів немає`
+                  : `Daily goal: ${formatMetric(Math.round(calorieGoal), intlLocale)} ${unitLabel("kcal", uk)} · no entries on this day`)}
             >
               <div className={styles.goalHeader}>
                 <span>
-                  {uk ? "Ціль" : "Goal"} · {formatMetric(Math.round(calorieGoal), intlLocale)} kcal
+                  {uk ? "Ціль" : "Goal"} · {formatMetric(Math.round(calorieGoal), intlLocale)} {unitLabel("kcal", uk)}
                 </span>
                 <strong data-over={overGoal ? "true" : undefined}>
                   {hasCaloriesToday ? (
@@ -500,7 +502,7 @@ export const SleepPhasesBar = memo(function SleepPhasesBar({
         <span className={styles.sleepBarReadout}>
           {activeSegment
             ? `${labelFor(activeSegment.key)} · ${formatDurationMinutes(activeSegment.minutes, sleepLocale)} (${Math.round(activeSegment.percent)}%)`
-            : (uk ? "Структура сну (наведи на фазу)" : "Sleep architecture (hover a phase)")}
+            : (uk ? "Структура сну · натисніть на фазу" : "Sleep stages · press a stage")}
         </span>
       </div>
       <div className={styles.sleepTrack} role="group" aria-label={uk ? "Шкала фаз сну" : "Sleep stages bar"}>
@@ -516,6 +518,7 @@ export const SleepPhasesBar = memo(function SleepPhasesBar({
             aria-label={`${labelFor(segment.key)}: ${formatDurationMinutes(segment.minutes, sleepLocale)} (${Math.round(segment.percent)}%)`}
             onMouseEnter={() => setActiveKey(segment.key)}
             onFocus={() => setActiveKey(segment.key)}
+            onClick={() => setActiveKey(segment.key)}
             onBlur={() => setActiveKey(null)}
           />
         ))}

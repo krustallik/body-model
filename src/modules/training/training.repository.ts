@@ -904,12 +904,9 @@ export class TrainingRepository {
     return this.programs.createProgramWithVersion(input);
   }
 
-  updateProgramWithNewVersion(input: {
-    programId: number;
-    profileId: number;
-    name?: string;
-    exercises?: OrderedProgramExerciseWrite[];
-  }): Promise<TrainingProgramDto | null> {
+  updateProgramWithNewVersion(
+    input: Parameters<TrainingProgramRepository["updateProgramWithNewVersion"]>[0],
+  ): Promise<TrainingProgramDto | null> {
     return this.programs.updateProgramWithNewVersion(input);
   }
 

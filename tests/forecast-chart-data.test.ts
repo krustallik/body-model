@@ -146,7 +146,7 @@ describe("forecast chart data", () => {
   it("preserves date-only strings and supports short and long forecast horizons", () => {
     expect(addCalendarDays("2026-03-28", 1)).toBe("2026-03-29");
     expect(formatForecastChartValue(78.64, "en")).toBe("78.6 kg");
-    expect(formatForecastChartValue([77.24, 80.84], "uk")).toBe("77,2–80,8 kg");
+    expect(formatForecastChartValue([77.24, 80.84], "uk")).toBe("77,2–80,8 кг");
     expect(formatForecastChartValue(Number.NaN, "en")).toBeNull();
     for (const horizon of [7, 365]) {
       const dates = Array.from({ length: horizon }, (_, index) => day(addCalendarDays("2026-01-01", index + 1)));

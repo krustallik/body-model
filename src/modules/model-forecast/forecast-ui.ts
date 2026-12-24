@@ -74,7 +74,7 @@ export function formatDate(date: string, options?: Intl.DateTimeFormatOptions, l
 }
 
 export function formatValue(value: number, unit: "kg" | "kcal" = "kg", locale: Locale = "en"): string {
-  return `${new Intl.NumberFormat(locale === "uk" ? "uk-UA" : "en-US", { maximumFractionDigits: unit === "kg" ? 1 : 0 }).format(value)} ${unit}`;
+  return `${new Intl.NumberFormat(locale === "uk" ? "uk-UA" : "en-US", { maximumFractionDigits: unit === "kg" ? 1 : 0 }).format(value)} ${locale === "uk" ? (unit === "kg" ? "кг" : "ккал") : unit}`;
 }
 
 export function summarizeEndpoint(result: ForecastResult, metric: ForecastMetric): PredictiveSummary | null {
@@ -91,7 +91,7 @@ export function forecastAccuracyEvidence(locale: Locale = "en"): {
   return locale === "uk" ? {
     status: "not-validated",
     title: "Точність прогнозу ще недостатньо перевірена",
-    detail: "BodyCast поки не зберігає незмінні прогнози на момент їх видачі. Історичні replay є counterfactual перевірками, а не виміром точності вже показаних прогнозів.",
+    detail: "BodyCast не зберігає прогноз у тому вигляді, у якому він був показаний. Перевірка на минулих днях рахує прогноз заново, тому не показує точності вже виданих прогнозів.",
   } : {
     status: "not-validated",
     title: "Forecast accuracy is not yet sufficiently validated",

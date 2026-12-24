@@ -2,6 +2,7 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { addCalendarDays } from "@/modules/days/calendar-range";
+import { formatCalendarDay } from "@/modules/days/metric-format";
 import styles from "./dashboard-date-picker.module.css";
 
 function parseIsoDate(date: string): { year: number; month: number; day: number } {
@@ -106,6 +107,8 @@ export const DashboardDatePicker = memo(function DashboardDatePicker({
   const cells = useMemo(() => buildMonthGrid(viewYear, viewMonth, todayDate), [todayDate, viewMonth, viewYear]);
   const weekdays = uk ? WEEKDAYS_UK : WEEKDAYS_EN;
 
+  const dayLabel = (date: string) => formatCalendarDay(date, intlLocale);
+
   const toggleOpen = () => {
     if (!open) {
       const parsed = parseIsoDate(selectedDate);
@@ -127,7 +130,7 @@ export const DashboardDatePicker = memo(function DashboardDatePicker({
           type="button"
           className={styles.stepButton}
           aria-label={uk ? "Попередній день" : "Previous day"}
-          title={uk ? `Попередній день (${addCalendarDays(selectedDate, -1)})` : `Previous day (${addCalendarDays(selectedDate, -1)})`}
+          title={uk ? `Попередній день (${dayLabel(addCalendarDays(selectedDate, -1))})` : `Previous day (${dayLabel(addCalendarDays(selectedDate, -1))})`}
           onClick={() => onSelectDate(addCalendarDays(selectedDate, -1))}
         >
           ‹
@@ -137,8 +140,8 @@ export const DashboardDatePicker = memo(function DashboardDatePicker({
           className={styles.dateTrigger}
           aria-expanded={open}
           aria-haspopup="dialog"
-          aria-label={uk ? `Вибрати дату (${selectedDate})` : `Pick date (${selectedDate})`}
-          title={uk ? `Відкрити календар і вибрати дату (зараз: ${selectedDate})` : `Open calendar to pick any date (current: ${selectedDate})`}
+          aria-label={uk ? `Вибрати дату (${dayLabel(selectedDate)})` : `Pick date (${dayLabel(selectedDate)})`}
+          title={uk ? `Відкрити календар і вибрати дату (зараз: ${dayLabel(selectedDate)})` : `Open calendar to pick any date (current: ${dayLabel(selectedDate)})`}
           onClick={toggleOpen}
         >
           <svg
@@ -158,7 +161,7 @@ export const DashboardDatePicker = memo(function DashboardDatePicker({
             <line x1="5.2" y1="1.6" x2="5.2" y2="4.2" />
             <line x1="10.8" y1="1.6" x2="10.8" y2="4.2" />
           </svg>
-          <time className={styles.dateText} dateTime={selectedDate}>{selectedDate}</time>
+          <time className={styles.dateText} dateTime={selectedDate}>{dayLabel(selectedDate)}</time>
         </button>
         <button
           type="button"
@@ -166,7 +169,7 @@ export const DashboardDatePicker = memo(function DashboardDatePicker({
           aria-label={uk ? "Наступний день" : "Next day"}
           title={isViewingToday
             ? (uk ? "Сьогодні — остання доступна дата" : "Today is the latest available date")
-            : (uk ? `Наступний день (${addCalendarDays(selectedDate, 1)})` : `Next day (${addCalendarDays(selectedDate, 1)})`)}
+            : (uk ? `Наступний день (${dayLabel(addCalendarDays(selectedDate, 1))})` : `Next day (${dayLabel(addCalendarDays(selectedDate, 1))})`)}
           disabled={isViewingToday}
           onClick={() => onSelectDate(addCalendarDays(selectedDate, 1))}
         >
@@ -230,9 +233,9 @@ export const DashboardDatePicker = memo(function DashboardDatePicker({
                   data-today={isToday ? "true" : undefined}
                   data-selected={isSelected ? "true" : undefined}
                   title={cell.disabled
-                    ? (uk ? `${cell.date} — майбутня дата` : `${cell.date} — future date`)
-                    : `${cell.date}${isToday ? (uk ? " · Сьогодні" : " · Today") : ""}${hasWorkout ? (uk ? " · Є тренування" : " · Workout recorded") : ""}`}
-                  aria-label={cell.date}
+                    ? (uk ? `${dayLabel(cell.date)}, майбутня дата` : `${dayLabel(cell.date)}, future date`)
+                    : `${dayLabel(cell.date)}${isToday ? (uk ? " · Сьогодні" : " · Today") : ""}${hasWorkout ? (uk ? " · Є тренування" : " · Workout recorded") : ""}`}
+                  aria-label={dayLabel(cell.date)}
                   aria-pressed={isSelected}
                   onClick={() => pickDate(cell.date)}
                 >

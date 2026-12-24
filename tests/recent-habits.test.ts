@@ -132,6 +132,8 @@ describe("summarizeRecentHabits", () => {
     const result = summarizeRecentHabits(Array.from({ length: 10 }, () => day()));
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
-    expect(result.plan).toMatchObject({ strengthDaysPerWeek: 0, strengthTrainingMinutes: 0, otherTrainingDaysPerWeek: 0, plannedWork: false, workDaysPerWeek: 0 });
+    expect(result.plan).toMatchObject({ strengthDaysPerWeek: 0, strengthTrainingMinutes: 0, otherTrainingDaysPerWeek: 0, plannedWork: false });
+    // A value the saved-settings check accepts; it has no effect while plannedWork is off.
+    expect(result.plan.workDaysPerWeek).toBeGreaterThanOrEqual(1);
   });
 });

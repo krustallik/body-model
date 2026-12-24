@@ -582,7 +582,7 @@ describe("GoalClient interaction", () => {
     await waitFor(() => {
       expect(screen.getByText("Recommended nutrition")).toBeTruthy();
     });
-    expect(screen.getByText(/Calories selected by the solver/)).toBeTruthy();
+    expect(screen.getByText(/Calories for your goal/)).toBeTruthy();
     expect(screen.getByText(/Protein is based on fat-free mass of 64 kg/i)).toBeTruthy();
     expect(screen.queryByText(/not account for body composition/i)).toBeNull();
     expect(screen.getByText("2,100")).toBeTruthy();
@@ -941,7 +941,7 @@ describe("GoalClient interaction", () => {
     const work = Object.values(schedule.byDate).flatMap((day) => day.occupation ?? []);
     expect(work.length).toBeGreaterThan(0);
     expect(work[0]).toMatchObject({ category: "standingLight", durationHours: 8, breakDurationHours: 1 });
-    expect(screen.getByText(/Calories selected by the solver/)).toBeTruthy();
+    expect(screen.getByText(/Calories for your goal/)).toBeTruthy();
   });
 
   it.each([

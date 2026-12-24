@@ -9,6 +9,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import type { ProgramExerciseDto, ProgramVersionSummaryDto, TrainingProgramDto, TrainingProgramSummaryDto } from "./training.types";
 import type { ResistanceType } from "./training.constants";
+import { ProgramChangedError } from "./training.errors";
 
 export const programExerciseSelect = {
   id: true,
@@ -190,6 +191,7 @@ export class TrainingProgramRepository {
     profileId: number;
     name?: string;
     exercises?: OrderedProgramExerciseWrite[];
+    baseVersionId?: number;
   }): Promise<TrainingProgramDto | null> {
     const profileId = requireProfileId(input.profileId);
 
@@ -221,6 +223,9 @@ export class TrainingProgramRepository {
         },
       });
       if (!existing) return null;
+      if (input.baseVersionId !== undefined && existing.currentVersionId !== null && existing.currentVersionId !== input.baseVersionId) {
+        throw new ProgramChangedError(existing.currentVersionId);
+      }
 
       const nextName = input.name ?? existing.name;
       const nextExercises =

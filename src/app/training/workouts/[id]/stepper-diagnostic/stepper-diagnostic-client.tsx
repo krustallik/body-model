@@ -36,26 +36,26 @@ function hasIntervalEvidence(value: StepperWorkoutDiagnosticV7["bracketedSteps"]
  */
 function selectedEnergyText(source: StepperWorkoutDiagnosticV7["activeEnergyResolution"]["selected"]["source"], uk: boolean): string {
   if (source === "hr-calibrated-ms100") {
-    return uk ? "Оцінка BodyCast (HR-калібрування MS100)" : "BodyCast estimate (MS100 HR calibration)";
+    return uk ? "Оцінка BodyCast за вашим пульсом" : "BodyCast estimate (MS100 HR calibration)";
   }
   if (source === "mechanical-ms100") {
     return uk ? "Механічна оцінка BodyCast (не Garmin)" : "BodyCast mechanical estimate (not Garmin)";
   }
   if (source === "device-active-energy-fallback") {
-    return uk ? "Оцінка пристрою Garmin · fallback" : "Garmin device estimate · fallback";
+    return uk ? "Оцінка годинника Garmin" : "Garmin device estimate · fallback";
   }
   return uk ? "Енергія недоступна" : "Energy unavailable";
 }
 
 function selectedEnergyNote(source: StepperWorkoutDiagnosticV7["activeEnergyResolution"]["selected"]["source"], uk: boolean): string {
   if (source === "hr-calibrated-ms100") return uk
-    ? "Діагностика default v7: часово зважений HR–VO₂ з персональної MS100 калібровки замінює механічну оцінку. Це не Garmin active kcal і не staged selection-v1."
+    ? "Калорії пораховано за пульсом і вашим калібруванням на степері MS100. Це точніше, ніж розрахунок лише за кроками. Числа Garmin показані окремо."
     : "Default v7 diagnostic: a time-weighted HR–VO₂ reading from personal MS100 calibration replaces the mechanical estimate. This is not Garmin active kcal and not staged selection-v1.";
   if (source === "mechanical-ms100") return uk
-    ? "Механічна оцінка BodyCast за кроками, масою та припущеннями MS100. Це той самий клас джерела, що bodycast-stepper-mechanical в історії; Garmin active kcal показані окремо і не змішуються."
+    ? "Калорії пораховано за кроками, вагою тіла й висотою сходинки MS100. Числа Garmin показані окремо й сюди не входять."
     : "BodyCast mechanical estimate from steps, mass, and MS100 assumptions. Same source class as bodycast-stepper-mechanical in history; Garmin active kcal are shown separately and are not mixed in.";
   if (source === "device-active-energy-fallback") return uk
-    ? "BodyCast не зміг оцінити енергію; production використав активні ккал пристрою Garmin як fallback (garmin-fallback / device estimate)."
+    ? "BodyCast не зміг порахувати калорії сам, тому взято активні ккал з годинника Garmin."
     : "BodyCast could not estimate energy; production used Garmin device active kcal as fallback (garmin-fallback / device estimate).";
   return uk ? "Немає даних для оцінки BodyCast або енергії пристрою." : "Neither a BodyCast estimate nor device energy is available.";
 }
@@ -168,7 +168,7 @@ export function StepperDiagnosticClient({ workoutId }: { workoutId: string }) {
           return;
         }
         setError(code === "not_found" ? (uk ? "Тренування не знайдено." : "Workout not found.")
-          : code === "not_stair_workout" ? (uk ? "Це тренування не належить до Stair Climbing." : "This workout is not a Stair Climbing event.")
+          : code === "not_stair_workout" ? (uk ? "Це тренування не на степері." : "This workout is not a Stair Climbing event.")
             : (uk ? "Не вдалося завантажити діагностику." : "Could not load diagnostics."));
       })
       .finally(() => { if (active) setLoading(false); });
@@ -230,7 +230,7 @@ export function StepperDiagnosticClient({ workoutId }: { workoutId: string }) {
             </dl>
           </Section>
 
-          <Section title={uk ? "Активна енергія" : "Active energy"} subtitle={uk ? "HR оцінка застосовується лише з персональною калібровкою MS100; Garmin наведений окремо" : "HR affects the estimate only with personal MS100 calibration; Garmin is shown separately"}>
+          <Section title={uk ? "Активна енергія" : "Active energy"} subtitle={uk ? "Пульс впливає на оцінку лише з вашим калібруванням MS100; числа Garmin показані окремо" : "HR affects the estimate only with personal MS100 calibration; Garmin is shown separately"}>
             <div className={styles.statusRow}>
               <span className={diagnostic.activeEnergyResolution.selected.source === "hr-calibrated-ms100" ? styles.badgeSuccess : diagnostic.activeEnergyResolution.selected.source === "none" ? styles.badgeMuted : styles.badgeWarning}>
                 {selectedEnergyText(diagnostic.activeEnergyResolution.selected.source, uk)}
@@ -271,11 +271,11 @@ export function StepperDiagnosticClient({ workoutId }: { workoutId: string }) {
           <Section title={uk ? "Пульс" : "Heart rate"} subtitle={uk ? "Статистика описує лише наявні зразки; це не середній пульс за часом" : "Statistics describe observed samples only; this is not a time-weighted mean"} icon={<HeartPulseInlineIcon />}>
             <div className={styles.statusRow}><span className={hr?.availability === "loaded" ? styles.badgeInfo : styles.badgeMuted}>{hr?.availability === "loaded" ? (uk ? "Завантажено" : "Loaded") : (uk ? "Недоступно" : "Unavailable")}</span></div>
             <dl className={styles.fieldGrid}>
-              <Field label={uk ? "Середнє спостережених зразків · bpm" : "Observed sample mean · bpm"}>{hr?.summary === null || hr?.summary === undefined ? "—" : <NumberValue value={hr.summary.sampleMeanBpm} intlLocale={intlLocale} />}</Field>
-              <Field label={uk ? "Максимум серед зразків · bpm" : "Maximum observed · bpm"}>{hr?.summary === null || hr?.summary === undefined ? "—" : <NumberValue value={hr.summary.maxObservedBpm} intlLocale={intlLocale} />}</Field>
+              <Field label={uk ? "Середнє серед вимірів · уд/хв" : "Observed sample mean · bpm"}>{hr?.summary === null || hr?.summary === undefined ? "—" : <NumberValue value={hr.summary.sampleMeanBpm} intlLocale={intlLocale} />}</Field>
+              <Field label={uk ? "Максимум серед вимірів · уд/хв" : "Maximum observed · bpm"}>{hr?.summary === null || hr?.summary === undefined ? "—" : <NumberValue value={hr.summary.maxObservedBpm} intlLocale={intlLocale} />}</Field>
             </dl>
             {topology === null || topology === undefined ? (
-              <p className={styles.muted}>{uk ? "Топологія зразків недоступна." : "Sampling topology is unavailable."}</p>
+              <p className={styles.muted}>{uk ? "Немає даних про те, як часто мірявся пульс." : "Sampling topology is unavailable."}</p>
             ) : (
               <div className={styles.topology}>
                 <div className={styles.topologyRow}><strong>{uk ? "Охоплений зразками проміжок" : "Sampled span"}</strong><Interval value={topology.sampledSpan} intlLocale={intlLocale} uk={uk} /></div>

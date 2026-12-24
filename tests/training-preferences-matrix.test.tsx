@@ -198,7 +198,7 @@ describe("Training pages across all health-sync preference combinations", () => 
     await user.click(within(dialog).getByRole("button", { name: "Закрити вікно старту" }));
 
     // Day modal hides Garmin match badge, reconciliation notices, and "+ Додати степер".
-    const dayBtn = await screen.findByRole("button", { name: /2026-11-22: Тягни/i });
+    const dayBtn = await screen.findByRole("button", { name: /22 лист\. 2026 р\.: Тягни/i });
     await user.click(dayBtn);
     const dayModal = await screen.findByRole("dialog");
     expect(within(dayModal).getByRole("link", { name: "Тягни" })).toBeTruthy();

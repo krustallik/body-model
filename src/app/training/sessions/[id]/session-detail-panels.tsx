@@ -7,6 +7,7 @@ import {
   SESSION_STATUS,
 } from "@/modules/training/training.constants";
 import { setExecutionOverrideReadSchema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
+import { formatWithUnit } from "@/modules/days/metric-format";
 import type { summarizeLiveSessionPace } from "@/modules/training/session-pace";
 import type { MatchCandidateDto, StrengthSessionDto } from "@/modules/training/training.types";
 import { resolveExerciseImageSrc } from "../../exercise-images";
@@ -22,6 +23,7 @@ import {
   setCompletionTimestampIso,
 } from "../../training-labels";
 import styles from "../../training.module.css";
+import { workoutTypeLabel } from "@/modules/days/workout-type-label";
 
 // Stateless presentation panels for the completed/live session detail page.
 // Mutation state, request lifecycle and event ordering stay in SessionClient;
@@ -88,7 +90,7 @@ export function SessionSourcesPanel({
       </div>
       <div className={`${styles.panelBody} ${styles.sectionSplit}`}>
         <section>
-          <h3>{uk ? "Запис щоденника (web)" : "Diary entry (web)"}</h3>
+          <h3>{uk ? "Запис у щоденнику" : "Diary entry (web)"}</h3>
           <dl className={styles.metaGrid}>
             <div>
               <dt>{uk ? "Статус" : "Status"}</dt>
@@ -116,11 +118,11 @@ export function SessionSourcesPanel({
               </div>
             )}
             <div>
-              <dt>{uk ? "Звичайний тоннаж" : "Ordinary tonnage"}</dt>
+              <dt>{uk ? "Тоннаж снарядів" : "Tonnage of the weights"}</dt>
               <dd>
                 {session.ordinaryTonnageKg === null
                   ? (uk ? "лише зовнішня вага" : "external weight only")
-                  : `${session.ordinaryTonnageKg} kg`}
+                  : `${formatWithUnit(session.ordinaryTonnageKg, "kg", intlLocale, uk)} ${uk ? "(без ваги тіла; на «Карті тіла» вона врахована)" : "(without body mass; the Body Map includes it)"}`}
               </dd>
             </div>
             <div>
@@ -146,7 +148,7 @@ export function SessionSourcesPanel({
             <dl className={styles.metaGrid}>
               <div>
                 <dt>{uk ? "Тип" : "Type"}</dt>
-                <dd>{session.matchedWorkout.type}</dd>
+                <dd>{workoutTypeLabel(session.matchedWorkout.type, uk)}</dd>
               </div>
               <div>
                 <dt>{uk ? "Інтервал" : "Interval"}</dt>
@@ -175,7 +177,7 @@ export function SessionSourcesPanel({
             </dl>
           ) : (
             <p className={styles.cardMeta}>
-              {uk ? "Немає зіставленого workout з пристрою." : "No matched device workout."}
+              {uk ? "З годинника немає зіставленого тренування." : "No matched device workout."}
             </p>
           )}
         </section>}
@@ -225,7 +227,7 @@ export function SessionMatchPanel({
             {candidates.map((candidate) => (
               <article className={styles.candidateCard} key={candidate.id}>
                 <div>
-                  <strong>{candidate.type}</strong>
+                  <strong>{workoutTypeLabel(candidate.type, uk)}</strong>
                   <p className={styles.cardMeta}>
                     {formatClock(candidate.startAt, intlLocale)}–{formatClock(candidate.endAt, intlLocale)}
                     {candidate.activeEnergyKcal !== null

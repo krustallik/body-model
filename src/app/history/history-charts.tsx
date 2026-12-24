@@ -32,7 +32,7 @@ import {
   type HistoryRange,
 } from "@/modules/days/history-chart-data";
 import { addCalendarDays, todayInCalendarTimeZone } from "@/modules/days/calendar-range";
-import { formatMetric } from "@/modules/days/metric-format";
+import { formatMetric, unitLabel } from "@/modules/days/metric-format";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
 import { HEALTH_SYNC_PREFERENCE_DEFAULTS, type HealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import { HistoryWorkBarChart } from "./history-work-chart";
@@ -90,6 +90,10 @@ export function meanOfPresent(values: ReadonlyArray<number | null | undefined>):
   const present = values.filter((value): value is number => typeof value === "number" && Number.isFinite(value));
   if (present.length === 0) return null;
   return present.reduce((sum, value) => sum + value, 0) / present.length;
+}
+
+function axisNumber(value: unknown, uk: boolean): string {
+  return typeof value === "number" ? formatOneDecimal(value, uk) : String(value);
 }
 
 function formatOneDecimal(value: number, uk: boolean): string {
@@ -363,7 +367,8 @@ const HistoryLineChart = memo(function HistoryLineChart({
               axisLine={false}
               width={64}
               domain={["auto", "auto"]}
-              unit={!dualAxis && leftAxisSeries?.unit && leftAxisSeries.unit.length <= 4 ? ` ${leftAxisSeries.unit}` : undefined}
+              tickFormatter={(value) => axisNumber(value, uk)}
+              unit={!dualAxis && leftAxisSeries?.unit && leftAxisSeries.unit.length <= 5 ? ` ${leftAxisSeries.unit}` : undefined}
             />
             {dualAxis && (
               <YAxis
@@ -374,6 +379,7 @@ const HistoryLineChart = memo(function HistoryLineChart({
                 axisLine={false}
                 width={64}
                 domain={["auto", "auto"]}
+                tickFormatter={(value) => axisNumber(value, uk)}
                 unit={undefined}
               />
             )}
@@ -600,7 +606,7 @@ export const HistoryCharts = memo(function HistoryCharts({
 
   const bodyFatRows = bodyFat.rows as Array<Record<string, unknown>>;
   const allBodyFatSeries: Series[] = useMemo(() => [
-    { key: "weightKg", label: uk ? "Вага" : "Weight", unit: "kg", color: "#4db890", yAxisId: "left" },
+    { key: "weightKg", label: uk ? "Вага" : "Weight", unit: unitLabel("kg", uk), color: "#4db890", yAxisId: "left" },
     { key: "scaleBodyFatPercent", label: uk ? "Жир з ваги" : "Scale body fat", unit: "%", color: "#b45f45", yAxisId: "right", dot: false },
     ...bodyFat.modelSegmentIndexes.map((index, position) => ({
       key: `modelBodyFat${index}`,
@@ -673,10 +679,10 @@ export const HistoryCharts = memo(function HistoryCharts({
   const movementSeries = useMemo(() => {
     const list: Series[] = [];
     if (showWalkingDistance) {
-      list.push({ key: "walkingDistanceKm", label: uk ? "Ходьба" : "Walking", unit: "km", color: "#168ca3", yAxisId: showTraining ? "left" : undefined });
+      list.push({ key: "walkingDistanceKm", label: uk ? "Ходьба" : "Walking", unit: unitLabel("km", uk), color: "#168ca3", yAxisId: showTraining ? "left" : undefined });
     }
     if (showTraining) {
-      list.push({ key: "totalWorkoutMinutes", label: uk ? "Тренування" : "Training", unit: "min", color: "#bf5b45", yAxisId: showWalkingDistance ? "right" : undefined });
+      list.push({ key: "totalWorkoutMinutes", label: uk ? "Тренування" : "Training", unit: unitLabel("min", uk), color: "#bf5b45", yAxisId: showWalkingDistance ? "right" : undefined });
     }
     return list;
   }, [showTraining, showWalkingDistance, uk]);
@@ -732,13 +738,13 @@ export const HistoryCharts = memo(function HistoryCharts({
             loading={loading}
             icon={<BeatingHeartIcon bpm={restingAverageBpm} title={uk ? "Пульс у спокої за вибраний період" : "Resting heart rate trend"} />}
             title={uk ? "Пульс у спокої" : "Resting heart rate"}
-            description={uk ? "Останнє значення кожного дня · bpm" : "Latest value on each day · bpm"}
+            description={uk ? "Останнє значення кожного дня · уд/хв" : "Latest value on each day · bpm"}
             days={restingChartDays}
             locale={locale}
-            footer={todayAgainstAverageNote({ todayValue: todayRow?.restingHeartRateLatest ?? null, average: restingAverageBpm, unit: "bpm", uk })}
+            footer={todayAgainstAverageNote({ todayValue: todayRow?.restingHeartRateLatest ?? null, average: restingAverageBpm, unit: unitLabel("bpm", uk), uk })}
             series={[
-              { key: "restingHeartRateLatest", label: uk ? "Пульс у спокої" : "Resting HR", unit: "bpm", color: "#b45f45" },
-              { key: "restingAverageBpm", label: uk ? "Середнє за період" : "Period average", unit: "bpm", color: "var(--text-secondary)", strokeWidth: 1, strokeDasharray: "3 4", dot: false },
+              { key: "restingHeartRateLatest", label: uk ? "Пульс у спокої" : "Resting HR", unit: unitLabel("bpm", uk), color: "#b45f45" },
+              { key: "restingAverageBpm", label: uk ? "Середнє за період" : "Period average", unit: unitLabel("bpm", uk), color: "var(--text-secondary)", strokeWidth: 1, strokeDasharray: "3 4", dot: false },
             ]}
           />
         )}
@@ -757,16 +763,16 @@ export const HistoryCharts = memo(function HistoryCharts({
               {
                 key: "caloriesKcal",
                 label: uk ? "Калорії" : "Calories",
-                unit: "kcal",
+                unit: unitLabel("kcal", uk),
                 color: "#e07a2f",
                 yAxisId: "right",
                 strokeWidth: 2.8,
                 strokeDasharray: "7 4",
                 dot: false,
               },
-              { key: "proteinG", label: uk ? "Білки" : "Protein", unit: "g", color: "#d4a017", yAxisId: "left" },
-              { key: "fatG", label: uk ? "Жири" : "Fat", unit: "g", color: "#b45f9b", yAxisId: "left" },
-              { key: "carbsG", label: uk ? "Вуглеводи" : "Carbs", unit: "g", color: "#1aabb8", yAxisId: "left" },
+              { key: "proteinG", label: uk ? "Білки" : "Protein", unit: unitLabel("g", uk), color: "#d4a017", yAxisId: "left" },
+              { key: "fatG", label: uk ? "Жири" : "Fat", unit: unitLabel("g", uk), color: "#b45f9b", yAxisId: "left" },
+              { key: "carbsG", label: uk ? "Вуглеводи" : "Carbs", unit: unitLabel("g", uk), color: "#1aabb8", yAxisId: "left" },
             ]}
           />
         )}
@@ -777,7 +783,7 @@ export const HistoryCharts = memo(function HistoryCharts({
             loading={loading}
             icon={<SleepMoonIcon title={uk ? "Тривалість сну за ночами" : "Nightly sleep duration trend"} />}
             title={uk ? "Тривалість сну" : "Sleep duration"}
-            description={uk ? "Загальний сон за ніч · години (wake date)" : "Total sleep per night · hours (wake date)"}
+            description={uk ? "Загальний сон за ніч · години (за датою пробудження)" : "Total sleep per night · hours (wake date)"}
             days={sleepChartDays}
             locale={locale}
             footer={todayAgainstAverageNote({ todayValue: minutesToHours(todayRow?.sleepMinutes), average: sleepAverageHours, unit: uk ? "год" : "h", uk })}

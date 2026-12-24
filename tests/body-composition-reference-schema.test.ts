@@ -115,4 +115,13 @@ describe("BodyCompositionReferenceMeasurementInputSchema", () => {
       },
     }).success).toBe(false);
   });
+
+  it("refuses more intracellular water than total water on a new report", () => {
+    const withWater = (intracellularWaterL: number) => BodyCompositionReferenceMeasurementInputSchema.safeParse({
+      ...validInput,
+      reportData: { bodyComposition: { totalBodyWaterL: 40 }, water: { intracellularWaterL, segmentalEcwToTbw: {} } },
+    });
+    expect(withWater(60).error?.issues.map(({ path }) => path)).toContainEqual(["reportData", "water", "intracellularWaterL"]);
+    expect(withWater(25).error?.issues.some(({ path }) => path.includes("water")) ?? false).toBe(false);
+  });
 });

@@ -14,6 +14,7 @@ import {
   resolveDashboardSleepForDate,
 } from "@/modules/days/dashboard-presentation";
 import type { DashboardDto } from "@/modules/days/dashboard.types";
+import { computePeriodAverages } from "@/app/history/history-period-summary";
 
 function dashboard(overrides: Partial<DashboardDto> = {}): DashboardDto {
   return {
@@ -283,5 +284,23 @@ describe("dashboard recent-day presentation", () => {
       selectedDate: "2026-12-23",
       scaleBodyFatPercent: null,
     })).toEqual({ value: null, source: "none" });
+  });
+
+  it("keeps today, which is not over yet, out of the food and step means", () => {
+    const days = [
+      { date: "2026-12-22", caloriesKcal: 2000, steps: 8000, weightKg: 80 },
+      { date: "2026-12-23", caloriesKcal: 2200, steps: 10000, weightKg: 81 },
+      { date: "2026-12-24", caloriesKcal: 300, steps: 500, weightKg: 82 },
+    ] as DashboardDto["recentDays"];
+    const calories = buildDashboardSparkline(days, "caloriesKcal", "2026-12-24", undefined, "2026-12-24");
+    expect(calories.average).toBe(2100);
+    expect(calories.deltaFromAverage).toBeNull();
+    expect(buildDashboardSparkline(days, "weightKg", "2026-12-24", undefined, "2026-12-24").average).toBe(80.5);
+
+    const period = computePeriodAverages(days, "2026-12-24");
+    expect(period.caloriesKcal).toBe(2100);
+    expect(period.steps).toBe(9000);
+    expect(period.weightLatestKg).toBe(82);
+    expect(computePeriodAverages(days.slice(2), "2026-12-24").caloriesKcal).toBe(300);
   });
 });

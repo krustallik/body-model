@@ -72,6 +72,7 @@ export function ForecastChart({ result, metric, history, observedWeights = [], l
   historyWindowDays?: number | null;
 }) {
   const uk = locale === "uk";
+  const axisFormat = new Intl.NumberFormat(uk ? "uk-UA" : "en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const latestHistoryDate = [...history.map((day) => day.date), ...observedWeights.map((day) => day.date)]
     .reduce<string | null>((latest, date) => latest === null || date > latest ? date : latest, null);
   const windowStartDate = historyWindowDays && latestHistoryDate
@@ -113,7 +114,7 @@ export function ForecastChart({ result, metric, history, observedWeights = [], l
         <ComposedChart data={rows} margin={{ top: 18, right: 14, bottom: 6, left: 0 }}>
           <CartesianGrid vertical={false} stroke="var(--chart-grid)" />
           <XAxis dataKey="date" tick={<Tick locale={locale} />} minTickGap={48} axisLine={false} tickLine={false} />
-          <YAxis width={52} tickFormatter={(value) => Number(value).toFixed(1)} axisLine={false} tickLine={false} domain={["auto", "auto"]} />
+          <YAxis width={52} tickFormatter={(value) => axisFormat.format(Number(value))} axisLine={false} tickLine={false} domain={["auto", "auto"]} />
           <Tooltip content={(props) => <ForecastTooltip active={props.active} label={props.label} payload={props.payload as readonly TooltipEntry[]} metric={metric} locale={locale} />} />
           {engineeringRange
             ? <Area type="monotone" dataKey="engineeringRangeKg" name={labels.engineeringDescription} fill="var(--band-outer)" stroke="none" connectNulls={false} />

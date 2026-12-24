@@ -107,7 +107,7 @@ export function WorkoutDetailsDialog({
               {workout.executionStatus === "partial" && (
                 <p className={styles.provenanceChip} data-tone="info">
                   <span>{uk ? "Частково виконано" : "Partially completed"}</span>
-                  <small>{uk ? "Збережені сети до скасування тренування." : "Sets were logged before the workout was cancelled."}</small>
+                  <small>{uk ? "Збережені підходи до скасування тренування." : "Sets were logged before the workout was cancelled."}</small>
                 </p>
               )}
               {workout.diaryOnly && (

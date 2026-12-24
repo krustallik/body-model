@@ -5,6 +5,7 @@ import { MODEL_INPUT_LIMITS } from "@/model/constants";
 import { deriveInBodyReportValues, type InBodyReportData } from "@/model/body-composition/inbody-report-data";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import type { BodyCompositionReferenceMeasurementDto } from "@/modules/body-composition/reference-measurement.schema";
+import { unitLabel } from "@/modules/days/metric-format";
 import styles from "./profile.module.css";
 
 const PAGE_SIZE = 4;
@@ -73,12 +74,12 @@ function forecastReadout(
   const derived = deriveInBodyReportValues({ ...measurement, reportData: data });
   const entries: Array<[string, number | null | undefined, string]> = [
     [uk ? "Жирова маса" : "Fat mass", derived.fatMassKg, "kg"],
-    [uk ? "Загальна вода" : "Total body water", composition?.totalBodyWaterL, "L"],
-    [uk ? "Внутрішньоклітинна вода" : "Intracellular water", data?.water?.intracellularWaterL, "L"],
-    [uk ? "Позаклітинна вода" : "Extracellular water", data?.water?.extracellularWaterL, "L"],
+    [uk ? "Загальна вода" : "Total body water", composition?.totalBodyWaterL, uk ? "л" : "L"],
+    [uk ? "Внутрішньоклітинна вода" : "Intracellular water", data?.water?.intracellularWaterL, uk ? "л" : "L"],
+    [uk ? "Позаклітинна вода" : "Extracellular water", data?.water?.extracellularWaterL, uk ? "л" : "L"],
   ];
   return entries.flatMap(([label, value, unit]) => value === undefined || value === null
-    ? [] : [[label, `${formatValue(value, locale)} ${unit}`]]);
+    ? [] : [[label, `${formatValue(value, locale)} ${unitLabel(unit, uk)}`]]);
 }
 
 function measurementError(status: number, body: { error?: string; details?: Array<{ path?: Array<string | number>; message?: string }> }, uk: boolean): string {
@@ -89,6 +90,11 @@ function measurementError(status: number, body: { error?: string; details?: Arra
   }
   if (status === 403 && body.error === "read_only") {
     return uk ? "У деморежимі вимірювання доступні лише для перегляду." : "Measurements are read-only in demo mode.";
+  }
+  if (body.details?.some(({ path }) => path?.includes("water"))) {
+    return uk
+      ? "Вода не сходиться: загальна має дорівнювати сумі внутрішньоклітинної та позаклітинної. Перевірте ці числа у звіті."
+      : "The water values do not add up: the total must equal intracellular plus extracellular. Check them against the report.";
   }
   if (body.details?.length) {
     return uk ? "Перевірте дату, основні значення та узгодженість показників звіту." : "Check the date, required values, and report consistency.";
@@ -207,7 +213,7 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
             value={value}
             onChange={(event) => onChange(event.target.value)}
           />
-          {unit && <span>{unit}</span>}
+          {unit && <span>{unitLabel(unit, uk)}</span>}
         </div>
       </label>
     );
@@ -305,9 +311,9 @@ export function ProfileBodyCompositionReference({ locale }: { locale: "uk" | "en
           <fieldset className={styles.referenceGroup}>
             <legend>{uk ? "Вода для прогнозу" : "Water values for forecasts"}</legend>
             <div className={styles.formGrid}>
-              {numberField(uk ? "Загальна вода" : "Total body water", form.totalBodyWaterL, (value) => updateField("totalBodyWaterL", value), "L", { max: 250 })}
-              {numberField(uk ? "Внутрішньоклітинна вода" : "Intracellular water", form.intracellularWaterL, (value) => updateField("intracellularWaterL", value), "L", { max: 200 })}
-              {numberField(uk ? "Позаклітинна вода" : "Extracellular water", form.extracellularWaterL, (value) => updateField("extracellularWaterL", value), "L", { max: 100 })}
+              {numberField(uk ? "Загальна вода" : "Total body water", form.totalBodyWaterL, (value) => updateField("totalBodyWaterL", value), uk ? "л" : "L", { max: 250 })}
+              {numberField(uk ? "Внутрішньоклітинна вода" : "Intracellular water", form.intracellularWaterL, (value) => updateField("intracellularWaterL", value), uk ? "л" : "L", { max: 200 })}
+              {numberField(uk ? "Позаклітинна вода" : "Extracellular water", form.extracellularWaterL, (value) => updateField("extracellularWaterL", value), uk ? "л" : "L", { max: 100 })}
             </div>
           </fieldset>
 

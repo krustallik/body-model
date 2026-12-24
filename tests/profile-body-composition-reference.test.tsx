@@ -34,8 +34,8 @@ describe("ProfileBodyCompositionReference", () => {
     expect(screen.getByText("Вага")).toBeTruthy();
     expect(screen.getByText("Відсоток жиру")).toBeTruthy();
     expect(screen.queryByText(/невизначеність кількісно не встановлена/)).toBeNull();
-    expect(screen.getByText("17,13 kg")).toBeTruthy();
-    expect(screen.queryByText("63,27 kg")).toBeNull();
+    expect(screen.getByText("17,13 кг")).toBeTruthy();
+    expect(screen.queryByText("63,27 кг")).toBeNull();
   });
 
   it("saves the report header and legacy core values with an empty report payload", async () => {

@@ -18,6 +18,8 @@ import {
   recalculateModelPresentation,
   type RecalculationPublicationStatus,
 } from "@/modules/model-forecast/forecast-ui";
+import { workoutsWord } from "@/i18n/count-word";
+import { unitLabel } from "@/modules/days/metric-format";
 import { ModelCoveragePanel } from "./model-coverage-panel";
 import { summarizeModelStatus } from "./model-status";
 import styles from "./diagnostics.module.css";
@@ -129,17 +131,9 @@ const EMPTY_DIAGNOSTICS: DiagnosticsDto = {
 
 type DiagnosticsRequestError = Error & { code?: string; prerequisites?: { missingProfileFields: string[]; weighInCount: number } };
 
-const number = (value: number | null, digits = 0) => value === null ? "—" : value.toFixed(digits);
-
-/** Ukrainian plural for a workout count: 1 тренування, 2 тренування, 5 тренувань. */
-function workoutCountLabel(count: number, uk: boolean): string {
-  if (!uk) return count === 1 ? "workout" : "workouts";
-  const last = count % 10;
-  const lastTwo = count % 100;
-  return last === 1 && lastTwo !== 11 ? "тренування"
-    : last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14) ? "тренування"
-      : "тренувань";
-}
+const number = (value: number | null, locale: string) => value === null
+  ? "—"
+  : new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(value);
 
 /** Local date and time of the next daily model slot, in the model timezone. */
 function formatScheduledSlot(iso: string, timeZone: string, locale: string): string {
@@ -295,7 +289,7 @@ function refreshStageLabel(stage: string | null, uk: boolean): string | null {
     queued: ["У черзі", "Queued"],
     claimed: ["Почато", "Started"],
     "invalidate-replay-suffix": ["Підготовка діапазону моделі", "Preparing model range"],
-    "active-energy-production-convergence": ["Перерахунок Active Energy", "Recalculating Active Energy"],
+    "active-energy-production-convergence": ["Перерахунок активних калорій", "Recalculating active energy"],
     "active-energy-candidate-refresh": ["Оновлення оцінок навантаження", "Refreshing load estimates"],
     "training-glycogen-demand": ["Оновлення потреб силових тренувань", "Updating strength-training demand"],
     "stepper-glycogen-demand": ["Оновлення потреб крокового тренажера", "Updating stepper demand"],
@@ -722,8 +716,8 @@ export function DiagnosticsClient() {
       </section>
     ) : null}
     {hasCurrentDiagnostics && data && data.unsavedWorkouts && data.unsavedWorkouts.count > 0 && <p className={styles.scheduledNote} role="status">{uk
-      ? `Після збереженої моделі записано ${data.unsavedWorkouts.count} ${workoutCountLabel(data.unsavedWorkouts.count, true)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `: ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} активних ккал з запису`}. Це попередня цифра; у модель вона потрапить після перерахунку.`
-      : `Recorded after the saved model: ${data.unsavedWorkouts.count} ${workoutCountLabel(data.unsavedWorkouts.count, false)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `, ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} active kcal from the record`}. This is a provisional figure; the model includes it after recalculation.`}</p>}
+      ? `Після збереженої моделі записано ${data.unsavedWorkouts.count} ${workoutsWord(data.unsavedWorkouts.count, true)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `: ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} активних ккал з запису`}. Це попередня цифра; у модель вона потрапить після перерахунку.`
+      : `Recorded after the saved model: ${data.unsavedWorkouts.count} ${workoutsWord(data.unsavedWorkouts.count, false)}${data.unsavedWorkouts.activeEnergyKcal === null ? "" : `, ${Math.round(data.unsavedWorkouts.activeEnergyKcal)} active kcal from the record`}. This is a provisional figure; the model includes it after recalculation.`}</p>}
     {hasCurrentDiagnostics && data && data.refreshScheduledFor && <p className={styles.scheduledNote} role="status">{uk
       ? `Перерахунок заплановано на ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; нові дані з’являться тоді.`
       : `Recalculation is scheduled for ${formatScheduledSlot(data.refreshScheduledFor, data.episode.timezone, intlLocale)}; new data appears then.`}</p>}
@@ -760,10 +754,10 @@ export function DiagnosticsClient() {
           <p className={styles.eyebrow}>{uk ? "Оцінка моделі" : "Model estimate"}<HelpTip>{uk ? "Це розрахований внутрішній стан на кінець останнього обробленого дня, а не показ вагів. Ранкове зважування може відрізнятися через воду, їжу в травній системі та звичайну похибку вагів." : "This is the calculated internal state at the end of the latest processed day, not a scale reading. A morning weigh-in can differ because of water, food in the digestive system, and ordinary scale noise."}</HelpTip></p>
           <h2>{uk ? "З чого складається вага моделі" : "What the model’s weight is made of"}</h2>
           <dl className={styles.composition}>
-            <div data-total="true"><dt>{uk ? "Вага моделі" : "Model weight"}</dt><dd>{number(data.currentState.predictedWeightKg, 1)} kg</dd></div>
-            <div><dt>{uk ? "Жир" : "Fat mass"}</dt><dd>{number(data.currentState.fatMassKg, 1)} kg</dd></div>
-            <div><dt>{uk ? "Нежирова тканина" : "Lean tissue"}<HelpTip>{uk ? "Без глікогену й позаклітинної рідини. Це компартмент leanTissueKg моделі Hall/Forbes — не скелетний м’яз і не вся маса без жиру." : "Excluding glycogen and extracellular fluid. This is the Hall/Forbes leanTissueKg compartment, not skeletal muscle and not all fat-free mass."}</HelpTip></dt><dd>{number(data.currentState.leanTissueKg, 1)} kg</dd></div>
-            <div><dt>{uk ? "Глікоген, вода й ECF" : "Glycogen, water & ECF"}<HelpTip>{uk ? "Залишок, що замикає рівняння ваги: вага моделі − жир − нежирова тканина." : "The residual that closes the weight equation: model weight − fat − lean tissue."}</HelpTip></dt><dd>{number(data.currentState.glycogenAndExtracellularFluidMassKg, 1)} kg</dd></div>
+            <div data-total="true"><dt>{uk ? "Вага моделі" : "Model weight"}</dt><dd>{number(data.currentState.predictedWeightKg, intlLocale)} {unitLabel("kg", uk)}</dd></div>
+            <div><dt>{uk ? "Жир" : "Fat mass"}</dt><dd>{number(data.currentState.fatMassKg, intlLocale)} {unitLabel("kg", uk)}</dd></div>
+            <div><dt>{uk ? "Нежирова тканина" : "Lean tissue"}<HelpTip>{uk ? "Без глікогену й позаклітинної рідини. Це частина ваги за моделлю Hall/Forbes, а не лише м’язи й не вся маса без жиру." : "Excluding glycogen and extracellular fluid. This is the Hall/Forbes leanTissueKg compartment, not skeletal muscle and not all fat-free mass."}</HelpTip></dt><dd>{number(data.currentState.leanTissueKg, intlLocale)} {unitLabel("kg", uk)}</dd></div>
+            <div><dt>{uk ? "Глікоген і позаклітинна вода" : "Glycogen, water & ECF"}<HelpTip>{uk ? "Залишок, що замикає рівняння ваги: вага моделі − жир − нежирова тканина." : "The residual that closes the weight equation: model weight − fat − lean tissue."}</HelpTip></dt><dd>{number(data.currentState.glycogenAndExtracellularFluidMassKg, intlLocale)} {unitLabel("kg", uk)}</dd></div>
           </dl>
           {(data.energyWindows || data.experimentalEnergySummary) && <div className={styles.energySummary} aria-label={uk ? "Енерговитрати" : "Energy use"}>
             <div className={styles.energyHead}>
@@ -771,8 +765,8 @@ export function DiagnosticsClient() {
               {data.energyWindows && <div className={styles.periodSwitch} role="group" aria-label={uk ? "Період усереднення" : "Averaging period"}>{([7, 14, 28] as const).map((days) => <button key={days} type="button" aria-pressed={energyWindowDays === days} onClick={() => setEnergyWindowDays(days)}>{days} {uk ? "дн." : "days"}</button>)}</div>}
             </div>
             <dl className={styles.energyMetrics}>
-              <div><dt>{uk ? `Типова підтримка · середнє за ${energy.days} днів` : `Typical maintenance · ${energy.days}-day average`}<HelpTip>{uk ? "Середня добова витрата енергії за ці дні за оцінкою моделі: спокій, рух і перетравлення їжі. Дні без оцінки не враховуються." : "Average daily energy expenditure over these days according to the model: rest, movement, and digestion. Days without an estimate are skipped."}</HelpTip></dt><dd>{energy.maintenance === null ? "—" : `${Math.round(energy.maintenance)} kcal/${uk ? "день" : "day"}`}</dd></div>
-              <div><dt>{uk ? `Витрати у спокої · середнє за ${energy.days} днів` : `Resting expenditure · ${energy.days}-day average`}<HelpTip>{uk ? "Лише витрати у спокої (RMR); без руху й перетравлення їжі." : "The resting component only (RMR); it excludes movement and digestion."}</HelpTip></dt><dd>{energy.resting === null ? "—" : `${Math.round(energy.resting)} kcal/${uk ? "день" : "day"}`}</dd></div>
+              <div><dt>{uk ? `Типова підтримка · середнє за ${energy.days} днів` : `Typical maintenance · ${energy.days}-day average`}<HelpTip>{uk ? "Середня добова витрата енергії за ці дні за оцінкою моделі: спокій, рух і перетравлення їжі. Дні без оцінки не враховуються." : "Average daily energy expenditure over these days according to the model: rest, movement, and digestion. Days without an estimate are skipped."}</HelpTip></dt><dd>{energy.maintenance === null ? "—" : `${new Intl.NumberFormat(intlLocale).format(Math.round(energy.maintenance))} ${uk ? "ккал/день" : "kcal/day"}`}</dd></div>
+              <div><dt>{uk ? `Витрати у спокої · середнє за ${energy.days} днів` : `Resting expenditure · ${energy.days}-day average`}<HelpTip>{uk ? "Лише витрати у спокої (RMR); без руху й перетравлення їжі." : "The resting component only (RMR); it excludes movement and digestion."}</HelpTip></dt><dd>{energy.resting === null ? "—" : `${new Intl.NumberFormat(intlLocale).format(Math.round(energy.resting))} ${uk ? "ккал/день" : "kcal/day"}`}</dd></div>
             </dl>
           </div>}
         </article>

@@ -7,6 +7,7 @@ import { DemoDataBadge } from "@/components/demo-data-badge";
 import { useI18n } from "@/i18n/i18n-provider";
 import type { DailyMetricField } from "@/modules/days/day.types";
 import { isCalendarDate } from "@/modules/days/day.schema";
+import { formatCalendarDay } from "@/modules/days/metric-format";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
 import {
   rangeStartDate,
@@ -73,7 +74,7 @@ const rangeOptions: Array<{ value: HistoryRange; label: string }> = [
 
 function localizedMetricLabel(key: DailyMetricField, uk: boolean): string {
   if (key === "weightKg") return uk ? "Вага (кг)" : "Weight (kg)";
-  if (key === "bodyFatPercent") return uk ? "Жирова маса (%)" : "Body fat (%)";
+  if (key === "bodyFatPercent") return uk ? "Частка жиру (%)" : "Body fat (%)";
   if (key === "caloriesKcal") return uk ? "Калорії (ккал)" : "Calories (kcal)";
   if (key === "proteinG") return uk ? "Білки (г)" : "Protein (g)";
   if (key === "fatG") return uk ? "Жири (г)" : "Fat (g)";
@@ -153,7 +154,7 @@ export function HistoryClient({
   initialPage?: number;
   initialSignalDate?: string;
 } = {}) {
-  const { locale } = useI18n();
+  const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
   const todayDate = localToday();
   const [chartDays, setChartDays] = useState<HistoryChartDay[]>([]);
@@ -350,7 +351,7 @@ export function HistoryClient({
             </div>
             <span className={styles.bandHint}>
               {signalDateExplicit
-                ? (uk ? `Обрана дата: ${signalDate}` : `Selected date: ${signalDate}`)
+                ? (uk ? `Обрана дата: ${formatCalendarDay(signalDate, intlLocale)}` : `Selected date: ${formatCalendarDay(signalDate, intlLocale)}`)
                 : (uk ? "Автоматично показано останні доступні дані" : "Automatically showing latest available data")}
             </span>
           </div>

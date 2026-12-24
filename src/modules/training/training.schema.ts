@@ -95,6 +95,8 @@ export const CreateProgramSchema = z.object({
 export const UpdateProgramSchema = z.object({
   name: z.string().trim().min(1).max(TRAINING_LIMITS.maxProgramNameLength).optional(),
   exercises: z.array(ProgramExerciseInputSchema).min(1).max(TRAINING_LIMITS.maxExercisesPerProgram).optional(),
+  /** The version the editor was opened with. A newer one in the database refuses the save with 409. */
+  baseVersionId: positiveInt.optional(),
 }).strict().refine(
   (value) => value.name !== undefined || value.exercises !== undefined,
   "at least one of name or exercises is required",

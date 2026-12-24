@@ -211,7 +211,7 @@ export function BackfillClient() {
             <h1>{uk ? "Історичні силові" : "Historical strength"}</h1>
             <p className={styles.subpageSubtitle}>
               {uk
-                ? "Garmin workouts без підходів — додайте програму й сети. Джерело Garmin не змінюється."
+                ? "Тренування з годинника Garmin, у яких ще немає підходів. Додайте програму й підходи; дані годинника не змінюються."
                 : "Garmin workouts without sets — attach a program and fill sets. Garmin source stays untouched."}
             </p>
           </div>
@@ -228,7 +228,7 @@ export function BackfillClient() {
               <h2>{uk ? "Фільтр списку" : "List filter"}</h2>
               <p>
                 {uk
-                  ? "Показує лише Garmin workouts без веб-запису"
+                  ? "Показує лише тренування Garmin без запису в щоденнику"
                   : "Show only Garmin workouts that still need a diary"}
               </p>
             </div>
@@ -262,7 +262,7 @@ export function BackfillClient() {
                 <h2>{uk ? "Масове створення записів" : "Bulk create diaries"}</h2>
                 <p>
                   {uk
-                    ? "Крок 1: оберіть workouts нижче → 2: програму → 3: створити. Підходи не вигадуються."
+                    ? "Позначте тренування в списку нижче, оберіть програму й натисніть «Створити». Підходи ви впишете самі."
                     : "Step 1: select workouts below → 2: pick program → 3: create. Sets are never fabricated."}
                 </p>
               </div>
@@ -326,7 +326,7 @@ export function BackfillClient() {
                     <p className={styles.selectHint}>
                       {selected.length === 0
                         ? (uk
-                          ? "Спочатку позначте workouts у списку нижче."
+                          ? "Спочатку позначте тренування у списку нижче."
                           : "Select workouts in the list below first.")
                         : (uk ? "Оберіть програму." : "Pick a program.")}
                     </p>
@@ -337,7 +337,7 @@ export function BackfillClient() {
           </section>
         )}
 
-        <section className={`${styles.panel} ${styles.panelInfo}`} aria-label={uk ? "Історичні workout" : "Historical workouts"}>
+        <section className={`${styles.panel} ${styles.panelInfo}`} aria-label={uk ? "Історичні тренування" : "Historical workouts"}>
           <div className={styles.panelHeader}>
             <div>
               <h2>{uk ? "Силові Garmin" : "Garmin strength"}</h2>
@@ -345,7 +345,7 @@ export function BackfillClient() {
                 {loading
                   ? (uk ? "Завантаження…" : "Loading…")
                   : (uk
-                    ? `${workouts.length} на сторінці · галочка лише для bulk-створення`
+                    ? `${workouts.length} на сторінці · галочка потрібна лише для масового створення`
                     : `${workouts.length} on this page · checkbox is for bulk create only`)}
               </p>
             </div>
@@ -365,7 +365,7 @@ export function BackfillClient() {
               <div className={styles.empty}>
                 <span>{page > 1
                   ? (uk ? "На цій сторінці записів немає. Поверніться назад." : "No workouts on this page. Go back a page.")
-                  : (uk ? "Немає канонічних силових workout." : "No canonical strength workouts.")}</span>
+                  : (uk ? "Силових тренувань з годинника немає." : "No canonical strength workouts.")}</span>
               </div>
             ) : (
               <div className={styles.list}>
@@ -386,7 +386,7 @@ export function BackfillClient() {
                           aria-label={
                             eligible
                               ? (uk ? "Вибрати для масового створення" : "Select for bulk create")
-                              : (uk ? "Уже має запис — недоступно для bulk" : "Already has diary — not bulk-eligible")
+                              : (uk ? "Запис уже є, тому масове створення недоступне" : "Already has diary — not bulk-eligible")
                           }
                           onChange={() => {
                             if (eligible) toggle(workout.workoutId);
@@ -403,7 +403,7 @@ export function BackfillClient() {
                             {" · "}
                             {formatTrainingKcal(workout.activeEnergyKcal, intlLocale) === null
                               ? (uk ? "ккал —" : "kcal —")
-                              : `${formatTrainingKcal(workout.activeEnergyKcal, intlLocale)} ${uk ? "ккал" : "kcal"}`}
+                              : `${formatTrainingKcal(workout.activeEnergyKcal, intlLocale)} ${uk ? "ккал за годинником" : "kcal by the watch"}`}
                           </p>
                           {sameTimeSessionId !== null && (
                             <p className={styles.selectHint}>
@@ -415,7 +415,7 @@ export function BackfillClient() {
                           {workout.linkedSessionId != null && (
                             <p className={styles.selectHint}>
                               {uk
-                                ? `Уже є запис${workout.linkedProgramName ? ` · ${workout.linkedProgramName}` : ""} — bulk недоступний`
+                                ? `Уже є запис${workout.linkedProgramName ? ` · ${workout.linkedProgramName}` : ""}`
                                 : `Diary exists${workout.linkedProgramName ? ` · ${workout.linkedProgramName}` : ""} — not for bulk`}
                             </p>
                           )}

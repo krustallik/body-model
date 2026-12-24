@@ -15,6 +15,7 @@ import { BeatingHeartIcon } from "@/components/dashboard/dashboard-icons";
 import { useI18n } from "@/i18n/i18n-provider";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
+import { formatCalendarDay, unitLabel } from "@/modules/days/metric-format";
 import type { HeartRateDayDto } from "@/modules/days/day.types";
 import styles from "./history.module.css";
 
@@ -130,6 +131,8 @@ export const HeartRateDayChart = memo(function HeartRateDayChart({
     }
   }, [displayedDate, onSelectDate, resolvedFromFallback]);
 
+  const dayLabel = formatCalendarDay(displayedDate, intlLocale);
+  const bpmUnit = unitLabel("bpm", uk);
   const iconBpm = heartRate.avgBpm ?? heartRate.latestBpm;
 
   return (
@@ -144,8 +147,8 @@ export const HeartRateDayChart = memo(function HeartRateDayChart({
           <BeatingHeartIcon
             bpm={iconBpm}
             title={iconBpm !== null
-              ? (uk ? `Пульс за ${displayedDate} · середній ${Math.round(iconBpm)} уд/хв` : `Heart rate on ${displayedDate} · mean ${Math.round(iconBpm)} bpm`)
-              : (uk ? `Пульс за ${displayedDate}` : `Heart rate on ${displayedDate}`)}
+              ? (uk ? `Пульс за ${dayLabel} · середній ${Math.round(iconBpm)} уд/хв` : `Heart rate on ${dayLabel} · mean ${Math.round(iconBpm)} bpm`)
+              : (uk ? `Пульс за ${dayLabel}` : `Heart rate on ${dayLabel}`)}
           />
           <div className={styles.chartHeading}>
             <div className={styles.signalTitleRow}>
@@ -154,8 +157,8 @@ export const HeartRateDayChart = memo(function HeartRateDayChart({
                 <span
                   className={styles.latestFallbackBadge}
                   title={uk
-                    ? `За сьогодні даних ще немає, тому автоматично показано останній доступний день (${displayedDate})`
-                    : `No data for today yet, automatically showing the latest available day (${displayedDate})`}
+                    ? `За сьогодні даних ще немає, тому автоматично показано останній доступний день (${dayLabel})`
+                    : `No data for today yet, automatically showing the latest available day (${dayLabel})`}
                 >
                   {uk ? "Останні дані" : "Latest"}
                 </span>
@@ -182,22 +185,22 @@ export const HeartRateDayChart = memo(function HeartRateDayChart({
           <div className={`${styles.chartCanvasPlaceholder} ${styles.shimmerBlock}`} aria-hidden="true" />
         ) : heartRate.sampleCount === 0 ? (
           <div className={styles.chartEmpty}>
-            {uk ? `За ${displayedDate} даних пульсу немає` : `No heart rate data for ${displayedDate}`}
+            {uk ? `За ${dayLabel} даних пульсу немає` : `No heart rate data for ${dayLabel}`}
           </div>
         ) : (
           <div className={styles.signalContent} key={displayedDate}>
             <dl className={styles.heartRateDayMeta}>
               <div title={uk ? `Середній пульс за всі виміри дня (${heartRate.sampleCount} точок)` : `Mean heart rate across all ${heartRate.sampleCount} samples`}>
                 <dt>{uk ? "Середній" : "Mean"}</dt>
-                <dd>{heartRate.avgBpm === null ? "—" : `${Math.round(heartRate.avgBpm)} bpm`}</dd>
+                <dd>{heartRate.avgBpm === null ? "—" : `${Math.round(heartRate.avgBpm)} ${bpmUnit}`}</dd>
               </div>
               <div title={uk ? "Максимальний зафіксований пульс за день" : "Peak heart rate recorded on this day"}>
                 <dt>{uk ? "Максимальний" : "Maximum"}</dt>
-                <dd>{heartRate.maxBpm === null ? "—" : `${Math.round(heartRate.maxBpm)} bpm`}</dd>
+                <dd>{heartRate.maxBpm === null ? "—" : `${Math.round(heartRate.maxBpm)} ${bpmUnit}`}</dd>
               </div>
               <div title={uk ? "Мінімальний зафіксований пульс за день" : "Lowest heart rate recorded on this day"}>
                 <dt>{uk ? "Мінімальний" : "Minimum"}</dt>
-                <dd>{heartRate.minBpm === null ? "—" : `${Math.round(heartRate.minBpm)} bpm`}</dd>
+                <dd>{heartRate.minBpm === null ? "—" : `${Math.round(heartRate.minBpm)} ${bpmUnit}`}</dd>
               </div>
             </dl>
             <div className={styles.chartCanvas}>
@@ -218,12 +221,12 @@ export const HeartRateDayChart = memo(function HeartRateDayChart({
                     axisLine={false}
                     width={76}
                     domain={["auto", "auto"]}
-                    unit=" bpm"
+                    unit={` ${bpmUnit}`}
                   />
                   <Tooltip
                     contentStyle={tooltipStyle}
                     labelFormatter={(label) => formatClock(String(label), intlLocale)}
-                    formatter={(value) => [`${value} bpm`, uk ? "Пульс" : "Heart rate"]}
+                    formatter={(value) => [`${value} ${bpmUnit}`, uk ? "Пульс" : "Heart rate"]}
                   />
                   <Line
                     type="monotone"

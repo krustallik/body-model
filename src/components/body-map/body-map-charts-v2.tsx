@@ -23,6 +23,14 @@ import {
   type BodyMapWeeklyRhythmPointV2,
 } from "@/modules/training/body-map-stats-v2";
 import styles from "./body-map-stats-panel-v2.module.css";
+import { HelpTip } from "@/components/help-tip";
+
+/** The workout page counts only the plates; here the person's own mass counts too, so the numbers differ. */
+function tonnageMeaning(uk: boolean): string {
+  return uk
+    ? "Вага × повторення разом із вашою вагою у вправах, де ви піднімаєте себе (підтягування, віджимання, присідання). На сторінці тренування показано лише вагу снарядів, тому там число менше."
+    : "Weight × reps, including your own body mass in exercises where you lift yourself (pull-ups, push-ups, squats). The workout page counts only the added weight, so its number is smaller.";
+}
 
 const GRID_COLOR = "#222b28";
 const AXIS_COLOR = "#8b9891";
@@ -69,7 +77,7 @@ export function OverviewTonnageChart({
   return (
     <section className={styles.chartCard} data-testid="bodymap-overview-tonnage-chart">
       <div className={styles.chartHeader}>
-        <h3>{uk ? "Тоннаж і підходи за тренування" : "Tonnage & sets per session"}</h3>
+        <h3>{uk ? "Тоннаж і підходи за тренування" : "Tonnage & sets per session"}<HelpTip>{tonnageMeaning(uk)}</HelpTip></h3>
         <span className={styles.chartHint}>
           {aggregation === "week"
             ? (uk ? "Медіана за тренування · по тижнях" : "Median per session · weekly")
@@ -133,7 +141,7 @@ export function MuscleDistributionBars({
     <section className={styles.chartCard} data-testid="bodymap-muscle-distribution">
       <div className={styles.chartHeader}>
         <h3>{uk ? "Підходи по групах м’язів" : "Sets by muscle group"}</h3>
-        <span className={styles.chartHint}>{uk ? "Натисни м’яз, щоб відкрити вправи" : "Tap a muscle to view exercises"}</span>
+        <span className={styles.chartHint}>{uk ? "Натисніть м’яз, щоб відкрити вправи" : "Tap a muscle to view exercises"}</span>
       </div>
       <div className={styles.barList}>
         {active.map((group) => {
@@ -354,7 +362,7 @@ export function ExerciseVolumeChart({
   return (
     <section className={styles.chartCard} data-testid="bodymap-exercise-volume-chart">
       <div className={styles.chartHeader}>
-        <h3>{uk ? "Об’єм за тренування (тоннаж, підходи, повторення)" : "Session volume (tonnage, sets, reps)"}</h3>
+        <h3>{uk ? "Об’єм за тренування (тоннаж, підходи, повторення)" : "Session volume (tonnage, sets, reps)"}<HelpTip>{tonnageMeaning(uk)}</HelpTip></h3>
         <span className={styles.chartHint}>
           {aggregation === "week"
             ? (uk ? "Медіана за тренування · по тижнях" : "Median per session · weekly")

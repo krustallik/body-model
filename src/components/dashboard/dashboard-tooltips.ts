@@ -3,7 +3,7 @@ import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import type { NutritionTargets } from "@/modules/calorie-diary/nutrition-goals";
 import type { DashboardBodyFatSource, DashboardMacroSplit } from "@/modules/days/dashboard-presentation";
 import type { DailyMetricDto, DailyMetricField } from "@/modules/days/day.types";
-import { formatMetric } from "@/modules/days/metric-format";
+import { formatMetric, formatWithUnit } from "@/modules/days/metric-format";
 import type { TrainingDayEventFact } from "@/modules/days/training-day-fact";
 
 export function workCategoryCopy(category: string, uk: boolean): string {
@@ -50,17 +50,17 @@ export function buildDashboardMetricTooltip(input: {
 }): string {
   const { key, value, uk, intlLocale, weightAverage, stepsAverage, nutritionTargets, macroSplit, selectedDayRecord, workoutEventCount, bodyFatSource } = input;
   if (key === "weightKg") {
-    const avg = weightAverage !== null ? ` · ${uk ? "7д середнє" : "7d avg"}: ${formatMetric(weightAverage, intlLocale)} kg` : "";
+    const avg = weightAverage !== null ? ` · ${uk ? "7д середнє" : "7d avg"}: ${formatWithUnit(weightAverage, "kg", intlLocale, uk)}` : "";
     return uk ? `Вага тіла за вибраний день${avg}` : `Body weight recorded for the selected day${avg}`;
   }
   if (key === "bodyFatPercent") {
     if (bodyFatSource === "inbody-model") {
       return uk
-        ? "Відсоток жирової маси за фізіологічною моделлю на основі вимірів InBody (модель рахується до вчора включно)"
+        ? "Частка жиру в тілі за фізіологічною моделлю на основі вимірів InBody (модель рахується до вчора включно)"
         : "Body fat % from the physiology model calibrated to your InBody measurements (modeled through yesterday)";
     }
     return uk
-      ? "Відсоток жирової маси з ваг за вибраний день"
+      ? "Частка жиру в тілі з ваг за вибраний день"
       : "Scale body fat % recorded for the selected day";
   }
   if (key === "caloriesKcal") {
@@ -68,23 +68,23 @@ export function buildDashboardMetricTooltip(input: {
       ? (uk ? "Щоденник калорій" : "Calorie diary")
       : (uk ? "Синхронізація з телефоном" : "Phone sync");
     const goal = nutritionTargets?.calorieKcal
-      ? ` · ${uk ? "Ціль" : "Goal"}: ${formatMetric(Math.round(nutritionTargets.calorieKcal), intlLocale)} kcal`
+      ? ` · ${uk ? "Ціль" : "Goal"}: ${formatWithUnit(nutritionTargets.calorieKcal, "kcal", intlLocale, uk)}`
       : "";
     return uk ? `Спожиті калорії за день · Джерело: ${source}${goal}` : `Daily calories consumed · Source: ${source}${goal}`;
   }
   if (key === "proteinG") {
     const pct = macroSplit ? ` · ${macroSplit.proteinPct}% ${uk ? "від енергії БЖВ" : "of macro kcal"}` : "";
-    const goal = nutritionTargets?.proteinG ? ` · ${uk ? "Ціль" : "Goal"}: ${formatMetric(Math.round(nutritionTargets.proteinG), intlLocale)} g` : "";
+    const goal = nutritionTargets?.proteinG ? ` · ${uk ? "Ціль" : "Goal"}: ${formatWithUnit(nutritionTargets.proteinG, "g", intlLocale, uk)}` : "";
     return uk ? `Білки за день (4 ккал/г)${pct}${goal}` : `Daily protein (4 kcal/g)${pct}${goal}`;
   }
   if (key === "fatG") {
     const pct = macroSplit ? ` · ${macroSplit.fatPct}% ${uk ? "від енергії БЖВ" : "of macro kcal"}` : "";
-    const goal = nutritionTargets?.fatG ? ` · ${uk ? "Ціль" : "Goal"}: ${formatMetric(Math.round(nutritionTargets.fatG), intlLocale)} g` : "";
+    const goal = nutritionTargets?.fatG ? ` · ${uk ? "Ціль" : "Goal"}: ${formatWithUnit(nutritionTargets.fatG, "g", intlLocale, uk)}` : "";
     return uk ? `Жири за день (9 ккал/г)${pct}${goal}` : `Daily fat (9 kcal/g)${pct}${goal}`;
   }
   if (key === "carbsG") {
     const pct = macroSplit ? ` · ${macroSplit.carbsPct}% ${uk ? "від енергії БЖВ" : "of macro kcal"}` : "";
-    const goal = nutritionTargets?.carbsG ? ` · ${uk ? "Ціль" : "Goal"}: ${formatMetric(Math.round(nutritionTargets.carbsG), intlLocale)} g` : "";
+    const goal = nutritionTargets?.carbsG ? ` · ${uk ? "Ціль" : "Goal"}: ${formatWithUnit(nutritionTargets.carbsG, "g", intlLocale, uk)}` : "";
     return uk ? `Вуглеводи за день (4 ккал/г)${pct}${goal}` : `Daily carbohydrates (4 kcal/g)${pct}${goal}`;
   }
   if (key === "steps") {

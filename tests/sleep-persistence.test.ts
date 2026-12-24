@@ -30,6 +30,7 @@ describe("sleep segment persistence", () => {
         upsert: vi.fn(async () => ({ id: 11 })),
       },
       healthSyncSnapshot: {
+        findFirst: vi.fn(async () => null),
         findMany: vi.fn(async () => []),
         create: vi.fn(async ({ data }: { data: { date: string; receivedAt: Date; syncedAt: Date | null; steps: number | null } }) => ({
           id: 1,
@@ -46,7 +47,7 @@ describe("sleep segment persistence", () => {
         deleteMany: vi.fn(async () => ({ count: 0 })),
         createMany: vi.fn(async () => ({ count: 0 })),
       },
-      heartRateSample: { createMany: vi.fn(async () => ({ count: 0 })) },
+      heartRateSample: { createManyAndReturn: vi.fn(async () => []) },
       restingHeartRateSample: { createMany: vi.fn(async () => ({ count: 0 })) },
       sleepSegment: { createMany },
     };

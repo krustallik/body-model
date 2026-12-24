@@ -65,10 +65,12 @@ function repositoryFixture(existingDates: string[] = [], existingWorkouts: Array
       createMany: vi.fn().mockResolvedValue({ count: 1 }),
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
-    heartRateSample: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    heartRateSample: { createManyAndReturn: vi.fn().mockResolvedValue([]) },
+    modelEpisode: { findMany: vi.fn().mockResolvedValue([]) },
     restingHeartRateSample: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     sleepSegment: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     healthSyncSnapshot: {
+      findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockImplementation(async ({ data }: { data: { date: string; receivedAt: Date; syncedAt: Date | null; steps: number | null } }) => ({
         id: 1,
@@ -138,7 +140,7 @@ describe("Prisma health synchronization repository", () => {
       bpm: { timestamps: ["2026-08-21T08:00:00+02:00"], bpm: [61] },
       bpminpeace: { timestamps: ["2026-08-21T00:00:00+02:00"], bpminpeace: [57] },
     });
-    expect(transaction.heartRateSample.createMany).toHaveBeenCalledWith(expect.objectContaining({
+    expect(transaction.heartRateSample.createManyAndReturn).toHaveBeenCalledWith(expect.objectContaining({
       skipDuplicates: true,
       data: [expect.objectContaining({ date: "2026-08-21", bpm: 61, source: "shortcut" })],
     }));
@@ -543,8 +545,29 @@ describe("Prisma health synchronization repository", () => {
   it("reports whether today's date was updated", async () => {
     const { repository } = repositoryFixture(["2026-08-21"]);
     await expect(repository.syncDay({ date: "2026-08-21" })).resolves.toEqual(
-      { date: "2026-08-21", action: "updated" },
+      { date: "2026-08-21", action: "updated", sourceChanged: false },
     );
+  });
+
+  it("keeps the model current and queues nothing when a sync repeats stored data", async () => {
+    const { repository, transaction } = repositoryFixture(["2026-08-21"]);
+    const job = { findUnique: vi.fn().mockResolvedValue(null), upsert: vi.fn().mockResolvedValue({}) };
+    Object.assign(transaction, { healthSyncRefreshJob: job });
+    transaction.healthSyncSnapshot.findFirst.mockResolvedValue({
+      receivedAt: new Date("2026-08-22T08:00:00.000Z"), syncedAt: null, steps: 100, walkingDistanceKm: 2, weightKg: 70.5,
+    });
+    const metadata = { timezone: "UTC", receivedAt: new Date("2026-08-22T09:00:00.000Z"), syncedAt: null, deferDependentRefresh: true };
+
+    await expect(repository.syncDay({ date: "2026-08-21", weightKg: 70.5 }, {}, metadata))
+      .resolves.toMatchObject({ sourceChanged: false });
+    expect(transaction.healthSyncSnapshot.create).toHaveBeenCalledTimes(1);
+    expect(job.upsert).not.toHaveBeenCalled();
+
+    await expect(repository.syncDay({ date: "2026-08-21", weightKg: 70.9 }, {}, metadata))
+      .resolves.toMatchObject({ sourceChanged: true });
+    expect(job.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ fromDate: "2026-08-21", toDate: "2026-08-21", sourceDates: ["2026-08-21"] }),
+    }));
   });
 
   it("propagates transaction failures", async () => {

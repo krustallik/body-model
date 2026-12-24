@@ -26,6 +26,7 @@ import {
   invalidateStepperMassDependenciesInTransactionV1,
   invalidateWorkoutEnergyInTransactionV1,
 } from "@/modules/activity/active-energy-invalidation";
+import { listDatesDependingOnHeartRateSamples, snapshotChangesModelInputs } from "./health-sync-change-detection";
 import type {
   HealthDayInput,
   HealthMetricSampleInput,
@@ -139,7 +140,7 @@ async function persistActivityIntervals(
   day: HealthDayInput,
   timezone: string,
   profileId: number,
-): Promise<number[]> {
+): Promise<{ stepperWorkoutIds: number[]; changed: boolean }> {
   const seriesByMetric: Array<{
     metric: ActivityMetric;
     series: { starts: string[]; ends: string[]; values: number[] } | undefined;
@@ -148,6 +149,7 @@ async function persistActivityIntervals(
     { metric: "walking-distance-km", series: day.walkingDistanceIntervals },
   ];
 
+  let changed = false;
   const changedStepIntervals: Array<{ startAt: Date; endAt: Date }> = [];
   for (const { metric, series } of seriesByMetric) {
     if (series === undefined) continue;
@@ -158,22 +160,21 @@ async function persistActivityIntervals(
     if (rows.length === 0) continue;
     const existing = await transaction.healthActivityInterval.findMany({
       where: { profileId, date: day.date, metric },
-      select: { startAt: true, endAt: true, value: true, sourceFingerprint: true },
+      select: { startAt: true, endAt: true, sourceFingerprint: true },
       orderBy: [{ startAt: "asc" }, { endAt: "asc" }, { id: "asc" }],
     });
-    const sortFingerprint = (rows: string[][]) => rows.sort((left, right) => left.join("|").localeCompare(right.join("|")));
-    const existingFingerprint = sortFingerprint(existing.map((row) => [
-      row.startAt.toISOString(), row.endAt.toISOString(), row.value.toString(), row.sourceFingerprint,
-    ]));
-    const nextFingerprint = sortFingerprint(rows.map((row) => [
-      row.startAt.toISOString(), row.endAt.toISOString(), row.value.toString(), row.sourceFingerprint,
-    ]));
-    const intervalsUnchanged = JSON.stringify(existingFingerprint) === JSON.stringify(nextFingerprint);
+    // The fingerprint holds the exact received interval. The stored value is
+    // rounded to its column scale, so comparing it would report a change on
+    // every sync of a value with more decimals.
+    const fingerprints = (values: readonly { sourceFingerprint: string }[]) =>
+      JSON.stringify([...new Set(values.map(({ sourceFingerprint }) => sourceFingerprint))].sort());
+    const intervalsUnchanged = fingerprints(existing) === fingerprints(rows);
     if (!intervalsUnchanged && metric === "steps") {
       changedStepIntervals.push(...existing.map(({ startAt, endAt }) => ({ startAt, endAt })));
       changedStepIntervals.push(...rows.map(({ startAt, endAt }) => ({ startAt, endAt })));
     }
     if (!intervalsUnchanged) {
+      changed = true;
       await transaction.healthActivityInterval.deleteMany({ where: { profileId, date: day.date, metric } });
       if (rows.length > 0) {
         await transaction.healthActivityInterval.createMany({ data: rows, skipDuplicates: true });
@@ -191,7 +192,7 @@ async function persistActivityIntervals(
         : { walkingDistanceKm: total ?? 0 },
     });
   }
-  if (changedStepIntervals.length === 0) return [];
+  if (changedStepIntervals.length === 0) return { stepperWorkoutIds: [], changed };
   const starts = changedStepIntervals.map(({ startAt }) => startAt.getTime());
   const ends = changedStepIntervals.map(({ endAt }) => endAt.getTime());
   const workouts = await transaction.workout.findMany({
@@ -204,9 +205,10 @@ async function persistActivityIntervals(
     },
     select: { id: true, startAt: true, endAt: true },
   });
-  return workouts.filter((workout) => changedStepIntervals.some((interval) => (
+  const stepperWorkoutIds = workouts.filter((workout) => changedStepIntervals.some((interval) => (
     interval.startAt < workout.endAt && interval.endAt > workout.startAt
   ))).map(({ id }) => id).sort((left, right) => left - right);
+  return { stepperWorkoutIds, changed };
 }
 
 async function persistMetricSamples(
@@ -578,17 +580,17 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
         durationMs: Math.round(performance.now() - profileLockStartedAt),
         calls: 1,
       });
+      const readGeneration = async () => (await transaction.physiologyV7Lifecycle.findUnique({
+        where: { profileId: this.profileId }, select: { invalidationGeneration: true },
+      }))?.invalidationGeneration ?? null;
+      const generationBefore = await readGeneration();
       // A first-ever sync can reach this transaction before any model write has
       // bootstrapped the lifecycle row. Ensure it exists before arming the
       // durable fence; blockUnifiedPublication intentionally no-ops without it.
       await lifecycle.ensureLifecycle(this.profileId, day.date);
-      // Arm before the raw Health snapshot commits. A process failure while
-      // refreshing dependent reconciliation/shadows must leave publication
-      // blocked until this exact calendar-day chain is retried successfully.
-      await lifecycle.blockUnifiedPublication({ profileId: this.profileId, fromDate: day.date, source: "health", sourceKey: day.date });
       const existing = await transaction.dailyHealthData.findUnique({
         where: { profileId_date: { profileId: this.profileId, date: day.date } },
-        select: { date: true, weightKg: true },
+        select: { date: true, weightKg: true, averageWalkingSpeedKmh: true, strengthTrainingMinutes: true },
       });
 
       const daily = await transaction.dailyHealthData.upsert({
@@ -626,7 +628,7 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
           workoutFeedObserved: workoutFeedPresent ? workoutFeedObserved : undefined,
           rawPayload: jsonValue(rawDay),
         },
-        select: { id: true, weightKg: true },
+        select: { id: true, weightKg: true, averageWalkingSpeedKmh: true, strengthTrainingMinutes: true },
       });
       const metricWeightsBefore = await transaction.healthMetricSample.findMany({
         where: { profileId: this.profileId, date: day.date, metric: "weight-kg", source: APPLE_HEALTH_SHORTCUT_SOURCE },
@@ -647,6 +649,18 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
         select: { id: true, startAt: true, endAt: true },
       });
 
+      const [previousSnapshot, previousWeightSnapshot] = await Promise.all([
+        transaction.healthSyncSnapshot.findFirst({
+          where: { profileId: this.profileId, date: day.date },
+          orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+          select: { receivedAt: true, syncedAt: true, steps: true, walkingDistanceKm: true },
+        }),
+        transaction.healthSyncSnapshot.findFirst({
+          where: { profileId: this.profileId, date: day.date, weightKg: { not: null } },
+          orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
+          select: { weightKg: true },
+        }),
+      ]);
       const createdSnapshot = await transaction.healthSyncSnapshot.create({
         data: {
           profileId: this.profileId,
@@ -728,7 +742,7 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       ];
       const dailyWeightChanged = existing?.weightKg !== daily.weightKg;
 
-      const intervalDependentStepperIds = await persistActivityIntervals(transaction, day, metadata.timezone, this.profileId);
+      const activityIntervals = await persistActivityIntervals(transaction, day, metadata.timezone, this.profileId);
 
       // Reconciliation deletes workouts absent from the incoming feed, so it is
       // safe only when this calendar date was explicitly observed. Missing or
@@ -746,7 +760,7 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       affectedWorkoutIds = [...new Set([
         ...affectedWorkoutIds,
         ...snapshotDependentStepperIds,
-        ...intervalDependentStepperIds,
+        ...activityIntervals.stepperWorkoutIds,
       ])]
         .sort((left, right) => left - right);
       const workoutsAfter = workoutFeedObserved ? await transaction.workout.findMany({
@@ -757,14 +771,6 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       const affectedIdSet = new Set(affectedIds);
       const affectedRows = [...workoutsBefore, ...workoutsAfter, ...stepperWorkouts]
         .filter((row) => affectedIdSet.has(row.id));
-      await invalidateWorkoutEnergyInTransactionV1({
-        tx: transaction,
-        profileId: this.profileId,
-        workoutIds: affectedIds,
-        affectedInstants: affectedRows.flatMap((row) => [row.startAt, row.endAt]),
-        affectedModelDates: [day.date],
-        staleMatchingAliasesOnly: true,
-      });
       // A Health stair/stepper workout change also changes its glycogen demand
       // shadow. Manual stepper writes queue that work; Health writes must queue
       // it too, in this transaction, or the shadow stays stale or orphaned.
@@ -805,11 +811,16 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       const heartRateSamples = sampleRows(this.profileId, daily.id, day.date, day.bpm);
       let affectedStrengthSessionIds: number[] = [];
       let affectedStrengthSessionEventInstants: string[] = [];
+      let heartRateDates: { modelDates: string[]; sourceDates: string[] } = { modelDates: [], sourceDates: [] };
       if (heartRateSamples.length > 0) {
-        const inserted = await transaction.heartRateSample.createMany({ data: heartRateSamples, skipDuplicates: true });
-        if (inserted.count > 0) {
+        // Every packet repeats the whole series; only samples stored now are new input.
+        const inserted = await transaction.heartRateSample.createManyAndReturn({
+          data: heartRateSamples, skipDuplicates: true, select: { timestamp: true, date: true },
+        });
+        if (inserted.length > 0) {
+          heartRateDates = await listDatesDependingOnHeartRateSamples(transaction, this.profileId, inserted);
           const affected = await listStrengthSessionIdsAffectedByHeartRateSamples(
-            transaction, this.profileId, heartRateSamples.map(({ timestamp }) => timestamp),
+            transaction, this.profileId, inserted.map(({ timestamp }) => timestamp),
           );
           affectedStrengthSessionIds = affected.sessionIds;
           affectedStrengthSessionEventInstants = affected.eventInstants;
@@ -846,21 +857,56 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
         }
       }
 
-      if (metadata.deferDependentRefresh) {
+      // A repeated packet stores a new snapshot but leaves the saved model
+      // current. Source triggers advance the generation for every value they
+      // cover; the other checks cover inputs without a trigger.
+      const ownDateChanged = await readGeneration() !== generationBefore
+        || affectedIds.length > 0
+        || weightSourceChanged
+        || activityIntervals.changed
+        || String(existing?.averageWalkingSpeedKmh ?? null) !== String(daily.averageWalkingSpeedKmh ?? null)
+        || String(existing?.strengthTrainingMinutes ?? null) !== String(daily.strengthTrainingMinutes ?? null)
+        || snapshotChangesModelInputs({
+          date: day.date,
+          timezone: metadata.timezone,
+          next: { steps: day.steps ?? null, walkingDistanceKm: day.walkingDistanceKm ?? null, weightKg: day.weightKg ?? null },
+          previous: previousSnapshot === null ? null : {
+            steps: previousSnapshot.steps,
+            walkingDistanceKm: previousSnapshot.walkingDistanceKm === null ? null : Number(previousSnapshot.walkingDistanceKm),
+            timestamp: previousSnapshot.syncedAt ?? previousSnapshot.receivedAt,
+          },
+          previousWeightKg: previousWeightSnapshot?.weightKg ?? null,
+        });
+      const changedModelDates = [...new Set([...(ownDateChanged ? [day.date] : []), ...heartRateDates.modelDates])].sort();
+      const sourceChanged = changedModelDates.length > 0;
+      if (sourceChanged) {
+        await invalidateWorkoutEnergyInTransactionV1({
+          tx: transaction,
+          profileId: this.profileId,
+          workoutIds: affectedIds,
+          affectedInstants: affectedRows.flatMap((row) => [row.startAt, row.endAt]),
+          affectedModelDates: changedModelDates,
+          staleMatchingAliasesOnly: true,
+        });
+        // Armed in the source transaction. A process failure while refreshing
+        // dependent reconciliation/shadows must leave publication blocked until
+        // this exact calendar-day chain is retried successfully.
+        await lifecycle.blockUnifiedPublication({
+          profileId: this.profileId, fromDate: changedModelDates[0]!, source: "health", sourceKey: day.date,
+        });
+      }
+
+      if (metadata.deferDependentRefresh && sourceChanged) {
         const previousJob = await transaction.healthSyncRefreshJob.findUnique({
           where: { profileId: this.profileId },
           select: { fromDate: true, toDate: true, sourceDates: true, weightSourceChangedDates: true },
         });
-        const sourceDates = new Set(previousJob?.sourceDates ?? []);
-        sourceDates.add(day.date);
+        const refreshDates = [day.date, ...changedModelDates, ...heartRateDates.sourceDates].sort();
+        const sourceDates = new Set([...(previousJob?.sourceDates ?? []), ...refreshDates]);
         const changedWeightDates = new Set(previousJob?.weightSourceChangedDates ?? []);
         if (weightSourceChanged) changedWeightDates.add(day.date);
-        const fromDate = previousJob?.fromDate && previousJob.fromDate < day.date
-          ? previousJob.fromDate
-          : day.date;
-        const toDate = previousJob?.toDate && previousJob.toDate > day.date
-          ? previousJob.toDate
-          : day.date;
+        const fromDate = [...sourceDates].sort()[0]!;
+        const toDate = [...sourceDates].sort().at(-1)!;
         await transaction.healthSyncRefreshJob.upsert({
           where: { profileId: this.profileId },
           create: {
@@ -890,6 +936,7 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       return {
         date: day.date,
         action: existing ? "updated" : "created",
+        sourceChanged,
         ...(weightSourceChanged ? { weightSourceChanged: true } : {}),
         ...(affectedWorkoutIds.length > 0 ? { affectedWorkoutIds } : {}),
         ...(affectedStrengthSessionIds.length > 0 ? { affectedStrengthSessionIds } : {}),

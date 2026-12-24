@@ -2,12 +2,13 @@ import { calculateGlycogenAssociatedMassKg, calculateGlycogenAssociatedWaterKg, 
 import { simulateOneDay, type PhysiologicalDailyInput } from "@/model/physiological-simulator";
 import { addCalendarDays, calendarDayIndex } from "@/modules/model-episodes/model-calendar";
 import { SeededRandom, weightedQuantile } from "@/modules/model-recovery/recovery-math";
+import { createForecastPathErrors } from "./forecast-path-errors";
 import { ForecastScenarioEvidenceError } from "./model-forecast.errors";
 import {
   cloneForecastWorkoutActivity,
   filterStrengthWorkoutEvents,
   strengthMinutesForWorkoutActivity,
-  toProductionWorkoutActivity,
+  toForecastWorkoutActivity,
 } from "./forecast-workout-scenario";
 import {
   DEFAULT_FORECAST_CONFIG,
@@ -282,7 +283,7 @@ export function sampleForecastBehaviorPath(input: {
 }
 
 function toPhysiologyInput(date: string, behavior: ForecastBehaviorDay): PhysiologicalDailyInput {
-  const workoutActivity = toProductionWorkoutActivity(behavior.workoutActivity);
+  const workoutActivity = toForecastWorkoutActivity(behavior.workoutActivity);
   return {
     date,
     ...behavior.nutrition,
@@ -370,8 +371,11 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
     : stratifiedResampleIndices(particles.map(({ weight }) => weight), config.pathCount, random);
   const validPaths: PathDay[][] = [];
   const validStartingIndices: number[] = [];
+  const terminalWeightsKg: number[] = [];
   const invalidPathReasons: Record<string, number> = {};
-  for (const startingIndex of startingIndices) {
+  const pathErrors = input.morningWeight ? createForecastPathErrors(input.morningWeight, input.seed, config.pathCount) : null;
+  for (const [pathIndex, startingIndex] of startingIndices.entries()) {
+    const errors = pathErrors?.(pathIndex);
     let state = particles[startingIndex].state;
     const behaviorPath = sampleForecastBehaviorPath({
       scenario: input.scenario,
@@ -385,9 +389,13 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
     });
     const path: PathDay[] = [];
     try {
-      const observedAnchorOffsetKg = input.anchorWeightKg === null || input.anchorWeightKg === undefined
-        ? 0
-        : input.anchorWeightKg - reconstructBodyWeightKg(state);
+      const startWeightKg = errors?.startWeightKg ?? input.anchorWeightKg ?? null;
+      const observedAnchorOffsetKg = startWeightKg === null ? 0 : startWeightKg - reconstructBodyWeightKg(state);
+      const personalization = errors === undefined ? input.personalization : {
+        ...input.personalization,
+        personalOffsetKcalPerDay: input.personalization.personalOffsetKcalPerDay + errors.burnErrorKcalPerDay,
+      };
+      let terminalWeightKg = 0;
       for (let dayIndex = 0; dayIndex < input.horizonDays; dayIndex += 1) {
         const date = addCalendarDays(input.startDate, dayIndex);
         const behavior = behaviorPath[dayIndex];
@@ -396,7 +404,7 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
           parameters: input.parameters,
           day: toPhysiologyInput(date, behavior),
           options: { ecfPolicy: input.ecfPolicy },
-          personalization: input.personalization,
+          personalization,
         });
         if (result.status !== "complete") {
           throw new Error(`incomplete:${result.missingFields.join(",")}`);
@@ -408,8 +416,10 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
         // physiological trajectory instead of changing energy/composition
         // calculations or pretending the observation was a full-day state.
         const glycogenWaterKg = calculateGlycogenAssociatedWaterKg(result.endState.glycogenKg);
+        const dayErrors = errors?.nextDay(behavior.nutrition.caloriesKcal);
+        terminalWeightKg = result.calculations.endWeightKg + observedAnchorOffsetKg + (dayErrors?.bodyWeightKg ?? 0);
         path.push({
-          physiologicalBodyWeightKg: result.calculations.endWeightKg + observedAnchorOffsetKg,
+          physiologicalBodyWeightKg: terminalWeightKg + (dayErrors?.readingNoiseKg ?? 0),
           fatMassKg: result.endState.fatMassKg,
           leanTissueKg: result.endState.leanTissueKg,
           glycogenKg: result.endState.glycogenKg,
@@ -428,6 +438,7 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
         state = result.endState;
       }
       validPaths.push(path);
+      terminalWeightsKg.push(terminalWeightKg);
       validStartingIndices.push(startingIndex);
     } catch (error) {
       const reason = invalidReason(error);
@@ -474,10 +485,10 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
       startingParticleCount: particles.length,
       startingParticleResampling: particles.length === 1 ? "none-single-state" : "stratified",
       uncertaintySources: {
-        initialState: particles.length > 1,
+        initialState: particles.length > 1 || pathErrors !== null,
         futureBehavior: futureBehaviorUncertain,
-        measurement: false,
-        modelParameters: false,
+        measurement: pathErrors !== null,
+        modelParameters: pathErrors !== null,
       },
       ecfPolicy: input.ecfPolicy,
       ecfLimitation: input.ecfPolicy === "hold-ecf"
@@ -501,12 +512,14 @@ export function runForecastWithInternalArtifacts(input: RunForecastInput): Forec
     },
   };
   const initialPhysiologicalBodyWeightKg = empiricalPredictiveSummary(
-    validStartingIndices.map((index) => input.anchorWeightKg ?? reconstructBodyWeightKg(particles[index].state)),
+    validStartingIndices.map((index) => input.morningWeight?.levelKg ?? input.anchorWeightKg
+      ?? reconstructBodyWeightKg(particles[index].state)),
   ).median;
   return {
     result,
     initialPhysiologicalBodyWeightKg,
-    terminalPhysiologicalBodyWeightSamplesKg: validPaths.map((path) => path.at(-1)!.physiologicalBodyWeightKg),
+    // Body weight without the noise of one scale reading: a goal is about the body, not one reading.
+    terminalPhysiologicalBodyWeightSamplesKg: terminalWeightsKg,
   };
 }
 

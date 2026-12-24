@@ -43,7 +43,7 @@ vi.mock("@/i18n/i18n-provider", () => ({
 }));
 
 import { ForecastClient } from "@/app/forecast/forecast-client";
-import { MIN_FORECAST_LOADING_MS } from "@/modules/model-forecast/forecast-ui";
+import { addCalendarDays, localCalendarDate, MIN_FORECAST_LOADING_MS } from "@/modules/model-forecast/forecast-ui";
 import type { ForecastResult } from "@/modules/model-forecast/forecast.types";
 import type { ModelStatusDto } from "@/modules/model-episodes/model-episode.types";
 import { FORECAST_SETTINGS_KEY } from "@/modules/browser-settings/versioned-settings";
@@ -356,7 +356,8 @@ describe("ForecastClient interaction", () => {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
     render(<ForecastClient />);
     await settle();
-    expect(counts.habits).toBe(0);
+    // Read once, only to show what was really eaten next to the plan; the saved plan stays.
+    expect(counts.habits).toBe(1);
     expect((screen.getByRole("spinbutton", { name: /^Energy/ }) as HTMLInputElement).value).toBe("2050");
     await runForecast(user);
     await screen.findByTestId("forecast-chart");
@@ -370,6 +371,39 @@ describe("ForecastClient interaction", () => {
     await user.click(screen.getByRole("button", { name: "Fat" }));
     expect(screen.getByText("Observed fat mass")).toBeTruthy();
     expect(calls).toHaveLength(1);
+  });
+
+  it("sends calorie periods and weekend calories, and shows the plan next to what was eaten", async () => {
+    const { calls } = stubApi({ habits: { ...habitsOk(), intake: { days: 14, averageKcal: 2488, weekdayKcal: 2350, weekendKcal: 2850 } } });
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTimeAsync });
+    render(<ForecastClient />);
+    await settle();
+    expect(screen.queryByRole("button", { name: /Add a period/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Exact daily plan" }));
+    expect(screen.getByRole("table").textContent).toContain("2,850 kcal");
+    expect(screen.getByText(/Lately you ate 588 kcal a day more/)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/^Weekend energy/), { target: { value: "2400" } });
+    await user.click(screen.getByRole("button", { name: /Add a period/ }));
+    const from = screen.getByLabelText("From") as HTMLInputElement;
+    fireEvent.change(from, { target: { value: "" } });
+    expect((screen.getByRole("button", { name: "Run forecast" }) as HTMLButtonElement).disabled).toBe(true);
+    const start = addCalendarDays(localCalendarDate(), 10);
+    fireEvent.change(from, { target: { value: start } });
+    fireEvent.change(screen.getByLabelText(/^Energy from this date/), { target: { value: "2800" } });
+    fireEvent.change(screen.getByLabelText(/^Weekends from this date/), { target: { value: "2801" } });
+    await runForecast(user);
+    const byDate = (calls[0]!.body.scenario as { schedule: { byDate: Record<string, { nutrition?: { caloriesKcal: number } }> } }).schedule.byDate;
+    expect([2800, 2801]).toContain(byDate[start]!.nutrition!.caloriesKcal);
+    expect(Object.values(byDate).some((value) => value.nutrition?.caloriesKcal === 2400)).toBe(true);
+    expect(localStorage.getItem(FORECAST_SETTINGS_KEY)).toContain(start);
+
+    await user.click(screen.getByRole("button", { name: "Remove period 1" }));
+    expect(screen.getByLabelText("From")).toBeTruthy();
+    confirm.mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Remove period 1" }));
+    expect(screen.queryByLabelText("From")).toBeNull();
   });
 
   it("shows the result cards and the period energy, and none of the removed panels", async () => {

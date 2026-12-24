@@ -4,6 +4,7 @@ import { simulateOneDay } from "@/model/physiological-simulator";
 import {
   empiricalPredictiveSummary,
   runForecast,
+  runForecastWithInternalArtifacts,
   sampleForecastBehaviorPath,
   stratifiedResampleIndices,
 } from "@/modules/model-forecast/forecast-engine";
@@ -77,6 +78,39 @@ describe("future forecast engine", () => {
     expect(anchored.dates[0]!.date).toBe("2026-08-23");
     expect(anchored.dates[0]!.physiologicalBodyWeightKg.median)
       .not.toBeCloseTo(unanchored.dates[0]!.physiologicalBodyWeightKg.median, 1);
+  });
+
+  it("widens the range by reading, start and burn errors without moving its middle", () => {
+    const morningWeight = {
+      version: "morning-weight-state-v1" as const, levelKg: 76, levelVarianceKg2: 0.04, gutKgPer1000Kcal: 0.2, gutVariance: 0.01,
+      referenceCaloriesKcal: centralDay.nutrition.caloriesKcal, burnErrorSdKcalPerDay: 100, readingCount: 90,
+      filter: { measurementNoiseVarianceKg2: 0.25, processNoiseVarianceKg2PerDay: 0.01 },
+    };
+    const exact = runForecast(forecastInput({ anchorWeightKg: 76 }));
+    const { result, terminalPhysiologicalBodyWeightSamplesKg: terminal } = runForecastWithInternalArtifacts(
+      forecastInput({ morningWeight, config: { pathCount: 512 } }),
+    );
+    const width = (index: number) => result.dates[index]!.physiologicalBodyWeightKg.p95 - result.dates[index]!.physiologicalBodyWeightKg.p05;
+    for (const index of [0, 13, 29]) {
+      expect(Math.abs(result.dates[index]!.physiologicalBodyWeightKg.median - exact.dates[index]!.physiologicalBodyWeightKg.median)).toBeLessThan(0.05);
+    }
+    // The middle does not depend on how many paths were run.
+    for (const pathCount of [1, 2, 7, 32]) {
+      const few = runForecast(forecastInput({ morningWeight, config: { pathCount } }));
+      expect(few.dates[29]!.physiologicalBodyWeightKg.median).toBeCloseTo(exact.dates[29]!.physiologicalBodyWeightKg.median, 2);
+    }
+    // One reading: about 1.645 standard deviations of 0.25 + 0.04 + 0.01 kg2 on each side.
+    expect(width(0)).toBeGreaterThan(1.6);
+    expect(width(0)).toBeLessThan(2);
+    expect(width(29)).toBeGreaterThan(width(13));
+    expect(width(13)).toBeGreaterThan(width(0));
+    // The goal solver gets the body weight itself, so its spread is narrower than one scale reading.
+    const sd = (values: readonly number[]) => {
+      const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+      return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
+    };
+    expect(sd(terminal) * 2 * 1.645).toBeLessThan(width(29));
+    expect(result.diagnostics.uncertaintySources).toMatchObject({ initialState: true, measurement: true, modelParameters: true });
   });
 
   it("collapses exactly to deterministic physiology for one state and fixed inputs", () => {

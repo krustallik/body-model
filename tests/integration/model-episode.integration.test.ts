@@ -1103,7 +1103,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     expect(first).toEqual(second);
     expect(first).toMatchObject({
       status: "ok", initialStateQuality: "deterministic",
-      forecastVersion: "experimental-forecast-v2", modelVersion: "bodycast-physiology-v7",
+      forecastVersion: "experimental-forecast-v3", modelVersion: "bodycast-physiology-v7",
     });
     expect("dates" in first && first.dates).toHaveLength(30);
     expect(await prisma.modelEpisode.findUniqueOrThrow({ where: { id: episodeId } }))
@@ -1286,7 +1286,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
         config: { pathCount: 32 },
         now,
       }, prisma);
-      expect(forecast).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v2" });
+      expect(forecast).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v3" });
     } finally {
       await prisma.activeEnergyCanonicalEvent.deleteMany({
         where: { profileId: 1, aliases: { some: { workoutId: workout.id } } },

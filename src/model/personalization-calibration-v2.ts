@@ -29,6 +29,7 @@ const REFINEMENT_ITERATIONS = 5;
 /** One replayed day. Dates are chronological; a calendar jump is an unknown interval. */
 export type CalibrationReplayDay = {
   date: string;
+  /** Morning reading: it shows the body before this day's food and movement. */
   measuredWeightKg: number | null;
   /** Modeled body-weight change over this day, before any InBody reset. */
   weightChangeKg: number;
@@ -141,7 +142,8 @@ export function calibratePersonalizationV2(input: {
       const update = updateWeightFilterWithMeasurement({
         predictedState: predictWeightFilterState({
           state: run.state,
-          predictedWeightKg: run.state.estimatedWeightKg + changes[index],
+          // A morning reading follows the previous day, so that day's change comes first.
+          predictedWeightKg: run.state.estimatedWeightKg + changes[index - 1],
           processNoiseVarianceKg2PerDay: input.weightFilter.processNoiseVarianceKg2PerDay,
         }),
         measuredWeightKg,
@@ -249,7 +251,7 @@ export function calibratePersonalizationV2(input: {
         previousDay = epochDays[index];
         state = predictWeightFilterState({
           state,
-          predictedWeightKg: state.estimatedWeightKg + changes[index],
+          predictedWeightKg: state.estimatedWeightKg + changes[index - 1],
           processNoiseVarianceKg2PerDay: input.weightFilter.processNoiseVarianceKg2PerDay,
         });
         const { measuredWeightKg } = days[index];

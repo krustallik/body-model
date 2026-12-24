@@ -4,6 +4,7 @@ import type { ModelStatusDto } from "@/modules/model-episodes/model-episode.type
 import type { Locale } from "@/i18n/i18n-provider";
 import { buildPlanningScenario } from "@/modules/planning-scenario/planning-scenario";
 import type { PlanValues } from "@/modules/planning-scenario/planning-scenario";
+import { applyCalorieSchedule, type CalorieSchedule } from "@/modules/planning-scenario/calorie-schedule";
 import { calendarDayIndex } from "@/modules/model-episodes/model-calendar";
 
 export { addCalendarDays, DEFAULT_PLAN, type PlanValues } from "@/modules/planning-scenario/planning-scenario";
@@ -47,11 +48,15 @@ export function buildForecastRequest(
   horizonDays: number,
   plan: PlanValues,
   today = localCalendarDate(),
+  calories?: CalorieSchedule,
 ): ForecastModelRequest {
   if (mode === "recent-behavior") {
     return { horizonDays, seed: 20_260_824, scenario: { mode } };
   }
-  const scenario = buildPlanningScenario(mode, horizonDays, plan, today);
+  const planned = buildPlanningScenario(mode, horizonDays, plan, today);
+  const scenario = calories
+    ? applyCalorieSchedule({ scenario: planned, plan, schedule: calories, horizonDays, today })
+    : planned;
   return {
     horizonDays,
     seed: 20_260_824,

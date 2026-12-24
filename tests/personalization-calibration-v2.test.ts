@@ -28,8 +28,9 @@ function person(input: {
   );
   let weight = 90;
   const measured = Array.from({ length: input.days }, (_, index) => {
+    const morning = weight + noise(index) + (input.initialWaterKg ?? 0) * Math.max(0, 1 - index / 4);
     weight += change(index, truth);
-    return weight + noise(index) + (input.initialWaterKg ?? 0) * Math.max(0, 1 - index / 4);
+    return morning;
   });
   return (parameters) => measured.flatMap((measuredWeightKg, index) => (missing.has(index) ? [] : [{
     date: date(index), measuredWeightKg, weightChangeKg: change(index, parameters), activityKcalPerDay: activityOn(index),

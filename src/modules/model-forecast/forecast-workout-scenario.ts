@@ -19,7 +19,7 @@ export type ForecastWorkoutEvent = ExplicitWorkoutActivityEvent & {
   programVersionId?: number | null;
   programVersionNumber?: number | null;
   plannedSets?: number | null;
-  energyProvenance?: "device-estimate" | "strength-met-fallback" | "forecast-scenario-strength-met" | "unspecified" | null;
+  energyProvenance?: "device-estimate" | "strength-met-fallback" | "forecast-scenario-strength-met" | "personal-history-rate" | "unspecified" | null;
 };
 
 export type ForecastWorkoutActivity = {
@@ -66,6 +66,28 @@ export function toProductionWorkoutActivity(
         }
         : {}),
     })),
+  };
+}
+
+/**
+ * Same as `toProductionWorkoutActivity`, but a real past workout keeps the energy the
+ * history already resolved for it. Without this the forecast fell back to the watch
+ * value and burned more than the history on the very same day.
+ */
+export function toForecastWorkoutActivity(
+  activity: ForecastWorkoutActivity | undefined,
+): ExplicitWorkoutActivityInput | undefined {
+  const production = toProductionWorkoutActivity(activity);
+  if (production === undefined || activity === undefined) return undefined;
+  return {
+    events: production.events.map((event, index) => {
+      const { canonicalEnergyResolution, stepperEvidence } = activity.events[index]!;
+      return {
+        ...event,
+        ...(canonicalEnergyResolution ? { canonicalEnergyResolution } : {}),
+        ...(stepperEvidence ? { stepperEvidence } : {}),
+      };
+    }),
   };
 }
 

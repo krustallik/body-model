@@ -44,6 +44,7 @@ describe("destructive UI actions ask first", () => {
   const handlers: Array<[string, string]> = [
     ["src/app/calorie-diary/diary-client.tsx", "deleteEntry"],
     ["src/app/calorie-diary/diary-agent-keys.tsx", "remove"],
+    ["src/app/forecast/calorie-periods.tsx", "removePeriod"],
     ["src/app/history/history-day-dialog.tsx", "handleDelete"],
     ["src/app/history/work-activity-dialog.tsx", "removeInterval"],
     ["src/app/settings/profile/profile-api-keys.tsx", "revokeKey"],

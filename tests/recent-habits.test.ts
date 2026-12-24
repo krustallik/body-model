@@ -4,6 +4,7 @@ import {
   newestCompleteDays,
   RECENT_HABITS_MIN_DAYS,
   RECENT_HABITS_WINDOW_DAYS,
+  recentIntake,
   recentWindowSpanDays,
   summarizeRecentHabits,
 } from "@/modules/model-forecast/recent-habits";
@@ -95,6 +96,24 @@ describe("summarizeRecentHabits", () => {
     expect(result.plan.workCategory).toBe("manualLight");
     expect(result.plan.shiftHours).toBe(8);
     expect(result.plan.breakHours).toBe(0.5);
+  });
+
+  it("takes food from the short window and movement, training and work from the long one", () => {
+    const recent = Array.from({ length: 14 }, () => day({ kcal: 2500, steps: 4_000 }));
+    const older = Array.from({ length: 28 }, () => day({ kcal: 1800, steps: 10_000, workoutActivity: { events: [strengthEvent(60)] } }));
+    const result = summarizeRecentHabits(recent, 14, [...recent, ...older]);
+    if (result.status !== "ok") throw new Error("expected a plan");
+    expect(result).toMatchObject({ eligibleDays: 14, activityDays: 42 });
+    expect(result.plan).toMatchObject({ caloriesKcal: 2500, averageStepsPerDay: 8_000, strengthDaysPerWeek: 5, strengthTrainingMinutes: 60 });
+  });
+
+  it("splits what was eaten into weekdays and weekends", () => {
+    // 2026-12-18 is a Friday.
+    expect(recentIntake([
+      { date: "2026-12-18", caloriesKcal: 2000 }, { date: "2026-12-19", caloriesKcal: 3000 }, { date: "2026-12-20", caloriesKcal: 2800 },
+    ])).toEqual({ days: 3, averageKcal: 2600, weekdayKcal: 2000, weekendKcal: 2900 });
+    expect(recentIntake([{ date: "2026-12-18", caloriesKcal: 2000 }])).toMatchObject({ weekendKcal: null });
+    expect(recentIntake([])).toBeUndefined();
   });
 
   it("reads strength minutes from the daily total when no workout events exist", () => {

@@ -3,7 +3,7 @@
 import { fetchCurrentModelRead, ModelRefreshPendingError } from "@/lib/model-refresh-read";
 
 import Link from "next/link";
-import { FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { AppNav } from "@/components/app-nav";
 import { HelpTip } from "@/components/help-tip";
 import { useI18n, type Locale } from "@/i18n/i18n-provider";
@@ -25,6 +25,7 @@ import {
   initializationFailureMessage,
   modelNeedsRecalculation,
   isCurrentForecastRequest,
+  localCalendarDate,
   withMinimumVisibleLoading,
   noActiveModelPresentation,
   recalculateModelPresentation,
@@ -36,7 +37,10 @@ import {
   type ScenarioMode,
 } from "@/modules/model-forecast/forecast-ui";
 import type { ProvenanceChip } from "@/modules/provenance/provenance-presentation";
+import { EMPTY_CALORIE_SCHEDULE, isCaloriePeriodComplete, isCalorieSchedule, type CalorieSchedule } from "@/modules/planning-scenario/calorie-schedule";
+import { CaloriePeriods } from "./calorie-periods";
 import { ForecastChart } from "./forecast-chart";
+import { NumberField } from "./number-field";
 import { attachObservedBodyFatPercent } from "./forecast-chart-measurements";
 import styles from "./forecast.module.css";
 import { isForecastBrowserSettings } from "@/modules/browser-settings/planning-settings";
@@ -78,7 +82,7 @@ type Outcome = (ForecastResult | ForecastBlockedResult) & {
   modelFreshness?: ModelFreshness | null;
   modelRefreshFailure?: { retryAt: string | null } | null;
 };
-type SubmittedRun = { mode: ScenarioMode; horizon: ForecastHorizon; plan: PlanValues };
+type SubmittedRun = { mode: ScenarioMode; horizon: ForecastHorizon; plan: PlanValues; calories?: CalorieSchedule };
 type ForecastAction = "recover" | "recalculate" | "initialize";
 type CachedForecast = { outcome: Outcome; context: Context | null; submittedRun: SubmittedRun; planSource: "recent" | "manual" };
 
@@ -88,6 +92,7 @@ function isCachedForecast(value: unknown): value is CachedForecast {
   return Boolean(outcome && typeof outcome === "object" && typeof (outcome as { status?: unknown }).status === "string"
     && submittedRun && typeof submittedRun === "object" && typeof submittedRun.horizon === "number"
     && typeof submittedRun.mode === "string" && submittedRun.plan && typeof submittedRun.plan === "object"
+    && (submittedRun.calories === undefined || isCalorieSchedule(submittedRun.calories))
     && (planSource === "recent" || planSource === "manual"));
 }
 
@@ -183,19 +188,6 @@ function formatDateTime(iso: string, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === "uk" ? "uk-UA" : "en-US", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(iso));
 }
 
-function NumberField({ label, value, onChange, min = 0, max, step = 1, unit, help }: {
-  label: string; value: number; onChange: (value: number) => void; min?: number; max?: number; step?: number; unit?: string; help?: string;
-}) {
-  const inputId = useId();
-  return <div className={styles.field}>
-    <div className={styles.fieldLabel}>
-      <label htmlFor={inputId}>{label}{unit ? ` (${unit})` : ""}</label>
-      {help && <HelpTip>{help}</HelpTip>}
-    </div>
-    <input id={inputId} type="number" value={value} min={min} max={max} step={step} required onChange={(event) => onChange(event.currentTarget.valueAsNumber)} />
-  </div>;
-}
-
 function FullForecastClient() {
   const { locale } = useI18n();
   const uk = locale === "uk";
@@ -218,6 +210,7 @@ function FullForecastClient() {
   const [metric, setMetric] = useState<ForecastMetric>("physiologicalBodyWeightKg");
   const [chartHistoryRange, setChartHistoryRange] = useState<"recent" | "full">("recent");
   const [plan, setPlan] = useState<PlanValues>(DEFAULT_PLAN);
+  const [calories, setCalories] = useState<CalorieSchedule>(EMPTY_CALORIE_SCHEDULE);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [context, setContext] = useState<Context | null>(null);
   const [submittedRun, setSubmittedRun] = useState<SubmittedRun | null>(null);
@@ -242,6 +235,8 @@ function FullForecastClient() {
   const skipSettingsWrite = useRef(false);
 
   const runForecast = useCallback(async (selectedMode = mode, selectedHorizon = horizon, selectedPlan = plan) => {
+    // "As lately" repeats the recent average; the calorie periods belong to the planned modes.
+    const selectedCalories = selectedMode === "recent-behavior" ? undefined : calories;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -261,7 +256,7 @@ function FullForecastClient() {
         if (isCurrentForecastRequest(requestRef.current, requestId)) setError(null);
         // Forecast may persist DailyModelState first; load context afterward so diagnostics stay in sync.
         const forecastResponse = await fetchForecastResponse(
-          buildForecastRequest(engineScenarioMode(selectedMode), selectedHorizon, selectedPlan),
+          buildForecastRequest(engineScenarioMode(selectedMode), selectedHorizon, selectedPlan, localCalendarDate(), selectedCalories),
           controller.signal,
         );
         const contextResponse = await fetch(`/api/forecast/context?locale=${locale}`, { cache: "no-store", signal: controller.signal });
@@ -288,14 +283,14 @@ function FullForecastClient() {
       if (!isCurrentForecastRequest(requestRef.current, requestId)) return false;
       setOutcome(payload.nextOutcome);
       setContext(payload.nextContext);
-      setSubmittedRun({ mode: selectedMode, horizon: selectedHorizon, plan: { ...selectedPlan } });
+      setSubmittedRun({ mode: selectedMode, horizon: selectedHorizon, plan: { ...selectedPlan }, calories });
       setSettingsDirty(false);
       setCachedAt(null);
       if (payload.nextOutcome.status === "ok" || payload.nextOutcome.status === "degraded" || payload.nextOutcome.status === "insufficient-scenario-evidence") {
         writeResultCache(FORECAST_RESULT_CACHE_KEY, {
           outcome: payload.nextOutcome,
           context: payload.nextContext,
-          submittedRun: { mode: selectedMode, horizon: selectedHorizon, plan: { ...selectedPlan } },
+          submittedRun: { mode: selectedMode, horizon: selectedHorizon, plan: { ...selectedPlan }, calories },
           planSource: planSourceRef.current,
         });
       }
@@ -323,7 +318,7 @@ function FullForecastClient() {
     } finally {
       if (isCurrentForecastRequest(requestRef.current, requestId)) setLoading(false);
     }
-  }, [horizon, locale, mode, plan, uk]);
+  }, [calories, horizon, locale, mode, plan, uk]);
 
   const loadRecentHabits = useCallback(async (): Promise<RecentHabitsSummary | null> => {
     setHabitsLoading(true);
@@ -360,20 +355,23 @@ function FullForecastClient() {
         setHorizon(run.horizon as ForecastHorizon);
         setMode(run.mode);
         setPlan(run.plan);
+        setCalories(run.calories ?? EMPTY_CALORIE_SCHEDULE);
         setPlanSource(cached.value.planSource);
         setOutcome(cached.value.outcome);
         setContext(cached.value.context);
         setSubmittedRun(run);
         setCachedAt(cached.savedAt);
-        if (run.mode === "recent-behavior") void loadRecentHabits();
+        void loadRecentHabits();
       } else {
         const initialMode = persisted?.mode ?? "recent-behavior";
         if (persisted) {
           setHorizon(persisted.horizon);
           setMode(initialMode);
           setPlan(persisted.plan);
+          setCalories(persisted.calories ?? EMPTY_CALORIE_SCHEDULE);
         }
         if (initialMode === "recent-behavior") void applyRecentHabits();
+        else void loadRecentHabits();
       }
       setSettingsReady(true);
     }, 0);
@@ -390,10 +388,11 @@ function FullForecastClient() {
     if (skipSettingsWrite.current) { skipSettingsWrite.current = false; return; }
     // While the form mirrors the recent days it is derived data: keep only the horizon.
     const derived = mode === "recent-behavior" && planSource === "recent";
-    if (derived && horizon === 30) { resetBrowserSettings(FORECAST_SETTINGS_KEY); return; }
-    const settings = { horizon, mode, plan: derived ? { ...DEFAULT_PLAN } : plan };
+    const hasCalories = calories.weekendCaloriesKcal !== null || calories.periods.length > 0;
+    if (derived && horizon === 30 && !hasCalories) { resetBrowserSettings(FORECAST_SETTINGS_KEY); return; }
+    const settings = { horizon, mode, plan: derived ? { ...DEFAULT_PLAN } : plan, ...(hasCalories ? { calories } : {}) };
     if (isForecastBrowserSettings(settings)) writeBrowserSettings(FORECAST_SETTINGS_KEY, settings);
-  }, [horizon, mode, plan, planSource, settingsReady]);
+  }, [calories, horizon, mode, plan, planSource, settingsReady]);
 
   function invalidateDisplayedForecast() {
     controllerRef.current?.abort();
@@ -418,7 +417,13 @@ function FullForecastClient() {
     setPlanSource("manual");
     invalidateDisplayedForecast();
   }
+  function updateCalories(next: CalorieSchedule) {
+    setCalories(next);
+    invalidateDisplayedForecast();
+  }
   function resetSettings() {
+    if (calories.periods.length > 0 && !window.confirm(uk ? "Скинути налаштування разом із періодами калорій?" : "Reset the settings and the calorie periods?")) return;
+    setCalories(EMPTY_CALORIE_SCHEDULE);
     resetBrowserSettings(FORECAST_SETTINGS_KEY);
     skipSettingsWrite.current = true;
     setHorizon(30);
@@ -476,6 +481,8 @@ function FullForecastClient() {
   const chartLabels = forecastChartLabels(locale, metric, result?.forecastVersion === "experimental-forecast-v1");
   const showStartModel = errorCode === "no_active_episode" || errorCode === "initialization_failed";
   const busy = loading || actionLoading !== null;
+  const planned = mode !== "recent-behavior";
+  const caloriesIncomplete = planned && !calories.periods.every(isCaloriePeriodComplete);
   const needsRecalculation = modelNeedsRecalculation(context?.status ?? null);
   const hasForecastResult = Boolean(result);
   const showPreviousForecastNotice = Boolean(result && (
@@ -503,14 +510,18 @@ function FullForecastClient() {
         <section className={styles.controlStep} aria-labelledby="forecast-horizon-heading"><div className={styles.stepHeading}><span>01</span><div><h2 id="forecast-horizon-heading">{uk ? "Період прогнозу" : "Forecast horizon"}</h2></div></div><div className={styles.segmented} aria-label={uk ? "Кількість днів" : "Number of days"}>{FORECAST_HORIZONS.map((days) => <button type="button" key={days} aria-pressed={horizon === days} onClick={() => selectHorizon(days)}>{days < 365 ? `${days}${uk ? "д" : "d"}` : (uk ? "1р" : "1y")}</button>)}</div></section>
         <section className={styles.controlStep} aria-labelledby="forecast-mode-heading"><div className={styles.stepHeading}><span>02</span><div><h2 id="forecast-mode-heading">{uk ? "Що відбуватиметься далі?" : "What happens next?"}</h2></div></div><div className={styles.scenarioGrid}>{scenarios.map((scenario) => <button type="button" key={scenario.mode} aria-pressed={mode === scenario.mode} onClick={() => selectMode(scenario.mode)}><strong>{scenario.label}</strong></button>)}</div></section>
 
-        {mode === "recent-behavior" && <p className={styles.recentNotice} role="status">{habitsLoading ? (uk ? "Рахуємо значення за останні дні…" : "Reading your recent days…") : habits?.status === "ok" ? (planSource === "recent" ? (uk ? `Значення з ваших останніх днів (повних днів: ${habits.eligibleDays} з ${habits.windowDays}).` : `Values from your recent days (${habits.eligibleDays} complete of ${habits.windowDays}).`) : (uk ? "Значення змінено вручну." : "Values edited by hand.")) : habits?.status === "insufficient" ? (uk ? `Замало повних днів (${habits.eligibleDays} з ${habits.windowDays}): введіть значення вручну.` : `Not enough complete days (${habits.eligibleDays} of ${habits.windowDays}): enter the values by hand.`) : (uk ? "Не вдалося прочитати останні дні: введіть значення вручну." : "Could not read your recent days: enter the values by hand.")}{planSource === "manual" && <> <button type="button" className={styles.resetButton} disabled={busy || habitsLoading} onClick={() => void applyRecentHabits()}>{uk ? "Скинути до останніх днів" : "Reset to recent days"}</button></>}</p>}
+        {mode === "recent-behavior" && <p className={styles.recentNotice} role="status">{habitsLoading ? (uk ? "Рахуємо значення за останні дні…" : "Reading your recent days…") : habits?.status === "ok" ? (planSource === "recent" ? (uk ? `Значення з ваших останніх днів (повних днів: ${habits.eligibleDays} з ${habits.windowDays}).${habits.activityDays ? ` Рух, тренування й робота: за ${habits.activityDays} повних днів.` : ""}` : `Values from your recent days (${habits.eligibleDays} complete of ${habits.windowDays}).${habits.activityDays ? ` Movement, training and work: ${habits.activityDays} complete days.` : ""}`) : (uk ? "Значення змінено вручну." : "Values edited by hand.")) : habits?.status === "insufficient" ? (uk ? `Замало повних днів (${habits.eligibleDays} з ${habits.windowDays}): введіть значення вручну.` : `Not enough complete days (${habits.eligibleDays} of ${habits.windowDays}): enter the values by hand.`) : (uk ? "Не вдалося прочитати останні дні: введіть значення вручну." : "Could not read your recent days: enter the values by hand.")}{planSource === "manual" && <> <button type="button" className={styles.resetButton} disabled={busy || habitsLoading} onClick={() => void applyRecentHabits()}>{uk ? "Скинути до останніх днів" : "Reset to recent days"}</button></>}</p>}
         <form className={styles.planForm} onSubmit={(event: FormEvent) => { event.preventDefault(); void runForecast(); }}>
           <fieldset className={styles.controlStep}><legend className={styles.visuallyHidden}>{uk ? "03 Щоденне харчування" : "03 Daily nutrition"}</legend><div className={styles.stepHeading}><span>03</span><div><h2>{uk ? "Заплановане харчування" : "Planned nutrition"}</h2></div></div><div className={styles.formGrid}>
             <NumberField label={uk ? "Енергія" : "Energy"} unit={uk ? "ккал" : "kcal"} help={uk ? "Заплановані середні калорії на один день. Візьміть значення з вашого харчового трекера; макроси нижче мають належати цьому самому дню." : "Planned average calories per day. Use your food tracker; the macros below should describe that same day."} value={plan.caloriesKcal} max={20000} onChange={(value) => updatePlan("caloriesKcal", value)} />
             <NumberField label={uk ? "Білки" : "Protein"} unit={uk ? "г" : "g"} value={plan.proteinG} max={1000} onChange={(value) => updatePlan("proteinG", value)} />
             <NumberField label={uk ? "Жири" : "Fat"} unit={uk ? "г" : "g"} value={plan.fatG} max={1000} onChange={(value) => updatePlan("fatG", value)} />
             <NumberField label={uk ? "Вуглеводи" : "Carbs"} unit={uk ? "г" : "g"} value={plan.carbsG} max={2000} onChange={(value) => updatePlan("carbsG", value)} />
-          </div></fieldset>
+          </div>
+          {planned
+            ? <CaloriePeriods plan={plan} schedule={calories} intake={habits?.status === "ok" ? habits.intake ?? null : null} today={localCalendarDate()} horizonDays={horizon} locale={locale} onChange={updateCalories} />
+            : <p className={styles.runHelp}>{uk ? "Різні калорії по періодах і у вихідні можна задати в режимах «за планом»." : "Calorie periods and weekend calories are available in the plan modes."}</p>}
+          </fieldset>
           <fieldset className={styles.controlStep}><legend className={styles.visuallyHidden}>{uk ? "04 Майбутня активність" : "04 Future activity"}</legend><div className={styles.stepHeading}><span>04</span><div><h2>{uk ? "Майбутня активність" : "Future activity"}</h2></div></div><div className={styles.formGrid}>
             <NumberField label={uk ? "Середні кроки" : "Average steps"} unit={uk ? "на день" : "per day"} help={uk ? "Кроки перетворюються на приблизну активність усередині розрахунку." : "Steps are converted to approximate activity inside the calculation."} value={plan.averageStepsPerDay} max={100000} step={100} onChange={(value) => updatePlan("averageStepsPerDay", value)} />
             <NumberField label={uk ? "Силових тренувань" : "Strength sessions"} unit={uk ? "на тиждень" : "per week"} value={plan.strengthDaysPerWeek} max={7} onChange={(value) => updatePlan("strengthDaysPerWeek", value)} />
@@ -529,7 +540,7 @@ function FullForecastClient() {
         </form>
         <div className={styles.actionPanel}>
         <div className={styles.runRow}>
-          <button className={styles.runButton} type="button" aria-busy={busy} disabled={busy} onClick={() => void runForecast()}>{loading ? (uk ? "Запустити оновлений прогноз" : "Run updated forecast") : (uk ? "Побудувати прогноз" : "Run forecast")}</button>
+          <button className={styles.runButton} type="button" aria-busy={busy} disabled={busy || caloriesIncomplete} onClick={() => void runForecast()}>{loading ? (uk ? "Запустити оновлений прогноз" : "Run updated forecast") : (uk ? "Побудувати прогноз" : "Run forecast")}</button>
           {showRecalculate && <button className={needsRecalculation ? styles.recalculateButtonPrimary : styles.recalculateButton} type="button" aria-busy={actionLoading === "recalculate"} disabled={actionLoading !== null} onClick={() => void runAction("recalculate")}>{actionLoading === "recalculate" ? recalculateCopy.loadingAction : recalculateCopy.action}</button>}
         </div>
         {settingsDirty && result && <p className={styles.runHelp}>{uk ? "Параметри змінено: натисніть «Побудувати прогноз»." : "Settings changed: press “Run forecast”."}</p>}
@@ -539,7 +550,7 @@ function FullForecastClient() {
         </div>
       </section>
       {result && endpoint && <section className={styles.chartPanel}>
-          <div className={styles.chartHeader}><div><h2>{uk ? "Як може змінюватись тіло" : "How the body may change"} <HelpTip label={uk ? "Пояснення оцінки й прогнозу" : "About model estimate and forecast"}>{uk ? "Історична оцінка моделі враховує вимірювання, доступні на той час, тому може бути близькою до ваги з вагів. Це не прогноз, зроблений до вимірювання. Майбутній прогноз моделює зміни вперед від актуальної ваги з вимірювання, якщо вона доступна." : "The historical model estimate uses measurements available at that time, so it may be close to scale weight. It is not a forecast made before the measurement. The future forecast projects forward from the latest measured weight when available."}</HelpTip></h2></div><div className={styles.chartTools}><div className={styles.historyRange} role="group" aria-label={uk ? "Вікно історії на графіку" : "Chart history window"}><button type="button" aria-pressed={chartHistoryRange === "recent"} onClick={() => setChartHistoryRange("recent")}>{uk ? "Остання історія" : "Recent history"}</button><button type="button" aria-pressed={chartHistoryRange === "full"} onClick={() => setChartHistoryRange("full")}>{uk ? "Повна історія" : "Full history"}</button></div><div className={styles.metricTabs}>{metrics.map((item) => <button type="button" key={item.key} aria-pressed={metric === item.key} onClick={() => setMetric(item.key)}>{item.label}</button>)}</div></div></div>
+          <div className={styles.chartHeader}><div><h2>{uk ? "Як може змінюватись тіло" : "How the body may change"} <HelpTip label={uk ? "Пояснення оцінки й прогнозу" : "About model estimate and forecast"}>{uk ? "Історична оцінка моделі враховує вимірювання, доступні на той час, тому може бути близькою до ваги з вагів. Це не прогноз, зроблений до вимірювання. Прогноз стартує від вашої згладженої ранкової ваги: одне випадкове показання терезів його не зсуває. Дата прогнозу означає кінець дня, тому порівнюйте її з вагою наступного ранку. Смуга враховує похибку терезів і можливу помилку витрати." : "The historical model estimate uses measurements available at that time, so it may be close to scale weight. It is not a forecast made before the measurement. The forecast starts from your smoothed morning weight, so one odd reading does not shift it. A forecast date means the end of that day: compare it with the next morning's weight. The range includes scale error and a possible error in your burn."}</HelpTip></h2></div><div className={styles.chartTools}><div className={styles.historyRange} role="group" aria-label={uk ? "Вікно історії на графіку" : "Chart history window"}><button type="button" aria-pressed={chartHistoryRange === "recent"} onClick={() => setChartHistoryRange("recent")}>{uk ? "Остання історія" : "Recent history"}</button><button type="button" aria-pressed={chartHistoryRange === "full"} onClick={() => setChartHistoryRange("full")}>{uk ? "Повна історія" : "Full history"}</button></div><div className={styles.metricTabs}>{metrics.map((item) => <button type="button" key={item.key} aria-pressed={metric === item.key} onClick={() => setMetric(item.key)}>{item.label}</button>)}</div></div></div>
           <div className={styles.legend} aria-label={uk ? "Легенда графіка" : "Chart legend"}>
             {metric === "physiologicalBodyWeightKg" ? <>
               <span><i className={styles.observedKey} />{chartLabels.measuredWeight}</span>

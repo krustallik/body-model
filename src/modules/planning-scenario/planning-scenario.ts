@@ -62,7 +62,8 @@ export function buildPlanningScenario(
   const byDate: NonNullable<FixedSchedule["byDate"]> = {};
   const selectedWorkDays = new Set(TRAINING_WEEKDAYS.slice(0, Math.round(plan.workDaysPerWeek)));
   if (plan.plannedWork) {
-    for (let index = 1; index <= horizonDays; index += 1) {
+    // The forecast starts today, so a work shift planned for today counts too.
+    for (let index = 0; index <= horizonDays; index += 1) {
       const date = addCalendarDays(today, index);
       if (selectedWorkDays.has(calendarWeekday(date))) byDate[date] = { occupation };
     }

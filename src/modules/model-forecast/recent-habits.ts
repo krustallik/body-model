@@ -1,10 +1,13 @@
 import type { PlanValues } from "@/modules/planning-scenario/planning-scenario";
 import { DEFAULT_PLAN } from "@/modules/planning-scenario/planning-scenario";
+import { isWeekend } from "@/modules/planning-scenario/calorie-schedule";
 import { PLANNING_ADAPTER_KM_PER_STEP } from "@/modules/planning-activity/planning-activity-adapter";
 import type { ForecastBehaviorDay } from "./forecast.types";
 
-/** The "As lately" plan averages this many complete days (incomplete days are skipped, not counted). */
+/** The "As lately" plan averages the food of this many complete days (incomplete days are skipped, not counted). */
 export const RECENT_HABITS_WINDOW_DAYS = 14;
+/** Movement, training and work repeat over weeks, so two weeks of them predict the next month worse than six. */
+export const RECENT_HABITS_ACTIVITY_WINDOW_DAYS = 42;
 /**
  * How far back the window may extend to find enough complete days. Skipped
  * incomplete days push the window back instead of shrinking the average.
@@ -31,8 +34,11 @@ export function recentWindowSpanDays(oldestUsedDate: string, latestCompletedDate
   return Math.round((Date.parse(`${latestCompletedDate}T00:00:00Z`) - Date.parse(`${oldestUsedDate}T00:00:00Z`)) / DAY_MS) + 1;
 }
 
+/** What was really eaten on the days behind the plan. */
+export type RecentIntake = { days: number; averageKcal: number; weekdayKcal: number | null; weekendKcal: number | null };
+
 export type RecentHabitsSummary =
-  | { status: "ok"; plan: PlanValues; eligibleDays: number; windowDays: number }
+  | { status: "ok"; plan: PlanValues; eligibleDays: number; windowDays: number; activityDays?: number; intake?: RecentIntake }
   | { status: "insufficient"; eligibleDays: number; windowDays: number };
 
 const WORK_CATEGORIES: ReadonlySet<PlanValues["workCategory"]> = new Set([
@@ -73,22 +79,37 @@ function otherMinutesOf(day: ForecastBehaviorDay): number {
     .reduce((sum, event) => sum + (event.durationMinutes ?? 0), 0);
 }
 
+export function recentIntake(days: readonly { date: string; caloriesKcal: number }[]): RecentIntake | undefined {
+  if (days.length === 0) return undefined;
+  const average = (weekend: boolean) => {
+    const values = days.filter(({ date }) => isWeekend(date) === weekend).map(({ caloriesKcal }) => caloriesKcal);
+    return values.length > 0 ? roundTo(mean(values)) : null;
+  };
+  return {
+    days: days.length,
+    averageKcal: roundTo(mean(days.map(({ caloriesKcal }) => caloriesKcal))),
+    weekdayKcal: average(false),
+    weekendKcal: average(true),
+  };
+}
+
 /**
  * Turns the complete donor days of the last window into the planning form
- * values. Averages for amounts that are continuous (food, steps, minutes), the
+ * values. `days` gives the food, `activityDays` (a longer window) the rest. Averages for amounts that are continuous (food, steps, minutes), the
  * weekly rate for counts (training and work days). Pure and deterministic.
  */
 export function summarizeRecentHabits(
   days: readonly ForecastBehaviorDay[],
   windowDays: number = RECENT_HABITS_WINDOW_DAYS,
+  activityDays: readonly ForecastBehaviorDay[] = days,
 ): RecentHabitsSummary {
   const eligibleDays = days.length;
   if (eligibleDays < RECENT_HABITS_MIN_DAYS) return { status: "insufficient", eligibleDays, windowDays };
 
-  const perWeek = (count: number) => Math.min(7, Math.round((count / eligibleDays) * 7));
-  const strengthDays = days.map(strengthMinutesOf).filter((minutes) => minutes > 0);
-  const otherDays = days.map(otherMinutesOf).filter((minutes) => minutes > 0);
-  const workDays = days.filter((day) => day.occupation.length > 0);
+  const perWeek = (count: number) => Math.min(7, Math.round((count / activityDays.length) * 7));
+  const strengthDays = activityDays.map(strengthMinutesOf).filter((minutes) => minutes > 0);
+  const otherDays = activityDays.map(otherMinutesOf).filter((minutes) => minutes > 0);
+  const workDays = activityDays.filter((day) => day.occupation.length > 0);
   const workIntervals = workDays.flatMap((day) => day.occupation);
   const knownCategories = workIntervals
     .map((interval) => interval.category)
@@ -102,7 +123,7 @@ export function summarizeRecentHabits(
     proteinG: roundTo(mean(days.map((day) => day.nutrition.proteinG))),
     fatG: roundTo(mean(days.map((day) => day.nutrition.fatG))),
     carbsG: roundTo(mean(days.map((day) => day.nutrition.carbsG))),
-    averageStepsPerDay: roundTo(mean(days.map((day) => day.outsideWorkWalkingDistanceKm / PLANNING_ADAPTER_KM_PER_STEP)), -2),
+    averageStepsPerDay: roundTo(mean(activityDays.map((day) => day.outsideWorkWalkingDistanceKm / PLANNING_ADAPTER_KM_PER_STEP)), -2),
     strengthDaysPerWeek: perWeek(strengthDays.length),
     strengthTrainingMinutes: strengthDays.length > 0 ? roundTo(mean(strengthDays)) : 0,
     otherTrainingDaysPerWeek: perWeek(otherDays.length),
@@ -115,5 +136,5 @@ export function summarizeRecentHabits(
       ? roundTo(mean(workIntervals.map((interval) => interval.breakDurationHours ?? 0)), 2)
       : DEFAULT_PLAN.breakHours,
   };
-  return { status: "ok", plan, eligibleDays, windowDays };
+  return { status: "ok", plan, eligibleDays, windowDays, activityDays: activityDays.length };
 }

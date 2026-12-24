@@ -20,6 +20,7 @@ describe("planning scenario calendar policy", () => {
     }, "2026-03-27");
 
     expect(Object.keys(scenario.schedule.byDate ?? {})).toEqual([
+      "2026-03-27",
       "2026-03-30",
       "2026-03-31",
     ]);

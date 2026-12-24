@@ -28,6 +28,9 @@ import {
   resolvedRecoveryConfig,
 } from "@/modules/model-recovery/recovery-fingerprint";
 import type { RecoveryParticle, RecoveryQuality } from "@/modules/model-recovery/recovery.types";
+import { inBodyStateAnchorsFromReferences } from "@/modules/model-episodes/inbody-state-anchors";
+import { forecastStartWeight } from "./forecast-start-weight";
+import { personalWorkoutRates, withPersonalWorkoutRates } from "./personal-workout-rate";
 import { forecastScenarioFingerprint, forecastSourceFingerprint } from "./forecast-fingerprint";
 import { runForecastWithInternalArtifacts, type ForecastInternalArtifacts } from "./forecast-engine";
 import type { ForecastModelRequest } from "./model-forecast.schema";
@@ -52,7 +55,7 @@ import {
 import { ForecastContextTrainingRefreshPendingError } from "./model-forecast.errors";
 import {
   DEFAULT_FORECAST_CONFIG,
-  EXPERIMENTAL_FORECAST_V2_VERSION,
+  EXPERIMENTAL_FORECAST_V3_VERSION,
   type ForecastBehaviorDay,
   type ForecastBlockedResult,
   type ForecastConfig,
@@ -324,22 +327,6 @@ function replayResolvedState(episode: PersistedEpisode, days: readonly BuiltSimu
   return latest.endState;
 }
 
-function latestObservedWeightKg(days: readonly BuiltSimulationDay[]): number | null {
-  for (let index = days.length - 1; index >= 0; index -= 1) {
-    const weightKg = days[index]?.input.measuredWeightKg;
-    if (typeof weightKg === "number" && Number.isFinite(weightKg) && weightKg > 0) return weightKg;
-  }
-  return null;
-}
-
-function latestSourceWeightKg(days: readonly { weightKg: number | null }[]): number | null {
-  for (let index = days.length - 1; index >= 0; index -= 1) {
-    const weightKg = days[index]?.weightKg;
-    if (typeof weightKg === "number" && Number.isFinite(weightKg) && weightKg > 0) return weightKg;
-  }
-  return null;
-}
-
 function blocked(input: {
   episode: PersistedEpisode;
   recoveryVersion: string | null;
@@ -348,7 +335,7 @@ function blocked(input: {
 }): ForecastBlockedResult {
   return {
     status: input.quality === "degenerate" ? "initial-state-unreliable" : "initial-state-unavailable",
-    forecastVersion: EXPERIMENTAL_FORECAST_V2_VERSION,
+    forecastVersion: EXPERIMENTAL_FORECAST_V3_VERSION,
     modelVersion: input.episode.modelVersion,
     recoveryVersion: input.recoveryVersion,
     initialStateQuality: input.quality,
@@ -363,7 +350,7 @@ function blockedV2(input: {
 }): ForecastBlockedResult {
   return {
     status: "initial-state-unavailable",
-    forecastVersion: EXPERIMENTAL_FORECAST_V2_VERSION,
+    forecastVersion: EXPERIMENTAL_FORECAST_V3_VERSION,
     modelVersion: input.episode.modelVersion,
     recoveryVersion: null,
     initialStateQuality: "awaiting",
@@ -482,7 +469,6 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   });
   const inBodyReference = bodyCompositionReferences.at(-1) ?? null;
   let inBodyForecastState: PhysiologicalSimulatorState | null = null;
-  let inBodyForecastParameters = episode.simulatorParameters;
   let inBodyWaterAnchor: InBodyWaterProjectionAnchor | null = null;
   if (inBodyReference) {
     if (inBodyReference.measuredOn < episode.startDate) return blockedV2({
@@ -570,7 +556,9 @@ export async function forecastModelEpisodeWithInternalArtifacts(
       if (tailIsComplete) {
         const replay = tailDays.length === 0 ? [] : simulateDays({
           initialState: calibrated.state,
-          parameters: calibrated.parameters,
+          // The saved history keeps its resting-burn parameters through a report, so the
+          // forecast does too. Re-centering them here made the forecast burn less than the history.
+          parameters: episode.simulatorParameters,
           days: tailDays.map(({ input: day }) => day),
           options: { ecfPolicy: episode.ecfPolicy },
           personalization: {
@@ -581,7 +569,6 @@ export async function forecastModelEpisodeWithInternalArtifacts(
         const last = replay.at(-1);
         if (tailDays.length === 0 || last?.status === "complete") {
           inBodyForecastState = last?.status === "complete" ? last.endState : calibrated.state;
-          inBodyForecastParameters = calibrated.parameters;
         }
       }
     }
@@ -591,16 +578,22 @@ export async function forecastModelEpisodeWithInternalArtifacts(
       reason: "A complete model state on or after the InBody date is required to propagate the measured baseline safely.",
     });
   }
-  // A current-day scale measurement may anchor the future level, but its
+  // The first forecast day's own weigh-in (usually today's) may anchor the level, but its
   // incomplete food/activity row remains excluded from historical replay.
-  const currentDate = addCalendarDays(latestCompletedDate, 1);
-  const currentSources = await episodes.loadSources(currentDate, currentDate);
-  const observedAnchorWeightKg = latestSourceWeightKg(currentSources.days)
-    ?? latestObservedWeightKg(builtDays);
+  const firstForecastDate = addCalendarDays(modelBoundaryDate, 1);
+  const currentSources = await episodes.loadSources(firstForecastDate, firstForecastDate);
+  const morningWeight = forecastStartWeight({
+    episode,
+    days: builtDays,
+    anchors: inBodyStateAnchorsFromReferences(bodyCompositionReferences),
+    laterWeighIns: currentSources.days,
+    onDate: firstForecastDate,
+  });
+  const observedAnchorWeightKg = morningWeight?.levelKg ?? null;
   const config = resolvedForecastConfig(request.config);
-  const scenario = request.scenario as ForecastScenario;
-  const donorLookback = scenario.mode === "recent-behavior"
-    ? scenario.donorLookbackDays ?? config.recentDonorLookbackDays
+  const requestedScenario = request.scenario as ForecastScenario;
+  const donorLookback = requestedScenario.mode === "recent-behavior"
+    ? requestedScenario.donorLookbackDays ?? config.recentDonorLookbackDays
     : config.recentDonorLookbackDays;
   const donorFrom = addCalendarDays(latestCompletedDate, -(donorLookback - 1));
   const behaviorDonorDays = buildSimulationDays({
@@ -613,6 +606,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
   });
   const reliableDonors = eligibleHistoricalDonors(episode.modelVersion, behaviorDonorDays)
     .map(behaviorFromReliableDay).filter((day): day is ForecastBehaviorDay => day !== null);
+  const scenario = withPersonalWorkoutRates(requestedScenario, personalWorkoutRates(reliableDonors));
   const evidence = variabilityEvidence({ scenario, donors: reliableDonors, config });
   const fallbackNutrition = episode.baselineNutritionFallback;
   const engineeringFallbackDay: ForecastBehaviorDay | null = fallbackNutrition === null ? null : {
@@ -649,7 +643,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     };
     initialParticles = [{ state, weight: 1 }];
     initialStateQuality = "deterministic";
-    startDate = addCalendarDays(modelBoundaryDate, 1);
+    startDate = firstForecastDate;
     currentStateSource = {
       modelBoundaryDate, observedAnchorWeightKg, builtDays, state,
       inBodyReference: inBodyReference ?? null,
@@ -716,7 +710,7 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     recoverySourceFingerprint: recoveryFingerprint,
     currentStateSource,
     personalization,
-    parameters: inBodyForecastParameters,
+    parameters: episode.simulatorParameters,
   });
   const artifacts = runForecastWithInternalArtifacts({
     seed: request.seed,
@@ -728,8 +722,8 @@ export async function forecastModelEpisodeWithInternalArtifacts(
     scenarioFingerprint,
     initialStateQuality,
     initialParticles,
-    anchorWeightKg: observedAnchorWeightKg,
-    parameters: inBodyForecastParameters,
+    morningWeight,
+    parameters: episode.simulatorParameters,
     personalization,
     ecfPolicy: episode.ecfPolicy,
     inBodyWaterAnchor,
@@ -765,7 +759,12 @@ export async function forecastModelEpisodeWithInternalArtifacts(
       || await trainingRefreshFenceChanged(client, episode.profileId, trainingFence)) {
     return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Training source changes arrived while the forecast was being computed." });
   }
-  artifacts.result.forecastVersion = EXPERIMENTAL_FORECAST_V2_VERSION;
+  artifacts.result.forecastVersion = EXPERIMENTAL_FORECAST_V3_VERSION;
+  if (morningWeight) artifacts.result.personal = {
+    readingCount: morningWeight.readingCount,
+    gutKgPer1000Kcal: morningWeight.gutKgPer1000Kcal,
+    burnErrorSdKcalPerDay: morningWeight.burnErrorSdKcalPerDay,
+  };
   artifacts.result.experimentalQuality = reliableDonors.length >= config.minimumReliableDonorDays ? "standard" : "limited-history";
   const nutritionSource = scenario.mode !== "recent-behavior"
     ? "explicit-scenario" as const

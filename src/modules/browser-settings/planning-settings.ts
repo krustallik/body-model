@@ -1,6 +1,7 @@
 import type { GoalFormValues } from "@/modules/model-goal-planning/goal-planning-ui";
 import type { ForecastHorizon, ScenarioMode } from "@/modules/model-forecast/forecast-ui";
 import type { PlanValues } from "@/modules/planning-scenario/planning-scenario";
+import { isCalorieSchedule, type CalorieSchedule } from "@/modules/planning-scenario/calorie-schedule";
 import { isCalendarDate, isFiniteInRange, isRecord } from "./versioned-settings";
 
 export type GoalBrowserSettings = {
@@ -8,7 +9,7 @@ export type GoalBrowserSettings = {
   manualNutrition: Pick<PlanValues, "caloriesKcal" | "proteinG" | "fatG" | "carbsG"> | null;
 };
 
-export type ForecastBrowserSettings = { horizon: ForecastHorizon; mode: ScenarioMode; plan: PlanValues };
+export type ForecastBrowserSettings = { horizon: ForecastHorizon; mode: ScenarioMode; plan: PlanValues; calories?: CalorieSchedule };
 
 const WORK_CATEGORIES = ["standingLight", "manualLight", "standingLightModerate", "manualModerate"] as const;
 const GOAL_TEXT_FIELDS = ["targetWeightKg", "minCaloriesKcal", "maxCaloriesKcal"] as const;
@@ -62,7 +63,8 @@ export function isForecastBrowserSettings(value: unknown): value is ForecastBrow
   return isRecord(value)
     && [7, 30, 90, 180, 365].includes(value.horizon as number)
     && ["recent-behavior", "fixed", "target-centered"].includes(value.mode as string)
-    && isNutrition(value.plan);
+    && isNutrition(value.plan)
+    && (value.calories === undefined || isCalorieSchedule(value.calories));
 }
 
 export function goalSettingsFromForm(form: GoalFormValues, manualNutrition: GoalBrowserSettings["manualNutrition"]): GoalBrowserSettings {

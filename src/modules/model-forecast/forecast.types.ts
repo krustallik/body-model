@@ -5,6 +5,7 @@ import type {
   PhysiologicalSimulatorState,
 } from "@/model/physiological-simulator";
 import type { InBodyWaterProjectionAnchor } from "./inbody-forecast-baseline";
+import type { MorningWeightState } from "@/model/morning-weight/morning-weight-state-v1";
 import type { OccupationalCategory } from "@/model/occupational-activity";
 import type {
   ForecastWorkoutActivity,
@@ -14,6 +15,18 @@ import type {
 export const FORECAST_ALGORITHM_VERSION = "bodycast-forecast-v1";
 export const EXPERIMENTAL_PRODUCTION_FORECAST_VERSION = "experimental-forecast-v1";
 export const EXPERIMENTAL_FORECAST_V2_VERSION = "experimental-forecast-v2" as const;
+/**
+ * v3 starts from the smoothed morning weight instead of one reading, keeps the
+ * resting-burn parameters of the saved history after an InBody report, adds the
+ * food still in the gut, and widens the interval by reading and burn errors.
+ */
+export const EXPERIMENTAL_FORECAST_V3_VERSION = "experimental-forecast-v3" as const;
+
+export type ForecastVersion =
+  | typeof FORECAST_ALGORITHM_VERSION
+  | typeof EXPERIMENTAL_PRODUCTION_FORECAST_VERSION
+  | typeof EXPERIMENTAL_FORECAST_V2_VERSION
+  | typeof EXPERIMENTAL_FORECAST_V3_VERSION;
 
 export type ForecastNutrition = {
   caloriesKcal: number;
@@ -180,7 +193,7 @@ export type ForecastDateSummary = {
 
 export type ForecastResult = {
   status: "ok" | "degraded" | "insufficient-scenario-evidence";
-  forecastVersion: typeof FORECAST_ALGORITHM_VERSION | typeof EXPERIMENTAL_PRODUCTION_FORECAST_VERSION | typeof EXPERIMENTAL_FORECAST_V2_VERSION;
+  forecastVersion: ForecastVersion;
   modelVersion: string;
   recoveryVersion: string | null;
   sourceFingerprint: string;
@@ -211,6 +224,8 @@ export type ForecastResult = {
     requestedWindowDays: number;
     physicalGlycogenProvenance?: "production-daily-model-state" | "episode-initial-state";
   };
+  /** What the forecast learned from this person's own weigh-ins (v3). */
+  personal?: { readingCount: number; gutKgPer1000Kcal: number; burnErrorSdKcalPerDay: number };
   horizonDays: number;
   scenarioProvenance: {
     mode: ForecastScenario["mode"];
@@ -230,8 +245,8 @@ export type ForecastResult = {
     uncertaintySources: {
       initialState: boolean;
       futureBehavior: boolean;
-      measurement: false;
-      modelParameters: false;
+      measurement: boolean;
+      modelParameters: boolean;
     };
     ecfPolicy: EcfSimulationPolicy;
     ecfLimitation: string | null;
@@ -252,7 +267,7 @@ export type ForecastResult = {
 
 export type ForecastBlockedResult = {
   status: "initial-state-unreliable" | "initial-state-unavailable";
-  forecastVersion: typeof FORECAST_ALGORITHM_VERSION | typeof EXPERIMENTAL_PRODUCTION_FORECAST_VERSION | typeof EXPERIMENTAL_FORECAST_V2_VERSION;
+  forecastVersion: ForecastVersion;
   modelVersion: string;
   recoveryVersion: string | null;
   initialStateQuality: "degenerate" | "awaiting";
@@ -272,6 +287,8 @@ export type RunForecastInput = {
   initialParticles: readonly ForecastInitialParticle[];
   /** Latest observed scale weight used only to anchor the future trajectory. */
   anchorWeightKg?: number | null;
+  /** v3: smoothed morning weight with its errors. Replaces `anchorWeightKg` and the exact interval. */
+  morningWeight?: MorningWeightState | null;
   parameters: PhysiologicalSimulatorParameters;
   personalization: ExpenditurePersonalization;
   ecfPolicy: EcfSimulationPolicy;

@@ -421,7 +421,7 @@ export function BackfillClient() {
                           )}
                         </div>
                         <span className={completenessBadgeClass(workout.diaryCompleteness)}>
-                          {completenessLabel(workout.diaryCompleteness, uk)}
+                          {workout.sameTimeSessionId ? (uk ? "Не з’єднано" : "Not linked") : completenessLabel(workout.diaryCompleteness, uk)}
                         </span>
                       </div>
                       <div className={styles.denseCardActions}>

@@ -441,7 +441,7 @@ model TrainingRefreshJob {
   lastProgressAt                 DateTime? @db.Timestamptz(3)
   createdAt                      DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt                      DateTime  @default(now()) @updatedAt @db.Timestamptz(3)
-  /// Local calendar date (model timezone) of the last scheduled daily model recalculation.
+  /// Last scheduled model recalculation slot in the model timezone: `YYYY-MM-DD` for midnight, `YYYYMMDD12` for noon.
   dailyRecalculationLocalDate    String?   @db.VarChar(10)
   profile                        Profile   @relation(fields: [profileId], references: [id], onDelete: Cascade)
 

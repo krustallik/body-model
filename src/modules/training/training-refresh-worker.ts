@@ -19,7 +19,7 @@ import { TrainingRepository } from "./training.repository";
 import { recordExperimentalStrengthGlycogenDemandShadowBySessionId } from "./experimental-strength-glycogen-demand-shadow.service";
 import { recordExperimentalStrengthEnergyShadowBySessionId } from "./experimental-strength-energy-shadow.service";
 import { recordExperimentalStepperGlycogenDemandShadowsForLocalDate } from "@/modules/profile/experimental-stepper-glycogen-demand-shadow.service";
-import { dueModelRefreshLocalDate, modelRefreshCadenceFor } from "./model-refresh-schedule";
+import { dueModelRefreshSlotKey, modelRefreshCadenceFor } from "./model-refresh-schedule";
 import { resolveHealthSyncPreferences } from "@/modules/profile/profile.preferences";
 import {
   enqueueManualModelRecalculationInTransaction,
@@ -826,8 +826,8 @@ const DAILY_SCHEDULER_INTERVAL_MS = 60_000;
 let nextDailySchedulerAt = 0;
 
 /**
- * Once each profile's local day reaches its staggered slot, queue exactly one
- * full recalculation for that local date. The queue then runs it on the single
+ * Once each profile's local clock reaches a staggered midnight or noon slot, queue
+ * exactly one full recalculation for that slot. The queue then runs it on the single
  * serialized worker, so only one heavy replay runs on the server at a time.
  * A live lease is skipped and retried on a later tick.
  */
@@ -847,15 +847,15 @@ export async function scheduleDailyModelRecalculations(now = new Date()): Promis
   let scheduled = 0;
   for (const episode of episodes) {
     const cadence = modelRefreshCadenceFor(syncByProfile.get(episode.profileId) ?? true);
-    const localDate = dueModelRefreshLocalDate({ profileId: episode.profileId, now, timezone: episode.timezone, cadence });
-    if (localDate === null) continue;
+    const slotKey = dueModelRefreshSlotKey({ profileId: episode.profileId, now, timezone: episode.timezone, cadence });
+    if (slotKey === null) continue;
     const queued = await prisma.$transaction(async (tx) => {
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(episode.profileId);
       const job = await tx.trainingRefreshJob.findUnique({
         where: { profileId: episode.profileId },
         select: { dailyRecalculationLocalDate: true, leaseToken: true, leaseUntil: true },
       });
-      if (job?.dailyRecalculationLocalDate === localDate) return false;
+      if (job?.dailyRecalculationLocalDate === slotKey) return false;
       if (job?.leaseToken && job.leaseUntil && job.leaseUntil.getTime() > now.getTime()) return false;
       await enqueueManualModelRecalculationInTransaction(tx, {
         profileId: episode.profileId,
@@ -863,13 +863,13 @@ export async function scheduleDailyModelRecalculations(now = new Date()): Promis
       });
       await tx.trainingRefreshJob.update({
         where: { profileId: episode.profileId },
-        data: { dailyRecalculationLocalDate: localDate },
+        data: { dailyRecalculationLocalDate: slotKey },
       });
       return true;
     }, { maxWait: 10_000, timeout: 15_000 });
     if (queued) {
       scheduled += 1;
-      logEvent("info", "model_daily_recalculation_scheduled", { profileId: episode.profileId, localDate });
+      logEvent("info", "model_daily_recalculation_scheduled", { profileId: episode.profileId, slotKey });
     }
   }
   return scheduled;

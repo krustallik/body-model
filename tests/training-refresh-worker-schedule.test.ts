@@ -73,6 +73,19 @@ describe("W-4 daily publication scheduling characterization", () => {
     });
   });
 
+  it("queues a second refresh at the noon slot of a day whose midnight run is done", async () => {
+    mocks.tx.trainingRefreshJob.findUnique.mockResolvedValue({
+      dailyRecalculationLocalDate: "2026-12-09", leaseToken: null, leaseUntil: null,
+    });
+    await expect(scheduleDailyModelRecalculations(new Date("2026-12-09T13:04:59.000Z"))).resolves.toBe(0);
+    await expect(scheduleDailyModelRecalculations(new Date("2026-12-09T13:05:00.000Z"))).resolves.toBe(1);
+    expect(mocks.enqueueManual).toHaveBeenCalledTimes(1);
+    expect(mocks.tx.trainingRefreshJob.update).toHaveBeenCalledWith({
+      where: { profileId: 65 },
+      data: { dailyRecalculationLocalDate: "2026120912" },
+    });
+  });
+
   it("does not enqueue a duplicate local-day slot or run during a live lease", async () => {
     const now = new Date("2026-12-09T02:00:00.000Z");
     mocks.tx.trainingRefreshJob.findUnique

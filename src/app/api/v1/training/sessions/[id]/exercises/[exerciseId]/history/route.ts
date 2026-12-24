@@ -1,7 +1,8 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { SessionExerciseParamsSchema } from "@/modules/training/training.schema";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
 
 export const dynamic = "force-dynamic";
@@ -24,6 +25,6 @@ export async function GET(
     );
     return Response.json({ entries });
   } catch (error) {
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "GET v1/training/sessions/[id]/exercises/[exerciseId]/history");
   }
 }

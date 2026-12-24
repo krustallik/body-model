@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { TRAINER_HEADERS } from "@/modules/trainer/trainer.http";
 import { trainerService } from "@/modules/trainer/trainer.service";
@@ -10,8 +11,8 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
   try {
     return Response.json({ invites: await trainerService.listInvites(principal.profileId) }, { headers: TRAINER_HEADERS });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/trainer/invites");
   }
 }
 
@@ -24,7 +25,7 @@ export async function POST(request: Request): Promise<Response> {
     if (invite === "not_a_trainer") return Response.json({ error: invite }, { status: 403 });
     if (invite === "too_many_invites") return Response.json({ error: invite }, { status: 409 });
     return Response.json({ invite }, { status: 201, headers: TRAINER_HEADERS });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "POST v1/trainer/invites");
   }
 }

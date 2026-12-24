@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -5,7 +6,7 @@ import {
   CatalogExerciseIdParamsSchema,
   UpdateCatalogLoadAccountingConfigSchema,
 } from "@/modules/training/training.schema";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
 
 export const dynamic = "force-dynamic";
@@ -27,6 +28,6 @@ export async function PATCH(
     await trainingService.updateCatalogLoadAccountingConfig(routeParams.data.id, parsed.data, principal.profileId);
     return Response.json({ ok: true });
   } catch (error) {
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "PATCH v1/training/exercises/[id]/load-accounting");
   }
 }

@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import {
@@ -25,8 +26,8 @@ export async function GET(request: Request): Promise<Response> {
       stepperWorkoutRepository.count(principal.profileId),
     ]);
     return Response.json({ workouts, totalCount });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/stepper-workouts");
   }
 }
 
@@ -54,6 +55,6 @@ export async function POST(request: Request): Promise<Response> {
       return Response.json({ error: "operation_tombstoned" }, { status: 410 });
     }
     if (error instanceof StepperTimeOverlapError) return stepperTimeOverlapResponse(error);
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/training/stepper-workouts");
   }
 }

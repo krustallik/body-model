@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { stepperWorkoutDiagnosticRepository } from "@/modules/profile/stepper-workout-diagnostic.repository";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { prisma } from "@/lib/db/prisma";
@@ -40,7 +41,7 @@ export async function GET(_request: Request, context: RouteContext<"/api/v1/work
     if (diagnostic === undefined) return Response.json({ error: "not_found" }, { status: 404 });
     if (diagnostic === null) return Response.json({ error: "not_stair_workout" }, { status: 404 });
     return Response.json({ diagnostic });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/workouts/[id]/stepper-diagnostic");
   }
 }

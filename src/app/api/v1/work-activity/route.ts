@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { CalendarDateSchema } from "@/modules/days/day.schema";
 import { getWorkActivityDiagnosticsForDay } from "@/modules/work-intervals/work-activity.service";
 import { isLocalDemoMode } from "@/modules/demo/local-demo-mode";
@@ -20,7 +21,7 @@ export async function GET(request: Request): Promise<Response> {
   }
   try {
     return Response.json(await getWorkActivityDiagnosticsForDay(parsed.data, principal.profileId));
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/work-activity");
   }
 }

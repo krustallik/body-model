@@ -1,7 +1,7 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { HistoricalWorkoutsQuerySchema } from "@/modules/training/training.schema";
-import { trainingInternalError } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ export async function GET(request: Request): Promise<Response> {
       trainingService.countHistoricalStrengthWorkouts(principal.profileId, parsed.data.onlyMissingDiary),
     ]);
     return Response.json({ workouts, totalCount });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/workouts/historical");
   }
 }

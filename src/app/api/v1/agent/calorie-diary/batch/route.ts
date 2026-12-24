@@ -1,3 +1,4 @@
+import { reportInternalError } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { agentJson, agentPreflight, authorizeAgent, agentUnsupported } from "@/app/api/v1/agent/calorie-diary/agent-http";
 import { runAgentBatch } from "@/modules/calorie-diary/agent-batch.service";
@@ -27,7 +28,8 @@ export async function POST(request: Request): Promise<Response> {
     if (outcome.status === "in_progress") return agentJson({ error: "idempotency_key_in_progress", message: "The batch is in progress; retry the same request later." }, 409);
     if (outcome.status === "conflict") return agentJson({ error: "idempotency_key_payload_mismatch", message: "The key was used with different data; use a new key." }, 409);
     return agentJson({ date: outcome.date, results: outcome.results }, outcome.results.every(result => result.status === "error") ? 422 : 201);
-  } catch {
+  } catch (error) {
+    reportInternalError(error, "POST v1/agent/calorie-diary/batch");
     return agentJson({ error: "internal_error", message: "The entry could not be saved; try again later." }, 500);
   }
 }

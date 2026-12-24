@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { calorieDiaryService } from "@/modules/calorie-diary/calorie-diary.service";
 
@@ -10,7 +11,7 @@ export async function GET(request: Request): Promise<Response> {
   const limit = Number.isInteger(limitParam) && limitParam >= 1 ? Math.min(limitParam, 100) : 30;
   try {
     return Response.json({ products: await calorieDiaryService.recent(principal.profileId, limit) }, { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/calorie-diary/recent");
   }
 }

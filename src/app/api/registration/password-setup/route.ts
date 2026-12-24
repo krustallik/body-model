@@ -1,3 +1,4 @@
+import { reportInternalError } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { enforceAuthRequestLimit, getAuthenticatedUser, isTrustedOrigin, originRejected } from "@/modules/auth/access";
@@ -38,7 +39,8 @@ export async function POST(request: Request): Promise<Response> {
     return Response.json({ completed: true }, {
       headers: { "cache-control": "no-store" },
     });
-  } catch {
+  } catch (error) {
+    reportInternalError(error, "POST registration/password-setup");
     return Response.json({ error: "password_setup_unavailable" }, {
       status: 409,
       headers: { "cache-control": "no-store" },

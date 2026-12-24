@@ -1,7 +1,8 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { SessionIdParamsSchema } from "@/modules/training/training.schema";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +24,6 @@ export async function POST(
       ? Response.json({ session })
       : Response.json({ session: null, removed: true });
   } catch (error) {
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "POST v1/training/sessions/[id]/finish");
   }
 }

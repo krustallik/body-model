@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 
+The program now tells its owner when something breaks. Server errors are counted in the new `OperationsSignal` table, and the site sends one letter a day per problem, also when the background worker goes silent or the last good backup is older than 36 hours. Every route that answers 500 writes the kind and place of the error to the log, never its text. `scripts/ops/daily-backup.sh` makes a daily encrypted copy of the database and checks it; `docs/operations/backups.md` describes the setup. Needs the additive migration `20261224200000_operations_signal`.
+
 Walking distance now follows the timed steps (`distance-by-steps-v1`). Phones that report one distance for the whole day no longer put walking into work hours or outside a stepper workout by clock time alone, so a work day and a stepper day stop counting the same steps twice. Past days change after the next full recalculation; the daily total distance stays the same.
 
 A finished workout that stopped waiting for the watch is linked when the watch data arrives later, and the program asks when the times match only roughly. The Garmin history offers to link such a workout instead of adding a second entry. Two manual stepper workouts can no longer share the same time.

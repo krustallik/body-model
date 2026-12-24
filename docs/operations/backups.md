@@ -1,0 +1,38 @@
+# Database backups
+
+`scripts/ops/daily-backup.sh` makes one encrypted copy of the production database a day, reads it back, and keeps the
+last three. Once a week it restores the copy into a throwaway container and counts the rows. `scripts/ops/pull-backup.ps1`
+copies the newest file to the owner's computer, so a broken server disk does not take the copies with it.
+
+## What the owner is told
+
+The script writes its result to the `OperationsSignal` table. The site sends the owner a letter when a backup fails or
+when the last good one is older than 36 hours. The letter goes to the account behind profile 1.
+
+## Setup on the server
+
+Needs the owner's order: it changes the server.
+
+1. Deploy a release that has the `20261224200000_operations_signal` migration.
+2. Check the key file: `/root/.bodycast-release-backup-key`, mode 600. **Save the same key in a password manager.** Without
+   it no copy can be opened, on any machine.
+3. Run it once by hand: `bash /opt/bodycast/scripts/ops/daily-backup.sh --restore-check`.
+4. Add the daily run:
+
+   ```
+   # /etc/cron.d/bodycast-backup
+   17 3 * * * root bash /opt/bodycast/scripts/ops/daily-backup.sh >>/var/log/bodycast-backup.log 2>&1
+   ```
+
+## Setup on the owner's computer
+
+Run `scripts/ops/pull-backup.ps1` once by hand, then add it to Task Scheduler as a daily task with "run as soon as
+possible after a missed start". It uses the existing `bodycast` SSH alias, checks the SHA-256 of the copy, and keeps the
+last seven copies and one per week for four weeks.
+
+## Restoring
+
+1. Take the newest file that restored cleanly.
+2. Decrypt it: `PRODUCTION_BACKUP_ENCRYPTION_KEY=... node scripts/production-backup-envelope.mjs decrypt --input <file> > bodycast.dump`.
+3. Restore into an **empty** database: `pg_restore --exit-on-error --no-owner --no-privileges --dbname <database> bodycast.dump`.
+4. Delete the decrypted file. Restoring over the live database is a production operation and needs its own order.

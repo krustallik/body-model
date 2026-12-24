@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { DuplicateDayError } from "@/modules/days/day.errors";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { DailyMetricRepository } from "@/modules/days/day.repository";
@@ -56,8 +57,8 @@ export async function GET(request: Request): Promise<Response> {
       limit: query.data.limit,
       offset: query.data.offset,
     });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/days");
   }
 }
 
@@ -78,6 +79,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof DuplicateDayError) {
       return Response.json({ error: "date_conflict" }, { status: 409 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/days");
   }
 }

@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { validationResponse } from "@/modules/days/day.http";
 import { DailyMetricRepository } from "@/modules/days/day.repository";
 import { DashboardQuerySchema } from "@/modules/days/day.schema";
@@ -119,7 +120,7 @@ export async function GET(request: Request): Promise<Response> {
       ...(walkingSpeedFallbackKmh !== null ? { walkingSpeedFallbackKmh } : {}),
       healthSyncPreferences,
     });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/dashboard");
   }
 }

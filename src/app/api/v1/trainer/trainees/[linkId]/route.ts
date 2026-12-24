@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { TrainerLinkIdSchema } from "@/modules/trainer/trainer.contract";
@@ -15,8 +16,8 @@ export async function GET(request: Request, { params }: Context): Promise<Respon
   if (!parsed.success) return validationResponse(parsed.error);
   try {
     return traineeReadResponse(await trainerViewService.trainee(principal.profileId, parsed.data.linkId));
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/trainer/trainees/[linkId]");
   }
 }
 
@@ -30,7 +31,7 @@ export async function DELETE(request: Request, { params }: Context): Promise<Res
   try {
     const disconnected = await trainerService.removeTrainee(principal.profileId, parsed.data.linkId);
     return disconnected ? Response.json({ disconnected }, { headers: TRAINER_HEADERS }) : Response.json({ error: "not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "DELETE v1/trainer/trainees/[linkId]");
   }
 }

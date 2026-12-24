@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { calorieDiaryService } from "@/modules/calorie-diary/calorie-diary.service";
@@ -47,7 +48,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (error instanceof Error && error.name === "DiaryCatalogProductUnavailableError") {
       return Response.json({ error: "catalog_product_unavailable" }, { status: 404 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "PATCH v1/calorie-diary/[id]");
   }
 }
 
@@ -60,7 +61,7 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
   try {
     const deleted = await calorieDiaryService.delete(principal.profileId, id);
     return deleted ? new Response(null, { status: 204 }) : Response.json({ error: "not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "DELETE v1/calorie-diary/[id]");
   }
 }

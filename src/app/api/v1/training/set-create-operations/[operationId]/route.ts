@@ -1,6 +1,7 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { trainingService } from "@/modules/training/training.service";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { SetCreateOperationConflictError } from "@/modules/training/training.errors";
 import { z } from "zod";
 
@@ -45,6 +46,6 @@ export async function GET(
     if (error instanceof SetCreateOperationConflictError) {
       return Response.json({ error: error.code }, { status: 409 });
     }
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "GET v1/training/set-create-operations/[operationId]");
   }
 }

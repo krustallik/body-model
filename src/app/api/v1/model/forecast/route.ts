@@ -1,3 +1,4 @@
+import { reportInternalError } from "@/lib/http/internal-error";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import {
   ModelEpisodeNotFoundError,
@@ -29,6 +30,7 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof ForecastScenarioEvidenceError) {
       return Response.json({ error: "insufficient_scenario_evidence", message: error.message }, { status: 422 });
     }
+    reportInternalError(error, "POST v1/model/forecast");
     return Response.json({ error: "forecast_failed" }, { status: 500 });
   }
 }

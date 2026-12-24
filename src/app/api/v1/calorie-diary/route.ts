@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -13,8 +14,8 @@ export async function GET(request: Request): Promise<Response> {
   if (!parsed.success) return validationResponse(parsed.error);
   try {
     return Response.json(await calorieDiaryService.list(principal.profileId, parsed.data.date), { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/calorie-diary");
   }
 }
 
@@ -44,6 +45,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof Error && error.name === "DiaryCatalogPortionUnavailableError") {
       return Response.json({ error: "catalog_portion_unavailable" }, { status: 422 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/calorie-diary");
   }
 }

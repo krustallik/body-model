@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { DuplicateWorkoutError } from "@/modules/days/day.errors";
 import { DailyMetricRepository } from "@/modules/days/day.repository";
@@ -35,7 +36,7 @@ export async function PATCH(request: Request, { params }: RouteContext<"/api/v1/
     if (error instanceof DuplicateWorkoutError) {
       return Response.json({ error: "workout_conflict" }, { status: 409 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "PATCH v1/days/[date]");
   }
 }
 
@@ -55,7 +56,7 @@ export async function DELETE(request: Request, { params }: RouteContext<"/api/v1
         headers: { "X-Model-Publication-Status": result.modelPublicationStatus ?? "not-run" },
       })
       : Response.json({ error: "not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "DELETE v1/days/[date]");
   }
 }

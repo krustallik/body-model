@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -5,7 +6,7 @@ import {
   ProgramIdParamsSchema,
   UpdateProgramSchema,
 } from "@/modules/training/training.schema";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
 
 export const dynamic = "force-dynamic";
@@ -24,8 +25,8 @@ export async function GET(
     return program
       ? Response.json({ program })
       : Response.json({ error: "not_found" }, { status: 404 });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/programs/[id]");
   }
 }
 
@@ -49,6 +50,6 @@ export async function PATCH(
     const program = await trainingService.updateProgram(routeParams.data.id, parsed.data, principal.profileId);
     return Response.json({ program });
   } catch (error) {
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "PATCH v1/training/programs/[id]");
   }
 }

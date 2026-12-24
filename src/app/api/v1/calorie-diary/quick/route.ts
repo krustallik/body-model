@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -25,6 +26,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof Error && error.name === "DiaryIdempotencyConflictError") {
       return Response.json({ error: "idempotency_key_payload_mismatch" }, { status: 409 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/calorie-diary/quick");
   }
 }

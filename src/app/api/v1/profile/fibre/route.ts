@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -13,8 +14,8 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const preference = await fibrePreferenceService.get(principal.profileId);
     return preference ? Response.json(preference, { headers }) : Response.json({ error: "profile_not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/profile/fibre");
   }
 }
 
@@ -29,7 +30,7 @@ export async function PATCH(request: Request): Promise<Response> {
   try {
     const preference = await fibrePreferenceService.setTracking(principal.profileId, parsed.data.fibreTracking);
     return preference ? Response.json(preference, { headers }) : Response.json({ error: "profile_not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "PATCH v1/profile/fibre");
   }
 }

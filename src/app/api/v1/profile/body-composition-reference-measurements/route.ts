@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local-demo-mode";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -40,8 +41,8 @@ export async function GET(request: Request): Promise<Response> {
     try {
       const result = await bodyCompositionReferenceMeasurementRepository.listPage(principal.profileId, parsedPage.data);
       return Response.json({ ...result, page: parsedPage.data.page, pageSize: parsedPage.data.pageSize }, { headers: { "cache-control": "no-store" } });
-    } catch {
-      return Response.json({ error: "internal_error" }, { status: 500 });
+    } catch (error) {
+      return internalErrorResponse(error, "GET v1/profile/body-composition-reference-measurements");
     }
   }
   const parsedQuery = AsOfQuerySchema.safeParse(params);
@@ -58,8 +59,8 @@ export async function GET(request: Request): Promise<Response> {
           },
       ),
     }, { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/profile/body-composition-reference-measurements");
   }
 }
 
@@ -88,6 +89,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof BodyCompositionReferenceConflictError) {
       return Response.json({ error: "reference_measurement_conflict" }, { status: 409 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/profile/body-composition-reference-measurements");
   }
 }

@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { z } from "zod";
 import { stepperWorkoutRepository } from "@/modules/training/stepper-workout.repository";
@@ -26,7 +27,7 @@ export async function GET(
     if (result.state === "TOMBSTONED") return Response.json({ state: result.state }, { status: 410 });
     if (result.state === "CONFLICT") return Response.json({ state: result.state }, { status: 409 });
     return Response.json(result, { status: 200 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/stepper-create-operations/[operationId]");
   }
 }

@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { TrainerCodeSchema } from "@/modules/trainer/trainer.contract";
@@ -20,7 +21,7 @@ export async function POST(request: Request): Promise<Response> {
     if (limited) return limited;
     const result = await trainerService.previewCode(principal.profileId, parsed.data.code);
     return typeof result === "string" ? codeErrorResponse(result) : Response.json(result, { headers: TRAINER_HEADERS });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "POST v1/profile/trainer/preview");
   }
 }

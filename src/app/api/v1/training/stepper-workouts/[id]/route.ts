@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { StepperWorkoutIdParamsSchema, UpdateStepperWorkoutSchema } from "@/modules/training/stepper-workout.schema";
@@ -28,7 +29,7 @@ export async function PUT(request: Request, { params }: RouteContext<"/api/v1/tr
     return workout ? Response.json({ workout }) : Response.json({ error: "not_found_or_read_only" }, { status: 404 });
   } catch (error) {
     if (error instanceof StepperTimeOverlapError) return stepperTimeOverlapResponse(error);
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "PUT v1/training/stepper-workouts/[id]");
   }
 }
 
@@ -47,7 +48,7 @@ export async function DELETE(_request: Request, { params }: RouteContext<"/api/v
         headers: { "X-Model-Publication-Status": result.modelPublicationStatus ?? "not-run" },
       })
       : Response.json({ error: "not_found_or_read_only" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "DELETE v1/training/stepper-workouts/[id]");
   }
 }

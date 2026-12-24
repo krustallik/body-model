@@ -1,3 +1,4 @@
+import { reportInternalError } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { getModelPrerequisitesOrNull } from "@/modules/model-episodes/model-prerequisites";
@@ -22,6 +23,7 @@ export async function GET(request: Request): Promise<Response> {
     if (error instanceof ForecastContextTrainingRefreshPendingError) {
       return Response.json({ error: "training_refresh_pending" }, { status: 503 });
     }
+    reportInternalError(error, "GET forecast/context");
     return Response.json({ error: "context_failed" }, { status: 500 });
   }
 }

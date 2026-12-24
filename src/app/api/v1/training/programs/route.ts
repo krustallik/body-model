@@ -1,8 +1,9 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { CreateProgramSchema, ProgramListQuerySchema } from "@/modules/training/training.schema";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
 
 export const dynamic = "force-dynamic";
@@ -22,8 +23,8 @@ export async function GET(request: Request): Promise<Response> {
       includeArchived: parsed.data.includeArchived,
     });
     return Response.json({ programs });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/programs");
   }
 }
 
@@ -41,6 +42,6 @@ export async function POST(request: Request): Promise<Response> {
     const program = await trainingService.createProgram(parsed.data, principal.profileId);
     return Response.json({ program }, { status: 201 });
   } catch (error) {
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "POST v1/training/programs");
   }
 }

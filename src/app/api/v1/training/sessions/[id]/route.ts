@@ -1,7 +1,8 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { SessionIdParamsSchema } from "@/modules/training/training.schema";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { trainingService } from "@/modules/training/training.service";
 import { getBodyweightWeighInStatus } from "@/modules/training/bodyweight-weigh-in-gate.service";
 
@@ -24,8 +25,8 @@ export async function GET(
     if (!session) return Response.json({ error: "not_found" }, { status: 404 });
     const weighIn = await getBodyweightWeighInStatus(parsed.data.id, principal.profileId);
     return Response.json({ session, bodyweightWeighInCurrent: weighIn?.bodyweightWeighInCurrent ?? true });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/sessions/[id]");
   }
 }
 
@@ -47,6 +48,6 @@ export async function DELETE(
       matchedWorkoutId: result.matchedWorkoutId,
     });
   } catch (error) {
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "DELETE v1/training/sessions/[id]");
   }
 }

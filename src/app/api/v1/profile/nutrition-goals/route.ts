@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { NutritionGoalsInputSchema, resolveNutritionTargets } from "@/modules/calorie-diary/nutrition-goals";
@@ -15,8 +16,8 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
   try {
     return response(await nutritionGoalsService.get(principal.profileId));
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/profile/nutrition-goals");
   }
 }
 
@@ -30,7 +31,7 @@ export async function PUT(request: Request): Promise<Response> {
   if (!parsed.success) return validationResponse(parsed.error);
   try {
     return response(await nutritionGoalsService.update(principal.profileId, parsed.data));
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "PUT v1/profile/nutrition-goals");
   }
 }

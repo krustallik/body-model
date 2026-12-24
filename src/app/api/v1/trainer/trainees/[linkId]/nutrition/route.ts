@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { TrainerLinkIdSchema, TrainerRangeSchema } from "@/modules/trainer/trainer.contract";
@@ -15,7 +16,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ link
   if (!range.success) return validationResponse(range.error);
   try {
     return traineeReadResponse(await trainerViewService.nutrition(principal.profileId, link.data.linkId, range.data));
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/trainer/trainees/[linkId]/nutrition");
   }
 }

@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { validationResponse } from "@/modules/days/day.http";
 import {
   ModelEpisodeNotFoundError,
@@ -25,6 +26,6 @@ export async function GET(request: Request): Promise<Response> {
     if (error instanceof ModelEpisodeNotFoundError) {
       return Response.json({ error: "episode_not_found" }, { status: 404 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "GET v1/model/status");
   }
 }

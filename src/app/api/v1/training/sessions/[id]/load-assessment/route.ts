@@ -1,8 +1,8 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { SessionIdParamsSchema, UpdateSessionLoadAssessmentSchema } from "@/modules/training/training.schema";
 import { trainingService } from "@/modules/training/training.service";
-import { trainingInternalError } from "@/modules/training/training.http";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +29,7 @@ export async function PUT(
     );
     if (!result) return Response.json({ error: "completed_session_not_found" }, { status: 404 });
     return Response.json({ saved: result.saved, assessment: result.assessment });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "PUT v1/training/sessions/[id]/load-assessment");
   }
 }

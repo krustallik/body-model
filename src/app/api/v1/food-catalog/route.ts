@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { foodCatalogService } from "@/modules/food-catalog/food-catalog.service";
@@ -18,8 +19,8 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const page = await foodCatalogService.search(principal.profileId, query, 20, offset);
     return Response.json({ products: page.products, hasMore: page.hasMore }, { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/food-catalog");
   }
 }
 
@@ -40,6 +41,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof FoodBarcodeTakenError) {
       return Response.json({ error: "barcode_taken", product: error.existing }, { status: 409, headers: { "cache-control": "no-store" } });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/food-catalog");
   }
 }

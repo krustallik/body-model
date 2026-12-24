@@ -128,6 +128,12 @@ Every page and API route requires a signed-in user unless it is on the public li
 - The trainer sees what `TRAINER_CONSENT_TEXT` lists and nothing else: no body weight, sleep, heart rate, forecast, model state, or calendar notes. Showing more needs a new consent version that the trainee accepts.
 - Reads go through `training-share.*` and `loadNutritionForPeriod`; keep their column lists narrow. A module the trainee switched off is not read.
 
+## Errors and letters to the owner
+
+- A route that answers 500 returns `internalErrorResponse(error, "METHOD route")` from `src/lib/http/internal-error.ts`; a route with its own error code calls `reportInternalError` first. Log the static route name, never the requested address. The MCP connector uses `reportInternalErrorQuietly`, which writes nothing to the log.
+- `src/modules/operations/` counts `error` log events in `OperationsSignal`. The site container sends the letters, because the worker container has no way out to the internet. Use the `error` level only for something the owner should fix.
+- Backups: `docs/operations/backups.md`.
+
 ## Design system (authoritative)
 
 - Canonical skill: `.agents/skills/bodycast-design-system/SKILL.md`.

@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { isLocalDemoMode } from "@/modules/demo/local-demo-mode";
@@ -39,8 +40,8 @@ export async function GET(request: Request): Promise<Response> {
         new Date(),
       );
       return Response.json({ stats }, { headers: NO_STORE });
-    } catch {
-      return Response.json({ error: "internal_error" }, { status: 500, headers: NO_STORE });
+    } catch (error) {
+      return internalErrorResponse(error, "GET v1/training/body-map/analytics", NO_STORE);
     }
   }
   const requestedMonths = params.get("months");
@@ -62,7 +63,7 @@ export async function GET(request: Request): Promise<Response> {
       months,
     );
     return Response.json({ analytics }, { headers: NO_STORE });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500, headers: NO_STORE });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/body-map/analytics", NO_STORE);
   }
 }

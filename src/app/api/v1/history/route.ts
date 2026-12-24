@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getLocalDemoDataset } from "@/modules/demo/local-demo-data";
 import { isLocalDemoMode } from "@/modules/demo/local-demo-mode";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
@@ -62,7 +63,7 @@ export async function GET(request: Request): Promise<Response> {
         result.days.map((day) => withWalkingDistanceEstimate(maskDayForPreferences(day, settings.preferences), estimate))),
       healthSyncPreferences: settings.preferences,
     }, { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/history");
   }
 }

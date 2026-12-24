@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { z } from "zod";
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -39,6 +40,6 @@ export async function POST(request: Request): Promise<Response> {
     if (message.includes("requires") || message.includes("already confirmed")) {
       return Response.json({ error: message }, { status: 409 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/training/stepper-reconciliation/confirm");
   }
 }

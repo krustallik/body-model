@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { randomUUID } from "node:crypto";
 import { getProfilePrincipal } from "@/modules/auth/access";
 import { HealthSyncRequestSchema } from "@/modules/health/health.schema";
@@ -146,7 +147,7 @@ export async function POST(request: Request): Promise<Response> {
       ...requestSummary,
       errorType: errorKind(error),
     });
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/health/sync");
   }
 
   const numericNormalizedPayload = normalizeShortcutNumericValues(normalized.payload);
@@ -229,6 +230,6 @@ export async function POST(request: Request): Promise<Response> {
       errorType: errorKind(error),
     });
     await audit("internal-error", 500, errorKind(error));
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/health/sync");
   }
 }

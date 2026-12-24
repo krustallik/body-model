@@ -1,5 +1,20 @@
 type LogLevel = "info" | "warn" | "error";
-type SafeFields = Record<string, boolean | number | string | null | undefined>;
+export type SafeFields = Record<string, boolean | number | string | null | undefined>;
+
+type ErrorListener = (event: string, fields: SafeFields) => void;
+
+// Next.js gives routes and instrumentation separate copies of this module, so the listener lives on the process.
+const listenerSlot = globalThis as typeof globalThis & { bodycastErrorListener?: ErrorListener };
+
+/** One listener hears every error event, with the same safe fields that go to the log. */
+export function onErrorEvent(listener: ErrorListener): void {
+  listenerSlot.bodycastErrorListener = listener;
+}
+
+/** For code that must write nothing to the log, such as the connector whose address holds a key. */
+export function noteErrorQuietly(event: string, fields: SafeFields = {}): void {
+  listenerSlot.bodycastErrorListener?.(event, fields);
+}
 
 const blockedField = /(api.?key|authorization|cookie|password|secret|payload|particles|paths)/i;
 
@@ -15,6 +30,7 @@ export function logEvent(level: LogLevel, event: string, fields: SafeFields = {}
   });
   const sink = level === "error" ? console.error : level === "warn" ? console.warn : console.info;
   sink(record);
+  if (level === "error") noteErrorQuietly(event, safeFields);
 }
 
 export function errorKind(error: unknown): string {

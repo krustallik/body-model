@@ -1,3 +1,4 @@
+import { reportInternalError } from "@/lib/http/internal-error";
 import { auth } from "@/lib/auth";
 import { sendAuthEmail } from "@/modules/auth/email";
 import { enforceAuthRequestLimit, getAuthenticatedUser, isTrustedOrigin, originRejected } from "@/modules/auth/access";
@@ -20,7 +21,8 @@ export async function POST(request: Request): Promise<Response> {
     });
     await sendAuthEmail({ email: user.email, code: otp, purpose: "change" });
     return Response.json({ accepted: true }, { status: 202 });
-  } catch {
+  } catch (error) {
+    reportInternalError(error, "POST account/password-change/request");
     return Response.json({ error: "password_change_temporarily_unavailable" }, { status: 503 });
   }
 }

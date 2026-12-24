@@ -1,3 +1,4 @@
+import { reportInternalError } from "@/lib/http/internal-error";
 import { agentJson, agentPreflight, authorizeAgent, agentUnsupported } from "@/app/api/v1/agent/calorie-diary/agent-http";
 import { resolveCalorieAgentKey } from "@/modules/calorie-diary/calorie-agent-keys";
 import { readJson } from "@/modules/days/day.http";
@@ -14,7 +15,8 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.success) return agentJson({ error: "validation_error" }, 400);
   try {
     return agentJson({ results: await searchAgentCatalog(auth.profileId, parsed.data.queries) });
-  } catch {
+  } catch (error) {
+    reportInternalError(error, "POST v1/agent/food-catalog/search");
     return agentJson({ error: "internal_error" }, 500);
   }
 }

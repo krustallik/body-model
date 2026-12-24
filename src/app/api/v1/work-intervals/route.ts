@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { WorkIntervalOverlapError } from "@/modules/work-intervals/work-interval.errors";
 import { workIntervalRepository } from "@/modules/work-intervals/work-interval.repository";
@@ -25,8 +26,8 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json({
       intervals: await workIntervalRepository.list(principal.profileId, query.data.date),
     });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/work-intervals");
   }
 }
 
@@ -45,6 +46,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof WorkIntervalOverlapError) {
       return Response.json({ error: "interval_overlap" }, { status: 409 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/work-intervals");
   }
 }

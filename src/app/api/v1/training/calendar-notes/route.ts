@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local-demo-mode";
@@ -7,7 +8,6 @@ import {
   UpsertCalendarNoteSchema,
 } from "@/modules/training/training-calendar-note.schema";
 import { trainingCalendarNoteService } from "@/modules/training/training-calendar-note.service";
-import { trainingInternalError } from "@/modules/training/training.http";
 
 export const dynamic = "force-dynamic";
 
@@ -22,8 +22,8 @@ export async function GET(request: Request): Promise<Response> {
   try {
     const notes = await trainingCalendarNoteService.listNotes(principal.profileId, parsed.data);
     return Response.json({ notes });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/training/calendar-notes");
   }
 }
 
@@ -39,8 +39,8 @@ export async function PUT(request: Request): Promise<Response> {
   try {
     const note = await trainingCalendarNoteService.saveNote(principal.profileId, parsed.data);
     return Response.json({ note });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "PUT v1/training/calendar-notes");
   }
 }
 
@@ -56,7 +56,7 @@ export async function DELETE(request: Request): Promise<Response> {
   try {
     const deleted = await trainingCalendarNoteService.deleteNote(principal.profileId, parsed.data.date);
     return Response.json({ deleted });
-  } catch {
-    return trainingInternalError();
+  } catch (error) {
+    return internalErrorResponse(error, "DELETE v1/training/calendar-notes");
   }
 }

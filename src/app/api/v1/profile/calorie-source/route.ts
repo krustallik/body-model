@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { z } from "zod";
@@ -16,8 +17,8 @@ export async function GET(request: Request): Promise<Response> {
     const preference = await calorieSourcePreferenceRepository.get(principal.profileId);
     return preference ? Response.json(preference, { headers: { "cache-control": "no-store" } })
       : Response.json({ error: "profile_not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/profile/calorie-source");
   }
 }
 
@@ -41,8 +42,8 @@ export async function PATCH(request: Request): Promise<Response> {
     const preference = await calorieSourcePreferenceRepository.update(principal.profileId, parsed.data.calorieSourcePriority);
     return preference ? Response.json(preference, { headers: { "cache-control": "no-store" } })
       : Response.json({ error: "profile_not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "PATCH v1/profile/calorie-source");
   }
 }
 

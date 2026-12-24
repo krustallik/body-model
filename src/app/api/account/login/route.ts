@@ -1,3 +1,4 @@
+import { reportInternalError } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { hashPassword } from "better-auth/crypto";
 import { auth } from "@/lib/auth";
@@ -58,7 +59,9 @@ export async function POST(request: Request): Promise<Response> {
       return invalidCredentialsResponse(response);
     }
     return response;
-  } catch {
+  } catch (error) {
+    // Wrong credentials come back as a response above; what is thrown is a fault of the server.
+    reportInternalError(error, "POST account/login");
     return invalidCredentialsResponse();
   }
 }

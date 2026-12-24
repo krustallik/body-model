@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { validationResponse } from "@/modules/days/day.http";
 import { CalendarDateSchema } from "@/modules/days/day.schema";
 import { SleepRepository } from "@/modules/health/sleep.repository";
@@ -43,7 +44,7 @@ export async function GET(request: Request): Promise<Response> {
     return Response.json(resolvedFromFallback
       ? { date: resolvedDate, sleep: masked, resolvedFromFallback: true }
       : { date: resolvedDate, sleep: masked });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/sleep");
   }
 }

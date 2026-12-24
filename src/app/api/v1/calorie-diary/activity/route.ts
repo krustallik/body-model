@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { calorieDiaryService } from "@/modules/calorie-diary/calorie-diary.service";
@@ -12,7 +13,7 @@ export async function GET(request: Request): Promise<Response> {
   if (!parsed.success) return validationResponse(parsed.error);
   try {
     return Response.json(await calorieDiaryService.activity(principal.profileId, parsed.data), { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/calorie-diary/activity");
   }
 }

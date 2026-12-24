@@ -1,3 +1,4 @@
+import { reportInternalErrorQuietly } from "@/lib/http/internal-error";
 import { z } from "zod";
 import { validateNewProductName } from "./agent-batch-rules";
 import { todayInCalendarTimeZone } from "@/modules/days/calendar-range";
@@ -14,7 +15,10 @@ export type AgentOutcome = { status: number; body: unknown };
 
 const out = (status: number, body: unknown): AgentOutcome => ({ status, body });
 const NOT_FOUND = out(404, { error: "not_found" });
-const INTERNAL = out(500, { error: "internal_error", message: "The entry could not be saved; try again later." });
+function internal(error: unknown, operation: string): AgentOutcome {
+  reportInternalErrorQuietly(error, `agent diary: ${operation}`);
+  return out(500, { error: "internal_error", message: "The entry could not be saved; try again later." });
+}
 
 /** How long an identical entry from the same profile is refused as a probable double send (MCP add_entry). */
 export const AGENT_DUPLICATE_WINDOW_MS = 2 * 60 * 1000;
@@ -51,8 +55,8 @@ export const agentOperations = {
   async norms(profileId: number): Promise<AgentOutcome> {
     try {
       return out(200, await agentNormsService.get(profileId));
-    } catch {
-      return INTERNAL;
+    } catch (error) {
+      return internal(error, "norms");
     }
   },
 
@@ -61,8 +65,8 @@ export const agentOperations = {
     if (!parsed.success) return validation(parsed.error);
     try {
       return out(200, await calorieDiaryService.range(profileId, parsed.data));
-    } catch {
-      return INTERNAL;
+    } catch (error) {
+      return internal(error, "range");
     }
   },
 
@@ -71,8 +75,8 @@ export const agentOperations = {
     try {
       const found = await calorieDiaryService.agentEntry(profileId, id);
       return found ? out(200, found) : NOT_FOUND;
-    } catch {
-      return INTERNAL;
+    } catch (error) {
+      return internal(error, "get");
     }
   },
 
@@ -110,7 +114,7 @@ export const agentOperations = {
       return out(201, { written: true, entry });
     } catch (error) {
       if (error instanceof Error && error.name === "DiaryIdempotencyConflictError") return out(409, { error: "idempotency_key_payload_mismatch", message: "The key was used with different data; use a new key." });
-      return INTERNAL;
+      return internal(error, "add");
     }
   },
 
@@ -129,7 +133,7 @@ export const agentOperations = {
     } catch (error) {
       if (error instanceof Error && error.name === "DiaryQuickEntryAmountError") return out(422, { error: "quick_entry_amount_locked", message: "The amount cannot be changed for a quick entry; update its nutrients instead." });
       if (error instanceof Error && error.name === "DiaryPortionAmountError") return out(422, { error: "portion_entry_amount_locked", message: "The amount cannot be changed for a portion entry; update its nutrients instead." });
-      return INTERNAL;
+      return internal(error, "update");
     }
   },
 
@@ -139,8 +143,8 @@ export const agentOperations = {
     try {
       const deleted = await calorieDiaryService.delete(profileId, id);
       return deleted ? out(200, { deleted: true, id }) : NOT_FOUND;
-    } catch {
-      return INTERNAL;
+    } catch (error) {
+      return internal(error, "remove");
     }
   },
 };

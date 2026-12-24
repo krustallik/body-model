@@ -38,4 +38,4 @@ export { sessionPlanCompletion } from "./session-plan-completion";
 export { validateSetFields, validateRir } from "./training.set-validation";
 export { trainingRepository, TrainingRepository, diaryCompletenessOf } from "./training.repository";
 export { trainingService, TrainingService } from "./training.service";
-export { trainingErrorResponse, trainingInternalError } from "./training.http";
+export { trainingErrorResponse } from "./training.http";

@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { stepperEquipmentRepository } from "@/modules/profile/stepper-equipment.repository";
 import { StepperEquipmentAssignmentInputSchema } from "@/modules/profile/stepper-equipment.schema";
@@ -10,8 +11,8 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
   try {
     return Response.json({ assignments: await stepperEquipmentRepository.list(principal.profileId) });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "GET v1/profile/stepper-equipment");
   }
 }
 
@@ -29,6 +30,6 @@ export async function POST(request: Request): Promise<Response> {
     if (error instanceof Error && error.message.includes("effectiveFrom")) {
       return Response.json({ error: "invalid_effective_from" }, { status: 400 });
     }
-    return Response.json({ error: "internal_error" }, { status: 500 });
+    return internalErrorResponse(error, "POST v1/profile/stepper-equipment");
   }
 }

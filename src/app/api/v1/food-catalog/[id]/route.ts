@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { CorrectFoodProductSchema } from "@/modules/food-catalog/food-catalog.schema";
@@ -22,7 +23,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     if (result.status === "invalid") return Response.json({ error: "invalid_correction" }, { status: 422 });
     if (result.status === "not-allowed") return Response.json({ error: "not_allowed" }, { status: 403 });
     return Response.json({ product: result.product }, { headers: { "cache-control": "no-store" } });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "PATCH v1/food-catalog/[id]");
   }
 }

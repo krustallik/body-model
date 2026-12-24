@@ -7,10 +7,18 @@ const mocks = vi.hoisted(() => ({
   logEvent: vi.fn(),
   startHealthSyncRefreshWorker: vi.fn(),
   startTrainingRefreshWorker: vi.fn(),
+  recordErrorsForOwner: vi.fn(),
+  startOwnerLetters: vi.fn(),
+  startWorkerHeartbeat: vi.fn(),
 }));
 
 vi.mock("@/lib/env", () => ({ getEnv: mocks.getEnv }));
-vi.mock("@/lib/logger", () => ({ logEvent: mocks.logEvent }));
+vi.mock("@/lib/logger", () => ({ logEvent: mocks.logEvent, errorDiagnosticFields: () => ({ errorType: "Error" }) }));
+vi.mock("@/modules/operations/owner-alert.service", () => ({
+  recordErrorsForOwner: mocks.recordErrorsForOwner,
+  startOwnerLetters: mocks.startOwnerLetters,
+  startWorkerHeartbeat: mocks.startWorkerHeartbeat,
+}));
 vi.mock("@/modules/health/health-sync-refresh-worker", () => ({
   startHealthSyncRefreshWorker: mocks.startHealthSyncRefreshWorker,
 }));
@@ -18,7 +26,7 @@ vi.mock("@/modules/training/training-refresh-worker", () => ({
   startTrainingRefreshWorker: mocks.startTrainingRefreshWorker,
 }));
 
-import { register } from "@/instrumentation";
+import { onRequestError, register } from "@/instrumentation";
 
 function composeServiceBlock(compose: string, serviceName: string): string {
   const lines = compose.replace(/\r\n/g, "\n").split("\n");
@@ -36,6 +44,9 @@ describe("application worker registration", () => {
     mocks.logEvent.mockReset();
     mocks.startHealthSyncRefreshWorker.mockReset();
     mocks.startTrainingRefreshWorker.mockReset();
+    mocks.recordErrorsForOwner.mockReset();
+    mocks.startOwnerLetters.mockReset();
+    mocks.startWorkerHeartbeat.mockReset();
     mocks.getEnv.mockReturnValue({ NODE_ENV: "production" });
   });
 
@@ -77,6 +88,28 @@ describe("application worker registration", () => {
     expect(mocks.logEvent).not.toHaveBeenCalled();
     expect(mocks.startHealthSyncRefreshWorker).not.toHaveBeenCalled();
     expect(mocks.startTrainingRefreshWorker).not.toHaveBeenCalled();
+  });
+
+  it("lets the site send the owner's letters and the worker report that it is alive", async () => {
+    vi.stubEnv("BODYCAST_DISABLE_BACKGROUND_WORKERS", "1");
+    await register();
+    expect(mocks.startOwnerLetters).toHaveBeenCalledTimes(1);
+    expect(mocks.startWorkerHeartbeat).not.toHaveBeenCalled();
+
+    vi.stubEnv("BODYCAST_DISABLE_BACKGROUND_WORKERS", "0");
+    await register();
+    expect(mocks.startOwnerLetters).toHaveBeenCalledTimes(1);
+    expect(mocks.startWorkerHeartbeat).toHaveBeenCalledTimes(1);
+    expect(mocks.recordErrorsForOwner).toHaveBeenCalledTimes(2);
+  });
+
+  it("logs an uncaught request error by its route pattern, never by the requested address", async () => {
+    await onRequestError(
+      new Error("broken"),
+      { path: "/mcp/bc_agent_secret", method: "POST", headers: {} },
+      { routerKind: "App Router", routePath: "/mcp/[agentKey]", routeType: "route", renderSource: undefined, revalidateReason: undefined } as never,
+    );
+    expect(mocks.logEvent).toHaveBeenCalledWith("error", "request_failed", { route: "/mcp/[agentKey]", errorType: "Error" });
   });
 
   it("keeps web and profiled worker services on the private backend", () => {

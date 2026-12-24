@@ -1,3 +1,4 @@
+import { reportInternalErrorQuietly } from "@/lib/http/internal-error";
 import { withConsentToolSchema } from "./agent-consent";
 import { AGENT_BATCH_ENTRY_JSON_SCHEMA } from "./agent-batch-json-schema";
 import { AgentFoodSearchBody, searchAgentCatalog } from "@/modules/food-catalog/agent-food-search";
@@ -70,7 +71,8 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
       if (!parsed.success) return invalidArguments(parsed.error);
       try {
         return toolResult({ status: 200, body: { results: await searchAgentCatalog(context.profileId, parsed.data.queries) } });
-      } catch {
+      } catch (error) {
+        reportInternalErrorQuietly(error, "agent tool: search_products");
         return toolResult({ status: 500, body: { error: "internal_error" } });
       }
     },
@@ -173,7 +175,8 @@ const tools: ReadonlyArray<McpTool<CalorieMcpContext>> = [
         if (outcome.status === "in_progress") return toolResult({ status: 409, body: { error: "idempotency_key_in_progress", message: "The batch is in progress; retry the same request later." } }, { idempotencyKey: key });
         if (outcome.status === "conflict") return toolResult({ status: 409, body: { error: "idempotency_key_payload_mismatch" } }, { idempotencyKey: key });
         return toolResult({ status: outcome.results.every(result => result.status === "error") ? 422 : 201, body: { date: outcome.date, results: outcome.results } }, { idempotencyKey: key });
-      } catch {
+      } catch (error) {
+        reportInternalErrorQuietly(error, "agent tool: add_entries");
         return toolResult({ status: 500, body: { error: "internal_error" } }, { idempotencyKey: key });
       }
     },

@@ -1827,6 +1827,17 @@ model TrainerLink {
   @@index([trainerProfileId])
 }
 
+/// Signals about the program itself: repeated errors, and the last backup and worker sign of life. No personal data.
+model OperationsSignal {
+  name        String    @id @db.VarChar(160)
+  kind        String    @db.VarChar(16)
+  occurrences Int       @default(0)
+  firstSeenAt DateTime  @default(now()) @db.Timestamptz(3)
+  lastSeenAt  DateTime  @default(now()) @db.Timestamptz(3)
+  lastDetail  String?   @db.VarChar(300)
+  notifiedAt  DateTime? @db.Timestamptz(3)
+}
+
 /// Atomic windows for the public wrappers that call Better Auth server APIs.
 model AuthRateLimitBucket {
   bucketKey   String @id @db.VarChar(64)

@@ -1,6 +1,7 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readJson, validationResponse } from "@/modules/days/day.http";
-import { trainingErrorResponse, trainingInternalError } from "@/modules/training/training.http";
+import { trainingErrorResponse } from "@/modules/training/training.http";
 import { StartDynamicSessionSchema } from "@/modules/training/training.schema";
 import { trainingService } from "@/modules/training/training.service";
 
@@ -21,6 +22,6 @@ export async function POST(request: Request): Promise<Response> {
     const session = await trainingService.startDynamicSession(principal.profileId, parsed.data.timeZone, parsed.data);
     return Response.json({ session }, { status: 201 });
   } catch (error) {
-    return trainingErrorResponse(error) ?? trainingInternalError();
+    return trainingErrorResponse(error) ?? internalErrorResponse(error, "POST v1/training/sessions/start-dynamic");
   }
 }

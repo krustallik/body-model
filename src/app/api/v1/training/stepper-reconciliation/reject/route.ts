@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { z } from "zod";
 import { readJson, validationResponse } from "@/modules/days/day.http";
@@ -24,7 +25,7 @@ export async function POST(request: Request): Promise<Response> {
       groupId: parsed.data.groupId,
     });
     return Response.json({ ok: true, ...result });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "POST v1/training/stepper-reconciliation/reject");
   }
 }

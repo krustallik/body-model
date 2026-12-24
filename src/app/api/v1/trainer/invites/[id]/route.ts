@@ -1,3 +1,4 @@
+import { internalErrorResponse } from "@/lib/http/internal-error";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { validationResponse } from "@/modules/days/day.http";
 import { TrainerRecordIdSchema } from "@/modules/trainer/trainer.contract";
@@ -16,7 +17,7 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ i
   try {
     const cancelled = await trainerService.cancelInvite(principal.profileId, parsed.data.id);
     return cancelled ? Response.json({ cancelled }, { headers: TRAINER_HEADERS }) : Response.json({ error: "not_found" }, { status: 404 });
-  } catch {
-    return Response.json({ error: "internal_error" }, { status: 500 });
+  } catch (error) {
+    return internalErrorResponse(error, "DELETE v1/trainer/invites/[id]");
   }
 }

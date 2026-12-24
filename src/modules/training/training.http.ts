@@ -85,7 +85,3 @@ export function stepperTimeOverlapResponse(error: StepperTimeOverlapError): Resp
     endAt: error.endAt.toISOString(),
   }, { status: 422 });
 }
-
-export function trainingInternalError(): Response {
-  return Response.json({ error: "internal_error" }, { status: 500 });
-}

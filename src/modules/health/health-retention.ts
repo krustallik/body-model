@@ -12,12 +12,10 @@
  * step/distance records are required for identical work and stair rebuilds.
  * Therefore both sources are durable (Variant A), not 30-day transient.
  *
- * TODO(storage): HealthSyncSnapshot.rawPayload grows with every overlapping
- * sync and may outpace raw HR as the dominant per-profile storage consumer
- * now that snapshots are retained indefinitely. Do not strip/compress yet —
- * correctness > size for single-user — but plan a later audit for payload
- * retention vs keeping only reconstruction columns (steps, walkingDistanceKm,
- * syncedAt/receivedAt). Tracked as: snapshot-raw-payload-indefinite-growth.
+ * TODO(storage): a repeated packet is stored as a reference to the earlier
+ * snapshot (health-sync-unchanged.ts), but every distinct HealthSyncSnapshot.rawPayload
+ * is kept whole. Do not strip them yet: correctness > size for single-user.
+ * Tracked as: snapshot-raw-payload-indefinite-growth.
  *
  * `pruneOlderThan` must not delete any model-required source. The sync path
  * still calls it for API compatibility; it is a documented no-op.

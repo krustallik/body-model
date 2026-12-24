@@ -1122,16 +1122,10 @@ describe("Apple Health sync with PostgreSQL", () => {
     expect((await prisma.healthSyncSnapshot.findFirstOrThrow({
       where: { profileId: 1, date }, orderBy: { id: "desc" }, select: { rawPayload: true },
     })).rawPayload).toMatchObject({ steps: [expect.objectContaining({ stepCounts: expect.any(String) })] });
-    const audit = await prisma.healthSyncAudit.findFirstOrThrow({
-      where: { outcome: "success", rawBody: { contains: date } },
-      orderBy: { id: "desc" },
-      select: { rawBody: true },
-    });
-    expect(JSON.parse(audit.rawBody!)).toMatchObject({
-      days: [expect.objectContaining({
-        steps: [expect.objectContaining({ stepCounts: expect.any(String) })],
-      })],
-    });
+    // The snapshot above holds the packet, so the audit of a stored one keeps no second copy.
+    await expect(prisma.healthSyncAudit.findFirstOrThrow({
+      where: { outcome: "success" }, orderBy: { id: "desc" }, select: { rawBody: true },
+    })).resolves.toEqual({ rawBody: null });
   });
 
   it("serializes conflicting concurrent Health syncs with a deterministic winner", async () => {
@@ -1188,18 +1182,15 @@ describe("Apple Health sync with PostgreSQL", () => {
         { steps: 222, rawPayload: secondDay },
       ]);
 
-      const expectedRawBodies = [firstDay, secondDay].map((day) => JSON.stringify({ days: [day] }));
       const audits = await prisma.healthSyncAudit.findMany({
-        where: { id: { gt: lastAuditId }, profileId: 1, rawBody: { in: expectedRawBodies } },
+        where: { id: { gt: lastAuditId }, profileId: 1 },
         orderBy: { id: "asc" },
         select: { rawBody: true, outcome: true, httpStatus: true },
       });
-      expect(audits).toHaveLength(2);
-      expect(audits.map(({ rawBody, outcome, httpStatus }) => ({ rawBody, outcome, httpStatus }))
-        .sort((left, right) => (left.rawBody ?? "").localeCompare(right.rawBody ?? "")))
-        .toEqual(expectedRawBodies.sort((left, right) => left.localeCompare(right)).map((rawBody) => ({
-          rawBody, outcome: "success", httpStatus: 200,
-        })));
+      expect(audits).toEqual([
+        { rawBody: null, outcome: "success", httpStatus: 200 },
+        { rawBody: null, outcome: "success", httpStatus: 200 },
+      ]);
     } finally {
       releaseProfileLock.resolve();
       await Promise.allSettled([
@@ -1210,7 +1201,6 @@ describe("Apple Health sync with PostgreSQL", () => {
         where: {
           id: { gt: lastAuditId },
           profileId: 1,
-          rawBody: { in: [firstDay, secondDay].map((day) => JSON.stringify({ days: [day] })) },
         },
       });
     }
@@ -1233,10 +1223,16 @@ describe("Apple Health sync with PostgreSQL", () => {
       orderBy: { id: "asc" },
       select: { rawBody: true, outcome: true, httpStatus: true },
     });
-    const expectedRawBody = JSON.stringify({ days });
     expect(retryAudits).toEqual([
-      { rawBody: expectedRawBody, outcome: "success", httpStatus: 200 },
-      { rawBody: expectedRawBody, outcome: "success", httpStatus: 200 },
+      { rawBody: null, outcome: "success", httpStatus: 200 },
+      { rawBody: null, outcome: "success", httpStatus: 200 },
+    ]);
+    const snapshots = await prisma.healthSyncSnapshot.findMany({
+      where: { profileId: 1, date }, orderBy: { id: "desc" }, take: 2, select: { id: true, steps: true, rawPayload: true },
+    });
+    expect(snapshots).toEqual([
+      { id: expect.any(Number), steps: 111, rawPayload: { sameAsSnapshotId: snapshots[1]!.id } },
+      { id: expect.any(Number), steps: 111, rawPayload: days[0] },
     ]);
   });
 
@@ -1364,7 +1360,7 @@ describe("Apple Health sync with PostgreSQL", () => {
       })).resolves.toMatchObject({ rawPayload });
     } finally {
       const testAudit = await prisma.healthSyncAudit.findFirst({
-        where: { rawBody: JSON.stringify({ days: [syntheticDay] }), receivedAt: { gte: auditStartedAt } },
+        where: { outcome: "success", receivedAt: { gte: auditStartedAt } },
         orderBy: { id: "desc" },
         select: { id: true },
       });
@@ -1610,7 +1606,7 @@ describe("Apple Health sync with PostgreSQL", () => {
         ...(staleWorker ? [staleWorker] : []),
       ]);
       const audit = await prisma.healthSyncAudit.findFirst({
-        where: { rawBody: JSON.stringify({ days: [secondBody] }), receivedAt: { gte: auditStartedAt } },
+        where: { outcome: "success", receivedAt: { gte: auditStartedAt } },
         orderBy: { id: "desc" }, select: { id: true },
       });
       if (audit) await prisma.healthSyncAudit.deleteMany({ where: { id: audit.id } });
@@ -1784,7 +1780,7 @@ describe("Apple Health sync with PostgreSQL", () => {
         await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS "${functionName}"()`);
         await prisma.$executeRawUnsafe(`DROP SEQUENCE IF EXISTS "${sequenceName}"`);
         const audit = await prisma.healthSyncAudit.findFirst({
-          where: { rawBody: JSON.stringify({ days: [syntheticDay] }), receivedAt: { gte: auditStartedAt } },
+          where: { outcome: "success", receivedAt: { gte: auditStartedAt } },
           orderBy: { id: "desc" }, select: { id: true },
         });
         if (audit) await prisma.healthSyncAudit.deleteMany({ where: { id: audit.id } });
@@ -2175,7 +2171,7 @@ describe("Apple Health sync with PostgreSQL", () => {
       ]);
       try {
         const audit = await prisma.healthSyncAudit.findFirst({
-          where: { rawBody: JSON.stringify({ days: [newerDay] }), receivedAt: { gte: auditStartedAt } },
+          where: { outcome: "success", receivedAt: { gte: auditStartedAt } },
           orderBy: { id: "desc" }, select: { id: true },
         });
         if (audit) await prisma.healthSyncAudit.deleteMany({ where: { id: audit.id } });

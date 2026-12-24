@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { storedRowMatches } from "@/lib/stored-row";
 import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { ACTIVE_ENERGY_SELECTION_POLICY_V1 } from "./canonical-activity-policy-v1";
@@ -57,6 +58,10 @@ function selectCandidate(input: ActiveEnergyEventInputV1): ActiveEnergyCandidate
       || left.sourceIdentity.localeCompare(right.sourceIdentity))[0] ?? null;
 }
 
+function jsonValue(value: unknown): Prisma.InputJsonValue {
+  return JSON.parse(JSON.stringify(value ?? null)) as Prisma.InputJsonValue;
+}
+
 /** Persist raw candidates and append a CAS-protected canonical resolution revision. */
 export async function persistActiveEnergyCanonicalResolutionV1(
   client: PrismaClient | Prisma.TransactionClient,
@@ -75,7 +80,7 @@ export async function persistActiveEnergyCanonicalResolutionV1(
       || left.sourceId.localeCompare(right.sourceId));
     const aliasEvents = aliases.length === 0 ? [] : await tx.activeEnergyEventAlias.findMany({
       where: { profileId: input.profileId, OR: aliases.map((alias) => ({ sourceType: alias.sourceType, sourceId: alias.sourceId })) },
-      select: { eventId: true },
+      select: { sourceType: true, sourceId: true, eventId: true, workoutId: true },
     });
     const eventIds = [...new Set(aliasEvents.map((row) => row.eventId))];
     const [logicalEvent, aliasedEvents] = await Promise.all([
@@ -94,13 +99,16 @@ export async function persistActiveEnergyCanonicalResolutionV1(
         },
       });
     } else {
-      event = await tx.activeEnergyCanonicalEvent.update({
-        where: { profileId_id: { profileId: input.profileId, id: event.id } },
-        data: {
-          logicalEventKey: input.logicalEventKey, eventKind: input.eventKind, occurrenceAt: input.occurrenceAt,
-          modelDate: input.modelDate, modelTimeZone: input.modelTimeZone, inputFingerprint: input.inputFingerprint,
-        },
-      });
+      const identity = {
+        logicalEventKey: input.logicalEventKey, eventKind: input.eventKind, occurrenceAt: input.occurrenceAt,
+        modelDate: input.modelDate, modelTimeZone: input.modelTimeZone, inputFingerprint: input.inputFingerprint,
+      };
+      if (!storedRowMatches(event, identity)) {
+        event = await tx.activeEnergyCanonicalEvent.update({
+          where: { profileId_id: { profileId: input.profileId, id: event.id } },
+          data: identity,
+        });
+      }
     }
 
     // Merge aliases from formerly separate diary/workout identities onto one
@@ -113,6 +121,8 @@ export async function persistActiveEnergyCanonicalResolutionV1(
       });
     }
     for (const alias of aliases) {
+      const stored = aliasEvents.find((row) => row.sourceType === alias.sourceType && row.sourceId === alias.sourceId);
+      if (storedRowMatches(stored, { eventId: event.id, workoutId: alias.workoutId ?? null })) continue;
       await tx.activeEnergyEventAlias.upsert({
         where: { profileId_sourceType_sourceId: { profileId: input.profileId, sourceType: alias.sourceType, sourceId: alias.sourceId } },
         create: { profileId: input.profileId, sourceType: alias.sourceType, sourceId: alias.sourceId, eventId: event.id, workoutId: alias.workoutId },
@@ -132,8 +142,17 @@ export async function persistActiveEnergyCanonicalResolutionV1(
         },
       });
     }
+    const storedCandidates = await tx.activeEnergyCandidate.findMany({
+      where: { profileId: input.profileId, eventId: event.id, sourceFingerprint: { in: input.candidates.map((candidate) => candidate.sourceFingerprint) } },
+      select: { source: true, sourceIdentity: true, sourceFingerprint: true, availability: true, valueKcal: true, provenance: true },
+    });
     for (const candidate of input.candidates) {
       const valueKcal = validKcal(candidate.valueKcal);
+      const stored = storedCandidates.find((row) => row.source === candidate.source
+        && row.sourceIdentity === candidate.sourceIdentity && row.sourceFingerprint === candidate.sourceFingerprint);
+      if (storedRowMatches(stored, {
+        availability: valueKcal === null ? "unavailable" : "available", valueKcal, provenance: jsonValue(candidate.provenance),
+      })) continue;
       await tx.activeEnergyCandidate.upsert({
         where: { profileId_eventId_source_sourceIdentity_sourceFingerprint: { profileId: input.profileId, eventId: event.id, source: candidate.source, sourceIdentity: candidate.sourceIdentity, sourceFingerprint: candidate.sourceFingerprint } },
         create: { profileId: input.profileId, eventId: event.id, source: candidate.source, sourceIdentity: candidate.sourceIdentity, sourceFingerprint: candidate.sourceFingerprint, availability: valueKcal === null ? "unavailable" : "available", valueKcal, provenance: candidate.provenance as Prisma.InputJsonValue },

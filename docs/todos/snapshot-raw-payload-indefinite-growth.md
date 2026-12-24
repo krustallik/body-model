@@ -1,6 +1,6 @@
 # TODO: HealthSyncSnapshot.rawPayload indefinite growth
 
-**Status:** open (do not optimize yet)  
+**Status:** growth from repeated packets stopped on 2026-12-24; distinct packets are still kept whole  
 **ID:** `snapshot-raw-payload-indefinite-growth`  
 **Opened:** 2026-09-17 (durable-source retention stage)
 
@@ -10,9 +10,11 @@
 `steps` / `walkingDistanceKm` (+ timestamps) are required for identical rebuild
 of work-walking partition and stair-overlap subtraction.
 
-Every successful Shortcut sync **appends** a snapshot, including full
-`rawPayload` JSON. Overlapping same-day syncs therefore accumulate large
-payloads indefinitely.
+Every successful Shortcut sync **appends** a snapshot. Since 2026-12-24 a packet
+equal to the previous one for that day stores `{ "sameAsSnapshotId": <id> }`
+instead of a second copy, and the reconstruction columns are still filled. Only a
+packet that brings something new stores its full `rawPayload`. The audit table no
+longer keeps a copy of a packet that was stored.
 
 ## Why not HR first
 
@@ -22,7 +24,7 @@ re-sync, even for a single user.
 
 ## Correctness stance (current)
 
-Do **not** strip, compress, or prune `rawPayload` yet. Single-user correctness /
+Do **not** strip or prune a distinct `rawPayload` yet. Single-user correctness /
 rebuildability outranks storage size.
 
 ## Future options (when scale demands)

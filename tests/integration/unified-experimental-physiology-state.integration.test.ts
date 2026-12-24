@@ -210,7 +210,8 @@ async function clean(): Promise<void> {
   });
   const fixtureSnapshotIds = healthSnapshots
     .filter(({ rawPayload }) => rawPayload !== null && typeof rawPayload === "object" && !Array.isArray(rawPayload)
-      && (rawPayload as Record<string, unknown>).__bodycastFixture === healthSnapshotFixtureTag)
+      && ((rawPayload as Record<string, unknown>).__bodycastFixture === healthSnapshotFixtureTag
+        || "sameAsSnapshotId" in rawPayload))
     .map(({ id }) => id);
   if (fixtureSnapshotIds.length > 0) {
     await prisma.healthSyncSnapshot.deleteMany({ where: { id: { in: fixtureSnapshotIds } } });
@@ -1610,9 +1611,12 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
       where: { date: dates[1] }, orderBy: { receivedAt: "asc" }, select: { id: true, rawPayload: true },
     });
     expect(snapshots).toHaveLength(3);
-    expect(snapshots.every(({ rawPayload }) => rawPayload !== null && typeof rawPayload === "object"
-      && !Array.isArray(rawPayload)
-      && (rawPayload as Record<string, unknown>).__bodycastFixture === healthSnapshotFixtureTag)).toBe(true);
+    // The last packet repeats the one before it, so it is kept as a reference to that snapshot.
+    expect(snapshots.map(({ rawPayload }) => rawPayload)).toEqual([
+      expect.objectContaining({ __bodycastFixture: healthSnapshotFixtureTag }),
+      expect.objectContaining({ __bodycastFixture: healthSnapshotFixtureTag }),
+      { sameAsSnapshotId: expect.any(Number) },
+    ]);
     expect(await prisma.unifiedPublicationBlock.findMany({ where: { profileId, source: "health" } })).toEqual([]);
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle).toMatchObject({

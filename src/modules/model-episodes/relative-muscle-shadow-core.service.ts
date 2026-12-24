@@ -1,6 +1,7 @@
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { storedRowMatches } from "@/lib/stored-row";
 import { strengthOccurrenceInstant } from "@/model/strength-occurrence";
 import { instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
 import {
@@ -250,18 +251,9 @@ async function rebuildRelativeMuscleEpisodeTrajectoriesInTransaction(input: {
       if (date >= episode.startDate) requestedByEpisode.set(episode.id, date);
     }
   }
-  if (requestedByEpisode.size > 0) {
-    for (const [modelEpisodeId, date] of requestedByEpisode) {
-      await Promise.all([
-        client.experimentalSkeletalMuscleDeltaShadow.updateMany({
-          where: { profileId, modelEpisodeId, date: { gte: date } }, data: { isStale: true },
-        }),
-        client.experimentalCessationDetrainingShadow.updateMany({
-          where: { profileId, modelEpisodeId, date: { gte: date } }, data: { isStale: true },
-        }),
-      ]);
-    }
-  }
+  // Days from which each episode is replayed, and the days the replay confirmed.
+  const replayFromByEpisode = new Map(requestedByEpisode);
+  const replayedDatesByEpisode = new Map<number, string[]>();
   const eventRowsStart = partitions[0]!.startAt;
   const [healthRows, snapshots, dailyStates, workouts, sessions] = await Promise.all([
     client.dailyHealthData.findMany({
@@ -526,18 +518,15 @@ async function rebuildRelativeMuscleEpisodeTrajectoriesInTransaction(input: {
     const effectiveStartIndex = formulaAndSourceCompatible ? replayStartIndex : 0;
     const effectiveStartDate = dayInputs[effectiveStartIndex]!.date;
 
-    // Fail closed before writing candidates: if replay is interrupted, every
-    // unrecomputed row in the affected suffix remains explicitly stale.
-    await Promise.all([
-      client.experimentalSkeletalMuscleDeltaShadow.updateMany({
-        where: { profileId, modelEpisodeId: episode.id, date: { gte: effectiveStartDate } },
-        data: { isStale: true },
-      }),
-      client.experimentalCessationDetrainingShadow.updateMany({
-        where: { profileId, modelEpisodeId: episode.id, date: { gte: effectiveStartDate } },
-        data: { isStale: true },
-      }),
-    ]);
+    const requestedFrom = replayFromByEpisode.get(episode.id);
+    if (requestedFrom === undefined || effectiveStartDate < requestedFrom) replayFromByEpisode.set(episode.id, effectiveStartDate);
+    const replayedDates: string[] = [];
+    replayedDatesByEpisode.set(episode.id, replayedDates);
+    const suffix = { profileId, modelEpisodeId: episode.id, date: { gte: effectiveStartDate } };
+    const storedDeltas = new Map((await client.experimentalSkeletalMuscleDeltaShadow.findMany({ where: suffix }))
+      .map((row) => [row.date, row]));
+    const storedCessations = new Map((await client.experimentalCessationDetrainingShadow.findMany({ where: suffix }))
+      .map((row) => [row.date, row]));
 
     let deltaCumulative: number | null = effectiveStartIndex === 0
       ? 0
@@ -612,36 +601,50 @@ async function rebuildRelativeMuscleEpisodeTrajectoriesInTransaction(input: {
         },
       };
 
-      await client.experimentalSkeletalMuscleDeltaShadow.upsert({
-          where: { profileId_modelEpisodeId_date: { profileId, modelEpisodeId: episode.id, date: source.date } },
-          create: {
-            profileId, modelEpisodeId: episode.id, date: source.date, sourceFingerprint: deltaSourceFingerprint,
-            modelRevision: EXPERIMENTAL_SKELETAL_MUSCLE_DELTA_V1_REVISION, isStale: false,
-            features: json(deltaFeatures), result: json(delta),
-          },
-          update: {
-            sourceFingerprint: deltaSourceFingerprint, modelRevision: EXPERIMENTAL_SKELETAL_MUSCLE_DELTA_V1_REVISION,
-            isStale: false, features: json(deltaFeatures), result: json(delta),
-          },
+      const identity = { profileId, modelEpisodeId: episode.id, date: source.date };
+      const deltaRow = {
+        sourceFingerprint: deltaSourceFingerprint, modelRevision: EXPERIMENTAL_SKELETAL_MUSCLE_DELTA_V1_REVISION,
+        isStale: false, features: json(deltaFeatures), result: json(delta),
+      };
+      if (!storedRowMatches(storedDeltas.get(source.date), deltaRow)) {
+        await client.experimentalSkeletalMuscleDeltaShadow.upsert({
+          where: { profileId_modelEpisodeId_date: identity },
+          create: { ...identity, ...deltaRow },
+          update: deltaRow,
         });
-      await client.experimentalCessationDetrainingShadow.upsert({
-          where: { profileId_modelEpisodeId_date: { profileId, modelEpisodeId: episode.id, date: source.date } },
-          create: {
-            profileId, modelEpisodeId: episode.id, date: source.date, sourceFingerprint: cessationSourceFingerprint,
-            modelRevision: EXPERIMENTAL_CESSATION_DETRAINING_V1_REVISION, isStale: false,
-            features: json(cessationFeatures), result: json(cessation),
-          },
-          update: {
-            sourceFingerprint: cessationSourceFingerprint, modelRevision: EXPERIMENTAL_CESSATION_DETRAINING_V1_REVISION,
-            isStale: false, features: json(cessationFeatures), result: json(cessation),
-          },
+      }
+      const cessationRow = {
+        sourceFingerprint: cessationSourceFingerprint, modelRevision: EXPERIMENTAL_CESSATION_DETRAINING_V1_REVISION,
+        isStale: false, features: json(cessationFeatures), result: json(cessation),
+      };
+      if (!storedRowMatches(storedCessations.get(source.date), cessationRow)) {
+        await client.experimentalCessationDetrainingShadow.upsert({
+          where: { profileId_modelEpisodeId_date: identity },
+          create: { ...identity, ...cessationRow },
+          update: cessationRow,
         });
+      }
+      replayedDates.push(source.date);
       deltaCumulative = delta.state.relativeCumulativeDeltaKg;
       cessationState = cessation.state;
       previousDeltaSourceFingerprint = deltaSourceFingerprint;
       previousCessationSourceFingerprint = cessationSourceFingerprint;
       await input.onCandidateProcessed?.();
     }
+  }
+
+  // A stored day of the replayed period that the replay did not confirm no longer
+  // describes current sources. The transaction makes this visible together with
+  // the confirmed days; an interrupted replay is marked by the caller instead.
+  for (const [modelEpisodeId, date] of replayFromByEpisode) {
+    const where = {
+      profileId, modelEpisodeId, isStale: false,
+      date: { gte: date, notIn: replayedDatesByEpisode.get(modelEpisodeId) ?? [] },
+    };
+    await Promise.all([
+      client.experimentalSkeletalMuscleDeltaShadow.updateMany({ where, data: { isStale: true } }),
+      client.experimentalCessationDetrainingShadow.updateMany({ where, data: { isStale: true } }),
+    ]);
   }
 }
 

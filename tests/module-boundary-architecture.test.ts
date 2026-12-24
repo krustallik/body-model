@@ -121,7 +121,7 @@ const RECORDED_LINE_COUNTS: Record<string, number> = {
   "src/components/body-map/body-map-experience.tsx": 1444,
   "src/model/personalization-calibration.ts": 1039,
   "src/model/physiology-v7/measurement-role-v7.ts": 1165,
-  "src/modules/model-episodes/model-episode.repository.ts": 1335,
+  "src/modules/model-episodes/model-episode.repository.ts": 1290,
   "src/modules/training/body-map-training-analytics-v1.ts": 1144,
   "src/modules/training/exercise-anatomy-mapping-v1.ts": 1031,
   "src/modules/training/load-accounting-v1.ts": 1285,

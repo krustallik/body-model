@@ -230,6 +230,62 @@ run_schema_preflight() {
   fi
 }
 
+# After commit the previous serving slot is a rollback target only. Its PostgreSQL
+# connection would make the next migration gate block, during a schema change it
+# would run old code against the changed schema, and an idle copy holds memory.
+# Detach it and stop it once the live route is verified; the container stays, so a
+# rollback is `docker network connect bodycast-backend-prod <slot>` and `docker start <slot>`.
+# A failure here is reported; it does not roll back the release.
+bodycast_retire_standby() {
+  local standby="$1" active="$2" networks
+  if [[ -z "$standby" || "$standby" == "$active" ]]; then
+    echo "POST-COMMIT WARNING: no separate standby slot to detach from PostgreSQL." >&2
+    return 0
+  fi
+  networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$standby" 2>/dev/null \
+    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || networks=""
+  if [[ ",$networks," == *",bodycast-backend-prod,"* ]]; then
+    if docker network disconnect bodycast-backend-prod "$standby" >/dev/null 2>&1; then
+      echo "Standby slot ${standby} detached from bodycast-backend-prod; reconnect it before any rollback."
+    else
+      echo "POST-COMMIT WARNING: standby slot ${standby} could not be detached from PostgreSQL; the next migration gate will block on it." >&2
+    fi
+  fi
+  if docker stop --time 60 "$standby" >/dev/null 2>&1; then
+    echo "Standby slot ${standby} stopped; start it again before any rollback."
+  else
+    echo "POST-COMMIT WARNING: standby slot ${standby} could not be stopped and keeps its memory." >&2
+  fi
+}
+
+# Every release leaves an app image and a migrator image. Keep the newest two of
+# each and everything a container uses; remove only this project's older release tags.
+bodycast_remove_old_images() {
+  local repository used kept tag image_id removed=0
+  used="$(docker ps --all --quiet | xargs -r docker inspect --format '{{.Image}}' 2>/dev/null)" || {
+    echo "POST-COMMIT WARNING: containers could not be listed; old images were left in place." >&2
+    return 0
+  }
+  for repository in bodycast-app bodycast-migrator; do
+    kept=""
+    while read -r tag image_id; do
+      [[ "$tag" =~ ^(rollback-preflight-[0-9-]+|rollback-[0-9a-f]{8}|[0-9a-f]{40})$ ]] || continue
+      grep -qxF "$image_id" <<< "$used" && continue
+      if ! grep -qxF "$image_id" <<< "$kept"; then
+        if [[ "$(grep -c . <<< "$kept")" -lt 2 ]]; then
+          kept+="${image_id}"$'\n'
+          continue
+        fi
+      else
+        continue
+      fi
+      docker image rm "${repository}:${tag}" >/dev/null 2>&1 && removed=$((removed + 1))
+    done < <(docker image ls --no-trunc --format '{{.Tag}} {{.ID}}' "$repository" 2>/dev/null)
+  done
+  echo "Removed ${removed} old BodyCast image tag(s); the newest two releases stay."
+  return 0
+}
+
 release_state="PREPARE"
 maintenance_marker=""
 route_stage=""
@@ -1128,6 +1184,8 @@ if [[ "$BODYCAST_MIGRATION_FREE_CANDIDATE" == "1" ]]; then
   release_state="COMMITTED"
   trap - ERR
   set +e
+  bodycast_retire_standby "$APP_CONTAINER" "$candidate_container"
+  bodycast_remove_old_images
   echo "Exact SHA ${DEPLOY_SHA} passed database identity, Prisma schema compatibility, healthy candidate readiness, and blue-green serving-route checks."
   exit 0
 fi
@@ -1173,28 +1231,9 @@ if ! bodycast_probe_public_candidate_observational; then
   echo "POST-COMMIT VERIFICATION WARNING: public APP_HOST health probe did not confirm HTTP 200; committed release was left untouched." >&2
   post_commit_probe_failed=true
 fi
-# After commit the previous serving slot is a rollback target only. Its PostgreSQL
-# connection would make the next migration gate block, and during a schema change
-# it would run old code against the changed schema. Detach it once the live route
-# is verified. A failure here is reported; it does not roll back the release.
-bodycast_detach_standby_from_database() {
-  local standby="$1" active="$2" networks
-  if [[ -z "$standby" || "$standby" == "$active" ]]; then
-    echo "POST-COMMIT WARNING: no separate standby slot to detach from PostgreSQL." >&2
-    return 0
-  fi
-  networks="$(docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' "$standby" 2>/dev/null \
-    | sed '/^[[:space:]]*$/d' | sort | paste -sd, -)" || networks=""
-  if [[ ",$networks," == *",bodycast-backend-prod,"* ]]; then
-    if docker network disconnect bodycast-backend-prod "$standby" >/dev/null 2>&1; then
-      echo "Standby slot ${standby} detached from bodycast-backend-prod; reconnect it before any rollback."
-    else
-      echo "POST-COMMIT WARNING: standby slot ${standby} could not be detached from PostgreSQL; the next migration gate will block on it." >&2
-    fi
-  fi
-}
 if [[ "$blue_green_serving" == "true" ]]; then
-  bodycast_detach_standby_from_database "$APP_CONTAINER" "$candidate_container"
+  bodycast_retire_standby "$APP_CONTAINER" "$candidate_container"
+  bodycast_remove_old_images
 fi
 if [[ "$rollback_image_pinned" == "true" ]]; then
   echo "Prior image remains pinned as ${DEPLOY_ROLLBACK_IMAGE}; no automatic runtime rollback is attempted." >&2

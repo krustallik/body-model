@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 
+The program writes to the disk only what changed. A phone packet that repeats stored data no longer rewrites the day, its samples and its workouts, and is kept as a reference to the earlier packet instead of a second copy; the audit table no longer copies packets that were stored. A repeated recalculation leaves days, shadows, energy events and accounting operations with the same values alone. Eleven indexes that repeated a unique index are dropped by the migration `20261224220000_drop_duplicate_indexes`. The app and worker containers have a memory limit and rotated logs, a release stops the previous copy of the site and removes older BodyCast images, and the site image is about 350 MB smaller.
+
 The program now tells its owner when something breaks. Server errors are counted in the new `OperationsSignal` table, and the site sends one letter a day per problem, also when the background worker goes silent or the last good backup is older than 36 hours. Every route that answers 500 writes the kind and place of the error to the log, never its text. `scripts/ops/daily-backup.sh` makes a daily encrypted copy of the database and checks it; `docs/operations/backups.md` describes the setup. Needs the additive migration `20261224200000_operations_signal`.
 
 Walking distance now follows the timed steps (`distance-by-steps-v1`). Phones that report one distance for the whole day no longer put walking into work hours or outside a stepper workout by clock time alone, so a work day and a stepper day stop counting the same steps twice. Past days change after the next full recalculation; the daily total distance stays the same.

@@ -25,7 +25,8 @@ export type HealthSyncAuditOutcome =
   | "body-read-error";
 
 /**
- * Keeps the exact HTTP request body for successful and rejected sync attempts.
+ * Keeps the exact HTTP request body of an attempt that was not stored. The body of
+ * a stored one is already in HealthSyncSnapshot, day by day, so only the attempt is noted.
  * Audit storage is deliberately best-effort: a logging outage must not hide a
  * valid health sync or change its HTTP outcome.
  */
@@ -45,7 +46,7 @@ export async function recordHealthSyncAudit(input: {
         profileId: input.profileId ?? null,
         outcome: input.outcome,
         httpStatus: input.httpStatus,
-        rawBody: input.rawBody,
+        rawBody: input.outcome === "success" ? null : input.rawBody,
         contentType: input.contentType,
         errorType: input.errorType ?? null,
         receivedAt,

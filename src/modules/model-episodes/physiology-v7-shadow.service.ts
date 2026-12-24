@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { storedRowMatches } from "@/lib/stored-row";
 import { createUnavailablePhysiologyRuntimeStateV7 } from "@/model/physiology-v7/daily-runtime-v7";
 import type { PhysiologyDayResultV7 } from "@/model/physiology-v7/daily-runtime-v7";
 import { addCalendarDays } from "./model-calendar";
@@ -92,6 +93,9 @@ export class PhysiologyV7ShadowService {
         });
       }
       const v7Rows = new Map((await this.persistence.readRange(input.profileId, input.fromDate, input.toDate)).map((row) => [row.date, row]));
+      const storedDiagnostics = new Map((await this.client.physiologyV7ShadowDiagnostic.findMany({
+        where: { profileId: input.profileId, date: { gte: input.fromDate, lte: input.toDate } },
+      })).map((row) => [row.date, row]));
       for (const date of rangeDates) {
         const v7 = v7Rows.get(date) ?? { status: "missing" as const, date, resultFingerprint: null, result: null };
         const projection = v7Projection(v7.result);
@@ -107,29 +111,24 @@ export class PhysiologyV7ShadowService {
           largeDivergenceThresholdKg: LARGE_DIVERGENCE_KG,
           divergenceKg: null,
         };
-        await this.client.physiologyV7ShadowDiagnostic.upsert({
-          where: { profileId_date: { profileId: input.profileId, date } },
-          create: {
-            profileId: input.profileId, date, productionEpisodeId: input.productionEpisodeId ?? null,
-            productionModelVersion: input.productionModelVersion ?? production?.modelVersion ?? null,
-            productionOutput: (production ? productionProjection(production) : { availability: "missing" }) as Prisma.InputJsonValue,
-            v7Status: v7.status, v7ResultFingerprint: v7.resultFingerprint,
-            v7Versions: currentPhysiologyV7Versions as Prisma.InputJsonValue,
-            v7Projection: projection as Prisma.InputJsonValue, comparison: comparison as Prisma.InputJsonValue,
-            reasonCodes: reasons as Prisma.InputJsonValue, runtimeDurationMs: Date.now() - startedAt,
-            executionStatus: "success", errorCode: null,
-          },
-          update: {
-            productionEpisodeId: input.productionEpisodeId ?? null,
-            productionModelVersion: input.productionModelVersion ?? production?.modelVersion ?? null,
-            productionOutput: (production ? productionProjection(production) : { availability: "missing" }) as Prisma.InputJsonValue,
-            v7Status: v7.status, v7ResultFingerprint: v7.resultFingerprint,
-            v7Versions: currentPhysiologyV7Versions as Prisma.InputJsonValue,
-            v7Projection: projection as Prisma.InputJsonValue, comparison: comparison as Prisma.InputJsonValue,
-            reasonCodes: reasons as Prisma.InputJsonValue, runtimeDurationMs: Date.now() - startedAt,
-            executionStatus: "success", errorCode: null,
-          },
-        });
+        const diagnostic = {
+          productionEpisodeId: input.productionEpisodeId ?? null,
+          productionModelVersion: input.productionModelVersion ?? production?.modelVersion ?? null,
+          productionOutput: (production ? productionProjection(production) : { availability: "missing" }) as Prisma.InputJsonValue,
+          v7Status: v7.status, v7ResultFingerprint: v7.resultFingerprint,
+          v7Versions: currentPhysiologyV7Versions as Prisma.InputJsonValue,
+          v7Projection: projection as Prisma.InputJsonValue, comparison: comparison as Prisma.InputJsonValue,
+          reasonCodes: reasons as Prisma.InputJsonValue,
+          executionStatus: "success", errorCode: null,
+        };
+        if (!storedRowMatches(storedDiagnostics.get(date), diagnostic)) {
+          const row = { ...diagnostic, runtimeDurationMs: Date.now() - startedAt };
+          await this.client.physiologyV7ShadowDiagnostic.upsert({
+            where: { profileId_date: { profileId: input.profileId, date } },
+            create: { profileId: input.profileId, date, ...row },
+            update: row,
+          });
+        }
         await input.onProgress?.();
       }
     } catch (error) {

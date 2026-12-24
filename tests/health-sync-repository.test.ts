@@ -65,10 +65,10 @@ function repositoryFixture(existingDates: string[] = [], existingWorkouts: Array
       createMany: vi.fn().mockResolvedValue({ count: 1 }),
       deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
     },
-    heartRateSample: { createManyAndReturn: vi.fn().mockResolvedValue([]) },
+    heartRateSample: { findMany: vi.fn().mockResolvedValue([]), createManyAndReturn: vi.fn().mockResolvedValue([]) },
     modelEpisode: { findMany: vi.fn().mockResolvedValue([]) },
-    restingHeartRateSample: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
-    sleepSegment: { createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    restingHeartRateSample: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
+    sleepSegment: { findMany: vi.fn().mockResolvedValue([]), createMany: vi.fn().mockResolvedValue({ count: 1 }) },
     healthSyncSnapshot: {
       findFirst: vi.fn().mockResolvedValue(null),
       findMany: vi.fn().mockResolvedValue([]),
@@ -164,6 +164,30 @@ describe("Prisma health synchronization repository", () => {
     expect(transaction.dailyHealthData.upsert).toHaveBeenCalledWith(
       expect.objectContaining({ create: expect.objectContaining({ rawPayload: day }) }),
     );
+  });
+
+  it("leaves the stored day alone and refers to the stored snapshot when a packet repeats", async () => {
+    const { repository, transaction } = repositoryFixture();
+    const day = { date: "2026-08-21", weightKg: 89, steps: 1234, walkingDistanceKm: 4.12 };
+    transaction.dailyHealthData.findUnique.mockResolvedValue({
+      id: 21, date: day.date, bodyFatPercent: null, caloriesKcal: null, proteinG: null, fatG: null, carbsG: null,
+      activeEnergyKcal: null, averageWalkingSpeedKmh: null, strengthTrainingMinutes: null, weightKg: 89, steps: 1234, walkingDistanceKm: { toNumber: () => 4.12 }, rawPayload: { ...day },
+    } as never);
+    transaction.healthSyncSnapshot.findFirst.mockResolvedValue({
+      id: 7, receivedAt: new Date("2026-08-21T10:00:00.000Z"), syncedAt: null, steps: 1234, walkingDistanceKm: 4.12, rawPayload: { ...day },
+    });
+    await repository.syncDay(day);
+    expect(transaction.dailyHealthData.upsert).not.toHaveBeenCalled();
+    expect(transaction.healthSyncSnapshot.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ dailyHealthDataId: 21, steps: 1234, rawPayload: { sameAsSnapshotId: 7 } }),
+    }));
+
+    const changed = { ...day, steps: 1300 };
+    await repository.syncDay(changed);
+    expect(transaction.dailyHealthData.upsert).toHaveBeenCalledTimes(1);
+    expect(transaction.healthSyncSnapshot.create).toHaveBeenLastCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ rawPayload: changed }),
+    }));
   });
 
   it("stores the original iPhone casing as rawPayload", async () => {

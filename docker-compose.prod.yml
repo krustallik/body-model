@@ -8,10 +8,18 @@ services:
       org.bodycast.release-sha: ${BODYCAST_DEPLOY_SHA:-unknown}
     restart: unless-stopped
     stop_grace_period: 1m
+    # One copy may not take the memory of the database and of the other sites on this server.
+    mem_limit: 1280m
+    logging: &app-logging
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     env_file:
       - .env
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=896
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       IOS_SHORTCUT_API_KEY: ${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}
       BODYCAST_DISABLE_BACKGROUND_WORKERS:
@@ -83,10 +91,14 @@ services:
     labels:
       org.bodycast.release-sha: ${BODYCAST_DEPLOY_SHA:-unknown}
     restart: unless-stopped
+    # A full recalculation peaks near 700 MB.
+    mem_limit: 1536m
+    logging: *app-logging
     env_file:
       - .env
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=1152
       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
       IOS_SHORTCUT_API_KEY: ${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}
       BODYCAST_DISABLE_BACKGROUND_WORKERS: "0"

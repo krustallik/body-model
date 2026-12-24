@@ -9,13 +9,12 @@ import {
   isStairClimbingWorkoutType,
   type HealthSyncFieldSelection,
 } from "@/modules/health/health-sync-field-selection";
-import { offsetMinutesFromIso } from "@/modules/health/sleep-summary";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { MANUAL_HISTORY_SOURCE_PREFIX, MANUAL_STEPPER_SOURCE_PREFIX, workoutFingerprint } from "@/modules/health/workout-source-identity";
 import { canonicalizeWorkoutType } from "@/model/activity/workout-energy";
-import { selectedHealthSyncStepSnapshotBracketV7 } from "@/model/activity/workout-stepper-v7";
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { sameStoredContent, storedRowMatches } from "@/lib/stored-row";
 import { logEvent } from "@/lib/logger";
 import { instantToLocalDateTime } from "@/model/time-zone";
 import { rebaseCurrentAccountingSnapshotTimestamp } from "@/modules/training/rebase-current-accounting-snapshot";
@@ -27,6 +26,18 @@ import {
   invalidateWorkoutEnergyInTransactionV1,
 } from "@/modules/activity/active-energy-invalidation";
 import { listDatesDependingOnHeartRateSamples, snapshotChangesModelInputs } from "./health-sync-change-detection";
+import {
+  APPLE_HEALTH_SHORTCUT_SOURCE,
+  persistHeartRateSamples,
+  persistMetricSamples,
+  persistRestingHeartRateSamples,
+  persistSleepSegments,
+} from "./health-sample.repository";
+import {
+  repeatedSnapshotId,
+  repeatedSnapshotPayload,
+  workoutsWithNewStepBracket,
+} from "./health-sync-unchanged";
 import type {
   HealthDayInput,
   HealthMetricSampleInput,
@@ -36,7 +47,7 @@ import type {
   WorkoutInput,
 } from "./health.types";
 
-export const APPLE_HEALTH_SHORTCUT_SOURCE = "apple-health-shortcut" as const;
+export { APPLE_HEALTH_SHORTCUT_SOURCE };
 
 /** Completed session intervals whose Active Energy HR inputs overlap these samples. */
 export async function listStrengthSessionIdsAffectedByHeartRateSamples(
@@ -107,8 +118,35 @@ function jsonValue(day: unknown): Prisma.InputJsonValue {
   return JSON.parse(JSON.stringify(day)) as Prisma.InputJsonValue;
 }
 
-function optionalUpdate<T>(value: T | null | undefined): T | null | undefined {
-  return value === undefined ? undefined : value;
+const STORED_DAY_SELECT = {
+  id: true,
+  date: true,
+  weightKg: true,
+  bodyFatPercent: true,
+  caloriesKcal: true,
+  proteinG: true,
+  fatG: true,
+  carbsG: true,
+  steps: true,
+  activeEnergyKcal: true,
+  averageWalkingSpeedKmh: true,
+  walkingDistanceKm: true,
+  strengthTrainingMinutes: true,
+  workoutFeedObserved: true,
+  rawPayload: true,
+} as const;
+
+/** The snapshot that already holds this exact packet for the day, or null when the packet is new. */
+async function findRepeatedSnapshot(
+  transaction: Prisma.TransactionClient,
+  previous: { id: number; rawPayload: unknown },
+  rawPayload: Prisma.InputJsonValue,
+): Promise<number | null> {
+  const originalId = repeatedSnapshotId(previous.rawPayload);
+  const original = originalId === null
+    ? previous
+    : await transaction.healthSyncSnapshot.findUnique({ where: { id: originalId }, select: { id: true, rawPayload: true } });
+  return original !== null && sameStoredContent(original.rawPayload, rawPayload) ? original.id : null;
 }
 
 type ActivityMetric = "steps" | "walking-distance-km";
@@ -140,6 +178,7 @@ async function persistActivityIntervals(
   day: HealthDayInput,
   timezone: string,
   profileId: number,
+  daily: object,
 ): Promise<{ stepperWorkoutIds: number[]; changed: boolean }> {
   const seriesByMetric: Array<{
     metric: ActivityMetric;
@@ -185,12 +224,11 @@ async function persistActivityIntervals(
       _sum: { value: true },
     });
     const total = aggregated._sum.value;
-    await transaction.dailyHealthData.update({
-      where: { profileId_date: { profileId, date: day.date } },
-      data: metric === "steps"
-        ? { steps: total === null ? 0 : Math.round(total.toNumber()) }
-        : { walkingDistanceKm: total ?? 0 },
-    });
+    const data = metric === "steps"
+      ? { steps: total === null ? 0 : Math.round(total.toNumber()) }
+      : { walkingDistanceKm: total ?? 0 };
+    if (storedRowMatches(daily, data)) continue;
+    await transaction.dailyHealthData.update({ where: { profileId_date: { profileId, date: day.date } }, data });
   }
   if (changedStepIntervals.length === 0) return { stepperWorkoutIds: [], changed };
   const starts = changedStepIntervals.map(({ startAt }) => startAt.getTime());
@@ -209,67 +247,6 @@ async function persistActivityIntervals(
     interval.startAt < workout.endAt && interval.endAt > workout.startAt
   ))).map(({ id }) => id).sort((left, right) => left - right);
   return { stepperWorkoutIds, changed };
-}
-
-async function persistMetricSamples(
-  transaction: Prisma.TransactionClient,
-  profileId: number,
-  dailyHealthDataId: number,
-  dayDate: string,
-  samples: readonly HealthMetricSampleInput[],
-): Promise<void> {
-  // A corrected series can repeat a metric/timestamp in one payload. Keep its
-  // final occurrence before issuing upserts, so the outcome is deterministic.
-  const rowsByIdentity = new Map<string, {
-    profileId: number;
-    dailyHealthDataId: number;
-    date: string;
-    metric: HealthMetricSampleInput["metric"];
-    source: typeof APPLE_HEALTH_SHORTCUT_SOURCE;
-    timestamp: Date;
-    value: number;
-  }>();
-  for (const sample of samples) {
-    if (sample.date !== dayDate) continue;
-    const timestamp = new Date(sample.timestamp);
-    rowsByIdentity.set(`${sample.metric}|${timestamp.toISOString()}`, {
-      profileId,
-      dailyHealthDataId,
-      date: sample.date,
-      metric: sample.metric,
-      source: APPLE_HEALTH_SHORTCUT_SOURCE,
-      timestamp,
-      value: sample.value,
-    });
-  }
-  const rows = [...rowsByIdentity.values()];
-  if (rows.length === 0) return;
-  await Promise.all(rows.map((row) => transaction.healthMetricSample.upsert({
-    where: { profileId_metric_timestamp: { profileId, metric: row.metric, timestamp: row.timestamp } },
-    create: row,
-    update: {
-      dailyHealthDataId: row.dailyHealthDataId,
-      date: row.date,
-      source: row.source,
-      value: row.value,
-    },
-  })));
-}
-
-function sampleRows(
-  profileId: number,
-  dailyHealthDataId: number,
-  _date: string,
-  samples: { timestamps: string[]; bpm: number[] } | undefined,
-) {
-  return (samples?.timestamps ?? []).map((timestamp, index) => ({
-    profileId,
-    dailyHealthDataId: timestamp.slice(0, 10) === _date ? dailyHealthDataId : null,
-    date: timestamp.slice(0, 10),
-    timestamp: new Date(timestamp),
-    bpm: samples!.bpm[index]!,
-    source: "shortcut",
-  }));
 }
 
 async function reconcileDayWorkouts(
@@ -590,46 +567,47 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       await lifecycle.ensureLifecycle(this.profileId, day.date);
       const existing = await transaction.dailyHealthData.findUnique({
         where: { profileId_date: { profileId: this.profileId, date: day.date } },
-        select: { date: true, weightKg: true, averageWalkingSpeedKmh: true, strengthTrainingMinutes: true },
+        select: STORED_DAY_SELECT,
       });
-
-      const daily = await transaction.dailyHealthData.upsert({
-        where: { profileId_date: { profileId: this.profileId, date: day.date } },
-        create: {
-          profileId: this.profileId,
-          date: day.date,
-          weightKg: day.weightKg ?? null,
-          bodyFatPercent: day.bodyFatPercent ?? null,
-          caloriesKcal: day.caloriesKcal ?? null,
-          proteinG: day.proteinG ?? null,
-          fatG: day.fatG ?? null,
-          carbsG: day.carbsG ?? null,
-          steps: day.steps ?? null,
-          activeEnergyKcal: day.activeEnergyKcal ?? null,
-          averageWalkingSpeedKmh: day.averageWalkingSpeedKmh ?? null,
-          walkingDistanceKm: day.walkingDistanceKm ?? null,
-          strengthTrainingMinutes: day.strengthTrainingMinutes ?? null,
-          workoutFeedObserved,
-          rawPayload: jsonValue(rawDay),
-        },
-        update: {
-          weightKg: optionalUpdate(day.weightKg),
-          bodyFatPercent: optionalUpdate(day.bodyFatPercent),
-          caloriesKcal: optionalUpdate(day.caloriesKcal),
-          proteinG: optionalUpdate(day.proteinG),
-          fatG: optionalUpdate(day.fatG),
-          carbsG: optionalUpdate(day.carbsG),
-          steps: optionalUpdate(day.steps),
-          activeEnergyKcal: optionalUpdate(day.activeEnergyKcal),
-          averageWalkingSpeedKmh: optionalUpdate(day.averageWalkingSpeedKmh),
-          walkingDistanceKm: optionalUpdate(day.walkingDistanceKm),
-          strengthTrainingMinutes: optionalUpdate(day.strengthTrainingMinutes),
-          // Missing feed coverage must not overwrite an earlier observed state.
-          workoutFeedObserved: workoutFeedPresent ? workoutFeedObserved : undefined,
-          rawPayload: jsonValue(rawDay),
-        },
-        select: { id: true, weightKg: true, averageWalkingSpeedKmh: true, strengthTrainingMinutes: true },
-      });
+      const rawPayload = jsonValue(rawDay);
+      const measurements = {
+        weightKg: day.weightKg ?? null,
+        bodyFatPercent: day.bodyFatPercent ?? null,
+        caloriesKcal: day.caloriesKcal ?? null,
+        proteinG: day.proteinG ?? null,
+        fatG: day.fatG ?? null,
+        carbsG: day.carbsG ?? null,
+        steps: day.steps ?? null,
+        activeEnergyKcal: day.activeEnergyKcal ?? null,
+        averageWalkingSpeedKmh: day.averageWalkingSpeedKmh ?? null,
+        walkingDistanceKm: day.walkingDistanceKm ?? null,
+        strengthTrainingMinutes: day.strengthTrainingMinutes ?? null,
+      };
+      // An absent field stays undefined here, so it never overwrites a stored value.
+      const received = {
+        weightKg: day.weightKg,
+        bodyFatPercent: day.bodyFatPercent,
+        caloriesKcal: day.caloriesKcal,
+        proteinG: day.proteinG,
+        fatG: day.fatG,
+        carbsG: day.carbsG,
+        steps: day.steps,
+        activeEnergyKcal: day.activeEnergyKcal,
+        averageWalkingSpeedKmh: day.averageWalkingSpeedKmh,
+        walkingDistanceKm: day.walkingDistanceKm,
+        strengthTrainingMinutes: day.strengthTrainingMinutes,
+        // Missing feed coverage must not overwrite an earlier observed state.
+        workoutFeedObserved: workoutFeedPresent ? workoutFeedObserved : undefined,
+        rawPayload,
+      };
+      const daily = existing !== null && storedRowMatches(existing, received)
+        ? existing
+        : await transaction.dailyHealthData.upsert({
+          where: { profileId_date: { profileId: this.profileId, date: day.date } },
+          create: { profileId: this.profileId, date: day.date, ...measurements, workoutFeedObserved, rawPayload },
+          update: received,
+          select: { id: true, weightKg: true, averageWalkingSpeedKmh: true, strengthTrainingMinutes: true, steps: true, walkingDistanceKm: true },
+        });
       const metricWeightsBefore = await transaction.healthMetricSample.findMany({
         where: { profileId: this.profileId, date: day.date, metric: "weight-kg", source: APPLE_HEALTH_SHORTCUT_SOURCE },
         select: { id: true, timestamp: true, value: true },
@@ -639,21 +617,22 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
         where: { profileId: this.profileId, dailyHealthDataId: daily.id },
         select: { id: true, startAt: true, endAt: true },
       }) : [];
-      const snapshotsBefore = await transaction.healthSyncSnapshot.findMany({
-        where: { profileId: this.profileId },
-        orderBy: [{ date: "asc" }, { id: "asc" }],
-        select: { id: true, date: true, receivedAt: true, syncedAt: true, steps: true },
-      });
       const stepperWorkouts = await transaction.workout.findMany({
         where: { profileId: this.profileId, hiddenFromHistory: false, type: { equals: "Stair Climbing", mode: "insensitive" } },
         select: { id: true, startAt: true, endAt: true },
+      });
+      // Step readings matter here only next to a stepper workout.
+      const snapshotsBefore = stepperWorkouts.length === 0 ? [] : await transaction.healthSyncSnapshot.findMany({
+        where: { profileId: this.profileId },
+        orderBy: [{ date: "asc" }, { id: "asc" }],
+        select: { id: true, date: true, receivedAt: true, syncedAt: true, steps: true },
       });
 
       const [previousSnapshot, previousWeightSnapshot] = await Promise.all([
         transaction.healthSyncSnapshot.findFirst({
           where: { profileId: this.profileId, date: day.date },
           orderBy: [{ receivedAt: "desc" }, { id: "desc" }],
-          select: { receivedAt: true, syncedAt: true, steps: true, walkingDistanceKm: true },
+          select: { id: true, receivedAt: true, syncedAt: true, steps: true, walkingDistanceKm: true, rawPayload: true },
         }),
         transaction.healthSyncSnapshot.findFirst({
           where: { profileId: this.profileId, date: day.date, weightKg: { not: null } },
@@ -661,6 +640,9 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
           select: { weightKg: true },
         }),
       ]);
+      const repeatedSnapshot = previousSnapshot === null
+        ? null
+        : await findRepeatedSnapshot(transaction, previousSnapshot, rawPayload);
       const createdSnapshot = await transaction.healthSyncSnapshot.create({
         data: {
           profileId: this.profileId,
@@ -669,45 +651,25 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
           receivedAt: metadata.receivedAt,
           syncedAt: metadata.syncedAt ? new Date(metadata.syncedAt) : null,
           timezone: metadata.timezone,
-          weightKg: day.weightKg ?? null,
-          bodyFatPercent: day.bodyFatPercent ?? null,
-          caloriesKcal: day.caloriesKcal ?? null,
-          proteinG: day.proteinG ?? null,
-          fatG: day.fatG ?? null,
-          carbsG: day.carbsG ?? null,
-          steps: day.steps ?? null,
-          activeEnergyKcal: day.activeEnergyKcal ?? null,
-          averageWalkingSpeedKmh: day.averageWalkingSpeedKmh ?? null,
-          walkingDistanceKm: day.walkingDistanceKm ?? null,
-          strengthTrainingMinutes: day.strengthTrainingMinutes ?? null,
-          rawPayload: jsonValue(rawDay),
+          ...measurements,
+          rawPayload: repeatedSnapshot === null ? rawPayload : repeatedSnapshotPayload(repeatedSnapshot),
         },
         select: { id: true, date: true, receivedAt: true, syncedAt: true, steps: true },
       });
-      const snapshotsAfter = [...snapshotsBefore, createdSnapshot]
-        .sort((left, right) => left.date.localeCompare(right.date) || left.id - right.id)
-        .map((snapshot) => ({
-          id: snapshot.id,
-          receivedAt: snapshot.receivedAt.toISOString(),
-          syncedAt: snapshot.syncedAt?.toISOString() ?? null,
-          steps: snapshot.steps,
-        }));
-      const snapshotsBeforeForSelection = snapshotsBefore.map((snapshot) => ({
+      const stepReading = (snapshot: typeof createdSnapshot) => ({
         id: snapshot.id,
         receivedAt: snapshot.receivedAt.toISOString(),
         syncedAt: snapshot.syncedAt?.toISOString() ?? null,
         steps: snapshot.steps,
-      }));
-      const snapshotBracketChangedWorkouts = stepperWorkouts.filter((workout) => {
-        const previous = selectedHealthSyncStepSnapshotBracketV7({
-          startAt: workout.startAt.toISOString(), endAt: workout.endAt.toISOString(), snapshots: snapshotsBeforeForSelection,
-        });
-        const next = selectedHealthSyncStepSnapshotBracketV7({
-          startAt: workout.startAt.toISOString(), endAt: workout.endAt.toISOString(), snapshots: snapshotsAfter,
-        });
-        return previous.before?.snapshotId !== next.before?.snapshotId
-          || previous.after?.snapshotId !== next.after?.snapshotId;
       });
+      const snapshotBracketChangedWorkouts = workoutsWithNewStepBracket(
+        stepperWorkouts,
+        snapshotsBefore.map(stepReading),
+        [...snapshotsBefore, createdSnapshot]
+          .sort((left, right) => left.date.localeCompare(right.date) || left.id - right.id)
+          .map(stepReading),
+        stepReading(createdSnapshot),
+      );
       const stepIntervalsForChangedBrackets = snapshotBracketChangedWorkouts.length > 0
         ? await transaction.healthActivityInterval.findMany({
           where: {
@@ -742,7 +704,7 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
       ];
       const dailyWeightChanged = existing?.weightKg !== daily.weightKg;
 
-      const activityIntervals = await persistActivityIntervals(transaction, day, metadata.timezone, this.profileId);
+      const activityIntervals = await persistActivityIntervals(transaction, day, metadata.timezone, this.profileId, daily);
 
       // Reconciliation deletes workouts absent from the incoming feed, so it is
       // safe only when this calendar date was explicitly observed. Missing or
@@ -808,54 +770,21 @@ export class PrismaHealthSyncRepository implements HealthSyncRepository {
         });
       }
 
-      const heartRateSamples = sampleRows(this.profileId, daily.id, day.date, day.bpm);
       let affectedStrengthSessionIds: number[] = [];
       let affectedStrengthSessionEventInstants: string[] = [];
       let heartRateDates: { modelDates: string[]; sourceDates: string[] } = { modelDates: [], sourceDates: [] };
-      if (heartRateSamples.length > 0) {
-        // Every packet repeats the whole series; only samples stored now are new input.
-        const inserted = await transaction.heartRateSample.createManyAndReturn({
-          data: heartRateSamples, skipDuplicates: true, select: { timestamp: true, date: true },
-        });
-        if (inserted.length > 0) {
-          heartRateDates = await listDatesDependingOnHeartRateSamples(transaction, this.profileId, inserted);
-          const affected = await listStrengthSessionIdsAffectedByHeartRateSamples(
-            transaction, this.profileId, inserted.map(({ timestamp }) => timestamp),
-          );
-          affectedStrengthSessionIds = affected.sessionIds;
-          affectedStrengthSessionEventInstants = affected.eventInstants;
-        }
+      // Only beats stored now are new input.
+      const newBeats = await persistHeartRateSamples(transaction, this.profileId, daily.id, day.date, day.bpm);
+      if (newBeats.length > 0) {
+        heartRateDates = await listDatesDependingOnHeartRateSamples(transaction, this.profileId, newBeats);
+        const affected = await listStrengthSessionIdsAffectedByHeartRateSamples(
+          transaction, this.profileId, newBeats.map(({ timestamp }) => timestamp),
+        );
+        affectedStrengthSessionIds = affected.sessionIds;
+        affectedStrengthSessionEventInstants = affected.eventInstants;
       }
-      const restingHeartRateSamples = (day.bpminpeace?.timestamps ?? []).map((timestamp, index) => ({
-        profileId: this.profileId,
-        dailyHealthDataId: timestamp.slice(0, 10) === day.date ? daily.id : null,
-        date: timestamp.slice(0, 10),
-        timestamp: new Date(timestamp),
-        bpm: day.bpminpeace!.bpminpeace[index]!,
-        source: "shortcut",
-      }));
-      if (restingHeartRateSamples.length > 0) {
-        await transaction.restingHeartRateSample.createMany({ data: restingHeartRateSamples, skipDuplicates: true });
-      }
-
-      const sleepSegments = (day.sleepSegments ?? []).map((segment) => ({
-        profileId: this.profileId,
-        startAt: new Date(segment.startAt),
-        endAt: new Date(segment.endAt),
-        startOffsetMinutes: offsetMinutesFromIso(segment.startAt),
-        endOffsetMinutes: offsetMinutesFromIso(segment.endAt),
-        state: segment.state,
-        rawState: segment.rawState,
-        source: "shortcut",
-      }));
-      if (sleepSegments.length > 0) {
-        const sleepClient = transaction as unknown as {
-          sleepSegment?: { createMany(args: unknown): Promise<unknown> };
-        };
-        if (sleepClient.sleepSegment) {
-          await sleepClient.sleepSegment.createMany({ data: sleepSegments, skipDuplicates: true });
-        }
-      }
+      await persistRestingHeartRateSamples(transaction, this.profileId, daily.id, day.date, day.bpminpeace);
+      await persistSleepSegments(transaction, this.profileId, day.sleepSegments);
 
       // A repeated packet stores a new snapshot but leaves the saved model
       // current. Source triggers advance the generation for every value they

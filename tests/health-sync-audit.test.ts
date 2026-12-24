@@ -48,6 +48,11 @@ describe("health sync audit retention", () => {
     expect(queryRaw).not.toHaveBeenCalled();
   });
 
+  it("keeps no copy of a stored packet, which HealthSyncSnapshot already holds", async () => {
+    await recordHealthSyncAudit({ profileId: 1, outcome: "success", httpStatus: 200, rawBody: "{}", contentType: "application/json" });
+    expect(create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ outcome: "success", rawBody: null }) });
+  });
+
   it("runs the 30-day retention cutoff in a bounded periodic-cleanup transaction", async () => {
     const referenceDate = new Date("2026-09-19T12:00:00.000Z");
     await expect(pruneExpiredHealthSyncAudits(referenceDate)).resolves.toBe(true);

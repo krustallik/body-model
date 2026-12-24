@@ -82,6 +82,7 @@ Versioned contracts and frozen evidence:
 
 Writes, publication, and workers:
 
+- A sync or a recalculation writes only rows whose content differs. Compare with `storedRowMatches` from `src/lib/stored-row.ts` before an upsert of derived or repeated data; `updatedAt` of an unchanged row must stay, because other fingerprints read it. A repeated Health packet stores `{ sameAsSnapshotId }` in `HealthSyncSnapshot.rawPayload`.
 - Do not add inline publication to a write path. Health, Day, and stepper writes now mark model currentness stale and leave publication to the worker (`29d69a6b`). The owner has not yet approved this model (plan item W-4), so do not change it without a decision.
 - Workers own claim, lease, retry, ack, and ordering. An extracted step is a pure function or a service call that receives the lease context. It must not hide queue state.
 

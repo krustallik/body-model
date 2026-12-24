@@ -108,6 +108,7 @@ describe("model episode repository mapping", () => {
     vi.clearAllMocks();
     db.modelEpisode.updateMany.mockResolvedValue({ count: 1 });
     db.dailyModelState.deleteMany.mockResolvedValue({ count: 0 });
+    db.dailyModelState.findMany.mockResolvedValue([]);
     db.dailyModelState.upsert.mockResolvedValue({});
     db.modelUnknownInterval.deleteMany.mockResolvedValue({ count: 0 });
     db.modelUnknownInterval.upsert.mockResolvedValue({});

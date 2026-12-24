@@ -294,7 +294,6 @@ model HeartRateSample {
   @@unique([profileId, timestamp, bpm])
   @@index([date, timestamp])
   @@index([dailyHealthDataId, timestamp])
-  @@index([profileId, timestamp])
 }
 
 model RestingHeartRateSample {
@@ -313,7 +312,6 @@ model RestingHeartRateSample {
   @@unique([profileId, timestamp, bpm])
   @@index([date, timestamp])
   @@index([dailyHealthDataId, timestamp])
-  @@index([profileId, timestamp])
 }
 
 /**
@@ -342,7 +340,6 @@ model SleepSegment {
   profile            Profile  @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
   @@unique([profileId, startAt, endAt, state])
-  @@index([profileId, startAt])
   @@index([profileId, endAt])
 }
 
@@ -920,7 +917,6 @@ model StrengthSessionExercise {
 
   @@unique([profileId, id])
   @@unique([sessionId, sortOrder])
-  @@index([sessionId])
 }
 
 model StrengthSet {
@@ -952,7 +948,6 @@ model StrengthSet {
   sessionExercise         StrengthSessionExercise @relation(fields: [sessionExerciseId], references: [id], onDelete: Cascade)
 
   @@unique([sessionExerciseId, setNumber])
-  @@index([sessionExerciseId])
 }
 
 /**
@@ -1090,7 +1085,6 @@ model TrainingCalendarNote {
   profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
   @@unique([profileId, date])
-  @@index([profileId, date])
 }
 
 model ModelEpisode {
@@ -1154,7 +1148,6 @@ model ModelEpisode {
   @@unique([profileId, id])
   @@index([active])
   @@index([startDate])
-  @@index([profileId])
 }
 
 model ModelRecoveryRun {
@@ -1205,7 +1198,6 @@ model ModelUnknownInterval {
   episode                     ModelEpisode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
 
   @@unique([episodeId, startDate])
-  @@index([episodeId, startDate])
   @@index([episodeId, endDate])
 }
 
@@ -1246,7 +1238,6 @@ model DailyModelState {
   episode                           ModelEpisode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
 
   @@unique([episodeId, date])
-  @@index([episodeId, date])
   @@index([date])
 }
 
@@ -1271,7 +1262,6 @@ model PhysiologyV7DailyResult {
   profile                    Profile  @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
   @@unique([profileId, date])
-  @@index([profileId, date])
   @@index([profileId, resultFingerprint])
 }
 
@@ -1539,7 +1529,6 @@ model UnifiedExperimentalPhysiologyState {
   profile               Profile  @relation(fields: [profileId], references: [id], onDelete: Restrict)
 
   @@unique([profileId, date])
-  @@index([profileId, date])
   @@index([profileId, modelRevision, updatedAt])
   @@index([profileId, qualityStatus, date])
   @@index([profileId, resultFingerprint])

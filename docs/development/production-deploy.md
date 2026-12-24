@@ -619,6 +619,16 @@ evidence; a post-cutover cleanup failure must not roll the marker back to the pr
 slot's container identity before treating it as a rollback target. A leftover prior-route stage blocks
 the next slot rotation until its route state is reviewed and the exact recovery artifact is reconciled.
 
+After every committed Blue-Green release the previous slot is detached from PostgreSQL and stopped, so it
+holds no memory and cannot run old code against a changed schema. The container and its image stay. To
+roll back to it, first run `docker network connect bodycast-backend-prod <slot>` and `docker start <slot>`,
+wait for `/api/readiness` inside the container, and only then switch the route. The same step removes
+older BodyCast release images: the newest two app and migrator images and every image a container uses stay,
+and images of other projects are never touched.
+
+The app and worker containers have a memory limit and rotated logs (`docker-compose.prod.yml`). The database
+container has neither on purpose: changing its settings recreates it.
+
 See [the V5 migration runbook](production-migration-v5-runbook.md) for the exact SQL hashes for each
 supported manifest (including the current nine-migration Training set),
 database checks, and recovery details.

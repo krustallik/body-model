@@ -49,7 +49,7 @@ describe("sleep segment persistence", () => {
       },
       heartRateSample: { createManyAndReturn: vi.fn(async () => []) },
       restingHeartRateSample: { createMany: vi.fn(async () => ({ count: 0 })) },
-      sleepSegment: { createMany },
+      sleepSegment: { findMany: vi.fn(async () => []), createMany },
     };
     const client = {
       $transaction: vi.fn(async (callback: (tx: typeof transaction) => Promise<unknown>) => callback(transaction)),

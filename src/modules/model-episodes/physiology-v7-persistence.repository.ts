@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
+import { storedRowMatches } from "@/lib/stored-row";
 import type { PhysiologyDayResultV7 } from "@/model/physiology-v7/daily-runtime-v7";
 import {
   currentPhysiologyV7Versions,
@@ -666,13 +667,21 @@ export class PhysiologyV7PersistenceRepository {
     if (firstRebuiltDate === undefined || firstRebuiltDate > input.rebuiltThroughDate) {
       throw new RangeError("persisted v7 rebuild must contain its rebuilt range");
     }
+    const storedDays = new Map((await this.client.physiologyV7DailyResult.findMany({
+      where: { profileId: input.profileId, date: { in: input.days.map(({ date }) => date) } },
+      omit: { result: true },
+    })).map((row) => [row.date, row]));
     for (const day of input.days) {
-      const resultFingerprint = persistedResultFingerprint(day);
-      const data = {
+      const identity = {
         sourceFingerprint: day.inputSourceFingerprint,
         priorStateFingerprint: day.priorStateFingerprint,
-        resultFingerprint,
+        resultFingerprint: persistedResultFingerprint(day),
         ...currentPhysiologyV7Versions,
+      };
+      // The fingerprint covers the whole result, so an equal one means the stored day is this day.
+      if (storedRowMatches(storedDays.get(day.date), identity)) continue;
+      const data = {
+        ...identity,
         result: serializePhysiologyDayResultV7(day) as Prisma.InputJsonValue,
         computedAt: new Date(),
       };

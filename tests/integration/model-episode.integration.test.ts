@@ -2192,24 +2192,30 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     expect(nullVarianceFallback.find((row) => row.date === predecessorDate)?.updatedAt.getTime())
       .toBeGreaterThan(predecessorBeforeNullVariance.updatedAt.getTime());
 
-    const beforeCalibrationFallback = await readStates();
+    // An unchanged day is not written again, so a wrong value put into the prefix shows whether it was replayed.
+    const damagePrefix = async () => {
+      const stored = (await readStates()).find((row) => row.date === predecessorDate)!;
+      await prisma.dailyModelState.update({ where: { id: stored.id }, data: { tefKcalPerDay: 98_765 } });
+      return stored.tefKcalPerDay;
+    };
+    const tefBeforeCalibrationFallback = await damagePrefix();
     await prisma.modelEpisode.update({
       where: { id: episodeId }, data: { calibrationDiagnostics: { calibrationInputFingerprint: "incompatible-calibration-fixture" } },
     });
     await invalidate(dirtyDate);
     await recalculateModelEpisode({ profileId: 1, episodeId, now });
     const calibrationFallback = await readStates();
-    expect(calibrationFallback.find((row) => row.date === predecessorDate)?.updatedAt.getTime())
-      .toBeGreaterThan(beforeCalibrationFallback.find((row) => row.date === predecessorDate)!.updatedAt.getTime());
+    expect(calibrationFallback.find((row) => row.date === predecessorDate)?.tefKcalPerDay)
+      .toBeCloseTo(tefBeforeCalibrationFallback!, 9);
 
-    const beforeModelVersionFallback = await readStates();
+    const tefBeforeModelVersionFallback = await damagePrefix();
     await prisma.modelEpisode.update({ where: { id: episodeId }, data: { modelVersion: "bodycast-physiology-v6" } });
     await invalidate(dirtyDate);
     await recalculateModelEpisode({ profileId: 1, episodeId, now });
     const modelVersionFallback = await readStates();
     expect(modelVersionFallback.find((row) => row.date === predecessorDate)?.modelVersion).toBe("bodycast-physiology-v6");
-    expect(modelVersionFallback.find((row) => row.date === predecessorDate)?.updatedAt.getTime())
-      .toBeGreaterThan(beforeModelVersionFallback.find((row) => row.date === predecessorDate)!.updatedAt.getTime());
+    expect(modelVersionFallback.find((row) => row.date === predecessorDate)?.tefKcalPerDay)
+      .toBeCloseTo(tefBeforeModelVersionFallback!, 9);
   }, 120_000);
 
   it("solves a target read-only against PostgreSQL application state", async () => {
@@ -2808,6 +2814,10 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
 
   it("rolls back partial rows and episode metadata when persistence fails", async () => {
     await recalculateModelEpisode({ profileId: 1, episodeId, now });
+    // Unchanged days are not written again; both days below differ, so the first is written before the second fails.
+    await prisma.dailyModelState.updateMany({
+      where: { episodeId, date: { in: ["2041-03-24", "2041-03-27"] } }, data: { endWeightKg: 1 },
+    });
     const beforeRows = await prisma.dailyModelState.findMany({
       where: { episodeId }, orderBy: { date: "asc" },
       select: { date: true, endWeightKg: true, updatedAt: true },

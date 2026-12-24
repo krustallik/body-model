@@ -1564,7 +1564,8 @@ export class TrainingRepository {
           });
         }
       }
-      await tx.strengthSessionAccountingOperation.create({
+      // A generated key can never be asked for again, so an unchanged session leaves no record.
+      if (input.idempotencyKey !== undefined) await tx.strengthSessionAccountingOperation.create({
         data: {
           sessionId: record.id, idempotencyKey: operationKey, requestDigest,
           status: "COMPLETED", resultSnapshotRevision: locked.currentSnapshotRevision,

@@ -138,6 +138,9 @@ function database() {
       }),
     },
     activeEnergyCandidate: {
+      findMany: vi.fn(async (query: { where: { profileId: number; eventId: number; sourceFingerprint: { in: string[] } } }) =>
+        state.candidates.filter((row) => row.profileId === query.where.profileId && row.eventId === query.where.eventId
+          && query.where.sourceFingerprint.in.includes(String(row.sourceFingerprint)))),
       upsert: vi.fn(async (query: CandidateUpsert) => {
         const key = query.where.profileId_eventId_source_sourceIdentity_sourceFingerprint;
         const found = state.candidates.find((row) => row.profileId === key.profileId && row.eventId === key.eventId && row.source === key.source

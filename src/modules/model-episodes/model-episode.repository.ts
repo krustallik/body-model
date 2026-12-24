@@ -8,6 +8,7 @@ import { readModelWalkingDistanceSettings } from "./health-sync-model-inputs";
 import { withWalkingDistanceSettings } from "./walking-distance-model-inputs";
 import { createGlycogenParameters } from "@/model/body-composition/glycogen";
 import type { EpisodeCalculation } from "./episode-calculation";
+import { persistDailyModelStates } from "./daily-model-state.repository";
 import type { ModelHistoryQuery } from "./model-episode.schema";
 import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
 import type { HistoricalModelSources, ModelProfileSource, ModelStatusDto, NutritionVector, PersistedEpisode, PreparedEpisodeInitialization, UnknownIntervalDto } from "./model-episode.types";
@@ -1028,53 +1029,7 @@ export class ModelEpisodeRepository {
         update: data,
       });
     }
-    for (const state of calculation.dailyStates) {
-      const data = {
-        status: state.status,
-        dataQuality: state.dataQuality,
-        nutritionSource: state.nutrition.source,
-        nutritionImputationMethod: state.nutrition.method,
-        nutritionReferenceDayCount: state.nutrition.referenceDayCount,
-        nutritionGapLength: state.nutrition.gapLength,
-        nutritionImputationDiagnostics: jsonValue({
-          referenceDates: state.nutrition.referenceDates,
-          observedFields: state.nutrition.observedFields,
-          imputedFields: state.nutrition.imputedFields,
-          referenceCaloriesMedian: state.nutrition.referenceCaloriesMedian,
-          referenceCaloriesMad: state.nutrition.referenceCaloriesMad,
-          referenceMacroMadG: state.nutrition.referenceMacroMadG,
-          dependency: state.nutrition.dependency,
-        }),
-        sourceQuality: jsonValue(state.sourceQuality),
-        missingFields: jsonValue(state.missingFields),
-        modelVersion: state.modelVersion,
-        startWeightKg: state.startWeightKg,
-        endWeightKg: state.endWeightKg,
-        fatMassKg: state.fatMassKg,
-        leanTissueKg: state.leanTissueKg,
-        glycogenKg: state.glycogenKg,
-        extracellularFluidDeviationLiters:
-          state.extracellularFluidDeviationLiters,
-        dynamicRmrKcalPerDay: state.dynamicRmrKcalPerDay,
-        tefKcalPerDay: state.tefKcalPerDay,
-        activityKcalPerDay: state.activityKcalPerDay,
-        adaptiveThermogenesisKcalPerDay:
-          state.adaptiveThermogenesisKcalPerDay,
-        energyIntakeKcal: state.energyIntakeKcal,
-        energyExpenditureKcal: state.energyExpenditureKcal,
-        energyBalanceKcal: state.energyBalanceKcal,
-        deltaFatKg: state.deltaFatKg,
-        deltaLeanTissueKg: state.deltaLeanTissueKg,
-        deltaGlycogenKg: state.deltaGlycogenKg,
-        filteredWeightKg: state.filteredWeightKg,
-        weightFilterVarianceKg2: state.weightFilterVarianceKg2,
-      };
-      await this.client.dailyModelState.upsert({
-        where: { episodeId_date: { episodeId, date: state.date } },
-        create: { episodeId, date: state.date, ...data },
-        update: data,
-      });
-    }
+    await persistDailyModelStates(this.client, episodeId, calculation.dailyStates);
     // A suffix replay only holds the rewritten days; the modeled horizon is the
     // latest complete day in the persisted episode, not in the replayed suffix.
     const persistedLatestComplete = await this.client.dailyModelState.findFirst({

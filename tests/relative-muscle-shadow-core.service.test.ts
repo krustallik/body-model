@@ -26,7 +26,7 @@ type ShadowRow = {
   result: unknown;
 };
 
-type DateFilter = string | { gte?: string; lte?: string };
+type DateFilter = string | { gte?: string; lte?: string; notIn?: string[] };
 type ShadowWhere = {
   profileId?: number;
   modelEpisodeId?: number;
@@ -41,6 +41,7 @@ function dateMatches(row: ShadowRow, where: ShadowWhere): boolean {
   if (where.date && typeof where.date === "object") {
     if (where.date.gte && row.date < where.date.gte) return false;
     if (where.date.lte && row.date > where.date.lte) return false;
+    if (where.date.notIn?.includes(row.date)) return false;
   }
   const unique = where.profileId_modelEpisodeId_date;
   return !unique || (row.profileId === unique.profileId
@@ -222,6 +223,22 @@ describe("Relative Muscle episode core service", () => {
     expect(data.deltaRows[1]!.result).toMatchObject({ availability: "available" });
   });
 
+  it("writes nothing when a repeated replay confirms the stored days, and marks a day it no longer covers", async () => {
+    const data = fixture();
+    await rebuildRelativeMuscleEpisodeTrajectories({ profileId: 5, fromDate: "2026-09-01", client: data.client });
+    data.deltaRows.push({ ...data.deltaRows[1]!, date: "2026-09-30" });
+    data.deltaUpsertDates.length = 0;
+    data.cessationUpsertDates.length = 0;
+
+    await rebuildRelativeMuscleEpisodeTrajectories({ profileId: 5, fromDate: "2026-09-01", client: data.client });
+
+    expect(data.deltaUpsertDates).toEqual([]);
+    expect(data.cessationUpsertDates).toEqual([]);
+    expect(data.deltaRows.map(({ date, isStale }) => [date, isStale])).toEqual([
+      ["2026-09-01", false], ["2026-09-02", false], ["2026-09-30", true],
+    ]);
+  });
+
   it("falls back to the episode start when predecessor result lineage is incompatible", async () => {
     const data = fixture();
     await rebuildRelativeMuscleEpisodeTrajectories({ profileId: 5, fromDate: "2026-09-01", client: data.client });
@@ -233,8 +250,10 @@ describe("Relative Muscle episode core service", () => {
 
     await rebuildRelativeMuscleEpisodeTrajectories({ profileId: 5, fromDate: "2026-09-02", client: data.client });
 
-    expect(data.deltaUpsertDates).toEqual(["2026-09-01", "2026-09-02"]);
-    expect(data.cessationUpsertDates).toEqual(["2026-09-01", "2026-09-02"]);
+    // The replay starts at the episode start; days whose stored values it confirms are not written again.
+    expect(data.deltaUpsertDates).toEqual(["2026-09-01"]);
+    expect(data.cessationUpsertDates).toEqual([]);
+    expect(data.deltaRows.map(({ isStale }) => isStale)).toEqual([false, false]);
     expect((data.deltaRows[0]!.result as { state: { relativeCumulativeDeltaKg: number } }).state.relativeCumulativeDeltaKg).toBe(0);
   });
 

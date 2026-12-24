@@ -65,11 +65,13 @@ async function readExpectedV4ModelDayBoundariesV1(client: typeof prisma, profile
     client.dailyHealthData.findFirst({ orderBy: { date: "desc" }, select: { date: true } }),
     client.strengthDiarySession.findMany({
       where: { profileId, status: "COMPLETED" },
-      select: { effectiveAccountingAt: true, webStartedAt: true, trainingLocalDate: true, createdAt: true,
+      // This tool also reads the 65-migration schema, which has no "trainingLocalDate" column.
+      select: { effectiveAccountingAt: true, webStartedAt: true, createdAt: true,
         matchedWorkout: { select: { startAt: true } } },
     }),
   ]);
-  const latestSessionDate = latestCompletedSessionModelDateV2(partitions, completedSessions);
+  const latestSessionDate = latestCompletedSessionModelDateV2(partitions,
+    completedSessions.map((session) => ({ ...session, trainingLocalDate: null })));
   const requestedToDate = [latestDurable?.date, latestSessionDate]
     .filter((date): date is string => date !== null && date !== undefined)
     .sort()

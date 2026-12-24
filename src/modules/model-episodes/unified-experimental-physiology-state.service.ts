@@ -431,5 +431,3 @@ export async function invalidateUnifiedRelativeMuscleSuffixV1(input: {
   });
   return { modelEpisodeId: event.episode.id, modelDate: event.modelDate };
 }
-
-export const rebuildUnifiedExperimentalPhysiologyState = rebuildUnifiedExperimentalPhysiologyStateV1;

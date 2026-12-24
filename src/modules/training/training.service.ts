@@ -2,7 +2,7 @@ import { Prisma, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
 import { requireProfileId } from "@/modules/profile/profile-scope";
-import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
+import { DEFAULT_TIME_ZONE, isValidTimeZone, localDateTimeToInstant } from "@/model/time-zone";
 import {
   ENTRY_MODE,
   EXERCISE_ORIGIN,
@@ -31,7 +31,6 @@ import {
   SetCreateOperationTombstonedError,
   SetCreateOperationUnresolvedError,
   SetValidationError,
-  StaleStrengthEnergySourceError,
   TrainingError,
   TrainingConcurrentMutationError,
   WorkoutAlreadyMatchedError,
@@ -79,34 +78,11 @@ import {
   loadConfigV1Schema,
   type LoadConfigV1,
 } from "./load-accounting-v1";
-import { noteTrainingSourceChange } from "./training.source-revision";
 import { settledWithoutWatch } from "./watch-match-wait";
-import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 import {
   listExperimentalStrengthEnergySessionsForWeightDate,
-  recordExperimentalStrengthEnergyShadow,
-  recordExperimentalStrengthEnergyShadowBySessionId,
 } from "./experimental-strength-energy-shadow.service";
-import {
-  recordExperimentalStrengthGlycogenDemandShadow,
-  recordExperimentalStrengthGlycogenDemandShadowBySessionId,
-} from "./experimental-strength-glycogen-demand-shadow.service";
-import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
-import {
-  recordExperimentalLocalHypertrophyResponseShadowForSession,
-} from "@/modules/model-episodes/experimental-local-hypertrophy-response-shadow.service";
-import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
-import {
-  recordExperimentalFfmRetentionShadowForSession,
-} from "@/modules/model-episodes/experimental-ffm-retention-shadow.service";
-import {
-  invalidateUnifiedRelativeMuscleSuffixV1,
-  rebuildUnifiedExperimentalPhysiologyStateV1,
-} from "@/modules/model-episodes/unified-experimental-physiology-state.service";
-import { isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
-import { errorDiagnosticFields, logEvent } from "@/lib/logger";
-import { strengthSessionSourceFingerprintV1 } from "./strength-publication-v1";
 import {
   enqueueTrainingSourceChangeInTransaction,
   type TrainingRefreshDeadlineMode,
@@ -271,17 +247,6 @@ function stableJson(value: unknown): string {
     return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableJson(item)}`).join(",")}}`;
   }
   return JSON.stringify(value);
-}
-
-async function trainingModelDate(profileId: number, eventAt: string): Promise<string> {
-  const instant = new Date(eventAt);
-  if (!Number.isFinite(instant.getTime())) throw new Error("training event instant is invalid");
-  const episodes = await prisma.modelEpisode.findMany({
-    where: { profileId },
-    orderBy: [{ startDate: "asc" }, { id: "asc" }],
-    select: { id: true, startDate: true, timezone: true, active: true },
-  });
-  return episodeTimeContextForInstantV1(episodes, instant).date;
 }
 
 function persistedJson(config: LoadConfigV1 | null): Prisma.InputJsonValue | null {

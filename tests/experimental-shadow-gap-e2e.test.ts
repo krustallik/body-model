@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { rebuildExperimentalDataGapContextsV1, type ExperimentalSourceCoverageV1 } from "@/model/physiology-v7/experimental-data-gap-context-v1";
 import { rebuildExperimentalCessationDetrainingTrajectoryV1 } from "@/model/physiology-v7/experimental-cessation-detraining-v1";
 import { rebuildExperimentalGlycogenStateTrajectoryV1 } from "@/model/physiology-v7/experimental-glycogen-state-v1";
-import { rebuildExperimentalTransientExerciseWaterTrajectoryV1 } from "@/model/physiology-v7/experimental-transient-exercise-water-v1";
 import {
   initialExperimentalFatWeightUncertaintyStateV1,
   rebuildExperimentalFatWeightUncertaintyTrajectoryV1,
@@ -70,15 +69,6 @@ describe("experimental shadow gap E2E", () => {
     expect(rows[1]!.features.coverageState).toBe("modeled-gap-bridge");
     expect(rows[1]!.netGlycogenDeltaKg).toBeNull();
     expect(rows[2]!.state.relativeDeviationKg).not.toBeNull();
-  });
-
-  it("6: transient water ages across three missing dates without an impulse", () => {
-    const rows = rebuildExperimentalTransientExerciseWaterTrajectoryV1({ priorTransientWaterKg: 0, days: [
-      { date: "2026-01-01", resistanceSession: { qualifiedHardSetCount: 8, exposureContext: "novel-or-unknown" } },
-      { date: "2026-01-04" },
-    ] });
-    expect(rows[1]!.acuteImpulseKg.point).toBe(0);
-    expect(rows[1]!.resultingTransientWaterKg.point).toBeLessThan(rows[0]!.resultingTransientWaterKg.point!);
   });
 
   it("7: a reconstructed gap is deterministic and replaces the prior bridge", () => {

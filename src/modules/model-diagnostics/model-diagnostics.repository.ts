@@ -158,5 +158,3 @@ export async function loadUnsavedWorkoutsSummary(
     fromDate,
   };
 }
-
-export const modelDiagnosticsRepository = new ModelDiagnosticsRepository();

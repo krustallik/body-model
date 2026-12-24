@@ -7,7 +7,6 @@ import { MANUAL_HISTORY_SOURCE_PREFIX, MANUAL_STEPPER_SOURCE_PREFIX } from "@/mo
 import { invalidateWorkoutEnergyInTransactionV1 } from "@/modules/activity/active-energy-invalidation";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import {
-  displayedDailyStepsV1,
   RECONCILIATION_POLICY_V1,
 } from "@/model/activity/canonical-activity-policy-v1";
 import {
@@ -449,19 +448,4 @@ export async function rejectStepperReconciliationV1(
     return [...new Set(candidates.flatMap((pair) => [pair.manualWorkoutId, pair.garminWorkoutId]))]
       .sort((left, right) => left - right);
   });
-}
-
-
-export function reconciliationStepsFromManual(input: {
-  synchronizedSteps: number | null;
-  manualSteps: number;
-  status: "pending" | "ambiguous" | "confirmed" | "rejected" | "unrelated";
-}): { displayedSteps: number | null; potentialDuplication: boolean } {
-  const steps = displayedDailyStepsV1({
-    synchronizedSteps: input.synchronizedSteps,
-    manualSteps: input.manualSteps,
-    superseded: input.status === "confirmed",
-    unresolvedOverlap: input.status === "pending" || input.status === "ambiguous",
-  });
-  return { displayedSteps: steps.displayedSteps, potentialDuplication: steps.potentialDuplication };
 }

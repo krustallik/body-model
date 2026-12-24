@@ -1,4 +1,4 @@
-import { DEFAULT_TARGET_SOLVER_CONFIG, type SolverScenarioTemplate, type TargetSolverBlockedResult, type TargetSolverRequest, type TargetSolverResult } from "@/modules/model-target-solver/target-solver.types";
+import { DEFAULT_TARGET_SOLVER_CONFIG, type TargetSolverBlockedResult, type TargetSolverRequest, type TargetSolverResult } from "@/modules/model-target-solver/target-solver.types";
 import type { GoalPlanningRequest } from "./goal-planning.schema";
 import type { GoalPlanningAssumptions, GoalPlanningResponse, GoalPlanningStatus, GoalPlanningWarning } from "./goal-planning.types";
 
@@ -150,8 +150,4 @@ export function serializeGoalPlanningResult(
     forecast: result.forecast,
     reason: null,
   };
-}
-
-export function scenarioReferenceNutrition(scenario: SolverScenarioTemplate) {
-  return scenario.schedule.defaultDay.nutrition;
 }

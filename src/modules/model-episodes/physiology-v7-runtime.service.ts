@@ -54,17 +54,3 @@ export class PhysiologyV7RuntimeService {
     };
   }
 }
-
-export const physiologyV7RuntimeService = new PhysiologyV7RuntimeService();
-
-/** Canonical callable production use case for Stage 9B/10 and application code. */
-export function rebuildPhysiologyForProfileRangeV7(input: {
-  profileId: number;
-  fromDate: string;
-  toDate: string;
-  timeZone: string;
-  historyFromDate?: string;
-  initialState?: PhysiologyRuntimeStateV7;
-}) {
-  return physiologyV7RuntimeService.rebuildProfileRange(input);
-}

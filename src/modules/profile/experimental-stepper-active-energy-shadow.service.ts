@@ -549,27 +549,6 @@ export async function recordExperimentalStepperActiveEnergyShadow(input: {
   if (lifecycleFence !== null) await input.onLifecycleFenceChanged?.(lifecycleFence);
 }
 
-export async function recordExperimentalStepperActiveEnergyShadowsForLocalDate(input: {
-  date: string;
-  profileId: number;
-}): Promise<number[]> {
-  const profileId = requireProfileId(input.profileId);
-  const workouts = await prisma.workout.findMany({
-    where: {
-      hiddenFromHistory: false,
-      dailyHealthData: { date: input.date },
-    },
-    select: { id: true, type: true },
-  });
-  const refreshedWorkoutIds: number[] = [];
-  for (const workout of workouts) {
-    if (canonicalizeWorkoutType(workout.type).classification !== "stair-climbing") continue;
-    await recordExperimentalStepperActiveEnergyShadow({ workoutId: workout.id, profileId });
-    refreshedWorkoutIds.push(workout.id);
-  }
-  return refreshedWorkoutIds;
-}
-
 export async function recordExperimentalStepperActiveEnergyShadowsForWorkouts(input: {
   workoutIds: readonly number[];
   profileId: number;

@@ -15,8 +15,8 @@ describe("numbers, units and dates on screen", () => {
 
   it("rounds each unit to what the person can use", () => {
     expect(unitFractionDigits("kcal")).toBe(0);
-    expect(plain(formatWithUnit(2525.4, "kcal", "uk-UA", true))).toBe("2 525 ккал");
-    expect(plain(formatWithUnit(84.654, "kg", "uk-UA", true))).toBe("84,65 кг");
+    expect(plain(formatWithUnit(2345.4, "kcal", "uk-UA", true))).toBe("2 345 ккал");
+    expect(plain(formatWithUnit(70.254, "kg", "uk-UA", true))).toBe("70,25 кг");
     expect(plain(formatWithUnit(5.15, "km/h", "en-US", false))).toBe("5.2 km/h");
   });
 

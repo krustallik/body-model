@@ -160,5 +160,3 @@ export class ModelRecoveryRepository {
     });
   }
 }
-
-export const modelRecoveryRepository = new ModelRecoveryRepository();

@@ -27,11 +27,6 @@ export const ACTIVITY_PRESERVE_ZERO_FIELDS = [
   "strengthTrainingMinutes",
 ] as const;
 
-export const DAILY_MEASUREMENT_FIELDS = [
-  ...ABSENT_ZERO_MEASUREMENT_FIELDS,
-  ...ACTIVITY_PRESERVE_ZERO_FIELDS,
-] as const;
-
 /** Fractional daily metrics persisted with at most 2 decimal places. */
 export const ROUND_TO_HUNDREDTHS_FIELDS = [
   "weightKg",
@@ -47,8 +42,6 @@ export const ROUND_TO_HUNDREDTHS_FIELDS = [
 ] as const;
 
 const ABSENT_ZERO_FIELD_SET = new Set<string>(ABSENT_ZERO_MEASUREMENT_FIELDS);
-const ROUND_TO_HUNDREDTHS_FIELD_SET = new Set<string>(ROUND_TO_HUNDREDTHS_FIELDS);
-
 function isZeroMeasurement(value: unknown): boolean {
   return value === 0 || (typeof value === "object" && value !== null
     && "isZero" in value && typeof value.isZero === "function" && value.isZero());
@@ -92,8 +85,4 @@ export function normalizeDailyMeasurementInput(value: unknown): unknown {
 
 export function collapsesZeroToAbsent(field: string): boolean {
   return ABSENT_ZERO_FIELD_SET.has(field);
-}
-
-export function roundsToHundredths(field: string): boolean {
-  return ROUND_TO_HUNDREDTHS_FIELD_SET.has(field);
 }

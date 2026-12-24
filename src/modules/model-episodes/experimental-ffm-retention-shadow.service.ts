@@ -96,28 +96,3 @@ export async function recordExperimentalFfmRetentionShadow(input: {
     },
   });
 }
-
-export async function recordExperimentalFfmRetentionShadowForSession(input: {
-  sessionId: number;
-  profileId: number;
-}): Promise<void> {
-  const row = await prisma.strengthDiarySession.findFirst({
-    where: { id: input.sessionId, profileId: input.profileId },
-    select: {
-      matchedWorkout: { select: { dailyHealthData: { select: { date: true } }, startAt: true } },
-      webStartedAt: true,
-    },
-  });
-  const date = row?.matchedWorkout?.dailyHealthData?.date
-    ?? (row?.matchedWorkout?.startAt instanceof Date
-      ? row.matchedWorkout.startAt.toISOString().slice(0, 10)
-      : null)
-    ?? (row?.webStartedAt instanceof Date
-      ? row.webStartedAt.toISOString().slice(0, 10)
-      : null);
-  if (date === null) return;
-  await recordExperimentalFfmRetentionShadow({
-    date,
-    profileId: input.profileId,
-  });
-}

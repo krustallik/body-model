@@ -2,7 +2,6 @@ import { stableSha256 } from "@/modules/model-recovery/recovery-fingerprint";
 import {
   PHYSIOLOGY_DAILY_RUNTIME_V7_VERSION,
   type PhysiologyDayResultV7,
-  type PhysiologyRuntimeStateV7,
 } from "@/model/physiology-v7/daily-runtime-v7";
 import { PHYSIOLOGY_RANGE_REBUILD_V7_VERSION } from "@/model/physiology-v7/rebuild-v7";
 import { PHYSIOLOGY_V7_CONTRACT_VERSION } from "@/model/physiology-v7/state";
@@ -64,10 +63,6 @@ export function persistedResultFingerprint(result: PhysiologyDayResultV7): strin
     versions: currentPhysiologyV7Versions,
     result,
   });
-}
-
-export function resultingRuntimeState(result: PhysiologyDayResultV7): PhysiologyRuntimeStateV7 {
-  return deserializePhysiologyDayResultV7(result).resultingState;
 }
 
 export function mergeEarliestStaleDate(

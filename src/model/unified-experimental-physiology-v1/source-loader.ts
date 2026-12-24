@@ -441,5 +441,3 @@ export class UnifiedExperimentalPhysiologySourceLoaderV1 {
     };
   }
 }
-
-export const unifiedExperimentalPhysiologySourceLoaderV1 = new UnifiedExperimentalPhysiologySourceLoaderV1();

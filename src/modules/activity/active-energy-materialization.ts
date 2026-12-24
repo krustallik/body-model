@@ -298,15 +298,6 @@ async function recordUnmatchedStrengthWorkoutV1(input: {
   });
 }
 
-export async function refreshStepperCandidatesV1(profileId: number, workoutIds: readonly number[]): Promise<string[]> {
-  if (workoutIds.length === 0) return [];
-  const before = await readResolutionSnapshot(profileId);
-  for (const workoutId of workoutIds) {
-    await recordExperimentalStepperActiveEnergyShadow({ workoutId, profileId });
-  }
-  return changedResolutionDatesV1(before, await readResolutionSnapshot(profileId));
-}
-
 /** Refresh only active-energy candidates whose values can depend on replayed days. */
 export async function refreshCandidatesAfterProductionV1(
   profileId: number,

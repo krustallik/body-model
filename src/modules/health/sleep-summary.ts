@@ -1,6 +1,5 @@
 import { instantToLocalDateTime } from "@/model/time-zone";
 import {
-  canonicalizeSleepState,
   isAsleepState,
   type AsleepState,
   type SleepState,
@@ -333,21 +332,4 @@ export function pickLatestCompletedSleep(
     .filter((summary) => Date.parse(summary.sleepEndAt) <= now.getTime())
     .sort((left, right) => right.sleepEndAt.localeCompare(left.sleepEndAt));
   return completed[0] ?? null;
-}
-
-export function toSleepSegmentInterval(input: SleepSegmentInput): SleepSegmentInterval {
-  return {
-    startAt: new Date(input.startAt),
-    endAt: new Date(input.endAt),
-    state: input.state,
-    rawState: input.rawState,
-    source: input.source,
-    startOffsetMinutes: offsetMinutesFromIso(input.startAt),
-    endOffsetMinutes: offsetMinutesFromIso(input.endAt),
-  };
-}
-
-export function mapRawSleepState(rawState: string): Pick<SleepSegmentInput, "state" | "rawState"> {
-  const trimmed = rawState.trim();
-  return { state: canonicalizeSleepState(trimmed), rawState: trimmed };
 }

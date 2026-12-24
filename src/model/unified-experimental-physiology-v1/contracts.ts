@@ -190,10 +190,6 @@ export type UnifiedExperimentalPhysiologyDayResultV1 = {
   resultFingerprint: string;
 };
 
-export function emptyUnifiedNumericEnvelopeV1(): UnifiedNumericEnvelopeV1 {
-  return { point: null, lower: null, upper: null, representation: "engineering-range" };
-}
-
 export function assertFiniteUnifiedNumbers(value: unknown, path = "unified"): void {
   if (typeof value === "number" && !Number.isFinite(value)) {
     throw new TypeError(`${path} contains a non-finite number`);

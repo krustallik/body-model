@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayWorkoutType, summarizeDayWorkouts } from "@/modules/days/day-workout-presentation";
+import { summarizeDayWorkouts } from "@/modules/days/day-workout-presentation";
 
 let nextWorkoutId = 1;
 
@@ -28,7 +28,6 @@ describe("summarizeDayWorkouts", () => {
     expect(summary.totalWorkoutMinutes).toBe(62);
     expect(summary.workoutSource).toBe("workouts");
     expect(summary.workouts).toHaveLength(1);
-    expect(displayWorkoutType(summary.workouts[0]!)).toBe("Traditional Strength Training");
     expect(summary.workouts[0]?.linkedTrainingSessionId).toBeNull();
     expect(summary.workouts[0]?.linkedTrainingProgramName).toBeNull();
   });
@@ -57,7 +56,6 @@ describe("summarizeDayWorkouts", () => {
       legacyStrengthTrainingMinutes: null,
     });
     expect(summary.totalWorkoutMinutes).toBe(62);
-    expect(displayWorkoutType(summary.workouts[0]!)).toBe("Stair Climbing");
     expect(summary.workouts[0]?.activeEnergyKcal).toBe(154);
   });
 
@@ -128,6 +126,5 @@ describe("summarizeDayWorkouts", () => {
       legacyStrengthTrainingMinutes: null,
     });
     expect(summary.workouts[0]?.classification).toBe("stair-climbing");
-    expect(displayWorkoutType(summary.workouts[0]!)).toBe("Stair Climbing");
   });
 });

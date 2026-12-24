@@ -118,17 +118,6 @@ export function transitionUnifiedExperimentalPhysiologyV1(input: UnifiedTransiti
   return { ...withoutFingerprint, resultFingerprint: stableSha256(withoutFingerprint) };
 }
 
-export function initialUnifiedStateFromChildrenV1(children: UnifiedChildTransitionsV1): UnifiedExperimentalPhysiologyStateV1 {
-  return {
-    slowTissue: children.slowTissue,
-    glycogen: children.glycogen,
-    glycogenWater: children.glycogenWater,
-    transientWater: children.transientWater,
-    relativeMuscle: children.relativeMuscle,
-    ecfContext: children.ecfContext,
-  };
-}
-
 export function carryUnifiedUncertaintyV1(prior: UnifiedUncertaintyV1 | null, reason: string): UnifiedUncertaintyV1 {
   return {
     state: prior?.state ?? {},

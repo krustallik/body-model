@@ -41,7 +41,7 @@ export function unitFractionDigits(unit = ""): number {
   return UNIT_FRACTION_DIGITS[unit] ?? 2;
 }
 
-/** `1 923 ккал`, `84,65 кг`, `16,9 %`; `—` when there is no value. */
+/** `2 000 ккал`, `70,25 кг`, `20 %`; `—` when there is no value. */
 export function formatWithUnit(value: number | null, unit: string, locale: string, uk: boolean): string {
   const formatted = formatMetric(value, locale, unitFractionDigits(unit));
   if (formatted === "—" || unit.length === 0) return formatted;

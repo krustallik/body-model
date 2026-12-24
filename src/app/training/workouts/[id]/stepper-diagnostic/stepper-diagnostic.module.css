@@ -10,7 +10,6 @@
   overflow-x: clip;
 }
 
-.navRow,
 .header,
 .panelHeader,
 .headerActions,
@@ -21,9 +20,6 @@
   gap: 0.75rem;
   min-width: 0;
 }
-
-.navRow { margin-bottom: 1.4rem; }
-.navRow > strong { flex: 0 0 auto; font-size: 1.05rem; letter-spacing: -0.02em; }
 .header { align-items: flex-end; margin-bottom: 1rem; }
 .header h1 { max-width: 100%; margin: 0; font-size: clamp(2rem, 4.2vw, 2.9rem); letter-spacing: -0.015em; line-height: 1.02; overflow-wrap: anywhere; }
 .eyebrow { margin: 0 0 0.4rem; color: var(--text-muted); font-size: 0.8125rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
@@ -71,13 +67,6 @@
 .topology { display: grid; gap: 0.55rem; min-width: 0; }
 .topologyRow { display: grid; gap: 0.3rem; min-width: 0; padding: 0.55rem 0.6rem; border: 1px solid var(--border); border-radius: 0.65rem; background: color-mix(in srgb, var(--inset) 55%, transparent); transition: border-color var(--ease), background-color var(--ease), box-shadow var(--ease); }
 .topologyRow strong { font-size: 0.8125rem; }
-.details { min-width: 0; border: 1px solid var(--border); border-radius: 0.7rem; background: color-mix(in srgb, var(--surface-2) 55%, transparent); transition: border-color var(--ease), background-color var(--ease), box-shadow var(--ease); }
-.details > summary { padding: 0.7rem 0.8rem; color: var(--text); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
-.details > summary:focus-visible { outline: none; box-shadow: var(--focus-ring); }
-.gapList { display: grid; gap: 0.5rem; min-width: 0; padding: 0 0.65rem 0.65rem; }
-.gapList ol { display: grid; gap: 0.35rem; max-height: 28rem; overflow: auto; margin: 0; padding: 0; list-style: none; overscroll-behavior: contain; }
-.gapList li { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); gap: 0.45rem; min-width: 0; align-items: start; padding: 0.45rem; border: 1px solid var(--border); border-radius: 0.55rem; background: var(--surface-1); transition: border-color var(--ease), background-color var(--ease), box-shadow var(--ease); }
-.gapIndex { color: var(--text-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
 .secondaryButton { display: inline-flex; align-items: center; justify-content: center; min-height: 2.2rem; padding: 0.48rem 0.72rem; color: var(--text); background: var(--elevated); border: 1px solid var(--border-strong); border-radius: 0.65rem; font: inherit; font-size: 0.8125rem; font-weight: 600; text-decoration: none; cursor: pointer; transition: background-color var(--ease), border-color var(--ease), color var(--ease), box-shadow var(--ease); }
 .secondaryButton:hover { background: color-mix(in srgb, var(--elevated) 65%, var(--surface-2)); }
 .secondaryButton:focus-visible { outline: none; box-shadow: var(--focus-ring); }
@@ -92,72 +81,13 @@
   }
 
   .field:not(.fieldFeatured):hover,
-  .topologyRow:hover,
-  .details:hover,
-  .gapList li:hover {
+  .topologyRow:hover {
     border-color: var(--border);
     background-color: color-mix(in srgb, var(--surface-2) 76%, var(--inset));
   }
 
   .fieldFeatured:hover {
     border-color: color-mix(in srgb, var(--success) 52%, var(--border));
-  }
-}
-
-@media (min-width: 621px) and (max-width: 820px) {
-  .navRow {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  .navRow > nav {
-    width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    gap: 0.15rem;
-  }
-
-  .navRow > nav a {
-    display: grid;
-    min-height: 2.5rem;
-    place-items: center;
-    padding: 0.45rem 0.58rem;
-    font-size: 0.8125rem;
-  }
-}
-
-@media (hover: none) and (pointer: coarse) {
-  .navRow > nav a {
-    display: grid;
-    min-height: 2.5rem;
-    place-items: center;
-  }
-}
-
-@media (max-width: 620px) {
-  .navRow {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 0.75rem;
-    margin-bottom: 1.1rem;
-  }
-
-  .navRow > nav {
-    width: 100%;
-    margin-left: 0;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0.15rem;
-    padding: 0.25rem;
-  }
-
-  .navRow > nav a {
-    display: grid;
-    min-height: 2.5rem;
-    place-items: center;
-    padding: 0.35rem 0.08rem;
-    font-size: 0.8125rem;
-    line-height: 1.15;
   }
 }
 
@@ -176,25 +106,19 @@
   .panelHeader { gap: 0.45rem; padding: 0.7rem 0.75rem; }
   .panelBody { padding: 0.7rem 0.75rem 0.8rem; }
   .fieldGrid { grid-template-columns: 1fr; }
-  .gapList ol { max-height: 24rem; }
 }
 
 @media (max-width: 360px) {
   .page { padding-inline: 0.6rem; }
-  .navRow > strong { font-size: 0.9375rem; }
   .header h1 { font-size: 1.65rem; }
   .secondaryButton { min-height: 2rem; padding: 0.4rem 0.55rem; }
   .panelHeader h2 { font-size: 0.94rem; }
-  .gapList li { grid-template-columns: 2rem minmax(0, 1fr); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .navRow > nav a,
   .panel,
   .field,
   .topologyRow,
-  .details,
-  .gapList li,
   .secondaryButton {
     transition-duration: 0ms;
   }

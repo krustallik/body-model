@@ -83,22 +83,6 @@ export function summarizeEndpoint(result: ForecastResult, metric: ForecastMetric
 
 export type QualityPresentation = { tone: "good" | "info" | "warning" | "blocked"; title: string; detail: string };
 
-export function forecastAccuracyEvidence(locale: Locale = "en"): {
-  status: "not-validated";
-  title: string;
-  detail: string;
-} {
-  return locale === "uk" ? {
-    status: "not-validated",
-    title: "Точність прогнозу ще недостатньо перевірена",
-    detail: "BodyCast не зберігає прогноз у тому вигляді, у якому він був показаний. Перевірка на минулих днях рахує прогноз заново, тому не показує точності вже виданих прогнозів.",
-  } : {
-    status: "not-validated",
-    title: "Forecast accuracy is not yet sufficiently validated",
-    detail: "BodyCast does not yet retain immutable forecasts as issued. Historical replays are counterfactual checks, not accuracy measurements of forecasts users actually saw.",
-  };
-}
-
 export function blockedPresentation(result: ForecastBlockedResult, locale: Locale = "en"): QualityPresentation {
   const uk = locale === "uk";
   if (result.reasonCode === "inbody-baseline-unavailable") {

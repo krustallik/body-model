@@ -10,8 +10,6 @@ vi.mock("@/i18n/i18n-provider", () => ({
 
 const routerPush = vi.fn();
 const searchParams = new URLSearchParams();
-const PROGRAM_CHANGE_UI_TIMEOUT_MS = 10_000;
-const PROGRAM_CHANGE_TEST_TIMEOUT_MS = 12_000;
 const draftOperations = vi.hoisted(() => new Map<string, {
   operationId: string;
   sessionId: number;

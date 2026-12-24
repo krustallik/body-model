@@ -184,7 +184,6 @@ async function assertAndRenewHealthSyncRefreshLease(job: ClaimedHealthSyncRefres
 }
 
 async function isUnifiedPublicationCurrentForHealthJob(job: ClaimedHealthSyncRefreshJob): Promise<boolean> {
-  const diagFence = await readTrainingRefreshVisibilityFence(prisma, job.profileId);
   const lifecycle = await prisma.physiologyV7Lifecycle.findUnique({
     where: { profileId: job.profileId },
     select: {

@@ -124,7 +124,3 @@ export function summarizeDayWorkouts(input: {
     workoutSource: "none",
   };
 }
-
-export function displayWorkoutType(workout: Pick<DayWorkoutPresentation, "type" | "canonicalType">): string {
-  return workout.canonicalType ?? workout.type.trim();
-}

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { calculateEpisodeHistory } from "./episode-calculation";
 import type { HistoricalModelSources, PersistedEpisode } from "./model-episode.types";
@@ -381,15 +380,4 @@ export async function rollbackActivationGenerationV1(input: {
     }
     return result;
   });
-}
-
-export function visibilityRevisionV1(input: {
-  hiddenFromHistory: boolean;
-  syncProtected: boolean;
-  supersededByWorkoutId: number | null;
-}): string {
-  return createHash("sha256")
-    .update(JSON.stringify(input))
-    .digest("hex")
-    .slice(0, 32);
 }

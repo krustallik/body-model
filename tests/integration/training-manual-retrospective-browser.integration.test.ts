@@ -554,7 +554,7 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       syntheticWorkoutIds.push(workout.id);
 
       await page.reload();
-      const candidate = page.locator("article").filter({ hasText: "Traditional Strength Training" });
+      const candidate = page.locator("article").filter({ hasText: /Силове тренування|Traditional Strength Training/ });
       await candidate.waitFor({ state: "visible" });
       const matchResponse = page.waitForResponse((response) =>
         response.url().endsWith(`/api/v1/training/sessions/${liveSession.id}/match`)

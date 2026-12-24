@@ -120,20 +120,6 @@ export async function replayProductionDailyMetricShadowsV1(
   return "stale";
 }
 
-async function restoreDailyPublicationRetryFenceV1(
-  lifecycle: Pick<PhysiologyV7PersistenceRepository, "blockUnifiedPublication">,
-  profileId: number,
-  date: string,
-  blockToken: { revision: number; fromDate: string } | null,
-): Promise<void> {
-  await lifecycle.blockUnifiedPublication({
-    profileId,
-    fromDate: blockToken?.fromDate ?? date,
-    source: "day",
-    sourceKey: date,
-  });
-}
-
 const productionShadowReplayer: DailyMetricShadowReplayer = {
   replayFrom: (profileId, date) => replayProductionDailyMetricShadowsV1(profileId, date),
 };

@@ -6,7 +6,6 @@ import {
 } from "@/modules/training/body-map-catalog-v2";
 import {
   EXERCISE_ANATOMY_MAPPING_REGISTRY_V1,
-  type ExerciseAnatomyMappingV1,
   type ExerciseAnatomyRoleV1,
 } from "@/modules/training/exercise-anatomy-mapping-v1";
 import { resolveBodyMapExerciseMappingV3 } from "@/modules/training/resolve-body-map-exercise-mapping-v3";
@@ -85,13 +84,6 @@ export function projectExerciseAnatomyToBodyMapV2(
     });
   }
   return projected;
-}
-
-export function projectExerciseMappingToBodyMapV2(
-  physicalSetId: string,
-  mapping: ExerciseAnatomyMappingV1,
-): BodyMapProjectedTargetV2[] {
-  return projectExerciseAnatomyToBodyMapV2(physicalSetId, mapping);
 }
 
 /** Project a persisted snapshot; malformed versioned data fails closed without catalog fallback. */

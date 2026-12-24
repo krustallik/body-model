@@ -4,9 +4,7 @@
  */
 .trainingScope,
 .page,
-.liveShell,
 .workoutShell,
-.editShell,
 .exercisePickerPortalScope {
   color-scheme: dark;
 
@@ -145,18 +143,6 @@
   text-transform: uppercase;
 }
 
-.intro {
-  max-width: 36rem;
-  margin: 0.45rem 0 0;
-  color: var(--training-text-secondary);
-  line-height: 1.45;
-  font-size: 0.9375rem;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.55rem;
-}
-
 .stack { display: grid; gap: 0.95rem; }
 .trainingHubPage .stack { display: flex; flex-direction: column; }
 
@@ -175,8 +161,6 @@
 
 /* Neutral section panels: one surface, no per-section colour wash */
 .panelActive,
-.panelPrograms,
-.panelRecent,
 .panelAttention,
 .panelInfo {
   border-color: var(--training-border);
@@ -221,19 +205,15 @@
 
 .primaryButton,
 .secondaryButton,
-.infoButton,
 .dangerButton,
 .textButton,
 .archiveButton,
 .liveSave,
 .liveSecondary,
-.liveNavBtn,
-.liveNavBtnNext,
 .editMenuBtn,
 .workoutDesktopActionBtn,
 .workoutDesktopDangerBtn,
 .workoutSideNav,
-.workoutIconBtn,
 .workoutImageHint,
 .togglePill {
   transition:
@@ -248,7 +228,6 @@
 
 .primaryButton,
 .secondaryButton,
-.infoButton,
 .dangerButton,
 .textButton {
   border: 0;
@@ -305,19 +284,15 @@
 
 .primaryButton:focus-visible,
 .secondaryButton:focus-visible,
-.infoButton:focus-visible,
 .dangerButton:focus-visible,
 .textButton:focus-visible,
 .archiveButton:focus-visible,
 .liveSave:focus-visible,
 .liveSecondary:focus-visible,
-.liveNavBtn:focus-visible,
-.liveNavBtnNext:focus-visible,
 .editMenuBtn:focus-visible,
 .workoutDesktopActionBtn:focus-visible,
 .workoutDesktopDangerBtn:focus-visible,
 .workoutSideNav:focus-visible,
-.workoutIconBtn:focus-visible,
 .togglePill:focus-visible,
 .linkLike:focus-visible,
 .liveBack:focus-visible {
@@ -327,13 +302,11 @@
 
 .primaryButton:disabled,
 .secondaryButton:disabled,
-.infoButton:disabled,
 .dangerButton:disabled,
 .textButton:disabled,
 .archiveButton:disabled,
 .liveSave:disabled,
 .liveSecondary:disabled,
-.liveNavBtn:disabled,
 .workoutSideNav:disabled,
 .workoutDesktopActionBtn:disabled,
 .workoutDesktopDangerBtn:disabled,
@@ -346,7 +319,6 @@
 
 .primaryButton[aria-busy="true"],
 .secondaryButton[aria-busy="true"],
-.infoButton[aria-busy="true"],
 .dangerButton[aria-busy="true"] {
   cursor: progress;
 }
@@ -365,23 +337,6 @@
 
 .secondaryButton:active {
   background: var(--training-surface-2);
-  transform: var(--training-press);
-}
-
-.infoButton {
-  padding: 0.55rem 0.8rem;
-  color: var(--training-info-strong);
-  background: var(--training-info-soft);
-  border: 1px solid var(--training-border);
-}
-
-.infoButton:hover {
-  background: color-mix(in srgb, var(--training-info) 12%, transparent);
-  border-color: color-mix(in srgb, var(--training-info) 42%, var(--training-border));
-}
-
-.infoButton:active {
-  background: color-mix(in srgb, var(--training-info) 16%, transparent);
   transform: var(--training-press);
 }
 
@@ -479,48 +434,9 @@
   gap: 0.35rem 0.45rem;
 }
 
-.planCompletionPill {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.12rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.8125rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.25;
-}
-
-.planCompletionComplete {
-  color: var(--badge-ok-fg);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, #fff 10%, transparent), transparent 55%),
-    var(--badge-ok-bg);
-  border: 1px solid color-mix(in srgb, var(--training-success) 38%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--training-success) 12%, transparent);
-}
-
-.planCompletionGood {
-  color: var(--badge-info-fg);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, #fff 10%, transparent), transparent 55%),
-    var(--badge-info-bg);
-  border: 1px solid color-mix(in srgb, var(--training-info) 36%, transparent);
-}
-
-.planCompletionLow {
-  color: var(--badge-warn-fg);
-  background:
-    linear-gradient(180deg, color-mix(in srgb, #fff 8%, transparent), transparent 55%),
-    var(--badge-warn-bg);
-  border: 1px solid color-mix(in srgb, var(--training-warning) 34%, transparent);
-}
-
 .badge,
-.badgeOk,
 .badgeSuccess,
 .badgePrimary,
-.badgeWarn,
 .badgeWarning,
 .badgeDanger,
 .badgeMuted,
@@ -539,7 +455,6 @@
 }
 
 .badge,
-.badgeOk,
 .badgeSuccess {
   background: var(--badge-ok-bg);
   color: var(--badge-ok-fg);
@@ -552,7 +467,6 @@
   border-color: color-mix(in srgb, var(--training-primary) 24%, transparent);
 }
 
-.badgeWarn,
 .badgeWarning {
   background: var(--badge-warn-bg);
   color: var(--badge-warn-fg);
@@ -761,7 +675,6 @@
   color: var(--training-text-muted);
 }
 
-.fieldInvalid,
 .field input[aria-invalid="true"],
 .field select[aria-invalid="true"] {
   border-color: color-mix(in srgb, var(--training-danger) 55%, var(--field-border));
@@ -864,22 +777,6 @@
   margin-top: 0.5rem;
 }
 
-.liveShell {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: 28rem;
-  margin: 0 auto;
-  padding: 0.75rem 1rem calc(5.25rem + env(safe-area-inset-bottom));
-  color: var(--training-text);
-  background: var(--training-bg);
-}
-
-.liveTop {
-  display: grid;
-  gap: 0.2rem;
-  margin-bottom: 0.85rem;
-}
-
 .liveBack {
   color: var(--training-text-secondary);
   font-size: 0.9375rem;
@@ -918,27 +815,6 @@
   font-size: 0.9375rem;
 }
 
-.liveExercise {
-  margin-bottom: 0.85rem;
-}
-
-.liveExerciseTitle {
-  margin: 0 0 0.4rem;
-  font-size: clamp(1.35rem, 5.2vw, 1.7rem);
-  line-height: 1.15;
-  letter-spacing: -0.015em;
-}
-
-.liveExerciseMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.45rem 0.65rem;
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.9375rem;
-}
-
 .liveBadge {
   display: inline-flex;
   align-items: center;
@@ -956,10 +832,6 @@
   font-size: 0.95rem;
   font-weight: 700;
   letter-spacing: -0.01em;
-}
-
-.liveSets {
-  margin-bottom: 0.9rem;
 }
 
 .liveEmptySets {
@@ -1005,8 +877,7 @@
   color: var(--muted);
 }
 
-.liveSetLoad,
-.liveSetReps {
+.liveSetLoad {
   font-weight: 600;
   color: var(--ink);
 }
@@ -1175,57 +1046,6 @@
   transform: var(--training-press);
 }
 
-.liveNav {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.5rem;
-  margin: 0.75rem -1rem -0.75rem;
-  padding: 0.65rem 1rem calc(0.65rem + env(safe-area-inset-bottom));
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  border-top: 1px solid var(--line);
-  backdrop-filter: blur(8px);
-}
-
-.liveNavBtn,
-.liveNavBtnNext {
-  min-height: 2.85rem;
-  border-radius: 0.7rem;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.liveNavBtn {
-  border: 1px solid var(--training-border-strong);
-  background: var(--training-elevated);
-  color: var(--training-text);
-}
-
-.liveNavBtn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--training-elevated) 65%, var(--training-surface-2));
-}
-
-.liveNavBtn:active:not(:disabled) {
-  transform: var(--training-press);
-}
-
-.liveNavBtnNext {
-  background: var(--training-info-soft);
-  color: var(--training-info-strong);
-  border: 1px solid var(--training-border);
-}
-
-.liveNavBtnNext:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--training-info) 12%, transparent);
-}
-
-.liveNavBtnNext:active:not(:disabled) {
-  transform: var(--training-press);
-}
-
 @media (max-width: 360px) {
   .liveFields {
     grid-template-columns: 1fr;
@@ -1240,11 +1060,6 @@
 
   .liveSetNum { grid-area: num; }
   .liveSetLoad { grid-area: load; }
-  .liveSetReps { grid-area: reps; }
-  .liveSetActions {
-    grid-area: actions;
-    justify-content: flex-start;
-  }
 
   .workoutShell .liveSetRow {
     grid-template-columns: 1.4rem minmax(0, 1fr) auto auto;
@@ -1254,16 +1069,8 @@
   }
 }
 
-@media (min-width: 720px) {
-  .liveShell {
-    max-width: 26rem;
-    padding-top: 1.25rem;
-  }
-}
-
 /* Shared live + edit workout shell */
-.workoutShell,
-.editShell {
+.workoutShell {
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
@@ -1290,7 +1097,6 @@
   flex: 1 1 auto;
   min-height: 0;
 }
-
 
 .workoutTop {
   position: relative;
@@ -1624,30 +1430,6 @@ a.editMenuItem + .editMenuDanger {
   user-select: none;
 }
 
-.workoutCarouselPeek {
-  display: grid;
-  gap: 0.45rem;
-  align-content: start;
-  min-height: 100%;
-  padding: 0 0.4rem;
-  opacity: 0.72;
-}
-
-.workoutCarouselPeek .workoutVisual {
-  min-height: 10rem;
-  max-height: min(42dvh, 18rem);
-}
-
-.workoutCarouselPeekName {
-  font-size: 0.95rem;
-  font-weight: 600;
-}
-
-.workoutCarouselPeekMeta {
-  color: var(--muted);
-  font-size: 0.8125rem;
-}
-
 .workoutSideNav {
   display: none;
 }
@@ -1951,40 +1733,6 @@ a.editMenuItem + .editMenuDanger {
   line-height: 1.3;
 }
 
-.workoutIconBtn {
-  width: 1.85rem;
-  height: 1.85rem;
-  padding: 0;
-  border: 0;
-  border-radius: 0.4rem;
-  background: transparent;
-  color: var(--muted);
-  font: inherit;
-  font-size: 0.95rem;
-  font-weight: 600;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.workoutIconBtn:hover {
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  color: var(--ink);
-}
-
-.workoutIconBtn:active {
-  transform: var(--training-press);
-}
-
-.workoutIconBtnDanger:hover {
-  color: var(--training-danger-strong);
-  background: var(--training-danger-soft);
-}
-
-.workoutIconBtnDanger:active {
-  background: color-mix(in srgb, var(--training-danger) 14%, transparent);
-  transform: var(--training-press);
-}
-
 .workoutHistory {
   display: grid;
   gap: 0.4rem;
@@ -2210,31 +1958,6 @@ a.editMenuItem + .editMenuDanger {
   font-variant-numeric: tabular-nums;
 }
 
-.historicalSetList {
-  list-style: none;
-  margin: 0.55rem 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
-.historicalSetRow {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-  color: var(--training-text-secondary);
-  font-size: 0.875rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.historicalSetRow .liveSetClock {
-  grid-column: auto;
-  flex-shrink: 0;
-  margin: 0;
-}
-
 .stepperCardActions {
   display: flex;
   flex-wrap: wrap;
@@ -2427,8 +2150,7 @@ a.editMenuItem + .editMenuDanger {
 
 /* True desktop two-column workspace */
 @media (min-width: 900px) {
-  .workoutShell,
-  .editShell {
+  .workoutShell {
     padding: 0.85rem 1.25rem 1.25rem;
   }
 
@@ -2598,8 +2320,7 @@ a.editMenuItem + .editMenuDanger {
 }
 
 @media (max-width: 430px) {
-  .workoutShell,
-  .editShell {
+  .workoutShell {
     padding-left: 0.65rem;
     padding-right: 0.65rem;
   }
@@ -2624,89 +2345,6 @@ a.editMenuItem + .editMenuDanger {
 }
 
 /* Keep shared set helpers for non-live editors */
-.setList {
-  display: grid;
-  gap: 0.2rem;
-  margin-bottom: 0.55rem;
-}
-
-.setTable {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 0.2rem;
-}
-
-.setRow {
-  display: grid;
-  grid-template-columns: 2rem minmax(0, 1fr) auto;
-  gap: 0.4rem;
-  align-items: center;
-  min-height: 2.5rem;
-  padding: 0.35rem 0.45rem;
-  background: var(--soft);
-  border: 1px solid var(--line);
-  border-radius: 0.55rem;
-  font-size: 0.9375rem;
-}
-
-.setNum {
-  font-weight: 700;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.setValues {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem 0.65rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.setRowActions {
-  display: flex;
-  gap: 0.05rem;
-  justify-content: flex-end;
-}
-
-.setRowActions .textButton {
-  min-height: 2rem;
-  padding: 0.2rem 0.35rem;
-  font-size: 0.8125rem;
-}
-
-.setCard {
-  display: grid;
-  gap: 0.55rem;
-  padding: 0.8rem;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0.8rem;
-}
-
-.setCard header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.setFields {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.4rem;
-  align-items: end;
-}
-
-.setComposer {
-  display: grid;
-  gap: 0.4rem;
-  margin-top: 0.35rem;
-  padding-top: 0.45rem;
-  border-top: 1px solid var(--line);
-}
 
 .toggleRow {
   display: flex;
@@ -2817,7 +2455,6 @@ a.editMenuItem + .editMenuDanger {
 
 .denseCardActions .primaryButton,
 .denseCardActions .secondaryButton,
-.denseCardActions .infoButton,
 .denseCardActions .dangerButton,
 .denseCardActions .archiveButton {
   min-height: 2.35rem;
@@ -2866,7 +2503,6 @@ a.editMenuItem + .editMenuDanger {
 
 .sessionPaceMeta { grid-column: 1 / -1; }
 .sessionPaceValues { display: grid; gap: 0.2rem; }
-.sessionPaceNote { display: block; margin-top: 0.25rem; color: var(--muted); font-size: 0.8125rem; font-weight: 500; line-height: 1.4; }
 
 .sessionMatchPanel {
   min-width: 0;
@@ -2977,15 +2613,12 @@ a.editMenuItem + .editMenuDanger {
   .addExercise { grid-template-columns: 1fr; }
   .exerciseFields { grid-template-columns: 1fr; }
   .navRow { flex-direction: column; align-items: stretch; }
-  .setFields { grid-template-columns: 1fr 1fr; }
   .workoutSelectRow {
     grid-template-columns: auto minmax(0, 1fr);
   }
   .workoutSelectRow .badge,
-  .workoutSelectRow .badgeOk,
   .workoutSelectRow .badgeSuccess,
   .workoutSelectRow .badgePrimary,
-  .workoutSelectRow .badgeWarn,
   .workoutSelectRow .badgeWarning,
   .workoutSelectRow .badgeMuted,
   .workoutSelectRow .badgeNeutral,
@@ -3051,36 +2684,19 @@ a.editMenuItem + .editMenuDanger {
 
 @media (max-width: 430px) {
   .page { padding: 0.9rem 0.75rem 2.5rem; }
-  .setRow {
-    grid-template-columns: 1.6rem minmax(0, 1fr);
-    grid-template-areas:
-      "num values"
-      "actions actions";
-  }
-  .setNum { grid-area: num; }
-  .setValues { grid-area: values; }
-  .setRowActions {
-    grid-area: actions;
-    justify-content: flex-start;
-  }
-  .setFields { grid-template-columns: 1fr; }
   .metaGrid { grid-template-columns: 1fr 1fr; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .trainingScope,
   .page,
-  .liveShell,
-  .workoutShell,
-  .editShell {
+  .workoutShell {
     --training-ease: 0ms;
   }
 
   .trainingScope *,
   .page *,
-  .liveShell *,
-  .workoutShell *,
-  .editShell * {
+  .workoutShell * {
     animation: none !important;
     transition-duration: 0ms !important;
     scroll-behavior: auto !important;
@@ -3162,16 +2778,12 @@ a.editMenuItem + .editMenuDanger {
   .liveSetSurface,
   .workoutHistorySwipeSurface { transform: none !important; }
 }
-
-.trainingHubPage .panelStartDynamic .panelBody { display: flex; align-items: center; }
-.trainingHubPage .panelStartDynamic .primaryButton { width: min(100%, 22rem); min-height: 3rem; }
 .workoutShell .liveSetRowEditing {
   display: block;
   align-items: stretch;
 }
 .workoutShell .liveSetRowEditing .liveSetSurface { grid-template-columns: minmax(0, 1fr); grid-template-areas: none; }
 .workoutShell .liveSetRowEditing .liveSetInlineEditor { grid-column: 1 / -1; }
-
 
 /* Training diary refinement: stronger hierarchy, denser records, same approved tokens. */
 .trainingHubPage {
@@ -3198,22 +2810,12 @@ a.editMenuItem + .editMenuDanger {
   letter-spacing: 0.05em;
 }
 
-.trainingHubPage .intro {
-  max-width: 42rem;
-  font-size: 0.96rem;
-  line-height: 1.55;
-}
-
 .trainingHubPage .rowActions { gap: 0.55rem; }
 
 .trainingHubPage .stack { gap: 1rem; }
 .trainingHubPage .stack > .panelAttention { order: 0; }
-.trainingHubPage .trainingPrimaryGrid { order: 1; }
-.trainingHubPage .trainingHistoryGrid { order: 2; }
 
 /* Export these grid classes from the CSS module for the hub's responsive layout. */
-.trainingPrimaryGrid { order: 1; }
-.trainingHistoryGrid { order: 2; grid-template-columns: minmax(0, 1.45fr) minmax(17rem, 0.75fr); }
 
 .trainingHubPage .panel {
   border-radius: 1rem;
@@ -3257,41 +2859,12 @@ a.editMenuItem + .editMenuDanger {
 .trainingHubPage .panelInfo .panelHeader {
   background: color-mix(in srgb, var(--training-info) 7%, var(--training-elevated));
 }
-
-.trainingHubPage .panelPrograms {
-  border-color: var(--training-border);
-  background:
-    linear-gradient(145deg, color-mix(in srgb, var(--training-warning) 5%, transparent), transparent 58%),
-    var(--training-surface);
-}
-
-.trainingHubPage .panelPrograms .panelHeader {
-  background: color-mix(in srgb, var(--training-warning) 5%, var(--training-elevated));
-}
-
-.trainingHubPage .panelRecent {
-  border-color: var(--training-border);
-  background:
-    linear-gradient(145deg, color-mix(in srgb, var(--training-success) 5%, transparent), transparent 58%),
-    var(--training-surface);
-}
-
-.trainingHubPage .panelRecent .panelHeader {
-  background: color-mix(in srgb, var(--training-success) 5%, var(--training-elevated));
-}
-
-.trainingHubPage .trainingPrimaryGrid { min-height: 26rem; }
-.trainingHubPage .panelPrograms .list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .trainingHubPage .panelActive .panelBody { min-height: 6rem; box-sizing: border-box; }
 
 .trainingHubPage .trainingHubGrid {
   grid-template-columns: minmax(17rem, 0.84fr) minmax(0, 1.16fr);
   gap: 1rem;
   align-items: start;
-}
-
-.trainingHubPage .trainingHistoryGrid {
-  grid-template-columns: minmax(0, 1.45fr) minmax(17rem, 0.75fr);
 }
 
 .trainingHubPage .list { gap: 0.55rem; }
@@ -3311,17 +2884,8 @@ a.editMenuItem + .editMenuDanger {
   border-color: color-mix(in srgb, var(--training-info) 18%, var(--training-border-strong));
 }
 
-.trainingHubPage .panelPrograms .card {
-  border-color: color-mix(in srgb, var(--training-warning) 15%, var(--training-border-strong));
-}
-
-.trainingHubPage .panelRecent .card {
-  border-left: 2px solid color-mix(in srgb, var(--training-success) 55%, var(--training-border));
-}
-
 .trainingHubPage .cardMeta { font-size: 0.8125rem; }
 .trainingHubPage .energyLine { color: var(--training-info-strong); }
-.trainingHubPage .panelPrograms .primaryButton { min-height: 2.7rem; }
 .trainingHubPage .stepperCardActions { padding-top: 0.35rem; border-top: 1px solid color-mix(in srgb, var(--training-border) 72%, transparent); }
 
 .pagination {
@@ -3384,11 +2948,9 @@ a.editMenuItem + .editMenuDanger {
 }
 
 @media (max-width: 900px) {
-  .trainingHubPage .trainingHubGrid,
-  .trainingHubPage .trainingHistoryGrid {
+  .trainingHubPage .trainingHubGrid {
     grid-template-columns: minmax(0, 1fr);
   }
-  .trainingHubPage .trainingPrimaryGrid { min-height: 26rem; }
 }
 
 @media (max-width: 620px) {
@@ -3400,18 +2962,12 @@ a.editMenuItem + .editMenuDanger {
   .trainingHubPage .cardTop { gap: 0.7rem; }
   .trainingHubPage .denseCardActions { align-items: stretch; }
   .trainingHubPage .denseCardActions > * { min-height: 2.75rem; }
-  .trainingHubPage .panelPrograms .list { grid-template-columns: minmax(0, 1fr); }
-  .trainingHubPage .trainingPrimaryGrid { min-height: 0; }
   .pageButton { min-width: 5.5rem; }
   .workoutHistorySetBtn { grid-template-columns: 2rem minmax(0, 1fr); }
   .workoutHistorySetBtn time { grid-column: 2; }
 }
 
 /* Training polish: fit actual content, avoid balancing history with empty space. */
-.trainingHubPage .trainingPrimaryGrid { min-height: 0; }
-.trainingHubPage .trainingPrimaryGrid { align-items: stretch; }
-.trainingHubPage .trainingHistoryGrid { grid-template-columns: minmax(0, 1fr); }
-.trainingHubPage .panelRecent .list,
 .trainingHubPage .panelInfo .list {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr));
   align-items: start;
@@ -3568,7 +3124,6 @@ a.editMenuItem + .editMenuDanger {
 .accountingBreakdown summary { display: flex; align-items: center; justify-content: space-between; gap: 0.65rem; min-height: 2.65rem; cursor: pointer; color: var(--training-text); font-size: 0.875rem; font-weight: 600; transition: color var(--training-ease); }
 .accountingBreakdown summary:hover { color: var(--training-primary-strong); }
 .accountingBreakdown summary:focus-visible { outline: 2px solid var(--training-focus); outline-offset: 3px; border-radius: 0.25rem; }
-.accountingBreakdownCount { display: grid; place-items: center; min-width: 1.55rem; height: 1.55rem; padding: 0 0.25rem; border-radius: 999px; color: var(--training-text-secondary); background: var(--training-elevated); font-size: 0.8125rem; }
 .accountingBreakdownList { display: grid; gap: 0.72rem; margin-top: 0.45rem; }
 .accountingBreakdownExercise { min-width: 0; }
 .accountingBreakdownExercise h3 { margin: 0 0 0.28rem; color: var(--training-text-secondary); font-size: 0.8125rem; font-weight: 600; overflow-wrap: anywhere; }
@@ -3591,15 +3146,11 @@ a.editMenuItem + .editMenuDanger {
 .accountingBreakdownMeta > div { display: grid; gap: 0.1rem; padding: 0.2rem 0 0 0.6rem; overflow-wrap: anywhere; }
 .accountingRefreshRow { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 0.85rem; margin-top: 0.85rem; }
 .accountingRefreshRow > span { color: var(--training-text-muted); font-size: 0.8125rem; line-height: 1.4; }
-.asymmetricEntry { grid-column: 1 / -1; min-width: 0; }
-.asymmetricEntry summary { min-height: 2.5rem; display: flex; align-items: center; cursor: pointer; color: var(--training-text-muted); font-size: 0.875rem; }
-.asymmetricFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
 .loadConfigEditor { min-width: 0; border-top: 1px solid var(--training-border); padding-top: 0.65rem; }
 .loadConfigToggle { min-height: 2.65rem; padding: 0.4rem 0; border: 0; background: transparent; color: var(--training-primary); text-align: left; font: inherit; font-size: 0.875rem; font-weight: 600; cursor: pointer; }
 .loadConfigToggle:hover { color: var(--training-primary-strong); }
 .loadConfigToggle:focus-visible { outline: 2px solid var(--training-focus); outline-offset: 3px; border-radius: 0.25rem; }
 .loadConfigBody { display: grid; gap: 0.75rem; min-width: 0; padding: 0.15rem 0 0.5rem; }
-.loadConfigFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
 .loadConfigNote,
 .loadConfigCurrent { margin: 0; color: var(--training-text-muted); font-size: 0.8125rem; line-height: 1.45; overflow-wrap: anywhere; }
 .loadConfigPercentField { display: flex; align-items: center; gap: 0.55rem; max-width: 12rem; }
@@ -3626,8 +3177,6 @@ a.editMenuItem + .editMenuDanger {
   .accountingBreakdownSetGrid { grid-template-columns: minmax(0, 1fr); gap: 0.26rem; }
   .accountingBreakdownRow { border-radius: 0.5rem; padding: 0.36rem 0.45rem; }
   .accountingBreakdownContributionLine { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; gap: 0.1rem 0.3rem; }
-  .asymmetricFields,
-  .loadConfigFields { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Read-only program view (program-view-client.tsx): plain list, parameters in a compact grid. */
@@ -3859,60 +3408,8 @@ a.editMenuItem + .editMenuDanger {
 }
 
 /* Main 2-column Hub Grid (mobile-first: 1 col -> desktop: Programs left, Calendar right) */
-.trainingHubPage .trainingHubMainGrid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
-  align-items: start;
-}
-
-.trainingLeftColumn {
-  display: grid;
-  gap: 0.9rem;
-  min-width: 0;
-  align-content: start;
-}
-
-.trainingHubPage .trainingLeftColumn .panelPrograms .list {
-  grid-template-columns: minmax(0, 1fr);
-}
 
 /* Compact "Start without a program" card placed below Programs */
-.trainingHubPage .panelStartDynamic {
-  padding: 0.9rem 1.05rem;
-  border-style: dashed;
-  border-color: color-mix(in srgb, var(--training-border-strong) 88%, var(--training-primary) 12%);
-  background: color-mix(in srgb, var(--training-surface) 88%, var(--training-elevated));
-}
-
-.freeStartRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
-}
-
-.freeStartRow > div {
-  display: grid;
-  gap: 0.2rem;
-  min-width: 0;
-  flex: 1 1 13rem;
-}
-
-.freeStartRow h2 {
-  margin: 0;
-  font-size: 0.98rem;
-  font-weight: 700;
-  color: var(--training-text);
-}
-
-.freeStartRow p {
-  margin: 0;
-  font-size: 0.8125rem;
-  color: var(--training-text-muted);
-  line-height: 1.4;
-}
 
 /* Inline Workout Calendar Panel */
 .trainingHubPage .panelCalendar {
@@ -4412,11 +3909,6 @@ a.editMenuItem + .editMenuDanger {
 
 /* Desktop responsive split: Programs + Free start (left), Inline Calendar (right) */
 @media (min-width: 960px) {
-  .trainingHubPage .trainingHubMainGrid {
-    grid-template-columns: minmax(18rem, 0.92fr) minmax(0, 1.08fr);
-    gap: 1.1rem;
-    align-items: start;
-  }
 
   .calendarCell,
   .calendarCellEmpty {
@@ -4443,10 +3935,6 @@ a.editMenuItem + .editMenuDanger {
   .liveBannerInner > a {
     width: 100%;
     justify-content: center;
-  }
-
-  .freeStartRow > button {
-    width: 100%;
   }
 
   .calendarToolbar {
@@ -4797,28 +4285,6 @@ a.editMenuItem + .editMenuDanger {
 .startChoiceStepper:hover:not(:disabled) {
   border-color: color-mix(in srgb, var(--training-info) 70%, var(--training-border-strong));
   box-shadow: 0 10px 24px -18px color-mix(in srgb, var(--training-info) 70%, transparent);
-}
-
-.startChoiceIcon {
-  display: grid;
-  place-items: center;
-  width: 2.75rem;
-  height: 2.75rem;
-  border-radius: 0.72rem;
-  border: 1px solid var(--training-border-strong);
-  background: var(--training-inset);
-}
-
-.startChoiceStrength .startChoiceIcon {
-  color: var(--training-primary-strong);
-  border-color: color-mix(in srgb, var(--training-primary) 35%, var(--training-border-strong));
-  background: color-mix(in srgb, var(--training-primary) 12%, var(--training-inset));
-}
-
-.startChoiceStepper .startChoiceIcon {
-  color: var(--training-info-strong);
-  border-color: color-mix(in srgb, var(--training-info) 35%, var(--training-border-strong));
-  background: color-mix(in srgb, var(--training-info) 12%, var(--training-inset));
 }
 
 .startChoiceBody {
@@ -5233,8 +4699,6 @@ a.editMenuItem {
 /* Fingers need a 44 px target; the drawn size of small controls stays close to the desktop one. */
 @media (max-width: 768px) {
   .brand { min-height: 2.75rem; align-content: center; }
-  .headerSubtleLink, .calendarAddStepperBtn, .togglePill, .primaryButton, .secondaryButton,
-  .denseCardActions .primaryButton, .denseCardActions .secondaryButton, .denseCardActions .infoButton,
-  .denseCardActions .dangerButton, .denseCardActions .archiveButton { min-height: 2.75rem; }
+  .headerSubtleLink, .calendarAddStepperBtn, .togglePill, .primaryButton, .secondaryButton, .denseCardActions .primaryButton, .denseCardActions .secondaryButton, .denseCardActions .dangerButton, .denseCardActions .archiveButton { min-height: 2.75rem; }
   .calendarNavBtn { min-width: 2.75rem; min-height: 2.75rem; }
 }

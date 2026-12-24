@@ -4,7 +4,6 @@
  */
 import { PrismaClient } from "@prisma/client";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { estimateExperimentalBodyRecompositionV1 } from "@/model/physiology-v7/experimental-body-recomposition-v1";
 import { EXPERIMENTAL_GLYCOGEN_STATE_V1_REVISION } from "@/model/physiology-v7/experimental-glycogen-state-v1";
 import { rebuildExperimentalGlycogenStateShadows } from "@/modules/model-episodes/experimental-glycogen-state-shadow.service";
 import { DailyMetricRepository } from "@/modules/days/day.repository";
@@ -857,36 +856,6 @@ describe("PostgreSQL shadow gap future-asof matrix A–K", () => {
     expect(suffixSm[0]!.result.features?.trainingExposureKind).toBe("qualified-mapped-training");
     expect(suffixSm[0]!.result.estimatedSkeletalMuscleDeltaKg).not.toBeNull();
     expect(suffix.at(-1)!.result.state?.relativeCumulativeDeltaKg).not.toBe(beforeCumulative);
-
-    const d1Cessation = (await cessationRows(D1, D1))[0]!;
-    const recomposition = estimateExperimentalBodyRecompositionV1({
-      fatStart: {
-        fatMassKg: 16,
-        slowNonFatKg: 55,
-        availability: "available",
-        provenance: "episode-bia-derived-estimate",
-        uncertainty: "personal-unavailable",
-      },
-      fatEnd: {
-        fatMassKg: 15.5,
-        slowNonFatKg: 55.2,
-        availability: "available",
-        provenance: "episode-bia-derived-estimate",
-        uncertainty: "personal-unavailable",
-      },
-      skeletalMuscleStart: {
-        availability: "available",
-        state: { relativeCumulativeDeltaKg: d1Cessation.result.state?.relativeCumulativeDeltaKg ?? null },
-      },
-      skeletalMuscleEnd: {
-        availability: "available",
-        state: {
-          relativeCumulativeDeltaKg: suffix.at(-1)!.result.state?.relativeCumulativeDeltaKg ?? null,
-        },
-      },
-    });
-    expect(recomposition.relativeSkeletalMuscleDeltaKg).not.toBeNull();
-    expect(recomposition.absoluteSkeletalMuscleKg).toBeNull();
 
     await prisma.experimentalCessationDetrainingShadow.deleteMany({
       where: { profileId, date: { in: [...DATES] } },

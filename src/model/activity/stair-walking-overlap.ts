@@ -182,28 +182,6 @@ export function buildWalkingSegments(snapshots: readonly SnapshotPoint[]): Walki
   return segments;
 }
 
-function segmentOverlapsInterval(segment: WalkingSegment, interval: WorkIntervalWindow): boolean {
-  const segmentStart = segment.previousTimestamp.getTime();
-  const segmentEnd = segment.nextTimestamp.getTime();
-  const workStart = interval.startAt.getTime();
-  const workEnd = interval.endAt.getTime();
-  return segmentStart < workEnd && segmentEnd > workStart;
-}
-
-export function markWorkAttributedSegments(
-  segments: readonly WalkingSegment[],
-  workIntervals: readonly WorkIntervalWindow[],
-): Set<number> {
-  const attributed = new Set<number>();
-  for (const segment of segments) {
-    if (!segment.valid) continue;
-    if (workIntervals.some((interval) => segmentOverlapsInterval(segment, interval))) {
-      attributed.add(segment.index);
-    }
-  }
-  return attributed;
-}
-
 function findBoundarySnapshot(
   snapshots: readonly SnapshotPoint[],
   target: Date,

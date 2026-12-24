@@ -3,9 +3,8 @@
 .header h1 { margin: 3px 0 0; font-size: clamp(25px, 3vw, 36px); letter-spacing: -0.015em; }
 .kicker { margin: 0; color: var(--text-secondary); font-size: 13px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
 .badges { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.demoBadge, .unsupportedBadge { padding: 7px 11px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; font-weight: 600; }
+.demoBadge { padding: 7px 11px; border: 1px solid var(--border); border-radius: 999px; font-size: 13px; font-weight: 600; }
 .demoBadge { color: var(--warning-strong); border-color: color-mix(in srgb, var(--warning) 50%, var(--border)); background: var(--warning-soft); }
-.unsupportedBadge { color: var(--info-strong); border-color: color-mix(in srgb, var(--info) 50%, var(--border)); background: var(--info-soft); }
 .breadcrumbs { display: flex; align-items: center; gap: 9px; max-width: 1520px; margin: 0 auto 14px; color: var(--text-muted); font-size: 14px; }
 .breadcrumbs button { min-height: 44px; padding: 0; border: 0; color: var(--text-secondary); background: none; cursor: pointer; }
 .breadcrumbs button[aria-current="page"] { color: var(--primary-strong); }
@@ -35,13 +34,10 @@
 .viewerControls .viewerSizeToggle { border-color: color-mix(in srgb, var(--primary-strong) 58%, var(--border)); color: var(--primary-strong); background: var(--primary-soft); font-weight: 600; }
 .viewerControls .viewerSizeToggle:hover { border-color: var(--primary-strong); background: var(--selected); }
 .viewerMessage { position: absolute; z-index: 2; left: 12px; bottom: 12px; max-width: calc(100% - 24px); padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text-secondary); background: color-mix(in srgb, var(--surface-1) 92%, transparent); font-size: 14px; pointer-events: none; }
-.viewerModeNotice { position: absolute; z-index: 1; top: 12px; left: 12px; display: grid; gap: 3px; padding: 7px 9px; border: 1px solid var(--border-strong); border-radius: 6px; color: var(--text); background: color-mix(in srgb, var(--surface-1) 92%, transparent); font-size: 14px; pointer-events: none; }
-.viewerModeNotice span { color: var(--text-secondary); }
 .assetError, .viewerError { position: absolute; z-index: 3; inset: 30% 8% auto; padding: 12px; border: 1px solid var(--danger); border-radius: 8px; color: var(--danger-strong); background: var(--danger-soft); font-size: 14px; }
 .viewerError { position: static; max-width: 700px; margin: 16px auto; }
 .performance { min-height: 16px; margin: 8px 2px 0; color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
 .performance[hidden] { display: none !important; }
-.hint { margin: 5px 2px 0; color: var(--text-secondary); font-size: 14px; line-height: 1.5; }
 .panel { display: flex; min-width: 0; max-height: min(79svh, 840px); flex-direction: column; overflow: auto; padding: clamp(16px, 2vw, 24px); border: 1px solid var(--border); border-radius: 14px; background: var(--surface-1); box-shadow: 0 12px 32px color-mix(in srgb, black 14%, transparent); }
 .panelPublic { max-height: none; overflow: visible; }
 .layoutFocused .panel { max-height: min(79svh, 840px); }
@@ -65,9 +61,6 @@
 .metricCard span { color: var(--text-secondary); font-size: 14px; }
 .metricCard strong { color: var(--text); font-size: 22px; }
 .metricCard small { color: var(--text-muted); font-size: 14px; line-height: 1.5; }
-.metricRow, .detailFacts { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin: 6px 0; }
-.metricRow span, .detailFacts span { display: grid; gap: 4px; padding: 8px; border-radius: 6px; color: var(--text-secondary); background: var(--surface-2); font-size: 14px; }
-.metricRow b, .detailFacts b { color: var(--text); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .identityCard { display: grid; gap: 7px; padding: 11px; border: 1px solid var(--border); border-radius: 8px; color: var(--text-secondary); background: var(--surface-2); font-size: 14px; }
 .coverageNotice { margin-top: 12px; padding: 10px; border-left: 2px solid var(--warning); color: var(--warning-strong); background: var(--warning-soft); font-size: 14px; line-height: 1.5; }
 .transitionCard { display: grid; gap: 8px; margin: 4px 0 12px; padding: 16px; border: 1px solid color-mix(in srgb, var(--primary) 48%, var(--border)); border-radius: 9px; color: var(--text); background: var(--primary-soft); }
@@ -134,12 +127,10 @@
   .viewerToolbarHeading > span:last-child { font-size: 13px; }
   .viewerControls button { min-height: 46px; padding: 8px 12px; }
   .panel { padding: 14px; border-radius: 12px; }
-  .metricRow, .detailFacts { grid-template-columns: 1fr; }
   .groupListCompact { grid-template-columns: 1fr; }
   .layoutFocused .viewer[data-fallback-active="true"] { height: auto; min-height: 0; max-height: none; }
   .layoutViewerExpanded .viewer[data-fallback-active="true"] { height: auto; min-height: 0; max-height: none; }
   .viewer[data-fallback-active="true"] { height: auto; min-height: 0; max-height: none; overflow: visible; }
-  .viewerModeNotice { right: 12px; left: auto; max-width: 112px; }
   .fallback2d { position: relative; inset: auto; grid-template-rows: auto auto auto auto; gap: 8px; min-height: 0; }
   .fallbackBody { width: min(100%, 300px); height: 280px; min-height: 280px; margin: 0 auto; }
   .fallbackHotspot { display: none; }

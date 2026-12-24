@@ -16,7 +16,6 @@ export const UNIT_COVERAGE_INCLUDE = Object.freeze([
   "src/app/forecast/forecast-chart.tsx",
   "src/app/goal/goal-client.tsx",
   "src/app/history/history-charts.tsx",
-  "src/app/history/workout-details-dialog.tsx",
   "src/app/history/history-client.tsx",
   "src/components/help-tip.tsx",
 ]);

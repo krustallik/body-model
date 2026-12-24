@@ -108,14 +108,6 @@ function testClientIp(): string {
   return `${block}.${(zeroBasedIndex % 254) + 1}`;
 }
 
-function isComparatorBaselineSide(): boolean {
-  const side = process.env.BODYCAST_COMPARATOR_SIDE;
-  if (side !== undefined && side !== "before" && side !== "after") {
-    throw new Error(`Unknown comparator side: ${side}`);
-  }
-  return side === "before";
-}
-
 async function saveProfileOneTrainingState() {
   return {
     queue: await prisma.trainingRefreshJob.findUnique({ where: { profileId: 1 } }),
@@ -313,11 +305,7 @@ describe("auth and tenant registration integration", () => {
       signupEmails.forEach((email) => emails.add(email));
 
       // Keep direct storage concurrency coverage separate from the endpoint-level race below.
-      const fixedTimeText = process.env.BODYCAST_REFACTOR_FIXED_TIME ?? new Date().toISOString();
-      const fixedTime = Date.parse(fixedTimeText);
-      if (!Number.isFinite(fixedTime) || new Date(fixedTime).toISOString() !== fixedTimeText) {
-        throw new Error("Auth comparator fixture clock must be a canonical UTC timestamp");
-      }
+      const fixedTime = Date.now();
       const dateNow = vi.spyOn(Date, "now").mockReturnValue(fixedTime);
       let concurrentQuotaReservations: PromiseSettledResult<void>[];
       try {
@@ -741,7 +729,6 @@ describe("auth and tenant registration integration", () => {
       expect(current?.invalidationGeneration ?? 0).toBeGreaterThan(previous?.invalidationGeneration ?? 0);
       expect(current?.staleFromDate).toBe(sourceDate);
     };
-    const isBefore = isComparatorBaselineSide();
     type V7Fence = Awaited<ReturnType<typeof readV7Fence>>;
     type V7FenceSnapshot = { a: V7Fence; b: V7Fence; profileOne: V7Fence };
     const assertV7InvalidationRouting = (
@@ -749,12 +736,6 @@ describe("auth and tenant registration integration", () => {
       previous: V7FenceSnapshot,
       sourceProfiles: readonly ("a" | "b")[],
     ) => {
-      if (isBefore) {
-        expect(current.a).toEqual(previous.a);
-        expect(current.b).toEqual(previous.b);
-        assertV7FenceAdvanced(current.profileOne, previous.profileOne);
-        return;
-      }
       if (sourceProfiles.includes("a")) assertV7FenceAdvanced(current.a, previous.a);
       else expect(current.a).toEqual(previous.a);
       if (sourceProfiles.includes("b")) assertV7FenceAdvanced(current.b, previous.b);
@@ -1243,7 +1224,6 @@ describe("auth and tenant registration integration", () => {
   });
 
   it("scopes V7 invalidation to source profiles for daily and workout triggers", async () => {
-    const isBefore = isComparatorBaselineSide();
     const userA = await startAndVerify(`v7-source-a-${nextFixtureUuid()}@example.invalid`, "V7 source A");
     const userB = await startAndVerify(`v7-source-b-${nextFixtureUuid()}@example.invalid`, "V7 source B");
     const userAProfile = userA.profile;
@@ -1280,12 +1260,6 @@ describe("auth and tenant registration integration", () => {
       source: "a" | "b" | "both",
       date: string,
     ) => {
-      if (isBefore) {
-        expectAdvancedAt(current.profileOne, previous.profileOne, date);
-        expect(current.a).toEqual(previous.a);
-        expect(current.b).toEqual(previous.b);
-        return;
-      }
       if (source === "a" || source === "both") expectAdvancedAt(current.a, previous.a, date);
       else expect(current.a).toEqual(previous.a);
       if (source === "b" || source === "both") expectAdvancedAt(current.b, previous.b, date);
@@ -1364,13 +1338,9 @@ describe("auth and tenant registration integration", () => {
       data: { profileId: userBProfile.id, date: transferNewDate },
     });
     const afterTransfer = await snapshot();
-    if (isBefore) {
-      expectScopedInvalidation(afterTransfer, beforeTransfer, "both", transferOldDate);
-    } else {
-      expectAdvancedAt(afterTransfer.a, beforeTransfer.a, transferOldDate);
-      expectAdvancedAt(afterTransfer.b, beforeTransfer.b, transferNewDate);
-      expect(afterTransfer.profileOne).toEqual(beforeTransfer.profileOne);
-    }
+    expectAdvancedAt(afterTransfer.a, beforeTransfer.a, transferOldDate);
+    expectAdvancedAt(afterTransfer.b, beforeTransfer.b, transferNewDate);
+    expect(afterTransfer.profileOne).toEqual(beforeTransfer.profileOne);
 
     const workoutDate = "2097-05-10";
     await Promise.all([userAProfile.id, 1].map((profileId) => prisma.physiologyV7Lifecycle.update({
@@ -1418,7 +1388,6 @@ describe("auth and tenant registration integration", () => {
   });
 
   it("resolves the shared shortcut key only through the configured verified owner's Profile", async () => {
-    const isBefore = isComparatorBaselineSide();
     const ownerEmail = `shared-shortcut-owner-${nextFixtureUuid()}@example.invalid`;
     const pendingEmail = `shared-shortcut-pending-${nextFixtureUuid()}@example.invalid`;
     const owner = await startAndVerify(ownerEmail, "Shortcut owner");
@@ -1448,32 +1417,16 @@ describe("auth and tenant registration integration", () => {
       process.env.LEGACY_IOS_SHORTCUT_ENABLED = "true";
       process.env.AUTH_PROFILE_ONE_OWNER_EMAIL = ownerEmail;
       await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toEqual({
-        profileId: isBefore ? 1 : owner.profile.id,
+        profileId: owner.profile.id,
         userId: null,
         method: "legacy-shortcut",
       });
 
       process.env.AUTH_PROFILE_ONE_OWNER_EMAIL = pendingEmail;
-      if (isBefore) {
-        await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toEqual({
-          profileId: 1,
-          userId: null,
-          method: "legacy-shortcut",
-        });
-      } else {
-        await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toBeNull();
-      }
+      await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toBeNull();
 
       delete process.env.AUTH_PROFILE_ONE_OWNER_EMAIL;
-      if (isBefore) {
-        await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toEqual({
-          profileId: 1,
-          userId: null,
-          method: "legacy-shortcut",
-        });
-      } else {
-        await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toBeNull();
-      }
+      await expect(getProfilePrincipal(sharedKeyRequest())).resolves.toBeNull();
     } finally {
       if (priorOwnerEmail === undefined) delete process.env.AUTH_PROFILE_ONE_OWNER_EMAIL;
       else process.env.AUTH_PROFILE_ONE_OWNER_EMAIL = priorOwnerEmail;

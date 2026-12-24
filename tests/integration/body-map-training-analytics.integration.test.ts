@@ -10,7 +10,6 @@ const { prisma } = await import("@/lib/db/prisma");
 const { currentPhysiologyV7Versions } = await import("@/modules/model-episodes/physiology-v7-persistence");
 const { readBodyMapTrainingAnalyticsV1 } = await import("@/modules/training/body-map-training-analytics.repository");
 const { TrainingService } = await import("@/modules/training/training.service");
-const { recordRefactorObservation } = await import("../refactor-comparator/capture");
 
 const ENERGY_PROFILE_ID = 991_399;
 const ASSESSMENT_PROFILE_ID = 991_398;
@@ -34,7 +33,7 @@ const fixtureProfileIds: number[] = [];
 
 async function createReservedProfile(id: number): Promise<void> {
   if (await prisma.profile.findUnique({ where: { id }, select: { id: true } })) {
-    throw new Error(`Comparator analytics fixture profile ${id} already exists; refusing to reuse it.`);
+    throw new Error(`Analytics fixture profile ${id} already exists; refusing to reuse it.`);
   }
   await prisma.profile.create({
     data: { id, createdAt: FIXED_TIMESTAMP, updatedAt: FIXED_TIMESTAMP },
@@ -75,14 +74,14 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
       SELECT current_database() AS "databaseName", current_user AS "databaseUser"
     `;
     if (identity[0]?.databaseName !== isolatedDatabase.databaseName || identity[0]?.databaseUser !== isolatedDatabase.role) {
-      throw new Error("Body Map analytics fixture connected outside the exact Stage 01 comparator database identity.");
+      throw new Error("Body Map analytics fixture connected outside the exact Stage 01 database identity.");
     }
     profileOneLifecycleBefore = await prisma.physiologyV7Lifecycle.findUnique({ where: { profileId: 1 } });
     const existing = await prisma.profile.findMany({
       where: { id: { in: [ENERGY_PROFILE_ID, ASSESSMENT_PROFILE_ID, FOREIGN_PROFILE_ID] } },
       select: { id: true },
     });
-    if (existing.length > 0) throw new Error("Comparator analytics fixture profile IDs are not clean; refusing to mutate them.");
+    if (existing.length > 0) throw new Error("Analytics fixture profile IDs are not clean; refusing to mutate them.");
     for (const id of [ENERGY_PROFILE_ID, ASSESSMENT_PROFILE_ID, FOREIGN_PROFILE_ID]) await createReservedProfile(id);
   }, 30_000);
 
@@ -136,7 +135,7 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
         baselineWeightObservationCount: 1,
         baselineWeightTrendKgPerWeek: 0,
         baselineWeightTrendPercentPerWeek: 0,
-        baselineDerivationMethod: "body-map-comparator-observed-windows",
+        baselineDerivationMethod: "body-map-observed-windows",
         initialFatMassKg: 16,
         initialLeanTissueKg: 55,
         initialGlycogenKg: 0.5,
@@ -166,7 +165,7 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
         date,
         caloriesKcal: 2_400,
         proteinG: 150,
-        rawPayload: { fixture: "body-map-comparator-observed-energy-v1" },
+        rawPayload: { fixture: "body-map-observed-energy-v1" },
         createdAt: FIXED_TIMESTAMP,
         updatedAt: FIXED_TIMESTAMP,
       })),
@@ -231,7 +230,6 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
       early: { fromDate: "2025-09-30", toDate: "2025-10-27", medianKcalPerDay: -100, validDays: 28 },
       late: { fromDate: "2026-03-03", toDate: "2026-03-30", medianKcalPerDay: -100, validDays: 28 },
     });
-    recordRefactorObservation("BODYMAP-ANALYTICS-01/postgres-projection", analytics);
   });
 
   it("persists the first completed-session load answer and keeps retries idempotent", async () => {
@@ -282,9 +280,5 @@ describe("Body Map and Training persistence contracts on exact isolated PostgreS
       .toMatchObject({ status: "lighter", source: "manual", reason: "manual-response" });
     expect(analytics.sessions.find(({ id }) => id === notLighterSession.id)?.loadAssessment)
       .toMatchObject({ status: "not-lighter", source: "manual", reason: "manual-response" });
-    recordRefactorObservation("TRAIN-LOAD-ASSESS-01/first-write-persistence", {
-      first, retry, notLighterFirst, wrongProfile, activeSessionResult, persisted, persistedNotLighter, persistedActive,
-      analytics: analytics.sessions.map(({ id, sessionDate, sessionIntent, loadAssessment }) => ({ id, sessionDate, sessionIntent, loadAssessment })),
-    });
   });
 });

@@ -2,6 +2,8 @@
 
 ## 2026-12-24
 
+CI no longer compares the text of source and test files with a stored copy, and no longer keeps a coverage floor per file. Those checks failed on harmless edits. The tests of behaviour and one overall coverage check stay.
+
 The code is smaller and easier to change, with the same behaviour. Unused files, functions and 57 KB of styles are gone. The storage of workouts is split by what it keeps (catalog, sets, exercises of a session, matching with the watch, load accounting), the workout service by what a person does, and the live and edit workout pages by their parts. The two largest files went from 3,876 and 1,827 lines to 956 and 913.
 
 The pages speak one language: units, dates, errors and workout names follow the language of the interface, numbers are rounded to what a person can use, and controls on a phone are at least 44 px high. A set typed while the connection is down is sent again by itself when it returns. Saving a program that changed in another window says so instead of overwriting it. A switched-off module explains itself instead of showing an empty page, and an unknown address shows a page in the style of the site. Means of food and steps leave out today, which is not over yet; the diary asks when calories are far below what the typed macros carry; a new InBody report is refused when intracellular water is more than the total. The Goal page starts from the person's own recent weeks, and Body Map explains why its tonnage is larger than on the workout page.

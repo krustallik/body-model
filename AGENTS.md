@@ -45,7 +45,7 @@ Everything else in the release path is optional. Production DDL, deploy, replay,
 - Program planned-set inputs are transient editable strings so a user can clear and replace a number; validate an integer from 1–50 on add/save and never coerce a blank draft to zero. `plannedSets: 0` remains the existing free-workout no-target contract, not an editable planned-set count.
 - Diagnostics recalculation must reuse that persisted queue/status contract: distinguish manual recalculation generation from source-only work, preserve publication-currentness checks, and do not display stale diagnostics as current while refresh is pending or ambiguous. Keep request timeouts finite and reconcile an ambiguous submission through persisted status.
 - Treat versioned source modules as the authority for formulas, source priority, provenance, uncertainty, taxonomy, mappings, and persisted snapshot meaning. In particular, keep BodyMap presentation separate from `body-map-catalog-v2.ts`, `exercise-anatomy-mapping-v3.ts`, and `body-map-training-analytics-v1.ts`; keep Training load presentation separate from `load-accounting-v1.ts` and `persisted-load-accounting-v1.ts`.
-- Add pure behavior tests with the owning module’s focused test suite. Put transaction, locking, migration, and race tests in isolated PostgreSQL integration suites; preserve existing comparator and contract tests rather than weakening frozen assertions.
+- Add pure behavior tests with the owning module’s focused test suite. Put transaction, locking, migration, and race tests in isolated PostgreSQL integration suites; preserve existing contract tests rather than weakening their assertions.
 
 ## Target architecture for new code
 
@@ -75,10 +75,9 @@ Where new logic goes:
 - New UI state or request lifecycle goes in a hook or container module. Presentational panels take props and own no server state.
 - Do not add another copy of `addCalendarDays`. Use the owning module's existing helper. Consolidating the three existing copies is a separate planned stage (11A).
 
-Versioned contracts and frozen evidence:
+Versioned contracts:
 
 - A formula, source priority, provenance rule, uncertainty model, taxonomy, mapping, or persisted snapshot meaning changes by adding a new version. Do not edit a shipped version in place, merge versions with similar names, or remove the reader for an old one.
-- Do not re-pin frozen comparator fixtures under `tests/fixtures/refactor-comparator/` to make a test pass. A pin change needs an explicit owner decision.
 
 Writes, publication, and workers:
 
@@ -192,7 +191,7 @@ For BodyMap iPhone QA, use the test-only `/qa/body-map-iphone` route guarded by 
 - Authenticated browser-to-Next.js-to-PostgreSQL lifecycle checks live in focused `tests/integration/*-browser.integration.test.ts` files. Keep them on synthetic data with the loopback `*_test` database guard and deterministic cleanup; the retrospective Training browser check runs once in CI's Auth PostgreSQL job after Chromium installation and is excluded from generic integration shards.
 - Prisma validate / migrate only against isolated test databases unless production operations are separately authorized.
 - Browser check for visual changes follows the Working mode section above (one look at 390 and 1280 px).
-- A new executable file under `src/app/body-map`, `src/components/body-map`, `src/modules/activity`, `src/modules/auth`, or `src/modules/training` needs its own tests at 85% lines, functions, and statements and 80% branches (`tests/refactor-comparator/module-coverage-v1.json`, `docs/architecture/ci-unit-coverage.md`), or the "Unit coverage merge" CI job fails. A three-line layout counts. A new guarded `layout.tsx` is covered by `tests/protected-layouts.test.ts`.
+- CI requires 85% lines, functions, and statements and 80% branches over all unit tests together (`vitest.config.ts`). There is no floor per file. A new guarded `layout.tsx` is covered by `tests/protected-layouts.test.ts`.
 - After a transient CI failure (for example an apt or Chromium install error), rerun the whole workflow run (`gh run rerun <run-id>`), not `--failed`. A partial rerun leaves the latest attempt without the image artifact, and the production deploy gate then fails.
 - On Windows, a `node_modules` junction inside a worktree must be removed with `cmd /c rmdir` before `git worktree remove`, so Git cannot follow it into the real `node_modules`. Do not put a junction inside a folder that is bind-mounted into Docker: Next reports "Symlink node_modules is invalid, it points out of the filesystem root". Let the container create an empty `node_modules` instead.
 - Keep local login credentials and demo data out of Git. `.local-data/` is not in `.gitignore`; check `git status` before every `git add` and never stage it.

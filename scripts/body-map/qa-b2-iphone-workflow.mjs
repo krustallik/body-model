@@ -8,7 +8,7 @@ import { classifyB2BrowserErrors, classifyB2DynamicResize, classifyB2ViewportCap
 const baseUrl = process.env.BODY_MAP_QA_URL ?? "http://127.0.0.1:3337/qa/body-map-iphone";
 const stamp = new Date().toISOString().replaceAll(":", "-").replaceAll(".", "-");
 const outputDir = resolve(process.env.BODY_MAP_QA_OUTPUT ?? `artifacts/b2-iphone-workflow-${stamp}`);
-const analyticsFixture = await readFile(resolve("tests/fixtures/refactor-comparator/body-map-ui-baseline/bodymap/api-analytics-empty-window.json"), "utf8");
+const analyticsFixture = await readFile(resolve("scripts/body-map/fixtures/api-analytics-empty-window.json"), "utf8");
 await mkdir(outputDir, { recursive: false });
 
 function sanitizeResourcePath(href) {

@@ -7,12 +7,6 @@ import {
   POSTCOMMIT_TEST_DATABASE_NAME,
   POSTCOMMIT_TEST_DATABASE_PORT,
   POSTCOMMIT_TEST_DATABASE_ROLE,
-  REFACTOR_COMPARATOR_AFTER_DATABASE_NAME,
-  REFACTOR_COMPARATOR_AFTER_DATABASE_PORT,
-  REFACTOR_COMPARATOR_AFTER_DATABASE_ROLE,
-  REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME,
-  REFACTOR_COMPARATOR_BEFORE_DATABASE_PORT,
-  REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE,
   STAGE01_TEST_DATABASE_NAME,
   STAGE01_TEST_DATABASE_ROLE,
 } from "../../src/modules/training/testing/require-isolated-database";
@@ -20,8 +14,6 @@ import {
 const safeUrl = `postgresql://${STAGE01_TEST_DATABASE_ROLE}:secret@127.0.0.1:5432/${STAGE01_TEST_DATABASE_NAME}`;
 const postcommitSafeUrl = `postgresql://${POSTCOMMIT_TEST_DATABASE_ROLE}:secret@127.0.0.1:${POSTCOMMIT_TEST_DATABASE_PORT}/${POSTCOMMIT_TEST_DATABASE_NAME}`;
 const freshPostcommitSafeUrl = `postgresql://${POSTCOMMIT_TEST_DATABASE_ROLE}:secret@127.0.0.1:${POSTCOMMIT_TEST_DATABASE_PORT}/${POSTCOMMIT_FRESH_TEST_DATABASE_NAME}`;
-const comparatorBeforeSafeUrl = `postgresql://${REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE}:secret@127.0.0.1:${REFACTOR_COMPARATOR_BEFORE_DATABASE_PORT}/${REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME}`;
-const comparatorAfterSafeUrl = `postgresql://${REFACTOR_COMPARATOR_AFTER_DATABASE_ROLE}:secret@127.0.0.1:${REFACTOR_COMPARATOR_AFTER_DATABASE_PORT}/${REFACTOR_COMPARATOR_AFTER_DATABASE_NAME}`;
 
 describe("Stage 01 isolated database guard", () => {
   it("accepts only the exact local test DB, role, port, and explicit operation mode", () => {
@@ -89,59 +81,27 @@ describe("Stage 01 isolated database guard", () => {
     });
   });
 
-  it("accepts only the exact before and after comparator targets in test mode", () => {
-    expect(requireIsolatedStage01Database(comparatorBeforeSafeUrl, "test", "test")).toMatchObject({
-      databaseName: REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME,
-      role: REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE,
+  it("accepts an OS-assigned loopback port only for the postcommit test database", () => {
+    const dynamicUrl = postcommitSafeUrl.replace(`:${POSTCOMMIT_TEST_DATABASE_PORT}/`, ":49152/");
+    expect(requireIsolatedStage01Database(dynamicUrl, "test", "test")).toMatchObject({
+      databaseName: POSTCOMMIT_TEST_DATABASE_NAME,
+      role: POSTCOMMIT_TEST_DATABASE_ROLE,
       host: "127.0.0.1",
-      port: REFACTOR_COMPARATOR_BEFORE_DATABASE_PORT,
+      port: 49_152,
       mode: "test",
     });
-    expect(requireIsolatedStage01Database(comparatorAfterSafeUrl, "test", "test")).toMatchObject({
-      databaseName: REFACTOR_COMPARATOR_AFTER_DATABASE_NAME,
-      role: REFACTOR_COMPARATOR_AFTER_DATABASE_ROLE,
-      host: "127.0.0.1",
-      port: REFACTOR_COMPARATOR_AFTER_DATABASE_PORT,
-      mode: "test",
-    });
-    expect(() => requireIsolatedStage01Database(comparatorBeforeSafeUrl, "seed", "seed")).toThrow();
-    expect(() => requireIsolatedStage01Database(comparatorAfterSafeUrl, "cleanup", "cleanup")).toThrow();
-  });
-
-  it("accepts OS-assigned loopback ports only for the exact comparator database identities", () => {
-    for (const [databaseName, role] of [
-      [REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME, REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE],
-      [REFACTOR_COMPARATOR_AFTER_DATABASE_NAME, REFACTOR_COMPARATOR_AFTER_DATABASE_ROLE],
-      [POSTCOMMIT_TEST_DATABASE_NAME, POSTCOMMIT_TEST_DATABASE_ROLE],
-    ]) {
-      const url = `postgresql://${role}:test-only@127.0.0.1:49152/${databaseName}`;
-      expect(requireIsolatedStage01Database(url, "test", "test")).toMatchObject({
-        databaseName,
-        role,
-        host: "127.0.0.1",
-        port: 49_152,
-        mode: "test",
-      });
-    }
-    expect(() => requireIsolatedStage01Database(
-      comparatorBeforeSafeUrl.replace(":55436/", ":49152/").replace("127.0.0.1", "0.0.0.0"),
-      "test",
-      "test",
-    )).toThrow();
-    expect(() => requireIsolatedStage01Database(
-      comparatorBeforeSafeUrl.replace(":55436/", ":49152/").replace(REFACTOR_COMPARATOR_BEFORE_DATABASE_ROLE, "wrong_role"),
-      "test",
-      "test",
-    )).toThrow();
+    for (const url of [
+      dynamicUrl.replace("127.0.0.1", "0.0.0.0"),
+      dynamicUrl.replace(POSTCOMMIT_TEST_DATABASE_ROLE, "wrong_role"),
+      freshPostcommitSafeUrl.replace(`:${POSTCOMMIT_TEST_DATABASE_PORT}/`, ":49152/"),
+    ]) expect(() => requireIsolatedStage01Database(url, "test", "test")).toThrow();
+    expect(() => requireIsolatedStage01Database(dynamicUrl, "seed", "seed")).toThrow();
   });
 
   it.each([
     [undefined, "test", "test"],
     [safeUrl, undefined, "test"],
     [safeUrl, "seed", "test"],
-    [comparatorBeforeSafeUrl.replace("127.0.0.1", "localhost"), "test", "test"],
-    [comparatorAfterSafeUrl.replace(REFACTOR_COMPARATOR_AFTER_DATABASE_NAME, REFACTOR_COMPARATOR_BEFORE_DATABASE_NAME), "test", "test"],
-    [comparatorBeforeSafeUrl + "?schema=public", "test", "test"],
     ["postgresql://user:pass@127.0.0.1:5432/production", "test", "test"],
     [`postgresql://${STAGE01_TEST_DATABASE_ROLE}:secret@example.com:5432/${STAGE01_TEST_DATABASE_NAME}`, "test", "test"],
     [`postgresql://wrong:secret@127.0.0.1:5432/${STAGE01_TEST_DATABASE_NAME}`, "test", "test"],

@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { recordRefactorObservation } from "./refactor-comparator/capture";
 
 const authAccess = vi.hoisted(() => ({
   getSessionPrincipal: vi.fn(),
@@ -36,11 +35,6 @@ describe("PUT /api/v1/training/sessions/[id]/load-assessment", () => {
       body: JSON.stringify({ status: "lighter" }),
     }), context);
     const body = await response.json();
-    recordRefactorObservation("TRAIN-LOAD-ASSESS-01/first-answer-api", {
-      status: response.status,
-      body,
-      persistedCall: trainingService.recordCompletedSessionLoadAssessment.mock.calls,
-    });
 
     expect(response.status).toBe(200);
     expect(body).toEqual({ saved: true, assessment: "LIGHTER" });

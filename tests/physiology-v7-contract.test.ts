@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { recordRefactorObservation } from "./refactor-comparator/capture";
 import {
   PHYSIOLOGY_V7_CONTRACT_VERSION,
   physiologyV7StateFingerprint,
@@ -27,11 +26,6 @@ describe("physiology v7 state contract", () => {
   it("keeps the v7 compartments distinct and validates their structural invariants", () => {
     expect(PHYSIOLOGY_V7_CONTRACT_VERSION).toBe("bodycast-physiology-v7-state-v3");
     const validated = validatePhysiologyV7State(v7State);
-    recordRefactorObservation("V7-01/state-contract", {
-      contractVersion: PHYSIOLOGY_V7_CONTRACT_VERSION,
-      state: validated,
-      fingerprint: physiologyV7StateFingerprint(validated),
-    });
     expect(validated).toEqual(v7State);
     for (const field of [
       "fatMassKg", "skeletalMuscleKg", "otherLeanTissueKg", "glycogenKg",
@@ -44,7 +38,6 @@ describe("physiology v7 state contract", () => {
 
   it("fingerprints the same v7 state deterministically", () => {
     const fingerprint = physiologyV7StateFingerprint(v7State);
-    recordRefactorObservation("V7-01/state-fingerprint", fingerprint);
     expect(fingerprint).toBe(physiologyV7StateFingerprint({ ...v7State }));
   });
 

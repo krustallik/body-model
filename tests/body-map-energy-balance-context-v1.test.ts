@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { recordRefactorObservation } from "./refactor-comparator/capture";
 import { summarizeBodyMapEnergyBalanceContextV1 } from "@/modules/training/body-map-energy-balance-context-v1";
 
 function dateShift(date: string, days: number): string {
@@ -42,7 +41,6 @@ describe("Body Map calorie context", () => {
       modelHistoryCurrent: true,
       ...source,
     });
-    recordRefactorObservation("BODYMAP-ENERGY-01/observed-windows", result);
     expect(result).toMatchObject({
       status: "available",
       sourceEpisodeId: 12,

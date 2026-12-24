@@ -173,6 +173,8 @@ function prepareRestartFromFrozenEpisode(input: {
     initializationDiagnostics: {
       reason: "post-gap-restart-reused-frozen-episode",
       sourceEpisodeId: input.episode.id,
+      // Later calibrations return to this offset when they reject their fit.
+      application: { appliedOffsetKcalPerDay: input.episode.personalOffsetKcalPerDay },
     },
   };
 }

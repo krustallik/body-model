@@ -327,7 +327,7 @@ function logGamma(value: number): number {
     + Math.log(series);
 }
 
-function calculateObservationLoss(input: {
+export function calculateObservationLoss(input: {
   innovationKg: number;
   innovationVarianceKg2: number;
   config: ObservationLossConfig;
@@ -475,7 +475,7 @@ export function evaluatePersonalization(input: CalibrationContext & {
   );
 }
 
-function regularizationPenalty(
+export function regularizationPenalty(
   parameters: ExpenditurePersonalization,
   config: PersonalizationCalibrationConfig,
   center: ExpenditurePersonalization = DEFAULT_EXPENDITURE_PERSONALIZATION,
@@ -621,7 +621,7 @@ function optimizeBoth(
   return best!;
 }
 
-function epochDay(date: string): number {
+export function epochDay(date: string): number {
   return Date.parse(`${date}T00:00:00.000Z`) / 86_400_000;
 }
 
@@ -631,7 +631,7 @@ function mean(values: readonly number[]): number | null {
     : values.reduce((sum, value) => sum + value, 0) / values.length;
 }
 
-function activityStatistics(values: readonly number[]): {
+export function activityStatistics(values: readonly number[]): {
   mean: number | null;
   standardDeviation: number | null;
   coefficientOfVariation: number | null;
@@ -654,7 +654,7 @@ function activityStatistics(values: readonly number[]): {
   };
 }
 
-function boundaryParameters(
+export function boundaryParameters(
   parameters: ExpenditurePersonalization,
   config: PersonalizationCalibrationConfig,
 ): (keyof ExpenditurePersonalization)[] {

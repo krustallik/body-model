@@ -232,8 +232,8 @@ function calibrationReasonLabel(reason: string, uk: boolean): { text: string; he
       en: ["The candidate reached a parameter bound; typical settings were kept.", "The best value landed on the edge of the allowed range (calorie correction up to ±500 kcal/day, movement 0.5–1.5×). That suggests the data do not pin the answer down reliably."],
     },
     "validation-improvement-too-small": {
-      uk: ["Кандидат недостатньо покращив відкладену перевірку.", "Модель відклала останні дні й перевірила на них підібрані значення. Вони майже не покращили передбачення ваги порівняно з типовими."],
-      en: ["The candidate did not improve held-out validation enough.", "The model set the most recent days aside and tested the tuned values on them. They barely improved weight predictions compared with typical settings."],
+      uk: ["Кандидат недостатньо покращив відкладену перевірку.", "Модель багато разів ховала від себе наступні два тижні й передбачала вагу на них. Підібрані значення не передбачили її помітно краще за типові."],
+      en: ["The candidate did not improve held-out validation enough.", "The model repeatedly hid the next two weeks from itself and forecast the weight on them. The tuned values did not forecast it noticeably better than typical settings."],
     },
   };
   const found = labels[reason];
@@ -270,7 +270,7 @@ function personalizationCopy(personalization: DiagnosticsDto["personalization"],
   const outcomeHelp = uk ? {
     "not-attempted": "Історії поки замало навіть для спроби. Модель користується типовими значеннями для дорослої людини, а прогноз усе одно рахується.",
     invalid: "Деякі дні не вдалося безпечно порахувати, тому перевірити підлаштування не можна. Модель лишається на типових значеннях.",
-    rejected: "Модель спробувала підлаштуватися під вас, але перевірка на останніх днях не показала надійного покращення. Тому активні значення не змінено.",
+    rejected: "Модель спробувала підлаштуватися під вас, але перевірка на прихованих днях не показала надійного покращення. Тому активні значення не змінено.",
     "accepted-offset": "Модель знайшла, наскільки ваші реальні витрати відрізняються від типових, і вносить одну постійну поправку в калорії. Реакція на рух лишилася типовою.",
     "accepted-full": "Модель підібрала і постійну поправку калорій, і те, наскільки сильно рух впливає на ваші витрати.",
   } : {

@@ -348,7 +348,7 @@ describe.sequential("manual retrospective entry through authenticated Chromium a
       await page.getByText(new RegExp(`${date}.*дата без часу|${date}.*date only`, "i")).waitFor();
       await page.getByText(exerciseName, { exact: true }).waitFor();
       await page.getByText(/1 підх\.|1 sets|факт 1|logged 1/i).waitFor();
-      await page.getByText(/#1 8×20kg/i).waitFor();
+      await page.getByText(/#1 8×20 (кг|kg)/i).waitFor();
       await page.getByText(/час недоступний|time unavailable/i).waitFor();
       await prisma.strengthSet.updateMany({
         where: { sessionExercise: { sessionId } },

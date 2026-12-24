@@ -824,10 +824,11 @@ describe("auth and tenant registration integration", () => {
     const [afterSnapshotA, afterSnapshotB, afterSnapshotProfileOne] = await Promise.all([
       readV7Fence(userA.profile.id), readV7Fence(userB.profile.id), readV7Fence(1),
     ]);
+    // A stored packet is evidence only. The daily values it carries advance the fence through DailyHealthData.
     assertV7InvalidationRouting(
       { a: afterSnapshotA, b: afterSnapshotB, profileOne: afterSnapshotProfileOne },
-      { a: afterDailyUpdateA, b: afterDailyB, profileOne: afterDailyUpdateProfileOne },
-      ["a", "b"],
+      { a: afterDailyUpdateA, b: afterDailyUpdateB, profileOne: afterDailyUpdateProfileOne },
+      [],
     );
 
     await prisma.healthSyncSnapshot.update({ where: { id: snapshotB.id }, data: { steps: 201 } });

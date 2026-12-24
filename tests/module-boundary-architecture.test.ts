@@ -115,19 +115,19 @@ const KNOWN_IMPORT_CYCLES: string[] = [
 
 // Files at or above LINE_LIMIT lines may not grow beyond their recorded size.
 const RECORDED_LINE_COUNTS: Record<string, number> = {
-  "src/app/training/sessions/[id]/edit/session-edit-client.tsx": 1622,
-  "src/app/training/sessions/[id]/session-client.tsx": 2243,
+  "src/app/training/sessions/[id]/edit/session-edit-client.tsx": 1133,
+  "src/app/training/sessions/[id]/session-client.tsx": 1158,
   "src/app/training/training-exercise-pane.tsx": 1230,
-  "src/components/body-map/body-map-experience.tsx": 1444,
+  "src/components/body-map/body-map-experience.tsx": 1393,
   "src/model/personalization-calibration.ts": 1039,
   "src/model/physiology-v7/measurement-role-v7.ts": 1165,
   "src/modules/model-episodes/model-episode.repository.ts": 1290,
   "src/modules/training/body-map-training-analytics-v1.ts": 1144,
   "src/modules/training/exercise-anatomy-mapping-v1.ts": 1031,
   "src/modules/training/load-accounting-v1.ts": 1285,
-  "src/modules/training/training-refresh-worker.ts": 1114,
-  "src/modules/training/training.repository.ts": 3879,
-  "src/modules/training/training.service.ts": 1865,
+  "src/modules/training/training-refresh-worker.ts": 1006,
+  "src/modules/training/training.repository.ts": 3876,
+  "src/modules/training/training.service.ts": 1827,
 };
 
 interface ImportEdge {

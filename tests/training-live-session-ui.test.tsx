@@ -115,7 +115,8 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => searchParams,
 }));
 
-import { SessionClient, setCreatePayloadDigest as liveSetCreatePayloadDigest } from "@/app/training/sessions/[id]/session-client";
+import { SessionClient } from "@/app/training/sessions/[id]/session-client";
+import { setCreatePayloadDigest as liveSetCreatePayloadDigest } from "@/app/training/set-create-request";
 import { replaceSetCreateOperation } from "@/app/training/set-create-operation-store";
 import { sha256Canonical } from "@/modules/training/persisted-load-accounting-v1";
 import styles from "@/app/training/training.module.css";

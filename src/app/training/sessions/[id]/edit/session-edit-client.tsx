@@ -6,14 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
 import { ExercisePicker } from "../../../exercise-picker";
-import { bandResistanceMayBeUnspecified, ENTRY_MODE, RESISTANCE, SESSION_STATUS, TRAINING_LIMITS } from "@/modules/training/training.constants";
-import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
-import {
-  setExecutionOverrideReadSchema,
-  setExecutionOverrideV2Schema,
-  signedAssistanceForUi,
-} from "@/modules/training/load-accounting-v1";
-import { setExecutionOverrideWriteSchema } from "@/modules/training/training.schema";
+import { ENTRY_MODE, SESSION_STATUS } from "@/modules/training/training.constants";
 import type {
   ExerciseCatalogDto,
   StrengthSessionDto,
@@ -27,7 +20,7 @@ import {
   parseExerciseSearchParam,
   resolveFocusedExerciseId,
 } from "../../../exercise-pager";
-import { readApiError, resistanceRequiredMessage, trainingSessionTitle } from "../../../training-labels";
+import { readApiError, trainingSessionTitle } from "../../../training-labels";
 import {
   emptySetDraft,
   TrainingExerciseWorkspace,
@@ -43,114 +36,22 @@ import {
   markSetCreateOperationTerminal,
   type StoredSetCreateOperation,
 } from "../../../set-create-operation-store";
+import { readTrainingErrorCode, setCreatePayloadDigest, setMatchesPayload, stableJson } from "../../../set-create-request";
+import { buildSetDraftPayload, draftOfStoredSet } from "../../../set-draft-payload";
+import { setSaveMessages } from "../../../set-save-messages";
+import { fetchWithTrainingTimeout } from "../session-request-lifecycle";
 import { useResendWhenOnline, waitingSetMessage } from "../../../use-resend-when-online";
 
-type MenuPanel = "closed" | "root" | "add" | "editExercise" | "reorder";
+type MenuPanel = "closed" | "root" | "add";
 
 type PendingSetVerification =
   | { kind: "create"; operationId: string; exerciseId: number; payload: Record<string, unknown>; draft: SetDraft; createdAt: number; terminalState?: "new-intent-required"; terminalReason?: "not-committed" | "tombstoned" }
   | { kind: "update"; exerciseId: number; setId: number; original: StrengthSetDto; payload: Record<string, unknown>; draft: SetDraft }
   | { kind: "delete"; exerciseId: number; setId: number };
 
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "undefined";
-}
+type PendingCreate = Extract<PendingSetVerification, { kind: "create" }>;
 
-function setMatchesMutation(
-  set: StrengthSetDto,
-  payload: Record<string, unknown>,
-  omittedOverrideMeansNull = false,
-): boolean {
-  if (payload.setNumber !== undefined && set.setNumber !== payload.setNumber) return false;
-  if (payload.reps !== undefined && set.reps !== payload.reps) return false;
-  if (payload.weightKg !== undefined) {
-    const expected = payload.weightKg === null ? null : Math.round(Number(payload.weightKg) * 100) / 100;
-    if (set.weightKg !== expected) return false;
-  }
-  if (payload.bandNominalResistanceKg !== undefined) {
-    const expected = payload.bandNominalResistanceKg === null
-      ? null
-      : Math.round(Number(payload.bandNominalResistanceKg) * 100) / 100;
-    if (set.bandNominalResistanceKg !== expected) return false;
-  }
-  if (payload.rir !== undefined && set.rir !== payload.rir) return false;
-  if (payload.restBeforeSeconds !== undefined && (set.restBeforeSeconds ?? null) !== payload.restBeforeSeconds) return false;
-  if (payload.comment !== undefined && set.comment !== payload.comment) return false;
-  if (payload.loadAccountingOverride !== undefined
-      && stableJson(set.loadAccountingOverride ?? null) !== stableJson(payload.loadAccountingOverride)) return false;
-  if (omittedOverrideMeansNull && payload.loadAccountingOverride === undefined
-      && set.loadAccountingOverride !== null) return false;
-  return true;
-}
-
-export async function setCreatePayloadDigest(input: {
-  sessionId: number;
-  exerciseId: number;
-  payload: Record<string, unknown>;
-}): Promise<string> {
-  const payload = input.payload;
-  const canonical = {
-    version: payload.restBeforeSeconds === undefined ? 1 : 2,
-    sessionId: input.sessionId,
-    exerciseId: input.exerciseId,
-    requestedSetNumber: payload.setNumber ?? null,
-    reps: payload.reps,
-    weightKg: payload.weightKg ?? null,
-    bandNominalResistanceKg: payload.bandNominalResistanceKg ?? null,
-    rir: payload.rir ?? null,
-    ...(payload.restBeforeSeconds === undefined ? {} : { restBeforeSeconds: payload.restBeforeSeconds ?? null }),
-    comment: typeof payload.comment === "string" ? payload.comment.trim() || null : null,
-    completedAt: payload.completedAt ?? null,
-    loadAccountingOverride: payload.loadAccountingOverride ?? null,
-  };
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stableJson(canonical)));
-  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function readTrainingErrorCode(response: Response): Promise<string | null> {
-  try {
-    const body = await response.clone().json() as { error?: unknown };
-    return typeof body.error === "string" ? body.error : null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchWithTrainingTimeout(
-  input: RequestInfo | URL,
-  init: RequestInit,
-  timeoutMs = 8_000,
-): Promise<Response> {
-  const controller = new AbortController();
-  let rejectDeadline!: (reason: Error) => void;
-  const deadline = new Promise<never>((_resolve, reject) => { rejectDeadline = reject; });
-  const timeout = window.setTimeout(() => {
-    controller.abort();
-    rejectDeadline(new Error("Training request timed out"));
-  }, timeoutMs);
-  try {
-    const response = await Promise.race([
-      fetch(input, { ...init, signal: controller.signal }),
-      deadline,
-    ]);
-    const readJson = response.json.bind(response);
-    Object.defineProperty(response, "json", {
-      configurable: true,
-      value: () => Promise.race([readJson(), deadline]).finally(() => window.clearTimeout(timeout)),
-    });
-    return response;
-  } catch (error) {
-    window.clearTimeout(timeout);
-    throw error;
-  }
-}
-
-function pendingCreateAction(operation: StoredSetCreateOperation): Extract<PendingSetVerification, { kind: "create" }> {
+function pendingCreateAction(operation: StoredSetCreateOperation): PendingCreate {
   return {
     kind: "create",
     operationId: operation.operationId,
@@ -166,6 +67,7 @@ function pendingCreateAction(operation: StoredSetCreateOperation): Extract<Pendi
 export function SessionEditClient({ sessionId }: { sessionId: number }) {
   const { locale } = useI18n();
   const uk = locale === "uk";
+  const messages = setSaveMessages(uk);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -175,9 +77,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   const [focusedExerciseId, setFocusedExerciseId] = useState<number | null>(null);
   const [menu, setMenu] = useState<MenuPanel>("closed");
   const [addCatalogId, setAddCatalogId] = useState<number | "">("");
-  // Transient draft: a user can clear and retype the count. Blank is never coerced to 0.
-  const [addPlannedSets, setAddPlannedSets] = useState("3");
-  const [editPlannedSets, setEditPlannedSets] = useState("3");
   const [draft, setDraft] = useState(emptySetDraft());
   const [editingSet, setEditingSet] = useState<StrengthSetDto | null>(null);
   const [additionalLoadDirtySetId, setAdditionalLoadDirtySetId] = useState<number | null>(null);
@@ -207,6 +106,27 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       setDraft(operation.draft as SetDraft);
       return null;
     }
+  }
+
+  /** The server refused or lost this creation: the draft stays, and "Create again" sends it as a new request. */
+  async function keepDraftForNewIntent(
+    action: PendingCreate,
+    terminalReason: "not-committed" | "tombstoned",
+    message: string,
+  ): Promise<"kept" | "replaced-elsewhere"> {
+    const canonical = await persistTerminalCreateOperation({
+      operationId: action.operationId,
+      sessionId,
+      exerciseId: action.exerciseId,
+      payload: action.payload,
+      draft: action.draft,
+      createdAt: action.createdAt,
+      terminalState: "new-intent-required",
+      terminalReason,
+    });
+    const replaced = canonical !== null && canonical.operationId !== action.operationId;
+    setError(replaced ? messages.replacedElsewhere : message);
+    return replaced ? "replaced-elsewhere" : "kept";
   }
 
   const applySession = useCallback((next: StrengthSessionDto, preferId: number | null = focusedExerciseId) => {
@@ -421,28 +341,15 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   async function addExercise() {
     if (sessionActionsBlocked) return;
     if (typeof addCatalogId !== "number") return;
-    // Free workouts carry no planned set count; programmed sessions need a whole 1–50 count.
-    let plannedSets = 0;
-    if (session?.programId !== null) {
-      const draft = addPlannedSets.trim();
-      const parsed = draft === "" ? Number.NaN : Number(draft);
-      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 50) {
-        setError(uk
-          ? "Кількість підходів має бути цілим числом від 1 до 50."
-          : "Planned sets must be a whole number from 1 to 50.");
-        return;
-      }
-      plannedSets = parsed;
-    }
     const next = await mutate(`/api/v1/training/sessions/${sessionId}/exercises`, {
       method: "POST",
       body: JSON.stringify({
         catalogId: addCatalogId,
-        plannedSets,
+        // Only a free workout gets exercises here, and it carries no planned set count.
+        plannedSets: 0,
       }),
     });
     if (next) {
-      setAddPlannedSets("3");
       const ordered = next.exercises.slice().sort((a, b) => a.order - b.order);
       const created = ordered[ordered.length - 1];
       if (created) {
@@ -452,10 +359,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       setAddCatalogId("");
       setMenu("closed");
     }
-  }
-
-  function selectCatalogExercise(catalogId: number | "") {
-    setAddCatalogId(catalogId);
   }
 
   async function removeExercise(exercise: StrengthSessionExerciseDto) {
@@ -486,44 +389,6 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
         setError(null);
       }
     }
-  }
-
-  async function saveExerciseMeta() {
-    if (sessionActionsBlocked) return;
-    if (!current) return;
-    const planned = Number(editPlannedSets);
-    const minimumPlannedSets = session?.programId === null ? 0 : 1;
-    if (!Number.isFinite(planned) || planned < minimumPlannedSets) {
-      setError(uk ? "Вкажіть кількість підходів." : "Enter planned sets.");
-      return;
-    }
-    if (session?.programId === null && planned !== 0) {
-      setError(uk ? "У вільному тренуванні кількість підходів не планується." : "Free workouts do not use planned set counts.");
-      return;
-    }
-    const next = await mutate(`/api/v1/training/sessions/${sessionId}/exercises/${current.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        plannedSets: planned,
-      }),
-    });
-    if (next) setMenu("closed");
-  }
-
-  async function moveExercise(delta: -1 | 1) {
-    if (sessionActionsBlocked) return;
-    if (!current || exercises.length < 2) return;
-    const ids = exercises.map((exercise) => exercise.id);
-    const index = ids.indexOf(current.id);
-    const target = index + delta;
-    if (target < 0 || target >= ids.length) return;
-    const nextIds = ids.slice();
-    const [moved] = nextIds.splice(index, 1);
-    nextIds.splice(target, 0, moved!);
-    await mutate(`/api/v1/training/sessions/${sessionId}/exercises`, {
-      method: "PATCH",
-      body: JSON.stringify({ exerciseIds: nextIds }),
-    });
   }
 
   async function readCurrentSession(): Promise<StrengthSessionDto> {
@@ -557,7 +422,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           const saved = exercise?.sets.find((set) => set.id === action.setId);
           committed = saved !== undefined
             && stableJson(saved) !== stableJson(action.original)
-            && setMatchesMutation(saved, action.payload);
+            && setMatchesPayload(saved, action.payload);
         } else {
           committed = !exercise?.sets.some((set) => set.id === action.setId);
         }
@@ -648,28 +513,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       if (response.status === 409) {
         const body = await response.json().catch(() => null) as { state?: string; error?: string } | null;
         if (body?.state === "REJECTED") {
-          const terminal: StoredSetCreateOperation = {
-            operationId: action.operationId,
-            sessionId,
-            exerciseId: action.exerciseId,
-            payload: action.payload,
-            draft: action.draft,
-            createdAt: action.createdAt,
-            terminalState: "new-intent-required",
-            terminalReason: "not-committed",
-          };
-          const canonical = await persistTerminalCreateOperation(terminal);
-          if (canonical && canonical.operationId !== action.operationId) {
-            setError(uk
-              ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-              : "Another tab already replaced this draft. Check the current operation before continuing.");
-            return "unknown";
-          }
-          if (!canonical) setPendingSetVerification(pendingCreateAction(terminal));
-          setError(uk
-            ? "Запит не було збережено. Чернетку залишено; натисніть «Створити знову», якщо хочете новий запит."
-            : "The request was not saved. Your draft is kept; choose “Create again” if you want a new request.");
-          return "new-intent-required";
+          return await keepDraftForNewIntent(action, "not-committed", messages.notStored) === "kept" ? "new-intent-required" : "unknown";
         }
         setPendingSetVerification(action);
         setDraft(action.draft);
@@ -679,32 +523,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
         return "unknown";
       }
       if (response.status === 410) {
-        const terminalAction: Extract<PendingSetVerification, { kind: "create" }> = {
-          ...action,
-          terminalState: "new-intent-required",
-          terminalReason: "tombstoned",
-        };
-        const canonical = await persistTerminalCreateOperation({
-          operationId: action.operationId,
-          sessionId,
-          exerciseId: action.exerciseId,
-          payload: action.payload,
-          draft: action.draft,
-          createdAt: action.createdAt,
-          terminalState: "new-intent-required",
-          terminalReason: "tombstoned",
-        });
-        if (canonical && canonical.operationId !== action.operationId) {
-          setError(uk
-            ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-            : "Another tab already replaced this draft. Check the current operation before continuing.");
-          return "unknown";
-        }
-        if (!canonical) setPendingSetVerification(terminalAction);
-        setError(uk
-          ? "Цей підхід був збережений і потім видалений. Чернетку залишено; натисніть «Створити знову», якщо хочете новий запис."
-          : "This set was saved and later deleted. Your draft is kept; choose “Create again” to make a new record.");
-        return "new-intent-required";
+        return await keepDraftForNewIntent(action, "tombstoned", messages.deletedLater) === "kept" ? "new-intent-required" : "unknown";
       }
       if (response.status === 404 || response.status === 202 || !response.ok) {
         setPendingSetVerification(action);
@@ -720,7 +539,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       // Status lookup is operation-ID-only. A mismatched canonical payload can
       // belong to another intent that reused the key; preserve this draft.
       if (body.set.sessionExerciseId !== action.exerciseId
-          || !setMatchesMutation(body.set, action.payload, true)) {
+          || !setMatchesPayload(body.set, action.payload, true)) {
         setPendingSetVerification(action);
         setDraft(action.draft);
         setError(uk
@@ -767,7 +586,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
     let outcome: "satisfied" | "not-committed" | "unknown" = "unknown";
     const saved = exercise?.sets.find((set) => set.id === action.setId);
     if (action.kind === "update") {
-      if (saved && setMatchesMutation(saved, action.payload)) {
+      if (saved && setMatchesPayload(saved, action.payload)) {
         outcome = "satisfied";
       } else if (saved && stableJson(saved) === stableJson(action.original)) {
         outcome = "not-committed";
@@ -809,7 +628,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
   }
 
   async function submitNewIntentFromTerminalCreate(
-    operation: Extract<PendingSetVerification, { kind: "create" }>,
+    operation: PendingCreate,
   ): Promise<void> {
     if (saveSetInFlightRef.current) return;
     saveSetInFlightRef.current = true;
@@ -830,9 +649,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           || selected.terminalState === "replaced") {
         setPendingSetVerification(pendingCreateAction(selected));
         setDraft(selected.draft as SetDraft);
-        setError(uk
-          ? "Інша вкладка вже змінила чернетку. Перевірте поточну операцію перед продовженням."
-          : "Another tab already changed this draft. Check the current operation before continuing.");
+        setError(messages.changedElsewhere);
         saveSetInFlightRef.current = false;
         setBusy(false);
         return;
@@ -844,9 +661,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       replacement.terminalState = selected.terminalState;
       replacement.terminalReason = selected.terminalReason;
     } catch {
-      setError(uk
-        ? "Не вдалося надійно оновити чернетку. Вона залишилася збереженою; новий запит не надіслано."
-        : "Could not safely update the saved draft. It remains stored; no new request was sent.");
+      setError(messages.draftNotUpdated);
       saveSetInFlightRef.current = false;
       setBusy(false);
       return;
@@ -880,21 +695,7 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           && await readTrainingErrorCode(response) === "training_concurrent_mutation") {
         const authoritative = await readAuthoritativeSessionAfterUnknownWrite().catch(() => null);
         if (authoritative) applySession(authoritative, operation.exerciseId);
-        const terminal: StoredSetCreateOperation = {
-          ...replacement,
-          terminalState: "new-intent-required",
-          terminalReason: "not-committed",
-        };
-        const canonical = await persistTerminalCreateOperation(terminal);
-        if (canonical && canonical.operationId !== terminal.operationId) {
-          setError(uk
-            ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-            : "Another tab already replaced this draft. Check the current operation before continuing.");
-          return;
-        }
-        if (!canonical) setPendingSetVerification(pendingCreateAction(terminal));
-        setDraft((canonical ?? terminal).draft as SetDraft);
-        setError(uk
+        await keepDraftForNewIntent(nextAction, "not-committed", uk
           ? "Опір вправи знову змінився до збереження. Сесію оновлено; чернетку збережено. Натисніть «Створити знову», щоб спробувати ще раз."
           : "The exercise resistance changed again before the set was saved. The session was refreshed and the draft kept. Choose “Create again” to try a new intent.");
         return;
@@ -948,36 +749,13 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             && await readTrainingErrorCode(retryResponse) === "training_concurrent_mutation") {
           const authoritative = await readAuthoritativeSessionAfterUnknownWrite().catch(() => null);
           if (authoritative) applySession(authoritative, pendingSetVerification.exerciseId);
-          const terminal: StoredSetCreateOperation = {
-            operationId: pendingSetVerification.operationId,
-            sessionId,
-            exerciseId: pendingSetVerification.exerciseId,
-            payload: pendingSetVerification.payload,
-            draft: pendingSetVerification.draft,
-            createdAt: pendingSetVerification.createdAt,
-            terminalState: "new-intent-required",
-            terminalReason: "not-committed",
-          };
-          const canonical = await persistTerminalCreateOperation(terminal);
-          if (canonical && canonical.operationId !== terminal.operationId) {
-            setError(uk
-              ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-              : "Another tab already replaced this draft. Check the current operation before continuing.");
-            return;
-          }
-          if (!canonical) setPendingSetVerification(pendingCreateAction(terminal));
-          setDraft((canonical ?? terminal).draft as SetDraft);
-          setError(uk
-            ? "Опір вправи змінився до збереження. Сесію оновлено; чернетку збережено. Натисніть «Створити знову», щоб повторити як новий запит."
-            : "The exercise resistance changed before the set was saved. The session was refreshed and the draft kept. Choose “Create again” to submit a new intent.");
+          await keepDraftForNewIntent(pendingSetVerification, "not-committed", messages.resistanceChanged);
           return;
         }
         if (retryResponse?.status === 409) {
           setPendingSetVerification(pendingSetVerification);
           setDraft(pendingSetVerification.draft);
-          setError(uk
-            ? "Операція конфліктує з поточним станом підходу. Чернетку збережено; результат не позначено як успішний."
-            : "The operation conflicts with the current set state. Your draft is saved and was not marked successful.");
+          setError(messages.conflict);
           return;
         }
         status = await reconcileSetMutation(pendingSetVerification);
@@ -1003,153 +781,19 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
         : "Draft recovery is not ready. Set creation is disabled.");
       return;
     }
-    const reps = Number(draft.reps);
-    if (!Number.isFinite(reps) || reps < 1) {
-      setError(uk ? "Вкажіть повторення." : "Enter reps.");
+    const checked = buildSetDraftPayload({
+      exercise: current,
+      editingSet,
+      draft,
+      additionalLoadTouched: additionalLoadDirtySetId === editingSet?.id,
+      clearOtherLoads: false,
+      uk,
+    });
+    if (!checked.ok) {
+      setError(checked.message);
       return;
     }
-    const payload: Record<string, unknown> = {
-      reps,
-      comment: draft.comment.trim() ? draft.comment.trim() : null,
-      rir: draft.rir.trim() === "" ? null : Number(draft.rir),
-    };
-    if (draft.asymmetricRepsEnabled) {
-      const left = Number(draft.leftReps);
-      const right = Number(draft.rightReps);
-      if (!Number.isInteger(left) || left < 0 || !Number.isInteger(right) || right < 0 || left + right === 0) {
-        setError(uk ? "Вкажіть цілі повтори для обох сторін." : "Enter whole-number reps for each side.");
-        return;
-      }
-    }
-    const parsedExistingOverride = setExecutionOverrideReadSchema.safeParse(editingSet?.loadAccountingOverride);
-    const originalOverride = parsedExistingOverride.success ? parsedExistingOverride.data : null;
-    const originalAdditionalLoadKg = originalOverride?.additionalLoadKg;
-    let additionalLoadKg: number | undefined;
-    let additionalLoadChanged = false;
-    let assistanceLoadKgSigned: number | undefined;
-    let assistanceChanged = false;
-    if (current.resistanceType === RESISTANCE.BODYWEIGHT) {
-      let requestedAdditionalLoadKg: number | undefined;
-      if (draft.additionalLoadKg.trim() !== "") {
-        const parsedAdditionalLoadKg = parseTrainingDecimal(draft.additionalLoadKg);
-        if (!Number.isFinite(parsedAdditionalLoadKg) || parsedAdditionalLoadKg < 0) {
-          setError(uk
-            ? "Додаткове обтяження має бути скінченним невід’ємним числом."
-            : "Additional load must be a finite non-negative number.");
-          return;
-        }
-        requestedAdditionalLoadKg = parsedAdditionalLoadKg;
-      }
-      additionalLoadChanged = (editingSet === null || additionalLoadDirtySetId === editingSet.id)
-        && requestedAdditionalLoadKg !== originalAdditionalLoadKg;
-      if (additionalLoadChanged && requestedAdditionalLoadKg !== undefined
-          && requestedAdditionalLoadKg > TRAINING_LIMITS.maxLoadKg) {
-        setError(uk
-          ? `Максимальне додаткове обтяження — ${TRAINING_LIMITS.maxLoadKg} кг.`
-          : `Maximum additional load is ${TRAINING_LIMITS.maxLoadKg} kg.`);
-        return;
-      }
-      if (additionalLoadChanged) additionalLoadKg = requestedAdditionalLoadKg;
-    }
-    if (current.resistanceType === RESISTANCE.ASSISTANCE) {
-      const text = draft.assistanceLoadKgSigned.trim();
-      const requested = text === "" ? undefined : parseTrainingDecimal(text);
-      if (requested !== undefined && (!Number.isFinite(requested) || requested > 0
-        || Math.abs(requested) > TRAINING_LIMITS.maxLoadKg)) {
-        setError(uk
-          ? `Допомога має бути від −${TRAINING_LIMITS.maxLoadKg} до 0 кг.`
-          : `Assistance must be from −${TRAINING_LIMITS.maxLoadKg} to 0 kg.`);
-        return;
-      }
-      assistanceChanged = requested !== signedAssistanceForUi(editingSet?.loadAccountingOverride);
-      if (assistanceChanged && editingSet?.loadAccountingOverride != null
-          && !setExecutionOverrideV2Schema.safeParse(editingSet.loadAccountingOverride).success) {
-        setError(uk ? "Неможливо безпечно змінити старий запис допомоги." : "This legacy assistance value cannot be safely changed.");
-        return;
-      }
-      assistanceLoadKgSigned = requested;
-    }
-    if (additionalLoadChanged && editingSet?.loadAccountingOverride != null && !parsedExistingOverride.success) {
-      setError(uk
-        ? "Не вдалося безпечно зберегти попередні налаштування цього підходу."
-        : "Could not safely preserve this set's existing accounting settings.");
-      return;
-    }
-    if (draft.asymmetricRepsEnabled && editingSet && editingSet.loadAccountingOverride != null && !parsedExistingOverride.success) {
-      setError(uk ? "Не вдалося безпечно зберегти попередні налаштування цього підходу." : "Could not safely preserve this set's existing accounting settings.");
-      return;
-    }
-    const originalAsymmetricReps = originalOverride?.reps;
-    const asymmetricChanged = draft.asymmetricRepsEnabled
-      ? !originalAsymmetricReps
-        || originalAsymmetricReps.left !== Number(draft.leftReps)
-        || originalAsymmetricReps.right !== Number(draft.rightReps)
-      : originalAsymmetricReps !== undefined;
-    if (asymmetricChanged || additionalLoadChanged || assistanceChanged) {
-      const override: Record<string, unknown> = originalOverride ? { ...originalOverride } : {};
-      if (current.resistanceType === RESISTANCE.ASSISTANCE && !("schemaVersion" in override)) override.schemaVersion = 2;
-      if (draft.asymmetricRepsEnabled) {
-        override.reps = {
-          kind: "asymmetric-per-side",
-          left: Number(draft.leftReps),
-          right: Number(draft.rightReps),
-        };
-      } else {
-        delete override.reps;
-      }
-      if (current.resistanceType === RESISTANCE.BODYWEIGHT) {
-        if (additionalLoadChanged) {
-          if (additionalLoadKg !== undefined) override.additionalLoadKg = additionalLoadKg;
-          else delete override.additionalLoadKg;
-        }
-      }
-      if (current.resistanceType === RESISTANCE.ASSISTANCE && assistanceChanged) {
-        if (assistanceLoadKgSigned === undefined) delete override.assistanceLoadKgSigned;
-        else override.assistanceLoadKgSigned = assistanceLoadKgSigned;
-      }
-      const validatedOverride = setExecutionOverrideWriteSchema.safeParse(override);
-      if (!validatedOverride.success) {
-        const assistanceConflict = validatedOverride.error.issues.some((issue) => issue.path.includes("assistanceLoadKg")
-          || issue.path.includes("assistanceLoadKgSigned"));
-        setError(assistanceConflict
-          ? (uk
-            ? "Підхід не може одночасно мати додаткове обтяження та допомогу."
-            : "A set cannot have both additional load and assistance.")
-          : (uk
-            ? "Не вдалося перевірити налаштування обліку цього підходу."
-            : "Could not validate this set's accounting settings."));
-        return;
-      }
-      const nextOverrideValue = Object.keys(validatedOverride.data).length > 0 ? validatedOverride.data : null;
-      const originalOverrideValue = originalOverride && Object.keys(originalOverride).length > 0 ? originalOverride : null;
-      if (JSON.stringify(nextOverrideValue) !== JSON.stringify(originalOverrideValue)) {
-        payload.loadAccountingOverride = nextOverrideValue;
-      }
-    }
-    if (payload.rir !== null) {
-      if (!Number.isInteger(payload.rir) || (payload.rir as number) < 0 || (payload.rir as number) > 10) {
-        setError(uk ? "RIR має бути цілим числом від 0 до 10." : "RIR must be an integer from 0 to 10.");
-        return;
-      }
-    }
-    if (current.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
-      const weight = parseTrainingDecimal(draft.weightKg);
-      if (!Number.isFinite(weight) || weight < 0) {
-        setError(uk ? "Вкажіть вагу." : "Enter weight.");
-        return;
-      }
-      payload.weightKg = weight;
-    }
-    if (current.resistanceType === RESISTANCE.RESISTANCE_BAND) {
-      const isUnspecified = draft.bandNominalResistanceKg.trim() === ""
-        && bandResistanceMayBeUnspecified(current.stableKey);
-      const band = isUnspecified ? null : parseTrainingDecimal(draft.bandNominalResistanceKg);
-      if (!isUnspecified && (!Number.isFinite(band) || band! < 0)) {
-        setError(resistanceRequiredMessage(uk, current.stableKey, current.snapshotExerciseName));
-        return;
-      }
-      payload.bandNominalResistanceKg = band;
-    }
+    const payload = checked.payload;
     saveSetInFlightRef.current = true;
     setBusy(true);
     setError(null);
@@ -1206,35 +850,12 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           if (errorCode === "training_concurrent_mutation") {
             const authoritative = await readAuthoritativeSessionAfterUnknownWrite().catch(() => null);
             if (authoritative) applySession(authoritative, action.exerciseId);
-            const terminal: StoredSetCreateOperation = {
-              operationId: action.operationId,
-              sessionId,
-              exerciseId: action.exerciseId,
-              payload: action.payload,
-              draft: action.draft,
-              createdAt: action.createdAt,
-              terminalState: "new-intent-required",
-              terminalReason: "not-committed",
-            };
-            const canonical = await persistTerminalCreateOperation(terminal);
-            if (canonical && canonical.operationId !== action.operationId) {
-              setError(uk
-                ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-                : "Another tab already replaced this draft. Check the current operation before continuing.");
-              return;
-            }
-            if (!canonical) setPendingSetVerification(pendingCreateAction(terminal));
-            setDraft((canonical ?? terminal).draft as SetDraft);
-            setError(uk
-              ? "Опір вправи змінився до збереження. Сесію оновлено; чернетку збережено. Натисніть «Створити знову», щоб повторити як новий запит."
-              : "The exercise resistance changed before the set was saved. The session was refreshed and the draft kept. Choose “Create again” to submit a new intent.");
+            await keepDraftForNewIntent(action, "not-committed", messages.resistanceChanged);
             return;
           }
           setPendingSetVerification(action);
           setDraft(action.draft);
-          setError(uk
-            ? "Операція конфліктує з поточним станом підходу. Чернетку збережено; результат не позначено як успішний."
-            : "The operation conflicts with the current set state. Your draft is saved and was not marked successful.");
+          setError(messages.conflict);
           return;
         }
         if (action.kind === "create" && response.status === 400) {
@@ -1370,42 +991,23 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
             </div>
           </div>
         </section>
-        {menu === "add" && renderAddExercisePicker()}
+        {menu === "add" && (
+          <ExercisePicker
+            open
+            exercises={catalog}
+            uk={uk}
+            selectedId={typeof addCatalogId === "number" ? addCatalogId : null}
+            busy={sessionActionsBlocked}
+            onSelect={(exercise) => setAddCatalogId(exercise.id)}
+            onConfirm={() => void addExercise()}
+            onClose={() => setMenu("closed")}
+            confirmLabel={uk ? "Додати вправу" : "Add exercise"}
+          />
+        )}
       </main>
     );
   }
 
-  function renderAddExercisePicker() {
-    return (
-      <ExercisePicker
-        open
-        exercises={catalog}
-        uk={uk}
-        selectedId={typeof addCatalogId === "number" ? addCatalogId : null}
-        busy={sessionActionsBlocked}
-        onSelect={(exercise) => selectCatalogExercise(exercise.id)}
-        onConfirm={() => void addExercise()}
-        onClose={() => setMenu("closed")}
-        confirmLabel={uk ? "Додати вправу" : "Add exercise"}
-        footerContent={session !== null && session.programId !== null ? (
-          <label className={styles.liveField}>
-            <span>{uk ? "Заплановані підходи" : "Planned sets"}</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={addPlannedSets}
-              onChange={(event) => setAddPlannedSets(event.target.value)}
-              disabled={sessionActionsBlocked}
-            />
-          </label>
-        ) : undefined}
-      />
-    );
-  }
-
-  const canNavigateExercises = !busy && pendingSetVerification === null;
-  const canPrev = exerciseIndex > 0 && canNavigateExercises;
-  const canNext = exerciseIndex < exercises.length - 1 && canNavigateExercises;
   const planEditHref = `/training/sessions/${session.id}/plan?returnTo=${encodeURIComponent(`/training/sessions/${session.id}/edit?exercise=${exerciseIndex + 1}&returnTo=${encodeURIComponent(returnHref)}`)}`;
   const menuContent = (
     <>
@@ -1440,42 +1042,10 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
           )}
         </div>
       )}
-      {menu === "editExercise" && (
-        <div className={styles.editMenuForm}>
-          <label className={styles.liveField}>
-            <span>{session.programId === null ? (uk ? "Підходи не плануються" : "No planned set count") : (uk ? "Заплановані підходи" : "Planned sets")}</span>
-            <input inputMode="numeric" min={session.programId === null ? 0 : 1} value={editPlannedSets} onChange={(event) => setEditPlannedSets(event.target.value)} disabled={session.programId === null || sessionActionsBlocked} />
-          </label>
-          <div className={styles.editMenuActions}>
-            <button type="button" className={styles.liveSecondary} onClick={() => setMenu("root")}>
-              {uk ? "Назад" : "Back"}
-            </button>
-            <button type="button" className={styles.liveSave} disabled={sessionActionsBlocked} onClick={() => void saveExerciseMeta()}>
-              {uk ? "Зберегти" : "Save"}
-            </button>
-          </div>
-        </div>
-      )}
-      {menu === "reorder" && (
-        <div className={styles.editMenuForm}>
-          <div className={styles.editMenuActions}>
-            <button type="button" className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`} disabled={!canPrev || sessionActionsBlocked} onClick={() => void moveExercise(-1)}>
-              {uk ? "← Вище" : "← Earlier"}
-            </button>
-            <button type="button" className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`} disabled={!canNext || sessionActionsBlocked} onClick={() => void moveExercise(1)}>
-              {uk ? "Нижче →" : "Later →"}
-            </button>
-          </div>
-          <button type="button" className={styles.liveSecondary} onClick={() => setMenu("root")}>
-            {uk ? "Назад" : "Back"}
-          </button>
-        </div>
-      )}
     </>
   );
 
   return (
-    <>
     <TrainingExerciseWorkspace
       uk={uk}
       mode="edit"
@@ -1548,28 +1118,9 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       }}
       onSaveSet={() => void saveSet()}
       onBeginEditSet={(set) => {
-        const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
-        const asymmetricReps = parsedOverride.success ? parsedOverride.data.reps : undefined;
         setAdditionalLoadDirtySetId(null);
         setEditingSet(set);
-        setDraft({
-          reps: String(set.reps),
-          asymmetricRepsEnabled: asymmetricReps !== undefined,
-          leftReps: asymmetricReps ? String(asymmetricReps.left) : "",
-          rightReps: asymmetricReps ? String(asymmetricReps.right) : "",
-          weightKg: set.weightKg == null ? "" : String(set.weightKg),
-          additionalLoadKg: parsedOverride.success && parsedOverride.data.additionalLoadKg !== undefined
-            ? String(parsedOverride.data.additionalLoadKg)
-            : "",
-          assistanceLoadKgSigned: signedAssistanceForUi(set.loadAccountingOverride) === undefined
-            ? ""
-            : String(signedAssistanceForUi(set.loadAccountingOverride)),
-          bandNominalResistanceKg: set.bandNominalResistanceKg == null
-            ? ""
-            : String(set.bandNominalResistanceKg),
-          rir: set.rir == null ? "" : String(set.rir),
-          comment: set.comment ?? "",
-        });
+        setDraft(draftOfStoredSet(set));
       }}
       onCancelEditSet={() => {
         setEditingSet(null);
@@ -1578,7 +1129,5 @@ export function SessionEditClient({ sessionId }: { sessionId: number }) {
       }}
       onDeleteSet={(setId) => void deleteSet(setId)}
     />
-    {menu === "add" && renderAddExercisePicker()}
-    </>
   );
 }

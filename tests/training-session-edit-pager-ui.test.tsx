@@ -93,7 +93,8 @@ vi.mock("next/navigation", () => ({
 }));
 vi.mock("@/components/app-nav", () => ({ AppNav: () => <nav>nav</nav> }));
 
-import { SessionEditClient, setCreatePayloadDigest as editSetCreatePayloadDigest } from "@/app/training/sessions/[id]/edit/session-edit-client";
+import { SessionEditClient } from "@/app/training/sessions/[id]/edit/session-edit-client";
+import { setCreatePayloadDigest as editSetCreatePayloadDigest } from "@/app/training/set-create-request";
 import { SessionPlanEditorClient } from "@/app/training/sessions/[id]/plan/session-plan-editor-client";
 import { sha256Canonical } from "@/modules/training/persisted-load-accounting-v1";
 import styles from "@/app/training/training.module.css";

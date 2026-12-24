@@ -4,21 +4,11 @@ import { fetchCurrentModelRead, ModelRefreshPendingError } from "@/lib/model-ref
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { MovementBarbellIcon } from "@/components/dashboard/dashboard-icons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/i18n/i18n-provider";
-import { SessionCompletionBar, SessionTrophyIcon, TrainingSubpageNav, WorkspaceModePill } from "../../training-icons";
-import {
-  RESISTANCE,
-  SESSION_STATUS,
-  TRAINING_LIMITS,
-  bandResistanceMayBeUnspecified,
-} from "@/modules/training/training.constants";
-import { parseTrainingDecimal } from "@/modules/training/parse-training-decimal";
-import { setExecutionOverrideReadSchema, setExecutionOverrideV2Schema, signedAssistanceForUi } from "@/modules/training/load-accounting-v1";
-import { setExecutionOverrideWriteSchema } from "@/modules/training/training.schema";
+import { TrainingSubpageNav } from "../../training-icons";
+import { SESSION_STATUS } from "@/modules/training/training.constants";
 import { sessionPlanCompletion } from "@/modules/training/session-plan-completion";
-import { summarizeLiveSessionPace } from "@/modules/training/session-pace";
 import { shouldAutoAdvanceAfterSet } from "@/modules/training/auto-advance";
 import {
   fetchWithTrainingTimeout,
@@ -27,7 +17,6 @@ import {
   SET_CREATE_RESULT_RETRY_DELAYS_MS,
 } from "./session-request-lifecycle";
 import type {
-  ExerciseCatalogDto,
   MatchCandidateDto,
   StrengthSessionDto,
   StrengthSetDto,
@@ -40,25 +29,18 @@ import {
   resolveFocusedExerciseId,
 } from "../../exercise-pager";
 import {
-  formatDateTime,
-  formatDurationMinutes,
-  planCompletionPillClass,
   readApiError,
-  resistanceRequiredMessage,
   trainingSessionTitle,
 } from "../../training-labels";
-import {
-  SessionMatchPanel,
-  SessionSourcesPanel,
-  SessionExercisesPanel,
-} from "./session-detail-panels";
+import { CompletedSessionView, type SessionMatchInput } from "./completed-session-view";
+import { EmptyLiveSessionView } from "./empty-live-session-view";
 import {
   emptySetDraft,
   TrainingExerciseWorkspace,
 } from "../../training-exercise-workspace";
-import { SessionAccountingPanel } from "../../session-accounting-panel";
 import { ExercisePicker } from "../../exercise-picker";
-import { EXERCISE_PICKER_URL_PARAMS, openExercisePickerUrl, resolveExercisePickerMovement, updateExercisePickerUrl, useExercisePickerOpenFromUrl } from "../../exercise-picker-url-state";
+import { FinishOfferDialog, useFinishOffer } from "./finish-offer-dialog";
+import { useSessionExercisePicker } from "./use-session-exercise-picker";
 import { safeTrainingReturnHref } from "../../training-url-state";
 import { useWatchStrengthTrainingEnabled } from "@/components/use-health-sync-preferences";
 import styles from "../../training.module.css";
@@ -70,61 +52,27 @@ import {
   markSetCreateOperationTerminal,
   type StoredSetCreateOperation,
 } from "../../set-create-operation-store";
+import { readTrainingErrorCode, setCreatePayloadDigest, setMatchesPayload } from "../../set-create-request";
+import { buildSetDraftPayload, draftOfStoredSet } from "../../set-draft-payload";
+import { setSaveMessages } from "../../set-save-messages";
 import { useResendWhenOnline, waitingSetMessage } from "../../use-resend-when-online";
 
-function stableJson(value: unknown): string {
-  if (Array.isArray(value)) return "[" + value.map(stableJson).join(",") + "]";
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
-    return "{" + entries.map(([key, item]) => JSON.stringify(key) + ":" + stableJson(item)).join(",") + "}";
-  }
-  return JSON.stringify(value) ?? "undefined";
-}
-
-function setMatchesSavePayload(set: StrengthSetDto, payload: Record<string, unknown>): boolean {
-  const persisted = set as unknown as Record<string, unknown>;
-  return Object.entries(payload).every(([key, value]) => {
-    const actual = key === "loadAccountingOverride" ? persisted[key] ?? null : persisted[key];
-    return stableJson(actual) === stableJson(value);
-  });
-}
-
-
-export async function setCreatePayloadDigest(
-  operation: Pick<StoredSetCreateOperation, "sessionId" | "exerciseId" | "payload">,
-): Promise<string> {
-  const payload = operation.payload;
-  const canonical = {
-    version: payload.restBeforeSeconds === undefined ? 1 : 2,
-    sessionId: operation.sessionId,
-    exerciseId: operation.exerciseId,
-    requestedSetNumber: payload.setNumber ?? null,
-    reps: payload.reps,
-    weightKg: payload.weightKg ?? null,
-    bandNominalResistanceKg: payload.bandNominalResistanceKg ?? null,
-    rir: payload.rir ?? null,
-    ...(payload.restBeforeSeconds === undefined ? {} : { restBeforeSeconds: payload.restBeforeSeconds ?? null }),
-    comment: typeof payload.comment === "string" ? payload.comment.trim() || null : null,
-    completedAt: payload.completedAt ?? null,
-    loadAccountingOverride: payload.loadAccountingOverride ?? null,
-  };
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stableJson(canonical)));
-  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function readTrainingErrorCode(response: Response): Promise<string | null> {
-  try {
-    const body = await response.clone().json() as { error?: unknown };
-    return typeof body.error === "string" ? body.error : null;
-  } catch {
-    return null;
-  }
+/** Whether an edit whose answer was lost did reach the stored set. */
+function editStored(
+  session: StrengthSessionDto | null | undefined,
+  exerciseId: number,
+  before: StrengthSetDto | null,
+  payload: Record<string, unknown>,
+): boolean {
+  const stored = session?.exercises.find((exercise) => exercise.id === exerciseId)?.sets
+    .find((set) => set.id === before?.id);
+  return stored !== undefined && stored.updatedAt !== before?.updatedAt && setMatchesPayload(stored, payload);
 }
 
 export function SessionClient({ sessionId }: { sessionId: number }) {
   const { locale, intlLocale } = useI18n();
   const uk = locale === "uk";
+  const messages = setSaveMessages(uk);
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -148,23 +96,12 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   const [energyReadAttempt, setEnergyReadAttempt] = useState(0);
   const [energyReadError, setEnergyReadError] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const exercisePickerOpen = useExercisePickerOpenFromUrl();
-  const [exercisePickerError, setExercisePickerError] = useState<string | null>(null);
-  const [exerciseCatalog, setExerciseCatalog] = useState<ExerciseCatalogDto[]>([]);
-  const [catalogExerciseId, setCatalogExerciseId] = useState<number | "">("");
-  const [loadingExerciseCatalog, setLoadingExerciseCatalog] = useState(false);
-  const [finishOffer, setFinishOffer] = useState(false);
-  const [exerciseDialog, setExerciseDialog] = useState<"plannedSets" | "order" | null>(null);
-  const [plannedSetsDraft, setPlannedSetsDraft] = useState("");
+  const picker = useSessionExercisePicker(uk);
+  const finishOffer = useFinishOffer();
   const [autoAdvanceNonce, setAutoAdvanceNonce] = useState(0);
   const saveInFlightRef = useRef(false);
   const detailRequestIdRef = useRef(0);
   const finishInFlightRef = useRef(false);
-  const finishOfferedRef = useRef(false);
-  const exercisePickerRequestIdRef = useRef(0);
-  const finishOfferKeepTrainingRef = useRef<HTMLButtonElement | null>(null);
-  const finishOfferOpenerRef = useRef<HTMLElement | null>(null);
-  const restoreFinishOfferFocusRef = useRef(false);
 
   const load = useCallback(async (readOnly = false) => {
     if (saveInFlightRef.current) return;
@@ -272,6 +209,13 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     return () => { cancelled = true; };
   }, [sessionId, uk]);
 
+  function clearSetForm() {
+    setDraft(emptySetDraft());
+    setEditingSetId(null);
+    setAdditionalLoadDirtySetId(null);
+  }
+
+  /** The stored session after a write with an unknown outcome: null when it is gone, undefined when it cannot be read. */
   async function readAuthoritativeSessionAfterUnknownWrite(): Promise<StrengthSessionDto | null | undefined> {
     try {
       const response = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${sessionId}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS);
@@ -295,12 +239,6 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   const previousExercise = exerciseIndex > 0 ? exercises[exerciseIndex - 1] ?? null : null;
   const nextExercise = exerciseIndex < exercises.length - 1 ? exercises[exerciseIndex + 1] ?? null : null;
   const completion = sessionPlanCompletion(exercises);
-  const sessionPace = useMemo(
-    () => session?.entryMode === "LIVE" && session.status === SESSION_STATUS.COMPLETED
-      ? summarizeLiveSessionPace(session.exercises.flatMap((exercise) => exercise.sets))
-      : null,
-    [session],
-  );
 
   async function persistTerminalCreateOperation(
     operation: StoredSetCreateOperation,
@@ -321,6 +259,16 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     }
   }
 
+  /** The server refused or lost this creation: the draft stays, and "Create again" sends it as a new request. */
+  async function keepDraftForNewIntent(
+    operation: StoredSetCreateOperation,
+    terminalReason: "not-committed" | "tombstoned",
+    message: string,
+  ): Promise<void> {
+    const canonical = await persistTerminalCreateOperation({ ...operation, terminalState: "new-intent-required", terminalReason });
+    setError(canonical && canonical.operationId !== operation.operationId ? messages.replacedElsewhere : message);
+  }
+
   async function readSetCreateResult(operation: StoredSetCreateOperation): Promise<StrengthSetDto | "TOMBSTONED" | "REJECTED" | null> {
     let digest: string;
     try {
@@ -338,39 +286,13 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         );
         if (response.status === 404 || response.status === 202) continue;
         if (response.status === 410) {
-          const terminalOperation: StoredSetCreateOperation = {
-            ...operation,
-            terminalState: "new-intent-required",
-            terminalReason: "tombstoned",
-          };
-          const canonical = await persistTerminalCreateOperation(terminalOperation);
-          if (canonical && canonical.operationId !== operation.operationId) {
-            setError(uk
-              ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-              : "Another tab already replaced this draft. Check the current operation before continuing.");
-            return "TOMBSTONED";
-          }
-          setError(uk
-            ? "Цей підхід був збережений і потім видалений. Чернетку залишено; натисніть «Створити знову», якщо хочете новий запис."
-            : "This set was saved and later deleted. Your draft is kept; choose “Create again” to make a new record.");
+          await keepDraftForNewIntent(operation, "tombstoned", messages.deletedLater);
           return "TOMBSTONED";
         }
         if (response.status === 409) {
           const body = await response.json().catch(() => null) as { state?: string; error?: string } | null;
           if (body?.state === "REJECTED") {
-            const terminalOperation: StoredSetCreateOperation = {
-              ...operation,
-              terminalState: "new-intent-required",
-              terminalReason: "not-committed",
-            };
-            const canonical = await persistTerminalCreateOperation(terminalOperation);
-            setError(canonical && canonical.operationId !== operation.operationId
-              ? (uk
-                ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-                : "Another tab already replaced this draft. Check the current operation before continuing.")
-              : (uk
-                ? "Запит не було збережено. Чернетку залишено; натисніть «Створити знову», якщо хочете новий запит."
-                : "The request was not saved. Your draft is kept; choose “Create again” if you want a new request."));
+            await keepDraftForNewIntent(operation, "not-committed", messages.notStored);
             return "REJECTED";
           }
           continue;
@@ -382,7 +304,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           // canonical row for a different exercise or payload as this draft's
           // successful create.
           if (body.set.sessionExerciseId !== operation.exerciseId
-              || !setMatchesSavePayload(body.set, operation.payload)) return null;
+              || !setMatchesPayload(body.set, operation.payload)) return null;
           return body.set;
         }
       } catch {
@@ -418,9 +340,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         sets: [...exercise.sets.filter((set) => set.id !== saved.id), saved],
       }),
     } : previous);
-    setDraft(emptySetDraft());
-    setEditingSetId(null);
-    setAdditionalLoadDirtySetId(null);
+    clearSetForm();
     let nextPending: StoredSetCreateOperation | null = null;
     let recoveryStored = true;
     try {
@@ -464,9 +384,8 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       isLastExercise: lastExercise,
     })) {
       setAutoAdvanceNonce((value) => value + 1);
-    } else if (completedPlannedExercise && lastExercise && !finishOfferedRef.current) {
-      finishOfferedRef.current = true;
-      setFinishOffer(true);
+    } else if (completedPlannedExercise && lastExercise) {
+      finishOffer.offerOnce();
     }
   }
 
@@ -474,9 +393,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     if (!pendingCreateOperation || busy || saveInFlightRef.current) return;
     if (pendingCreateOperation.replacementOperationId || pendingCreateOperation.terminalState === "replaced") {
       await refreshPendingCreateOperations();
-      setError(uk
-        ? "Інша вкладка вже змінила чернетку. Перевірте поточну операцію перед продовженням."
-        : "Another tab already changed this draft. Check the current operation before continuing.");
+      setError(messages.changedElsewhere);
       return;
     }
     saveInFlightRef.current = true;
@@ -500,17 +417,13 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
             setPendingCreateOperation(selected);
             setCreateRecoveryReady(true);
             setDraft(selected.draft as ReturnType<typeof emptySetDraft>);
-            setError(uk
-              ? "Інша вкладка вже змінила чернетку. Перевірте поточну операцію перед продовженням."
-              : "Another tab already changed this draft. Check the current operation before continuing.");
+            setError(messages.changedElsewhere);
             return;
           }
           operation = selected;
         } catch {
           setCreateRecoveryReady(false);
-          setError(uk
-            ? "Не вдалося надійно оновити чернетку. Вона залишилася збереженою; новий запит не надіслано."
-            : "Could not safely update the saved draft. It remains stored; no new request was sent.");
+          setError(messages.draftNotUpdated);
           return;
         }
         if (operation.terminalState === "new-intent-required") {
@@ -545,30 +458,13 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       if (postResponse?.status === 409) {
         const code = await readTrainingErrorCode(postResponse);
         if (code === "training_concurrent_mutation") {
-          const authoritative = await readAuthoritativeSessionAfterUnknownWrite();
-          if (authoritative) setSession(authoritative);
-          const terminalOperation: StoredSetCreateOperation = {
-            ...operation,
-            terminalState: "new-intent-required",
-            terminalReason: "not-committed",
-          };
-          const canonical = await persistTerminalCreateOperation(terminalOperation);
-          if (canonical && canonical.operationId !== operation.operationId) {
-            setError(uk
-              ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-              : "Another tab already replaced this draft. Check the current operation before continuing.");
-            return;
-          }
-          setError(uk
-            ? "Опір вправи змінився до збереження. Сесію оновлено; чернетку збережено. Натисніть «Створити знову», щоб повторити як новий запит."
-            : "The exercise resistance changed before the set was saved. The session was refreshed and the draft kept. Choose “Create again” to submit a new intent.");
+          await readAuthoritativeSessionAfterUnknownWrite();
+          await keepDraftForNewIntent(operation, "not-committed", messages.resistanceChanged);
           return;
         }
         setPendingCreateOperation(operation);
         setDraft(operation.draft as ReturnType<typeof emptySetDraft>);
-        setError(uk
-          ? "Операція конфліктує з поточним станом підходу. Чернетку збережено; результат не позначено як успішний."
-          : "The operation conflicts with the current set state. Your draft is saved and was not marked successful.");
+        setError(messages.conflict);
         return;
       }
       const saved = await readSetCreateResult(operation);
@@ -595,34 +491,11 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     () => void retryPendingSetCreate(),
   );
 
-  useEffect(() => {
-    if (finishOffer) {
-      restoreFinishOfferFocusRef.current = false;
-      const activeElement = document.activeElement;
-      finishOfferOpenerRef.current = activeElement instanceof HTMLElement
-        && activeElement !== document.body
-        && activeElement !== document.documentElement
-        && !activeElement.matches(":disabled")
-        ? activeElement
-        : null;
-      finishOfferKeepTrainingRef.current?.focus();
-      return;
-    }
-    if (restoreFinishOfferFocusRef.current) {
-      restoreFinishOfferFocusRef.current = false;
-      if (finishOfferOpenerRef.current?.isConnected) finishOfferOpenerRef.current.focus();
-      else document.querySelector<HTMLElement>("[data-finish-focus-target]")?.focus();
-      finishOfferOpenerRef.current = null;
-    }
-  }, [finishOffer]);
-
   function goToNeighbor(delta: -1 | 1) {
     const nextId = neighborExerciseId(exercises, focusedExerciseId, delta);
     if (nextId == null) return;
     setFocusedExerciseId(nextId);
-    setEditingSetId(null);
-    setAdditionalLoadDirtySetId(null);
-    setDraft(emptySetDraft());
+    clearSetForm();
     setMenuOpen(false);
     setError(null);
   }
@@ -663,175 +536,21 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         : "The previous set is not recorded yet. Wait or choose “Check status”.");
       return;
     }
-    const reps = Number(draft.reps);
-    if (!Number.isFinite(reps) || reps < 1) {
-      setError(uk ? "Вкажіть кількість повторень." : "Enter reps.");
+    const editingSet = current.sets.find((set) => set.id === editingSetId) ?? null;
+    const checked = buildSetDraftPayload({
+      exercise: current,
+      editingSet,
+      draft,
+      additionalLoadTouched: additionalLoadDirtySetId === editingSetId,
+      clearOtherLoads: true,
+      uk,
+    });
+    if (!checked.ok) {
+      setError(checked.message);
       return;
     }
-    const payload: Record<string, unknown> = {
-      reps,
-      comment: draft.comment.trim() ? draft.comment.trim() : null,
-      rir: draft.rir.trim() === "" ? null : Number(draft.rir),
-    };
-    if (draft.asymmetricRepsEnabled) {
-      const left = Number(draft.leftReps);
-      const right = Number(draft.rightReps);
-      if (!Number.isInteger(left) || left < 0 || !Number.isInteger(right) || right < 0 || left + right === 0) {
-        setError(uk ? "Вкажіть цілі повтори для обох сторін." : "Enter whole-number reps for each side.");
-        return;
-      }
-    }
-    const editingSet = current.sets.find((set) => set.id === editingSetId);
-    const parsedExistingOverride = setExecutionOverrideReadSchema.safeParse(editingSet?.loadAccountingOverride);
-    const originalOverride = parsedExistingOverride.success ? parsedExistingOverride.data : null;
-    const originalAdditionalLoadKg = originalOverride?.additionalLoadKg;
-    let additionalLoadKg: number | undefined;
-    let additionalLoadChanged = false;
-    if (current.resistanceType === RESISTANCE.BODYWEIGHT) {
-      let requestedAdditionalLoadKg: number | undefined;
-      if (draft.additionalLoadKg.trim() !== "") {
-        const parsedAdditionalLoadKg = parseTrainingDecimal(draft.additionalLoadKg);
-        if (!Number.isFinite(parsedAdditionalLoadKg) || parsedAdditionalLoadKg < 0) {
-          setError(uk
-            ? "Додаткове обтяження має бути скінченним невід’ємним числом."
-            : "Additional load must be a finite non-negative number.");
-          return;
-        }
-        requestedAdditionalLoadKg = parsedAdditionalLoadKg;
-      }
-      additionalLoadChanged = (editingSetId === null || additionalLoadDirtySetId === editingSetId)
-        && requestedAdditionalLoadKg !== originalAdditionalLoadKg;
-      if (additionalLoadChanged && requestedAdditionalLoadKg !== undefined
-          && requestedAdditionalLoadKg > TRAINING_LIMITS.maxLoadKg) {
-        setError(uk
-          ? `Максимальне додаткове обтяження — ${TRAINING_LIMITS.maxLoadKg} кг.`
-          : `Maximum additional load is ${TRAINING_LIMITS.maxLoadKg} kg.`);
-        return;
-      }
-      if (additionalLoadChanged) additionalLoadKg = requestedAdditionalLoadKg;
-    }
-    if (current.resistanceType === RESISTANCE.ASSISTANCE) {
-      const assistanceText = draft.assistanceLoadKgSigned.trim();
-      const requestedAssistance = assistanceText === "" ? undefined : parseTrainingDecimal(assistanceText);
-      if (requestedAssistance !== undefined
-          && (!Number.isFinite(requestedAssistance) || requestedAssistance > 0
-            || Math.abs(requestedAssistance) > TRAINING_LIMITS.maxLoadKg)) {
-        setError(uk
-          ? `Допомога має бути числом від −${TRAINING_LIMITS.maxLoadKg} до 0 кг.`
-          : `Assistance must be a value from −${TRAINING_LIMITS.maxLoadKg} to 0 kg.`);
-        return;
-      }
-      const rawOverride = editingSet?.loadAccountingOverride;
-      const existingV2 = rawOverride == null ? null : setExecutionOverrideV2Schema.safeParse(rawOverride);
-      if (rawOverride != null && !existingV2?.success) {
-        setError(uk
-          ? "Неможливо безпечно змінити старий запис допомоги. Збережені значення залишено без змін."
-          : "This legacy assistance entry cannot be safely changed. Its saved value was left unchanged.");
-        return;
-      }
-      const nextOverride: Record<string, unknown> = existingV2?.success ? { ...existingV2.data } : { schemaVersion: 2 };
-      if (draft.asymmetricRepsEnabled) nextOverride.reps = {
-        kind: "asymmetric-per-side", left: Number(draft.leftReps), right: Number(draft.rightReps),
-      };
-      else delete nextOverride.reps;
-      if (requestedAssistance === undefined) delete nextOverride.assistanceLoadKgSigned;
-      else nextOverride.assistanceLoadKgSigned = requestedAssistance;
-      const validated = setExecutionOverrideV2Schema.safeParse(nextOverride);
-      if (!validated.success) {
-        setError(uk ? "Не вдалося перевірити допомогу для цього підходу." : "Could not validate assistance for this set.");
-        return;
-      }
-      const hasData = validated.data.assistanceLoadKgSigned !== undefined || validated.data.reps !== undefined;
-      const nextRaw = hasData ? validated.data : null;
-      if (JSON.stringify(nextRaw) !== JSON.stringify(rawOverride ?? null)) payload.loadAccountingOverride = nextRaw;
-    }
-    if (current.resistanceType !== RESISTANCE.ASSISTANCE && additionalLoadChanged && editingSet?.loadAccountingOverride != null && !parsedExistingOverride.success) {
-      setError(uk
-        ? "Не вдалося безпечно зберегти попередні налаштування цього підходу."
-        : "Could not safely preserve this set's existing accounting settings.");
-      return;
-    }
-    if (current.resistanceType !== RESISTANCE.ASSISTANCE && draft.asymmetricRepsEnabled && editingSet && editingSet.loadAccountingOverride != null && !parsedExistingOverride.success) {
-      setError(uk ? "Не вдалося безпечно зберегти попередні налаштування цього підходу." : "Could not safely preserve this set's existing accounting settings.");
-      return;
-    }
-    const originalAsymmetricReps = originalOverride?.reps;
-    const asymmetricChanged = draft.asymmetricRepsEnabled
-      ? !originalAsymmetricReps
-        || originalAsymmetricReps.left !== Number(draft.leftReps)
-        || originalAsymmetricReps.right !== Number(draft.rightReps)
-      : originalAsymmetricReps !== undefined;
-    if (current.resistanceType !== RESISTANCE.ASSISTANCE && (asymmetricChanged || additionalLoadChanged)) {
-      const override = originalOverride ? { ...originalOverride } : {};
-      if (draft.asymmetricRepsEnabled) {
-        override.reps = {
-          kind: "asymmetric-per-side",
-          left: Number(draft.leftReps),
-          right: Number(draft.rightReps),
-        };
-      } else {
-        delete override.reps;
-      }
-      if (current.resistanceType === RESISTANCE.BODYWEIGHT) {
-        if (additionalLoadChanged) {
-          if (additionalLoadKg !== undefined) override.additionalLoadKg = additionalLoadKg;
-          else delete override.additionalLoadKg;
-        }
-      }
-      const validatedOverride = setExecutionOverrideWriteSchema.safeParse(override);
-      if (!validatedOverride.success) {
-        const assistanceConflict = validatedOverride.error.issues.some((issue) => issue.path.includes("assistanceLoadKg"));
-        setError(assistanceConflict
-          ? (uk
-            ? "Підхід не може одночасно мати додаткове обтяження та допомогу."
-            : "A set cannot have both additional load and assistance.")
-          : (uk
-            ? "Не вдалося перевірити налаштування обліку цього підходу."
-            : "Could not validate this set's accounting settings."));
-        return;
-      }
-      const nextOverrideValue = Object.keys(validatedOverride.data).length > 0 ? validatedOverride.data : null;
-      const originalOverrideValue = originalOverride && Object.keys(originalOverride).length > 0 ? originalOverride : null;
-      if (JSON.stringify(nextOverrideValue) !== JSON.stringify(originalOverrideValue)) {
-        payload.loadAccountingOverride = nextOverrideValue;
-      }
-    }
-    if (payload.rir !== null) {
-      if (!Number.isInteger(payload.rir) || (payload.rir as number) < 0 || (payload.rir as number) > 10) {
-        setError(uk ? "RIR має бути цілим числом від 0 до 10." : "RIR must be an integer from 0 to 10.");
-        return;
-      }
-    }
-    if (current.resistanceType === RESISTANCE.EXTERNAL_WEIGHT) {
-      const weightKg = parseTrainingDecimal(draft.weightKg);
-      if (!Number.isFinite(weightKg) || weightKg < 0) {
-        setError(uk ? "Вкажіть вагу (кг)." : "Enter weight (kg).");
-        return;
-      }
-      payload.weightKg = weightKg;
-      payload.bandNominalResistanceKg = null;
-    } else if (current.resistanceType === RESISTANCE.RESISTANCE_BAND) {
-      const isUnspecified = draft.bandNominalResistanceKg.trim() === ""
-        && bandResistanceMayBeUnspecified(current.stableKey);
-      const band = isUnspecified ? null : parseTrainingDecimal(draft.bandNominalResistanceKg);
-      if (!isUnspecified && (!Number.isFinite(band) || band! < 0)) {
-        setError(resistanceRequiredMessage(uk, current.stableKey, current.snapshotExerciseName));
-        return;
-      }
-      payload.bandNominalResistanceKg = band;
-      payload.weightKg = null;
-    } else {
-      payload.weightKg = null;
-      payload.bandNominalResistanceKg = null;
-    }
+    const payload = checked.payload;
     const adding = editingSetId === null;
-    const lastExercise = exerciseIndex >= exercises.length - 1;
-    const completedPlannedExercise = adding
-      && current.origin === "PLANNED"
-      && current.plannedSets > 0
-      && current.sets.length + 1 >= current.plannedSets
-      && current.sets.length < current.plannedSets;
-
     saveInFlightRef.current = true;
     detailRequestIdRef.current += 1;
     setBusy(true);
@@ -875,32 +594,14 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         const apiError = await readApiError(response, uk);
         if (adding && createOperation) {
           if (response.status === 409) {
-            const code = createConflictCode;
-            if (code === "training_concurrent_mutation") {
-              const authoritative = await readAuthoritativeSessionAfterUnknownWrite();
-              if (authoritative) setSession(authoritative);
-              const terminalOperation: StoredSetCreateOperation = {
-                ...createOperation,
-                terminalState: "new-intent-required",
-                terminalReason: "not-committed",
-              };
-              const canonical = await persistTerminalCreateOperation(terminalOperation);
-              if (canonical && canonical.operationId !== createOperation.operationId) {
-                setError(uk
-                  ? "Інша вкладка вже замінила цю чернетку. Перевірте поточну операцію перед продовженням."
-                  : "Another tab already replaced this draft. Check the current operation before continuing.");
-                return;
-              }
-              setError(uk
-                ? "Опір вправи змінився до збереження. Сесію оновлено; чернетку збережено. Натисніть «Створити знову», щоб повторити як новий запит."
-                : "The exercise resistance changed before the set was saved. The session was refreshed and the draft kept. Choose “Create again” to submit a new intent.");
+            if (createConflictCode === "training_concurrent_mutation") {
+              await readAuthoritativeSessionAfterUnknownWrite();
+              await keepDraftForNewIntent(createOperation, "not-committed", messages.resistanceChanged);
               return;
             }
             setPendingCreateOperation(createOperation);
             setDraft(createOperation.draft as ReturnType<typeof emptySetDraft>);
-            setError(uk
-              ? "Операція конфліктує з поточним станом підходу. Чернетку збережено; результат не позначено як успішний."
-              : "The operation conflicts with the current set state. Your draft is saved and was not marked successful.");
+            setError(messages.conflict);
             return;
           }
           if (response.status === 400) {
@@ -920,27 +621,10 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           return;
         }
         if (response.status === 409 || response.status >= 500) {
-          const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS);
-          if (detail.ok) {
-            const body = await detail.json() as { session: StrengthSessionDto };
-            setSession(body.session);
-            const refreshedExercise = body.session.exercises.find((exercise) => exercise.id === current.id);
-            const candidates = refreshedExercise?.sets ?? [];
-            const persisted = candidates.find((set) => set.id === editingSetId
-                && set.updatedAt !== editingSet?.updatedAt
-                && setMatchesSavePayload(set, payload)) ?? null;
-            if (persisted) {
-              setDraft(emptySetDraft());
-              setEditingSetId(null);
-              setAdditionalLoadDirtySetId(null);
-              if (shouldAutoAdvanceAfterSet({ enabled: session.autoAdvanceExercises === true, adding, exerciseOrigin: current.origin, plannedSets: current.plannedSets, previousSetCount: current.sets.length, isLastExercise: lastExercise })) {
-                setAutoAdvanceNonce((value) => value + 1);
-              } else if (completedPlannedExercise && lastExercise && !finishOfferedRef.current) {
-                finishOfferedRef.current = true;
-                setFinishOffer(true);
-              }
-              return;
-            }
+          const fresh = await readAuthoritativeSessionAfterUnknownWrite();
+          if (editStored(fresh, current.id, editingSet, payload)) {
+            clearSetForm();
+            return;
           }
         }
         setError(apiError);
@@ -958,62 +642,28 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         ...previous,
         exercises: previous.exercises.map((exercise) => exercise.id !== current.id ? exercise : {
           ...exercise,
-          sets: adding
-            ? [...exercise.sets.filter((set) => set.id !== body.set.id), body.set]
-            : exercise.sets.map((set) => set.id === body.set.id ? body.set : set),
+          sets: exercise.sets.map((set) => set.id === body.set.id ? body.set : set),
         }),
       } : previous);
-      setDraft(emptySetDraft());
-      setEditingSetId(null);
-      setAdditionalLoadDirtySetId(null);
-      if (shouldAutoAdvanceAfterSet({ enabled: session.autoAdvanceExercises === true, adding, exerciseOrigin: current.origin, plannedSets: current.plannedSets, previousSetCount: current.sets.length, isLastExercise: lastExercise })) {
-        setAutoAdvanceNonce((value) => value + 1);
-      } else if (completedPlannedExercise && lastExercise && !finishOfferedRef.current) {
-        finishOfferedRef.current = true;
-        setFinishOffer(true);
-      }
+      clearSetForm();
     } catch {
-      try {
-        const detail = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS);
-        if (detail.ok) {
-          const body = await detail.json() as { session: StrengthSessionDto };
-          setSession(body.session);
-          const refreshedExercise = body.session.exercises.find((exercise) => exercise.id === current.id);
-          const candidates = refreshedExercise?.sets ?? [];
-          const persisted = candidates.find((set) => set.id === editingSetId
-              && set.updatedAt !== editingSet?.updatedAt
-              && setMatchesSavePayload(set, payload)) ?? null;
-          if (persisted) {
-            setDraft(emptySetDraft());
-            setEditingSetId(null);
-            setAdditionalLoadDirtySetId(null);
-            if (shouldAutoAdvanceAfterSet({ enabled: session.autoAdvanceExercises === true, adding, exerciseOrigin: current.origin, plannedSets: current.plannedSets, previousSetCount: current.sets.length, isLastExercise: lastExercise })) {
-              setAutoAdvanceNonce((value) => value + 1);
-            } else if (completedPlannedExercise && lastExercise && !finishOfferedRef.current) {
-              finishOfferedRef.current = true;
-              setFinishOffer(true);
-            }
-            return;
-          }
-        }
-      } catch {
-        // Keep the draft and never repeat the mutation automatically.
+      const fresh = await readAuthoritativeSessionAfterUnknownWrite();
+      if (editStored(fresh, current.id, editingSet, payload)) {
+        clearSetForm();
+        return;
       }
-      if (adding) {
-        if (createOperation) {
-          const saved = await readSetCreateResult(createOperation);
-          if (saved === "TOMBSTONED" || saved === "REJECTED") return;
-          if (saved) {
-            await applyCreatedSet(createOperation, saved);
-            return;
-          }
-        }
-        if (createOperation) {
-          setPendingCreateOperation(createOperation);
-          setDraft(createOperation.draft as ReturnType<typeof emptySetDraft>);
-          setError(waitingSetMessage(uk));
+      // Otherwise keep the draft and never repeat the mutation automatically.
+      if (createOperation) {
+        const saved = await readSetCreateResult(createOperation);
+        if (saved === "TOMBSTONED" || saved === "REJECTED") return;
+        if (saved) {
+          await applyCreatedSet(createOperation, saved);
           return;
         }
+        setPendingCreateOperation(createOperation);
+        setDraft(createOperation.draft as ReturnType<typeof emptySetDraft>);
+        setError(waitingSetMessage(uk));
+        return;
       }
       setError(uk
         ? "Не вдалося підтвердити збереження підходу. Перевірте сесію перед повторною спробою."
@@ -1024,87 +674,8 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     }
   }
 
-  function closeExercisePicker() {
-    exercisePickerRequestIdRef.current += 1;
-    setLoadingExerciseCatalog(false);
-    setExercisePickerError(null);
-    updateExercisePickerUrl({ [EXERCISE_PICKER_URL_PARAMS.open]: null });
-  }
-
-  function openExercisePicker() {
-    setExercisePickerError(null);
-    const requestedExercise = resolveExercisePickerMovement(
-      exerciseCatalog,
-      new URL(window.location.href).searchParams.get(EXERCISE_PICKER_URL_PARAMS.movement),
-    );
-    setCatalogExerciseId(requestedExercise ? requestedExercise.id : "");
-    openExercisePickerUrl();
-  }
-
-  useEffect(() => {
-    if (!exercisePickerOpen || exerciseCatalog.length > 0 || exercisePickerError) return;
-    const requestId = ++exercisePickerRequestIdRef.current;
-    void (async () => {
-      try {
-        const response = await fetchWithTrainingTimeout("/api/v1/training/exercises", { cache: "no-store" });
-        if (!response.ok) {
-          const message = await readApiError(response, uk);
-          if (!isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) return;
-          setExercisePickerError(message);
-          return;
-        }
-        const body = await response.json() as { exercises: ExerciseCatalogDto[] };
-        if (!isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) return;
-        setExerciseCatalog(body.exercises);
-        const requestedExercise = resolveExercisePickerMovement(
-          body.exercises,
-          new URL(window.location.href).searchParams.get(EXERCISE_PICKER_URL_PARAMS.movement),
-        );
-        setCatalogExerciseId(requestedExercise ? requestedExercise.id : "");
-      } catch {
-        if (!isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) return;
-        setExercisePickerError(uk ? "Не вдалося завантажити каталог вправ." : "Could not load the exercise catalog.");
-      } finally {
-        if (isLatestSessionRequest(requestId, exercisePickerRequestIdRef.current)) setLoadingExerciseCatalog(false);
-      }
-    })();
-  }, [exercisePickerError, exercisePickerOpen, exerciseCatalog.length, uk]);
-
-  function closeFinishOffer() {
-    restoreFinishOfferFocusRef.current = true;
-    setFinishOffer(false);
-  }
-
-  function handleFinishOfferKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      closeFinishOffer();
-      return;
-    }
-    if (event.key !== "Tab") return;
-    const dialog = event.currentTarget;
-    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    )).filter((element) => !element.closest("[hidden]"));
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    const first = focusable[0]!;
-    const last = focusable[focusable.length - 1]!;
-    if (event.shiftKey && (document.activeElement === first || !dialog.contains(document.activeElement))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && (document.activeElement === last || !dialog.contains(document.activeElement))) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
   async function addCatalogExercise() {
-    if (!session || typeof catalogExerciseId !== "number") return;
+    if (!session || picker.selectedId === null) return;
     setBusy(true);
     setError(null);
     try {
@@ -1113,7 +684,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          catalogId: catalogExerciseId,
+          catalogId: picker.selectedId,
           plannedSets: session.programId === null ? 0 : 3,
         }),
       });
@@ -1125,8 +696,8 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       setSession(body.session);
       const added = body.session.exercises.find((exercise) => !beforeIds.has(exercise.id));
       setFocusedExerciseId(added?.id ?? body.session.exercises[0]?.id ?? null);
-      closeExercisePicker();
-      setCatalogExerciseId("");
+      picker.close();
+      picker.select(null);
     } catch {
       const current = await readAuthoritativeSessionAfterUnknownWrite();
       setError(current
@@ -1137,67 +708,6 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     } finally {
       setBusy(false);
     }
-  }
-
-  async function applyExerciseMutation(path: string, init: RequestInit): Promise<boolean> {
-    if (!session || busy || saveInFlightRef.current) return false;
-    setBusy(true);
-    setError(null);
-    try {
-      const response = await fetchWithTrainingTimeout(path, {
-        ...init,
-        headers: { "content-type": "application/json" },
-      });
-      if (!response.ok) {
-        setError(await readApiError(response, uk));
-        return false;
-      }
-      const body = await response.json() as { session: StrengthSessionDto };
-      setSession(body.session);
-      return true;
-    } catch {
-      const authoritative = await readAuthoritativeSessionAfterUnknownWrite();
-      setError(authoritative
-        ? (uk
-          ? "Не вдалося підтвердити зміну. Сесію оновлено; перевірте її перед повтором."
-          : "Could not confirm the change. The latest session is loaded; check it before trying again.")
-        : (uk ? "Не вдалося підтвердити зміну." : "Could not confirm the change."));
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function savePlannedSets() {
-    if (!session || !current || pendingCreateOperation) return;
-    // Transient draft: blank is never coerced to 0; a planned count is a whole number 1–50.
-    const planned = plannedSetsDraft.trim() === "" ? Number.NaN : Number(plannedSetsDraft);
-    if (!Number.isInteger(planned) || planned < 1 || planned > 50) {
-      setError(uk
-        ? "Кількість підходів має бути цілим числом від 1 до 50."
-        : "Planned sets must be a whole number from 1 to 50.");
-      return;
-    }
-    const saved = await applyExerciseMutation(
-      `/api/v1/training/sessions/${session.id}/exercises/${current.id}`,
-      { method: "PATCH", body: JSON.stringify({ plannedSets: planned }) },
-    );
-    if (saved) setExerciseDialog(null);
-  }
-
-  async function moveCurrentExercise(delta: -1 | 1) {
-    if (!session || !current || pendingCreateOperation) return;
-    const ids = exercises.map((exercise) => exercise.id);
-    const index = ids.indexOf(current.id);
-    const target = index + delta;
-    if (index < 0 || target < 0 || target >= ids.length) return;
-    const nextIds = ids.slice();
-    const [moved] = nextIds.splice(index, 1);
-    nextIds.splice(target, 0, moved!);
-    await applyExerciseMutation(
-      `/api/v1/training/sessions/${session.id}/exercises`,
-      { method: "PATCH", body: JSON.stringify({ exerciseIds: nextIds }) },
-    );
   }
 
   async function deleteSet(setId: number) {
@@ -1234,38 +744,19 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   }
 
   function beginEdit(set: StrengthSetDto) {
-    const parsedOverride = setExecutionOverrideReadSchema.safeParse(set.loadAccountingOverride);
-    const asymmetricReps = parsedOverride.success ? parsedOverride.data.reps : undefined;
     setAdditionalLoadDirtySetId(null);
     setEditingSetId(set.id);
-    setDraft({
-      reps: String(set.reps),
-      asymmetricRepsEnabled: asymmetricReps !== undefined,
-      leftReps: asymmetricReps ? String(asymmetricReps.left) : "",
-      rightReps: asymmetricReps ? String(asymmetricReps.right) : "",
-      weightKg: set.weightKg === null ? "" : String(set.weightKg),
-      additionalLoadKg: parsedOverride.success && parsedOverride.data.additionalLoadKg !== undefined
-        ? String(parsedOverride.data.additionalLoadKg)
-        : "",
-      assistanceLoadKgSigned: signedAssistanceForUi(set.loadAccountingOverride) === undefined
-        ? "" : String(signedAssistanceForUi(set.loadAccountingOverride)),
-      bandNominalResistanceKg: set.bandNominalResistanceKg === null
-        ? ""
-        : String(set.bandNominalResistanceKg),
-      rir: set.rir === null ? "" : String(set.rir),
-      comment: set.comment ?? "",
-    });
+    setDraft(draftOfStoredSet(set));
   }
 
   async function finishSession(skipConfirm = false) {
     if (!session || finishInFlightRef.current || !session.exercises.some((exercise) => exercise.sets.length > 0)) return;
     if (!skipConfirm) {
-      setFinishOffer(true);
+      finishOffer.offer();
       return;
     }
     finishInFlightRef.current = true;
-    if (finishOffer) restoreFinishOfferFocusRef.current = true;
-    setFinishOffer(false);
+    finishOffer.close();
     setBusy(true);
     setError(null);
     const completedReturnHref = (): string => {
@@ -1353,6 +844,12 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     }
   }
 
+  /** After a cancel with an unknown outcome: the session is gone or already cancelled. */
+  async function sessionLeftActive(): Promise<boolean> {
+    const stored = await readAuthoritativeSessionAfterUnknownWrite();
+    return stored === null || stored?.status === SESSION_STATUS.CANCELLED;
+  }
+
   async function cancelSession() {
     if (!session) return;
     if (!window.confirm(
@@ -1373,38 +870,18 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
           router.push(returnHref);
           return;
         }
-        if (response.status >= 500) {
-          const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS).catch(() => null);
-          if (current?.status === 404) {
-            router.push(returnHref);
-            return;
-          }
-          if (current?.ok) {
-            const body = await current.json() as { session: StrengthSessionDto };
-            setSession(body.session);
-            if (body.session.status === SESSION_STATUS.CANCELLED) {
-              router.push(returnHref);
-              return;
-            }
-          }
+        if (response.status >= 500 && await sessionLeftActive()) {
+          router.push(returnHref);
+          return;
         }
         setError(await readApiError(response, uk));
         return;
       }
       router.push(returnHref);
     } catch {
-      const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS).catch(() => null);
-      if (current?.status === 404) {
+      if (await sessionLeftActive()) {
         router.push(returnHref);
         return;
-      }
-      if (current?.ok) {
-        const body = await current.json() as { session: StrengthSessionDto };
-        setSession(body.session);
-        if (body.session.status === SESSION_STATUS.CANCELLED) {
-          router.push(returnHref);
-          return;
-        }
       }
       setError(uk ? "Не вдалося підтвердити скасування тренування." : "Could not confirm whether the workout was cancelled.");
     } finally {
@@ -1424,39 +901,23 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
     try {
       const response = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { method: "DELETE" });
       if (!response.ok) {
-        if (response.status >= 500 || response.status === 404) {
-          const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" })
-            .catch(() => null);
-          if (current?.status === 404) {
-            router.push(returnHref);
-            return;
-          }
-          if (current?.ok) {
-            const body = await current.json() as { session: StrengthSessionDto };
-            setSession(body.session);
-          }
+        if ((response.status >= 500 || response.status === 404) && await readAuthoritativeSessionAfterUnknownWrite() === null) {
+          router.push(returnHref);
+          return;
         }
         setError(await readApiError(response, uk));
         return;
       }
       router.push(returnHref);
     } catch {
-      const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" })
-        .catch(() => null);
-      if (current?.status === 404) router.push(returnHref);
-      else {
-        if (current?.ok) {
-          const body = await current.json() as { session: StrengthSessionDto };
-          setSession(body.session);
-        }
-        setError(uk ? "Не вдалося підтвердити видалення скасованого тренування." : "Could not confirm the cancelled workout deletion.");
-      }
+      if (await readAuthoritativeSessionAfterUnknownWrite() === null) router.push(returnHref);
+      else setError(uk ? "Не вдалося підтвердити видалення скасованого тренування." : "Could not confirm the cancelled workout deletion.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function matchWorkout(input: { workoutId: number | null } | { action: "resume-pending" }) {
+  async function matchWorkout(input: SessionMatchInput) {
     if (!session) return;
     const resumingPending = "action" in input;
     setBusy(true);
@@ -1473,11 +934,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       }
       await load();
     } catch {
-      const current = await fetchWithTrainingTimeout(`/api/v1/training/sessions/${session.id}`, { cache: "no-store" }, SESSION_RECONCILIATION_TIMEOUT_MS).catch(() => null);
-      if (current?.ok) {
-        const body = await current.json() as { session: StrengthSessionDto };
-        setSession(body.session);
-      }
+      await readAuthoritativeSessionAfterUnknownWrite();
       setError(uk
         ? resumingPending
           ? "Не вдалося повернути сесію до очікування Garmin. Поточний стан оновлено."
@@ -1489,6 +946,23 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
       setBusy(false);
     }
   }
+
+  const pickerDialog = picker.open && (
+    <ExercisePicker
+      open
+      exercises={picker.catalog}
+      uk={uk}
+      selectedId={picker.selectedId}
+      loading={picker.catalog.length === 0 && !picker.error}
+      busy={busy}
+      error={picker.error}
+      onSelect={(exercise) => picker.select(exercise.id)}
+      onConfirm={() => void addCatalogExercise()}
+      onClose={picker.close}
+      onRetry={picker.retry}
+      confirmLabel={uk ? "Додати вправу" : "Add exercise"}
+    />
+  );
 
   if (loading) {
     return (
@@ -1510,61 +984,18 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
 
   if (session.status === SESSION_STATUS.ACTIVE && !current) {
     return (
-      <main className={`${styles.page} ${styles.sessionDetailPage} ${styles.workoutShell}`}>
-        <div inert={exercisePickerOpen}><TrainingSubpageNav uk={uk} /></div>
-        <header className={styles.unifiedHeader} inert={exercisePickerOpen}>
-          <div className={styles.headerTitleGroup}>
-            <MovementBarbellIcon title={uk ? "Активне вільне тренування" : "Active free workout"} />
-            <div className={styles.headerTitleBlock}>
-              <div className={styles.liveBannerMeta}>
-                <WorkspaceModePill mode="live" uk={uk} />
-                <p className={styles.eyebrow}>{uk ? "Активне тренування" : "Active workout"}</p>
-              </div>
-              <h1>{trainingSessionTitle(session.programName, uk)}</h1>
-              <p className={styles.subpageSubtitle}>
-                {uk ? "Додавайте вправи з каталогу — тренування збережеться автоматично." : "Add exercises from the catalog — the workout is saved automatically."}
-              </p>
-            </div>
-          </div>
-          <Link className={styles.headerSubtleLink} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
-        </header>
-        {error && <div className={styles.errorBanner} role="alert" inert={exercisePickerOpen}>{error}</div>}
-        <section className={styles.panel} inert={exercisePickerOpen}>
-          <div className={styles.panelBody}>
-            <div className={styles.denseCardActions} inert={exercisePickerOpen}>
-              <button className={styles.liveSave} type="button" disabled={busy} onClick={() => void openExercisePicker()}>
-                {uk ? "Додати вправу" : "Add exercise"}
-              </button>
-              {hasLoggedSet && (
-                <button className={styles.liveSecondary} type="button" disabled={busy} onClick={() => void finishSession()}>
-                  {uk ? "Завершити тренування" : "Finish workout"}
-                </button>
-              )}
-              <button className={styles.editMenuDanger} type="button" disabled={busy} onClick={() => void cancelSession()}>
-                {uk ? "Скасувати тренування" : "Cancel workout"}
-              </button>
-            </div>
-          </div>
-        </section>
-        {exercisePickerOpen && (
-          <ExercisePicker
-            open
-            exercises={exerciseCatalog}
-            uk={uk}
-            selectedId={typeof catalogExerciseId === "number" ? catalogExerciseId : null}
-            loading={loadingExerciseCatalog || (exercisePickerOpen && exerciseCatalog.length === 0 && !exercisePickerError)}
-            busy={busy}
-            error={exercisePickerError}
-            onSelect={(exercise) => {
-              setCatalogExerciseId(exercise.id);
-            }}
-            onConfirm={() => void addCatalogExercise()}
-            onClose={closeExercisePicker}
-            onRetry={() => setExercisePickerError(null)}
-            confirmLabel={uk ? "Додати вправу" : "Add exercise"}
-          />
-        )}
-      </main>
+      <EmptyLiveSessionView
+        title={trainingSessionTitle(session.programName, uk)}
+        hasLoggedSet={hasLoggedSet}
+        busy={busy}
+        error={error}
+        uk={uk}
+        returnHref={returnHref}
+        pickerDialog={pickerDialog}
+        onAddExercise={picker.show}
+        onFinish={() => void finishSession()}
+        onCancel={() => void cancelSession()}
+      />
     );
   }
 
@@ -1595,7 +1026,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         clockEndedAt={session.webEndedAt}
         clockTicking
         autoAdvanceNonce={autoAdvanceNonce}
-        inertBackground={exercisePickerOpen || finishOffer}
+        inertBackground={picker.open || finishOffer.open}
         menuOpen={menuOpen}
         onToggleMenu={() => setMenuOpen((value) => !value)}
         onCloseMenu={() => setMenuOpen(false)}
@@ -1669,9 +1100,7 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         onSaveSet={() => void saveSet()}
         onBeginEditSet={beginEdit}
         onCancelEditSet={() => {
-          setEditingSetId(null);
-          setAdditionalLoadDirtySetId(null);
-          setDraft(emptySetDraft());
+          clearSetForm();
         }}
         onDeleteSet={(setId) => void deleteSet(setId)}
         trailingAction={hasLoggedSet && isLast ? (
@@ -1686,134 +1115,16 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
         ) : null}
         finishDialog={(
           <>
-          {exercisePickerOpen && (
-            <ExercisePicker
-              open
-              exercises={exerciseCatalog}
-              uk={uk}
-              selectedId={typeof catalogExerciseId === "number" ? catalogExerciseId : null}
-              loading={loadingExerciseCatalog || (exercisePickerOpen && exerciseCatalog.length === 0 && !exercisePickerError)}
+          {pickerDialog}
+          {finishOffer.open && (
+            <FinishOfferDialog
+              completion={completion}
               busy={busy}
-              error={exercisePickerError}
-              onSelect={(exercise) => {
-                setCatalogExerciseId(exercise.id);
-              }}
-              onConfirm={() => void addCatalogExercise()}
-              onClose={closeExercisePicker}
-              onRetry={() => setExercisePickerError(null)}
-              confirmLabel={uk ? "Додати вправу" : "Add exercise"}
+              uk={uk}
+              keepTrainingRef={finishOffer.keepTrainingRef}
+              onKeepTraining={finishOffer.close}
+              onFinish={() => void finishSession(true)}
             />
-          )}
-          {exerciseDialog !== null && current && (
-            <div
-              className={styles.workoutFinishDialog}
-              role="presentation"
-              onKeyDown={(event) => {
-                if (event.key !== "Escape") return;
-                event.preventDefault();
-                event.stopPropagation();
-                setExerciseDialog(null);
-              }}
-            >
-              <div className={styles.workoutFinishCard} role="dialog" aria-modal="true" aria-labelledby="exercise-dialog-title" tabIndex={-1}>
-                {exerciseDialog === "plannedSets" ? (
-                  <>
-                    <h2 id="exercise-dialog-title">{uk ? "Заплановані підходи" : "Planned sets"}</h2>
-                    <p>{current.snapshotExerciseName}</p>
-                    <label className={styles.liveField}>
-                      <span>{uk ? "Кількість підходів" : "Planned sets"}</span>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={plannedSetsDraft}
-                        onChange={(event) => setPlannedSetsDraft(event.target.value)}
-                        disabled={busy}
-                      />
-                    </label>
-                    <div className={styles.editMenuActions}>
-                      <button type="button" className={styles.liveSecondary} onClick={() => setExerciseDialog(null)}>
-                        {uk ? "Скасувати" : "Cancel"}
-                      </button>
-                      <button type="button" className={styles.liveSave} disabled={busy} onClick={() => void savePlannedSets()}>
-                        {uk ? "Зберегти" : "Save"}
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <h2 id="exercise-dialog-title">{uk ? "Порядок вправ" : "Exercise order"}</h2>
-                    <p>{current.snapshotExerciseName}</p>
-                    <div className={styles.editMenuActions}>
-                      <button
-                        type="button"
-                        className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`}
-                        disabled={busy || exerciseIndex <= 0}
-                        onClick={() => void moveCurrentExercise(-1)}
-                      >
-                        {uk ? "← Вище" : "← Earlier"}
-                      </button>
-                      <button
-                        type="button"
-                        className={`${styles.liveSecondary} ${styles.exerciseOrderButton}`}
-                        disabled={busy || exerciseIndex >= exercises.length - 1}
-                        onClick={() => void moveCurrentExercise(1)}
-                      >
-                        {uk ? "Нижче →" : "Later →"}
-                      </button>
-                    </div>
-                    <div className={styles.editMenuActions}>
-                      <button type="button" className={styles.liveSave} onClick={() => setExerciseDialog(null)}>
-                        {uk ? "Готово" : "Done"}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          )}
-          {finishOffer && (
-          <div className={styles.workoutFinishDialog} role="presentation" onKeyDown={handleFinishOfferKeyDown}>
-            <div className={styles.workoutFinishCard} role="dialog" aria-modal="true" aria-labelledby="finish-offer-title" tabIndex={-1}>
-              <h2 id="finish-offer-title">
-                {uk ? "Завершити тренування?" : "Finish this workout?"}
-              </h2>
-              <p>
-                {completion.percent == null
-                  ? (uk ? "Немає запланованих підходів." : "No planned sets.")
-                  : (uk
-                    ? `Виконано ${completion.percent}% плану (${completion.loggedSets} / ${completion.plannedSets} підходів).`
-                    : `${completion.percent}% of the plan (${completion.loggedSets} / ${completion.plannedSets} sets).`)}
-              </p>
-              {completion.incompleteExercises.length > 0 && (
-                <>
-                  <p>{uk ? "Є вправи з меншою кількістю підходів, ніж у плані:" : "Some exercises have fewer sets than planned:"}</p>
-                  <ul>
-                    {completion.incompleteExercises.map((item) => (
-                      <li key={item.name}>{item.name}: {item.loggedSets}/{item.plannedSets}</li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              <div className={styles.workoutFinishActions}>
-                <button
-                  ref={finishOfferKeepTrainingRef}
-                  className={styles.liveSecondary}
-                  type="button"
-                  onClick={closeFinishOffer}
-                >
-                  {uk ? "Ще потренуюсь" : "Keep training"}
-                </button>
-                <button
-                  className={styles.liveSave}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void finishSession(true)}
-                >
-                  {uk ? "Завершити" : "Finish"}
-                </button>
-              </div>
-            </div>
-          </div>
           )}
           </>
         )}
@@ -1822,101 +1133,26 @@ export function SessionClient({ sessionId }: { sessionId: number }) {
   }
 
   return (
-    <main className={`${styles.page} ${styles.sessionDetailPage}`}>
-      <TrainingSubpageNav uk={uk} />
-
-      <header className={styles.unifiedHeader}>
-        <div className={styles.headerTitleGroup}>
-          <SessionTrophyIcon title={uk ? "Завершена силова сесія" : "Completed strength session"} />
-          <div className={styles.headerTitleBlock}>
-            <p className={styles.eyebrow}>{uk ? "Сесія щоденника" : "Diary session"}</p>
-            <h1>{trainingSessionTitle(session.programName, uk)}</h1>
-            <p className={styles.subpageSubtitle}>
-              {session.entryMode === "MANUAL_RETROSPECTIVE"
-                ? <span>{session.trainingLocalDate ?? "—"} · {uk ? "дата без часу" : "date only"}</span>
-                : <span>
-                  {formatDateTime(session.matchedWorkout?.startAt ?? session.webStartedAt, intlLocale)}
-                  {" · "}
-                  {formatDurationMinutes(
-                    session.matchedWorkout?.startAt ?? session.webStartedAt,
-                    session.matchedWorkout?.endAt ?? session.webEndedAt,
-                    intlLocale,
-                    uk,
-                  )}
-                </span>}
-              {completion.percent != null && (
-                <span className={planCompletionPillClass(completion.percent, styles)}>
-                  {uk
-                    ? `${completion.percent}% плану (${completion.loggedSets}/${completion.plannedSets})`
-                    : `${completion.percent}% of plan (${completion.loggedSets}/${completion.plannedSets})`}
-                </span>
-              )}
-            </p>
-            {completion.percent != null && <SessionCompletionBar percent={completion.percent} />}
-          </div>
-        </div>
-        <div className={styles.rowActions}>
-          {(session.status === SESSION_STATUS.COMPLETED || session.status === SESSION_STATUS.CANCELLED) && (
-            <Link className={styles.primaryButton} href={`/training/sessions/${session.id}/edit?exercise=${exerciseIndex + 1}&returnTo=${encodeURIComponent(sessionContextHref)}`}>
-              {uk ? "Редагувати" : "Edit"}
-            </Link>
-          )}
-          {session.status === SESSION_STATUS.CANCELLED && (
-            <button
-              className={styles.dangerButton}
-              type="button"
-              disabled={busy}
-              onClick={() => void deleteCancelledSession()}
-            >
-              {uk ? "Видалити" : "Delete"}
-            </button>
-          )}
-          <Link className={styles.headerSubtleLink} href={returnHref}>{uk ? "Назад" : "Back"}</Link>
-        </div>
-      </header>
-
-      {error && <div className={styles.errorBanner} role="alert">{error}</div>}
-
-      <div className={`${styles.stack} ${styles.sessionDetailStack}`}>
-        <SessionSourcesPanel
-          session={session}
-          uk={uk}
-          intlLocale={intlLocale}
-          sessionPace={sessionPace}
-          showWatch={watchEnabled}
-          energyReadError={energyReadError}
-          onRetryEnergyRead={() => { void load(true).then(() => setEnergyReadAttempt((value) => value + 1)); }}
-        />
-
-        <div className={styles.sessionDetailBody}>
-        {watchEnabled && <SessionMatchPanel
-          session={session}
-          candidates={candidates}
-          busy={busy}
-          uk={uk}
-          intlLocale={intlLocale}
-          onMatchWorkout={(workoutId) => void matchWorkout({ workoutId })}
-          onMarkUnmatched={() => void matchWorkout({ workoutId: null })}
-          onResumePending={() => void matchWorkout({ action: "resume-pending" })}
-        />}
-
-        <SessionExercisesPanel
-          exercises={exercises}
-          entryMode={session.entryMode}
-          uk={uk}
-          intlLocale={intlLocale}
-        />
-        </div>
-        <SessionAccountingPanel
-          session={session}
-          bodyweightHidden={!bodyweightWeighInCurrent}
-          uk={uk}
-          onMaterialize={() => void runAccountingAction("materialize")}
-          onRefresh={() => void runAccountingAction("refresh")}
-          refreshing={refreshingAccounting}
-          error={accountingError}
-        />
-      </div>
-    </main>
+    <CompletedSessionView
+      session={session}
+      exercises={exercises}
+      completion={completion}
+      candidates={candidates}
+      watchEnabled={watchEnabled}
+      bodyweightHidden={!bodyweightWeighInCurrent}
+      busy={busy}
+      error={error}
+      energyReadError={energyReadError}
+      accountingError={accountingError}
+      refreshingAccounting={refreshingAccounting}
+      uk={uk}
+      intlLocale={intlLocale}
+      returnHref={returnHref}
+      editHref={`/training/sessions/${session.id}/edit?exercise=${exerciseIndex + 1}&returnTo=${encodeURIComponent(sessionContextHref)}`}
+      onRetryEnergyRead={() => { void load(true).then(() => setEnergyReadAttempt((value) => value + 1)); }}
+      onMatch={(input) => void matchWorkout(input)}
+      onDelete={() => void deleteCancelledSession()}
+      onAccounting={(mode) => void runAccountingAction(mode)}
+    />
   );
 }

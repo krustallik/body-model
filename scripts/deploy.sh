@@ -452,9 +452,9 @@ remove_stale_schema_change_candidate() {
   IFS='|' read -r candidate_id candidate_image_id candidate_sha candidate_state candidate_health candidate_restart <<< "$identity"
   [[ "$candidate_id" =~ ^[a-f0-9]{64}$ && "$candidate_image_id" =~ ^sha256:[a-f0-9]{64}$ \
     && "$candidate_sha" =~ ^[a-f0-9]{40}$ && "$candidate_sha" != "$DEPLOY_SHA" \
-    && "$candidate_state" == "running" && "$candidate_health" =~ ^(healthy|unhealthy|starting)$ \
+    && "$candidate_state" =~ ^(running|exited)$ && "$candidate_health" =~ ^(healthy|unhealthy|starting)$ \
     && "$candidate_restart" == "unless-stopped" ]] || {
-    echo "Stale schema candidate cleanup blocked: candidate is not a superseded immutable running app." >&2
+    echo "Stale schema candidate cleanup blocked: candidate is not a superseded immutable app." >&2
     return 1
   }
   git cat-file -e "$candidate_sha^{commit}" 2>/dev/null \

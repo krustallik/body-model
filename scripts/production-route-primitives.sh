@@ -58,6 +58,8 @@ bodycast_assert_slot_alias() {
   local alias="$1" container="$2" expected_id=""
   if expected_id="$(docker container inspect --format '{{.Id}}' "$container" 2>/dev/null)"; then
     [[ "$expected_id" =~ ^[a-f0-9]{64}$ ]] || { echo "The expected app slot identity is malformed." >&2; return 1; }
+    # A release stops the standby slot, and a stopped container holds no address on the network.
+    if [[ "$(docker container inspect --format '{{.State.Status}}' "$container")" == "exited" ]]; then expected_id=""; fi
   else
     expected_id=""
   fi

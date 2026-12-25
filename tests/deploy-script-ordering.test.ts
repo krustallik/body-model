@@ -23,6 +23,29 @@ describe("production maintenance-first deploy safety contracts", () => {
   it("uses the captured immutable image for an isolated schema-change predecessor", () => {
     expect(cutoverSh.replace(/\r\n/g, "\n")).toContain('if [[ "$schema_change_blue_green" == "1" ]]; then\n      # The isolated prior container may predate the current mutable slot tag.\n      # Its captured image ID is already pinned for rollback by deploy.sh.\n      previous_image_ref="$previous_app_image_id"\n    fi');
   });
+  it.skipIf(!bashExecutable)("expects no live alias for a standby slot that the previous release stopped", () => {
+    const assertion = (id: string, state: string) => {
+      const harness = `
+        ROOT_DIR=.
+        docker() {
+          case "$1 $2 $4" in
+            "container inspect {{.Id}}") printf '%s\\n' '${id}' ;;
+            "container inspect {{.State.Status}}") printf '%s\\n' '${state}' ;;
+            "network inspect "*) printf '{}\\n' ;;
+            *) return 1 ;;
+          esac
+        }
+        node() { printf 'expected=%s' "$3"; }
+        source <(tr -d '\\r' < scripts/production-route-primitives.sh)
+        bodycast_assert_slot_alias bodycast-app-prod bodycast-app-prod
+      `;
+      return spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness], { encoding: "utf8" });
+    };
+    const id = "7".repeat(64);
+    expect(assertion(id, "exited").stdout).toBe("expected=");
+    expect(assertion(id, "running").stdout).toBe(`expected=${id}`);
+    expect(assertion("malformed", "running").status).not.toBe(0);
+  });
   it.skipIf(!bashExecutable)("does not mistake an image for a missing app slot", () => {
     const harness = `
       ROOT_DIR=.
@@ -214,6 +237,10 @@ describe("production maintenance-first deploy safety contracts", () => {
     expect(result.stdout).toContain("maintenance-route maintenance-probe");
     expect(result.stdout, result.stderr).toContain("update:id stop:id rm:id");
     expect(result.stdout).toContain("Removed only the superseded");
+
+    const stopped = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", harness.replace("MOCK_STATE=running", "MOCK_STATE=exited")], { encoding: "utf8" });
+    expect(stopped.status, `${stopped.stdout}\n${stopped.stderr}`).toBe(0);
+    expect(stopped.stdout).toContain("rm:id");
 
     const unknownPorts = spawnSync(bashExecutable ?? "bash", ["--noprofile", "--norc", "-c", `PORTS_UNKNOWN=1\n${harness}`], { encoding: "utf8" });
     expect(unknownPorts.status).not.toBe(0);

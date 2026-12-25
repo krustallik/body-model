@@ -360,6 +360,12 @@ function trainingSessionContextSourceMarkerMatches(marker, { allowAppReady = fal
     && marker.spawnState === "started";
 }
 
+/** The migrated release is already serving, so a later candidate is an app-only release. */
+function servingTrainingMarkerAdmitsLaterRelease(marker, deploySha) {
+  return marker.state === "app-ready" && marker.releaseSha !== deploySha
+    && trainingSessionContextSourceMarkerMatches(marker, { allowAppReady: true });
+}
+
 function trainingMutationSourceDigest(marker) {
   const sourceText = [
     "schemaVersion=2",
@@ -590,9 +596,12 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
     if (marker.releaseSha === deploySha) {
       return { action: "not-needed", marker, sourceDigest: observed.digest };
     }
-    assertCompatibleChangedPaths(changedPaths, changedPathObjects,
-      TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS, TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH);
-    assertCriticalObjects(criticalObjects, TRAINING_SESSION_CONTEXT_CRITICAL_TREES, TRAINING_SESSION_CONTEXT_CRITICAL_FILES);
+    const appOnly = servingTrainingMarkerAdmitsLaterRelease(marker, deploySha);
+    if (!appOnly) {
+      assertCompatibleChangedPaths(changedPaths, changedPathObjects,
+        TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS, TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH);
+      assertCriticalObjects(criticalObjects, TRAINING_SESSION_CONTEXT_CRITICAL_TREES, TRAINING_SESSION_CONTEXT_CRITICAL_FILES);
+    }
     if (isAncestor !== true) reject("Training session-context deploy candidate is not a descendant of its migration SHA");
     return buildHandoffWrite({
       observed,
@@ -608,6 +617,8 @@ export function evaluateSchemaDeployHandoff({ markerText, deploySha, changedPath
       lineageDigest: marker.lineageDigest,
       spawnState: marker.spawnState,
       provenance: { manifestId: TRAINING_SESSION_CONTEXT_MANIFEST_ID },
+      criticalTrees: appOnly ? CRITICAL_TREES : undefined,
+      criticalFiles: appOnly ? CRITICAL_FILES : undefined,
       contentBoundPaths: TRAINING_SESSION_CONTEXT_CONTENT_BOUND_PATHS,
       unboundNonRuntimePath: TRAINING_SESSION_CONTEXT_NON_RUNTIME_PATH,
     });
@@ -1120,9 +1131,9 @@ export function readGitCompatibility(repo, deploySha, migrationOriginSha = SCHEM
 }
 
 function readCompatibilityForMarker(repo, marker, deploySha) {
-  if (marker.schemaVersion === 3
+  if (servingTrainingMarkerAdmitsLaterRelease(marker, deploySha) || (marker.schemaVersion === 3
     && (marker.manifestId === AUTH_MULTIUSER_MANIFEST_ID || marker.manifestId === TRAINING_SESSION_CONTEXT_MANIFEST_ID)
-    && (marker.state === "app-ready" || marker.state === "schema-applied")) {
+    && (marker.state === "app-ready" || marker.state === "schema-applied"))) {
     // App-only deployment proves compatibility against the live database schema
     // and candidate health. It must not depend on retaining a completed
     // migration's old Git origin or freezing src/public across later app releases.

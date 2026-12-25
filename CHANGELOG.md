@@ -4,7 +4,7 @@
 
 The README, the screenshots and the architecture notes describe the program as it is now, with the calorie diary, the trainer, the Goal page and personal data. In the English interface the diary shows P, F, C and Fib instead of Ukrainian letters. The small charts on the Dashboard fill their card, so each point stands above its date.
 
-A release starts when the standby copy of the site is stopped. The previous release began to stop that copy to save memory, and the next one refused to start because of it.
+A release starts when the standby copy of the site is stopped. The previous release began to stop that copy to save memory, and the next one refused to start because of it. A release that follows a database change may change the app again once the migrated version is serving.
 
 ## 2026-12-24
 

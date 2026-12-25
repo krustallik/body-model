@@ -128,7 +128,9 @@ Owner-confirmed serving modes:
   and the verified prior serving slot; it fails before route mutation if those
   conditions are absent. A completed Auth handoff marker does not require the old
   migration-origin Git commit for app-only compatibility; the live schema and
-  candidate health checks provide that proof. The exact Auth predecessor check
+  candidate health checks provide that proof. The same holds for a Training marker
+  once its migrated release is serving (`app-ready`, V2 or V3), so a later release
+  may change the app. The exact Auth predecessor check
   remains limited to the separate legacy Training DDL handoff. The prior app
   remains available as the rollback target. Any required data recovery is a
   separately authorized operation.

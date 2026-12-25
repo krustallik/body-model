@@ -1194,6 +1194,32 @@ describe("schema deploy compatibility handoff", () => {
       runtimeCandidate.originSha, TRAINING_SESSION_CONTEXT_MANIFEST.id)).toThrow(/src differs from the migration origin/);
   }, 30_000);
 
+  it("lets a later release change the app once the migrated release is serving", async () => {
+    const candidate = await createTrainingSessionContextHandoffRepository({
+      file: "src/modules/training/training.service.ts",
+      contents: `${await readFile(path.join(process.cwd(), "src/modules/training/training.service.ts"), "utf8")}\n// later app release\n`,
+    });
+    const markerPath = path.join(path.dirname(candidate.repository), "marker");
+    const script = path.resolve("scripts/production-schema-deploy-handoff.mjs");
+    const run = (mode) => execFileSync(process.execPath, [script, mode, markerPath, candidate.candidateSha, candidate.repository], { stdio: "pipe" });
+
+    await writeFile(markerPath, trainingSessionContextMarkerText({ releaseSha: candidate.originSha, state: "schema-applied" }));
+    expect(() => run("--check")).toThrow(/src differs from the migration origin/);
+
+    await writeFile(markerPath, trainingSessionContextMarkerText({ releaseSha: candidate.originSha, state: "app-ready" }));
+    run("--check");
+    // Windows cannot fsync a directory, so the write itself is checked on Linux.
+    if (process.platform === "win32") return;
+    run("--apply");
+    expect(parseSchemaDeployMarker(await readFile(markerPath, "utf8")).marker).toMatchObject({
+      schemaVersion: 3,
+      migrationOriginSha: candidate.originSha,
+      deploySha: candidate.candidateSha,
+      state: "schema-applied",
+    });
+    run("--check");
+  }, 30_000);
+
   it("admits the root AGENTS.md documentation change without admitting runtime changes", async () => {
     const originSha = TRAINING_SESSION_CONTEXT_SCHEMA_APPLIED_SHA;
     const documentationCandidate = await createTrainingSessionContextHandoffRepository({

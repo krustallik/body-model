@@ -1,6 +1,5 @@
 import { calendarDayIndex } from "./model-calendar";
 import type {
-  NutritionDependency,
   NutritionProvenance,
   NutritionVector,
 } from "./model-episode.types";
@@ -22,6 +21,11 @@ export type NutritionGapPolicy = {
   minimumMacroEnergyRatio?: number;
   maximumMacroEnergyRatio?: number;
 };
+
+/** Older episodes were stored with a two-day limit. The week applies to every episode. */
+export function effectiveNutritionBridgeDays(storedMaxBridgeDays: number): number {
+  return Math.max(storedMaxBridgeDays, NUTRITION_GAP_POLICY_DEFAULTS.maxBridgeDays);
+}
 
 export type NutritionDay = {
   date: string;
@@ -222,14 +226,20 @@ export function bridgeNutritionGaps(input: {
         continue;
       }
       const donor = chooseJointDonor(day, donors);
-      const vector = Object.fromEntries(FIELDS.map((field) => [
+      const merged = Object.fromEntries(FIELDS.map((field) => [
         field, day[field] ?? donor[field],
       ])) as NutritionVector;
-      if (!coherent(vector, policy)) {
+      // A scrap of a log that contradicts itself (200 kcal and nothing else) is a day that was not
+      // logged, not a severe deficit: the whole donor day is used, and one bad day never stops the model.
+      const usesOwnFields = coherent(merged, policy);
+      const vector: NutritionVector = usesOwnFields ? merged : {
+        caloriesKcal: donor.caloriesKcal, proteinG: donor.proteinG, fatG: donor.fatG, carbsG: donor.carbsG,
+      };
+      if (!usesOwnFields && !coherent(vector, policy)) {
         result[gapIndex].provenance = missingProvenance(day, gapLength);
         continue;
       }
-      const observedFields = FIELDS.filter((field) => day[field] !== null);
+      const observedFields = usesOwnFields ? FIELDS.filter((field) => day[field] !== null) : [];
       result[gapIndex] = {
         date: day.date,
         ...vector,
@@ -240,7 +250,7 @@ export function bridgeNutritionGaps(input: {
           gapLength,
           ...diagnostics(donors),
           observedFields,
-          imputedFields: FIELDS.filter((field) => day[field] === null),
+          imputedFields: FIELDS.filter((field) => !observedFields.includes(field)),
           dependency: "imputed-direct",
         },
       };
@@ -248,16 +258,17 @@ export function bridgeNutritionGaps(input: {
     index += 1;
   }
 
-  let dependency: NutritionDependency = "observed";
+  // Days right after a filled gap still lean on the estimate. After a week of the person's own
+  // records the label ends, so one short gap does not mark the whole later history as estimated.
+  let downstreamDaysLeft = 0;
   return result.map((day) => {
     if (day.provenance.source === "imputed-local"
         || day.provenance.source === "imputed-fallback") {
-      dependency = "imputed-downstream";
+      downstreamDaysLeft = policy.localWindowDays;
       return day;
     }
-    if (dependency === "imputed-downstream" && day.provenance.source === "observed") {
-      return { ...day, provenance: { ...day.provenance, dependency } };
-    }
-    return day;
+    if (downstreamDaysLeft === 0 || day.provenance.source !== "observed") return day;
+    downstreamDaysLeft -= 1;
+    return { ...day, provenance: { ...day.provenance, dependency: "imputed-downstream" as const } };
   });
 }

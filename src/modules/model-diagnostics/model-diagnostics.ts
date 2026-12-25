@@ -135,6 +135,8 @@ export function buildDiagnosticsDto(input: {
   windowStartDate: string | null;
   recovery: RecoverySnapshot;
   unsavedWorkouts?: { count: number; activeEnergyKcal: number | null; fromDate: string } | null;
+  /** The saved model predates the version the forecast starts from; the next recalculation moves it. */
+  forecastVersionPending?: boolean;
 }): DiagnosticsDto {
   const { episode, status, evidence } = input;
   const needsRecovery = status.recoveryRequired;
@@ -160,6 +162,7 @@ export function buildDiagnosticsDto(input: {
     predictedWeightKg: currentWeightKg,
     latestModeledDate: status.latestModeledDate,
   });
+  const forecastAllowed = usable && hasCurrentState && input.forecastVersionPending !== true;
   const currentStatus = !hasCurrentState ? "unavailable" : usable ? "available" : "awaiting-recovery";
   const glycogenAndExtracellularFluidMassKg = hasCurrentState
     && currentWeightKg !== null
@@ -259,12 +262,17 @@ export function buildDiagnosticsDto(input: {
         endDate: interval.endDate ?? interval.lastUnknownDate,
         durationDays: interval.durationDays,
         missingFields: interval.missingTransitionFields,
+        open: interval.recoveryRequired,
       })),
     },
     forecastReadiness: {
-      level: usable && hasCurrentState ? (source === "degraded" ? "limited" : "good") : "blocked",
-      allowed: usable && hasCurrentState, initialStateSource: usable && hasCurrentState ? source : null,
-      reasons: !hasCurrentState ? ["current-state-unavailable"] : !usable ? [`recovery-${recoveryStatus}`] : source === "degraded" ? ["degraded-recovery"] : [],
+      level: forecastAllowed ? (source === "degraded" ? "limited" : "good") : "blocked",
+      allowed: forecastAllowed, initialStateSource: forecastAllowed ? source : null,
+      // An unusable recovery is the cause; the missing current state is only its result.
+      reasons: status.latestModeledDate !== null && !usable ? [`recovery-${recoveryStatus}`]
+        : !hasCurrentState ? ["current-state-unavailable"]
+          : !forecastAllowed ? ["forecast-version-pending"]
+            : source === "degraded" ? ["degraded-recovery"] : [],
     },
     limitations: [
       { id: "latent-state-not-scale-reading", scope: "current-state" },

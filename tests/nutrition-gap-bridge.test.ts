@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   bridgeNutritionGaps,
+  effectiveNutritionBridgeDays,
   NUTRITION_GAP_POLICY_DEFAULTS,
   type NutritionDay,
 } from "@/modules/model-episodes/nutrition-gap-bridge";
@@ -170,12 +171,32 @@ describe("deterministic nutrition gap bridging", () => {
     expect(result[2].provenance.imputedFields).toHaveLength(1);
   });
 
-  it("refuses a pathological partial log rather than treating it as a severe deficit", () => {
+  it("fills a pathological partial log like a day without a log, never as a severe deficit", () => {
     const days = series([2_000, 2_050, null, 1_980]);
     days[2] = day(days[2].date, 200, { proteinG: null, fatG: null, carbsG: null });
     const result = bridgeNutritionGaps({ days, fallbackNutrition: fallback });
-    expect(result[2].provenance.source).toBe("missing");
-    expect(result[2].caloriesKcal).toBe(200);
+    expect(result[2]).toMatchObject({
+      caloriesKcal: 1_980,
+      provenance: {
+        source: "imputed-local",
+        observedFields: [],
+        imputedFields: ["caloriesKcal", "proteinG", "fatG", "carbsG"],
+      },
+    });
+  });
+
+  it("stops marking later days as estimated after a week of the person's own records", () => {
+    const result = bridgeNutritionGaps({
+      days: series([2_000, 2_050, null, ...Array.from({ length: 9 }, () => 1_980)]),
+      fallbackNutrition: fallback,
+    });
+    expect(result.slice(3).map(({ provenance }) => provenance.dependency))
+      .toEqual([...Array.from({ length: 7 }, () => "imputed-downstream"), "observed", "observed"]);
+  });
+
+  it("applies the week to an episode stored with the old two-day limit", () => {
+    expect(effectiveNutritionBridgeDays(2)).toBe(7);
+    expect(effectiveNutritionBridgeDays(7)).toBe(7);
   });
 
   it("uses the frozen joint fallback only when local evidence is insufficient", () => {

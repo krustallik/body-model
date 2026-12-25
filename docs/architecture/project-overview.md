@@ -128,7 +128,7 @@ Specific invalidation rules and persistence contracts are documented in [Physiol
 ## Current limitations relevant to evaluation
 
 - Bare local `prisma migrate deploy` still needs the legacy Profile 1 precondition before the Auth migration. Separately, [CI](../../.github/workflows/ci.yml) bootstraps a zero-user schema from the pinned baseline and checks ordinary registration; the owner-gated [production fresh-install path](../development/production-deploy.md#fresh-empty-postgresql-installation) uses that contract but is still awaiting isolated rehearsal and independent acceptance. A developer-facing one-command local empty-database bootstrap is not yet documented.
-- The seeded full-site preview leaves the model on Unified V3. Forecast and Goal work there only after the V4 step described in [the local QA guide](../qa/fullsite-preview.md#current-preview-limitations).
+- The seeded full-site preview leaves the model on Unified V3. Forecast and Goal work there after the first recalculation by the worker, see [the local QA guide](../qa/fullsite-preview.md#current-preview-limitations).
 - The checked-in screenshot helper does not forward a session cookie, so the README screenshots were taken by hand against the synthetic database, as the same guide describes.
 
 ## BodyMap runtime QA and preparation

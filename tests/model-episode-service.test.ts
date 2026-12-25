@@ -95,6 +95,18 @@ describe("model episode application service", () => {
     expect(result).toMatchObject({ id: 7, startDate: "2026-08-22", ecfPolicy: "hold-ecf" });
   });
 
+  it("starts a new model on the latest recorded day when the phone has not synced yesterday yet", async () => {
+    repository.loadSources.mockImplementation(async (_from: string, through: string) => ({
+      days: stableSourceDays({ endDate: "2026-08-21" }).filter(({ date }) => date <= through),
+      snapshots: [], workIntervals: [],
+    }));
+    const result = await initializeNewModelEpisode({ profileId: 1,
+      now: new Date("2026-08-23T10:00:00.000Z"),
+    }, client);
+    expect(repository.loadSources).toHaveBeenLastCalledWith("2026-04-18", "2026-08-21", "Europe/Bratislava");
+    expect(result).toMatchObject({ id: 7, startDate: "2026-08-21" });
+  });
+
   it("initializes an explicit insufficient-history episode instead of dead-ending the start action", async () => {
     repository.loadSources.mockResolvedValue({
       days: stableSourceDays({ count: 10 }).map((day) => ({
@@ -273,7 +285,8 @@ describe("model episode application service", () => {
         override: () => ({ bodyFatPercent: 20 }),
       }),
     ];
-    // Incomplete bridge day splits the history into two qualifying runs.
+    // Incomplete bridge day splits the observed history into two qualifying runs. The calculation
+    // itself fills the two missing days, so all twelve are kept.
     historical.splice(5, 0, sourceDay("2026-08-22", {
       caloriesKcal: null, proteinG: null, fatG: null, carbsG: null,
       walkingDistanceKm: null,
@@ -299,7 +312,7 @@ describe("model episode application service", () => {
     expect(repository.createPrepared).toHaveBeenCalledWith(
       expect.objectContaining({ startDate: "2026-08-17" }),
     );
-    expect(first).toMatchObject({ episodeId: 11, daysPersisted: 5 });
+    expect(first).toMatchObject({ episodeId: 11, daysPersisted: 12 });
 
     repository.createPrepared.mockClear();
     repository.deactivateActive.mockClear();
@@ -313,7 +326,7 @@ describe("model episode application service", () => {
     }, client);
     expect(repository.createPrepared).not.toHaveBeenCalled();
     expect(repository.deactivateActive).not.toHaveBeenCalled();
-    expect(second).toMatchObject({ episodeId: 11, daysPersisted: 5 });
+    expect(second).toMatchObject({ episodeId: 11, daysPersisted: 12 });
   });
 
   it("preserves legacy episode semantics instead of silently relabeling them v5", async () => {

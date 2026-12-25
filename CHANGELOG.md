@@ -2,6 +2,10 @@
 
 ## 2026-12-25
 
+A gap of up to a week no longer stops the model. A day without walking, because the phone has not synced or was left at home, takes the median of up to three recorded days on each side (`activity-gap-bridge-v1`); missing food was already filled this way, and older models no longer keep their former limit of two days. A day with only part of the food logged takes the whole estimate instead of blocking. Filled days are marked as estimates and are never used as an example of the person's own days. A longer gap still needs new weigh-ins, as before. A new model starts on the latest day that has data, not on a day the phone has not sent yet.
+
+Every profile now uses version 4 of the combined state, which the Forecast and Goal pages need. New people get it with their first model, and existing profiles move at their next recalculation without losing or changing entered data. Until then the Model status page says that the forecast is on its way instead of "Forecast available".
+
 The README, the screenshots and the architecture notes describe the program as it is now, with the calorie diary, the trainer, the Goal page and personal data. In the English interface the diary shows P, F, C and Fib instead of Ukrainian letters. The small charts on the Dashboard fill their card, so each point stands above its date.
 
 A release starts when the standby copy of the site is stopped. The previous release began to stop that copy to save memory, and the next one refused to start because of it. A release that follows a database change may change the app again once the migrated version is serving.

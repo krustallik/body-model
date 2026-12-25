@@ -58,6 +58,7 @@ export function observedRecoveryDonors(input: {
     missingPhysiologicalTransitionFields(day.input, input.ecfPolicy).length === 0
       && day.sourceQuality.sourceObservationFields.length > 0
       && day.sourceQuality.nutrition.dependency === "observed"
+      && day.sourceQuality.activityGap === undefined
   ));
 }
 

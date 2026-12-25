@@ -15,7 +15,7 @@ import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
 import type { HistoricalModelSources, ModelProfileSource, ModelStatusDto, NutritionVector, PersistedEpisode, PreparedEpisodeInitialization, UnknownIntervalDto } from "./model-episode.types";
 import { unknownIntervalDurationDays } from "./unknown-intervals";
 import { selectNutritionForDaysV1 } from "@/modules/nutrition-source/nutrition-source-reader-v1";
-
+import { effectiveNutritionBridgeDays } from "./nutrition-gap-bridge";
 import {
   strengthEstimateFreshV1,
   strengthHeartRateSourceFingerprintV1,
@@ -358,7 +358,7 @@ function toEpisode(record: EpisodeRecord): PersistedEpisode {
     baselineEnergyIntakeKcalPerDay: record.baselineEnergyIntakeKcalPerDay,
     baselineCarbIntakeG: record.baselineCarbIntakeG,
     baselineNutritionFallback: nutritionVector(record.baselineNutritionFallback),
-    nutritionMaxBridgeDays: record.nutritionMaxBridgeDays,
+    nutritionMaxBridgeDays: effectiveNutritionBridgeDays(record.nutritionMaxBridgeDays),
     baselineWindowStartDate: record.baselineWindowStartDate,
     baselineWindowEndDate: record.baselineWindowEndDate,
     baselineNutritionDayCount: record.baselineNutritionDayCount,

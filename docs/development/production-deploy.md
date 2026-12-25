@@ -181,8 +181,8 @@ Owner-confirmed serving modes:
 - `.github/workflows/deploy-production.yml` has no CI-completion trigger. Manual dispatches require
   successful CI for the exact current-main SHA; recovered-V4 serving has a distinct confirmation
   and never applies Prisma migrations.
-- Unified V4 activation/replay was a one-time rollout operation. Its workflow dispatch has been
-  removed; guarded cutover and recovery helpers remain available to the retained release paths.
+- Unified V4 needs no release step: the refresh worker moves a profile that is still on V3 during its
+  next recalculation. The activation workflow dispatch has been removed; guarded cutover and recovery helpers remain available to the retained release paths.
 - `scripts/deploy.sh`, `scripts/deploy-migrate.sh`, `scripts/production-traffic-cutover.sh`, and
   their fixed helpers implement the host operations. The SSH workflow sends fixed script
   invocations and validated values; it does not expose a general remote command interface.

@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db/prisma";
 import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
+import { isAwaitingUnifiedV4 } from "@/modules/model-episodes/unified-v4-publication";
 import { ModelRecoveryRepository } from "@/modules/model-recovery/model-recovery.repository";
 import {
   isTrainingRefreshRunning,
@@ -42,7 +43,7 @@ export async function getModelDiagnostics(profileId: number, client: ModelEpisod
     observedNutritionDayCount: 0, recordedNutritionDayCount: 0, imputedNutritionDayCount: 0,
     unresolvedNutritionDayCount: 0, weightObservationCount: 0, fullHistoryWeightObservationCount: 0,
   };
-  const [evidence, recovery] = await Promise.all([
+  const [evidence, recovery, awaitingForecastVersion] = await Promise.all([
     windowStartDate && latestCurrentModeledDate
       ? new ModelDiagnosticsRepository(client).loadEvidence({
         episodeId: episode.id,
@@ -54,6 +55,7 @@ export async function getModelDiagnostics(profileId: number, client: ModelEpisod
       })
       : Promise.resolve(emptyEvidence),
     new ModelRecoveryRepository(client).latestStatus(episode.id),
+    isAwaitingUnifiedV4(profileId, client),
   ]);
   const unsavedWorkouts = episode.latestModeledDate
     ? await loadUnsavedWorkoutsSummary(client, { profileId, afterDate: episode.latestModeledDate })
@@ -70,5 +72,8 @@ export async function getModelDiagnostics(profileId: number, client: ModelEpisod
     // posterior or calibration as current, so fail closed for the whole read.
     throw new TrainingRefreshPendingDiagnosticsError();
   }
-  return buildDiagnosticsDto({ episode, status, evidence, windowStartDate, recovery, unsavedWorkouts });
+  return buildDiagnosticsDto({
+    episode, status, evidence, windowStartDate, recovery, unsavedWorkouts,
+    forecastVersionPending: awaitingForecastVersion,
+  });
 }

@@ -42,7 +42,10 @@ import {
 } from "@/modules/model-diagnostics/model-diagnostics.service";
 
 function clientWithJob(job: Record<string, unknown> | null) {
-  return { trainingRefreshJob: { findUnique: vi.fn(async () => job) } } as never;
+  return {
+    trainingRefreshJob: { findUnique: vi.fn(async () => job) },
+    physiologyV7Lifecycle: { count: vi.fn(async () => 0) },
+  } as never;
 }
 
 const waiting = {

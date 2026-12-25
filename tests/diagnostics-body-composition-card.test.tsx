@@ -203,7 +203,7 @@ describe("DiagnosticsClient body-composition card", () => {
     const dto = diagnosticsDto();
     dto.forecastReadiness = { level: "blocked", allowed: false, initialStateSource: null, reasons: ["recovery-awaiting-observations"] };
     dto.recovery.status = "awaiting-observations";
-    dto.recovery.gaps = [{ startDate: "2026-11-17", endDate: "2026-11-19", durationDays: 3, missingFields: ["caloriesKcal"] }];
+    dto.recovery.gaps = [{ startDate: "2026-11-17", endDate: "2026-11-19", durationDays: 3, missingFields: ["caloriesKcal"], open: true }];
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(dto)));
     render(<DiagnosticsClient />);
     expect(await screen.findByText("Модель не готова")).toBeTruthy();

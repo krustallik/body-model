@@ -66,7 +66,8 @@ export function summarizeModelStatus(input: {
   }
   const allowed = data.forecastReadiness.allowed;
 
-  const gapSentences = data.recovery.gaps.map((gap) => {
+  // A closed gap no longer affects the estimate, so it is not a problem to list.
+  const gapSentences = data.recovery.gaps.filter((gap) => gap.open).map((gap) => {
     const range = gap.endDate && gap.endDate !== gap.startDate
       ? `${formatDate(gap.startDate)} — ${formatDate(gap.endDate)}`
       : formatDate(gap.startDate);
@@ -75,6 +76,21 @@ export function summarizeModelStatus(input: {
       ? `Пропуск ${range} (${gap.durationDays} дн.): бракує ${what}.`
       : `Gap ${range} (${gap.durationDays} d): missing ${what}.`;
   });
+
+  if (data.forecastReadiness.reasons.includes("forecast-version-pending")) {
+    return {
+      level: "limited",
+      title: uk ? "Модель готова з обмеженнями" : "The model is ready with limits",
+      forecast: uk ? "Прогноз недоступний" : "Forecast unavailable",
+      problems: [uk
+        ? "Прогноз з’явиться після наступного перерахунку: він переходить на нову версію моделі."
+        : "The forecast appears after the next recalculation: it moves to the new version of the model."],
+      fixes: [uk
+        ? "Нічого робити не треба. Щоб не чекати, натисніть «Оновити пораховану історію»."
+        : "Nothing to do. To avoid waiting, press “Refresh calculated history”."],
+      note: null,
+    };
+  }
 
   if (!allowed) {
     for (const reason of data.forecastReadiness.reasons) {

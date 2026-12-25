@@ -285,6 +285,8 @@ export type ModelDaySourceQuality = {
     source: "user-entered" | "legacy-unreported";
   }>;
   nutrition: NutritionProvenance;
+  /** Present when the day had no walking distance and the person's usual walk was used. */
+  activityGap?: import("./activity-gap-bridge").ActivityGapProvenanceV1;
   /** v6 Stair Climbing overlap diagnostics; provenance only. */
   stairWalkingOverlap?: import("@/model/activity/stair-walking-overlap").StairOverlapDiagnostic[];
   /** v7 per-workout selected active-energy methods and HR decision provenance. */

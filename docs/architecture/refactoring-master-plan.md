@@ -440,7 +440,7 @@ This clarification supersedes earlier F12 wording that treated all OTP/API-key p
 | bodycast-physiology-v5 / v6 | Legacy/rebuild semantics; tests перевіряють відмінності. | Не прибирати лише тому, що current — V7. |
 | selection-v1 | Staged; current V7 не вмикає її автоматично. | Зберегти default-off і staged/active ізоляцію. |
 | Physiology V7 Stage 9A/9B | 9A повертає in-memory result; 9B використовує derived cache; shadow не є канонічним forecast source. | Зберегти cache, fingerprints і lifecycle. |
-| Unified revisions V1–V4 | V1–V4 revision IDs; V3 rollout baseline; V4 має окрему activation/replay path. | Не активувати при звичайному deploy/startup/refactor. |
+| Unified revisions V1–V4 | V1–V4 revision IDs; V3 rollout baseline; V4 — версія для всіх профілів з 2026-12-25: її вмикає перший перерахунок worker-а (`unified-v4-publication.ts`). | Не вмикати з запиту, deploy чи startup; лише в кроці unified-publication. |
 | Forecast V1/V2 | V2 — application path; V1 має test usage і UI rendering branch. | V1 — unresolved compatibility/research candidate; не видаляти без audit. |
 | Workout/Stepper energy | Версійовані estimators із різними mechanical/HR-aware roles. | Розірвати cycle без математичних змін. |
 | BodyMap delivery/catalog V1/V2 | Semantic IDs, hierarchy, exposure, visual mapping/crosswalk, public asset adapter і shipped assets — окремі version layers. | Не зливати за віком/схожими назвами; зберігати fallback, attribution, assets та historical interpretation. |

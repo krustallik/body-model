@@ -32,6 +32,9 @@ vi.mock("@/modules/model-recovery/model-recovery.repository", () => ({
     latestStatus = repositories.latestStatus;
   },
 }));
+vi.mock("@/modules/model-episodes/unified-v4-publication", () => ({
+  isAwaitingUnifiedV4: async () => false,
+}));
 vi.mock("@/modules/model-diagnostics/model-diagnostics", () => ({
   buildDiagnosticsDto: repositories.buildDiagnosticsDto,
   MODEL_DIAGNOSTICS_RECENT_WINDOW_DAYS: 14,

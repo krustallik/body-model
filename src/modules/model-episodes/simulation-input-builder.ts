@@ -14,6 +14,7 @@ import {
 import { canonicalizeWorkoutHeartRateEvidenceV7 } from "@/model/activity/workout-heart-rate-v7";
 import { canonicalizeWorkoutStepperEvidenceV7 } from "@/model/activity/workout-stepper-v7";
 import { enumerateCalendarDates } from "./model-calendar";
+import { bridgeActivityGapsV1 } from "./activity-gap-bridge";
 import { bridgeNutritionGaps, type NutritionGapPolicy } from "./nutrition-gap-bridge";
 import { usesBodyCastStepperEnergy, usesSelectionV1, usesWorkoutAwareActivity } from "./model-version";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime } from "@/model/time-zone";
@@ -171,7 +172,10 @@ export function eligibleHistoricalDonors(
   return days.filter((day) => day.sourceQuality.selectionV1?.historicalDonorEligible === true);
 }
 
-/** Builds consecutive local model days without substituting missing data with zero. */
+/**
+ * Builds consecutive local model days without substituting missing data with zero. Gaps of up to a
+ * week are filled from the person's nearest recorded days; `maxBridgeDays: 0` turns that off.
+ */
 export function buildSimulationDays(input: {
   from: string;
   to: string;
@@ -254,7 +258,7 @@ export function buildSimulationDays(input: {
     policy: input.nutritionGapPolicy,
   });
 
-  return dates.map((date, index) => {
+  const builtDays = dates.map((date, index): BuiltSimulationDay => {
     const day = dayFor(date);
     const sourceDay = days.get(date);
     // Use a recent personal median (or the model's conservative default when
@@ -665,4 +669,8 @@ export function buildSimulationDays(input: {
       sourceQuality,
     };
   });
+  // Staged selection v1 keeps its own rule: an incomplete distance ledger stays unknown.
+  return workoutAware && !selectionV1 && input.nutritionGapPolicy?.maxBridgeDays !== 0
+    ? bridgeActivityGapsV1(builtDays)
+    : builtDays;
 }

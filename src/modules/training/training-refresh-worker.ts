@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/db/prisma";
-import { logEvent } from "@/lib/logger";
-import { errorDiagnosticFields } from "@/lib/logger";
+import { errorDiagnosticFields, logEvent } from "@/lib/logger";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/physiology-v7-persistence.repository";
 import { isUnifiedGenerationCurrentV1 } from "@/modules/model-episodes/publication-generation-v1";
@@ -33,7 +32,7 @@ import {
   TrainingRefreshWorkerLeaseLostError,
   type TrainingRefreshWorkerLease,
 } from "./training-refresh-worker-context";
-import { rebuildUnifiedExperimentalPhysiologyStateV1 } from "@/modules/model-episodes/unified-experimental-physiology-state.service";
+import { publishUnifiedV4State } from "@/modules/model-episodes/unified-v4-publication";
 import { TrainingService } from "./training.service";
 import { matchLateWatchWorkouts } from "./late-watch-match";
 import { MATCH_THRESHOLDS } from "./training.constants";
@@ -795,7 +794,7 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
   }
 
   await markTrainingRefreshProgress(job, "unified-publication", hooks);
-  await rebuildUnifiedExperimentalPhysiologyStateV1({
+  await publishUnifiedV4State({
     profileId: job.profileId,
     fromDate: replayFromDate,
     toDate: rebuiltThroughDate,

@@ -42,7 +42,7 @@ describe("model readiness summary", () => {
   it("marks a rough recovery as ready with limits and lists the gap", () => {
     const status = run(dto({
       reasons: ["degraded-recovery"],
-      gaps: [{ startDate: "2026-11-17", endDate: "2026-11-19", durationDays: 3, missingFields: ["caloriesKcal", "proteinG"] }],
+      gaps: [{ startDate: "2026-11-17", endDate: "2026-11-19", durationDays: 3, missingFields: ["caloriesKcal", "proteinG"], open: true }],
     }));
     expect(status.level).toBe("limited");
     expect(status.forecast).toBe("Прогноз доступний");
@@ -59,12 +59,34 @@ describe("model readiness summary", () => {
     const status = run(dto({
       allowed: false,
       reasons: ["recovery-awaiting-observations"],
-      gaps: [{ startDate: "2026-11-17", endDate: "2026-11-17", durationDays: 1, missingFields: ["carbsG"] }],
+      gaps: [{ startDate: "2026-11-17", endDate: "2026-11-17", durationDays: 1, missingFields: ["carbsG"], open: true }],
     }));
     expect(status).toMatchObject({ level: "blocked", title: "Модель не готова", forecast: "Прогноз недоступний" });
     expect(status.problems[0]).toContain("замало нових зважувань");
     expect(status.problems[1]).toBe("Пропуск 2026-11-17 (1 дн.): бракує вуглеводів.");
     expect(status.fixes[0]).toContain("Історії");
+  });
+
+  it("does not list a gap that a later InBody report has closed", () => {
+    const status = run(dto({
+      allowed: false,
+      reasons: ["recovery-degenerate"],
+      gaps: [
+        { startDate: "2026-11-01", endDate: "2026-11-09", durationDays: 9, missingFields: ["caloriesKcal"], open: false },
+        { startDate: "2026-11-17", endDate: "2026-11-25", durationDays: 9, missingFields: ["caloriesKcal"], open: true },
+      ],
+    }));
+    expect(status.problems).toEqual([
+      "Стан після пропуску не вдалося відновити надійно.",
+      "Пропуск 2026-11-17 — 2026-11-25 (9 дн.): бракує калорій.",
+    ]);
+  });
+
+  it("does not promise a forecast while the profile still waits for the new model version", () => {
+    const status = run(dto({ allowed: false, reasons: ["forecast-version-pending"] }));
+    expect(status).toMatchObject({ level: "limited", forecast: "Прогноз недоступний" });
+    expect(status.problems[0]).toContain("після наступного перерахунку");
+    expect(status.fixes[0]).toContain("Оновити пораховану історію");
   });
 
   it("distinguishes no modeled days from an outdated estimate", () => {

@@ -5,6 +5,7 @@ import { missingPhysiologicalTransitionFields } from "@/model/physiological-simu
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { calculateEpisodeHistory, type EpisodeCalculation } from "./episode-calculation";
 import { ensureActiveEpisode } from "./awaiting-model-data";
+import { latestRecordedStartDate } from "./episode-start-date";
 import { inBodyStateAnchorsFromReferences } from "./inbody-state-anchors";
 import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
 import { bodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
@@ -247,17 +248,18 @@ export async function initializeNewModelEpisode(
   const timezone = input.timezone ?? DEFAULT_TIME_ZONE;
   const now = input.now ?? new Date();
   const latestCompletedDate = latestCompletedLocalDate(now, timezone);
-  const startDate = input.startDate ?? latestCompletedDate;
-  if (startDate > latestCompletedDate) {
+  const requestedDate = input.startDate ?? latestCompletedDate;
+  if (requestedDate > latestCompletedDate) {
     throw new EpisodeInitializationError("start-date-not-complete");
   }
 
   const episode = await client.$transaction(async (transaction) => {
     const repository = createModelEpisodeRepository(input.profileId, transaction);
-    const [profile, sources] = await Promise.all([
-      repository.getProfile(),
-      repository.loadSources(addCalendarDays(startDate, -125), startDate, timezone),
-    ]);
+    const loadHistory = (through: string) => repository.loadSources(addCalendarDays(through, -125), through, timezone);
+    const [profile, requestedSources] = await Promise.all([repository.getProfile(), loadHistory(requestedDate)]);
+    const startDate = input.startDate
+      ?? latestRecordedStartDate({ sources: requestedSources, latestCompletedDate, timeZone: timezone });
+    const sources = startDate === requestedDate ? requestedSources : await loadHistory(startDate);
     let prepared: PreparedEpisodeInitialization;
     try {
       prepared = prepareEpisodeInitialization({

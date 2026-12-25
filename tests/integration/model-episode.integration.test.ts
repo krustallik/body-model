@@ -902,8 +902,9 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     const candidateNow = new Date("2041-03-31T10:00:00.000Z");
     await prisma.modelEpisode.update({ where: { id: episodeId }, data: { startDate: "2041-03-02" } });
     await recalculateModelEpisode({ profileId: 1, episodeId, now: candidateNow }, prisma);
-    await prisma.dailyHealthData.update({
-      where: { profileId_date: { profileId: 1, date: "2041-03-30" } }, data: { steps: null, walkingDistanceKm: null },
+    // Up to seven days without walking are filled from nearby days, so the gap has to be longer.
+    await prisma.dailyHealthData.updateMany({
+      where: { profileId: 1, date: { gte: "2041-03-23", lte: "2041-03-30" } }, data: { steps: null, walkingDistanceKm: null },
     });
     const current = await recalculateModelEpisode({ profileId: 1, episodeId, now: candidateNow }, prisma);
     expect(current).toMatchObject({ episodeId, recoveryRequired: true });
@@ -2287,16 +2288,16 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
         })),
       });
       await prisma.workout.deleteMany({
-        where: { dailyHealthData: { date: { gte: "2041-03-23", lte: "2041-03-29" } } },
+        where: { dailyHealthData: { date: { gte: "2041-03-22", lte: "2041-03-29" } } },
       });
       await prisma.dailyHealthData.deleteMany({
-        where: { date: { gte: "2041-03-23", lte: "2041-03-29" } },
+        where: { date: { gte: "2041-03-22", lte: "2041-03-29" } },
       });
       await recalculateModelEpisode({ profileId: 1, episodeId, now: extendedNow });
       await prepareCurrentForecastV2(extendedNow);
       expect(await prisma.dailyModelState.findMany({
         where: { episodeId }, orderBy: { date: "asc" }, select: { date: true },
-      })).toEqual([{ date: "2041-03-20" }, { date: "2041-03-21" }, { date: "2041-03-22" }]);
+      })).toEqual([{ date: "2041-03-20" }, { date: "2041-03-21" }]);
 
       const recovered = await recoverModelEpisode({ profileId: 1,
         episodeId, seed: 1234, config: { particleCount: 64 }, now: extendedNow,
@@ -2317,7 +2318,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       });
       expect(Array.isArray(stored.ensemble)).toBe(true);
       expect(stored.algorithmVersion).toBe("bodycast-recovery-v3");
-      expect(await prisma.dailyModelState.count({ where: { episodeId } })).toBe(3);
+      expect(await prisma.dailyModelState.count({ where: { episodeId } })).toBe(2);
 
       const beforeForecastEpisode = await prisma.modelEpisode.findUniqueOrThrow({ where: { id: episodeId } });
       const beforeForecastStates = await prisma.dailyModelState.findMany({
@@ -2631,7 +2632,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
 
   it("persists a long unknown interval, exposes later observations, and heals on backfill", async () => {
     const gapDates = [
-      "2041-03-23", "2041-03-24", "2041-03-25", "2041-03-26",
+      "2041-03-22", "2041-03-23", "2041-03-24", "2041-03-25", "2041-03-26",
       "2041-03-27", "2041-03-28", "2041-03-29",
     ];
     const frozenBefore = await prisma.modelEpisode.findUniqueOrThrow({ where: { id: episodeId } });
@@ -2645,23 +2646,21 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     const unresolved = await recalculateModelEpisode({ profileId: 1, episodeId, now });
     expect(unresolved).toMatchObject({
       episodeId,
-      daysPersisted: 3,
-      resolvedUntil: "2041-03-22",
+      daysPersisted: 2,
+      resolvedUntil: "2041-03-21",
       continuityStatus: "awaiting-recovery",
       recoveryRequired: true,
     });
     expect(await prisma.dailyModelState.findMany({
       where: { episodeId }, orderBy: { date: "asc" }, select: { date: true },
-    })).toEqual([
-      { date: "2041-03-20" }, { date: "2041-03-21" }, { date: "2041-03-22" },
-    ]);
+    })).toEqual([{ date: "2041-03-20" }, { date: "2041-03-21" }]);
     const intervals = await prisma.modelUnknownInterval.findMany({ where: { episodeId } });
     expect(intervals).toHaveLength(1);
     expect(intervals[0]).toMatchObject({
-      startDate: "2041-03-23",
+      startDate: "2041-03-22",
       lastUnknownDate: "2041-03-29",
       endDate: "2041-03-29",
-      anchorDate: "2041-03-22",
+      anchorDate: "2041-03-21",
       firstPostGapObservationDate: "2041-03-30",
       postGapObservedDayCount: 1,
       recoveryRequired: true,
@@ -2681,9 +2680,9 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     });
     expect(await getModelStatus(1, episodeId)).toMatchObject({
       continuityStatus: "awaiting-recovery",
-      lastResolvedDate: "2041-03-22",
+      lastResolvedDate: "2041-03-21",
       unknownIntervalCount: 1,
-      unresolvedDayCount: 7,
+      unresolvedDayCount: 8,
       postGapObservedDayCount: 1,
     });
     const laterHistory = await getModelHistory({ profileId: 1,
@@ -2723,7 +2722,7 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
 
   it("persists an open trailing interval without including the unfinished local day", async () => {
     const gapDates = [
-      "2041-03-24", "2041-03-25", "2041-03-26", "2041-03-27",
+      "2041-03-23", "2041-03-24", "2041-03-25", "2041-03-26", "2041-03-27",
       "2041-03-28", "2041-03-29", "2041-03-30",
     ];
     await prisma.healthSyncSnapshot.deleteMany({ where: { date: { in: gapDates } } });
@@ -2736,17 +2735,17 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     const recalculated = await recalculateModelEpisode({ profileId: 1, episodeId, now });
     expect(recalculated).toMatchObject({
       episodeId,
-      daysPersisted: 4,
-      resolvedUntil: "2041-03-23",
+      daysPersisted: 3,
+      resolvedUntil: "2041-03-22",
       continuityStatus: "awaiting-recovery",
       recoveryRequired: true,
     });
     const interval = await prisma.modelUnknownInterval.findFirstOrThrow({ where: { episodeId } });
     expect(interval).toMatchObject({
-      startDate: "2041-03-24",
+      startDate: "2041-03-23",
       lastUnknownDate: finalDate,
       endDate: null,
-      anchorDate: "2041-03-23",
+      anchorDate: "2041-03-22",
       firstPostGapObservationDate: null,
       postGapObservedDayCount: 0,
     });
@@ -2754,16 +2753,16 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
     expect(await prisma.dailyModelState.findMany({
       where: { episodeId }, orderBy: { date: "asc" }, select: { date: true },
     })).toEqual([
-      { date: "2041-03-20" }, { date: "2041-03-21" },
-      { date: "2041-03-22" }, { date: "2041-03-23" },
+      { date: "2041-03-20" }, { date: "2041-03-21" }, { date: "2041-03-22" },
     ]);
   });
 
   it("synchronizes multiple gaps through partial backfill and complete healing", async () => {
-    const firstGap = ["2041-03-23", "2041-03-24", "2041-03-25"];
-    const secondGap = ["2041-03-27", "2041-03-28", "2041-03-29"];
-    // These gaps exceed the legacy two-day bridge that older episodes keep.
-    await prisma.modelEpisode.update({ where: { id: episodeId }, data: { nutritionMaxBridgeDays: 2 } });
+    // Each gap is longer than the week that is filled automatically.
+    const eightDaysFrom = (date: string) => Array.from({ length: 8 }, (_, index) => addCalendarDays(date, index));
+    const firstGap = eightDaysFrom("2041-03-05");
+    const secondGap = eightDaysFrom("2041-03-20");
+    await prisma.modelEpisode.update({ where: { id: episodeId }, data: { startDate: "2041-03-02" } });
     await prisma.dailyHealthData.updateMany({
       where: { date: { in: [...firstGap, ...secondGap] } },
       data: { caloriesKcal: null, proteinG: null, fatG: null, carbsG: null },
@@ -2774,39 +2773,39 @@ describe.sequential("model episode lifecycle with PostgreSQL", () => {
       where: { episodeId }, orderBy: { startDate: "asc" },
       select: { startDate: true, lastUnknownDate: true, anchorDate: true },
     })).toEqual([
-      { startDate: "2041-03-23", lastUnknownDate: "2041-03-25", anchorDate: "2041-03-22" },
-      { startDate: "2041-03-27", lastUnknownDate: "2041-03-29", anchorDate: "2041-03-22" },
+      { startDate: "2041-03-05", lastUnknownDate: "2041-03-12", anchorDate: "2041-03-04" },
+      { startDate: "2041-03-20", lastUnknownDate: "2041-03-27", anchorDate: "2041-03-04" },
     ]);
     expect(await prisma.dailyModelState.count({ where: { episodeId } })).toBe(3);
+
+    await prisma.dailyHealthData.update({
+      where: { profileId_date: { profileId: 1, date: "2041-03-08" } },
+      data: { caloriesKcal: 2_450, proteinG: 150, fatG: 75, carbsG: 240 },
+    });
+    const partiallyHealed = await recalculateModelEpisode({ profileId: 1, episodeId, now });
+    expect(partiallyHealed).toMatchObject({
+      daysPersisted: 18,
+      resolvedUntil: "2041-03-19",
+      continuityStatus: "awaiting-recovery",
+    });
+    expect(await prisma.modelUnknownInterval.findMany({
+      where: { episodeId }, select: { startDate: true, anchorDate: true },
+    })).toEqual([{ startDate: "2041-03-20", anchorDate: "2041-03-19" }]);
+    expect(await prisma.dailyModelState.count({ where: { episodeId } })).toBe(18);
 
     await prisma.dailyHealthData.update({
       where: { profileId_date: { profileId: 1, date: "2041-03-24" } },
       data: { caloriesKcal: 2_450, proteinG: 150, fatG: 75, carbsG: 240 },
     });
-    const partiallyHealed = await recalculateModelEpisode({ profileId: 1, episodeId, now });
-    expect(partiallyHealed).toMatchObject({
-      daysPersisted: 7,
-      resolvedUntil: "2041-03-26",
-      continuityStatus: "awaiting-recovery",
-    });
-    expect(await prisma.modelUnknownInterval.findMany({
-      where: { episodeId }, select: { startDate: true, anchorDate: true },
-    })).toEqual([{ startDate: "2041-03-27", anchorDate: "2041-03-26" }]);
-    expect(await prisma.dailyModelState.count({ where: { episodeId } })).toBe(7);
-
-    await prisma.dailyHealthData.update({
-      where: { profileId_date: { profileId: 1, date: "2041-03-28" } },
-      data: { caloriesKcal: 2_450, proteinG: 150, fatG: 75, carbsG: 240 },
-    });
     const healed = await recalculateModelEpisode({ profileId: 1, episodeId, now });
     expect(healed).toMatchObject({
-      daysPersisted: 11,
+      daysPersisted: 29,
       resolvedUntil: finalDate,
       continuityStatus: "resolved",
       recoveryRequired: false,
     });
     expect(await prisma.modelUnknownInterval.count({ where: { episodeId } })).toBe(0);
-    expect(await prisma.dailyModelState.count({ where: { episodeId } })).toBe(11);
+    expect(await prisma.dailyModelState.count({ where: { episodeId } })).toBe(29);
     expect(await prisma.dailyModelState.groupBy({
       by: ["date"], where: { episodeId }, having: { date: { _count: { gt: 1 } } },
     })).toEqual([]);

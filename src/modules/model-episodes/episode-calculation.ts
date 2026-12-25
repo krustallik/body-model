@@ -465,7 +465,7 @@ function calculateEpisodeHistoryOnce(input: {
     return {
       date: result.date,
       status: result.status,
-      dataQuality: nutrition.dependency === "observed" ? "observed" : "estimated",
+      dataQuality: nutrition.dependency === "observed" && sourceQuality.activityGap === undefined ? "observed" : "estimated",
       nutrition,
       sourceQuality,
       missingFields: [],

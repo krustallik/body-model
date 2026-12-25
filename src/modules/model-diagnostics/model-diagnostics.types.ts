@@ -128,7 +128,8 @@ export type DiagnosticsDto = {
     algorithmVersion: string | null;
     qualityReasons: string[];
     supportWarnings: string[];
-    gaps: Array<{ startDate: string; endDate: string | null; durationDays: number; missingFields: string[] }>;
+    /** `open`: the calculation stops at this gap. A closed gap was bridged by a later InBody report. */
+    gaps: Array<{ startDate: string; endDate: string | null; durationDays: number; missingFields: string[]; open: boolean }>;
   };
   forecastReadiness: {
     level: DiagnosticLevel;

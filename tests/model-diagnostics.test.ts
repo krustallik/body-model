@@ -143,7 +143,21 @@ describe("multidimensional diagnostic composition", () => {
       });
       expect(result.currentState.glycogenAndExtracellularFluidMassKg).toBeCloseTo(1.2, 10);
     }
-    if (!allowed) expect(result.currentState.predictedWeightKg).toBeNull();
+    if (!allowed) {
+      expect(result.currentState.predictedWeightKg).toBeNull();
+      expect(result.forecastReadiness.reasons).toEqual([`recovery-${expected}`]);
+    }
+  });
+
+  it("holds the forecast back while the saved model waits for the new version", () => {
+    const result = buildDiagnosticsDto({
+      episode: episode(), status: status(false), evidence, windowStartDate: "2026-07-29", recovery: null,
+      forecastVersionPending: true,
+    });
+    expect(result.currentState.status).toBe("available");
+    expect(result.forecastReadiness).toEqual({
+      level: "blocked", allowed: false, initialStateSource: null, reasons: ["forecast-version-pending"],
+    });
   });
 
   it("closes Hall weight as fat + lean tissue + glycogen/ECF residual on the diagnostics card", () => {

@@ -680,7 +680,8 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     expect(stored).toHaveLength(3);
     expect(new Set(stored.map((row) => row.date)).size).toBe(3);
     expect(stored.every((row) => row.modelEpisodeId === episodeId && row.boundaryAt instanceof Date)).toBe(true);
-    expect(stored.every((row) => row.modelRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION)).toBe(true);
+    // Seeding the workouts runs the refresh worker, which publishes V4 for every profile.
+    expect(stored.every((row) => row.modelRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION)).toBe(true);
     expect(stored.every((row) => row.sourceFingerprint.length > 0 && row.resultFingerprint.length > 0)).toBe(true);
     expect(stored.every((row) => (row.sourceLineage as { sourceDate?: string }).sourceDate === row.date)).toBe(true);
     // quality is available only when every activity component is present; the
@@ -747,7 +748,7 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     expect((await rows()).map((row) => row.updatedAt.toISOString())).toEqual(updatedAt);
   });
 
-  it("keeps the ordinary V3 publication current after a source invalidation", async () => {
+  it("moves a V3 profile to V4 with its whole history when the worker republishes", async () => {
     await seed();
     await rebuildUnifiedExperimentalPhysiologyStateV1({ profileId, fromDate: dates[0], toDate: dates[2] });
     await verifyAndPublishUnifiedV3Postflight({ profileId });
@@ -759,20 +760,22 @@ describe("UnifiedExperimentalPhysiologyStateV1 PostgreSQL lifecycle", () => {
     );
 
     // Health writes no longer publish inline (29d69a6b): the write reports
-    // stale and the Training worker republishes the ordinary V3 target.
+    // stale and the Training worker republishes, now for the V4 target.
     expect(result).toMatchObject({ status: "ok", modelPublicationStatus: "stale" });
     await runHealthRefreshToCompletion(profileId);
     await runDailySlotRefresh(profileId, dates[0]!);
     const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId } });
     expect(lifecycle).toMatchObject({
-      unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION,
-      unifiedRolloutEpoch: 0,
-      unifiedPublishedRolloutEpoch: 0,
+      unifiedTargetRevision: UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION,
+      unifiedRolloutEpoch: 1,
+      unifiedPublishedRolloutEpoch: 1,
       unifiedPublishedGeneration: lifecycle.invalidationGeneration,
       productionPublishedGeneration: lifecycle.invalidationGeneration,
       productionStaleFromDate: null,
     });
-    expect((await rows()).every((row) => row.modelRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V3_REVISION)).toBe(true);
+    const stored = await rows();
+    expect(stored.map((row) => row.date)).toEqual([...dates]);
+    expect(stored.every((row) => row.modelRevision === UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION)).toBe(true);
   });
 
   it("includes an unchanged later unmatched session day when republishing after an older training edit", async () => {

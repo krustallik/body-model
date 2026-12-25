@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db/prisma";
+import { RECALCULATION_WRITE_OPTIONS } from "@/lib/db/transaction-options";
 import { Prisma } from "@prisma/client";
 import { calculateStrengthActivity } from "@/model/activity/strength";
 import { canonicalizeWorkoutType } from "@/model/activity/workout-energy";
@@ -96,7 +97,7 @@ export async function invalidateActiveEnergyResolutionDatesV1(
     await lifecycle.lockProfile(profileId);
     if (activeEnergyConvergenceOwner) await lifecycle.assertActiveEnergyConvergenceOwner(profileId, activeEnergyConvergenceOwner);
     await lifecycle.invalidate(profileId, earliest);
-  });
+  }, RECALCULATION_WRITE_OPTIONS);
 }
 
 export async function materializeActiveEnergyCandidatesV1(
@@ -295,7 +296,7 @@ async function recordUnmatchedStrengthWorkoutV1(input: {
       candidates,
       validateSource,
     });
-  });
+  }, RECALCULATION_WRITE_OPTIONS);
 }
 
 /** Refresh only active-energy candidates whose values can depend on replayed days. */

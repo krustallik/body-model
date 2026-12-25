@@ -2,6 +2,7 @@ import { requireProfileId } from "@/modules/profile/profile-scope";
 import { readHeartRateEnabled } from "@/modules/profile/heart-rate-enabled";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { RECALCULATION_WRITE_OPTIONS } from "@/lib/db/transaction-options";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, localDateTimeToInstant } from "@/model/time-zone";
 import {
   estimateExperimentalStepperActiveEnergyV1,
@@ -545,7 +546,7 @@ export async function recordExperimentalStepperActiveEnergyShadow(input: {
         : lifecycle.readUnifiedPublicationFence(profileId);
     }
     return null;
-  });
+  }, RECALCULATION_WRITE_OPTIONS);
   if (lifecycleFence !== null) await input.onLifecycleFenceChanged?.(lifecycleFence);
 }
 

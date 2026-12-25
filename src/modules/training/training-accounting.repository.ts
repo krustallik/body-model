@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import { RECALCULATION_WRITE_OPTIONS } from "@/lib/db/transaction-options";
 import { requireProfileId } from "@/modules/profile/profile-scope";
 import { episodeTimeContextForInstantV1 } from "@/modules/model-episodes/episode-time-context-v1";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone } from "@/model/time-zone";
@@ -379,7 +380,7 @@ export class TrainingAccountingRepository {
         },
       });
       return locked.currentSnapshotRevision;
-    }) : null;
+    }, RECALCULATION_WRITE_OPTIONS) : null;
     if (alreadyCurrent !== null) return alreadyCurrent;
 
     let massReference: BodyweightReferenceV1 | null = null;
@@ -597,6 +598,6 @@ export class TrainingAccountingRepository {
         },
       });
       return snapshotRevision;
-    });
+    }, RECALCULATION_WRITE_OPTIONS);
   }
 }

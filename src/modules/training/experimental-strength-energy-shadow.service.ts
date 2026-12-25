@@ -2,6 +2,7 @@ import { requireProfileId } from "@/modules/profile/profile-scope";
 import { readHeartRateEnabled } from "@/modules/profile/heart-rate-enabled";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
+import { RECALCULATION_WRITE_OPTIONS } from "@/lib/db/transaction-options";
 import { calculateStrengthActivity } from "@/model/activity/strength";
 import { DEFAULT_TIME_ZONE, instantToLocalDateTime, isValidTimeZone } from "@/model/time-zone";
 import { calendarDayIndex } from "@/modules/model-episodes/model-calendar";
@@ -346,7 +347,7 @@ export async function recordExperimentalStrengthEnergyShadow(input: {
         : lifecycle.readUnifiedPublicationFence(input.profileId);
     }
     return null;
-  });
+  }, RECALCULATION_WRITE_OPTIONS);
   if (lifecycleFence !== null) await input.onLifecycleFenceChanged?.(lifecycleFence);
 }
 
@@ -389,7 +390,7 @@ export async function recordExperimentalStrengthEnergyShadowBySessionId(input: {
     return lifecycle.readUnifiedPublicationBlockToken({
       profileId: input.profileId, source: "training", sourceKey: String(input.sessionId),
     });
-  });
+  }, RECALCULATION_WRITE_OPTIONS);
   return { session, publicationBlockToken: captured };
 }
 

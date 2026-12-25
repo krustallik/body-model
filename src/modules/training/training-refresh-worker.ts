@@ -36,7 +36,7 @@ import { publishUnifiedV4State } from "@/modules/model-episodes/unified-v4-publi
 import { TrainingService } from "./training.service";
 import { matchLateWatchWorkouts } from "./late-watch-match";
 import { MATCH_THRESHOLDS } from "./training.constants";
-import { auditTrainingRefreshLiveness, LIVENESS_AUDIT_INTERVAL_MS } from "./training-refresh-stall";
+import { auditTrainingRefreshLiveness, LIVENESS_AUDIT_INTERVAL_MS, trainingRefreshIsRunningInTransaction } from "./training-refresh-stall";
 import {
   dateList,
   deriveTrainingRefreshInputs,
@@ -164,6 +164,7 @@ async function claimNextTrainingRefreshJob(): Promise<ClaimedTrainingRefreshJob 
   `;
   for (const candidate of candidates) {
     const claimedJob = await prisma.$transaction(async (tx) => {
+      if (await trainingRefreshIsRunningInTransaction(tx)) return null;
       // Keep the established writer lock order: one profile lock, then its job row.
       await new PhysiologyV7PersistenceRepository(tx).lockProfile(candidate.profileId);
       const rows = await tx.$queryRaw<QueueJobRow[]>`
@@ -827,9 +828,8 @@ const DAILY_SCHEDULER_INTERVAL_MS = 60_000;
 let nextDailySchedulerAt = 0;
 
 /**
- * Once each profile's local clock reaches a staggered midnight or noon slot, queue
- * exactly one full recalculation for that slot. The queue then runs it on the single
- * serialized worker, so only one heavy replay runs on the server at a time.
+ * Once each profile's local clock reaches a staggered midnight or noon slot, queue exactly one
+ * full recalculation for that slot. The claim then runs one replay at a time across profiles.
  * A live lease is skipped and retried on a later tick.
  */
 export async function scheduleDailyModelRecalculations(now = new Date()): Promise<number> {

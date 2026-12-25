@@ -1,9 +1,28 @@
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { logEvent } from "@/lib/logger";
 
 export const LIVENESS_AUDIT_INTERVAL_MS = 60_000;
 const STUCK_AFTER_MS = 10 * 60_000;
 let nextLivenessAuditAt = 0;
+const CLAIM_LOCK_NAMESPACE = 927002;
+
+/**
+ * True while any profile's recalculation holds a live lease. The main loop and the liveness timer
+ * both claim work, and two heavy replays at once slow each other until a write times out. The claim
+ * lock makes the check and the claim that follows it one step. A stalled run does not block the
+ * queue: the audit below revokes its lease, and the lease of a stopped worker expires.
+ */
+export async function trainingRefreshIsRunningInTransaction(tx: Prisma.TransactionClient): Promise<boolean> {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(CAST(${CLAIM_LOCK_NAMESPACE} AS integer), CAST(0 AS integer))`;
+  const rows = await tx.$queryRaw<Array<{ running: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM "TrainingRefreshJob"
+      WHERE "leaseToken" IS NOT NULL AND "leaseUntil" > clock_timestamp()
+    ) AS running
+  `;
+  return rows[0]?.running === true;
+}
 
 export function trainingRefreshJobHasStalledProgress(input: {
   lastProgressAt: Date | null;

@@ -104,6 +104,60 @@ describe("Training refresh stalled lease recovery on isolated PostgreSQL", () =>
     }
   });
 
+  it("runs one recalculation at a time: a healthy run of one profile keeps the others waiting", async () => {
+    const priorQueue = await prisma.trainingRefreshJob.findUnique({ where: { profileId } });
+    const priorChanges = await prisma.trainingSourceChange.findMany({ where: { profileId } });
+    const running = await prisma.profile.create({
+      data: { sex: "female", dateOfBirth: new Date("1990-01-01T00:00:00.000Z"), heightCm: 170 },
+      select: { id: true },
+    });
+    const due = { requestedGeneration: 1, completedGeneration: 0, dueAt: new Date(0), nextAttemptAt: new Date(0) };
+    try {
+      await prisma.trainingSourceChange.deleteMany({ where: { profileId } });
+      await prisma.trainingRefreshJob.deleteMany({ where: { profileId } });
+      await prisma.trainingRefreshJob.create({ data: { profileId, ...due } });
+      await prisma.trainingRefreshJob.create({
+        data: {
+          profileId: running.id, ...due, attemptCount: 1, leaseToken: randomUUID(),
+          leaseUntil: new Date(Date.now() + 5 * 60_000), lastProgressAt: new Date(),
+        },
+      });
+
+      expect(await runTrainingRefreshLivenessRecovery({
+        afterClaim: async (job) => { throw new Error(`claimed profile ${job.profileId} during another run`); },
+      })).toBe(false);
+      expect(await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId } }))
+        .toMatchObject({ attemptCount: 0, leaseToken: null });
+
+      await prisma.trainingRefreshJob.update({
+        where: { profileId: running.id },
+        data: { completedGeneration: 1, leaseToken: null, leaseUntil: null },
+      });
+      // Two pollers that wake together still start only one run.
+      await prisma.trainingRefreshJob.update({ where: { profileId: running.id }, data: { requestedGeneration: 2 } });
+      const claims = await Promise.allSettled([1, 2, 3, 4].map(() => runTrainingRefreshLivenessRecovery({
+        afterClaim: async () => { throw new Error("claimed"); },
+      })));
+      expect(claims.filter((claim) => claim.status === "rejected")).toHaveLength(1);
+      expect(await prisma.trainingRefreshJob.count({ where: { leaseUntil: { gt: new Date() } } })).toBe(1);
+    } finally {
+      await prisma.trainingRefreshJob.deleteMany({ where: { profileId: { in: [profileId, running.id] } } });
+      await prisma.profile.delete({ where: { id: running.id } });
+      if (priorChanges.length > 0) {
+        await prisma.trainingSourceChange.createMany({
+          data: priorChanges.map((row) => ({
+            ...row,
+            oldSourceIdentity: jsonDbValue(row.oldSourceIdentity),
+            newSourceIdentity: jsonDbValue(row.newSourceIdentity),
+            oldEventInstants: jsonDbValue(row.oldEventInstants),
+            newEventInstants: jsonDbValue(row.newEventInstants),
+          })),
+        });
+      }
+      if (priorQueue) await prisma.trainingRefreshJob.create({ data: priorQueue });
+    }
+  });
+
   it("independently reclaims an already-expired lease while another poller is unavailable", async () => {
     const priorQueue = await prisma.trainingRefreshJob.findUnique({ where: { profileId } });
     const priorChanges = await prisma.trainingSourceChange.findMany({ where: { profileId } });

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PrismaClient } from "@prisma/client";
+import { onErrorEvent } from "@/lib/logger";
 import { auditTrainingRefreshLiveness } from "@/modules/training/training-refresh-stall";
 import { processNextTrainingRefreshJob } from "@/modules/training/training-refresh-worker";
 import { requireLoopbackTestDatabaseUrl } from "../helpers/require-loopback-test-database";
@@ -36,7 +37,11 @@ describe("awaiting model data refresh PostgreSQL integration", () => {
   });
 
   it("parks a data-insufficient profile for its next slot without another claim in this slot", async () => {
+    // Every error event becomes a letter to the owner; a person without data yet is not a fault.
+    const letters: string[] = [];
+    onErrorEvent((event) => letters.push(event));
     await expect(processNextTrainingRefreshJob()).resolves.toBe(true);
+    expect(letters).toEqual([]);
     const parked = await prisma.trainingRefreshJob.findUniqueOrThrow({ where: { profileId } });
     expect(parked).toMatchObject({
       leaseToken: null,

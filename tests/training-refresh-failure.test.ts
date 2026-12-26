@@ -23,7 +23,8 @@ vi.mock("@/modules/model-episodes/model-episode.service", () => ({
 import { EpisodeInitializationError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { ensureActiveModelEpisode } from "@/modules/model-episodes/model-episode.service";
 import { enqueueManualModelRecalculationInTransaction } from "@/modules/training/training-refresh-queue";
-import { ensureModelEpisodeForRefresh, parkUntilNextSlot, safeErrorType } from "@/modules/training/training-refresh-failure";
+import { onErrorEvent } from "@/lib/logger";
+import { ensureModelEpisodeForRefresh, logTrainingRefreshFailure, parkUntilNextSlot, safeErrorType } from "@/modules/training/training-refresh-failure";
 
 const lease = { profileId: 2, leaseToken: "lease-1", attemptCount: 1 };
 
@@ -68,6 +69,20 @@ describe("training refresh failure handling", () => {
   it("leaves other failures to the retry path", async () => {
     expect(await parkUntilNextSlot(lease, new Error("database timeout"))).toBe(false);
     expect(db.transaction).not.toHaveBeenCalled();
+  });
+
+  it("sends a letter about a real failure, not about a person whose data cannot start a model yet", () => {
+    const letters: string[] = [];
+    onErrorEvent((event) => letters.push(event));
+    const run = { requestedGeneration: 2, attemptCount: 1 };
+
+    logTrainingRefreshFailure(run, "claimed", new EpisodeInitializationError("insufficient-baseline-data"));
+    logTrainingRefreshFailure(run, "claimed", new NoActiveModelEpisodeError());
+    expect(letters).toEqual([]);
+
+    logTrainingRefreshFailure(run, "claimed", new EpisodeInitializationError("invalid-initial-state"));
+    logTrainingRefreshFailure(run, "claimed", new Error("database timeout"));
+    expect(letters).toEqual(["training_refresh_worker_failed", "training_refresh_worker_failed"]);
   });
 
   it("reports only plain error names and generic text otherwise", () => {

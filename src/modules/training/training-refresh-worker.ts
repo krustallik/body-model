@@ -10,7 +10,7 @@ import { recordExperimentalGlycogenStateShadow } from "@/modules/model-episodes/
 import { rebuildAuthoritativeRelativeMuscleTrajectory } from "@/modules/model-episodes/experimental-cessation-detraining-shadow.service";
 import { getModelStatus } from "@/modules/model-episodes/model-episode.service";
 import { modelDataUnavailableError } from "@/modules/model-episodes/awaiting-model-data";
-import { ensureModelEpisodeForRefresh, parkUntilNextSlot, safeErrorType } from "./training-refresh-failure";
+import { ensureModelEpisodeForRefresh, logTrainingRefreshFailure, parkUntilNextSlot, safeErrorType } from "./training-refresh-failure";
 import { recalculateProductionForAttempt } from "./training-refresh-fallback";
 import { ModelRecoveryEvidenceError } from "@/modules/model-recovery/model-recovery.errors";
 import { recoverModelEpisode } from "@/modules/model-recovery/model-recovery.service";
@@ -624,15 +624,6 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
       }),
       trainingRefreshWorkerOwnsGeneration(prisma, job.profileId, job.requestedGeneration),
     ]);
-    logEvent("error", "training_refresh_production_generation_not_current", {
-      generation: job.requestedGeneration,
-      ownsGeneration,
-      productionCurrent: current?.productionCurrent ?? false,
-      latestModeledDate: current?.latestModeledDate ?? null,
-      invalidationGeneration: lifecycle?.invalidationGeneration ?? null,
-      productionPublishedGeneration: lifecycle?.productionPublishedGeneration ?? null,
-      productionStaleFromDate: lifecycle?.productionStaleFromDate ?? null,
-    });
     const episodeInitialization = current === null ? null : await prisma.modelEpisode.findUnique({
       where: { id: current.episodeId },
       select: { initializationStatus: true },
@@ -642,6 +633,15 @@ async function rebuildClaimedGeneration(job: ClaimedTrainingRefreshJob, hooks: T
       latestModeledDate: current.latestModeledDate,
     });
     if (awaitingModelData) throw awaitingModelData;
+    logEvent("error", "training_refresh_production_generation_not_current", {
+      generation: job.requestedGeneration,
+      ownsGeneration,
+      productionCurrent: current?.productionCurrent ?? false,
+      latestModeledDate: current?.latestModeledDate ?? null,
+      invalidationGeneration: lifecycle?.invalidationGeneration ?? null,
+      productionPublishedGeneration: lifecycle?.productionPublishedGeneration ?? null,
+      productionStaleFromDate: lifecycle?.productionStaleFromDate ?? null,
+    });
     throw new Error("production model is unavailable after Training source change");
   }
   const earliestAffectedDate = dirtyFromDate < production.effectiveReplayFromDate
@@ -949,15 +949,7 @@ export async function processNextTrainingRefreshJob(hooks: TrainingRefreshWorker
         errorType: safeErrorType(queueError),
       });
     }
-    if (!(error instanceof TrainingRefreshWorkerLeaseLostError)) {
-      logEvent("error", "training_refresh_worker_failed", {
-        generation: job.requestedGeneration,
-        attempt: job.attemptCount,
-        failedStage,
-        errorType: safeErrorType(error),
-        ...errorDiagnosticFields(error),
-      });
-    }
+    if (!(error instanceof TrainingRefreshWorkerLeaseLostError)) logTrainingRefreshFailure(job, failedStage, error);
   } finally {
     clearInterval(heartbeat);
   }

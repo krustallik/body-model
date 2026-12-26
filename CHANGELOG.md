@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-26
+
+A person who has not entered enough data to start a model no longer causes a "model recalculation failed" letter. The program already waited and tried again at the next slot, but still wrote it down as an error twice a day. The log now notes the wait and its reason; real failures are reported as before.
+
 ## 2026-12-25
 
 A gap of up to a week no longer stops the model. A day without walking, because the phone has not synced or was left at home, takes the median of up to three recorded days on each side (`activity-gap-bridge-v1`); missing food was already filled this way, and older models no longer keep their former limit of two days. A day with only part of the food logged takes the whole estimate instead of blocking. Filled days are marked as estimates and are never used as an example of the person's own days. A longer gap still needs new weigh-ins, as before. A new model starts on the latest day that has data, not on a day the phone has not sent yet.

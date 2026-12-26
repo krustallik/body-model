@@ -1353,7 +1353,7 @@ describe("Apple Health sync with PostgreSQL", () => {
       expect(recovered.leaseToken).toBeNull();
       expect(recovered.leaseUntil).toBeNull();
       expect(recovered.sourceDates).toEqual([]);
-      expect(recovered.attemptCount).toBe(5);
+      expect(recovered.attemptCount).toBe(0);
       expect(await prisma.healthSyncSnapshot.count({ where: { date } })).toBe(rawSnapshotCount);
       await expect(prisma.healthSyncSnapshot.findFirstOrThrow({
         where: { date }, orderBy: { id: "desc" }, select: { rawPayload: true },
@@ -1441,13 +1441,13 @@ describe("Apple Health sync with PostgreSQL", () => {
       const completed = await prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       const lifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(completed.completedGeneration).toBe(completed.requestedGeneration);
-      expect(completed.attemptCount).toBe(1);
+      expect(completed.attemptCount).toBe(0);
       expect(completed.leaseToken).toBeNull();
       expect(lifecycle.unifiedPublishedGeneration).toBe(lifecycle.invalidationGeneration);
       expect(lifecycle.productionPublishedGeneration).toBe(lifecycle.invalidationGeneration);
       await expect(processNextHealthSyncRefreshJob()).resolves.toBe(false);
       await expect(prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } }))
-        .resolves.toMatchObject({ attemptCount: 1, completedGeneration: completed.requestedGeneration });
+        .resolves.toMatchObject({ attemptCount: 0, completedGeneration: completed.requestedGeneration });
     } finally {
       releaseRowLock.resolve();
       releaseFirst.resolve();
@@ -1565,7 +1565,6 @@ describe("Apple Health sync with PostgreSQL", () => {
       await markUnifiedV4Current();
       await prisma.healthSyncRefreshJob.update({ where: { profileId: 1 }, data: { nextAttemptAt: new Date(0) } });
       const beforeGeneration = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
-      const beforeAttemptCount = (await prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } })).attemptCount;
       const staleWorkerCurrent = deferred<boolean>();
       const staleWorkerRun = processNextHealthSyncRefreshJob({
         afterCurrentnessCheck: async (_job, alreadyCurrent) => {
@@ -1582,16 +1581,16 @@ describe("Apple Health sync with PostgreSQL", () => {
       await expect(processNextHealthSyncRefreshJob()).resolves.toBe(true);
       const afterTakeover = await prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(afterTakeover.completedGeneration).toBe(afterTakeover.requestedGeneration);
-      expect(afterTakeover.attemptCount).toBe(beforeAttemptCount + 2);
+      expect(afterTakeover.attemptCount).toBe(0);
       releaseStaleWorker.resolve();
       await expect(staleWorker).resolves.toBe(true);
       const recovered = await prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(recovered.completedGeneration).toBe(recovered.requestedGeneration);
-      expect(recovered.attemptCount).toBe(beforeAttemptCount + 2);
+      expect(recovered.attemptCount).toBe(0);
       expect(recovered.leaseToken).toBeNull();
       await expect(processNextHealthSyncRefreshJob()).resolves.toBe(false);
       await expect(prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } }))
-        .resolves.toMatchObject({ attemptCount: beforeAttemptCount + 2, completedGeneration: recovered.requestedGeneration });
+        .resolves.toMatchObject({ attemptCount: 0, completedGeneration: recovered.requestedGeneration });
       const afterGeneration = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(afterGeneration.invalidationGeneration).toBe(beforeGeneration.invalidationGeneration);
       expect(afterGeneration.unifiedPublishedGeneration).toBe(beforeGeneration.unifiedPublishedGeneration);

@@ -114,6 +114,7 @@ async function completeHealthSyncRefreshJob(job: ClaimedHealthSyncRefreshJob): P
       leaseToken: null,
       leaseUntil: null,
       nextAttemptAt: new Date(),
+      attemptCount: 0, // the retry delay grows with failed attempts, not with every sync ever made
       lastErrorType: null,
       lastErrorAt: null,
     },

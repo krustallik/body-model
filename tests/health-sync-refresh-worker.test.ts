@@ -131,7 +131,7 @@ describe("durable Health sync refresh worker", () => {
     );
     expect(prisma.healthSyncRefreshJob.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ profileId: 1, leaseToken: expect.any(String), requestedGeneration: 3 }),
-      data: expect.objectContaining({ completedGeneration: 3, fromDate: null, toDate: null }),
+      data: expect.objectContaining({ completedGeneration: 3, fromDate: null, toDate: null, attemptCount: 0 }),
     }));
   });
 

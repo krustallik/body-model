@@ -334,7 +334,9 @@ beforeAll(() => {
 });
 
 afterEach(async () => {
-  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+  await Promise.all(directories.splice(0).map((directory) => rm(directory, {
+    recursive: true, force: true, maxRetries: 5, retryDelay: 100, // git may still write to the clone in the background
+  })));
 });
 
 describe("schema deploy compatibility handoff", () => {

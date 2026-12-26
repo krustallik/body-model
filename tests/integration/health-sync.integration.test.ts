@@ -1722,6 +1722,8 @@ describe("Apple Health sync with PostgreSQL", () => {
       const publishedQueue = await prisma.healthSyncRefreshJob.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(publishedQueue.completedGeneration).toBeLessThan(publishedQueue.requestedGeneration);
       expect(publishedQueue.leaseToken).not.toBeNull();
+      // The crash, the failure and this run each count until a run succeeds.
+      expect(publishedQueue.attemptCount).toBe(3);
       // Health never publishes inline: once its dependencies are durable and its
       // fences are clear it hands the stale shared candidate to the Training queue
       // for the profile daily slot, not a manual replay now.
@@ -1752,7 +1754,7 @@ describe("Apple Health sync with PostgreSQL", () => {
       const afterTakeoverLifecycle = await prisma.physiologyV7Lifecycle.findUniqueOrThrow({ where: { profileId: 1 } });
       expect(acknowledged.completedGeneration).toBe(acknowledged.requestedGeneration);
       expect(acknowledged.leaseToken).toBeNull();
-      expect(acknowledged.attemptCount).toBe(4);
+      expect(acknowledged.attemptCount).toBe(0);
       expect(afterTakeoverLifecycle.invalidationGeneration).toBe(publishedLifecycle.invalidationGeneration);
       expect(afterTakeoverLifecycle.unifiedPublishedGeneration).toBe(publishedLifecycle.unifiedPublishedGeneration);
       const takeoverPublicationWrites = await prisma.$queryRawUnsafe<Array<{ last_value: bigint }>>(

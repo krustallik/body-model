@@ -44,6 +44,7 @@ export function AuthFlow({ mode, signedInEmail, contactEmail = null }: AuthFlowP
   const [consentAccepted, setConsentAccepted] = useState(false);
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [revokeKeys, setRevokeKeys] = useState(false);
   const [otp, setOtp] = useState("");
   const [step, setStep] = useState<FlowStep>(mode === "registration-password" ? "set-password" : "details");
   const [busy, setBusy] = useState(false);
@@ -58,6 +59,7 @@ export function AuthFlow({ mode, signedInEmail, contactEmail = null }: AuthFlowP
   const expirySeconds = codeExpiresAt === null ? 0 : Math.max(0, Math.ceil((codeExpiresAt - clock) / 1000));
   const resendSeconds = resendAvailableAt === null ? 0 : Math.max(0, Math.ceil((resendAvailableAt - clock) / 1000));
   const codeIsActive = expirySeconds > 0;
+  const canRevokeKeys = mode === "change-password" || mode === "forgot";
   const isInitialPasswordSetup = mode === "registration-password" || (mode === "register" && step === "set-password");
 
   useEffect(() => {
@@ -214,13 +216,21 @@ export function AuthFlow({ mode, signedInEmail, contactEmail = null }: AuthFlowP
           throw new Error(uk ? "Пароль має містити від 12 до 128 символів." : "Use a password between 12 and 128 characters.");
         }
         if (password !== confirmation) throw new Error(uk ? "Паролі не збігаються." : "Passwords do not match.");
+        const withKeys = canRevokeKeys && revokeKeys;
+        if (withKeys && !window.confirm(uk
+          ? "Вимкнути ключі телефону та ШІ? Телефон перестане надсилати дані, а ШІ-застосунки бачити щоденник, доки ви не створите нові ключі. Це не можна скасувати."
+          : "Switch off the phone and AI keys? The phone stops sending data and AI apps stop seeing the diary until you make new keys. This cannot be undone.")) return;
         const response = mode === "password-setup" || mode === "change-password"
-          ? await post("/api/account/password-change", { otp, password })
-          : await post("/api/registration/password-reset", { email: email.trim().toLowerCase(), otp, password });
+          ? await post("/api/account/password-change", { otp, password, revokeKeys: withKeys })
+          : await post("/api/registration/password-reset", { email: email.trim().toLowerCase(), otp, password, revokeKeys: withKeys });
         if (!response.ok) throw explainFailure(response, uk
           ? "Код недійсний або сплив. Перевірте останній лист чи надішліть новий код."
           : "The code is invalid or expired. Check the latest email or request another.");
 
+        const { keysRevoked } = await response.json() as { keysRevoked: boolean };
+        const keysNotice = !withKeys ? "" : keysRevoked
+          ? (uk ? " Ключі телефону та ШІ вимкнено." : " The phone and AI keys are switched off.")
+          : (uk ? " Ключі вимкнути не вдалося: видаліть їх у профілі, на вкладках «Харчування» і «Синхронізація»." : " The keys could not be switched off: delete them in the profile, on the Nutrition and Sync tabs.");
         setStep("complete");
         setCodeExpiresAt(null);
         setResendAvailableAt(null);
@@ -228,8 +238,8 @@ export function AuthFlow({ mode, signedInEmail, contactEmail = null }: AuthFlowP
         setPassword("");
         setConfirmation("");
         setNotice(uk
-          ? "Пароль оновлено, а поточний сеанс завершено. Увійдіть із новим паролем."
-          : "Your password was updated and this session has ended. Sign in with the new password.");
+          ? "Пароль оновлено. На всіх пристроях треба увійти з новим паролем." + keysNotice
+          : "Your password was updated. Sign in with the new password on every device." + keysNotice);
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : (uk ? "Сталася помилка." : "Something went wrong."));
@@ -362,6 +372,17 @@ export function AuthFlow({ mode, signedInEmail, contactEmail = null }: AuthFlowP
                   <PasswordControl id="auth-confirm-new-password" autoComplete="new-password" value={confirmation} onChange={setConfirmation} visible={showConfirmation} setVisible={setShowConfirmation} uk={uk} required minLength={12} maxLength={128} />
                 </div>
               </>
+            )}
+            {canRevokeKeys && isCodeStageReady && (
+              <label className={styles.consentLabel}>
+                <input type="checkbox" checked={revokeKeys} onChange={(event) => setRevokeKeys(event.target.checked)} />
+                <span>
+                  {uk ? "Вимкнути ключі телефону та ШІ" : "Switch off the phone and AI keys"}
+                  <small className={styles.codeMeta}>{uk
+                    ? "Позначте, якщо паролем міг скористатися хтось інший. Нові ключі треба буде створити самому."
+                    : "Tick this if someone else may have used your password. You will have to make new keys yourself."}</small>
+                </span>
+              </label>
             )}
             {error && <p className={styles.error} role="alert">{error}</p>}
             {notice && <p className={styles.notice} role="status">{notice}</p>}

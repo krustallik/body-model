@@ -168,7 +168,8 @@ export const targetKeyFor: Record<keyof Nutrients, keyof Targets> = { caloriesKc
 export async function responseJson<T>(response: Response): Promise<T> {
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => null) as (T & { error?: string; message?: string }) | null;
-  if (!response.ok) throw new Error(body?.message ?? body?.error ?? `Request failed (${response.status})`);
+  // The code is kept beside the English message, so that localizedError can say it in the language of the page.
+  if (!response.ok) throw Object.assign(new Error(body?.message ?? body?.error ?? `Request failed (${response.status})`), { code: body?.error });
   if (body === null) throw new Error("The server returned an empty response.");
   return body;
 }
@@ -265,15 +266,18 @@ export function normalizeSearch(text: string): string {
 
 export function localizedError(error: unknown, uk: boolean): string {
   const message = error instanceof Error ? error.message : "";
+  const code = (error as { code?: unknown } | null)?.code ?? message;
   if (/fetch|network/i.test(message)) return uk ? "Не вдалося з’єднатися із сервером. Перевірте мережу й повторіть." : "Could not reach the server. Check your connection and try again.";
-  if (message === "key_name_taken") return uk ? "Ключ з такою назвою вже є. Змініть назву." : "A key with this name already exists. Change the name.";
-  if (message === "unauthorized") return uk ? "Увійдіть в обліковий запис, щоб переглянути щоденник." : "Sign in to view your diary.";
-  if (message === "catalog_portion_unavailable") return uk ? "Цієї порції вже немає в продукті. Оберіть іншу міру або залиште грами." : "That portion is no longer in the food. Choose another measure or keep grams.";
-  if (message === "conflicting_patch") return uk ? "Не вдалося змінити міру й кількість разом. Спробуйте ще раз." : "The measure and the amount could not change together. Try again.";
-  if (message === "catalog_product_unavailable") return uk ? "Продукт з каталогу більше недоступний. Знайдіть його ще раз." : "That catalog product is no longer available. Search for it again.";
-  if (message === "quick_entry_amount_locked") return uk ? "Швидкий запис змінити не можна. Видаліть його й додайте знову." : "A quick entry cannot be resized. Remove it and add it again.";
-  if (message === "entry_variant_locked") return uk ? "Цей запис не можна перемкнути на інше джерело." : "This entry cannot switch to another source.";
-  if (message === "catalog_unit_mismatch") return uk ? "Цей продукт вимірюється в іншій одиниці." : "That product is measured in another unit.";
+  if (code === "key_name_taken") return uk ? "Ключ з такою назвою вже є. Змініть назву." : "A key with this name already exists. Change the name.";
+  if (code === "invalid_password") return uk ? "Пароль не підходить. Перевірте й повторіть." : "Wrong password. Check it and try again.";
+  if (code === "rate_limited") return uk ? "Забагато спроб. Повторіть за 15 хвилин." : "Too many tries. Try again in 15 minutes.";
+  if (code === "unauthorized") return uk ? "Увійдіть в обліковий запис, щоб переглянути щоденник." : "Sign in to view your diary.";
+  if (code === "catalog_portion_unavailable") return uk ? "Цієї порції вже немає в продукті. Оберіть іншу міру або залиште грами." : "That portion is no longer in the food. Choose another measure or keep grams.";
+  if (code === "conflicting_patch") return uk ? "Не вдалося змінити міру й кількість разом. Спробуйте ще раз." : "The measure and the amount could not change together. Try again.";
+  if (code === "catalog_product_unavailable") return uk ? "Продукт з каталогу більше недоступний. Знайдіть його ще раз." : "That catalog product is no longer available. Search for it again.";
+  if (code === "quick_entry_amount_locked") return uk ? "Швидкий запис змінити не можна. Видаліть його й додайте знову." : "A quick entry cannot be resized. Remove it and add it again.";
+  if (code === "entry_variant_locked") return uk ? "Цей запис не можна перемкнути на інше джерело." : "This entry cannot switch to another source.";
+  if (code === "catalog_unit_mismatch") return uk ? "Цей продукт вимірюється в іншій одиниці." : "That product is measured in another unit.";
   return message || (uk ? "Не вдалося виконати запит." : "The request could not be completed.");
 }
 

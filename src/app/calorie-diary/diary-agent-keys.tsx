@@ -51,6 +51,9 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
   const [copied, setCopied] = useState<CopyKind | null>(null);
   const [confirming, setConfirming] = useState<KeyKind | null>(null);
   const [fallback, setFallback] = useState<string | null>(null);
+  // Copying a key again asks for the password: the key opens the diary from any device.
+  const [unlocking, setUnlocking] = useState<{ kind: KeyKind; key: AgentKey } | null>(null);
+  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   // The key made in this visit: pressing the button again copies the same key instead of making another one.
   const token = useRef<string | null>(null);
@@ -75,21 +78,21 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
   }, [uk]);
 
   // The sealed copy of one of the person's keys, read again on demand. Nothing is kept on the page.
-  async function revealToken(id: string): Promise<string> {
+  async function revealToken(id: string, accountPassword: string): Promise<string> {
     const body = await responseJson<{ token: string }>(await fetch("/api/v1/calorie-agent-keys/reveal", {
-      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id }),
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, password: accountPassword }),
     }));
     return body.token;
   }
 
-  async function obtainText(kind: CopyKind, reuseId?: string): Promise<string> {
+  async function obtainText(kind: CopyKind, reuse?: { id: string; password: string }): Promise<string> {
     // The connector's own instruction carries no key: the link already does, and a key in the chat would serve nothing.
     // It makes no key either, so pressing it never adds one to the list.
     if (kind === "rules") return buildAgentRules();
     if (kind === "connectorPrompt") return buildAgentPrompt(window.location.origin, null);
     if (kind === "promptWithoutKey") return buildAgentPrompt(window.location.origin, SAVED_KEY_HINT);
-    if (reuseId !== undefined) {
-      const existing = await revealToken(reuseId);
+    if (reuse) {
+      const existing = await revealToken(reuse.id, reuse.password);
       return kind === "connector" ? buildConnectorUrl(window.location.origin, existing) : buildAgentPrompt(window.location.origin, existing);
     }
     if (!token.current) {
@@ -122,30 +125,36 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
     setConfirming(kind);
   }
 
-  async function copyText(kind: CopyKind, reuseId?: string) {
+  /** True when the text was copied or put on the page. */
+  async function copyText(kind: CopyKind, reuse?: { id: string; password: string }): Promise<boolean> {
     // The rules need no key name: they are the same text for everyone.
-    if (kind !== "rules" && !name.trim()) return;
+    if (kind !== "rules" && !name.trim()) return false;
     setBusy(true); setError(""); setCopied(null); setFallback(null);
     // The clipboard write starts inside the click and receives its text later, so Safari still accepts it after the request.
-    const prompt = obtainText(kind, reuseId);
+    const prompt = obtainText(kind, reuse);
     prompt.catch(() => undefined);
     try {
       if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
-        await navigator.clipboard.write([new ClipboardItem({ "text/plain": prompt.then((text) => new Blob([text], { type: "text/plain" })) })]);
+        const blob = prompt.then((text) => new Blob([text], { type: "text/plain" }));
+        blob.catch(() => undefined);
+        await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
       } else if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(await prompt);
       } else {
         throw new Error("clipboard_unavailable");
       }
       setCopied(kind);
-    } catch (caught) {
-      // When only the copying failed, the text is put on the page so the person can select and copy it by hand.
-      const text = await prompt.catch(() => null);
-      if (text) {
-        setFallback(text);
+      return true;
+    } catch {
+      try {
+        // When only the copying failed, the text is put on the page so the person can select and copy it by hand.
+        setFallback(await prompt);
         setError(uk ? "Браузер не дав скопіювати сам. Виділіть текст нижче й скопіюйте його." : "The browser did not allow copying. Select the text below and copy it.");
-      } else {
+        return true;
+      } catch (caught) {
+        // The browser words a failed request as its own clipboard error, so the reason comes from the request itself.
         setError(localizedError(caught, uk));
+        return false;
       }
     } finally {
       setBusy(false);
@@ -222,7 +231,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
               setConfirming(null);
               // No new key: copy with the newest key that has a sealed copy. Without one (keys made before sealing), the prompt
               // goes out with a placeholder; the link cannot be made without its key, so nothing is copied.
-              if (copyable !== null) void copyText(kind, copyable.id);
+              if (copyable !== null) { setError(""); setPassword(""); setUnlocking({ kind, key: copyable }); }
               else if (kind === "prompt") void copyText("promptWithoutKey");
             }}>{uk ? "Ні" : "No"}</button>
             <button type="button" className={styles.primaryButton} data-autofocus onClick={() => {
@@ -231,6 +240,28 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
               void copyText(kind);
             }}>{uk ? "Так, створити новий" : "Yes, create a new key"}</button>
           </div>
+        </DiaryDialog>
+      )}
+      {unlocking && (
+        <DiaryDialog
+          titleId="agent-key-password"
+          title={uk ? "Введіть пароль від BodyCast" : "Enter your BodyCast password"}
+          description={uk ? `Ключ «${unlocking.key.name}» відкриває ваш щоденник з будь-якого пристрою.` : `The key “${unlocking.key.name}” opens your diary from any device.`}
+          closeLabel={uk ? "Закрити" : "Close"}
+          busy={busy}
+          onClose={() => setUnlocking(null)}
+        >
+          <form className={styles.agentForm} onSubmit={(event) => {
+            event.preventDefault();
+            void copyText(unlocking.kind, { id: unlocking.key.id, password }).then((done) => { if (done) setUnlocking(null); });
+          }}>
+            <label>{uk ? "Пароль" : "Password"}<input type="password" autoComplete="current-password" required maxLength={128} data-autofocus value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+            {error && <p className={styles.error} role="alert">{error}</p>}
+            <div className={styles.dialogActions}>
+              <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => setUnlocking(null)}>{uk ? "Скасувати" : "Cancel"}</button>
+              <button type="submit" className={styles.primaryButton} disabled={busy || password === ""}>{uk ? "Скопіювати ключ" : "Copy the key"}</button>
+            </div>
+          </form>
         </DiaryDialog>
       )}
       <p className={styles.hint}>{uk
@@ -242,7 +273,7 @@ export function AgentKeysPanel({ uk }: { uk: boolean }) {
       {copied === "rules" && <p className={styles.agentCopied} role="status">{uk ? "Правила скопійовано. Вставте їх у чат агента." : "Rules copied. Paste them into the agent’s chat before the first entry."}</p>}
       {copied === "connector" && <p className={styles.agentCopied} role="status">{uk ? "Посилання конектора скопійовано. Вставте його в Claude: Налаштування → Конектори → Додати користувацький конектор." : "Connector link copied. Paste it into Claude: Settings → Connectors → Add custom connector."}</p>}
       {fallback && <textarea className={styles.agentFallback} readOnly rows={5} value={fallback} aria-label={uk ? "Промпт для агента" : "Agent prompt"} onFocus={(event) => event.currentTarget.select()} />}
-      {error && <p className={styles.error} role="alert">{error}</p>}
+      {error && !unlocking && <p className={styles.error} role="alert">{error}</p>}
       {keys !== null && (
         <ul className={styles.agentKeys}>
           {keys.length === 0 && <li>{uk ? "Ключів ще немає." : "No keys yet."}</li>}

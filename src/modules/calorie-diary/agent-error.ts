@@ -12,6 +12,7 @@ const messages: Record<string, string> = {
   key_name_taken: "That key name is already in use; choose another name.",
   sealing_unavailable: "Key storage is unavailable; try again later.",
   not_copyable: "This key cannot be copied; create a new key.",
+  invalid_password: "The password is wrong; check it and try again.",
   unreadable: "This key cannot be read; create a new key.",
   method_not_allowed: "This method is not allowed; use POST.",
 };

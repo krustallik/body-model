@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-28
+
+The site sends a letter about a sign-in, a new password and a new key for the phone or for an AI app. The letter names the browser and the time, not the IP address. The privacy page says that the mail service receives these letters.
+
+Changing the password can also switch off the phone and AI keys. The box is not ticked by default, and the page asks once more before it does it. Profile → Account has "Sign out on every device".
+
+Copying an existing AI key again asks for the password. Before, anyone at an open screen could take a key that works from any device.
+
+Sessions that have ended are deleted together with their IP addresses, every six hours, as the privacy page promises.
+
+The browser loads scripts, styles, pictures and data only from the site itself. On the server the site runs without system rights and signs in to the database with a role that cannot change tables. The daily backup also keeps the settings of the bots on the same server.
+
 ## 2026-12-26
 
 A person who has not entered enough data to start a model no longer causes a "model recalculation failed" letter. The program already waited and tried again at the next slot, but still wrote it down as an error twice a day. The log now notes the wait and its reason; real failures are reported as before.

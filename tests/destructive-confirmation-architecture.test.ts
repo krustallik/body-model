@@ -49,6 +49,7 @@ describe("destructive UI actions ask first", () => {
     ["src/app/history/work-activity-dialog.tsx", "removeInterval"],
     ["src/app/settings/profile/profile-account-data.tsx", "deleteAccount"],
     ["src/app/settings/profile/profile-api-keys.tsx", "revokeKey"],
+    ["src/app/settings/profile/profile-client.tsx", "signOut"],
     ["src/app/settings/profile/profile-trainer.tsx", "disconnect"],
     ["src/app/trainer/trainer-client.tsx", "cancelInvite"],
     ["src/app/trainer/[linkId]/trainee-client.tsx", "removeTrainee"],

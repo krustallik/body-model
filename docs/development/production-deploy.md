@@ -635,6 +635,27 @@ See [the V5 migration runbook](production-migration-v5-runbook.md) for the exact
 supported manifest (including the current nine-migration Training set),
 database checks, and recovery details.
 
+## Database role of the site
+
+The site and its worker sign in as `bodycast_app`. This role reads and writes rows; it cannot change tables, read files of
+the server or create roles. Migrations, backups and the release tooling keep the owner role from `DATABASE_URL`.
+
+The role is made once by hand, and its grants are repeated after a restore, because dumps carry no privileges:
+
+```sql
+-- once: CREATE ROLE bodycast_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '...';
+GRANT USAGE ON SCHEMA public TO bodycast_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO bodycast_app;
+REVOKE INSERT, UPDATE, DELETE ON "_prisma_migrations" FROM bodycast_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO bodycast_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO bodycast_app;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO bodycast_app;
+```
+
+Run it as the owner role, so that the default privileges cover the tables of later migrations. The address with this role
+is `BODYCAST_APP_DATABASE_URL` in the production `.env`. Without that line the site uses `DATABASE_URL`, as before: this is
+the way back if the role ever lacks a right.
+
 ## Proxy log redaction for the MCP connector
 
 The calorie diary's MCP connector is served at `/mcp/<agentKey>`, so the request path is a secret. The application never

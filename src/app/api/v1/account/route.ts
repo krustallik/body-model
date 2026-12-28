@@ -1,10 +1,10 @@
-import { isAPIError } from "better-auth/api";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { internalErrorResponse, reportInternalError } from "@/lib/http/internal-error";
 import { deleteAccount, getAccountConsent } from "@/modules/account/account.service";
 import { enforceAuthRequestLimit, getAuthenticatedUser, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readAuthJson } from "@/modules/auth/http";
+import { isAccountPassword } from "@/modules/auth/password-check";
 import { isLocalDemoMode, localDemoReadOnlyResponse } from "@/modules/demo/local-demo-mode";
 
 const deleteSchema = z.object({ password: z.string().min(1).max(128) }).strict();
@@ -34,9 +34,10 @@ export async function DELETE(request: Request): Promise<Response> {
   const parsed = deleteSchema.safeParse(body);
   if (!parsed.success) return Response.json({ error: "invalid_request" }, { status: 400 });
   try {
-    await auth.api.verifyPassword({ headers: request.headers, body: { password: parsed.data.password } });
+    if (!await isAccountPassword(request.headers, parsed.data.password)) {
+      return Response.json({ error: "invalid_password" }, { status: 400 });
+    }
   } catch (error) {
-    if (isAPIError(error)) return Response.json({ error: "invalid_password" }, { status: 400 });
     return internalErrorResponse(error, "DELETE v1/account");
   }
   try {

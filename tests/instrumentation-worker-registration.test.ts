@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   recordErrorsForOwner: vi.fn(),
   startOwnerLetters: vi.fn(),
   startWorkerHeartbeat: vi.fn(),
+  startExpiredSessionCleanup: vi.fn(),
 }));
 
 vi.mock("@/lib/env", () => ({ getEnv: mocks.getEnv }));
@@ -19,6 +20,7 @@ vi.mock("@/modules/operations/owner-alert.service", () => ({
   startOwnerLetters: mocks.startOwnerLetters,
   startWorkerHeartbeat: mocks.startWorkerHeartbeat,
 }));
+vi.mock("@/modules/auth/session-cleanup", () => ({ startExpiredSessionCleanup: mocks.startExpiredSessionCleanup }));
 vi.mock("@/modules/health/health-sync-refresh-worker", () => ({
   startHealthSyncRefreshWorker: mocks.startHealthSyncRefreshWorker,
 }));
@@ -47,6 +49,7 @@ describe("application worker registration", () => {
     mocks.recordErrorsForOwner.mockReset();
     mocks.startOwnerLetters.mockReset();
     mocks.startWorkerHeartbeat.mockReset();
+    mocks.startExpiredSessionCleanup.mockReset();
     mocks.getEnv.mockReturnValue({ NODE_ENV: "production" });
   });
 
@@ -94,11 +97,13 @@ describe("application worker registration", () => {
     vi.stubEnv("BODYCAST_DISABLE_BACKGROUND_WORKERS", "1");
     await register();
     expect(mocks.startOwnerLetters).toHaveBeenCalledTimes(1);
+    expect(mocks.startExpiredSessionCleanup).toHaveBeenCalledTimes(1);
     expect(mocks.startWorkerHeartbeat).not.toHaveBeenCalled();
 
     vi.stubEnv("BODYCAST_DISABLE_BACKGROUND_WORKERS", "0");
     await register();
     expect(mocks.startOwnerLetters).toHaveBeenCalledTimes(1);
+    expect(mocks.startExpiredSessionCleanup).toHaveBeenCalledTimes(1);
     expect(mocks.startWorkerHeartbeat).toHaveBeenCalledTimes(1);
     expect(mocks.recordErrorsForOwner).toHaveBeenCalledTimes(2);
   });

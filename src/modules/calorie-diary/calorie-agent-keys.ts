@@ -114,3 +114,8 @@ export async function deleteCalorieAgentKey(profileId: number, id: string): Prom
   `);
   return count === 1;
 }
+
+/** Deletes every key of the profile, for a person who changed the password and wants all access to end. */
+export async function deleteAllCalorieAgentKeys(profileId: number): Promise<void> {
+  await prisma.$executeRaw(Prisma.sql`DELETE FROM "CalorieAgentKey" WHERE "profileId" = ${profileId}`);
+}

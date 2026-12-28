@@ -103,6 +103,10 @@ export async function revokeProfileApiKey(profileId: number, id: string): Promis
   return result.count === 1;
 }
 
+export async function revokeAllProfileApiKeys(profileId: number): Promise<void> {
+  await prisma.profileApiKey.updateMany({ where: { profileId, revokedAt: null }, data: { revokedAt: new Date() } });
+}
+
 export async function listProfileApiKeys(profileId: number) {
   return prisma.profileApiKey.findMany({
     where: { profileId },

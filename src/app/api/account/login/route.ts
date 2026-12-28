@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/db/prisma";
 import { enforceAuthRequestLimit, isTrustedOrigin, originRejected } from "@/modules/auth/access";
 import { readAuthJson } from "@/modules/auth/http";
+import { notifyAboutSecurity } from "@/modules/auth/security-letter";
 
 const bodySchema = z.object({
   email: z.string().trim().email().max(320),
@@ -64,6 +65,7 @@ export async function POST(request: Request): Promise<Response> {
     if (response.status === 401 || response.status === 403) {
       return invalidCredentialsResponse(response);
     }
+    if (response.ok) await notifyAboutSecurity({ email }, { kind: "sign-in", userAgent: request.headers.get("user-agent") });
     return response;
   } catch (error) {
     // Wrong credentials come back as a response above; what is thrown is a fault of the server.

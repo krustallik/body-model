@@ -17,7 +17,11 @@ export async function register(): Promise<void> {
     const { recordErrorsForOwner, startOwnerLetters, startWorkerHeartbeat } = await import("@/modules/operations/owner-alert.service");
     recordErrorsForOwner();
     // The dedicated worker container ("0") has no way out to the internet, so the site container sends the letters.
-    if (process.env.BODYCAST_DISABLE_BACKGROUND_WORKERS !== "0") startOwnerLetters();
+    if (process.env.BODYCAST_DISABLE_BACKGROUND_WORKERS !== "0") {
+      const { startExpiredSessionCleanup } = await import("@/modules/auth/session-cleanup");
+      startOwnerLetters();
+      startExpiredSessionCleanup();
+    }
     if (runsWorkers) startWorkerHeartbeat();
   }
   if (runsWorkers) {

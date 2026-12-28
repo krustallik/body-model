@@ -10,6 +10,9 @@ services:
     stop_grace_period: 1m
     # One copy may not take the memory of the database and of the other sites on this server.
     mem_limit: 1280m
+    # The program needs no rights of the system: it listens on a high port and writes nothing to the disk.
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     logging: &app-logging
       driver: json-file
       options:
@@ -20,7 +23,11 @@ services:
     environment:
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=896
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      # The site signs in to the database with a role that reads and writes rows and cannot change the schema or the
+      # server (docs/development/production-deploy.md, "Database role of the site"). Migrations keep the owner role.
+      DATABASE_URL: ${BODYCAST_APP_DATABASE_URL:-${DATABASE_URL:?DATABASE_URL is required}}
+      BODYCAST_APP_DATABASE_URL: ""
+      POSTGRES_PASSWORD: ""
       IOS_SHORTCUT_API_KEY: ${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}
       BODYCAST_DISABLE_BACKGROUND_WORKERS:
       # Optional Ukrainian lemma table (read-only mount). Empty means the endings rules only. To enable it, set
@@ -93,13 +100,19 @@ services:
     restart: unless-stopped
     # A full recalculation peaks near 700 MB.
     mem_limit: 1536m
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
     logging: *app-logging
     env_file:
       - .env
     environment:
       NODE_ENV: production
       NODE_OPTIONS: --max-old-space-size=1152
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+      # The site signs in to the database with a role that reads and writes rows and cannot change the schema or the
+      # server (docs/development/production-deploy.md, "Database role of the site"). Migrations keep the owner role.
+      DATABASE_URL: ${BODYCAST_APP_DATABASE_URL:-${DATABASE_URL:?DATABASE_URL is required}}
+      BODYCAST_APP_DATABASE_URL: ""
+      POSTGRES_PASSWORD: ""
       IOS_SHORTCUT_API_KEY: ${IOS_SHORTCUT_API_KEY:?IOS_SHORTCUT_API_KEY is required}
       BODYCAST_DISABLE_BACKGROUND_WORKERS: "0"
       HOSTNAME: 0.0.0.0

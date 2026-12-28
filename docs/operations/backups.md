@@ -4,6 +4,10 @@
 last three. Once a week it restores the copy into a throwaway container and counts the rows. `scripts/ops/pull-backup.ps1`
 copies the newest file to the owner's computer, so a broken server disk does not take the copies with it.
 
+The same run then packs the settings of the GymBeam bots on that server: `/srv/GymbeamShifts` (`.env`, `Caddyfile`,
+`instances` without logs, `runtime/caddy-dynamic`) and the data of the bot admin panel. The file is
+`gymbeam-<time>.tar.gz.enc`, encrypted with the same key; the last 14 stay on the server.
+
 ## What the owner is told
 
 The script writes its result to the `OperationsSignal` table. The site sends the owner a letter when a backup fails or
@@ -42,4 +46,8 @@ last seven copies and one per week for four weeks.
 1. Take the newest file that restored cleanly.
 2. Decrypt it: `PRODUCTION_BACKUP_ENCRYPTION_KEY=... node scripts/production-backup-envelope.mjs decrypt --input <file> > bodycast.dump`.
 3. Restore into an **empty** database: `pg_restore --exit-on-error --no-owner --no-privileges --dbname <database> bodycast.dump`.
-4. Delete the decrypted file. Restoring over the live database is a production operation and needs its own order.
+4. Repeat the grants of the site's role ("Database role of the site" in `docs/development/production-deploy.md`).
+5. Delete the decrypted file. Restoring over the live database is a production operation and needs its own order.
+
+Bot settings: decrypt a `gymbeam-*.tar.gz.enc` file the same way, look inside with `tar -tzf`, and unpack only the needed
+folder. The paths in it start from `/`.

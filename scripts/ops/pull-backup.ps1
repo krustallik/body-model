@@ -1,4 +1,4 @@
-# Copies the newest encrypted database backup from the server to this computer.
+# Copies the newest encrypted backups (the database and the bot settings) from the server to this computer.
 # The file stays encrypted; keep the key in a password manager, not next to the copies.
 # Setup and restore steps: docs/operations/backups.md.
 param(
@@ -21,25 +21,27 @@ if ($Register) {
 }
 New-Item -ItemType Directory -Force -Path $Directory | Out-Null
 
-$newest = (ssh -o BatchMode=yes $Server "ls -1 $RemoteDirectory/bodycast-*.pgdump.enc | sort | tail -1")
-if ($LASTEXITCODE -ne 0 -or -not $newest) { throw "There is no backup on the server." }
-$name = $newest.Trim().Split("/")[-1]
-$target = Join-Path $Directory $name
+foreach ($pattern in "bodycast-*.pgdump.enc", "gymbeam-*.tar.gz.enc") {
+  $newest = (ssh -o BatchMode=yes $Server "ls -1 $RemoteDirectory/$pattern | sort | tail -1")
+  if ($LASTEXITCODE -ne 0 -or -not $newest) { throw "There is no $pattern backup on the server." }
+  $name = $newest.Trim().Split("/")[-1]
+  $target = Join-Path $Directory $name
 
-if (-not (Test-Path $target)) {
-  $partial = "$target.part"
-  scp -q -o BatchMode=yes "${Server}:$($newest.Trim())" $partial
-  if ($LASTEXITCODE -ne 0) { throw "The copy did not finish." }
-  $expected = (ssh -o BatchMode=yes $Server "sha256sum '$($newest.Trim())'").Split(" ")[0]
-  $actual = (Get-FileHash -Algorithm SHA256 $partial).Hash
-  if ($expected -ne $actual) { Remove-Item $partial; throw "The copy differs from the file on the server." }
-  Move-Item $partial $target
+  if (-not (Test-Path $target)) {
+    $partial = "$target.part"
+    scp -q -o BatchMode=yes "${Server}:$($newest.Trim())" $partial
+    if ($LASTEXITCODE -ne 0) { throw "The copy did not finish." }
+    $expected = (ssh -o BatchMode=yes $Server "sha256sum '$($newest.Trim())'").Split(" ")[0]
+    $actual = (Get-FileHash -Algorithm SHA256 $partial).Hash
+    if ($expected -ne $actual) { Remove-Item $partial; throw "The copy differs from the file on the server." }
+    Move-Item $partial $target
+  }
+
+  # Keep the newest copies, and one copy for each of the last weeks.
+  $copies = Get-ChildItem $Directory -Filter $pattern | Sort-Object Name -Descending
+  $weekly = $copies | Group-Object { $day = [datetime]::ParseExact(($_.Name -replace '^\D+(\d{8}).*$', '$1'), "yyyyMMdd", $null); $day.AddDays(-(([int]$day.DayOfWeek + 6) % 7)).ToString("yyyyMMdd") } |
+    Sort-Object Name -Descending | Select-Object -First $KeepWeeks | ForEach-Object { $_.Group[0].Name }
+  $copies | Select-Object -Skip $KeepDays | Where-Object { $weekly -notcontains $_.Name } | Remove-Item
+
+  Write-Output "Copy on this computer: $target"
 }
-
-# Keep the newest copies, and one copy for each of the last weeks.
-$copies = Get-ChildItem $Directory -Filter "bodycast-*.pgdump.enc" | Sort-Object Name -Descending
-$weekly = $copies | Group-Object { $day = [datetime]::ParseExact($_.Name.Substring(9, 8), "yyyyMMdd", $null); $day.AddDays(-(([int]$day.DayOfWeek + 6) % 7)).ToString("yyyyMMdd") } |
-  Sort-Object Name -Descending | Select-Object -First $KeepWeeks | ForEach-Object { $_.Group[0].Name }
-$copies | Select-Object -Skip $KeepDays | Where-Object { $weekly -notcontains $_.Name } | Remove-Item
-
-Write-Output "Copy on this computer: $target"

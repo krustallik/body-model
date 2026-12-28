@@ -90,11 +90,14 @@ export function ProfileClient({ onboarding = false, accountEmail, contactEmail =
   const [profileReady, setProfileReady] = useState(false);
   const [tab, setTab] = useState<ProfileTab>(initialTab);
 
-  async function signOut() {
+  async function signOut(everywhere: boolean) {
+    if (everywhere && !window.confirm(uk
+      ? "Вийти з акаунта на всіх пристроях, і на цьому теж? Ключі телефону та ШІ працюватимуть далі."
+      : "Sign out on every device, this one included? The phone and AI keys keep working.")) return;
     setSigningOut(true);
     setSignOutError(null);
     try {
-      const response = await fetch("/api/auth/sign-out", {
+      const response = await fetch(everywhere ? "/api/auth/revoke-sessions" : "/api/auth/sign-out", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({}),
@@ -259,9 +262,13 @@ export function ProfileClient({ onboarding = false, accountEmail, contactEmail =
               {uk ? "Змінити пароль" : "Change password"}
               <span>{uk ? "Підтвердіть зміну кодом з email" : "Confirm the change with an email code"}</span>
             </Link>
-            <button className={styles.signOutAction} type="button" disabled={signingOut} onClick={() => void signOut()}>
+            <button className={styles.signOutAction} type="button" disabled={signingOut} onClick={() => void signOut(false)}>
               {signingOut ? (uk ? "Завершення сеансу…" : "Signing out…") : (uk ? "Вийти з акаунта" : "Sign out")}
               <span>{uk ? "Завершити цей сеанс на пристрої" : "End this session on this device"}</span>
+            </button>
+            <button className={styles.signOutAction} type="button" disabled={signingOut} onClick={() => void signOut(true)}>
+              {uk ? "Вийти на всіх пристроях" : "Sign out on every device"}
+              <span>{uk ? "Якщо загубили телефон або входили з чужого комп’ютера" : "If you lost a phone or used someone else’s computer"}</span>
             </button>
           </div>
           {signOutError && <p className={styles.error} role="alert">{signOutError}</p>}

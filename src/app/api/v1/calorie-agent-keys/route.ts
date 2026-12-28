@@ -1,6 +1,7 @@
 import { agentErrorResponse, withAgentErrorMessage } from "@/modules/calorie-diary/agent-error";
 import { z } from "zod";
 import { getSessionPrincipal, isTrustedOrigin, originRejected } from "@/modules/auth/access";
+import { notifyAboutSecurity } from "@/modules/auth/security-letter";
 import { readJson, validationResponse } from "@/modules/days/day.http";
 import { CalorieAgentKeyNameTakenError, createCalorieAgentKey, deleteCalorieAgentKey, listCalorieAgentKeys } from "@/modules/calorie-diary/calorie-agent-keys";
 import { AgentKeySealingUnavailableError } from "@/modules/calorie-diary/calorie-agent-key-seal";
@@ -26,6 +27,7 @@ export async function POST(request: Request): Promise<Response> {
   if (!parsed.success) return agentErrorResponse(validationResponse(parsed.error));
   try {
     const key = await createCalorieAgentKey(principal.profileId, parsed.data.name);
+    if (principal.userId) await notifyAboutSecurity({ userId: principal.userId }, { kind: "agent-key", name: key.name });
     return Response.json({ key }, { status: 201, headers: { "cache-control": "no-store" } });
   } catch (error) {
     if (error instanceof CalorieAgentKeyNameTakenError) return Response.json(withAgentErrorMessage({ error: "key_name_taken" }), { status: 409 });

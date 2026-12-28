@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentKeysPanel } from "@/app/calorie-diary/diary-agent-keys";
 
 const TOKEN = "bc_agent_look.secretvalue";
+const PASSWORD = "right-test-password";
 const written: string[] = [];
 let posts = 0;
 let listed: Array<{ id: string; name: string; createdAt: string; lastUsedAt: string | null; revokedAt: string | null; canCopy?: boolean }> = [];
@@ -22,7 +23,8 @@ beforeEach(() => {
   revealed.length = 0;
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     if (url.endsWith("/reveal")) {
-      const { id } = JSON.parse(String(init?.body)) as { id: string };
+      const { id, password } = JSON.parse(String(init?.body)) as { id: string; password: string };
+      if (password !== PASSWORD) return respond({ error: "invalid_password", message: "The password is wrong; check it and try again." }, 400);
       revealed.push(id);
       return respond({ token: TOKEN });
     }
@@ -41,10 +43,21 @@ beforeEach(() => {
   vi.stubGlobal("ClipboardItem", class { constructor(public items: Record<string, Promise<Blob>>) {} });
   Object.defineProperty(navigator, "clipboard", {
     configurable: true,
-    value: { write: vi.fn(async (items: Array<{ items: Record<string, Promise<Blob>> }>) => { written.push(await (await items[0].items["text/plain"]).text()); }) },
+    value: {
+      write: vi.fn(async (items: Array<{ items: Record<string, Promise<Blob>> }>) => {
+        // A real browser hides why the text did not come and gives its own message.
+        const blob = await items[0].items["text/plain"].catch(() => { throw new Error("Failed to execute 'write' on 'Clipboard'"); });
+        written.push(await blob.text());
+      }),
+    },
   });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+async function enterPassword(value: string) {
+  fireEvent.change(await screen.findByLabelText("Пароль"), { target: { value } });
+  fireEvent.click(screen.getByRole("button", { name: "Скопіювати ключ" }));
+}
 
 describe("AgentKeysPanel", () => {
   it("makes a key and copies the prompt with it, without showing the prompt or the key", async () => {
@@ -219,6 +232,10 @@ describe("AgentKeysPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: "Скопіювати промпт з ключем" }));
       expect((await screen.findByRole("dialog")).textContent).toContain("«Coach»");
       fireEvent.click(screen.getByRole("button", { name: "Ні" }));
+      await enterPassword("wrong");
+      expect(await screen.findByText("Пароль не підходить. Перевірте й повторіть.")).toBeTruthy();
+      expect(revealed).toEqual([]);
+      await enterPassword(PASSWORD);
       await waitFor(() => expect(written).toHaveLength(1));
       expect(revealed).toEqual(["k9"]);
       expect(written[0]).toContain(TOKEN);
@@ -232,6 +249,7 @@ describe("AgentKeysPanel", () => {
       fireEvent.click(screen.getByRole("button", { name: "Скопіювати посилання конектора" }));
       await screen.findByRole("dialog");
       fireEvent.click(screen.getByRole("button", { name: "Ні" }));
+      await enterPassword(PASSWORD);
       await waitFor(() => expect(written).toHaveLength(1));
       expect(written[0]).toBe(`${window.location.origin}/mcp/${TOKEN}`);
       expect(posts).toBe(0);

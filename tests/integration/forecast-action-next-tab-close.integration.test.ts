@@ -106,7 +106,7 @@ async function attemptCleanup(
   }
 }
 
-describe.sequential("Next.js requests after real Chromium tabs close", () => {
+describe("Next.js requests after real Chromium tabs close", () => {
   beforeAll(async () => {
     const identity = await prisma.$queryRaw<Array<{ databaseName: string; databaseUser: string }>>`
       SELECT current_database() AS "databaseName", current_user AS "databaseUser"

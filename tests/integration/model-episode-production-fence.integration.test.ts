@@ -101,7 +101,7 @@ async function removeFixture(): Promise<void> {
   fixtureProfileCreated = false;
 }
 
-describe.sequential("owned production source fence with PostgreSQL", () => {
+describe("owned production source fence with PostgreSQL", () => {
   beforeAll(async () => seedFixture());
 
   afterAll(async () => {

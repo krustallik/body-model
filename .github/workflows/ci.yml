@@ -102,7 +102,6 @@ jobs:
           --coverage.thresholds.branches=0
           --coverage.thresholds.functions=0
           --coverage.thresholds.statements=0
-          --coverage.all
           --reporter=dot
           --reporter=blob
           --shard=${{ matrix.shard }}/2
@@ -111,7 +110,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: vitest-unit-shard-${{ matrix.shard }}
-          path: .vitest-reports/**
+          path: .vitest/blob/**
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
@@ -155,7 +154,6 @@ jobs:
       - name: Merge unit coverage reports and check the overall coverage
         run: >-
           npx vitest run --merge-reports "$RUNNER_TEMP/vitest-reports" --coverage
-          --coverage.all
 
   postgres_integration:
     name: PostgreSQL integration shard ${{ matrix.shard }}

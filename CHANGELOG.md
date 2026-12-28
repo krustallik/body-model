@@ -12,6 +12,8 @@ Sessions that have ended are deleted together with their IP addresses, every six
 
 The browser loads scripts, styles, pictures and data only from the site itself. On the server the site runs without system rights and signs in to the database with a role that cannot change tables. The daily backup also keeps the settings of the bots on the same server.
 
+The development tools have no known vulnerabilities: Vitest 5, Vite 7.3.8 and two replaced parts of Prisma. GitHub now warns about new ones. Vitest 5 counts coverage in another way, so its limits for branches and statements are 75% and 82%; the tests are the same.
+
 ## 2026-12-26
 
 A person who has not entered enough data to start a model no longer causes a "model recalculation failed" letter. The program already waited and tried again at the next slot, but still wrote it down as an error twice a day. The log now notes the wait and its reason; real failures are reported as before.

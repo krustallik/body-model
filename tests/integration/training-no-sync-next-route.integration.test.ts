@@ -105,7 +105,7 @@ function cookieHeader(response: Response): string {
   return values.join("; ");
 }
 
-describe.sequential(
+describe(
   "T3 authenticated no-sync decision through the Next route",
   () => {
     beforeAll(async () => {

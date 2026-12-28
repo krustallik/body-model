@@ -116,7 +116,7 @@ describe("ProfileClient goal ownership", () => {
     expect(screen.getByText("Verified")).toBeTruthy();
     expect(screen.getByRole("link", { name: /Change password/ }).getAttribute("href")).toBe("/settings/security");
 
-    await user.click(screen.getByRole("button", { name: /Sign out/ }));
+    await user.click(screen.getByRole("button", { name: /End this session/ }));
 
     expect(fetchMock).toHaveBeenCalledWith("/api/auth/sign-out", expect.objectContaining({
       method: "POST",
@@ -126,6 +126,31 @@ describe("ProfileClient goal ownership", () => {
     }));
     expect(routerState.replace).toHaveBeenCalledWith("/login");
     expect(routerState.refresh).toHaveBeenCalledOnce();
+  });
+
+  it("signs out on every device only after a yes", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/auth/revoke-sessions") return Response.json({ status: true });
+      if (url === "/api/v1/profile") return Response.json({ profile: legacyProfile });
+      if (url === "/api/v1/profile/stepper-equipment") return Response.json({ assignments: [] });
+      if (url === "/api/v1/profile/body-composition-reference-measurements") return Response.json({ measurements: [] });
+      throw new Error("unexpected request");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
+    vi.stubGlobal("confirm", confirm);
+
+    const user = userEvent.setup();
+    render(<ProfileClient accountEmail="account@example.invalid" />);
+    await user.click(screen.getByRole("button", { name: "Account" }));
+    const everywhere = await screen.findByRole("button", { name: /Sign out on every device/ });
+
+    await user.click(everywhere);
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContain("/api/auth/revoke-sessions");
+
+    await user.click(everywhere);
+    expect(fetchMock).toHaveBeenCalledWith("/api/auth/revoke-sessions", expect.objectContaining({ method: "POST" }));
+    expect(routerState.replace).toHaveBeenCalledWith("/login");
   });
 
   it("shows inert HealthSync preferences and saves one profile-scoped toggle", async () => {

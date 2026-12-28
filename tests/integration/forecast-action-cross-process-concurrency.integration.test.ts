@@ -36,7 +36,7 @@ async function stopChildAndWait(child: ReturnType<typeof spawn>): Promise<void> 
   }
 }
 
-describe.sequential("Forecast manual refresh queue concurrency with PostgreSQL", () => {
+describe("Forecast manual refresh queue concurrency with PostgreSQL", () => {
   beforeAll(async () => {
     const profile = await prisma.profile.create({
       data: {

@@ -12,5 +12,5 @@ artifacts
 .worktrees
 .local-data
 .pnpm-store
-.vitest-reports
+.vitest
 tests/node_modules

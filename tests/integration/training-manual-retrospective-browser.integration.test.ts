@@ -143,7 +143,7 @@ async function createFirstSet(page: Page, mode: "none" | "program", date: string
   return sessionId;
 }
 
-describe.sequential("manual retrospective entry through authenticated Chromium and PostgreSQL", () => {
+describe("manual retrospective entry through authenticated Chromium and PostgreSQL", () => {
   beforeAll(async () => {
     await prisma.$connect();
     const identity = await prisma.$queryRaw<Array<{ databaseName: string; databaseUser: string }>>`

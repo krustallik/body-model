@@ -6,12 +6,12 @@ import { HelpTip } from "@/components/help-tip";
 
 afterEach(() => {
   cleanup();
-  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("HelpTip interactions", () => {
   it("opens from keyboard activation on desktop and closes with Escape", async () => {
-    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: true } as MediaQueryList);
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
     const user = userEvent.setup();
     render(<HelpTip label="Explain target">The solver searches within these bounds.</HelpTip>);
     const trigger = screen.getByRole("button", { name: "Explain target" });
@@ -26,7 +26,7 @@ describe("HelpTip interactions", () => {
   });
 
   it("toggles on touch/mobile and closes when tapping outside", () => {
-    vi.spyOn(window, "matchMedia").mockReturnValue({ matches: false } as MediaQueryList);
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
     render(<><HelpTip label="Explain target">Mobile help text.</HelpTip><button type="button">Outside</button></>);
     fireEvent.click(screen.getByRole("button", { name: "Explain target" }));
     expect(screen.getByRole("tooltip").textContent).toBe("Mobile help text.");

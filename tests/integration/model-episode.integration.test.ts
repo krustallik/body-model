@@ -273,7 +273,7 @@ async function resetForecastRolloutFixtureToV3(): Promise<void> {
   });
 }
 
-describe.sequential("model episode lifecycle with PostgreSQL", () => {
+describe("model episode lifecycle with PostgreSQL", () => {
   beforeAll(async () => {
     originalProfile = await prisma.profile.findUnique({ where: { id: 1 } });
     originalLifecycle = await prisma.physiologyV7Lifecycle.findUnique({ where: { profileId: 1 } });

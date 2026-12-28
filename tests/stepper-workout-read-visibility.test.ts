@@ -52,7 +52,7 @@ function repository() {
 
 describe("Stepper workout currentness during Training refresh", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     fences.read.mockResolvedValue({
       requestedGeneration: 3,
       completedGeneration: 2,

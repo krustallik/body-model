@@ -16,6 +16,15 @@ describe("calculateWalkingActivity", () => {
     expect(calculateWalkingActivity(input)).toBeCloseTo(expected, 10);
   });
 
+  it.each([
+    [4.49, 3, 3],
+    [4.5, 3, 3.8],
+    [4.8, 3.8, 3.8],
+  ])("starts brisk walking at 4.5 km/h only in the second table (%s km/h)", (speed, first, second) => {
+    expect(walkingMetForSpeed(speed)).toBe(first);
+    expect(walkingMetForSpeed(speed, "v2")).toBe(second);
+  });
+
   it("preserves decimal weight, distance and speed", () => {
     expect(calculateWalkingActivity({
       weightKg: 72.5,

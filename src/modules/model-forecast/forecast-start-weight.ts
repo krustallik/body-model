@@ -41,10 +41,12 @@ export function forecastStartWeight(input: {
   );
   return estimateMorningWeight({
     days: [
-      ...input.days.map(({ input: day }) => ({
+      // A day filled or fitted to the scale says nothing new about the level: its change and
+      // food count as unknown, so the next weigh-ins move the level more.
+      ...input.days.map(({ input: day, sourceQuality }) => ({
         day: calendarDayIndex(day.date),
-        weightChangeKg: changeByDate.get(day.date) ?? null,
-        caloriesKcal: day.caloriesKcal ?? null,
+        weightChangeKg: sourceQuality?.scaleFitGap ? null : changeByDate.get(day.date) ?? null,
+        caloriesKcal: sourceQuality?.scaleFitGap ? null : day.caloriesKcal ?? null,
         morningWeightKg: usable(day.measuredWeightKg),
       })),
       ...input.laterWeighIns.filter(({ date }) => date > lastBuiltDate).map(({ date, weightKg }) => ({

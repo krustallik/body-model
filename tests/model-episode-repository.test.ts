@@ -329,7 +329,7 @@ describe("model episode repository mapping", () => {
     });
     expect(db.modelEpisode.create.mock.calls[0]?.[0].data).toMatchObject({
       startDate: "2026-08-22",
-      modelVersion: "bodycast-physiology-v7",
+      modelVersion: "bodycast-physiology-v8",
       baselineDerivationMethod: "quality-ranked-variable-window-v5",
       calibrationStatus: "insufficient-history",
     });

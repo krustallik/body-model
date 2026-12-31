@@ -1,3 +1,4 @@
+import type { WalkingBandsRevision } from "./activity/constants";
 import { calculateStrengthActivity } from "./activity/strength";
 import { calculateWalkingActivity } from "./activity/walking";
 import {
@@ -57,6 +58,7 @@ export type DynamicDailyExpenditureInput = {
   };
   adaptiveThermogenesisKcalPerDay: OptionalMeasurement;
   personalization?: ExpenditurePersonalization;
+  walkingBands?: WalkingBandsRevision;
 };
 
 export type ExpenditurePersonalization = {
@@ -105,6 +107,7 @@ function calculateOccupationalComponent(input: {
   intervals?: readonly OccupationalActivityIntervalInput[];
   weightKg: number;
   rmrKcalPerDay: number;
+  walkingBands?: WalkingBandsRevision;
 }): number | null {
   if (input.intervals !== undefined) {
     let totalDurationHours = 0;
@@ -129,6 +132,7 @@ function calculateOccupationalComponent(input: {
         walkingSpeedKmh: interval.averageWalkingSpeedKmh,
         weightKg: input.weightKg,
         rmrKcalPerDay: input.rmrKcalPerDay,
+        walkingBands: input.walkingBands,
       }).activityKcal;
     }
     return totalActivityKcal;
@@ -176,6 +180,7 @@ export function calculateDynamicDailyExpenditure(
     rmrKcalPerDay: dynamicRmrKcalPerDay,
     distanceKm: input.outsideWorkWalking.distanceKm,
     averageSpeedKmh: input.outsideWorkWalking.averageSpeedKmh,
+    walkingBands: input.walkingBands,
   });
 
   const workoutResolution = input.workoutActivity
@@ -212,6 +217,7 @@ export function calculateDynamicDailyExpenditure(
   }
 
   const occupationalActivityKcalPerDay = calculateOccupationalComponent({
+    walkingBands: input.walkingBands,
     ...input.occupational,
     weightKg: currentPredictedWeightKg,
     rmrKcalPerDay: dynamicRmrKcalPerDay,

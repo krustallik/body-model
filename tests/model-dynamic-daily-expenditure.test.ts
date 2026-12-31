@@ -57,6 +57,24 @@ describe("one-day dynamic expenditure composition", () => {
     expect(result.modelTdeeBeforePersonalizationKcalPerDay).toBeCloseTo(2_958.025, 12);
   });
 
+  it("applies the second walking table to walking both outside and at work", () => {
+    const override: Partial<DynamicDailyExpenditureInput> = {
+      outsideWorkWalking: { distanceKm: 4.6, averageSpeedKmh: 4.6 },
+      occupational: {
+        category: null,
+        durationHours: 0,
+        intervals: [{
+          category: "standingLight", durationHours: 8, breakDurationHours: 0.5,
+          workWalkingDistanceKm: 4.6, averageWalkingSpeedKmh: 4.6,
+        }],
+      },
+    };
+    const first = calculate(override);
+    const second = calculate({ ...override, walkingBands: "v2" });
+    expect(second.outsideWorkWalkingActivityKcalPerDay!).toBeGreaterThan(first.outsideWorkWalkingActivityKcalPerDay!);
+    expect(second.occupationalActivityKcalPerDay!).toBeGreaterThan(first.occupationalActivityKcalPerDay!);
+  });
+
   it("sums multiple occupational intervals using the same individualized MET primitive", () => {
     const result = calculate({
       occupational: {

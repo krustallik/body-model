@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { ForecastBehaviorDay } from "@/modules/model-forecast/forecast.types";
+import { buildPlanningScenario, DEFAULT_PLAN } from "@/modules/planning-scenario/planning-scenario";
 import {
+  capUnusualFoodDays,
   newestCompleteDays,
   RECENT_HABITS_MIN_DAYS,
   RECENT_HABITS_WINDOW_DAYS,
@@ -70,8 +72,50 @@ describe("summarizeRecentHabits", () => {
     const result = summarizeRecentHabits(days);
     expect(result.status).toBe("ok");
     if (result.status !== "ok") return;
-    expect(result.plan.caloriesKcal).toBe(2320);
+    // The one feast is pulled to the limit (2000 + 2 × 8 %), the steps stay as they were.
+    expect(result.plan.caloriesKcal).toBe(2032);
     expect(result.plan.averageStepsPerDay).toBe(10_200);
+  });
+
+  it("pulls an unusual day to the limit and scales its macros with it, both ways", () => {
+    const usual = { caloriesKcal: 2000, proteinG: 150, fatG: 70, carbsG: 200 };
+    const capped = capUnusualFoodDays([
+      ...Array.from({ length: 12 }, () => usual),
+      { caloriesKcal: 5800, proteinG: 290, fatG: 290, carbsG: 580 },
+      { caloriesKcal: 500, proteinG: 25, fatG: 20, carbsG: 55 },
+    ]);
+    expect(capped[0]).toEqual(usual);
+    expect(capped[12]!.caloriesKcal).toBeCloseTo(2320, 6);
+    expect(capped[12]!.fatG).toBeCloseTo(116, 6);
+    expect(capped[13]!.caloriesKcal).toBeCloseTo(1680, 6);
+    expect(capped[13]!.proteinG).toBeCloseTo(84, 6);
+    expect(capUnusualFoodDays([])).toEqual([]);
+  });
+
+  it("keeps food that varies this much by habit", () => {
+    const days = [1600, 2400, 1700, 2300, 1800, 2200, 2000].map((kcal) => day({ kcal }));
+    const result = summarizeRecentHabits(days);
+    if (result.status !== "ok") throw new Error("expected a plan");
+    expect(result.plan.caloriesKcal).toBe(2000);
+  });
+
+  it("plans the usual walking of a shift and the usual pace instead of the general ones", () => {
+    const shift = (km: number | null, speed: number | null) => day({
+      averageWalkingSpeedKmh: 4.2,
+      occupation: [{ category: "manualLight", durationHours: 8, breakDurationHours: 0.5, workWalkingDistanceKm: km, averageWalkingSpeedKmh: speed }],
+    });
+    const result = summarizeRecentHabits([shift(6, 4), shift(7, 4.6), shift(12, 4.8), shift(null, null), day(), day(), day()]);
+    if (result.status !== "ok") throw new Error("expected a plan");
+    expect(result.plan).toMatchObject({ workWalkingDistanceKm: 7, workWalkingSpeedKmh: 4.6, walkingSpeedKmh: 4.2 });
+
+    const scenario = buildPlanningScenario("fixed", 7, result.plan, "2026-12-14");
+    expect(scenario.schedule.defaultDay.averageWalkingSpeedKmh).toBe(4.2);
+    expect(scenario.schedule.byDate!["2026-12-14"]!.occupation![0]).toMatchObject({ workWalkingDistanceKm: 7, averageWalkingSpeedKmh: 4.6 });
+
+    // A plan saved before these values existed keeps the general ones.
+    const old = buildPlanningScenario("fixed", 7, { ...DEFAULT_PLAN, plannedWork: true }, "2026-12-14");
+    expect(old.schedule.defaultDay.averageWalkingSpeedKmh).toBe(5);
+    expect(old.schedule.byDate!["2026-12-14"]!.occupation![0]).toMatchObject({ workWalkingDistanceKm: 0, averageWalkingSpeedKmh: 5 });
   });
 
   it("averages training and work durations and turns counts into a weekly rate", () => {

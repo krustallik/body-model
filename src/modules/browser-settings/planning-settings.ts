@@ -23,6 +23,8 @@ function validGoalText(value: unknown, field: (typeof GOAL_TEXT_FIELDS)[number])
   return false;
 }
 
+const isOptionalInRange = (value: unknown, min: number, max: number) => value === undefined || isFiniteInRange(value, min, max);
+
 function isActivityPlan(value: unknown): value is GoalBrowserSettings["form"]["plan"] {
   if (!isRecord(value) || typeof value.plannedWork !== "boolean" || !WORK_CATEGORIES.includes(value.workCategory as typeof WORK_CATEGORIES[number])) return false;
   return isFiniteInRange(value.averageStepsPerDay, 0, 100_000)
@@ -33,7 +35,10 @@ function isActivityPlan(value: unknown): value is GoalBrowserSettings["form"]["p
     && isFiniteInRange(value.workDaysPerWeek, 1, 7)
     && isFiniteInRange(value.shiftHours, 0.1, 24)
     && isFiniteInRange(value.breakHours, 0, 24)
-    && value.breakHours <= value.shiftHours;
+    && value.breakHours <= value.shiftHours
+    && isOptionalInRange(value.workWalkingDistanceKm, 0, 200)
+    && isOptionalInRange(value.workWalkingSpeedKmh, 0.1, 8.9)
+    && isOptionalInRange(value.walkingSpeedKmh, 0.1, 8.9);
 }
 
 function isNutrition(value: unknown): value is ForecastBrowserSettings["plan"] {
@@ -86,6 +91,9 @@ export function goalSettingsFromForm(form: GoalFormValues, manualNutrition: Goal
         workCategory: form.plan.workCategory,
         shiftHours: form.plan.shiftHours,
         breakHours: form.plan.breakHours,
+        ...(form.plan.workWalkingDistanceKm === undefined ? {} : { workWalkingDistanceKm: form.plan.workWalkingDistanceKm }),
+        ...(form.plan.workWalkingSpeedKmh === undefined ? {} : { workWalkingSpeedKmh: form.plan.workWalkingSpeedKmh }),
+        ...(form.plan.walkingSpeedKmh === undefined ? {} : { walkingSpeedKmh: form.plan.walkingSpeedKmh }),
       },
     },
     manualNutrition,

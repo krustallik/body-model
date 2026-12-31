@@ -21,12 +21,18 @@ export const EXPERIMENTAL_FORECAST_V2_VERSION = "experimental-forecast-v2" as co
  * food still in the gut, and widens the interval by reading and burn errors.
  */
 export const EXPERIMENTAL_FORECAST_V3_VERSION = "experimental-forecast-v3" as const;
+/**
+ * v4 is v3 with the day-to-day spread of protein, fat and carbohydrate taken
+ * one by one instead of from one mixed list.
+ */
+export const EXPERIMENTAL_FORECAST_V4_VERSION = "experimental-forecast-v4" as const;
 
 export type ForecastVersion =
   | typeof FORECAST_ALGORITHM_VERSION
   | typeof EXPERIMENTAL_PRODUCTION_FORECAST_VERSION
   | typeof EXPERIMENTAL_FORECAST_V2_VERSION
-  | typeof EXPERIMENTAL_FORECAST_V3_VERSION;
+  | typeof EXPERIMENTAL_FORECAST_V3_VERSION
+  | typeof EXPERIMENTAL_FORECAST_V4_VERSION;
 
 export type ForecastNutrition = {
   caloriesKcal: number;

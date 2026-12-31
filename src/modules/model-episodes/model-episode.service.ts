@@ -30,6 +30,8 @@ import {
   shouldSwitchModelEpisode,
 } from "./episode-switch-policy";
 import { addCalendarDays, latestCompletedLocalDate } from "./model-calendar";
+import { upgradeEpisodeToCurrentModel } from "./episode-model-upgrade";
+import { withVersionedParameters } from "./episode-simulator-parameters";
 import { CURRENT_MODEL_VERSION } from "./model-version";
 import { buildSimulationDays } from "./simulation-input-builder";
 import { physiologyV7ShadowService } from "./physiology-v7-shadow.service";
@@ -157,7 +159,7 @@ function prepareRestartFromFrozenEpisode(input: {
       },
     },
     initialState: input.episode.initialState,
-    simulatorParameters: input.episode.simulatorParameters,
+    simulatorParameters: withVersionedParameters(input.episode.simulatorParameters, CURRENT_MODEL_VERSION),
     initialRmrKcalPerDay: input.episode.initialRmrKcalPerDay,
     bodyFatObservationCount: 0,
     bodyFatSpreadPercent: 0,
@@ -396,6 +398,9 @@ async function recalculateModelEpisodeProduction(
       episode = await repository.getById(input.episodeId);
       if (!episode) throw new ModelEpisodeNotFoundError();
     }
+    // `stored` stays as saved, for the paths that write nothing.
+    const stored = episode;
+    episode = upgradeEpisodeToCurrentModel(episode);
     // Candidate production rows are transaction-private until commit. Keep the
     // same rows-before-profile-lock ordering for worker and non-worker rebuilds
     // so a concurrent rebuild cannot hold the profile fence while waiting for
@@ -520,7 +525,7 @@ async function recalculateModelEpisodeProduction(
           if (!shouldSwitchModelEpisode(currentReadiness, candidateReadiness)) {
             // Rejection is read-only: do not stale recoveries, persist states,
             // rewrite the active episode, or consume an episode ID.
-            return unchangedActiveEpisodeResult(episode, currentStatus);
+            return unchangedActiveEpisodeResult(stored, currentStatus);
           }
 
           // Both changes and the candidate calculation are committed atomically.
@@ -602,7 +607,7 @@ async function recalculateModelEpisodeProduction(
       // or publishing an empty replacement as successful current evidence.
       const currentStatus = await repository.status(episode.id);
       if (!currentStatus) throw new NoActiveModelEpisodeError();
-      return unchangedActiveEpisodeResult(episode, currentStatus);
+      return unchangedActiveEpisodeResult(stored, currentStatus);
     }
     const energyReplayFromDate = calculation.replayMode === "suffix"
       ? resume?.fromDate ?? episode.startDate

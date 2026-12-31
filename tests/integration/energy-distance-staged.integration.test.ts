@@ -1216,7 +1216,7 @@ describe("staged energy and distance PostgreSQL integration", () => {
     const restoredEpisode = await repository.getById(persistedEpisode!.id);
     expect(restoredEpisode?.modelVersion).toBe(priorVersion);
     // Default constant remains isolated from activation.
-    expect(CURRENT_MODEL_VERSION).toBe("bodycast-physiology-v7");
+    expect(CURRENT_MODEL_VERSION).toBe("bodycast-physiology-v8");
     await prisma.dailyModelState.deleteMany({ where: { episodeId: created.id } });
     await prisma.modelEpisode.delete({ where: { id: created.id } });
   }, 60_000);

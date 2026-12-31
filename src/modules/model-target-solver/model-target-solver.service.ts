@@ -4,6 +4,7 @@ import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { ModelEpisodeNotFoundError, NoActiveModelEpisodeError } from "@/modules/model-episodes/model-episode.errors";
 import { latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { prepareModelForecast } from "@/modules/model-forecast/model-forecast.service";
+import { readLatestSavedModelDay } from "@/modules/model-forecast/latest-saved-model-day";
 import type { ForecastModelRequest } from "@/modules/model-forecast/model-forecast.schema";
 import { TargetSolverRequestSchema } from "./target-solver.schema";
 import { solveWeightTarget } from "./target-solver";
@@ -25,7 +26,11 @@ export async function solveModelEpisodeTarget(
     throw new ModelEpisodeNotFoundError();
   }
   const latestCompletedDate = latestCompletedLocalDate(now ?? new Date(), episode.timezone);
-  const horizonDays = goalHorizonDays(latestCompletedDate, parsed.goal.goalDate);
+  // The goal must lie after the latest completed day, and the horizon counts from where the forecast
+  // starts: the latest saved day, which can be behind the calendar.
+  goalHorizonDays(latestCompletedDate, parsed.goal.goalDate);
+  const savedDay = await readLatestSavedModelDay(client, episode, latestCompletedDate);
+  const horizonDays = goalHorizonDays(savedDay?.date ?? latestCompletedDate, parsed.goal.goalDate);
   // Every candidate plan starts from the same saved model, so it is read once for the whole search.
   let prepared: ReturnType<typeof prepareModelForecast> | null = null;
   return solveWeightTarget({

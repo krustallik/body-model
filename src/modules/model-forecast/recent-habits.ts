@@ -18,6 +18,39 @@ export const RECENT_HABITS_MIN_DAYS = 7;
 
 const DAY_MS = 86_400_000;
 
+/** One unusual day may move the planned food only this far: the median plus or minus this many robust spreads. */
+const FOOD_CAP_SPREADS = 2;
+/** A very even fortnight still allows this share of the median as one spread. */
+const FOOD_CAP_MINIMUM_SPREAD_SHARE = 0.08;
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+}
+
+/**
+ * The food of each day for the plan only: a day far from the usual one (a feast,
+ * a fast) is pulled to the limit and its macros shrink or grow with it. History
+ * and body state always use the whole day.
+ */
+export function capUnusualFoodDays(
+  days: readonly ForecastBehaviorDay["nutrition"][],
+): ForecastBehaviorDay["nutrition"][] {
+  if (days.length === 0) return [];
+  const usual = median(days.map((day) => day.caloriesKcal));
+  const spread = Math.max(
+    FOOD_CAP_MINIMUM_SPREAD_SHARE * usual,
+    1.4826 * median(days.map((day) => Math.abs(day.caloriesKcal - usual))),
+  );
+  return days.map((day) => {
+    const capped = Math.min(usual + FOOD_CAP_SPREADS * spread, Math.max(usual - FOOD_CAP_SPREADS * spread, day.caloriesKcal));
+    if (capped === day.caloriesKcal || day.caloriesKcal <= 0) return day;
+    const share = capped / day.caloriesKcal;
+    return { caloriesKcal: capped, proteinG: day.proteinG * share, fatG: day.fatG * share, carbsG: day.carbsG * share };
+  });
+}
+
 /**
  * The newest `count` complete days, newest first. Incomplete days must already be
  * removed by the caller; they are never counted, so the window extends past them.
@@ -116,13 +149,22 @@ export function summarizeRecentHabits(
     .filter((category): category is PlanValues["workCategory"] => WORK_CATEGORIES.has(category as PlanValues["workCategory"]));
 
   const firstCategory = knownCategories[0];
+  const food = capUnusualFoodDays(days.map((day) => day.nutrition));
+  // Medians of the walking itself: a plan should not assume a general pace or a shift without steps.
+  const usualOf = (values: readonly (number | null | undefined)[], digits: number) => {
+    const known = values.filter((value): value is number => value !== null && value !== undefined);
+    return known.length > 0 ? roundTo(median(known), digits) : undefined;
+  };
+  const workWalkingDistanceKm = usualOf(workIntervals.map((interval) => interval.workWalkingDistanceKm), 2);
+  const workWalkingSpeedKmh = usualOf(workIntervals.map((interval) => interval.averageWalkingSpeedKmh || null), 1);
+  const walkingSpeedKmh = usualOf(activityDays.map((day) => day.averageWalkingSpeedKmh || null), 1);
 
   const plan: PlanValues = {
     ...DEFAULT_PLAN,
-    caloriesKcal: roundTo(mean(days.map((day) => day.nutrition.caloriesKcal))),
-    proteinG: roundTo(mean(days.map((day) => day.nutrition.proteinG))),
-    fatG: roundTo(mean(days.map((day) => day.nutrition.fatG))),
-    carbsG: roundTo(mean(days.map((day) => day.nutrition.carbsG))),
+    caloriesKcal: roundTo(mean(food.map((day) => day.caloriesKcal))),
+    proteinG: roundTo(mean(food.map((day) => day.proteinG))),
+    fatG: roundTo(mean(food.map((day) => day.fatG))),
+    carbsG: roundTo(mean(food.map((day) => day.carbsG))),
     averageStepsPerDay: roundTo(mean(activityDays.map((day) => day.outsideWorkWalkingDistanceKm / PLANNING_ADAPTER_KM_PER_STEP)), -2),
     strengthDaysPerWeek: perWeek(strengthDays.length),
     strengthTrainingMinutes: strengthDays.length > 0 ? roundTo(mean(strengthDays)) : 0,
@@ -135,6 +177,9 @@ export function summarizeRecentHabits(
     breakHours: workIntervals.length > 0
       ? roundTo(mean(workIntervals.map((interval) => interval.breakDurationHours ?? 0)), 2)
       : DEFAULT_PLAN.breakHours,
+    ...(workWalkingDistanceKm === undefined ? {} : { workWalkingDistanceKm }),
+    ...(workWalkingSpeedKmh === undefined ? {} : { workWalkingSpeedKmh }),
+    ...(walkingSpeedKmh === undefined ? {} : { walkingSpeedKmh }),
   };
   return { status: "ok", plan, eligibleDays, windowDays, activityDays: activityDays.length };
 }

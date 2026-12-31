@@ -272,3 +272,22 @@ uncertainty bands, or recovered state.
   resolved only through the earliest unrecovered break.
 - Work walking, explicit breaks, residual categories, and outside-work distance
   exclusion retain the Phase 13.1A/13.1B algorithms unchanged.
+
+## Short and month-long gaps from model version 8 (2026-12-31)
+
+`bodycast-physiology-v8` fills unknown stretches of up to 30 days that follow
+at least 14 complete days, so the state does not stop and the history before
+the gap keeps counting:
+
+- food is the mean of the last 28 observed days and walking is their median;
+  training and work are zero on a filled day;
+- where at least three weigh-ins exist in the seven days after a stretch, the
+  filled calories are shifted to fit them (a shrinkage estimate with a prior
+  spread of 0.6 of the usual day, limited to -50 % and +200 %);
+- a filled day is marked (`scaleFitGap`), is never a donor for the forecast or
+  recovery, and never enters calibration or the morning-weight change history.
+
+Stretches longer than 30 days, or without enough history, keep the behaviour
+described above. Version 7 episodes are carried to version 8 in place (same
+identifier and start date) at their next recalculation; older versions are
+unchanged.

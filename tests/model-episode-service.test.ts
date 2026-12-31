@@ -221,10 +221,11 @@ describe("model episode application service", () => {
           expect.objectContaining({ date: "2026-08-31" }),
         ]),
       }),
-      "bodycast-physiology-v7",
+      "bodycast-physiology-v8",
       undefined,
     );
-    expect(result).toMatchObject({ episodeId: 8, daysPersisted: 16, completeDays: 16 });
+    // The ten days without any record are filled from the usual day, so the model does not stop there.
+    expect(result).toMatchObject({ episodeId: 8, daysPersisted: 29, completeDays: 29 });
   });
 
   it("restarts at a three-day post-gap run when no older usable run exists", async () => {

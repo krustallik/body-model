@@ -4,6 +4,11 @@ import { persistedEpisodeFixture } from "./model-episode-fixtures";
 
 const mocks = vi.hoisted(() => ({
   repositoryConstructor: vi.fn(), getActive: vi.fn(), getById: vi.fn(), prepare: vi.fn(), forecast: vi.fn(),
+  savedDay: vi.fn(),
+}));
+
+vi.mock("@/modules/model-forecast/latest-saved-model-day", () => ({
+  readLatestSavedModelDay: mocks.savedDay,
 }));
 
 vi.mock("@/modules/model-episodes/model-episode.repository", () => ({
@@ -73,6 +78,7 @@ describe("model target solver application service", () => {
     vi.clearAllMocks();
     mocks.getActive.mockResolvedValue(episode);
     mocks.getById.mockResolvedValue(episode);
+    mocks.savedDay.mockResolvedValue({ date: "2026-08-23" });
     mocks.prepare.mockResolvedValue({ run: mocks.forecast });
     mocks.forecast.mockImplementation(async (input: { scenario: typeof scenarioTemplate; config: { pathCount: number } }) => {
       const forecast = forecastResult(input.scenario.schedule.defaultDay.nutrition.caloriesKcal, input.config.pathCount);
@@ -91,6 +97,25 @@ describe("model target solver application service", () => {
     expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ profileId: 1, seed: 17, horizonDays: 30 }), {});
     expect(mocks.forecast.mock.calls.some(([input]) => input.config.pathCount === 8)).toBe(true);
     expect(mocks.forecast.mock.calls.at(-1)![0].config.pathCount).toBe(32);
+  });
+
+  it.each([
+    ["2026-08-23", 30],
+    ["2026-08-22", 31],
+    ["2026-08-17", 36],
+  ])("counts the horizon from the latest saved day %s", async (savedDate, horizonDays) => {
+    mocks.savedDay.mockResolvedValue({ date: savedDate });
+    const result = await solveModelEpisodeTarget({ profileId: 1, ...request, now }, {} as never);
+    // The latest completed day is 2026-08-23; the forecast starts after the saved day and ends on the goal date.
+    expect(mocks.prepare).toHaveBeenCalledWith(expect.objectContaining({ horizonDays }), {});
+    expect("goal" in result && result.goal.horizonDays).toBe(horizonDays);
+  });
+
+  it("still refuses a goal date that is not after the latest completed day", async () => {
+    mocks.savedDay.mockResolvedValue({ date: "2026-08-17" });
+    await expect(solveModelEpisodeTarget({
+      profileId: 1, ...request, goal: { ...request.goal, goalDate: "2026-08-23" }, now,
+    }, {} as never)).rejects.toThrow(RangeError);
   });
 
   it("retains degraded starting-state provenance", async () => {

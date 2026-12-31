@@ -1,5 +1,6 @@
 import { calculateIndividualizedNetMetActivity } from "./activity/energy";
 import { MAX_SUPPORTED_WALKING_SPEED_KMH } from "./activity/constants";
+import type { WalkingBandsRevision } from "./activity/constants";
 import { calculateWalkingActivity } from "./activity/walking";
 import {
   assertFinite,
@@ -168,6 +169,7 @@ export function calculateHybridOccupationalActivity(input: {
   breakDurationHours?: number | null;
   workWalkingDistanceKm: number | null | undefined;
   walkingSpeedKmh: number | null | undefined;
+  walkingBands?: WalkingBandsRevision;
 }): OccupationalActivityEstimate {
   assertWeight(input.weightKg);
   assertPositive("rmrKcalPerDay", input.rmrKcalPerDay);
@@ -217,6 +219,7 @@ export function calculateHybridOccupationalActivity(input: {
     rmrKcalPerDay: input.rmrKcalPerDay,
     distanceKm: workWalkingDistanceKm,
     averageSpeedKmh: walkingSpeedKmh,
+    walkingBands: input.walkingBands,
   })!;
   const residualActivityKcal = calculateResidualOccupationalActivity({
     category: input.category,
@@ -249,6 +252,7 @@ export function calculateOverlapAwareActivity(input: {
   dailyAverageWalkingSpeedKmh: number | null | undefined;
   weightKg: number;
   rmrKcalPerDay: number;
+  walkingBands?: WalkingBandsRevision;
 }): {
   occupationalActivityKcal: number;
   outsideWorkWalkingActivityKcal: number;
@@ -263,6 +267,7 @@ export function calculateOverlapAwareActivity(input: {
     rmrKcalPerDay: input.rmrKcalPerDay,
     distanceKm: input.outsideWorkWalkingDistanceKm,
     averageSpeedKmh: input.dailyAverageWalkingSpeedKmh,
+    walkingBands: input.walkingBands,
   });
   if (outsideWorkWalkingActivityKcal === null) return null;
   const totalActivityKcal = input.occupationalActivityKcal

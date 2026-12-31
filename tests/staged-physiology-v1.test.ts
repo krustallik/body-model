@@ -25,7 +25,7 @@ const version = "bodycast-physiology-v7+selection-v1";
 
 describe("staged physiology v1", () => {
   it("keeps the production model version free of the selection suffix", () => {
-    expect(CURRENT_MODEL_VERSION).toBe("bodycast-physiology-v7");
+    expect(CURRENT_MODEL_VERSION).toBe("bodycast-physiology-v8");
     expect(usesSelectionV1(CURRENT_MODEL_VERSION)).toBe(false);
     expect(usesWorkoutAwareActivity(version)).toBe(true);
     expect(usesSelectionV1(version)).toBe(true);

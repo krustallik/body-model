@@ -60,6 +60,8 @@ export type PhysiologicalSimulatorParameters = {
     processNoiseVarianceKg2PerDay: number;
     measurementNoiseVarianceKg2: number;
   };
+  /** Walking MET table of the episode's model version; absent means the first table. */
+  walkingBands?: import("./activity/constants").WalkingBandsRevision;
 };
 
 export type PhysiologicalSimulatorOptions = {
@@ -274,6 +276,7 @@ export function simulateOneDay(input: {
     elapsedDays: 1,
   })!;
   const expenditure = calculateDynamicDailyExpenditure({
+    walkingBands: input.parameters.walkingBands,
     bodyComposition: startState,
     rmrParameters: input.parameters.rmrParameters,
     macros: {

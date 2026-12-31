@@ -81,6 +81,11 @@ function builtHistory(input: {
   }));
 }
 
+/** v8 fills short gaps of a month (scale-fit-gap-bridge.test.ts); unknown days are what v7 does. */
+const episodeKeepingUnknownDays = (startDate: string) => ({
+  ...persistedEpisodeFixture(startDate), modelVersion: "bodycast-physiology-v7",
+});
+
 describe("two-pass episode calculation", () => {
   it("retains defaults for short history and is bit-for-bit deterministic", () => {
     const episode = persistedEpisodeFixture("2026-01-01");
@@ -179,7 +184,7 @@ describe("two-pass episode calculation", () => {
     expect(result.dailyStates.at(-1)).toMatchObject({
       status: "complete",
       date: addCalendarDays(episode.startDate, 179),
-      modelVersion: "bodycast-physiology-v7",
+      modelVersion: "bodycast-physiology-v8",
     });
   });
 
@@ -213,7 +218,7 @@ describe("two-pass episode calculation", () => {
   });
 
   it("calibrates on both sides of an unknown interval without modeling the days after it", () => {
-    const episode = persistedEpisodeFixture("2026-01-01");
+    const episode = episodeKeepingUnknownDays("2026-01-01");
     const days = builtHistory({
       episode, count: 45, varied: true,
       personalOffsetKcalPerDay: 100, activityCalibration: 0.9,
@@ -429,7 +434,7 @@ describe("InBody state anchors", () => {
   });
 
   it("resets a day without nutrition from its report, carries glycogen, and resumes from the report", () => {
-    const episode = persistedEpisodeFixture("2026-01-01");
+    const episode = episodeKeepingUnknownDays("2026-01-01");
     const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
     const date = days[15].input.date;
     days[15].input.caloriesKcal = null;
@@ -456,7 +461,7 @@ describe("InBody state anchors", () => {
   });
 
   it("records a report on the last day without nutrition as a report-only row", () => {
-    const episode = persistedEpisodeFixture("2026-01-01");
+    const episode = episodeKeepingUnknownDays("2026-01-01");
     const days = builtHistory({ episode, count: 30, varied: true, personalOffsetKcalPerDay: 0, activityCalibration: 1 });
     const date = days[29].input.date;
     days[29].input.caloriesKcal = null;

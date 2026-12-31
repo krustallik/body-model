@@ -29,7 +29,8 @@ import type {
   ModelProfileSource,
   PreparedEpisodeInitialization,
 } from "./model-episode.types";
-import { CURRENT_MODEL_VERSION } from "./model-version";
+import { withVersionedParameters } from "./episode-simulator-parameters";
+import { CURRENT_MODEL_VERSION, usesWalkingBandsV2 } from "./model-version";
 import { deriveMaintenanceBaseline, type BaselineDerivationConfig } from "./maintenance-baseline";
 import { NUTRITION_GAP_POLICY_DEFAULTS } from "./nutrition-gap-bridge";
 import { buildSimulationDays } from "./simulation-input-builder";
@@ -296,6 +297,7 @@ export function prepareEpisodeInitialization(input: {
             workoutActivity: day.workoutActivity,
             occupational: day.occupationalActivity,
             adaptiveThermogenesisKcalPerDay: 0,
+            ...(usesWalkingBandsV2(CURRENT_MODEL_VERSION) ? { walkingBands: "v2" as const } : {}),
           });
           return result.activityKcalPerDay;
         } catch { return null; }
@@ -338,7 +340,7 @@ export function prepareEpisodeInitialization(input: {
           observedReferenceNutrition: baseline.fallbackNutrition,
         });
         energyHomeostasisReferenceKcalPerDay = reference.energyKcalPerDay;
-        const baseParameters = {
+        const baseParameters = withVersionedParameters({
           rmrParameters,
           glycogenParameters,
           baselineEnergyIntakeKcalPerDay: reference.energyKcalPerDay,
@@ -350,7 +352,7 @@ export function prepareEpisodeInitialization(input: {
             processNoiseVarianceKg2PerDay: DEFAULT_WEIGHT_PROCESS_NOISE_VARIANCE_KG2_PER_DAY,
             measurementNoiseVarianceKg2: DEFAULT_WEIGHT_MEASUREMENT_NOISE_VARIANCE_KG2,
           },
-        };
+        }, CURRENT_MODEL_VERSION);
         const calibrationDays: CalibrationDay[] = fitting.map(({ input: day }) => ({
           date: day.date,
           measuredWeightKg: day.measuredWeightKg ?? null,
@@ -632,7 +634,7 @@ export function prepareEpisodeInitialization(input: {
       ecfPolicy: "hold-ecf",
       baseline,
       initialState,
-      simulatorParameters: {
+      simulatorParameters: withVersionedParameters({
         rmrParameters,
         glycogenParameters,
         baselineEnergyIntakeKcalPerDay: energyHomeostasisReferenceKcalPerDay,
@@ -646,7 +648,7 @@ export function prepareEpisodeInitialization(input: {
           measurementNoiseVarianceKg2:
             DEFAULT_WEIGHT_MEASUREMENT_NOISE_VARIANCE_KG2,
         },
-      },
+      }, CURRENT_MODEL_VERSION),
       initialRmrKcalPerDay,
       bodyFatObservationCount: bodyFat.observationCount,
       bodyFatSpreadPercent: bodyFat.spreadPercent,

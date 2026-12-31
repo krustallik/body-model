@@ -180,7 +180,7 @@ export type NutritionDependency = "observed" | "imputed-direct" | "imputed-downs
 
 export type NutritionProvenance = {
   source: NutritionSource;
-  method: "local-joint-donor" | "frozen-baseline-joint-donor" | null;
+  method: "local-joint-donor" | "frozen-baseline-joint-donor" | "recent-mean-before-gap" | null;
   referenceDayCount: number;
   gapLength: number;
   referenceDates: string[];
@@ -287,6 +287,10 @@ export type ModelDaySourceQuality = {
   nutrition: NutritionProvenance;
   /** Present when the day had no walking distance and the person's usual walk was used. */
   activityGap?: import("./activity-gap-bridge").ActivityGapProvenanceV1;
+  /** The person's own "how much did I eat" note for a day without any food record. */
+  intakeMark?: import("@/modules/nutrition-source/intake-mark").IntakeMarkLevel;
+  /** Present when a gap of up to a month was filled or fitted to the scale (v8 on). */
+  scaleFitGap?: import("./scale-fit-gap-bridge").ScaleFitGapProvenanceV1;
   /** v6 Stair Climbing overlap diagnostics; provenance only. */
   stairWalkingOverlap?: import("@/model/activity/stair-walking-overlap").StairOverlapDiagnostic[];
   /** v7 per-workout selected active-energy methods and HR decision provenance. */

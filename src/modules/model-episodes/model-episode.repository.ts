@@ -15,6 +15,7 @@ import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
 import type { HistoricalModelSources, ModelProfileSource, ModelStatusDto, NutritionVector, PersistedEpisode, PreparedEpisodeInitialization, UnknownIntervalDto } from "./model-episode.types";
 import { unknownIntervalDurationDays } from "./unknown-intervals";
 import { selectNutritionForDaysV1 } from "@/modules/nutrition-source/nutrition-source-reader-v1";
+import { episodeSimulatorParameters } from "./episode-simulator-parameters";
 import { effectiveNutritionBridgeDays } from "./nutrition-gap-bridge";
 import {
   strengthEstimateFreshV1,
@@ -379,26 +380,7 @@ function toEpisode(record: EpisodeRecord): PersistedEpisode {
         varianceKg2: record.initialWeightFilterVarianceKg2,
       },
     },
-    simulatorParameters: {
-      rmrParameters: {
-        fatMassKcalPerKgPerDay: record.dynamicRmrFatCoefficient,
-        leanTissueKcalPerKgPerDay: record.dynamicRmrLeanCoefficient,
-        calibrationOffsetKcalPerDay:
-          record.dynamicRmrCalibrationOffsetKcalPerDay,
-      },
-      glycogenParameters,
-      baselineEnergyIntakeKcalPerDay: record.baselineEnergyIntakeKcalPerDay,
-      adaptiveThermogenesis: {
-        beta: record.adaptiveThermogenesisBeta,
-        timeConstantDays: record.adaptiveThermogenesisTimeConstantDays,
-      },
-      weightFilter: {
-        processNoiseVarianceKg2PerDay:
-          record.weightProcessNoiseVarianceKg2PerDay,
-        measurementNoiseVarianceKg2:
-          record.weightMeasurementNoiseVarianceKg2,
-      },
-    },
+    simulatorParameters: episodeSimulatorParameters(record, glycogenParameters),
     initialRmrKcalPerDay: record.initialRmrKcalPerDay,
     personalOffsetKcalPerDay: record.personalOffsetKcalPerDay,
     activityCalibration: record.activityCalibration,

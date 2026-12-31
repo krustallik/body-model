@@ -17,6 +17,10 @@ export type PlanValues = {
   workCategory: "standingLight" | "manualLight" | "standingLightModerate" | "manualModerate";
   shiftHours: number;
   breakHours: number;
+  /** Usual walking of this person, from recent days. A plan saved without them keeps the general values. */
+  workWalkingDistanceKm?: number;
+  workWalkingSpeedKmh?: number;
+  walkingSpeedKmh?: number;
 };
 
 export const DEFAULT_PLAN: PlanValues = {
@@ -47,13 +51,13 @@ export function buildPlanningScenario(
     category: plan.workCategory,
     durationHours: plan.shiftHours,
     breakDurationHours: plan.breakHours,
-    workWalkingDistanceKm: activity.workWalkingDistanceKm,
-    averageWalkingSpeedKmh: activity.workWalkingSpeedKmh,
+    workWalkingDistanceKm: plan.workWalkingDistanceKm ?? activity.workWalkingDistanceKm,
+    averageWalkingSpeedKmh: plan.workWalkingSpeedKmh ?? activity.workWalkingSpeedKmh,
   }] : [];
   const defaultDay = {
     nutrition: { caloriesKcal: plan.caloriesKcal, proteinG: plan.proteinG, fatG: plan.fatG, carbsG: plan.carbsG },
     outsideWorkWalkingDistanceKm: activity.outsideWorkWalkingDistanceKm,
-    averageWalkingSpeedKmh: activity.averageWalkingSpeedKmh,
+    averageWalkingSpeedKmh: plan.walkingSpeedKmh ?? activity.averageWalkingSpeedKmh,
     strengthTrainingMinutes: 0,
     occupation: [],
   };

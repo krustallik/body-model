@@ -76,8 +76,8 @@ function sources(
 }
 
 describe("model-version physiology gate", () => {
-  it("publishes CURRENT_MODEL_VERSION as v7", () => {
-    expect(CURRENT_MODEL_VERSION).toBe("bodycast-physiology-v7");
+  it("publishes CURRENT_MODEL_VERSION as v8", () => {
+    expect(CURRENT_MODEL_VERSION).toBe("bodycast-physiology-v8");
     expect(usesWorkoutAwareActivity(CURRENT_MODEL_VERSION)).toBe(true);
     expect(usesBodyCastStepperEnergy(CURRENT_MODEL_VERSION)).toBe(true);
     expect(usesWorkoutAwareActivity(LEGACY_PHYSIOLOGY_V5)).toBe(false);

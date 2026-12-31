@@ -196,3 +196,19 @@ effectiveTdee = dynamicRmr + macroTef + Activity + AT + personalOffset
 ```
 
 That integration and all personalization are outside Phase 9.
+
+## Balance reference in the running model (investigated 2026-12-31, not changed)
+
+The simulator takes the intake that was observed at initialization (one day) as
+the balance reference `deltaEI` is measured from. A reference derived from the
+first four weeks of balance is stored on the episode and never read.
+
+Switching to the derived reference was tried on real history and made the
+weight prediction worse at every horizon, with and without the calibrated
+offset. The model also under-estimates expenditure in that history, and the
+two errors partly cancel: the low reference turns ordinary intake into a
+positive adaptation. The cause of the under-estimate could not be separated
+from under- or over-logged food with the available data (no term exists for
+everyday movement outside recorded walking, work and workouts, which is one
+candidate). The reference is therefore left as it is until a cause is
+confirmed; calibration thresholds were not lowered.

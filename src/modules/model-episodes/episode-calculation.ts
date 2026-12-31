@@ -25,6 +25,8 @@ import type {
   ModelDaySourceQuality,
   PersistedEpisode,
 } from "./model-episode.types";
+import { bridgeScaleFitGaps } from "./scale-fit-gap-bridge";
+import { uncalibratedOffsetKcalPerDay } from "./uncalibrated-offset";
 import { analyzeStateContinuityThroughInBody } from "./unknown-intervals";
 
 export type EpisodeCalculation = {
@@ -253,12 +255,14 @@ export function simulateWithInBodyAnchors(input: {
  * Replays with the usable InBody reports only. A report the simulator rejects is
  * dropped and the replay runs again, so unknown-day continuity never closes a gap
  * on an anchor that was not applied. Each pass drops at least one report, so the loop ends.
+ * Unrecorded stretches are filled here (v8 on), so every replay of saved states sees the same days.
  */
 export function calculateEpisodeHistory(input: Parameters<typeof calculateEpisodeHistoryOnce>[0]): EpisodeCalculation {
+  const days = bridgeScaleFitGaps(input.days, input.episode);
   let anchors = input.inBodyAnchors ?? [];
   const rejected: RejectedInBodyStateAnchor[] = [];
   for (;;) {
-    const calculation = calculateEpisodeHistoryOnce({ ...input, inBodyAnchors: anchors });
+    const calculation = calculateEpisodeHistoryOnce({ ...input, days, inBodyAnchors: anchors });
     if (calculation.rejectedInBodyAnchors.length === 0) {
       return { ...calculation, rejectedInBodyAnchors: rejected };
     }
@@ -266,20 +270,6 @@ export function calculateEpisodeHistory(input: Parameters<typeof calculateEpisod
     const rejectedDates = new Set(calculation.rejectedInBodyAnchors.map(({ anchor }) => anchor.measuredOn));
     anchors = anchors.filter((anchor) => !rejectedDates.has(anchor.measuredOn));
   }
-}
-
-/**
- * The offset the episode started with, before any calibration. The stored
- * `personalOffsetKcalPerDay` is overwritten by every accepted fit, so using it as
- * the default would keep an old fit alive after newer data reject it.
- */
-function uncalibratedOffsetKcalPerDay(
-  episode: Pick<PersistedEpisode, "personalOffsetKcalPerDay"> & Partial<Pick<PersistedEpisode, "initializationDiagnostics">>,
-): number {
-  const diagnostics = episode.initializationDiagnostics as
-    { application?: { appliedOffsetKcalPerDay?: unknown } } | null | undefined;
-  const applied = diagnostics?.application?.appliedOffsetKcalPerDay;
-  return typeof applied === "number" && Number.isFinite(applied) ? applied : episode.personalOffsetKcalPerDay;
 }
 
 /** Runs robust calibration, then one coherent retrospective personalized pass. */
@@ -304,14 +294,19 @@ function calculateEpisodeHistoryOnce(input: {
   );
   // Calibration uses every day with complete inputs, on both sides of an unknown
   // interval. It restarts the weight level after the interval, so the unknown
-  // days contribute nothing and no nutrition is invented for them.
+  // days contribute nothing and no nutrition is invented for them. Days filled or
+  // fitted to the scale are estimates, so they teach the calibration nothing either.
   const hasCompleteInputs = (day: BuiltSimulationDay) => (
     missingPhysiologicalTransitionFields(day.input, input.episode.ecfPolicy).length === 0
   );
-  const calibrationEligibleDays = input.days.filter(hasCompleteInputs);
+  const calibrationEligibleDays = input.days.filter((day) => (
+    hasCompleteInputs(day) && day.sourceQuality.scaleFitGap === undefined
+  ));
+  const calibrationEligible = new Set(calibrationEligibleDays);
   const calibrationAnchorOnlyDates = new Set(
-    input.days.filter((day) => !hasCompleteInputs(day)).map((day) => day.input.date),
+    input.days.filter((day) => !calibrationEligible.has(day)).map((day) => day.input.date),
   );
+  const estimatedDays = input.days.filter((day) => day.sourceQuality.scaleFitGap !== undefined);
   const history = calibrationHistory(calibrationEligibleDays);
   const calibrationDefaultOffset = uncalibratedOffsetKcalPerDay(input.episode);
   const calibration = calibratePersonalizationV2({
@@ -349,6 +344,8 @@ function calculateEpisodeHistoryOnce(input: {
     // Anchors change the replayed state, so a suffix must not reuse a path
     // computed without them. Empty anchors keep the pre-InBody fingerprint.
     ...(inBodyAnchors.length === 0 ? {} : { inBodyAnchors }),
+    // Estimated days are replayed but not calibrated on; a new estimate must not reuse a stored suffix.
+    ...(estimatedDays.length === 0 ? {} : { estimatedDays: calibrationHistory(estimatedDays) }),
   }));
   const suffixDays = input.resume === undefined
     ? []
@@ -465,7 +462,8 @@ function calculateEpisodeHistoryOnce(input: {
     return {
       date: result.date,
       status: result.status,
-      dataQuality: nutrition.dependency === "observed" && sourceQuality.activityGap === undefined ? "observed" : "estimated",
+      dataQuality: nutrition.dependency === "observed" && sourceQuality.activityGap === undefined
+        && sourceQuality.scaleFitGap === undefined ? "observed" : "estimated",
       nutrition,
       sourceQuality,
       missingFields: [],

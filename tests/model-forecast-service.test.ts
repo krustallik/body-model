@@ -172,7 +172,7 @@ describe("forecast application service", () => {
     }));
     expect(result).toMatchObject({
       status: "initial-state-unavailable",
-      forecastVersion: "experimental-forecast-v3",
+      forecastVersion: "experimental-forecast-v4",
       reasonCode: "production-glycogen-null",
     });
     expect("dates" in result).toBe(false);
@@ -189,7 +189,7 @@ describe("forecast application service", () => {
     }));
     expect(result).toMatchObject({
       status: "ok",
-      forecastVersion: "experimental-forecast-v3",
+      forecastVersion: "experimental-forecast-v4",
       experimentalCurrent: { glycogenKg: 0, glycogenWaterKg: 0, transientWaterKg: 0.4 },
     });
     expect("dates" in result && result.dates[0]?.glycogenKg?.median).toBeGreaterThanOrEqual(0);
@@ -205,7 +205,7 @@ describe("forecast application service", () => {
     }));
     expect(result).toMatchObject({
       status: "initial-state-unavailable",
-      forecastVersion: "experimental-forecast-v3",
+      forecastVersion: "experimental-forecast-v4",
       reasonCode: "unified-v4-not-current",
     });
   });
@@ -219,7 +219,7 @@ describe("forecast application service", () => {
     }));
     expect(result).toMatchObject({
       status: "ok",
-      forecastVersion: "experimental-forecast-v3",
+      forecastVersion: "experimental-forecast-v4",
     });
   });
 
@@ -231,7 +231,7 @@ describe("forecast application service", () => {
     const result = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, forecastClient({
       lifecycle: { staleFromDate: episode.startDate },
     }));
-    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v3" });
+    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v4" });
   });
 
   it("keeps forecasting from the saved model while a recalculation waits for its slot", async () => {
@@ -249,7 +249,7 @@ describe("forecast application service", () => {
         unifiedPublishedRolloutEpoch: null,
       },
     }));
-    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v3" });
+    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v4" });
   });
 
   it("anchors on the latest saved V4 row when the latest completed day has none yet", async () => {
@@ -270,7 +270,7 @@ describe("forecast application service", () => {
     const result = await forecastModelEpisode({ profileId: 1, ...fixedRequest, now }, client as never);
 
     expect(requested.length).toBeGreaterThan(0);
-    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v3" });
+    expect(result).toMatchObject({ status: "ok", forecastVersion: "experimental-forecast-v4" });
   });
 
   it("returns awaiting explicitly when an unresolved gap has no current recovery", async () => {
@@ -438,7 +438,8 @@ describe("forecast application service", () => {
     expect("scenarioProvenance" in result && result.scenarioProvenance).toMatchObject({
       mode: "recent-behavior",
       nutrition: "observed-joint-block-resampling",
-      donorEvidence: { source: "observed-history", donorDayCount: 30 },
+      // The macros of these days never change, so their spread is the floor, not the gap between the macros.
+      donorEvidence: { source: "observed-history", donorDayCount: 30, macroCompositionLogStandardDeviation: expect.closeTo(0.03, 2) },
     });
   });
 
@@ -498,7 +499,7 @@ describe("forecast application service", () => {
     }, forecastClient());
     expect(result).toMatchObject({
       status: "initial-state-unavailable",
-      forecastVersion: "experimental-forecast-v3",
+      forecastVersion: "experimental-forecast-v4",
       reasonCode: "nutrition-evidence-unavailable",
     });
   });

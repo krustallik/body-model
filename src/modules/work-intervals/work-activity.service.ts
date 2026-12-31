@@ -15,6 +15,9 @@ import {
   type CumulativeSnapshot,
 } from "@/model/work-interval-reconstruction";
 
+/** The card is a live estimate, so it uses the walking table of the current model. */
+const WALKING_BANDS = "v2" as const;
+
 function decimalToNumber(value: Prisma.Decimal | null): number | null {
   return value === null ? null : value.toNumber();
 }
@@ -118,6 +121,7 @@ export async function estimateWorkActivityForDay(
       walkingSpeedKmh: effectiveWalkingSpeedKmh,
       weightKg: input.weightKg,
       rmrKcalPerDay: input.rmrKcalPerDay,
+      walkingBands: WALKING_BANDS,
     });
     return {
       id: interval.id,
@@ -143,6 +147,7 @@ export async function estimateWorkActivityForDay(
     dailyAverageWalkingSpeedKmh: effectiveWalkingSpeedKmh,
     weightKg: input.weightKg,
     rmrKcalPerDay: input.rmrKcalPerDay,
+    walkingBands: WALKING_BANDS,
   });
   return {
     date: input.date,

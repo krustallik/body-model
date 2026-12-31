@@ -8,6 +8,7 @@ import {
 import { createModelEpisodeRepository } from "@/lib/model-episode-composition";
 import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { buildSimulationDays, eligibleHistoricalDonors } from "@/modules/model-episodes/simulation-input-builder";
+import { bridgeScaleFitGaps } from "@/modules/model-episodes/scale-fit-gap-bridge";
 import { analyzeStateContinuity } from "@/modules/model-episodes/unknown-intervals";
 import { ModelRecoveryEvidenceError } from "./model-recovery.errors";
 import { ModelRecoveryRepository } from "./model-recovery.repository";
@@ -71,14 +72,14 @@ export async function recoverModelEpisode(
       return { status: "not-required" as const, episodeId: episode.id, recoveryRequired: false };
     }
     const sources = await episodes.loadSources(episode.startDate, latestCompletedDate);
-    const days = buildSimulationDays({
+    const days = bridgeScaleFitGaps(buildSimulationDays({
       from: episode.startDate,
       to: latestCompletedDate,
       sources,
       baselineNutritionFallback: episode.baselineNutritionFallback,
       nutritionGapPolicy: { maxBridgeDays: episode.nutritionMaxBridgeDays },
       modelVersion: episode.modelVersion,
-    });
+    }), episode);
     const continuity = analyzeStateContinuity(days, episode.ecfPolicy);
     if (continuity.unknownIntervals.length === 0) {
       await assertTrainingRefreshWorkerLeaseInTransaction(transaction, input.profileId);
@@ -186,14 +187,14 @@ export async function getModelRecoveryStatus(
     const latestCompletedDate = latestCompletedLocalDate(now, episode.timezone);
     const config = resolvedRecoveryConfig(recovery.config as Partial<ReturnType<typeof resolvedRecoveryConfig>>);
     const sources = await episodes.loadSources(episode.startDate, latestCompletedDate);
-    const days = buildSimulationDays({
+    const days = bridgeScaleFitGaps(buildSimulationDays({
       from: episode.startDate,
       to: latestCompletedDate,
       sources,
       baselineNutritionFallback: episode.baselineNutritionFallback,
       nutritionGapPolicy: { maxBridgeDays: episode.nutritionMaxBridgeDays },
       modelVersion: episode.modelVersion,
-    });
+    }), episode);
     const firstUnknownDate = analyzeStateContinuity(days, episode.ecfPolicy)
       .unknownIntervals[0]?.startDate;
     if (!firstUnknownDate) {

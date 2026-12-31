@@ -21,6 +21,7 @@ import { PhysiologyV7PersistenceRepository } from "@/modules/model-episodes/phys
 import type { BuiltSimulationDay, ModelDaySourceQuality, PersistedEpisode } from "@/modules/model-episodes/model-episode.types";
 import { addCalendarDays, latestCompletedLocalDate } from "@/modules/model-episodes/model-calendar";
 import { buildSimulationDays, eligibleHistoricalDonors } from "@/modules/model-episodes/simulation-input-builder";
+import { bridgeScaleFitGaps } from "@/modules/model-episodes/scale-fit-gap-bridge";
 import { analyzeStateContinuity } from "@/modules/model-episodes/unknown-intervals";
 import { ModelRecoveryRepository } from "@/modules/model-recovery/model-recovery.repository";
 import {
@@ -38,6 +39,7 @@ import type { ForecastModelRequest } from "./model-forecast.schema";
 import { UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION } from "@/model/unified-experimental-physiology-v1/contracts";
 import { calculateGlycogenAssociatedMassKg, calculateGlycogenAssociatedWaterKg } from "@/model/body-composition/state";
 import { minimumGoalDate } from "@/modules/model-target-solver/goal-date";
+import { readLatestSavedModelDay } from "./latest-saved-model-day";
 import { DEFAULT_TIME_ZONE } from "@/model/time-zone";
 import { bodyCompositionReferencesAsOf } from "@/modules/body-composition/reference-measurement.adapter";
 import { BodyCompositionReferenceMeasurementRepository } from "@/modules/body-composition/reference-measurement.repository";
@@ -56,7 +58,7 @@ import {
 import { ForecastContextTrainingRefreshPendingError } from "./model-forecast.errors";
 import {
   DEFAULT_FORECAST_CONFIG,
-  EXPERIMENTAL_FORECAST_V3_VERSION,
+  EXPERIMENTAL_FORECAST_V4_VERSION,
   type ForecastBehaviorDay,
   type ForecastBlockedResult,
   type ForecastConfig,
@@ -260,13 +262,13 @@ function variabilityEvidence(input: {
   const nutritionSd = enough
     ? robustLogSpread(input.donors.map(({ nutrition }) => nutrition.caloriesKcal), input.config.fallbackNutritionLogStandardDeviation)
     : input.config.fallbackNutritionLogStandardDeviation;
-  const macroRatios = input.donors.flatMap(({ nutrition }) => [
-    nutrition.proteinG / nutrition.caloriesKcal,
-    nutrition.fatG / nutrition.caloriesKcal,
-    nutrition.carbsG / nutrition.caloriesKcal,
-  ]);
+  // Each macro varies around its own level; one mixed list would read the gap between them as spread.
+  const macroSpreads = (["proteinG", "fatG", "carbsG"] as const).map((macro) => robustLogSpread(
+    input.donors.map(({ nutrition }) => nutrition[macro] / nutrition.caloriesKcal),
+    input.config.fallbackMacroCompositionLogStandardDeviation,
+  ));
   const macroSd = enough
-    ? robustLogSpread(macroRatios, input.config.fallbackMacroCompositionLogStandardDeviation)
+    ? macroSpreads.reduce((sum, value) => sum + value, 0) / macroSpreads.length
     : input.config.fallbackMacroCompositionLogStandardDeviation;
   const walkingSd = enough
     ? robustLogSpread(input.donors.map((day) => day.outsideWorkWalkingDistanceKm).filter((value) => value > 0), input.config.fallbackWalkingLogStandardDeviation)
@@ -341,7 +343,7 @@ function blocked(input: {
 }): ForecastBlockedResult {
   return {
     status: input.quality === "degenerate" ? "initial-state-unreliable" : "initial-state-unavailable",
-    forecastVersion: EXPERIMENTAL_FORECAST_V3_VERSION,
+    forecastVersion: EXPERIMENTAL_FORECAST_V4_VERSION,
     modelVersion: input.episode.modelVersion,
     recoveryVersion: input.recoveryVersion,
     initialStateQuality: input.quality,
@@ -356,7 +358,7 @@ function blockedV2(input: {
 }): ForecastBlockedResult {
   return {
     status: "initial-state-unavailable",
-    forecastVersion: EXPERIMENTAL_FORECAST_V3_VERSION,
+    forecastVersion: EXPERIMENTAL_FORECAST_V4_VERSION,
     modelVersion: input.episode.modelVersion,
     recoveryVersion: null,
     initialStateQuality: "awaiting",
@@ -436,14 +438,8 @@ export async function prepareModelForecast(
     reasonCode: "unified-v4-not-current",
     reason: "Unified V4 is not current for the production generation and rollout epoch.",
   });
-  // The saved state anchors the forecast. Its boundary is the latest saved V4 row at
-  // or before the latest completed date, so a missing row for that exact day (for example
-  // before the daily refresh slot) does not block the forecast.
-  const latestUnifiedRow = await client.unifiedExperimentalPhysiologyStateV2.findFirst({
-    where: { profileId: episode.profileId, modelEpisodeId: episode.id, date: { lte: latestCompletedDate } },
-    orderBy: { date: "desc" },
-    select: { date: true, modelRevision: true, resultFingerprint: true, state: true },
-  });
+  // The saved state anchors the forecast; see readLatestSavedModelDay.
+  const latestUnifiedRow = await readLatestSavedModelDay(client, episode, latestCompletedDate);
   const modelBoundaryDate = latestUnifiedRow?.date ?? latestCompletedDate;
   if (latestUnifiedRow?.modelRevision !== UNIFIED_EXPERIMENTAL_PHYSIOLOGY_V4_REVISION) return blockedV2({
     episode,
@@ -471,14 +467,14 @@ export async function prepareModelForecast(
   }
   const historyTo = episode.startDate > modelBoundaryDate ? episode.startDate : modelBoundaryDate;
   const sources = await episodes.loadSources(episode.startDate, historyTo);
-  const builtDays = episode.startDate > modelBoundaryDate ? [] : buildSimulationDays({
+  const builtDays = episode.startDate > modelBoundaryDate ? [] : bridgeScaleFitGaps(buildSimulationDays({
     from: episode.startDate,
     to: modelBoundaryDate,
     sources,
     baselineNutritionFallback: episode.baselineNutritionFallback,
     nutritionGapPolicy: { maxBridgeDays: episode.nutritionMaxBridgeDays },
     modelVersion: episode.modelVersion,
-  });
+  }), episode);
   const continuity = analyzeStateContinuity(builtDays, episode.ecfPolicy);
   // Forecast callers may inject a narrow Prisma-compatible client (for example, a unit-test
   // double) that predates this optional reference-measurement delegate. The generated runtime
@@ -791,7 +787,7 @@ export async function prepareModelForecast(
         || await trainingRefreshFenceChanged(client, episode.profileId, trainingFence)) {
       return blockedV2({ episode, reasonCode: "unified-v4-not-current", reason: "Training source changes arrived while the forecast was being computed." });
     }
-    artifacts.result.forecastVersion = EXPERIMENTAL_FORECAST_V3_VERSION;
+    artifacts.result.forecastVersion = EXPERIMENTAL_FORECAST_V4_VERSION;
     if (morningWeight) artifacts.result.personal = {
       readingCount: morningWeight.readingCount,
       gutKgPer1000Kcal: morningWeight.gutKgPer1000Kcal,

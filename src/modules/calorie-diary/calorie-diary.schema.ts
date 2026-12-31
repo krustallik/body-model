@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { INTAKE_MARK_LEVELS } from "@/modules/nutrition-source/intake-mark";
 import { inclusiveCalendarDayCount } from "@/modules/days/calendar-range";
 import { AGENT_DIARY_MAX_DAYS } from "./calorie-diary.range";
 import { MEAL_SLOTS, type MealSlot } from "./meal-slots";
@@ -94,6 +95,7 @@ export const AgentEntryPatchSchema = z.object({
 );
 
 export const DiaryListQuerySchema = z.object({ date: DiaryDateSchema }).strict();
+export const IntakeMarkInputSchema = z.object({ date: DiaryDateSchema, level: z.enum(INTAKE_MARK_LEVELS) }).strict();
 // catalogProductId switches a plain grams or millilitres entry to another catalog source of the same unit.
 // A quick entry (a one-off intake) is edited by its name and nutrition only: its amount is always one whole intake.
 export const DiaryPatchSchema = z.object({

@@ -20,6 +20,7 @@ import {
 } from "@/modules/model-forecast/forecast-ui";
 import { workoutsWord } from "@/i18n/count-word";
 import { unitLabel } from "@/modules/days/metric-format";
+import { IntakeDaysPanel } from "./intake-days-panel";
 import { ModelCoveragePanel } from "./model-coverage-panel";
 import { summarizeModelStatus } from "./model-status";
 import styles from "./diagnostics.module.css";
@@ -805,6 +806,7 @@ export function DiagnosticsClient() {
           {data.recovery.gaps.length > 0 ? <ul className={styles.gapList}>{data.recovery.gaps.map((gap) => <li key={`${gap.startDate}-${gap.endDate}`}><strong>{formatDiagnosticDate(gap.startDate, intlLocale)}{gap.endDate && gap.endDate !== gap.startDate ? ` — ${formatDiagnosticDate(gap.endDate, intlLocale)}` : ""}</strong><span>{gap.durationDays} {uk ? "дн." : "days"}</span></li>)}</ul> : <p>{data.episode.id === 0 ? (uk ? "Модель ще не має порахованої історії." : "The model has not calculated any history yet.") : (uk ? "У порахованій історії немає ділянок, які розривають розрахунок." : "There are no periods in the calculated history that break the calculation.")}</p>}
           <p>{data.currentState.source ? <>{uk ? "Тип поточної оцінки" : "Current estimate type"}: <ModelStateSource value={data.currentState.source} uk={uk} />.</> : (uk ? "Надійної поточної оцінки поки немає, тому прогноз заблоковано." : "There is no reliable current estimate yet, so forecasting is blocked.")}</p>
         </article>
+        <IntakeDaysPanel uk={uk} intlLocale={intlLocale} />
       </section>
 
     </>}

@@ -139,6 +139,14 @@
 .recoveryPanel[data-level="limited"] .eyebrow { color: var(--warning-strong); }
 .recoveryPanel[data-level="blocked"] .eyebrow { color: var(--danger-strong); }
 .largeStatus { color: var(--info-strong); }
+/* Days without food: the person may say roughly how much they ate. */
+.intakeDays { display: grid; gap: .45rem; margin: .9rem 0 0; padding: 0; list-style: none; }
+.intakeDays li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .75rem; padding: .45rem .5rem .45rem .75rem; background: var(--soft); border-radius: .6rem; }
+.intakeDays label { font-size: 0.8125rem; font-weight: 600; }
+.intakeDays select { min-height: 2.75rem; min-width: 13.5rem; padding: 0 .6rem; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: .55rem; font: inherit; font-size: 1rem; }
+.intakeDays select:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.intakeDays select:disabled { opacity: .6; }
+@media (max-width: 390px) { .intakeDays select { width: 100%; } }
 .recoveryPanel[data-level="limited"] .largeStatus { color: var(--warning-strong); }
 .recoveryPanel[data-level="blocked"] .largeStatus { color: var(--danger-strong); }
 .limitations { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem .7rem; padding: 0; list-style: none; }

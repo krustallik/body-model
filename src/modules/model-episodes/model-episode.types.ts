@@ -105,6 +105,8 @@ export type HistoricalModelSources = {
   webOnlyStrengthSessions?: WebOnlyStrengthSource[];
   /** Open or confirmed stepper reconciliation. Rejected links are omitted. */
   reconciliationLinks?: ReconciliationLinkSource[];
+  /** The person's notes on how much they ate on days without a food record. */
+  intakeMarks?: import("@/modules/nutrition-source/intake-mark").IntakeMark[];
 };
 
 export type WebOnlyStrengthSource = {

@@ -11,6 +11,8 @@ import {
   recalculateModelEpisode,
 } from "@/modules/model-episodes/model-episode.service";
 import { addCalendarDays } from "@/modules/model-episodes/model-calendar";
+import { IntakeMarkRepository } from "@/modules/calorie-diary/intake-mark.repository";
+import { IntakeMarkService } from "@/modules/calorie-diary/intake-mark.service";
 import {
   getModelRecoveryStatus,
   recoverModelEpisode,
@@ -115,6 +117,7 @@ async function removeTestData(): Promise<void> {
   await prisma.trainingRefreshJob.deleteMany({ where: { profileId: 1 } });
   await prisma.trainingSetCreateOperation.deleteMany({ where: { profileId: 1 } });
   await prisma.stepperCreateOperation.deleteMany({ where: { profileId: 1 } });
+  await prisma.intakeMark.deleteMany({ where: { profileId: 1 } });
   const fixtureBlocks = await prisma.unifiedPublicationBlock.findMany({
     where: { profileId: 1, fromDate: { gte: testRangeStart, lte: finalDate } },
     select: { profileId: true, source: true, sourceKey: true },
@@ -2854,6 +2857,35 @@ describe("model episode lifecycle with PostgreSQL", () => {
     expect(afterRows).toEqual(beforeRows);
     expect(afterEpisode.updatedAt).toEqual(beforeEpisode.updatedAt);
     expect(afterEpisode.latestModeledDate).toBe(beforeEpisode.latestModeledDate);
+  });
+
+  it("lets an intake note mark the model stale and raise the food of an empty day", async () => {
+    const emptyDay = "2041-03-27";
+    await prisma.dailyHealthData.update({
+      where: { profileId_date: { profileId: 1, date: emptyDay } },
+      data: { caloriesKcal: null, proteinG: null, fatG: null, carbsG: null },
+    });
+    await recalculateModelEpisode({ profileId: 1, episodeId, now });
+    const intakeOn = async (date: string) => (await prisma.dailyModelState.findUniqueOrThrow({
+      where: { episodeId_date: { episodeId, date } }, select: { energyIntakeKcal: true },
+    })).energyIntakeKcal!;
+    const usual = await intakeOn(emptyDay);
+    const recorded = await intakeOn("2041-03-26");
+    const generation = async () => (await prisma.physiologyV7Lifecycle.findUniqueOrThrow({
+      where: { profileId: 1 },
+    })).invalidationGeneration;
+    const before = await generation();
+
+    const notes = new IntakeMarkService(new IntakeMarkRepository(prisma), () => finalDate);
+    expect(await notes.daysWithoutFood(1)).toContainEqual({ date: emptyDay, level: null });
+    expect((await notes.daysWithoutFood(1)).map((day) => day.date)).not.toContain("2041-03-26");
+    await notes.set(1, { date: emptyDay, level: "much-more" });
+    await notes.set(1, { date: "2041-03-26", level: "much-more" });
+    expect(await generation()).toBeGreaterThan(before);
+
+    await recalculateModelEpisode({ profileId: 1, episodeId, now });
+    expect(await intakeOn(emptyDay)).toBeCloseTo(usual * 1.8, 3);
+    expect(await intakeOn("2041-03-26")).toBeCloseTo(recorded, 6);
   });
 
   it("cascades persisted daily state with its auditable episode relation", async () => {

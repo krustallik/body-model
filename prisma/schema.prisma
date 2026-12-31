@@ -56,6 +56,7 @@ model Profile {
   bodyCompositionReferenceMeasurements              BodyCompositionReferenceMeasurement[]
   dailyHealthDataRecords                            DailyHealthData[]
   calorieDiaryEntries                              CalorieDiaryEntry[]
+  intakeMarks IntakeMark[]
   calorieDiaryOperations                           CalorieDiaryOperation[]
   healthMetricSampleRecords                         HealthMetricSample[]
   heartRateSampleRecords                            HeartRateSample[]
@@ -139,6 +140,19 @@ model CalorieDiaryEntry {
 
   @@unique([profileId, id])
   @@index([profileId, date, id])
+}
+
+/// The person's rough note for a day without any food record (intake-mark-v1).
+model IntakeMark {
+  id        Int      @id @default(autoincrement())
+  profileId Int
+  date      String   @db.VarChar(10)
+  level     String   @db.VarChar(16)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  profile   Profile  @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@unique([profileId, date])
 }
 
 /// Idempotent create evidence scoped to its profile.

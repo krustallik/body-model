@@ -285,7 +285,10 @@ the gap keeps counting:
   filled calories are shifted to fit them (a shrinkage estimate with a prior
   spread of 0.6 of the usual day, limited to -50 % and +200 %);
 - a filled day is marked (`scaleFitGap`), is never a donor for the forecast or
-  recovery, and never enters calibration or the morning-weight change history.
+  recovery, and never enters calibration or the morning-weight change history;
+- on a day without any food record the person may note "less, as usual, more or
+  much more"; the note shifts the filled food by -30, 0, +35 or +80 % before
+  the weigh-ins are fitted.
 
 Stretches longer than 30 days, or without enough history, keep the behaviour
 described above. Version 7 episodes are carried to version 8 in place (same

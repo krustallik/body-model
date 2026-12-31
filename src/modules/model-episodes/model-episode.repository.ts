@@ -15,6 +15,7 @@ import { isProductionGenerationCurrentV1 } from "./publication-generation-v1";
 import type { HistoricalModelSources, ModelProfileSource, ModelStatusDto, NutritionVector, PersistedEpisode, PreparedEpisodeInitialization, UnknownIntervalDto } from "./model-episode.types";
 import { unknownIntervalDurationDays } from "./unknown-intervals";
 import { selectNutritionForDaysV1 } from "@/modules/nutrition-source/nutrition-source-reader-v1";
+import { readIntakeMarksV1 } from "@/modules/nutrition-source/intake-mark-reader-v1";
 import { episodeSimulatorParameters } from "./episode-simulator-parameters";
 import { effectiveNutritionBridgeDays } from "./nutrition-gap-bridge";
 import {
@@ -754,6 +755,7 @@ export class ModelEpisodeRepository {
       ...measurements,
       days: await selectNutritionForDaysV1({ client: this.client, profileId: this.profileId, fromDate: from, toDate: to, days: measurements.days, makeMissingDay: (date) => blankModelDaySource<(typeof measurements.days)[number]>(date) }),
       workIntervals,
+      intakeMarks: await readIntakeMarksV1(this.client, this.profileId, from, to),
       workouts: workoutRows.map((workout) => {
         const session = workout.matchedDiarySession;
         const estimate = session?.status === "COMPLETED"

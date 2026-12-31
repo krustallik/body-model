@@ -192,6 +192,7 @@ export function buildSimulationDays(input: {
   const workoutAware = usesWorkoutAwareActivity(input.modelVersion ?? "bodycast-physiology-v5");
   const selectionV1 = usesSelectionV1(input.modelVersion);
   const days = new Map(input.sources.days.map((day) => [day.date, day]));
+  const intakeMarks = new Map(input.sources.intakeMarks?.map((mark) => [mark.date, mark.level]));
   const snapshots = groupByDate(input.sources.snapshots);
   const activityIntervals = groupByDate(input.sources.activityIntervals ?? []);
   const workIntervals = groupByDate(input.sources.workIntervals);
@@ -666,7 +667,7 @@ export function buildSimulationDays(input: {
         sodiumChangeMgPerDay: null,
         measuredWeightKg: selectionV1 ? canonicalMass.massKg : day.weightKg,
       },
-      sourceQuality,
+      sourceQuality: intakeMarks.has(date) ? { ...sourceQuality, intakeMark: intakeMarks.get(date) } : sourceQuality,
     };
   });
   // Staged selection v1 keeps its own rule: an incomplete distance ledger stays unknown.

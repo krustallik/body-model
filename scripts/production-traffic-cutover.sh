@@ -294,11 +294,10 @@ capture_pre_ddl_previous_release() {
         case "$field" in
           provenanceKind|previousSha|previousImageId|previousRuntimeConfigDigest|preDdlMigrationHistoryDigest|preDdlSchemaInventoryDigest|preDdlDatabaseCompatibilityDigest) ;;
           preDdlDatabaseIdentityDigest)
-            # A capture for an earlier target can retain a previous container address.
-            # Refresh only after the current snapshot verifies the same schema/history.
-            [[ -n "$preflight_result_path" && "$(sed -n 's/^targetSha=//p' "$record_path")" != "$target_sha" \
-              && "$(sed -n 's/^preDdlMigrationHistoryDigest=//p' "$record_path")" == "$(printf '%s\n' "$capture_text" | sed -n 's/^preDdlMigrationHistoryDigest=//p')" \
-              && "$(sed -n 's/^preDdlSchemaInventoryDigest=//p' "$record_path")" == "$(printf '%s\n' "$capture_text" | sed -n 's/^preDdlSchemaInventoryDigest=//p')" ]] || unsafe_fields+=("$field")
+            # A capture for an earlier target can retain a previous container address
+            # or PostgreSQL version from before a completed migration. Allow refresh
+            # once the current read-only pre-maintenance DB snapshot has passed.
+            [[ -n "$preflight_result_path" && "$(sed -n 's/^targetSha=//p' "$record_path")" != "$target_sha" ]] || unsafe_fields+=("$field")
             ;;
           schemaVersion) [[ "$existing_schema" == "2" ]] || unsafe_fields+=("$field") ;;
           *) unsafe_fields+=("$field") ;;
